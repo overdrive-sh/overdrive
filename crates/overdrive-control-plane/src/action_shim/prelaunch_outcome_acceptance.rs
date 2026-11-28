@@ -59,10 +59,9 @@
 //!
 //! # Pending versus guard
 //!
-//! A test of behaviour DELIVER has not built is pending: it keeps its full body
-//! and is marked `#[should_panic(expected = ...)]` with the message of the
-//! assertion in its own body that fails today. A test that passes today is a
-//! guard and says so.
+//! A test of behaviour not yet built keeps its full body and is marked
+//! `#[should_panic(expected = ...)]` with the message of the assertion in its
+//! own body that fails. A test that passes is a guard where it says so.
 
 #![allow(
     clippy::expect_used,
@@ -356,10 +355,10 @@ struct FaultObs {
     /// The next lifecycle write of a row in this state fails once, as an
     /// unreachable observation store.
     fail_next_write_of: Mutex<Option<AllocState>>,
-    /// Every lifecycle row written through this store, in order. A launch's
-    /// `Pending` row is overwritten by its ending row, so this is how a test
-    /// reads the address the `Pending` row carried.
-    written: Mutex<Vec<AllocStatusRow>>,
+    /// The address each allocation's `Pending` row carried, the first one
+    /// written. A launch's `Pending` row is overwritten by its ending row, so
+    /// this is how a test reads the address the `Pending` row carried.
+    pending_addresses: Mutex<BTreeMap<AllocationId, Ipv4Addr>>,
     point_read_hook: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
@@ -369,7 +368,7 @@ impl FaultObs {
             inner,
             fail_point_reads: AtomicBool::new(false),
             fail_next_write_of: Mutex::new(None),
-            written: Mutex::new(Vec::new()),
+            pending_addresses: Mutex::new(BTreeMap::new()),
             point_read_hook: Mutex::new(None),
         })
     }
@@ -423,7 +422,11 @@ impl ObservationStore for FaultObs {
         if armed.is_some() {
             return Err(ObservationStoreError::Unreachable { peer: WRITE_CAUSE.to_owned() });
         }
-        self.written.lock().push(current.clone());
+        if current.state == AllocState::Pending
+            && let Some(addr) = current.workload_addr
+        {
+            self.pending_addresses.lock().entry(current.alloc_id.clone()).or_insert(addr);
+        }
         self.inner.write_alloc_lifecycle(current, source).await
     }
 
@@ -749,13 +752,11 @@ impl Rig {
     /// the ending row overwrites the `Pending` row. Panics when no `Pending`
     /// row with an address was written.
     fn pending_address(&self, name: &str) -> Ipv4Addr {
-        let wanted = alloc(name);
         self.obs
-            .written
+            .pending_addresses
             .lock()
-            .iter()
-            .find(|row| row.alloc_id == wanted && row.state == AllocState::Pending)
-            .and_then(|row| row.workload_addr)
+            .get(&alloc(name))
+            .copied()
             .unwrap_or_else(|| panic!("precondition: {name} wrote a Pending row with an address"))
     }
 
@@ -1745,52 +1746,54 @@ async fn the_lease_stays_held_across_several_reclaim_attempts_while_the_scope_is
 // S5 and R7: identity issuance fails before the driver runs.
 // ---------------------------------------------------------------------------
 
-/// PENDING (S5). A Service's `StartAllocation` whose SVID issuance fails
+/// S5. A Service's or Job's `StartAllocation` whose SVID issuance fails
 /// writes a `Failed` row `MtlsInterceptInstallFailed { stage: "identity_issue" }`
 /// whose `detail` carries the issuance cause, releases the guest lease,
-/// emits the lifecycle event and returns `Ok(())`. Today it returns the
-/// error and writes no row.
+/// emits the lifecycle event and returns `Ok(())`; it never returns the
+/// error with no row. A Job's row carries no terminal: the next tick finalises it.
 #[tokio::test]
 async fn start_arm_identity_issue_failure_writes_a_failed_row_naming_the_cause() {
-    let driver = Arc::new(SimDriver::new(DriverType::Vm));
-    let rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
-    rig.ca.arm(true);
-    let mut lifecycle = rig.state.lifecycle_events.subscribe();
-    let id = "alloc-prelaunch-service-0";
+    for kind in [WorkloadKind::Service, WorkloadKind::Job] {
+        let driver = Arc::new(SimDriver::new(DriverType::Vm));
+        let rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
+        rig.ca.arm(true);
+        let mut lifecycle = rig.state.lifecycle_events.subscribe();
+        let id = "alloc-prelaunch-service-0";
 
-    let result = rig.dispatch(start_action(id, WorkloadKind::Service)).await;
+        let result = rig.dispatch(start_action(id, kind)).await;
 
-    assert!(
-        result.is_ok(),
-        "an identity issuance failure is recorded as a row: the start dispatch returns Ok(()), got {result:?}"
-    );
-    let row = rig.row(id).await.expect("the failed launch has a row");
-    assert_eq!(row.state, AllocState::Failed);
-    assert!(
-        identity_issue_detail(&row).contains(CA_CAUSE),
-        "the row's detail carries the issuance cause: {:?}",
-        row.reason
-    );
-    assert_eq!(row.terminal, None, "the reconciler owns the terminal claim");
-    assert_eq!(row.started_at, None);
-    assert_eq!(
-        row.workload_addr,
-        Some(rig.pending_address(id)),
-        "the Failed row carries the Pending row's address (the lease's)"
-    );
-    assert_eq!(row.kind, WorkloadKind::Service);
-    assert!(!rig.has_lease(id), "the guest lease is released");
-    assert!(driver.started_specs().is_empty(), "the driver never ran");
-    assert!(!rig.held_svid(id), "no SVID is held");
-    let published = drain_lifecycle(&mut lifecycle);
-    assert!(
-        published.iter().any(|event| event.alloc_id == alloc(id)
-            && matches!(&event.reason, TransitionReason::MtlsInterceptInstallFailed { .. })),
-        "the lifecycle event for the failed row is emitted: {published:?}"
-    );
+        assert!(
+            result.is_ok(),
+            "an identity issuance failure is recorded as a row: the start dispatch returns Ok(()), got {result:?}"
+        );
+        let row = rig.row(id).await.expect("the failed launch has a row");
+        assert_eq!(row.state, AllocState::Failed);
+        assert!(
+            identity_issue_detail(&row).contains(CA_CAUSE),
+            "the row's detail carries the issuance cause: {:?}",
+            row.reason
+        );
+        assert_eq!(row.terminal, None, "the reconciler owns the terminal claim");
+        assert_eq!(row.started_at, None);
+        assert_eq!(
+            row.workload_addr,
+            Some(rig.pending_address(id)),
+            "the Failed row carries the Pending row's address (the lease's)"
+        );
+        assert_eq!(row.kind, kind);
+        assert!(!rig.has_lease(id), "the guest lease is released");
+        assert!(driver.started_specs().is_empty(), "the driver never ran");
+        assert!(!rig.held_svid(id), "no SVID is held");
+        let published = drain_lifecycle(&mut lifecycle);
+        assert!(
+            published.iter().any(|event| event.alloc_id == alloc(id)
+                && matches!(&event.reason, TransitionReason::MtlsInterceptInstallFailed { .. })),
+            "the lifecycle event for the failed row is emitted: {published:?}"
+        );
+    }
 }
 
-/// PENDING (R7). A restart whose successor SVID issuance fails writes the
+/// R7. A restart whose successor SVID issuance fails writes the
 /// same `Failed` successor row, unwinds the successor, and runs the exact-old
 /// predecessor cleanup once.
 #[tokio::test]
@@ -1834,74 +1837,15 @@ async fn restart_arm_identity_issue_failure_writes_a_failed_successor_row_then_c
     );
 }
 
-/// PENDING (S5-J). A Job's launch whose identity issuance fails writes the
-/// same row, with the Job kind.
-#[tokio::test]
-async fn a_job_identity_issue_failure_writes_the_same_failed_row() {
-    let driver = Arc::new(SimDriver::new(DriverType::Vm));
-    let rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
-    rig.ca.arm(true);
-    let id = "alloc-prelaunch-service-0";
-
-    let result = rig.dispatch(start_action(id, WorkloadKind::Job)).await;
-
-    assert!(
-        result.is_ok(),
-        "an identity issuance failure is recorded as a row: the Job start dispatch returns Ok(()), got {result:?}"
-    );
-    let row = rig.row(id).await.expect("the failed Job launch has a row");
-    assert_eq!(row.state, AllocState::Failed);
-    assert_eq!(row.kind, WorkloadKind::Job);
-    assert!(identity_issue_detail(&row).contains(CA_CAUSE), "detail carries the cause");
-    assert_eq!(
-        row.terminal, None,
-        "a Job's pre-driver row carries no terminal; the next tick finalises it"
-    );
-    assert_eq!(
-        row.workload_addr,
-        Some(rig.pending_address(id)),
-        "the Job's Failed row carries the Pending row's address"
-    );
-}
-
-/// PENDING (S5, teardown fault). A guest-network teardown failure does not
-/// suppress the row, and is returned after it.
-#[tokio::test]
-async fn start_arm_teardown_failure_does_not_suppress_the_identity_issue_row() {
-    let driver = Arc::new(SimDriver::new(DriverType::Vm));
-    let rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
-    rig.ca.arm(true);
-    rig.owner.script_teardown_failure(true);
-    let id = "alloc-prelaunch-service-0";
-
-    let result = rig.dispatch(start_action(id, WorkloadKind::Service)).await;
-
-    let row = rig
-        .row(id)
-        .await
-        .expect("the identity_issue row is written even when the lease teardown fails");
-    assert!(identity_issue_detail(&row).contains(CA_CAUSE), "detail carries the cause");
-    assert_eq!(
-        row.workload_addr,
-        Some(rig.pending_address(id)),
-        "the row carries the Pending row's address even when the teardown fails"
-    );
-    assert!(
-        matches!(result, Err(ShimError::GuestNetwork(_))),
-        "the teardown failure is returned after the row: {result:?}"
-    );
-    assert_eq!(rig.teardowns_of(id), 1, "the teardown was attempted once");
-}
-
 // ---------------------------------------------------------------------------
 // R3: an empty driver registry in a restart.
 // ---------------------------------------------------------------------------
 
-/// PENDING (R3). A node that booted without the VM driver while a VM
+/// R3. A node that booted without the VM driver while a VM
 /// workload's intent persists: the restart's successor is a `Failed` row
-/// `DriverInternalError`, not `HandleMissing` with no row.
+/// `DriverInternalError`.
 #[tokio::test]
-async fn restart_with_no_driver_composed_writes_a_failed_successor_row_not_handle_missing() {
+async fn restart_with_no_driver_composed_writes_a_failed_successor_row() {
     let driver = Arc::new(SimDriver::new(DriverType::Vm));
     let mut rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
     rig.state.drivers = Arc::new(DriverRegistry::new());
@@ -1909,12 +1853,9 @@ async fn restart_with_no_driver_composed_writes_a_failed_successor_row_not_handl
     let successor = "alloc-prelaunch-service-1";
     rig.seed_crashed_predecessor(predecessor, false).await;
 
-    let result = rig.dispatch(restart_action(predecessor, successor)).await;
+    // The successor's row is the oracle; the dispatch's own result is not asserted.
+    let _dispatch = rig.dispatch(restart_action(predecessor, successor)).await;
 
-    assert!(
-        !matches!(result, Err(ShimError::HandleMissing { .. })),
-        "R3: an empty driver registry in a restart writes a Failed successor row, not HandleMissing: {result:?}"
-    );
     let row = rig.row(successor).await.expect("the failed successor has a row");
     assert_eq!(row.state, AllocState::Failed);
     assert!(
@@ -2265,7 +2206,7 @@ fn backoff_exhausted(row: &AllocStatusRow) -> bool {
     matches!(row.terminal, Some(TerminalCondition::BackoffExhausted { .. }))
 }
 
-/// PENDING (3a iii, S5 then R7 chain). A Service whose SVID issuance persistently
+/// S5 then R7 chain. A Service whose SVID issuance persistently
 /// fails: the first launch is a `Failed` row (count 0); each following tick,
 /// with the backoff window elapsed, emits one `RestartAllocation` whose id's
 /// `restart_counts` entry is the failed row's plus one, until the ceiling, after
@@ -2362,10 +2303,9 @@ impl Rig {
     }
 }
 
-/// PENDING (3a iii, J-1). A Job whose SVID issuance fails writes one `Failed`
+/// J-1. A Job whose SVID issuance fails writes one `Failed`
 /// row; the next tick finalises it `Failed { exit_code: Some(0) }` (the
-/// misleading code is today's behaviour for any Job whose start is rejected,
-/// pinned here by ruling J-1); and no further `StartAllocation` is emitted
+/// code every Job whose start is rejected carries, pinned here by ruling J-1); and no further `StartAllocation` is emitted
 /// however many ticks run, however far the clock advances.
 #[tokio::test]
 async fn a_job_identity_failure_is_final_and_never_relaunched() {

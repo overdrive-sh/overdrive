@@ -68,9 +68,9 @@
 //!
 //! # Pending versus guard
 //!
-//! A test of behaviour DELIVER has not built is PENDING: it keeps its full body and is
-//! `#[should_panic(expected = ...)]` with the message of the assertion in its own body that fails
-//! today. A test that passes today is a GUARD and says so. Where the property fails only after
+//! A test of behaviour not yet built keeps its full body and is
+//! `#[should_panic(expected = ...)]` with the message of the assertion in its own body that fails.
+//! A test that passes is a GUARD where it says so. Where the property fails only after
 //! several steps, the first failing assertion is the one named.
 //!
 //! The tests marked "count basis" share one cause (ADR-0355 section 2, RB-13). A launch that ended
@@ -1349,7 +1349,7 @@ async fn resume_of_a_stopped_workload_lost_with_the_control_plane_is_relaunched_
 // The matrix with a transient identity fault ahead of the interrupted launch
 // ---------------------------------------------------------------------------
 
-/// PENDING (ADR-0337): after a restart of a `Running` workload, or the resume of an
+/// After a restart of a `Running` workload, or the resume of an
 /// operator-stopped one, the identity issuer fails the first launches and recovers. Each failure
 /// is a charged `Failed` row, the launch that reaches the driver is a crash-restart successor, and
 /// it is interrupted by each of the four interruptions; its relaunch re-assigns the same count.
@@ -1443,7 +1443,7 @@ async fn drive_pre_launch_failure(
     PreRun { world: w, baseline, committed }
 }
 
-async fn check_persistent(run: &PreRun, held_clock: bool) {
+async fn check_persistent(run: &PreRun, start: Start, held_clock: bool) {
     let w = &run.world;
     let failed = w.failed().await;
     if failed.is_empty() || !failed.iter().all(is_identity_issue) {
@@ -1459,10 +1459,14 @@ async fn check_persistent(run: &PreRun, held_clock: bool) {
         // A generation replacement inherits its predecessor's `last_failure_seen_at`
         // (`workload_lifecycle.rs` ~1311-1333), so its first crash restart is immediate and the
         // later ones are gated: with the clock held the launches are the replacement plus at most
-        // one ungated crash restart, and nothing after that within the window.
-        if launches > 2 {
+        // one ungated crash restart, and nothing after that within the window. A first placement
+        // has no predecessor to inherit from: its failed launch has no `last_failure_seen_at`
+        // until its restart is minted, so that first restart is ungated too and stamps `now`,
+        // gating every later one. Both bounds therefore end at two launches, and neither is zero.
+        let (low, high) = if start == Start::FirstPlacement { (2, 2) } else { (1, 2) };
+        if launches < low || launches > high {
             w.fail(&format!(
-                "with the clock held within one backoff window a persistent failure may launch the replacement and at most one ungated crash restart, saw {launches}"
+                "with the clock held within one backoff window a persistent failure from {start:?} must launch {low}..={high} times, saw {launches}"
             ))
             .await;
         }
@@ -1524,7 +1528,7 @@ async fn check_transient(run: &PreRun) {
     }
 }
 
-/// PENDING (ADR-0337): after a restart of a `Running` workload, the resume of an operator-stopped
+/// After a restart of a `Running` workload, the resume of an operator-stopped
 /// one, or a first placement (`deploy`, the start arm), a persistent identity failure writes
 /// charged `Failed` rows and the Service ends `BackoffExhausted` within the restart ceiling plus
 /// the one uncharged generation replacement (the first launch, for a first placement). The clock
@@ -1539,11 +1543,11 @@ async fn a_persistent_identity_failure_ends_backoff_exhausted() {
         (Start::FirstPlacement, "persistent/first-placement"),
     ] {
         let run = drive_pre_launch_failure(SEEDS[0], start, CaMode::Persistent, true, label).await;
-        check_persistent(&run, false).await;
+        check_persistent(&run, start, false).await;
     }
 }
 
-/// PENDING (ADR-0337): with `SimClock` held within one backoff window a persistent failure does
+/// With `SimClock` held within one backoff window a persistent failure does
 /// not launch on every evaluation: the failed launch writes its row, and the backoff gate bounds
 /// the rest. The schedule does not enter this path, so one seed serves every origin.
 /// Contract shape: bounded-change.
@@ -1559,27 +1563,39 @@ async fn a_persistent_identity_failure_launches_a_bounded_number_of_times_within
             "persistent/held-clock",
         )
         .await;
-        check_persistent(&run, true).await;
-        // After the ungated restart every further launch is gated: one launch per backoff window.
+        check_persistent(&run, start, true).await;
+        // After the ungated restart every further launch is gated: exactly one launch per backoff
+        // window until the restart ceiling plus the one uncharged launch is reached.
+        let baseline_attempts = run.baseline.ca_attempts;
+        let bound = RESTART_BACKOFF_CEILING as usize + 1;
         let mut w = run.world;
         for window in 0..3 {
             let before = w.ca.attempts();
+            let total = before - baseline_attempts;
             w.eval(PAST_BACKOFF).await;
             for _ in 0..4 {
                 w.eval(Duration::ZERO).await;
             }
             let launched = w.ca.attempts() - before;
-            if launched > 1 {
+            let expected = usize::from(total < bound);
+            if launched != expected {
                 w.fail(&format!(
-                    "after the ungated crash restart at most one launch per backoff window, saw {launched} in window {window} (origin {start:?})"
+                    "after the ungated crash restart exactly {expected} launch per backoff window, saw {launched} in window {window} after {total} launches (origin {start:?})"
                 ))
                 .await;
             }
         }
+        let failed = w.failed().await;
+        if failed.is_empty() || !failed.iter().all(is_identity_issue) {
+            w.fail(
+                "after the further windows every Failed row must still name MtlsInterceptInstallFailed { stage: \"identity_issue\" } (ADR-0337)",
+            )
+            .await;
+        }
     }
 }
 
-/// PENDING (ADR-0337): after a restart of a `Running` workload, the resume of an operator-stopped
+/// After a restart of a `Running` workload, the resume of an operator-stopped
 /// one, or a first placement, a transient identity failure recovers to `Running`; the failed
 /// launches present as `Failed` rows with the pinned reason and `issued_generation` and
 /// `restart_counts` gain no more entries than there were launches. The seed picks how many
@@ -1687,7 +1703,7 @@ async fn job_identity_failure(seed: u64, label: &str) {
     }
 }
 
-/// PENDING (ADR-0337, J-1): persistent identity failure of a Job.
+/// (ADR-0337, J-1) A persistent identity failure of a Job.
 /// Contract shape: bounded-change.
 #[tokio::test(flavor = "current_thread")]
 async fn a_job_whose_identity_issuance_persistently_fails_is_finalised_failed_and_never_relaunched()

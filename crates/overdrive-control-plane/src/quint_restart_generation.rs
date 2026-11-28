@@ -61,7 +61,7 @@
 //! | `cnt[a]` | `ReconcilerRuntime::attempt_index_for_alloc - 1` |
 //! | `basisA` (the count basis, RB-13) | the newest row that is not `is_launch_abandoned`, derived from `alloc_status_rows` by the projection |
 //! | `hasRow(a)`, the row's state | `ObservationStore::alloc_status_rows` |
-//! | `exhausted` | `alloc_status_rows`: the current row carries `BackoffExhausted` |
+//! | `exhausted` | `alloc_status_rows`: the current row carries `BackoffExhausted`, and no allocation is ISSUED (state 6, the dispatch future not yet complete) |
 //! | `why == W_PREFAIL` | a `Failed` row with an identity-issue or driver-internal reason |
 //! | `why == W_NOROW` | an issued id (`issued_generation_for_alloc`) with no row, not live in the driver, and no running dispatch: the dispatch's own `Err(AdmissionCapReached)`, or a dispatch dropped with its `serve` process |
 //! | `as == ABANDONED` (`why == W_LOST`) | a `Terminated` row with `terminal == None` and reason `LaunchSuperseded` or `LaunchLostWithControlPlane` (ADR-0355), not live in the driver. The row is written by the shim or boot reclamation and read through `alloc_status_rows()`; a launch that ended with `Ok` and no such row fails the projection |
@@ -71,9 +71,7 @@
 //!
 //! `faults`, `declared`, `idFault`, `capFull`, `conf_step`, `og` and `gl` are model-only.
 //!
-//! A run whose trace reaches behaviour production does not yet implement carries
-//! `#[should_panic(expected = ...)]`, naming the diverging variable; a run that passes against
-//! production carries none. See each test's doc. The derived `charged` and
+//! Every named run passes against production. The derived `charged` and
 //! `exhausted` read the count basis (RB-13), and an abandoned row projects as state 5.
 //!
 //! Lane: `integration-tests` (it spawns the `quint` CLI through quint-connect).
@@ -178,6 +176,10 @@ const MODULE: &str = "restart_generation";
 /// The instance's allocation ids (`NA`) and its failure limit (`LIMIT`): the `rg_conf` mains' 8 and 6, production's `RESTART_BACKOFF_CEILING = 5` in the spec's counting.
 const NA: i64 = 8;
 const LIMIT: i64 = 6;
+const _: () = assert!(
+    LIMIT == overdrive_reconcilers::RESTART_BACKOFF_CEILING as i64 + 1,
+    "the spec instance's LIMIT must track production's restart ceiling"
+);
 /// The one workload of the model.
 const WORKLOAD: &str = "rg-w";
 /// The Phase 1 node id: the reconciler places every allocation on `local`, and boot reclamation
@@ -188,8 +190,7 @@ const PAST_BACKOFF: Duration = Duration::from_secs(3_600);
 /// How long a step may take to settle (real time; owners read `SimClock`).
 const SETTLE_BOUND: Duration = Duration::from_secs(10);
 
-/// Why a driver step cannot proceed. Every message names the step, so a pending run's
-/// `should_panic` pins the step it diverges at.
+/// Why a driver step cannot proceed. Every message names the step it diverges at.
 #[derive(Debug, thiserror::Error)]
 enum RgError {
     #[error("restart-generation divergence at step {step} {action}: {why}")]
@@ -1280,7 +1281,7 @@ macro_rules! rg_driver {
             fn from_driver(driver: &$driver) -> quint_connect::Result<Self> {
                 let projected = RgState::project(&driver.core)?;
                 // quint-connect reports any state difference as one generic message; the diverging
-                // variable is named here so a pending run pins its own semantic RED.
+                // variable is named here.
                 let spec = SPEC_OF_STEP.with(|cell| cell.borrow().clone());
                 if let Some(text) = spec.and_then(|spec| spec.divergence(&projected)) {
                     return Err(RgError::Projection { step: driver.core.step_no, why: text }.into());
@@ -1523,10 +1524,11 @@ impl RgState {
                 },
             );
         }
-        // The spec's `exhausted` is `charged >= LIMIT && !nonTerminal`: a launch that holds the lane
-        // (pending, running, or issued with no row yet) ends it, though the predecessor's row keeps its
-        // `BackoffExhausted` terminal until the launch writes its own row.
-        let non_terminal = allocs.values().any(|facts| matches!(facts.state, 1 | 2 | 6));
+        // The spec's `exhausted` is `charged >= LIMIT && !nonTerminal`. Only an ISSUED launch (state 6,
+        // the dispatch future not yet complete) masks it: it holds the lane while the predecessor's row
+        // keeps its `BackoffExhausted` terminal. A Pending or Running successor has written its own row,
+        // which is then the current row and carries no terminal, so no mask is needed for it.
+        let non_terminal = allocs.values().any(|facts| facts.state == 6);
         Ok(Self {
             dg: i64::try_from(dg).map_err(|_| fail("generation out of range".into()))?,
             stopped,
@@ -1667,7 +1669,7 @@ fn quint_rg_resume_while_running_stops_and_replaces() -> impl QuintDriver {
 }
 
 /// Named run `restart_of_exhausted_workload_relaunches_uncharged`.
-/// PENDING (ADR-0337): the model ends the launch with a charged `Failed` row when identity issuance fails (ADR-0337), production keeps the `Pending` row and returns the error (`LaunchPreFail`): allocation 1 is `failed (PreFail)` in the model and `pending` in production. Later steps (the uncharged replacement of an exhausted row) are unobserved until it lands.
+/// Passes against production: an identity-issuance failure ends the launch with a charged `Failed` row (ADR-0337), so the uncharged replacement of an exhausted row is observed end to end.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/restart-generation/restart_generation.qnt",
@@ -1680,7 +1682,7 @@ fn quint_rg_restart_of_exhausted_workload_relaunches_uncharged() -> impl QuintDr
 }
 
 /// Named run `generation_replacement_forgives_predecessor_failure`.
-/// PENDING (ADR-0337): the model ends the launch with a charged `Failed` row when identity issuance fails (ADR-0337), production keeps the `Pending` row and returns the error (`LaunchPreFail`): allocation 1 is `failed (PreFail)` in the model and `pending` in production. Later steps (the carried count of a generation replacement) are unobserved until it lands.
+/// Passes against production: an identity-issuance failure ends the launch with a charged `Failed` row (ADR-0337), so the carried count of a generation replacement is observed end to end.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/restart-generation/restart_generation.qnt",
@@ -1693,7 +1695,7 @@ fn quint_rg_generation_replacement_forgives_predecessor_failure() -> impl QuintD
 }
 
 /// Named run `persistent_prelaunch_failure_ends_in_backoff_exhausted`.
-/// PENDING (ADR-0337): the model ends the launch with a charged `Failed` row when identity issuance fails (ADR-0337), production keeps the `Pending` row and returns the error (`LaunchPreFail`): allocation 1 is `failed (PreFail)` in the model and `pending` in production. `BackoffExhausted` after the pre-driver failures is unobserved until it lands.
+/// Passes against production: the pre-driver failures are charged `Failed` rows (ADR-0337) and the allocation ends in `BackoffExhausted`.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/restart-generation/restart_generation.qnt",
@@ -1706,7 +1708,7 @@ fn quint_rg_persistent_prelaunch_failure_ends_in_backoff_exhausted() -> impl Qui
 }
 
 /// Named run `transient_prelaunch_failure_recovers`.
-/// PENDING (ADR-0337): the model ends the launch with a charged `Failed` row when identity issuance fails (ADR-0337), production keeps the `Pending` row and returns the error (`LaunchPreFail`): allocation 1 is `failed (PreFail)` in the model and `pending` in production.
+/// Passes against production: a transient identity-issuance failure is a charged `Failed` row (ADR-0337) and the next launch recovers.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/restart-generation/restart_generation.qnt",
@@ -1757,9 +1759,31 @@ fn quint_rg_resume_of_stopped_job_does_nothing_and_issues_no_id() -> impl QuintD
     RgJobDriver::new()
 }
 
-/// PENDING (ADR-0337): a trace that fails an identity issuance diverges as the pre-driver-failure pins above do, at whichever
-/// allocation the failure reaches first, so the pinned text leaves the allocation index out. A seed whose traces never fail an
-/// identity issuance would pass and fail this marker.
+/// Named run `crash_restart_abandoned_by_operator_restart_forgives_the_crash`.
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/restart-generation/restart_generation.qnt",
+    main = "rg_conf",
+    test = "crash_restart_abandoned_by_operator_restart_forgives_the_crash",
+    max_samples = 1
+)]
+fn quint_rg_crash_restart_abandoned_by_operator_restart_forgives_the_crash() -> impl QuintDriver {
+    RgDriver::new()
+}
+
+/// Named run `consecutive_abandoned_launches_charge_the_crash_once`.
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/restart-generation/restart_generation.qnt",
+    main = "rg_conf",
+    test = "consecutive_abandoned_launches_charge_the_crash_once",
+    max_samples = 1
+)]
+fn quint_rg_consecutive_abandoned_launches_charge_the_crash_once() -> impl QuintDriver {
+    RgDriver::new()
+}
+
+/// Passes against production: every trace, including those that fail an identity issuance, projects as the model does.
 /// Randomized `rg_conf` traces (seed printed on failure).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(spec = "../../specs/quint/restart-generation/restart_generation.qnt", main = "rg_conf")]

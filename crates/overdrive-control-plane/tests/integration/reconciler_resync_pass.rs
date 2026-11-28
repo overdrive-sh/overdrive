@@ -745,7 +745,9 @@ async fn a_service_whose_dataplane_update_failed_is_retried_after_its_backoff_wi
 
 /// Outcome anchor: OUT-RCG-FRESH-DEPLOY-EVALUATED-AT-BOOT
 /// Slice 01 AC4 — a deployed workload with intent and no allocation row is
-/// enumerated from intent: the boot pass evaluates it.
+/// enumerated from intent: the boot pass evaluates it. The no-row precondition is read from
+/// the first node, before the restart: the second node's boot pass can already have written a row
+/// by the time its boot returns.
 /// CONTRACT_SHAPE: bounded-change.
 ///
 /// Given `payments` was deployed and its first evaluation failed, so the
