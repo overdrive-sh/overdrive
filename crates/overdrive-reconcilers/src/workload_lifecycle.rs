@@ -1643,7 +1643,7 @@ fn start_rules<'a>(
     }
     // Operator stop outranks a re-submit unless a newer generation is pending. Read on
     // the count basis: a stop from a superseded generation is history, not intent.
-    if !replacement_pending && ran.is_some_and(is_operator_stopped) {
+    if operator_stop_vetoes(ran, replacement_pending) {
         return StartRules::Withheld(Withheld::OperatorStopVeto);
     }
     if kind == WorkloadKind::Job
@@ -1721,6 +1721,13 @@ fn job_attempt_fenced(kind: WorkloadKind, ran: Option<&AllocStatusRow>) -> bool 
         })
 }
 
+/// True iff the operator-stop veto stands: the newest row that ran ([`last_ran_alloc`])
+/// is an operator stop and no newer generation is pending. The one definition read by
+/// [`start_rules`] and [`restart_after_failure`], so the two agree.
+fn operator_stop_vetoes(ran: Option<&AllocStatusRow>, replacement_pending: bool) -> bool {
+    !replacement_pending && ran.is_some_and(is_operator_stopped)
+}
+
 /// True iff `row`, the current allocation, is a candidate for a successor: restartable,
 /// or an operator stop a pending generation lifts.
 fn is_restart_candidate(row: &AllocStatusRow, replacement_pending: bool) -> bool {
@@ -1740,7 +1747,9 @@ fn is_restart_candidate(row: &AllocStatusRow, replacement_pending: bool) -> bool
 /// ceiling decision reads whether it is platform-reclaimed; when `failed` is
 /// not abandoned the caller passes `Some(failed)`. `generation_replacement`
 /// as for [`restart_decision`]. In the reconciler's own order: `false` when
-/// `!run_desired`; `false` when `failed` is `Draining`; `false` for a Job's
+/// `!run_desired`; `false` when `failed` is `Draining`; `false` while the
+/// operator-stop veto stands (`ran` is an operator
+/// stop and no generation is pending); `false` for a Job's
 /// natural exit; `false` when `failed` is not a restart candidate (neither
 /// restartable nor an operator stop under a pending generation); otherwise
 /// [`restart_decision`].
@@ -1754,6 +1763,9 @@ pub fn restart_after_failure(
     generation_replacement: bool,
 ) -> bool {
     if !run_desired || failed.state == AllocState::Draining {
+        return false;
+    }
+    if operator_stop_vetoes(ran, generation_replacement) {
         return false;
     }
     if kind == WorkloadKind::Job && is_natural_exit(failed) {
@@ -4237,13 +4249,7 @@ mod restart_ssot_agreement {
     /// pending, so the operator-stop veto stands and the reconciler places no successor. The
     /// decision gets the inputs `reconcile` derives: `failed` = the current row, `ran` = the
     /// count basis, the restart count of `ran`, and the pending read on `ran`.
-    ///
-    /// PENDING (proven RED): `restart_after_failure` does not yet read the veto. The
-    /// delivering step removes `#[should_panic]`.
     #[test]
-    #[should_panic(
-        expected = "restart_after_failure must not place a successor while the operator stop stands"
-    )]
     fn restart_after_failure_honours_the_operator_stop_veto_on_the_count_basis() {
         for observer_writer in [false, true] {
             for lost in [false, true] {
@@ -4267,14 +4273,8 @@ mod restart_ssot_agreement {
 
     proptest! {
         /// CONTRACT_SHAPE: pure-function.
-        ///
-        /// PENDING (proven RED): `restart_after_failure` does not yet read the operator-stop
-        /// veto on the count basis, so for an abandoned current row beside an operator-stopped
-        /// row that ran, with no generation pending, it places a successor the reconciler
-        /// withholds. The delivering step removes `#[should_panic]`.
         #[test]
-        #[should_panic(expected = "restart_after_failure must agree with one reconcile")]
-                fn restart_after_failure_agrees_with_one_reconcile(
+        fn restart_after_failure_agrees_with_one_reconcile(
             kind in kind_strategy(),
             attempts in 0..=2 * RESTART_BACKOFF_CEILING,
             generation_replacement in any::<bool>(),
