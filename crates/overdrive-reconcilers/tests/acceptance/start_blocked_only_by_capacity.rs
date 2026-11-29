@@ -244,15 +244,17 @@ struct Scenario {
 }
 
 /// The generation an issued id serves; a pending generation is one above it.
-/// Production authors an abandoned successor at the then-current generation, one
-/// above the row that ran, so an abandoned row serves `ISSUED + 1`.
+/// Production authors an abandoned successor at the then-current desired
+/// generation and never above it: one above the row that ran when a generation
+/// is pending, `ISSUED` when none is.
 const ISSUED: u64 = 1;
 
 impl Scenario {
-    fn view(&self) -> WorkloadLifecycleView {
+    fn view(&self, generation_pending: bool) -> WorkloadLifecycleView {
+        let desired = if generation_pending { ISSUED + 1 } else { ISSUED };
         let mut view = WorkloadLifecycleView::default();
         for row in &self.rows {
-            let issued = if is_launch_abandoned(row) { ISSUED + 1 } else { ISSUED };
+            let issued = if is_launch_abandoned(row) { desired } else { ISSUED };
             view.issued_generation.insert(row.alloc_id.clone(), issued);
         }
         for (suffix, attempts) in &self.attempts {
@@ -270,7 +272,7 @@ impl Scenario {
 
     /// The predicate's answer at the given pool occupancy.
     fn verdict(&self, generation_pending: bool, held: u32, retiring: u32) -> bool {
-        let view = self.view();
+        let view = self.view(generation_pending);
         let refs: Vec<&AllocStatusRow> = self.rows.iter().collect();
         let generation = if generation_pending { ISSUED + 1 } else { ISSUED };
         let observation = self.observation(held, retiring);
@@ -688,7 +690,7 @@ fn abandoned_beside_operator_stop(stopped: Class, abandoned: Class) -> Scenario 
 }
 
 /// The same workload as the reconciler sees it, with the generation pending or
-/// handled (the abandoned row serves the generation one above the row that ran).
+/// handled (the abandoned row serves the desired generation, never above it).
 fn vetoed_generated(stopped: Class, abandoned: Class, generation_pending: bool) -> Generated {
     let spec = |class, issued, attempts| RowSpec {
         class,
@@ -696,11 +698,12 @@ fn vetoed_generated(stopped: Class, abandoned: Class, generation_pending: bool) 
         issued: Some(issued),
         attempts: Some(attempts),
     };
+    let generation = if generation_pending { ISSUED + 1 } else { ISSUED };
     Generated {
         kind: WorkloadKind::Service,
         stop: false,
-        rows: BTreeMap::from([(0, spec(stopped, ISSUED, 0)), (1, spec(abandoned, ISSUED + 1, 1))]),
-        generation: if generation_pending { ISSUED + 1 } else { ISSUED },
+        rows: BTreeMap::from([(0, spec(stopped, ISSUED, 0)), (1, spec(abandoned, generation, 1))]),
+        generation,
     }
 }
 

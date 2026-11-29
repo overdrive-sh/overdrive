@@ -4267,6 +4267,27 @@ mod restart_ssot_agreement {
                     "restart_after_failure must not place a successor while the operator stop \
                      stands (observer writer {observer_writer}, abandoned lost {lost})"
                 );
+
+                // The agreement half: one `reconcile` over the same rows, no generation
+                // pending, far past every backoff window and below the cap, emits no restart.
+                let mut lifecycle_view =
+                    view([(stopped.alloc_id.clone(), 0), (abandoned.alloc_id.clone(), 1)], None);
+                lifecycle_view.issued_generation.clear();
+                let (desired, actual) = states(
+                    Intent::Declared,
+                    WorkloadKind::Service,
+                    vec![stopped.clone(), abandoned.clone()],
+                    &observation(0, 0, std::collections::BTreeMap::new()),
+                );
+                let (actions, _) =
+                    reconcile(&desired, &actual, &lifecycle_view, at(1_000 + 24 * 60 * 60 * 1_000));
+                assert!(
+                    !actions
+                        .iter()
+                        .any(|action| matches!(action, Action::RestartAllocation { .. })),
+                    "reconcile must emit no RestartAllocation while the operator stop stands \
+                     (observer writer {observer_writer}, abandoned lost {lost}): {actions:?}"
+                );
             }
         }
     }
@@ -4282,22 +4303,7 @@ mod restart_ssot_agreement {
             class in prop::sample::select(CLASSES.to_vec()),
             lineage in prop::collection::vec(any::<bool>(), 0..=2),
             abandoned_successor in prop::option::of(any::<bool>()),
-            // A stop no generation lifts, followed by an abandoned launch: the operator-stop veto
-            // reads the count basis, not the abandoned current row. Drawn deliberately (a third of
-            // the time); the general draw reaches it about once in a thousand cases.
-            unlifted_stop_shape in prop::bool::weighted(0.3),
-            abandoned_lost in any::<bool>(),
         ) {
-            let (kind, intent, class, abandoned_successor) = if unlifted_stop_shape {
-                (
-                    WorkloadKind::Service,
-                    Intent::Declared,
-                    Class::OperatorStopped,
-                    Some(abandoned_lost),
-                )
-            } else {
-                (kind, intent, class, abandoned_successor)
-            };
             let earlier = u32::try_from(lineage.len()).expect("at most two earlier rows");
             let mut rows: Vec<AllocStatusRow> = lineage
                 .iter()
@@ -4323,7 +4329,6 @@ mod restart_ssot_agreement {
             let abandoned_successor = abandoned_successor
                 .filter(|_| class.can_precede_an_abandoned_launch(kind) && !finished_job);
             let generation_replacement = !finished_job
-                && !unlifted_stop_shape
                 && (generation_replacement
                     || (abandoned_successor.is_some() && class.is_intentional_stop()));
             if let Some(lost) = abandoned_successor {
