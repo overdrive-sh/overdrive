@@ -254,22 +254,24 @@ async fn record_pending_launch(
     Ok(Some(row))
 }
 
-/// The row that ends a launch which never ran (ADR-0355): `Terminated`, no
-/// terminal claim, never started, with the `Pending` row's address, kind and
-/// crash facts carried.
-pub(crate) fn abandoned_launch_row(
+/// The row that ends a launch, with the `Pending` row's address, kind and crash
+/// facts carried. `terminal` stays `None`: the reconciler owns the terminal
+/// claim.
+fn ended_launch_row(
     pending: &AllocStatusRow,
+    state: AllocState,
     reason: TransitionReason,
+    detail: Option<String>,
     updated_at: LogicalTimestamp,
 ) -> AllocStatusRow {
     build_alloc_status_row(
         pending.alloc_id.clone(),
         pending.workload_id.clone(),
         pending.node_id.clone(),
-        AllocState::Terminated,
+        state,
         updated_at,
         Some(reason),
-        None,
+        detail,
         None,
         None,
         pending.kind,
@@ -279,38 +281,45 @@ pub(crate) fn abandoned_launch_row(
     )
 }
 
-/// End a launch's `Pending` row as abandoned and announce the transition.
-async fn end_abandoned_launch(
+/// The row that ends a launch which never ran (ADR-0355): `Terminated`, no
+/// terminal claim, never started, with the `Pending` row's address, kind and
+/// crash facts carried.
+pub(crate) fn abandoned_launch_row(
+    pending: &AllocStatusRow,
+    reason: TransitionReason,
+    updated_at: LogicalTimestamp,
+) -> AllocStatusRow {
+    ended_launch_row(pending, AllocState::Terminated, reason, None, updated_at)
+}
+
+/// End a launch's `Pending` row in `state` and announce the transition. The
+/// ending row dominates the `Pending` row it replaces.
+async fn end_launch(
     obs: &dyn ObservationStore,
     bus: &broadcast::Sender<LifecycleEvent>,
     tick: &TickContext,
     pending: &AllocStatusRow,
+    state: AllocState,
     reason: TransitionReason,
+    detail: Option<String>,
 ) -> Result<(), ShimError> {
     let updated_at =
         LogicalTimestamp::dominating(tick.tick, pending.node_id.clone(), Some(&pending.updated_at));
-    let row = abandoned_launch_row(pending, reason, updated_at);
+    let row = ended_launch_row(pending, state, reason, detail, updated_at);
     let occurrence = obs.write_alloc_lifecycle(row, TransitionSource::Reconciler).await?;
     emit_lifecycle_occurrence(bus, occurrence.as_ref());
     Ok(())
 }
 
-/// A launch whose identity could not be issued never reaches the driver: end
-/// its `Pending` row as a `Failed` row `MtlsInterceptInstallFailed { stage:
-/// "identity_issue" }` carrying the issuance cause, with the `Pending` row's
-/// address carried. `terminal` stays `None`: the reconciler owns the terminal
-/// claim, and the row is charged as any other failed launch.
-#[allow(clippy::too_many_arguments)]
-async fn record_identity_issue_failure(
+/// End a launch whose identity could not be issued: it never reaches the
+/// driver, so its `Pending` row ends `Failed` with `MtlsInterceptInstallFailed {
+/// stage: "identity_issue" }` carrying the issuance cause. The row is charged as
+/// any other failed launch.
+async fn end_launch_identity_failed(
     obs: &dyn ObservationStore,
     bus: &broadcast::Sender<LifecycleEvent>,
     tick: &TickContext,
-    alloc_id: &AllocationId,
-    workload_id: &WorkloadId,
-    node_id: &NodeId,
-    kind: overdrive_core::aggregate::WorkloadKind,
-    address: Option<std::net::Ipv4Addr>,
-    launch_row: Option<&AllocStatusRow>,
+    pending: &AllocStatusRow,
     issue_error: &ShimError,
 ) -> Result<(), ShimError> {
     let detail = std::error::Error::source(issue_error)
@@ -319,29 +328,7 @@ async fn record_identity_issue_failure(
         stage: "identity_issue".to_owned(),
         detail: detail.clone(),
     };
-    let updated_at = LogicalTimestamp::dominating(
-        tick.tick,
-        node_id.clone(),
-        launch_row.map(|row| &row.updated_at),
-    );
-    let row = build_alloc_status_row(
-        alloc_id.clone(),
-        workload_id.clone(),
-        node_id.clone(),
-        AllocState::Failed,
-        updated_at,
-        Some(reason),
-        Some(detail),
-        None,
-        None,
-        kind,
-        None,
-        address,
-        launch_row,
-    );
-    let occurrence = obs.write_alloc_lifecycle(row, TransitionSource::Reconciler).await?;
-    emit_lifecycle_occurrence(bus, occurrence.as_ref());
-    Ok(())
+    end_launch(obs, bus, tick, pending, AllocState::Failed, reason, Some(detail)).await
 }
 
 /// A failed `Pending` write creates no VMM: retire the lease and tear it down
@@ -1566,9 +1553,20 @@ async fn cleanup_restart_successor(
         driver.release_supervision(&handle.alloc);
     }
     retire_guest_network_lease(alloc_id, guest_network);
-    mtls_lifecycle.stop_alloc(alloc_id).await?;
-    teardown_for_dispatch(alloc_id, guest_network, host).await?;
-    Ok(())
+    // Both effects are attempted; the first error is the outcome, so a failed
+    // mTLS stop never leaves the structural teardown undone.
+    let stopped = mtls_lifecycle.stop_alloc(alloc_id).await.map_err(ShimError::from);
+    let torn_down = teardown_for_dispatch(alloc_id, guest_network, host).await;
+    if let (Err(stop_error), Err(teardown_error)) = (&stopped, &torn_down) {
+        tracing::error!(
+            name: "restart.successor.unwind.failed",
+            alloc = %alloc_id,
+            primary = %stop_error,
+            cleanup = %teardown_error,
+            "the successor's mTLS stop failed and its structural teardown also failed"
+        );
+    }
+    stopped.and(torn_down)
 }
 
 /// Complete one exact-old predecessor cleanup attempt after the successor
@@ -2141,26 +2139,31 @@ async fn dispatch_single(
                 // failure never suppresses the row and is returned after it.
                 retire_guest_network_lease(&alloc_id, guest_network);
                 let teardown = teardown_for_dispatch(&alloc_id, guest_network, host).await;
-                let record = record_identity_issue_failure(
-                    obs,
-                    bus,
-                    tick,
-                    &alloc_id,
-                    &workload_id,
-                    &node_id,
-                    kind,
-                    lease_address,
-                    pending_row.as_ref().or(prior_row.as_ref()),
-                    &issue_error,
-                )
-                .await;
-                if let (Err(record_error), Err(cleanup_error)) = (&record, &teardown) {
+                let Some(pending) = &pending_row else {
+                    // No `Pending` row exists to end (no guest lease, or a
+                    // non-terminal row stands as the launch record): no row is
+                    // written over it, and the issuance error is the outcome.
+                    if let Err(cleanup_error) = &teardown {
+                        tracing::error!(
+                            name: "launch.identity_issue.cleanup.failed",
+                            alloc = %alloc_id,
+                            primary = %issue_error,
+                            cleanup = %cleanup_error,
+                            "identity issuance failed and the lease teardown also failed"
+                        );
+                    }
+                    return teardown.and(Err(issue_error));
+                };
+                let record =
+                    end_launch_identity_failed(obs, bus, tick, pending, &issue_error).await;
+                if let Err(record_error) = &record {
                     tracing::error!(
-                        name: "launch.identity_issue.cleanup.failed",
+                        name: "launch.identity_issue.record.failed",
                         alloc = %alloc_id,
+                        issue = %issue_error,
                         primary = %record_error,
-                        cleanup = %cleanup_error,
-                        "the identity failure row write failed and the lease teardown also failed"
+                        cleanup = ?teardown.as_ref().err(),
+                        "the identity failure row write failed; the identity issuance error is not otherwise returned"
                     );
                 }
                 return record.and(teardown);
@@ -2219,12 +2222,14 @@ async fn dispatch_single(
                 retire_guest_network_lease(&alloc_id, guest_network);
                 let teardown = teardown_for_dispatch(&alloc_id, guest_network, host).await;
                 if let Some(pending) = &pending_row
-                    && let Err(row_error) = end_abandoned_launch(
+                    && let Err(row_error) = end_launch(
                         obs,
                         bus,
                         tick,
                         pending,
+                        AllocState::Terminated,
                         TransitionReason::LaunchSuperseded,
+                        None,
                     )
                     .await
                 {
@@ -2713,26 +2718,39 @@ async fn dispatch_single(
                             host,
                         )
                         .await;
-                        let record = record_identity_issue_failure(
-                            obs,
-                            bus,
-                            tick,
-                            &successor_alloc_id,
-                            &prior_row.workload_id,
-                            &prior_row.node_id,
-                            kind,
-                            lease_address,
-                            pending_row.as_ref(),
-                            &issue_error,
-                        )
-                        .await;
-                        if let (Err(record_error), Err(cleanup_error)) = (&record, &unwind) {
+                        let Some(pending) = &pending_row else {
+                            // No `Pending` row exists to end: no row is written
+                            // and the issuance error is the successor outcome.
+                            if let Err(cleanup_error) = &unwind {
+                                tracing::error!(
+                                    name: "restart.identity_issue.cleanup.failed",
+                                    alloc = %successor_alloc_id,
+                                    primary = %issue_error,
+                                    cleanup = %cleanup_error,
+                                    "identity issuance failed and the successor unwind also failed"
+                                );
+                            }
+                            return finish_restart(
+                                unwind.and(Err(issue_error)),
+                                &prior_drivers,
+                                &predecessor_handle,
+                                alloc_drivers,
+                                mtls_lifecycle,
+                                guest_network,
+                                host,
+                            )
+                            .await;
+                        };
+                        let record =
+                            end_launch_identity_failed(obs, bus, tick, pending, &issue_error).await;
+                        if let Err(record_error) = &record {
                             tracing::error!(
-                                name: "restart.abort.cleanup.failed",
+                                name: "restart.identity_issue.record.failed",
                                 alloc = %successor_alloc_id,
+                                issue = %issue_error,
                                 primary = %record_error,
-                                cleanup = ?cleanup_error,
-                                "the identity failure row write failed and the successor unwind also failed"
+                                cleanup = ?unwind.as_ref().err(),
+                                "the identity failure row write failed; the identity issuance error is not otherwise returned"
                             );
                         }
                         return finish_restart(
@@ -2859,12 +2877,14 @@ async fn dispatch_single(
                             );
                             let row_outcome = match &pending_row {
                                 Some(pending) => {
-                                    end_abandoned_launch(
+                                    end_launch(
                                         obs,
                                         bus,
                                         tick,
                                         pending,
+                                        AllocState::Terminated,
                                         TransitionReason::LaunchSuperseded,
+                                        None,
                                     )
                                     .await
                                 }
@@ -2877,7 +2897,7 @@ async fn dispatch_single(
                                     name: "restart.superseded.cleanup.failed",
                                     alloc = %successor_alloc_id,
                                     primary = %row_error,
-                                    cleanup = ?cleanup_error,
+                                    cleanup = %cleanup_error,
                                     "the abandoned row write failed and the successor unwind also failed"
                                 );
                             }
@@ -2898,7 +2918,7 @@ async fn dispatch_single(
                                     name: "restart.abort.cleanup.failed",
                                     alloc = %successor_alloc_id,
                                     primary = %other,
-                                    cleanup = ?cleanup_error,
+                                    cleanup = %cleanup_error,
                                     "successor start failure retained as primary after successor unwind failed"
                                 );
                             }
@@ -2954,7 +2974,7 @@ async fn dispatch_single(
                                         name: "restart.successor.cleanup.failed",
                                         alloc = %successor_alloc_id,
                                         primary = %write_error,
-                                        cleanup = ?cleanup_error,
+                                        cleanup = %cleanup_error,
                                         "successor publication failed after successor unwind failed"
                                     );
                                 }
@@ -2991,7 +3011,7 @@ async fn dispatch_single(
                                     name: "restart.successor.cleanup.failed",
                                     alloc = %successor_alloc_id,
                                     primary = %write_error,
-                                    cleanup = ?cleanup_error,
+                                    cleanup = %cleanup_error,
                                     "successor publication failed and successor cleanup was incomplete"
                                 );
                             }
