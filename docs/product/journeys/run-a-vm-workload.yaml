@@ -190,8 +190,27 @@ steps:
       entry: "Frustrated — 'the VM is Running and outbound TCP works, but git and cargo fail with Try again.'"
       exit: "Relieved — 'it resolves like any host, and when it does not, the error is definite and fast.'"
 
+  - id: 8
+    name: "A program in the guest runs virtual machines of its own"
+    command: "overdrive deploy nested-probe.toml (spec carries the nested opt-in); then overdrive workload describe nested-probe"
+    summary: >
+      A workload that needs hardware virtualization declares so in its spec, and
+      only that workload's guest sees the CPU's virtualization extensions: its
+      /dev/kvm passes the KVM API and create-VM probe and it can run Cloud
+      Hypervisor. A VM that did not opt in keeps today's CPU feature set. On a
+      node that cannot provide nested virtualization the opted-in deploy ends in
+      a named failure and never reaches Running. The exit status is still the
+      guest's: a failing inner microVM is reported as the outer workload's failure.
+      Feature: nested-virtualization-for-vm-workloads (GH #347, J-OPS-006). The
+      spec field, the capability model and the security posture are DESIGN's.
+      Details in docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md.
+    emotional_state:
+      entry: "Blocked — 'the dev box is Running but it cannot boot a VM, and I cannot even ask for that.'"
+      exit: "Confident — 'I asked for it, the guest has /dev/kvm, the other VMs are untouched, and a node that cannot nest said so by name.'"
+
 integration_validation:
   shared_artifacts_summary:
+    - "nested opt-in — single source is the workload spec (field and shape are DESIGN's). It decides whether the launcher exposes VMX/SVM to that guest and whether a node that cannot nest refuses the deploy. A guest that did not opt in must be byte-for-byte the CPU feature set it had before this step existed."
     - "guest nameserver — single source is overdrive-init's resolv.conf (one line, the guest gateway). Unchanged by guest-public-dns-resolution; the node responder at that address is the only resolver the guest uses, for mesh and non-mesh names."
     - "guest exit status — produced by the in-guest agent (overdrive-init) over vsock; the ONLY source of ExitKind::CleanExit. The host cloud-hypervisor process's exit status is never the source. Consumed by exit_observer::classify, the restart/backoff reconciler, and `workload describe`."
     - "ready beacon — produced by the in-guest agent over vsock; gates VmDriver::start's return, which is what the action shim maps to AllocState::Running. Moving honesty into start's return keeps the existing shim seam correct rather than adding a parallel readiness path."
@@ -214,7 +233,16 @@ related_features:
   - id: guest-public-dns-resolution
     role: "Adds step 7: a guest resolves public names through its default gateway nameserver (GH #382, J-OPS-005)."
 
+  - id: nested-virtualization-for-vm-workloads
+    role: "Adds step 8: an opted-in guest runs its own VMs through a working /dev/kvm (GH #347, J-OPS-006)."
+
 changelog:
+  - date: 2026-11-29
+    feature: nested-virtualization-for-vm-workloads
+    change: >
+      EXTENDED with step 8 (a guest program runs virtual machines of its own)
+      and the nested opt-in shared artifact, by the DISCUSS wave for GH #347.
+      Maps to the newly minted J-OPS-006. Steps 1-7 unmodified.
   - date: 2026-11-25
     feature: guest-public-dns-resolution
     change: >

@@ -790,7 +790,45 @@ jobs:
       anxiety: Forwarding makes upstream answers untrusted input to mesh addressing, and adds a dependency on the host's resolvers
       habit: Guests keep one nameserver (ADR-0154); mesh naming stays on the node responder
 
+  - id: J-OPS-006
+    title: "Let a program in my VM run virtual machines of its own when I ask for it, and only then"
+    relates_to: [J-OPS-003, J-OPS-005, J-PLAT-006]
+    situation: >
+      When a program inside a VM I deployed with `overdrive deploy` must run
+      virtual machines itself (a dev box that builds and tests a VMM, a runner
+      that boots microVMs), and today its guest CPU has the virtualization
+      extensions masked so it has no working /dev/kvm,
+    motivation: >
+      I want to declare that this VM needs hardware virtualization and have the
+      platform give that guest a working /dev/kvm, while every VM that did not
+      ask keeps exactly the CPU it has today, and an opted-in deploy on a node
+      that cannot nest tells me so by name,
+    outcome: >
+      so the workload behaves as it would on an ordinary host, an engineer can
+      develop and test the VM driver from inside a dev box on an Overdrive node,
+      and I never give every VM an ability only some need.
+    source: GH #347; docs/research/platform/herdr-dev-environment-in-microvm-research.md gaps 8 and 14; nested-virtualization-for-vm-workloads DISCUSS (2026-11-29)
+    served_by_phase: nested-virtualization-for-vm-workloads
+    status: active
+    dimensions:
+      functional: An opted-in guest passes the KVM API and create-VM probe and boots an inner microVM; a guest that did not opt in is unchanged
+      emotional: Confidence that nested capability is opt-in and that a Running guest really has what was asked for
+      social: A dev box that can run the VM-driver lane without borrowing the metal box for every iteration
+    four_forces:
+      push: The guest CPU hides VMX/SVM, so a VM cannot run a VM, and the kvm-tests probe aborts every run in such a guest
+      pull: Declare the need once; the guest gets /dev/kvm and the lane runs from the dev box
+      anxiety: Exposing virtualization extensions widens what a guest can do with the host's KVM; a nested result could be mistaken for native evidence
+      habit: Native evidence runs stay on the metal box; guests keep today's CPU feature set unless they opt in
+
 changelog:
+  - date: 2026-11-29
+    change: >
+      Added J-OPS-006 for nested-virtualization-for-vm-workloads (GH #347),
+      authored by the DISCUSS wave from the issue and the herdr dev-box
+      research, not external customer research. Minted rather than elevated:
+      the progress (a guest runs its own VMs) and the failure mode (a Running
+      guest with no usable /dev/kvm) differ from J-OPS-003 (lifecycle honesty)
+      and J-OPS-005 (public names). No existing job contract changed.
   - date: 2026-11-25
     change: >
       Added J-OPS-005 for guest-public-dns-resolution (GH #382), authored by the

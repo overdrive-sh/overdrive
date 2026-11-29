@@ -24,6 +24,7 @@ persona:
       - Adding, renaming or moving an integration test that must run in a specific Metal isolation (metal-test-placement-attribute, 2026-11-13)
       - A design choice or a primitive's cost needs an end-to-end native number (native-benchmark-program, 2026-11-16)
       - The component to measure runs inside a workload VM in production, so a host number does not describe it (guest-benchmark-substrate, 2026-11-19)
+      - Working inside a dev-box VM on an Overdrive node, the kvm-tests lane aborts at the virtualization probe although the guest has a working /dev/kvm (nested-virtualization-for-vm-workloads, 2026-11-29)
   motivations:
     functional: Verify changes concurrently without source, resource or evidence interference
     emotional: Trust each result without waiting on an unrelated invocation
@@ -32,4 +33,4 @@ persona:
     start: Frustrated by unrelated serialization and uncertain result ownership
     middle: Focused on each invocation's source, run id and guest output
     end: Confident to continue or revise each change from its own retained result
-  related_jobs: [J-PLAT-006, J-PLAT-007, J-PLAT-008]
+  related_jobs: [J-PLAT-006, J-PLAT-007, J-PLAT-008, J-OPS-006]
