@@ -2097,9 +2097,6 @@ async fn restart_arm_admission_refusal_releases_the_predecessor_and_the_next_tic
 /// over the resulting rows, the View and the pool is true (no row, pool at the
 /// cap). The predicate is a scaffold today.
 #[tokio::test]
-#[should_panic(
-    expected = "the wait predicate must be true after an admission refusal: it panicked: RED scaffold: start_blocked_only_by_capacity is not implemented"
-)]
 async fn after_a_start_arm_admission_refusal_the_wait_predicate_is_true() {
     let driver = Arc::new(SimDriver::new(DriverType::Vm));
     let rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
@@ -2125,9 +2122,6 @@ async fn after_a_start_arm_admission_refusal_the_wait_predicate_is_true() {
 /// wait predicate is true. The predecessor row is production-authored: a
 /// first launch the driver rejected.
 #[tokio::test]
-#[should_panic(
-    expected = "the wait predicate must be true after an admission refusal: it panicked: RED scaffold: start_blocked_only_by_capacity is not implemented"
-)]
 async fn after_a_restart_arm_admission_refusal_the_wait_predicate_is_true() {
     let driver = Arc::new(SimDriver::new(DriverType::Vm));
     let rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;

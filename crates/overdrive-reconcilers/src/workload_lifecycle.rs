@@ -1774,8 +1774,6 @@ pub fn generation_replacement_pending(
 /// attachments are at the cap, the current row (if any) holds no lease, and
 /// the class of the current row would otherwise be (re)started; the arms are
 /// in `feature-delta.md` § "Operator surface: a workload waiting for capacity".
-///
-/// SCAFFOLD: true — DISTILL RED scaffold.
 #[must_use]
 pub fn start_blocked_only_by_capacity(
     kind: WorkloadKind,
@@ -1785,8 +1783,51 @@ pub fn start_blocked_only_by_capacity(
     desired_generation: u64,
     observation: &overdrive_core::traits::GuestAttachmentObservation,
 ) -> bool {
-    let _ = (kind, run_desired, rows, view, desired_generation, observation);
-    panic!("RED scaffold: start_blocked_only_by_capacity is not implemented (ADR-0336)")
+    let kind_starts = match kind {
+        WorkloadKind::Service | WorkloadKind::Job => true,
+        WorkloadKind::Schedule => false,
+    };
+    if !kind_starts || !run_desired {
+        return false;
+    }
+    if rows.iter().any(|row| row.state == AllocState::Running) {
+        return false;
+    }
+    let current = current_alloc(rows);
+    if current.is_some_and(|row| row.state == AllocState::Draining) {
+        return false;
+    }
+    if !observation.occupancy.at_cap() {
+        return false;
+    }
+    let Some(current) = current else {
+        return true;
+    };
+    if observation.leases.contains_key(&current.alloc_id) {
+        return false;
+    }
+    let ran = last_ran_alloc(rows);
+    let pending = generation_replacement_pending(view, desired_generation, ran);
+    if kind == WorkloadKind::Job && rows.iter().any(|row| is_natural_exit(row)) {
+        return false;
+    }
+    if is_operator_stopped(current) {
+        return pending;
+    }
+    if is_intentionally_stopped(current) {
+        return true;
+    }
+    if is_restartable(current) {
+        return restart_after_failure(
+            kind,
+            run_desired,
+            current,
+            ran,
+            basis_attempts(view, ran),
+            pending,
+        );
+    }
+    false
 }
 
 /// Whether `WorkloadLifecycle` places a successor (`RestartAllocation`) for

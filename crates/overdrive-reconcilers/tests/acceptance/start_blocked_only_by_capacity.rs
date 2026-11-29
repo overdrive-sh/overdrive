@@ -378,9 +378,6 @@ fn job(class: &'static str, current: Class) -> Scenario {
 /// No row yet (a first placement or a first restart's fresh start): waiting
 /// whenever the pool is at the cap, pending or not.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a workload with no row (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_workload_with_no_row_waits_at_the_cap() {
     let scenario = Scenario {
         class: "a workload with no row",
@@ -396,9 +393,6 @@ fn a_workload_with_no_row_waits_at_the_cap() {
 
 /// A crashed row under budget: the restart is delayed only by capacity.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a crashed row under the restart budget (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_crashed_row_under_budget_waits_at_the_cap() {
     service("a crashed row under the restart budget", Class::Crashed).expect(|_| true);
 }
@@ -406,9 +400,6 @@ fn a_crashed_row_under_budget_waits_at_the_cap() {
 /// A row at the restart ceiling is blocked for good; a pending generation
 /// reopens it (a generation replacement is uncharged).
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a crashed row at the restart ceiling (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
     let mut scenario = service("a crashed row at the restart ceiling", Class::Crashed);
     scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
@@ -417,9 +408,6 @@ fn a_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
 
 /// `BackoffExhausted` is blocked for good; a pending generation reopens it.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a BackoffExhausted row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_backoff_exhausted_row_waits_only_once_a_generation_is_pending() {
     let mut scenario = service("a BackoffExhausted row", Class::BackoffExhausted);
     scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
@@ -428,9 +416,6 @@ fn a_backoff_exhausted_row_waits_only_once_a_generation_is_pending() {
 
 /// The other terminal the ceiling produces (`ServiceFailed`) behaves the same.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a ServiceFailed row at the ceiling (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_service_failed_row_waits_only_once_a_generation_is_pending() {
     let mut scenario = service("a ServiceFailed row at the ceiling", Class::ServiceFailed);
     scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
@@ -440,9 +425,6 @@ fn a_service_failed_row_waits_only_once_a_generation_is_pending() {
 /// An operator-stopped row (the veto): blocked for good unless a generation is
 /// pending (a `workload restart` after the stop).
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify an operator-stopped row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn an_operator_stopped_current_row_waits_only_once_a_generation_is_pending() {
     for class in [Class::OperatorStoppedByShim, Class::OperatorStoppedByObserver] {
         service("an operator-stopped row", class).expect(|generation_pending| generation_pending);
@@ -452,9 +434,6 @@ fn an_operator_stopped_current_row_waits_only_once_a_generation_is_pending() {
 /// `Stopped { SystemGc }` is neither vetoed nor restartable: it falls through to
 /// a fresh placement, which the cap delays.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a system-GC row (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_system_gc_row_waits() {
     service("a system-GC row", Class::SystemGc).expect(|_| true);
 }
@@ -462,9 +441,6 @@ fn a_system_gc_row_waits() {
 /// `Stopped { LivenessProbe }` consumes restart budget like a crash: under
 /// budget it waits.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a liveness-killed row under budget (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_liveness_killed_row_under_budget_waits() {
     service("a liveness-killed row under budget", Class::LivenessKilled).expect(|_| true);
 }
@@ -472,9 +448,6 @@ fn a_liveness_killed_row_under_budget_waits() {
 /// `Stopped { StartupProbe }` consumes restart budget like a crash: under
 /// budget it waits.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a startup-probe-killed row under budget (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_startup_probe_killed_row_under_budget_waits() {
     service("a startup-probe-killed row under budget", Class::StartupKilled).expect(|_| true);
 }
@@ -482,9 +455,6 @@ fn a_startup_probe_killed_row_under_budget_waits() {
 /// A startup-probe-killed row at the restart ceiling is blocked for good; a
 /// pending generation reopens it.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a startup-probe-killed row at the ceiling (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_startup_probe_killed_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
     let mut scenario = service("a startup-probe-killed row at the ceiling", Class::StartupKilled);
     scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
@@ -493,9 +463,6 @@ fn a_startup_probe_killed_row_at_the_ceiling_waits_only_once_a_generation_is_pen
 
 /// A platform-reclaimed row is exempt from the ceiling: it waits even at it.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a platform-reclaimed row at the ceiling (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_platform_reclaimed_row_waits_even_at_the_ceiling() {
     let mut scenario = service("a platform-reclaimed row at the ceiling", Class::Reclaimed);
     scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
@@ -507,9 +474,6 @@ fn a_platform_reclaimed_row_waits_even_at_the_ceiling() {
 /// row. An abandoned current row beside a crashed row that ran, under budget,
 /// waits at the cap; the abandoned row's own (absent) count is not read.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify an abandoned current row beside a crashed row under budget (held 16384 of 16384, generation pending: false) as true"
-)]
 fn an_abandoned_current_row_beside_a_crashed_row_under_budget_waits() {
     for abandoned in [Class::AbandonedSuperseded, Class::AbandonedLost] {
         let scenario = Scenario {
@@ -532,9 +496,6 @@ fn an_abandoned_current_row_beside_a_crashed_row_under_budget_waits() {
 /// beside an abandoned current row (count 0) is blocked for good; a pending
 /// generation reopens it.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify an abandoned current row beside a crashed row at the ceiling (held 16384 of 16384, generation pending: false) as false"
-)]
 fn an_abandoned_current_row_beside_a_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
     let scenario = Scenario {
         class: "an abandoned current row beside a crashed row at the ceiling",
@@ -555,9 +516,6 @@ fn an_abandoned_current_row_beside_a_row_at_the_ceiling_waits_only_once_a_genera
 /// row under budget beside an abandoned row whose reserved count is at the ceiling
 /// still waits.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a crashed row under budget beside an abandoned row reserved at the ceiling (held 16384 of 16384, generation pending: false) as true"
-)]
 fn an_abandoned_rows_reserved_count_is_not_the_restart_count() {
     let scenario = Scenario {
         class: "a crashed row under budget beside an abandoned row reserved at the ceiling",
@@ -579,9 +537,6 @@ fn an_abandoned_rows_reserved_count_is_not_the_restart_count() {
 /// serves the old one, so the generation is still pending and reopens the ceiling.
 /// Reading the abandoned row would call it handled and stay blocked.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify an abandoned replacement beside a crashed row at the ceiling (held 16384 of 16384, generation pending: false) as false"
-)]
 fn the_pending_read_is_on_the_row_that_ran_not_the_abandoned_replacement() {
     let scenario = Scenario {
         class: "an abandoned replacement beside a crashed row at the ceiling",
@@ -601,9 +556,6 @@ fn the_pending_read_is_on_the_row_that_ran_not_the_abandoned_replacement() {
 /// Only abandoned rows (no row ran): nothing exited, so a Job and a Service both
 /// are relaunched, and the cap delays it. An abandoned row is not a natural exit.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a workload whose only row is an abandoned launch (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_workload_whose_only_row_is_an_abandoned_launch_waits() {
     for kind in [WorkloadKind::Service, WorkloadKind::Job] {
         let scenario = Scenario {
@@ -623,9 +575,6 @@ fn a_workload_whose_only_row_is_an_abandoned_launch_waits() {
 /// the current row: the natural-exit arm scans every active row, so it finished
 /// and never waits.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a Completed Job row beside an abandoned current row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_completed_job_row_beside_an_abandoned_current_row_never_waits() {
     let scenario = Scenario {
         class: "a Completed Job row beside an abandoned current row",
@@ -649,9 +598,6 @@ fn a_completed_job_row_beside_an_abandoned_current_row_never_waits() {
 /// exit observer (reason `Stopped { Operator }`, no terminal). Feature-delta
 /// "Operator surface" item 5 (`generation_replacement_pending`'s finished-Job exception).
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a finished Job (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_finished_job_never_waits_even_with_the_generation_bumped() {
     for class in [
         Class::Completed,
@@ -666,18 +612,12 @@ fn a_finished_job_never_waits_even_with_the_generation_bumped() {
 /// The Job natural-exit arm scans every active row: a Job whose crashed row has
 /// no terminal yet (the reconciler finalises it, it never restarts) does not wait.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a Job with a natural-exit row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_job_with_a_natural_exit_row_never_waits() {
     job("a Job with a natural-exit row", Class::Crashed).expect(|_| false);
 }
 
 /// A Job with no row yet (a first placement) waits at the cap, like a Service.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a Job with no row (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_job_with_no_row_waits_at_the_cap() {
     let scenario = Scenario {
         class: "a Job with no row",
@@ -694,9 +634,6 @@ fn a_job_with_no_row_waits_at_the_cap() {
 /// A Job whose current row was platform-reclaimed (no terminal, the intent still
 /// stands) is not a natural exit: it waits at the cap.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a Job whose current row was platform-reclaimed (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_job_whose_current_row_was_platform_reclaimed_waits() {
     job("a Job whose current row was platform-reclaimed", Class::Reclaimed).expect(|_| true);
 }
@@ -704,9 +641,6 @@ fn a_job_whose_current_row_was_platform_reclaimed_waits() {
 /// A Job whose current row is `Stopped { SystemGc }` is neither vetoed nor
 /// restartable: it falls through to a fresh placement, which the cap delays.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a Job whose current row is system-GC (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_job_whose_current_row_is_system_gc_waits() {
     job("a Job whose current row is system-GC", Class::SystemGc).expect(|_| true);
 }
@@ -715,9 +649,6 @@ fn a_job_whose_current_row_is_system_gc_waits() {
 /// historical `Completed` row beside a reclaimed current row means the Job
 /// finished, so it never waits.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a historical Completed Job row beside a reclaimed current row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_historical_completed_job_row_beside_a_reclaimed_current_row_never_waits() {
     let scenario = Scenario {
         class: "a historical Completed Job row beside a reclaimed current row",
@@ -737,9 +668,6 @@ fn a_historical_completed_job_row_beside_a_reclaimed_current_row_never_waits() {
 /// A leased current row at the cap is the reconciler's row-neutral reclaim
 /// pass (shown as `network_cleanup_pending`): progress, not a wait.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a leased current row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_leased_current_row_is_reclaim_progress_not_a_wait() {
     for lease in [GuestAttachmentLease::Admitted, GuestAttachmentLease::Retiring] {
         let mut scenario = service("a leased current row", Class::Crashed);
@@ -751,9 +679,6 @@ fn a_leased_current_row_is_reclaim_progress_not_a_wait() {
 /// A lease on a historical row does not make the current row leased: the
 /// current row's own lease is the test.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a crashed current row beside a leased historical row (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_lease_on_a_historical_row_does_not_make_the_current_row_leased() {
     let scenario = Scenario {
         class: "a crashed current row beside a leased historical row",
@@ -772,9 +697,6 @@ fn a_lease_on_a_historical_row_does_not_make_the_current_row_leased() {
 
 /// A stopped workload (the stop sentinel is present) never waits.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a stopped workload (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_stopped_workload_never_waits() {
     let mut scenario = service("a stopped workload", Class::Crashed);
     scenario.run_desired = false;
@@ -783,18 +705,12 @@ fn a_stopped_workload_never_waits() {
 
 /// A `Running` current row is not waiting for anything.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a running workload (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_running_workload_never_waits() {
     service("a running workload", Class::Running).expect(|_| false);
 }
 
 /// Any active `Running` row, historical or not, means the workload is running.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a running row beside a newer crashed row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_running_historical_row_beside_a_newer_crashed_row_never_waits() {
     let scenario = Scenario {
         class: "a running row beside a newer crashed row",
@@ -813,9 +729,6 @@ fn a_running_historical_row_beside_a_newer_crashed_row_never_waits() {
 
 /// A `Draining` current row is being torn down; the reconciler leaves it alone.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a draining current row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_draining_current_row_never_waits() {
     service("a draining current row", Class::Draining).expect(|_| false);
 }
@@ -823,9 +736,6 @@ fn a_draining_current_row_never_waits() {
 /// The Draining test reads the current row only: a `Draining` historical row
 /// beside a newer crashed current row does NOT block the wait.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a draining historical row beside a newer crashed row (held 16384 of 16384, generation pending: false) as true"
-)]
 fn a_draining_historical_row_beside_a_newer_crashed_row_waits() {
     let scenario = Scenario {
         class: "a draining historical row beside a newer crashed row",
@@ -845,18 +755,12 @@ fn a_draining_historical_row_beside_a_newer_crashed_row_waits() {
 /// The "anything else" arm: a `Pending` current row (a launch the reconciler
 /// does not restart) is not a wait.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a pending-state current row (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_pending_state_current_row_never_waits() {
     service("a pending-state current row", Class::Pending).expect(|_| false);
 }
 
 /// A Schedule never waits: `describe` rejects it and it has no start rule here.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must classify a Schedule (held 16384 of 16384, generation pending: false) as false"
-)]
 fn a_schedule_never_waits() {
     let scenario = Scenario {
         class: "a Schedule",
@@ -873,9 +777,6 @@ fn a_schedule_never_waits() {
 /// Retiring leases still occupy the cap (ADR-0133): `held` is compared whole,
 /// `retiring` is not subtracted from it.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must count retiring leases toward held (held 16384, retiring 0)"
-)]
 fn retiring_leases_count_toward_held() {
     let scenario = Scenario {
         class: "a workload with no row",
@@ -1153,17 +1054,10 @@ fn predicate(generated: &Generated, observation: &GuestAttachmentObservation) ->
 }
 
 proptest! {
-    // PENDING cases fail by design today; do not persist their seeds into the repo. Drop this
-    // setting together with the `should_panic` markers at the activation step.
-    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
-
     /// (a) Whenever the predicate says "blocked only by capacity", the
     /// reconciler emits no `StartAllocation` / `RestartAllocation` at that
     /// observation: the line `describe` shows is never contradicted by a start.
     #[test]
-    #[should_panic(
-        expected = "start_blocked_only_by_capacity must agree with the reconciler: blocked means no start (the predicate returned no verdict)"
-    )]
     fn a_blocked_workload_is_never_started(
         generated in generated_strategy(),
         held in prop_oneof![Just(CAP - 1), Just(CAP), Just(CAP + 1)],
@@ -1189,9 +1083,6 @@ proptest! {
     /// elapsed makes the reconciler emit exactly one start: capacity is the only
     /// thing in the way.
     #[test]
-    #[should_panic(
-        expected = "start_blocked_only_by_capacity must agree with the reconciler: a freed slot starts the workload (the predicate returned no verdict)"
-    )]
     fn freeing_one_slot_starts_a_blocked_workload(
         generated in generated_strategy(),
         held in prop_oneof![Just(CAP), Just(CAP + 1)],
@@ -1221,9 +1112,6 @@ proptest! {
     /// `network_cleanup_pending`) and a `Pending` current row (a launch the
     /// reconciler does not restart) are outside the claim.
     #[test]
-    #[should_panic(
-        expected = "start_blocked_only_by_capacity must agree with the reconciler: a withheld start that a freed slot releases is blocked (the predicate returned no verdict)"
-    )]
     fn a_start_a_freed_slot_releases_is_a_blocked_workload(
         generated in generated_strategy(),
         held in prop_oneof![Just(CAP), Just(CAP + 1)],
@@ -1313,9 +1201,6 @@ fn the_agreement_generator_reaches_starts_withheld_starts_and_released_starts() 
 /// `blocked == Some(true)` branches of (a) and (b) are reached and the verdict
 /// is not constant.
 #[test]
-#[should_panic(
-    expected = "start_blocked_only_by_capacity must be reached with both verdicts by the agreement generator (the predicate returned no verdict)"
-)]
 fn the_agreement_generator_reaches_both_predicate_verdicts() {
     let (mut blocked, mut free) = (0_u32, 0_u32);
     for (generated, held) in ensemble() {
