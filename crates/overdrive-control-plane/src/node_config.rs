@@ -50,28 +50,85 @@ pub async fn load_node_config(
     let text = tokio::fs::read_to_string(path)
         .await
         .map_err(|e| NodeConfigError::refused(path, e.to_string()))?;
-    apply_sections(&text, base).map_err(|cause| NodeConfigError::refused(path, cause))
+    apply_sections(&text, base).map_err(|refusal| NodeConfigError::from_refusal(path, refusal))
 }
 
 impl NodeConfigError {
     fn refused(path: &Path, cause: String) -> Self {
         Self { path: path.to_path_buf(), section: None, key: None, cause }
     }
+
+    fn from_refusal(path: &Path, refusal: SectionRefusal) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            section: refusal.section,
+            key: refusal.key,
+            cause: refusal.cause,
+        }
+    }
 }
 
-fn apply_sections(text: &str, mut config: ServerConfig) -> Result<ServerConfig, String> {
-    let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
-    config.node = overdrive_worker::parse_node_section(text).map_err(|e| e.to_string())?;
+/// What a section parser refused, before it is tied to the file's path.
+struct SectionRefusal {
+    section: Option<String>,
+    key: Option<String>,
+    cause: String,
+}
+
+impl SectionRefusal {
+    fn named(section: &str, key: Option<&str>, cause: String) -> Self {
+        Self { section: Some(section.to_owned()), key: key.map(str::to_owned), cause }
+    }
+
+    fn unnamed(cause: String) -> Self {
+        Self { section: None, key: None, cause }
+    }
+
+    fn from_node(error: overdrive_worker::NodeSectionError) -> Self {
+        match error {
+            overdrive_worker::NodeSectionError::Malformed { cause } => {
+                Self::named("node", None, cause)
+            }
+            overdrive_worker::NodeSectionError::InvalidValue { key, cause } => {
+                Self::named("node", Some(key), cause)
+            }
+        }
+    }
+
+    /// A `ControlPlaneError::Validation` from a `[dataplane]` or `[vsock]`
+    /// parser: the section is the first segment of its `field`, the key the
+    /// rest. Any other variant keeps the given section and its own text.
+    fn from_validation(section: &str, error: ControlPlaneError) -> Self {
+        match error {
+            ControlPlaneError::Validation { message, field } => {
+                let key = field
+                    .as_deref()
+                    .and_then(|field| field.strip_prefix(section))
+                    .and_then(|rest| rest.strip_prefix('.'));
+                Self::named(section, key, message)
+            }
+            other => Self::named(section, None, other.to_string()),
+        }
+    }
+}
+
+fn apply_sections(text: &str, mut config: ServerConfig) -> Result<ServerConfig, SectionRefusal> {
+    let table: toml::Table =
+        toml::from_str(text).map_err(|e| SectionRefusal::unnamed(e.to_string()))?;
+    config.node = overdrive_worker::parse_node_section(text).map_err(SectionRefusal::from_node)?;
     if table.contains_key("dataplane") {
-        config.dataplane =
-            Some(crate::dataplane_config::parse_dataplane_section(text).map_err(|e| e.to_string())?);
+        config.dataplane = Some(
+            crate::dataplane_config::parse_dataplane_section(text)
+                .map_err(|e| SectionRefusal::from_validation("dataplane", e))?,
+        );
         if let Some(range) = crate::vip_allocator_config::parse_vip_allocator_section(text)
-            .map_err(|e| e.to_string())?
+            .map_err(|e| SectionRefusal::named("dataplane", Some("vip_allocator"), e.to_string()))?
         {
             config.vip_range = range;
         }
     }
-    config.vsock_ports = parse_vsock_section(text).map_err(|e| e.to_string())?;
+    config.vsock_ports =
+        parse_vsock_section(text).map_err(|e| SectionRefusal::from_validation("vsock", e))?;
     Ok(config)
 }
 

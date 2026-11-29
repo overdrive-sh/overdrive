@@ -130,7 +130,6 @@ async fn a_file_declaring_nested_virtualization_offers_it() {
 /// AC-3 (Sad): an invalid `[vsock]` port refuses, naming the section and the key and the path.
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
-#[should_panic(expected = "the loader must refuse a reserved [vsock] beacon_port")]
 async fn sad_a_reserved_vsock_port_refuses_naming_the_section_and_key() {
     let (path, result) = load("[vsock]\nbeacon_port = 80\n").await;
     let error = refused(result, "a reserved [vsock] beacon_port");
@@ -154,7 +153,6 @@ async fn sad_a_reserved_vsock_port_refuses_naming_the_section_and_key() {
 /// observation write.
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
-#[should_panic(expected = "the loader must refuse an invalid [node] id")]
 async fn sad_an_invalid_node_id_refuses_naming_the_section_and_key() {
     let (_path, result) = load("[node]\nid = \"edge 1\"\n").await;
     let error = refused(result, "an invalid [node] id");
@@ -173,9 +171,6 @@ async fn sad_an_invalid_node_id_refuses_naming_the_section_and_key() {
 /// AC-3 (Sad): a `[node]` key of the wrong type refuses naming the section (the key is in the cause).
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
-#[should_panic(
-    expected = "the loader must refuse a string where nested_virtualization is a boolean"
-)]
 async fn sad_a_wrongly_typed_nested_declaration_refuses_naming_the_section() {
     let (_path, result) = load("[node]\nnested_virtualization = \"true\"\n").await;
     let error = refused(result, "a string where nested_virtualization is a boolean");
@@ -196,7 +191,6 @@ async fn sad_a_wrongly_typed_nested_declaration_refuses_naming_the_section() {
 /// AC-3 (Sad): a `[dataplane]` section missing a required key refuses naming `[dataplane]`.
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
-#[should_panic(expected = "the loader must refuse a [dataplane] section without backend_iface")]
 async fn sad_an_incomplete_dataplane_section_refuses_naming_the_section() {
     let (_path, result) = load("[dataplane]\nclient_iface = \"eth0\"\n").await;
     let error = refused(result, "a [dataplane] section without backend_iface");
