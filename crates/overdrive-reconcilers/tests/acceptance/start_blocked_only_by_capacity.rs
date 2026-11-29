@@ -131,8 +131,18 @@ enum Class {
     Crashed,
     /// `Terminated`, `Stopped { PlatformReclaimed }`, no terminal.
     Reclaimed,
-    /// `Terminated`, `Stopped { Operator }` reason and terminal.
-    OperatorStopped,
+    /// The action shim's operator stop (ADR-0037 section 4): `Terminated`, reason
+    /// `Stopped { Reconciler }`, terminal `Stopped { Operator }`.
+    OperatorStoppedByShim,
+    /// The exit observer's operator stop: `Terminated`, reason
+    /// `Stopped { Operator }`, no terminal (H3: finished whichever writer recorded it).
+    OperatorStoppedByObserver,
+    /// A launch that ended before it ran (ADR-0355): `Terminated`, reason
+    /// `LaunchSuperseded`, no terminal. Never the count basis.
+    AbandonedSuperseded,
+    /// A launch a lost control plane left `Pending` (ADR-0355): `Terminated`, reason
+    /// `LaunchLostWithControlPlane`, no terminal.
+    AbandonedLost,
     /// `Terminated`, `Stopped { SystemGc }` reason and terminal.
     SystemGc,
     /// `Terminated`, `Stopped { LivenessProbe }` reason and terminal.
@@ -168,11 +178,22 @@ fn row(suffix: u32, kind: WorkloadKind, class: Class) -> AllocStatusRow {
             Some(TransitionReason::Stopped { by: StoppedBy::PlatformReclaimed }),
             None,
         ),
-        Class::OperatorStopped => (
+        Class::OperatorStoppedByShim => (
             AllocState::Terminated,
-            Some(TransitionReason::Stopped { by: StoppedBy::Operator }),
+            Some(TransitionReason::Stopped { by: StoppedBy::Reconciler }),
             Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
         ),
+        Class::OperatorStoppedByObserver => (
+            AllocState::Terminated,
+            Some(TransitionReason::Stopped { by: StoppedBy::Operator }),
+            None,
+        ),
+        Class::AbandonedSuperseded => {
+            (AllocState::Terminated, Some(TransitionReason::LaunchSuperseded), None)
+        }
+        Class::AbandonedLost => {
+            (AllocState::Terminated, Some(TransitionReason::LaunchLostWithControlPlane), None)
+        }
         Class::SystemGc => (
             AllocState::Terminated,
             Some(TransitionReason::Stopped { by: StoppedBy::SystemGc }),
@@ -258,6 +279,9 @@ struct Scenario {
     attempts: Vec<(u32, u32)>,
     /// Allocation suffixes holding a guest-network lease.
     leases: Vec<(u32, GuestAttachmentLease)>,
+    /// `view.issued_generation` overrides per allocation suffix: `(suffix, n)`
+    /// serves generation `ISSUED + n` (the default is `ISSUED`).
+    issued_offset: Vec<(u32, u64)>,
 }
 
 /// The generation an issued id serves; a pending generation is one above it.
@@ -268,6 +292,9 @@ impl Scenario {
         let mut view = WorkloadLifecycleView::default();
         for row in &self.rows {
             view.issued_generation.insert(row.alloc_id.clone(), ISSUED);
+        }
+        for (suffix, offset) in &self.issued_offset {
+            view.issued_generation.insert(aid(*suffix), ISSUED + offset);
         }
         for (suffix, attempts) in &self.attempts {
             view.restart_counts.insert(aid(*suffix), *attempts);
@@ -328,6 +355,7 @@ fn service(class: &'static str, current: Class) -> Scenario {
         rows: vec![row(0, WorkloadKind::Service, current)],
         attempts: vec![(0, 1)],
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     }
 }
 
@@ -339,6 +367,7 @@ fn job(class: &'static str, current: Class) -> Scenario {
         rows: vec![row(0, WorkloadKind::Job, current)],
         attempts: vec![(0, 1)],
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     }
 }
 
@@ -360,6 +389,7 @@ fn a_workload_with_no_row_waits_at_the_cap() {
         rows: Vec::new(),
         attempts: Vec::new(),
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     };
     scenario.expect(|_| true);
 }
@@ -414,8 +444,9 @@ fn a_service_failed_row_waits_only_once_a_generation_is_pending() {
     expected = "start_blocked_only_by_capacity must classify an operator-stopped row (held 16384 of 16384, generation pending: false) as false"
 )]
 fn an_operator_stopped_current_row_waits_only_once_a_generation_is_pending() {
-    service("an operator-stopped row", Class::OperatorStopped)
-        .expect(|generation_pending| generation_pending);
+    for class in [Class::OperatorStoppedByShim, Class::OperatorStoppedByObserver] {
+        service("an operator-stopped row", class).expect(|generation_pending| generation_pending);
+    }
 }
 
 /// `Stopped { SystemGc }` is neither vetoed nor restartable: it falls through to
@@ -471,15 +502,163 @@ fn a_platform_reclaimed_row_waits_even_at_the_ceiling() {
     scenario.expect(|_| true);
 }
 
-/// H1: a Job that completed or failed, or was operator-stopped (its row carries
-/// the terminal), never waits, and the generation bumped changes nothing: a
-/// `restart` of a finished Job is a no-op.
+/// Count basis (feature-delta "Operator surface" item 5, ADR-0355, RB-13): the
+/// pending read and the restart count use the newest row that RAN, not the newest
+/// row. An abandoned current row beside a crashed row that ran, under budget,
+/// waits at the cap; the abandoned row's own (absent) count is not read.
+#[test]
+#[should_panic(
+    expected = "start_blocked_only_by_capacity must classify an abandoned current row beside a crashed row under budget (held 16384 of 16384, generation pending: false) as true"
+)]
+fn an_abandoned_current_row_beside_a_crashed_row_under_budget_waits() {
+    for abandoned in [Class::AbandonedSuperseded, Class::AbandonedLost] {
+        let scenario = Scenario {
+            class: "an abandoned current row beside a crashed row under budget",
+            kind: WorkloadKind::Service,
+            run_desired: true,
+            rows: vec![
+                row(0, WorkloadKind::Service, Class::Crashed),
+                row(1, WorkloadKind::Service, abandoned),
+            ],
+            attempts: vec![(0, 1)],
+            leases: Vec::new(),
+            issued_offset: Vec::new(),
+        };
+        scenario.expect(|_| true);
+    }
+}
+
+/// The restart count is read from the row that ran: a crashed row at the ceiling
+/// beside an abandoned current row (count 0) is blocked for good; a pending
+/// generation reopens it.
+#[test]
+#[should_panic(
+    expected = "start_blocked_only_by_capacity must classify an abandoned current row beside a crashed row at the ceiling (held 16384 of 16384, generation pending: false) as false"
+)]
+fn an_abandoned_current_row_beside_a_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
+    let scenario = Scenario {
+        class: "an abandoned current row beside a crashed row at the ceiling",
+        kind: WorkloadKind::Service,
+        run_desired: true,
+        rows: vec![
+            row(0, WorkloadKind::Service, Class::Crashed),
+            row(1, WorkloadKind::Service, Class::AbandonedSuperseded),
+        ],
+        attempts: vec![(0, RESTART_BACKOFF_CEILING), (1, 0)],
+        leases: Vec::new(),
+        issued_offset: Vec::new(),
+    };
+    scenario.expect(|generation_pending| generation_pending);
+}
+
+/// The converse: the abandoned current row's own count is not the basis. A crashed
+/// row under budget beside an abandoned row whose reserved count is at the ceiling
+/// still waits.
+#[test]
+#[should_panic(
+    expected = "start_blocked_only_by_capacity must classify a crashed row under budget beside an abandoned row reserved at the ceiling (held 16384 of 16384, generation pending: false) as true"
+)]
+fn an_abandoned_rows_reserved_count_is_not_the_restart_count() {
+    let scenario = Scenario {
+        class: "a crashed row under budget beside an abandoned row reserved at the ceiling",
+        kind: WorkloadKind::Service,
+        run_desired: true,
+        rows: vec![
+            row(0, WorkloadKind::Service, Class::Crashed),
+            row(1, WorkloadKind::Service, Class::AbandonedSuperseded),
+        ],
+        attempts: vec![(0, 1), (1, RESTART_BACKOFF_CEILING)],
+        leases: Vec::new(),
+        issued_offset: Vec::new(),
+    };
+    scenario.expect(|_| true);
+}
+
+/// The pending read is on the row that ran: the abandoned current row serves the
+/// bumped generation (its issue was abandoned), the crashed row that ran still
+/// serves the old one, so the generation is still pending and reopens the ceiling.
+/// Reading the abandoned row would call it handled and stay blocked.
+#[test]
+#[should_panic(
+    expected = "start_blocked_only_by_capacity must classify an abandoned replacement beside a crashed row at the ceiling (held 16384 of 16384, generation pending: false) as false"
+)]
+fn the_pending_read_is_on_the_row_that_ran_not_the_abandoned_replacement() {
+    let scenario = Scenario {
+        class: "an abandoned replacement beside a crashed row at the ceiling",
+        kind: WorkloadKind::Service,
+        run_desired: true,
+        rows: vec![
+            row(0, WorkloadKind::Service, Class::Crashed),
+            row(1, WorkloadKind::Service, Class::AbandonedSuperseded),
+        ],
+        attempts: vec![(0, RESTART_BACKOFF_CEILING)],
+        leases: Vec::new(),
+        issued_offset: vec![(1, 1)],
+    };
+    scenario.expect(|generation_pending| generation_pending);
+}
+
+/// Only abandoned rows (no row ran): nothing exited, so a Job and a Service both
+/// are relaunched, and the cap delays it. An abandoned row is not a natural exit.
+#[test]
+#[should_panic(
+    expected = "start_blocked_only_by_capacity must classify a workload whose only row is an abandoned launch (held 16384 of 16384, generation pending: false) as true"
+)]
+fn a_workload_whose_only_row_is_an_abandoned_launch_waits() {
+    for kind in [WorkloadKind::Service, WorkloadKind::Job] {
+        let scenario = Scenario {
+            class: "a workload whose only row is an abandoned launch",
+            kind,
+            run_desired: true,
+            rows: vec![row(0, kind, Class::AbandonedLost)],
+            attempts: Vec::new(),
+            leases: Vec::new(),
+            issued_offset: Vec::new(),
+        };
+        scenario.expect(|_| true);
+    }
+}
+
+/// A Job whose launch that ran completed, with a later abandoned relaunch row as
+/// the current row: the natural-exit arm scans every active row, so it finished
+/// and never waits.
+#[test]
+#[should_panic(
+    expected = "start_blocked_only_by_capacity must classify a Completed Job row beside an abandoned current row (held 16384 of 16384, generation pending: false) as false"
+)]
+fn a_completed_job_row_beside_an_abandoned_current_row_never_waits() {
+    let scenario = Scenario {
+        class: "a Completed Job row beside an abandoned current row",
+        kind: WorkloadKind::Job,
+        run_desired: true,
+        rows: vec![
+            row(0, WorkloadKind::Job, Class::Completed),
+            row(1, WorkloadKind::Job, Class::AbandonedSuperseded),
+        ],
+        attempts: vec![(0, 0)],
+        leases: Vec::new(),
+        issued_offset: Vec::new(),
+    };
+    scenario.expect(|_| false);
+}
+
+/// H1, H3: a Job that completed or failed, or was operator-stopped, never waits,
+/// and the generation bumped changes nothing: a `restart` of a finished Job is a
+/// no-op. The operator stop is finished whichever writer recorded it: the action
+/// shim (reason `Stopped { Reconciler }`, terminal `Stopped { Operator }`) or the
+/// exit observer (reason `Stopped { Operator }`, no terminal). Feature-delta
+/// "Operator surface" item 5 (`generation_replacement_pending`'s finished-Job exception).
 #[test]
 #[should_panic(
     expected = "start_blocked_only_by_capacity must classify a finished Job (held 16384 of 16384, generation pending: false) as false"
 )]
 fn a_finished_job_never_waits_even_with_the_generation_bumped() {
-    for class in [Class::Completed, Class::JobFailed, Class::OperatorStopped] {
+    for class in [
+        Class::Completed,
+        Class::JobFailed,
+        Class::OperatorStoppedByShim,
+        Class::OperatorStoppedByObserver,
+    ] {
         job("a finished Job", class).expect(|_| false);
     }
 }
@@ -507,6 +686,7 @@ fn a_job_with_no_row_waits_at_the_cap() {
         rows: Vec::new(),
         attempts: Vec::new(),
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     };
     scenario.expect(|_| true);
 }
@@ -549,6 +729,7 @@ fn a_historical_completed_job_row_beside_a_reclaimed_current_row_never_waits() {
         ],
         attempts: vec![(0, 0), (1, 1)],
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     };
     scenario.expect(|_| false);
 }
@@ -584,6 +765,7 @@ fn a_lease_on_a_historical_row_does_not_make_the_current_row_leased() {
         ],
         attempts: vec![(0, 1), (1, 2)],
         leases: vec![(0, GuestAttachmentLease::Admitted)],
+        issued_offset: Vec::new(),
     };
     scenario.expect(|_| true);
 }
@@ -624,6 +806,7 @@ fn a_running_historical_row_beside_a_newer_crashed_row_never_waits() {
         ],
         attempts: vec![(0, 0), (1, 1)],
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     };
     scenario.expect(|_| false);
 }
@@ -654,6 +837,7 @@ fn a_draining_historical_row_beside_a_newer_crashed_row_waits() {
         ],
         attempts: vec![(0, 0), (1, 1)],
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     };
     scenario.expect(|_| true);
 }
@@ -681,6 +865,7 @@ fn a_schedule_never_waits() {
         rows: Vec::new(),
         attempts: Vec::new(),
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     };
     scenario.expect(|_| false);
 }
@@ -699,6 +884,7 @@ fn retiring_leases_count_toward_held() {
         rows: Vec::new(),
         attempts: Vec::new(),
         leases: Vec::new(),
+        issued_offset: Vec::new(),
     };
     for retiring in [0, 1, CAP] {
         assert_eq!(
@@ -727,7 +913,10 @@ fn class_strategy(kind: WorkloadKind) -> BoxedStrategy<Class> {
         WorkloadKind::Job => prop_oneof![
             Just(Class::Crashed),
             Just(Class::Reclaimed),
-            Just(Class::OperatorStopped),
+            Just(Class::OperatorStoppedByShim),
+            Just(Class::OperatorStoppedByObserver),
+            Just(Class::AbandonedSuperseded),
+            Just(Class::AbandonedLost),
             Just(Class::SystemGc),
             Just(Class::Completed),
             Just(Class::JobFailed),
@@ -739,7 +928,10 @@ fn class_strategy(kind: WorkloadKind) -> BoxedStrategy<Class> {
         _ => prop_oneof![
             Just(Class::Crashed),
             Just(Class::Reclaimed),
-            Just(Class::OperatorStopped),
+            Just(Class::OperatorStoppedByShim),
+            Just(Class::OperatorStoppedByObserver),
+            Just(Class::AbandonedSuperseded),
+            Just(Class::AbandonedLost),
             Just(Class::SystemGc),
             Just(Class::LivenessKilled),
             Just(Class::StartupKilled),
