@@ -190,7 +190,6 @@ use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo};
 use overdrive_core::vm::config::{
     Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfinement, VmmIdentity, VsockPort,
 };
-use overdrive_reconcilers::workload_lifecycle::last_ran_alloc;
 use overdrive_reconcilers::{AnyState, WorkloadLifecycleState, current_alloc};
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
 use overdrive_sim::adapters::ca::SimCa;
@@ -726,10 +725,9 @@ impl Reading {
         current_alloc(&rows)
     }
 
-    /// The count basis (RB-13): the newest row that ran, by the reconciler's own rule.
-    fn ran(&self) -> Option<&AllocStatusRow> {
-        let rows: Vec<&AllocStatusRow> = self.actual.allocations.values().collect();
-        last_ran_alloc(&rows)
+    /// All of the workload's observed rows.
+    fn rows(&self) -> Vec<&AllocStatusRow> {
+        self.actual.allocations.values().collect()
     }
 
     fn row(&self, alloc: &AllocationId) -> Option<&AllocStatusRow> {
@@ -908,17 +906,16 @@ impl CidLeaseDriver {
         Ok(Reading { desired: unpack(desired)?, actual: unpack(actual)? })
     }
 
-    /// The reconciler's decision for the failed allocation `row`
+    /// The reconciler's restart decision over the workload's rows
     /// (`restart_status_for_alloc(..).1`, RESTART-SSOT).
-    fn decision(reader: &Reader<'_>, a: i64, reading: &Reading, row: &AllocStatusRow) -> bool {
+    fn decision(reader: &Reader<'_>, a: i64, reading: &Reading) -> bool {
         reader
             .reconcilers
             .restart_status_for_alloc(
                 &target(a),
                 WorkloadKind::Service,
                 reading.run(),
-                row,
-                reading.ran(),
+                &reading.rows(),
                 reading.desired.generation,
             )
             .1
@@ -1901,10 +1898,8 @@ impl CidLeaseDriver {
                         )));
                     }
                 };
-                if matches!(st, "ended" | "retiring")
-                    && let Some(row) = row
-                {
-                    let dec = Self::decision(reader, a, &reading, row);
+                if matches!(st, "ended" | "retiring") && row.is_some() {
+                    let dec = Self::decision(reader, a, &reading);
                     retry = dec;
                     ex = reading.run() && !dec;
                 }
@@ -1912,7 +1907,7 @@ impl CidLeaseDriver {
             }
             None => {
                 let cur = reading.current();
-                let dec = cur.is_some_and(|row| Self::decision(reader, a, &reading, row));
+                let dec = Self::decision(reader, a, &reading);
                 let st = if reading.desired.desired_to_stop {
                     "done"
                 } else if reading.run()

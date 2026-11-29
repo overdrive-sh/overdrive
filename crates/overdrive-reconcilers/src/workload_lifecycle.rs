@@ -1698,46 +1698,32 @@ fn is_restart_candidate(row: &AllocStatusRow, replacement_pending: bool) -> bool
 }
 
 /// Whether `WorkloadLifecycle` places a successor (`RestartAllocation`) for
-/// the current allocation `failed` of a workload of kind `kind`.
+/// the current allocation of a workload of kind `kind` (RESTART-SSOT, GH #324;
+/// RB-14, H4).
 ///
-/// `true` exactly when one `WorkloadLifecycle::reconcile` over this workload,
-/// with `failed` as its current allocation ([`current_alloc`]), past the
-/// backoff deadline and below the guest-attachment cap, emits
-/// `RestartAllocation { alloc_id: failed.alloc_id, .. }` (RESTART-SSOT,
-/// GH #324). `run_desired` is `desired.job.is_some() &&
-/// !desired.desired_to_stop`. `ran` is the count basis ([`last_ran_alloc`],
-/// RB-13): `attempts` is its `restart_counts` entry (0 with none) and the
-/// ceiling decision reads whether it is platform-reclaimed; when `failed` is
-/// not abandoned the caller passes `Some(failed)`. `generation_replacement`
-/// as for [`restart_decision`]. In the reconciler's own order: `false` when
-/// `!run_desired`; `false` when `failed` is `Draining`; `false` while the
-/// operator-stop veto stands (`ran` is an operator
-/// stop and no generation is pending); `false` for a Job's
-/// natural exit; `false` when `failed` is not a restart candidate (neither
-/// restartable nor an operator stop under a pending generation); otherwise
-/// [`restart_decision`].
+/// `true` exactly when [`start_rules`], the start decision before capacity is
+/// applied, answers a restart over `rows`, `view` and `desired_generation`:
+/// one `WorkloadLifecycle::reconcile` over the same inputs, past the backoff
+/// deadline and with a free guest-network slot, emits
+/// `RestartAllocation { alloc_id: current_alloc(rows).alloc_id, .. }`. `false`
+/// for every other answer: no row, a workload not to run (`run_desired` is
+/// `desired.job.is_some() && !desired.desired_to_stop`), a fenced or
+/// natural-exit Job, a `Running` or `Draining` row, a standing operator-stop
+/// veto, a spent budget, and a fresh placement. Capacity is not consulted: the
+/// answer is the restart intent, whether or not the pool is at its cap.
+///
+/// The count basis, the restart count, the pending generation and the
+/// operator-stop veto are all derived inside the shared decision from `rows` and
+/// `view`, so no caller can pass a basis that disagrees with `reconcile`.
 #[must_use]
 pub fn restart_after_failure(
     kind: WorkloadKind,
     run_desired: bool,
-    failed: &AllocStatusRow,
-    ran: Option<&AllocStatusRow>,
-    attempts: u32,
-    generation_replacement: bool,
+    rows: &[&AllocStatusRow],
+    view: &WorkloadLifecycleView,
+    desired_generation: u64,
 ) -> bool {
-    if !run_desired || failed.state == AllocState::Draining {
-        return false;
-    }
-    if operator_stop_vetoes(ran, generation_replacement) {
-        return false;
-    }
-    if kind == WorkloadKind::Job && is_natural_exit(failed) {
-        return false;
-    }
-    if !is_restart_candidate(failed, generation_replacement) {
-        return false;
-    }
-    restart_decision(attempts, ran.is_some_and(is_platform_reclaimed), generation_replacement)
+    matches!(start_rules(kind, run_desired, rows, view, desired_generation), Ok(Launch::Restart(_)))
 }
 
 /// True iff the alloc row is a candidate for a `RestartAllocation`
@@ -4064,7 +4050,7 @@ mod restart_ssot_agreement {
     use super::netns_density_lifecycle_fixture::{
         Intent, RowFact, at, observation, reconcile, row, states, view,
     };
-    use super::{RESTART_BACKOFF_CEILING, current_alloc, last_ran_alloc, restart_after_failure};
+    use super::{RESTART_BACKOFF_CEILING, current_alloc, restart_after_failure};
 
     /// The current row's class (feature-delta obligation 4's list).
     #[derive(Debug, Clone, Copy)]
@@ -4222,10 +4208,16 @@ mod restart_ssot_agreement {
                 };
                 let abandoned = abandoned_row(1, lost, WorkloadKind::Service);
                 let refs = [&stopped, &abandoned];
-                let current = current_alloc(&refs).expect("a current row");
-                let ran = last_ran_alloc(&refs);
+                let no_generation_view =
+                    view([(stopped.alloc_id.clone(), 0), (abandoned.alloc_id.clone(), 1)], None);
                 assert!(
-                    !restart_after_failure(WorkloadKind::Service, true, current, ran, 0, false),
+                    !restart_after_failure(
+                        WorkloadKind::Service,
+                        true,
+                        &refs,
+                        &no_generation_view,
+                        0
+                    ),
                     "restart_after_failure must not place a successor while the operator stop \
                      stands (observer writer {observer_writer}, abandoned lost {lost})"
                 );
@@ -4301,9 +4293,13 @@ mod restart_ssot_agreement {
                 rows.push(successor);
             }
             let refs: Vec<&AllocStatusRow> = rows.iter().collect();
-            let current = current_alloc(&refs).expect("a current row").clone();
-            let ran = last_ran_alloc(&refs).cloned();
-            let (mut desired, actual) = states(intent, kind, rows, &observation(0, 0, std::collections::BTreeMap::new()));
+            let current = current_alloc(&refs).expect("a current row").alloc_id.clone();
+            let (mut desired, actual) = states(
+                intent,
+                kind,
+                rows.clone(),
+                &observation(0, 0, std::collections::BTreeMap::new()),
+            );
             desired.generation = u64::from(generation_replacement);
             let run_desired = desired.job.is_some() && !desired.desired_to_stop;
 
@@ -4312,20 +4308,16 @@ mod restart_ssot_agreement {
             let (actions, _) = reconcile(&desired, &actual, &lifecycle_view, now);
             let restarted = actions.iter().any(|action| matches!(
                 action,
-                Action::RestartAllocation { alloc_id, .. } if *alloc_id == current.alloc_id
+                Action::RestartAllocation { alloc_id, .. } if *alloc_id == current
             ));
 
             prop_assert_eq!(
                 restart_after_failure(
                     kind,
                     run_desired,
-                    &current,
-                    ran.as_ref(),
-                    ran.as_ref()
-                        .and_then(|row| lifecycle_view.restart_counts.get(&row.alloc_id))
-                        .copied()
-                        .unwrap_or(0),
-                    generation_replacement
+                    &refs,
+                    &lifecycle_view,
+                    desired.generation
                 ),
                 restarted,
                 "restart_after_failure must agree with one reconcile: {:?} row of a {:?} at {} \

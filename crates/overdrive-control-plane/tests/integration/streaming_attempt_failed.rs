@@ -18,10 +18,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use overdrive_core::TransitionReason;
+use overdrive_core::aggregate::WorkloadKind;
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::reconcilers::TargetResource;
 use overdrive_core::traits::driver::DriverType;
-use overdrive_core::traits::observation_store::ObservationStore;
+use overdrive_core::traits::observation_store::{
+    AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore,
+    TransitionSource as ObservedTransitionSource,
+};
 use overdrive_reconcilers::{
     AnyReconciler, RESTART_BACKOFF_CEILING, WorkloadLifecycle, WorkloadLifecycleView,
 };
@@ -70,13 +74,45 @@ fn failed_lifecycle_event(
     }
 }
 
+/// Record the allocation's `Failed` row through the observation write surface
+/// the driver writes through, so the rows `workload_event_from_lifecycle` reads
+/// describe the same allocation as the event under test: one `Failed` Job row,
+/// carrying the event's reason and stderr.
+async fn write_failed_row(obs: &dyn ObservationStore, node: &NodeId, event: &LifecycleEvent) {
+    let stderr_tail = match &event.reason {
+        TransitionReason::WorkloadCrashedImmediately { stderr_tail, .. } => stderr_tail.clone(),
+        _ => None,
+    };
+    let row = AllocStatusRow {
+        alloc_id: event.alloc_id.clone(),
+        workload_id: event.workload_id.clone(),
+        node_id: node.clone(),
+        state: AllocState::Failed,
+        updated_at: LogicalTimestamp::dominating(0, node.clone(), None),
+        reason: Some(event.reason.clone()),
+        detail: event.detail.clone(),
+        terminal: None,
+        stderr_tail,
+        kind: WorkloadKind::Job,
+        listeners: vec![],
+        started_at: None,
+        workload_addr: None,
+        last_terminated: None,
+        restart_count: 0,
+    };
+    obs.write_alloc_lifecycle(row, ObservedTransitionSource::Driver(DriverType::Vm))
+        .await
+        .expect("the failed row is written");
+}
+
 /// Contract shape: pure-function.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 async fn attempt_failed_first_attempt_of_a_job_will_not_restart() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node, 0));
+    let obs: Arc<dyn ObservationStore> =
+        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");
@@ -88,7 +124,10 @@ async fn attempt_failed_first_attempt_of_a_job_will_not_restart() {
     let rt = runtime_with_view(&tmp, &target, Some(view)).await;
 
     let event = failed_lifecycle_event(&alloc_id, &wl_id, Some(42));
-    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event).await;
+    write_failed_row(&*obs, &node, &event).await;
+    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event)
+        .await
+        .expect("the workload rows read");
 
     match result {
         Some(JobSubmitEvent::AttemptFailed {
@@ -113,7 +152,8 @@ async fn attempt_failed_first_attempt_of_a_job_will_not_restart() {
 async fn attempt_failed_mid_budget_reports_correct_index() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node, 0));
+    let obs: Arc<dyn ObservationStore> =
+        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");
@@ -125,7 +165,10 @@ async fn attempt_failed_mid_budget_reports_correct_index() {
     let rt = runtime_with_view(&tmp, &target, Some(view)).await;
 
     let event = failed_lifecycle_event(&alloc_id, &wl_id, Some(1));
-    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event).await;
+    write_failed_row(&*obs, &node, &event).await;
+    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event)
+        .await
+        .expect("the workload rows read");
 
     match result {
         Some(JobSubmitEvent::AttemptFailed {
@@ -147,7 +190,8 @@ async fn attempt_failed_mid_budget_reports_correct_index() {
 async fn attempt_failed_at_ceiling_will_not_restart() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node, 0));
+    let obs: Arc<dyn ObservationStore> =
+        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");
@@ -159,7 +203,10 @@ async fn attempt_failed_at_ceiling_will_not_restart() {
     let rt = runtime_with_view(&tmp, &target, Some(view)).await;
 
     let event = failed_lifecycle_event(&alloc_id, &wl_id, Some(1));
-    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event).await;
+    write_failed_row(&*obs, &node, &event).await;
+    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event)
+        .await
+        .expect("the workload rows read");
 
     match result {
         Some(JobSubmitEvent::AttemptFailed {
@@ -189,7 +236,8 @@ async fn attempt_failed_at_ceiling_will_not_restart() {
 async fn attempt_failed_empty_view_reports_the_first_attempt_that_will_not_restart() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node, 0));
+    let obs: Arc<dyn ObservationStore> =
+        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");
@@ -197,7 +245,10 @@ async fn attempt_failed_empty_view_reports_the_first_attempt_that_will_not_resta
     let rt = runtime_with_view(&tmp, &target, None).await;
 
     let event = failed_lifecycle_event(&alloc_id, &wl_id, Some(1));
-    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event).await;
+    write_failed_row(&*obs, &node, &event).await;
+    let result = workload_event_from_lifecycle(&*obs, &rt, &wl_id, &event)
+        .await
+        .expect("the workload rows read");
 
     match result {
         Some(JobSubmitEvent::AttemptFailed {

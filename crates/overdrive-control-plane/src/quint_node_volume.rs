@@ -131,7 +131,6 @@ use overdrive_core::vm::config::{
     Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfig, VmConfinement, VmmIdentity, VolumeAttachment,
     VsockPort,
 };
-use overdrive_reconcilers::workload_lifecycle::last_ran_alloc;
 use overdrive_reconcilers::{AnyState, current_alloc};
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
 use overdrive_sim::adapters::ca::SimCa;
@@ -971,8 +970,6 @@ impl NodeVolumeDriver {
         if current.state != AllocState::Failed || current.terminal.is_some() {
             return Ok(());
         }
-        let current = current.clone();
-        let ran = last_ran_alloc(&refs).cloned();
         let serve = self.serve("WlStart")?;
         let reconciler = serve.state.runtime.get(&reconciler_name()).ok_or_else(|| {
             DriverError::Production("workload-lifecycle is not registered".to_owned())
@@ -990,8 +987,7 @@ impl NodeVolumeDriver {
             &target(),
             WorkloadKind::Service,
             !desired.desired_to_stop,
-            &current,
-            ran.as_ref(),
+            &refs,
             desired.generation,
         );
         if will_restart {

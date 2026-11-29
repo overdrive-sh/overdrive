@@ -100,10 +100,10 @@ use bytes::BytesMut;
 use futures::Stream;
 use overdrive_core::TransitionReason;
 use overdrive_core::aggregate::WorkloadKind;
-use overdrive_core::id::{NodeId, WorkloadId};
+use overdrive_core::id::WorkloadId;
 use overdrive_core::reconcilers::{Reconciler, TargetResource};
 use overdrive_core::traits::observation_store::{
-    AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore, ObservationStoreError,
+    AllocStatusRow, ObservationStore, ObservationStoreError,
 };
 use overdrive_reconcilers::current_alloc;
 use thiserror::Error;
@@ -125,7 +125,7 @@ pub enum ServiceStreamError {
 }
 
 use crate::AppState;
-use crate::action_shim::{LifecycleEvent, build_alloc_status_row};
+use crate::action_shim::LifecycleEvent;
 use crate::api::{AllocStateWire, IdempotencyOutcome};
 use crate::reconciler_runtime::{ReconcilerRuntime, build_hydration_context};
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
@@ -390,16 +390,22 @@ fn emit_workload_line(event: &JobSubmitEvent) -> std::io::Result<Bytes> {
 /// `obs.alloc_status_row(...)` so the operator-facing `Failed` event
 /// carries the workload's stderr verbatim per slice 02-05 / ADR-0033
 /// Amendment 2026-05-10.
+///
+/// An `AttemptFailed` projection derives its restart status from the
+/// workload's rows in `obs`; a failed read of them is returned as the
+/// `io::Error`, never absorbed into "no event".
 pub async fn workload_event_from_lifecycle(
     obs: &dyn ObservationStore,
     runtime: &ReconcilerRuntime,
     workload_id: &WorkloadId,
     event: &LifecycleEvent,
-) -> Option<JobSubmitEvent> {
+) -> std::io::Result<Option<JobSubmitEvent>> {
     if let Some(cond) = &event.terminal {
-        return Some(workload_event_from_terminal(obs, runtime, workload_id, event, cond).await);
+        return Ok(Some(
+            workload_event_from_terminal(obs, runtime, workload_id, event, cond).await,
+        ));
     }
-    match event.to {
+    Ok(match event.to {
         AllocStateWire::Pending => Some(JobSubmitEvent::Pending),
         AllocStateWire::Running => Some(JobSubmitEvent::Running { since: event.at.clone() }),
         AllocStateWire::Failed => {
@@ -422,15 +428,26 @@ pub async fn workload_event_from_lifecycle(
                 _ => 1,
             };
             let target = workload_target(workload_id);
-            let failed = failed_row_from_event(event);
-            Some(attempt_failed_event(runtime, &target, event, &failed, true, 0, exit_code))
+            let rows = workload_rows(obs, workload_id).await?;
+            let refs: Vec<&AllocStatusRow> = rows.iter().collect();
+            Some(attempt_failed_event(runtime, &target, event, &refs, true, 0, exit_code))
         }
         // Terminated without a terminal claim is a transitional state
         // (the reconciler will stamp the terminal on the next tick).
         // Suspended / Draining are likewise non-terminal Job-kind
         // surfaces. Skip emission until the terminal claim arrives.
         AllocStateWire::Terminated | AllocStateWire::Draining | AllocStateWire::Suspended => None,
-    }
+    })
+}
+
+/// The workload's observed allocation rows, unfiltered by state. A failed read
+/// is returned, never absorbed into an empty set.
+async fn workload_rows(
+    obs: &dyn ObservationStore,
+    workload_id: &WorkloadId,
+) -> std::io::Result<Vec<AllocStatusRow>> {
+    let rows = obs.alloc_status_rows().await.map_err(std::io::Error::other)?;
+    Ok(rows.into_iter().filter(|row| row.workload_id == *workload_id).collect())
 }
 
 /// The production Job stream reads the same desired projection that
@@ -447,9 +464,8 @@ async fn workload_event_from_lifecycle_with_state(
     event: &LifecycleEvent,
 ) -> Result<Option<JobSubmitEvent>, std::io::Error> {
     if event.to != AllocStateWire::Failed || event.terminal.is_some() {
-        return Ok(
-            workload_event_from_lifecycle(&*state.obs, &state.runtime, workload_id, event).await
-        );
+        return workload_event_from_lifecycle(&*state.obs, &state.runtime, workload_id, event)
+            .await;
     }
 
     let target = workload_target(workload_id);
@@ -458,12 +474,8 @@ async fn workload_event_from_lifecycle_with_state(
     let ctx = build_hydration_context(state, &allocator, &listener_facts);
     let reconciler = WorkloadLifecycle::canonical();
     let desired = reconciler.hydrate_desired(&ctx, &target).await.map_err(std::io::Error::other)?;
-    let failed = state
-        .obs
-        .alloc_status_row(&event.alloc_id)
-        .await
-        .map_err(std::io::Error::other)?
-        .unwrap_or_else(|| failed_row_from_event(event));
+    let rows = workload_rows(&*state.obs, workload_id).await?;
+    let refs: Vec<&AllocStatusRow> = rows.iter().collect();
     let run_desired = desired.job.is_some() && !desired.desired_to_stop;
     let exit_code = match &event.reason {
         TransitionReason::WorkloadCrashedImmediately { exit_code, .. } => exit_code.unwrap_or(1),
@@ -473,7 +485,7 @@ async fn workload_event_from_lifecycle_with_state(
         &state.runtime,
         &target,
         event,
-        &failed,
+        &refs,
         run_desired,
         desired.generation,
         exit_code,
@@ -487,39 +499,11 @@ fn workload_target(workload_id: &WorkloadId) -> TargetResource {
     target
 }
 
-/// Project the event's state into the allocation-row fields read by the
-/// restart decision. `LifecycleEvent` is constructed from the successful row
-/// write's occurrence; the decision does not inspect the row's other fields.
-fn failed_row_from_event(event: &LifecycleEvent) -> AllocStatusRow {
-    let Ok(node_id) = NodeId::new("streaming") else {
-        unreachable!("the fixed stream writer id is valid")
-    };
-    let stderr_tail = match &event.reason {
-        TransitionReason::WorkloadCrashedImmediately { stderr_tail, .. } => stderr_tail.clone(),
-        _ => None,
-    };
-    build_alloc_status_row(
-        event.alloc_id.clone(),
-        event.workload_id.clone(),
-        node_id.clone(),
-        AllocState::Failed,
-        LogicalTimestamp::dominating(0, node_id, None),
-        Some(event.reason.clone()),
-        event.detail.clone(),
-        event.terminal.clone(),
-        stderr_tail,
-        WorkloadKind::Job,
-        None,
-        None,
-        None,
-    )
-}
-
 fn attempt_failed_event(
     runtime: &ReconcilerRuntime,
     target: &TargetResource,
     event: &LifecycleEvent,
-    failed: &AllocStatusRow,
+    rows: &[&AllocStatusRow],
     run_desired: bool,
     desired_generation: u64,
     exit_code: i32,
@@ -528,9 +512,7 @@ fn attempt_failed_event(
         target,
         WorkloadKind::Job,
         run_desired,
-        failed,
-        // A `Failed` row is never abandoned: it is its own count basis.
-        Some(failed),
+        rows,
         desired_generation,
     );
     let next_attempt_delay = will_restart
