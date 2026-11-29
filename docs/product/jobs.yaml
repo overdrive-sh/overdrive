@@ -820,6 +820,41 @@ jobs:
       anxiety: Exposing virtualization extensions widens what a guest can do with the host's KVM; a nested result could be mistaken for native evidence
       habit: Native evidence runs stay on the metal box; guests keep today's CPU feature set unless they opt in
 
+  - id: J-OPS-007
+    title: "Get into a VM Service I deployed over a private, authenticated stream, with the tools I already use and nothing bound publicly"
+    relates_to: [J-OPS-003, J-OPS-005]
+    situation: >
+      When I need to get into a VM Service I deployed with `overdrive deploy`
+      (a shell, a file copy, a remote dev tool such as herdr), and the guest has
+      no NIC, there is no exec, attach or console verb, and public ingress
+      serves only HTTPS,
+    motivation: >
+      I want a private byte stream from my machine to a TCP listener the
+      Service declares, carried over my existing operator connection to
+      `overdrive serve` and usable as an OpenSSH `ProxyCommand`, that carries
+      bytes exactly in both directions and ends cleanly with a stated cause when
+      the Service or the node goes away,
+    outcome: >
+      so I can work in the box with `ssh`, `scp` and `herdr --remote` without
+      exposing a public port and without leaving state behind, and I can tell
+      from the error whether to restart the box or the node.
+    source: GH #381; docs/research/networking/operator-tcp-tunnel-comprehensive-research.md; docs/research/platform/herdr-dev-environment-in-microvm-research.md gaps 3-5; operator-tcp-tunnel DISCUSS (2026-11-29)
+    served_by_phase: operator-tcp-tunnel
+    status: active
+    dimensions:
+      functional: A declared guest TCP listener is reachable from the operator's machine as a byte-exact stdio stream
+      emotional: Confidence that reaching the box does not open the node to anyone else and does not leave anything running
+      social: A dev box that behaves like any ssh host in the operator's config
+    four_forces:
+      push: No way into a guest; the only alternative is a public raw-TCP port (#338)
+      pull: "`ssh herdr-box` through one ProxyCommand line, nothing public"
+      anxiety: Exposure of sshd, a hung or leaked tunnel, a corrupted scp
+      habit: ProxyCommand in ssh config; fly proxy / northflank ssh --proxyOnly mental model
+    known_limits: >
+      Client-certificate verification is not enforced by the operator server
+      today, so the tunnel ships with that posture (tracked on #81); any
+      operator can tunnel into any Service (per-service authorization is #269).
+
 changelog:
   - date: 2026-11-29
     change: >
@@ -829,6 +864,14 @@ changelog:
       the progress (a guest runs its own VMs) and the failure mode (a Running
       guest with no usable /dev/kvm) differ from J-OPS-003 (lifecycle honesty)
       and J-OPS-005 (public names). No existing job contract changed.
+  - date: 2026-11-29
+    change: >
+      Added J-OPS-007 for operator-tcp-tunnel (GH #381), authored by the DISCUSS
+      wave from the issue, the tunnel research and the herdr dev-box research,
+      not external customer research. Minted rather than elevated: the progress
+      (a human reaches inside a running guest) and failure mode (no private path
+      in) differ from J-OPS-003, J-OPS-005 and J-MESH-001. No existing job
+      contract changed.
   - date: 2026-11-25
     change: >
       Added J-OPS-005 for guest-public-dns-resolution (GH #382), authored by the

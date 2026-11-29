@@ -1,0 +1,75 @@
+schema_version: 1
+
+# Product-level journey: get into a VM Service through a private operator tunnel.
+#
+# Feature origin: operator-tcp-tunnel DISCUSS wave (2026-11-29), GH #381.
+# Authoritative detail: docs/feature/operator-tcp-tunnel/feature-delta.md.
+# The verb name `overdrive tunnel` is a working name; DESIGN owns the final shape.
+
+journey:
+  name: "Tunnel into a VM Service"
+  goal: >
+    Ana reaches a VM Service she deployed (a shell, a file copy, a remote dev
+    tool) with her existing OpenSSH setup, over her operator connection to
+    `overdrive serve`, with nothing bound publicly and nothing left behind.
+  persona: >
+    Ana Moreno, Overdrive platform engineer
+    (`docs/product/personas/ana-platform-engineer.yaml`), operator lens.
+  job: J-OPS-006
+  emotional_arc:
+    start: "Wary: there is no way in, and the obvious way (a public sshd port) is one she refuses to open."
+    middle: "Cautiously relieved: the first ssh prompt appears, then she watches a large scp come out byte-identical."
+    end: "Trusting and forgetful: the box is just another host in her ssh config, and when she stops or restarts things the tunnel says why it ended."
+  scope_note: >
+    Today's auth posture applies: the operator server does not verify client
+    certificates (tracked on #81), and any operator can tunnel into any Service
+    (#269). Disk persistence of a herdr box waits for #348.
+
+steps:
+  - id: 1
+    name: "Declare and deploy a VM Service with a TCP listener"
+    command: "overdrive deploy herdr-box.toml"
+    summary: >
+      The Service declares a TCP listener on 22 and a BYO image with sshd. It
+      reaches Stable when sshd accepts connections (default TCP startup probe).
+    emotional_state:
+      entry: "Wary: can I get in at all?"
+      exit: "Hopeful: Stable means sshd answers."
+    shared_artifacts:
+      - "service name `herdr-box` (from the spec; shown by describe; used by the tunnel)"
+      - "declared listener port 22 (from the spec; validated by the tunnel)"
+  - id: 2
+    name: "Wire the tunnel into ssh config once"
+    command: "echo 'Host herdr-box\\n  ProxyCommand overdrive tunnel herdr-box 22' >> ~/.ssh/config"
+    summary: "One ProxyCommand line; the verb runs in stdio mode, stdout is tunnel bytes only."
+    emotional_state:
+      entry: "Hopeful"
+      exit: "Confident: nothing else to install or open."
+  - id: 3
+    name: "Open a shell"
+    command: "ssh herdr-box"
+    summary: >
+      Banner and prompt appear; no new listening socket exists on the node.
+      Refusals are distinct: unknown service, no running instance, guest refused,
+      undeclared port, non-VM workload.
+    emotional_state:
+      entry: "Confident"
+      exit: "Relieved: the prompt is there."
+  - id: 4
+    name: "Move data and run remote tools"
+    command: "scp repo-snapshot.tar herdr-box:/work/ ; herdr --remote herdr-box"
+    summary: "Both directions byte-exact at once; half-close preserved; several sessions at once."
+    emotional_state:
+      entry: "Relieved, still checking"
+      exit: "Trusting: sha256 matches, herdr attached."
+  - id: 5
+    name: "End or roll the box"
+    command: "overdrive job stop herdr-box ; overdrive workload restart herdr-box"
+    summary: >
+      An open tunnel ends with one stderr line naming why (service stopped, serve
+      lost); after restart and Stable, a new ssh lands on the new instance.
+    emotional_state:
+      entry: "Trusting"
+      exit: "Forgetful: rolling the box is routine."
+    shared_artifacts:
+      - "current instance identity (from the allocation; the tunnel must reach a current Running instance)"
