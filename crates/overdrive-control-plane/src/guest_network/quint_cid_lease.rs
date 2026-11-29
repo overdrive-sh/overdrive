@@ -1099,18 +1099,39 @@ impl CidLeaseDriver {
         Ok(())
     }
 
+    /// The allocations whose dispatch is parked at the provisioner's
+    /// provision boundary: the placements. A parked reclaim (a teardown) is
+    /// not one, and `settle` lets a passable one through.
+    fn provisioning(&self) -> Vec<AllocationId> {
+        self.serve
+            .as_ref()
+            .map(|serve| {
+                serve
+                    .provisioner
+                    .waiting()
+                    .into_iter()
+                    .filter(|(kind, _)| *kind == Held::Provision)
+                    .map(|(_, alloc)| alloc)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// `StoppedWorkloadNotPlaced`: the tick of a stopped workload parks at no
+    /// new provision. Its reclaim of the earlier allocation is not a
+    /// placement; `settle` passes it the way `held_for` does.
     fn tick_takes_no_lease(
         &mut self,
         action: &'static str,
         a: i64,
     ) -> std::result::Result<(), DriverError> {
-        let before = self.serve(action)?.provisioner.waiting();
+        let before = self.provisioning();
         self.spawn_tick(action, a)?;
         self.settle("the stopped workload's tick returns or places", |driver| {
             driver.tick_finished(a)
-                || driver.serve.as_ref().is_some_and(|serve| serve.provisioner.waiting() != before)
+                || driver.provisioning().iter().any(|alloc| !before.contains(alloc))
         })?;
-        if self.serve(action)?.provisioner.waiting() != before {
+        if self.provisioning().iter().any(|alloc| !before.contains(alloc)) {
             return Err(not_enabled(action, format!("the tick placed stopped workload {a}")));
         }
         self.reap_tick(action, a)
@@ -1323,6 +1344,7 @@ impl CidLeaseDriver {
             .get(&alloc)
             .and_then(|view| view.launch().map(|launch| (view.cid(), launch)))
             .ok_or_else(|| not_enabled("Launch", format!("{alloc} holds no launched lease")))?;
+        let late = self.late_holders(a)?;
         if !self.serve("Launch")?.provisioner.release(Held::Provision, &alloc) {
             return Err(not_enabled("Launch", format!("{alloc}'s dispatch is not held")));
         }
@@ -1355,10 +1377,46 @@ impl CidLeaseDriver {
             driver.tick_finished(a)
                 || driver.held_for(a).is_some_and(|(kind, _)| kind == Held::Teardown)
         })?;
+        // A restart's dispatch tears its predecessor's guest network down
+        // after the provision: over an absent scope that teardown frees the
+        // lease, which is the model's `Launch` freeing `freedBy` leases.
+        if let Some((Held::Teardown, held)) = self.held_for(a)
+            && late.contains(&held)
+        {
+            self.serve("Launch")?.provisioner.release(Held::Teardown, &held);
+            self.settle("the restart's dispatch returns", |driver| driver.tick_finished(a))?;
+        }
         if self.held_for(a).is_none() {
             self.reap_tick("Launch", a)?;
         }
         Ok(())
+    }
+
+    /// `a`'s late holders: leases of its workload that are Retiring, are not
+    /// its placement, are not parked at a held teardown, and whose scope is
+    /// absent (the model's `freedBy` set).
+    fn late_holders(&self, a: i64) -> std::result::Result<BTreeSet<AllocationId>, DriverError> {
+        let scopes = self.scopes()?;
+        let leases = self.leases();
+        let parked: BTreeSet<AllocationId> = self
+            .serve("Launch")?
+            .provisioner
+            .waiting()
+            .into_iter()
+            .filter(|(kind, _)| *kind == Held::Teardown)
+            .map(|(_, alloc)| alloc)
+            .collect();
+        Ok(self
+            .leases_of(&leases, a)
+            .into_iter()
+            .filter(|(alloc, _, state)| {
+                *state == GuestAttachmentLease::Retiring
+                    && self.placement.get(&a) != Some(alloc)
+                    && !parked.contains(alloc)
+                    && !scopes.contains(alloc)
+            })
+            .map(|(alloc, _, _)| alloc)
+            .collect())
     }
 
     fn stop(&mut self, a: i64) -> std::result::Result<(), DriverError> {
