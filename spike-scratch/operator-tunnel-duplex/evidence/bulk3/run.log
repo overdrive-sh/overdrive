@@ -1,0 +1,98 @@
+== env
+uname -r: 7.0.0-38-generic
+Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+Sun Nov 29 14:36:30 UTC 2026
+sha: 1983e5d4dd7184246a0ab8f9c1aadc2af82effdd
+16
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::with_interest`: unsound due to lack of I/O safety; use `AsyncFd::register_with_interest` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/vm_host_state.rs:355:27
+    |
+355 |     let events = AsyncFd::with_interest(file, Interest::PRIORITY)?;
+    |                           ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::new`: unsound due to lack of I/O safety; use `AsyncFd::register` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/beacon_io.rs:127:42
+    |
+127 |         let listener = Arc::new(AsyncFd::new(listener)?);
+    |                                          ^^^
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::new`: unsound due to lack of I/O safety; use `AsyncFd::register` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/beacon_io.rs:158:46
+    |
+158 | ...                   socket: AsyncFd::new(socket)?,
+    |                                        ^^^
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::try_with_interest`: unsound due to lack of I/O safety; use `AsyncFd::register_with_interest` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/vmm/launch_clone.rs:242:24
+    |
+242 |         match AsyncFd::try_with_interest(pidfd, Interest::READABLE) {
+    |                        ^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::with_interest`: unsound due to lack of I/O safety; use `AsyncFd::register_with_interest` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/vmm/launch_clone.rs:266:49
+    |
+266 |                     if let Ok(ready) = AsyncFd::with_interest(pidfd, Interest::READABLE) {
+    |                                                 ^^^^^^^^^^^^^
+
+warning: `overdrive-host` (lib) generated 5 warnings
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::new`: unsound due to lack of I/O safety; use `AsyncFd::register` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+  --> src/bin/harness.rs:39:32
+   |
+39 |         Ok(Self { fd: AsyncFd::new(fd)? })
+   |                                ^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: constant `SEED_GUEST_TO_CLIENT` is never used
+  --> src/bin/../stream.rs:20:11
+   |
+20 | pub const SEED_GUEST_TO_CLIENT: u64 = 0x5555_6666_7777_8888;
+   |           ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `SEED_CLIENT_TO_GUEST` is never used
+  --> src/bin/../stream.rs:19:11
+   |
+19 | pub const SEED_CLIENT_TO_GUEST: u64 = 0x1111_2222_3333_4444;
+   |           ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `operator-tunnel-duplex` (bin "harness") generated 2 warnings
+warning: `operator-tunnel-duplex` (bin "guestside") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.11s
+kernel_release=7.0.0-38-generic
+=== BULK-BOTH-WAYS candidate=A-serial-leg-S-biased 512MiB each way concurrently
+  guest connected after 1.242714997s peer_cid=16785489
+  guest exit=Ok(0)
+  HOST cand=A-serial-leg-S-biased client_tx_done=1.25s client_rx_done=2.05s rx_bytes=536870912/536870912 process_cpu=2.02s (user+sys incl. client gen+sha256, identical work across candidates)
+  HOST client_tx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca
+  HOST client_rx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c
+  console| GUEST_RESULT rx_bytes=536870912 rx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca tx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c rx_secs=1.259
+  VERIFY guest_rx_sha256==client_tx_sha256: true
+  VERIFY client_rx_sha256==guest_tx_sha256: true
+  VERIFY rx_bytes complete both ways: host=true guest=true
+=== BULK-BOTH-WAYS candidate=A2-serial-fair-select 512MiB each way concurrently
+  guest connected after 1.130611579s peer_cid=16785490
+  guest exit=Ok(0)
+  HOST cand=A2-serial-fair-select client_tx_done=1.16s client_rx_done=1.30s rx_bytes=536870912/536870912 process_cpu=2.49s (user+sys incl. client gen+sha256, identical work across candidates)
+  HOST client_tx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca
+  HOST client_rx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c
+  console| GUEST_RESULT rx_bytes=536870912 rx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca tx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c rx_secs=1.166
+  VERIFY guest_rx_sha256==client_tx_sha256: true
+  VERIFY client_rx_sha256==guest_tx_sha256: true
+  VERIFY rx_bytes complete both ways: host=true guest=true
+=== BULK-BOTH-WAYS candidate=B-two-pumps 512MiB each way concurrently
+  guest connected after 1.20338786s peer_cid=16785491
+  guest exit=Ok(0)
+  HOST cand=B-two-pumps client_tx_done=1.17s client_rx_done=1.27s rx_bytes=536870912/536870912 process_cpu=2.80s (user+sys incl. client gen+sha256, identical work across candidates)
+  HOST client_tx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca
+  HOST client_rx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c
+  console| GUEST_RESULT rx_bytes=536870912 rx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca tx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c rx_secs=1.176
+  VERIFY guest_rx_sha256==client_tx_sha256: true
+  VERIFY client_rx_sha256==guest_tx_sha256: true
+  VERIFY rx_bytes complete both ways: host=true guest=true
+harness exit: 0

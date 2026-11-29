@@ -49,8 +49,8 @@ Forces: **Push** no way into a guest; the only alternative today is a public raw
 | Limitation | Where pinned | Issue |
 |---|---|---|
 | Client-certificate verification absent; "refused without valid operator identity" not delivered | D5 | **#81** (open; user ruled; cite only) |
-| Any operator who can reach the endpoint can tunnel into any Service (no per-service authorization) | issue scope boundary | **#269** (named by the source issue; verify with `gh issue view 269 --comments` at DESIGN) |
-| Tunnel to a VM on a node other than the one the operator reaches | single-node Phase 1 | **#317** named by `brief.md` and herdr research as cross-node VM addressing; **unverified, see proposed issues in return** |
+| Any operator who can reach the endpoint can tunnel into any Service (no per-service authorization) | issue scope boundary | **#269** "Multi-tenancy primitives: project / environment / workspace hierarchy + dial-by-name scoping" (open) |
+| Tunnel to a VM on a node other than the one the operator reaches | single-node Phase 1 | **#317** "Guest prefix is identical on every node — pin cross-node VM addressing before multi-node" (open) |
 | Public exposure / private network access | out of scope | #338; #296, #77 (named by source issue) |
 
 Not limitations (properties of the mechanism): one connection per CLI process; `Running` is not "sshd listening" (the signal is a refused connect); interactive exec without sshd is excluded by the issue.
@@ -355,3 +355,453 @@ Public exposure (#338); private network access (#296, #77); per-project authoriz
 ## `[REF]` Wave-decisions summary
 
 Minted J-OPS-006 (not elevated); persona Ana extended; walking skeleton = slice 01; auth limitation recorded on #81 per user ruling; #348 not landed and not blocking; stdio mode, byte-exactness, no public listener, clean teardown and right-instance locked as requirements (D2-D8); all five DESIGN questions left open with research recommendations recorded as inputs; no code touched, no issue created.
+
+---
+
+## Wave: DESIGN / [REF] Reading checklist
+
+> Status: DESIGN authored by Morgan (nw-solution-architect), PROPOSE mode, 2026-11-29. **DD-1 to DD-8 are APPROVED by the user (2026-11-29)** (`.claude/rules/design.md`); the design is ready for independent DESIGN review. Contract-shaping validation V1-V4 has run (findings under `spike/`) and the Quint model `specs/quint/operator-tunnel/` is checked; `nwave-ai outcomes check-delta` was not run. Issues #317 and #269 were verified open by the user's ruling (see Scope limitations).
+
+- ✓ `CLAUDE.md`, `.claude/rules/{design,rust,testing,development,reconcilers,workflows}.md` (testing.md § "Classify external execution", § "Test placement", § "Quint conformance" read)
+- ✓ `docs/product/architecture/brief.md` (section map; `## Application Architecture` head), `c4-diagrams.md` (head)
+- ✓ ADR-0173 (read in full); ADR-0145/0174/0214/0216 cited through ADR-0173 and `dial.rs`, not re-read; ⊘ operator HTTPS / CLI ADRs (ADR-0010, ADR-0014, ADR-0015) cited by the research and by the code comments, not re-read
+- ✓ DISCUSS `feature-delta.md`; ⊘ `slices/*.md` (summarised by the delta's slice map; not re-read); ✓ `README.md`; ✓ research `operator-tcp-tunnel-comprehensive-research.md` (read in full)
+- ✓ Code verified against the research: `guest_transport/dial.rs`, `guest_network/dial.rs`, `guest_network_composition.rs` (`OwnerDial`), `lib.rs` (`AppState`, `ServerHandle::shutdown`, router), `handlers.rs` (restart/alloc_status), `error.rs` (`to_response`), `cli/http_client.rs`, `overdrive-dataplane/src/mtls/inbound.rs` (leg-S relay), `Cargo.lock`
+- ⊘ Not read: `tls_bootstrap.rs` beyond the grep hits (538, 543), `commands/*`, the probe-runner source (its `DialPurpose::Probe` use is taken from the research), `quint_owner_flows.rs` internals
+
+## Wave: DESIGN / [REF] Kernel and code facts the design rests on
+
+- A VMM exit resets the host vsock: `vendors/linux/drivers/vhost/vsock.c:721-768 @ v7.0` (`vhost_vsock_reset_orphans` sets `sk_err = ECONNRESET`, `:749`). Half-close is the existing `shutdown_write` contract (ADR-0173).
+- The owner's CID entry carries the allocation id: `guest_network/dial.rs:80-83` (`entry.alloc`); `flow_owner.rs:886` (`GuestLeaseObservation.leases`).
+- The existing by-address `dial` is a two-lock shape (ADR-0369 Context).
+
+## Wave: DESIGN / [REF] Decisions (all APPROVED by the user, 2026-11-29)
+
+| ID | Decision (one sentence) | Source question | ADR | Status |
+|---|---|---|---|---|
+| DD-1 | `overdrive tunnel <WORKLOAD> <PORT> [--alloc <ALLOC_ID>]` is a stdio-only verb; one connection per process; no local-listener mode (limitation tracked on #391). | Q1 | ADR-0364 | APPROVED (2026-11-29) |
+| DD-2 | The tunnel is one HTTP/1.1 Upgrade (`overdrive-tunnel/1`) on `GET /v1/workloads/{id}/tunnel?port=&alloc=`, sent by an `http1_only` client, answered `101` only after the guest dial paired; the handler refuses a request that is not HTTP/1.1 with the upgrade token before it dials; every refusal before `101` is an ordinary typed `ErrorBody` status. | Q2 | ADR-0365 | APPROVED (2026-11-29) |
+| DD-3 | After `101` the stream carries length-framed `DATA` / `HALF_CLOSE` / `END{cause}` frames, not raw bytes, so the CLI learns the classified end from the server instead of inferring it from TLS close behaviour. | Q6 (error reporting) | ADR-0366 | APPROVED (2026-11-29) |
+| DD-4 | `GuestStream` gains an owned-halves split so the two directions of a tunnel are pumped by independent tasks. | Q6 (duplex), V1 | ADR-0367 | APPROVED (2026-11-29) |
+| DD-5 | The tunnel dials with `DialPurpose::Relay` and shares the existing 4,096 per-allocation relay quota; no new variant, no new quota. | Q3 | ADR-0368 | APPROVED (2026-11-29) |
+| DD-6 | The tunnel dials **by allocation** through a new narrow port `GuestAllocationDial` that the guest-flow owner implements, closing the stale-`workload_addr` hazard in the owner's serialized admission (defence-in-depth severity, measured by V4); the handler selects the newest Running allocation deterministically from observation rows, `--alloc` overrides the selection, and the dial is one attempt. | Q5, V4 | ADR-0369 | APPROVED (2026-11-29) |
+| DD-7 | Any declared TCP listener of a VM Service is tunnelable; no spec field is added; the owner and the handler both refuse an undeclared port. | Q4 | ADR-0370 | APPROVED (2026-11-29) |
+| DD-8 | A `TunnelSupervisor` owned by the server admits each session for its selected allocation before the dial and tracks it under a cooperative cancellation token; `ServerHandle::shutdown` cancels it and waits until no session is live as its first stage (no timeout that leaves sessions live); a Service stop ends sessions through the owner's existing abort. Each session has a 1 s `END` deadline. | Q6 (teardown) | ADR-0371 | APPROVED (2026-11-29) |
+
+The user approved DD-1 to DD-8 on 2026-11-29; this table is the stable ID list.
+
+### Consequences the user is asked to accept (not separate decisions)
+
+- DD-3: a stop, a replacement, a quiescence and a control-session loss all surface as one end cause, `AllocationEnded`, because the owner reports them all as `ConnectionAborted` (`dial.rs:128-130`). The CLI message cannot say "stopped" more precisely than "the instance was stopped, replaced, or its guest network was paused by the node".
+- DD-5: a flood of mesh clients to one VM can make an operator tunnel to that VM answer `Capacity`, and the reverse.
+- DD-7: declaring port 22 on a Service for the tunnel also makes it a Service listener (frontend, probes, mesh backend), and any operator who can reach the endpoint can tunnel to it (#269, #81).
+
+## Wave: DESIGN / [REF] Component decomposition
+
+| Component | Crate | Responsibility | New / EXTEND |
+|---|---|---|---|
+| `tunnel` CLI command | `overdrive-cli` (`commands/tunnel.rs`, `cli.rs` `Command::Tunnel`) | Parse args, open the upgrade, pump stdin to `DATA`/`HALF_CLOSE` frames and frames to stdout, classify the end, one stderr line, exit status | New file; EXTEND `cli.rs`, `main.rs` |
+| `ApiClient::open_tunnel` + h1-only tunnel client | `overdrive-cli/src/http_client.rs` | Second reqwest client (`http1_only`, no total timeout, connect timeout kept); builds the upgrade request; maps non-101 to `CliError::HttpStatus` | EXTEND |
+| `tunnel::wire` | `overdrive-control-plane` (shared by server and CLI, like `api`) | Pure frame codec, `TunnelEnd`, constants | New (pure) |
+| `tunnel::select` | `overdrive-control-plane` | Pure `select_tunnel_allocation` over observation rows | New (pure) |
+| `tunnel_workload` handler | `overdrive-control-plane/src/handlers.rs` | Validate, read intent + rows, select, `dial_allocation`, register session, answer 101, spawn pumps | EXTEND `handlers.rs`, `lib.rs` router |
+| `TunnelSupervisor` + session pumps | `overdrive-control-plane/src/tunnel/` | Admit/track/cancel sessions; two pumps per session on split halves; one conductor deciding the `END` cause | New |
+| `GuestAllocationDial` port | `overdrive-core/src/guest_transport/dial.rs` | Driving port: dial an allocation's declared TCP port | New trait beside `GuestStreamDial` |
+| `GuestStream::into_split` | `overdrive-core` + three `GuestStreamIo` impls (host flow_io, sim flow_io, `OwnerObservedStream`) + `SimGuestStreamDial` | Owned read/write halves | EXTEND |
+| Owner `dial_allocation` | `overdrive-control-plane/src/guest_network/dial.rs`, `OwnerDial`, `overdrive-sim` | Same admission order as `dial`, resolved by allocation | EXTEND (shared internals with `dial`) |
+| `ControlPlaneError::Tunnel(TunnelRefusal)` | `error.rs` | Typed refusals mapped by `to_response` | EXTEND |
+
+Style: modular monolith, ports-and-adapters, unchanged. Team boundary: single team; Conway check not triggered. Paradigm: object-oriented (CLAUDE.md); the pure functions are free functions, the shell is the handler and the supervisor.
+
+## Wave: DESIGN / [REF] Driving and driven ports
+
+- **Driving**: `overdrive tunnel` (CLI); the operator route `GET /v1/workloads/{id}/tunnel`; the core port `GuestAllocationDial` (new, driven by the handler, implemented by the owner).
+- **Driven**: `GuestAllocationDial` (owner, sim); `ObservationStore::alloc_status_rows` (existing); `IntentStore::get` (existing); `Clock` (existing, for the `END` write deadline).
+- Read/write split of ports (principle 12): the handler's only mutating driven effect is the dial; selection is pure over rows already read. `GuestReadHalf` exposes no write method and `GuestWriteHalf` exposes no read or `end`.
+
+## Wave: DESIGN / [REF] Pinned interface contracts
+
+> These are the contracts DISTILL tests and DELIVER implements. A gap is surfaced to the user, never improvised (CLAUDE.md § "Implement to the design"). Internal structure (pump task layout, buffer sizes beyond the stated frame bound, module-private types) is the crafter's.
+
+### C1. CLI surface
+
+```
+overdrive tunnel <WORKLOAD> <PORT> [--alloc <ALLOC_ID>]
+```
+- `WORKLOAD`: `WorkloadId`; `PORT`: `ListenPort` (non-zero u16); `--alloc`: `AllocationId`. Parsed by clap into `WorkloadId`/`ListenPort`/`AllocationId` newtypes (parse errors are clap errors, exit 2).
+- stdout carries only the bytes the guest sent; every diagnostic is one line on stderr prefixed `overdrive tunnel: `; exit 0 only when the session ended with `END(Completed)`; every other ending, refusal and transport failure exits non-zero.
+- Stderr line per ending (the `Display` of `TunnelCliError`):
+
+| Ending | stderr text after the prefix |
+|---|---|
+| `END(GuestReset)` | `the guest reset the connection` |
+| `END(AllocationEnded)` | `the instance was stopped, replaced, or its guest network was paused by the node; connection closed` |
+| `END(ServeShutdown)` | `overdrive serve is shutting down; the connection to serve was lost` |
+| no `END` (`ConnectionLost`) | `lost the connection to overdrive serve` |
+| refusal before `101` | the typed `ErrorBody.message`, which names the cause and the next step (C2) |
+- Config only from `~/.overdrive/config` (no endpoint flag).
+- Help text states the selection rule (DD-6).
+- The CLI pumps its two directions as independent tasks: stdin to connection (`DATA`, then `HALF_CLOSE` at stdin EOF) never waits on connection to stdout, and the reverse. A stdin EOF does not end the process; the process ends on `END`, on a lost connection, or on a local I/O error.
+
+Library surface (CLI crate `commands::tunnel`), driven by tests with injected stdio:
+
+```rust
+pub struct TunnelArgs {
+    pub workload: WorkloadId,
+    pub port: ListenPort,
+    pub alloc: Option<AllocationId>,
+    pub config_path: PathBuf,
+}
+
+pub async fn tunnel<R, W>(args: TunnelArgs, stdin: R, stdout: W) -> Result<(), CliError>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static;
+```
+
+`CliError` gains `Tunnel { source: TunnelCliError }` (dedicated `#[from]` variant, never flattened):
+
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum TunnelCliError {
+    /// The server refused before 101; `body` is the typed `ErrorBody`.
+    #[error("{}", body.message)]
+    Refused { status: u16, body: ErrorBody },
+    /// The session ended with a server-reported cause other than `Completed`.
+    /// Display: the stderr text of the table above for `cause` (a crate-private mapping).
+    #[error("{}", ended_text(*cause))]
+    Ended { cause: TunnelEnd },
+    /// The connection ended with no `END` frame (serve restarted, network lost, TLS reset).
+    #[error("lost the connection to overdrive serve")]
+    ConnectionLost,
+    /// The server sent a frame sequence the protocol forbids.
+    #[error("protocol error: {detail}")]
+    Protocol { detail: String },
+    /// Local stdin/stdout I/O failed.
+    #[error("local I/O error: {source}")]
+    LocalIo { #[source] source: std::io::Error },
+}
+```
+
+`ApiClient`:
+
+```rust
+impl ApiClient {
+    pub async fn open_tunnel(
+        &self,
+        workload: &WorkloadId,
+        port: ListenPort,
+        alloc: Option<&AllocationId>,
+    ) -> Result<TunnelStream, CliError>;
+}
+
+/// An established upgraded connection: `AsyncRead + AsyncWrite + Unpin + Send`.
+pub struct TunnelStream { /* private */ }
+```
+`open_tunnel` uses a client built with `http1_only()` (the default ALPN negotiates h2, where the upgrade fails with `PROTOCOL_ERROR`; V2a), connect timeout 10 s kept, returns `Err(CliError::HttpStatus)` for any non-101 response. A total request timeout does not end an upgraded stream (V2a measured a 90 s idle-then-active stream surviving a 30 s timeout); the tunnel client sets none because it would govern only the request before `101`.
+
+### C2. HTTP route and upgrade wire contract
+
+```
+GET /v1/workloads/{id}/tunnel?port=<u16>[&alloc=<AllocationId>] HTTP/1.1
+Connection: Upgrade
+Upgrade: overdrive-tunnel/1
+```
+Success: `101 Switching Protocols`, `Connection: Upgrade`, `Upgrade: overdrive-tunnel/1`; the connection then carries C3 frames in both directions until it ends. The `101` is sent only after `GuestAllocationDial::dial_allocation` returned a stream, and only after the supervisor admitted the session (permit held before the dial and kept until the session ends). Before selection and dial the handler checks that the request is HTTP/1.1 and carries the upgrade token; otherwise it answers the existing `Validation` refusal with `field = "upgrade"` and dials nothing.
+
+Handler signature (public in the crate for the router and OpenAPI, like its siblings):
+
+```rust
+pub async fn tunnel_workload(
+    State(state): State<AppState>,
+    Path(workload_id): Path<String>,
+    Query(query): Query<TunnelQuery>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ControlPlaneError>;
+
+pub struct TunnelQuery { pub port: u16, pub alloc: Option<String> }  // in `api`
+```
+
+Refusals (all before 101, body `ErrorBody { error, message, field }`, `to_response` arm per variant of `TunnelRefusal`, which `ControlPlaneError::Tunnel(#[from] TunnelRefusal)` carries):
+
+| `TunnelRefusal` variant | HTTP | `error` | Cause | CLI next-step text names |
+|---|---|---|---|---|
+| (existing `Validation`) malformed id / port 0 / bad alloc / not HTTP/1.1 or no `Upgrade: overdrive-tunnel/1` | 400 | `validation` | `field` = `id`/`port`/`alloc`/`upgrade` | the field (for `upgrade`: upgrade the CLI) |
+| (existing `NotFound`) unknown workload | 404 | `not_found` | no such Service; message lists declared workloads | `overdrive deploy` |
+| `NotVmService` | 409 | `tunnel_not_vm_service` | Job/Schedule or non-VM Service | "tunnels need a VM Service" |
+| `PortNotDeclared { declared }` | 409 | `tunnel_port_not_declared` | port not a declared TCP listener; message names declared ports | the declared ports |
+| `NoRunningInstance { observed }` | 409 | `tunnel_no_running_instance` | no Running row on this node; message names states seen | `overdrive workload restart <id>` |
+| `AllocNotRunning` | 409 | `tunnel_alloc_not_running` | `--alloc` names a row that is not a Running instance of this workload | `overdrive workload describe` |
+| `InstanceNotServing` | 409 | `tunnel_instance_not_serving` | owner answered `NotServing` or `NoSession`: instance replaced after selection, not yet Active, or its control session is down | retry |
+| `GuestRefused` | 502 | `tunnel_guest_refused` | `GuestDialError::Refused` (nothing listens) | start the guest service |
+| `GuestTimedOut` | 504 | `tunnel_guest_timeout` | `TimedOut` or `PairingDeadline` | retry |
+| `GuestUnreachable` | 502 | `tunnel_guest_unreachable` | `Unreachable` (VMM gone) | `overdrive workload describe` |
+| `Capacity` | 503 | `tunnel_capacity` | `Capacity` (allocation quota or node slots) | retry later |
+| `Unavailable` | 503 | `tunnel_unavailable` | `Quiesced`, or `serve` shutting down (supervisor closed) | retry |
+
+One dial attempt per request; the handler never retries or re-selects inside the request.
+
+### C3. Frame wire contract (`overdrive_control_plane::tunnel::wire`, pure)
+
+```
+frame      = kind:u8 , body
+DATA       kind=0x01, len:u32-BE (1..=65536), len bytes of tunnel payload
+HALF_CLOSE kind=0x02, (no body)
+END        kind=0x03, cause:u8   (server -> client only; terminal)
+cause      0x00 Completed | 0x01 GuestReset | 0x02 AllocationEnded | 0x03 ServeShutdown
+```
+
+```rust
+pub const TUNNEL_UPGRADE_TOKEN: &str = "overdrive-tunnel/1";
+pub const TUNNEL_MAX_DATA: usize = 65_536;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TunnelFrame { Data(Bytes), HalfClose, End(TunnelEnd) }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TunnelEnd { Completed, GuestReset, AllocationEnded, ServeShutdown }
+impl TunnelEnd { pub const fn as_str(self) -> &'static str; }  // "completed" | "guest_reset" | "allocation_ended" | "serve_shutdown"
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FrameError {
+    #[error("data frame of {len} bytes exceeds the {TUNNEL_MAX_DATA}-byte bound")] DataTooLarge { len: usize },
+    #[error("empty data frame")] EmptyData,
+    #[error("unknown frame kind {kind:#04x}")] UnknownKind { kind: u8 },
+    #[error("unknown end cause {cause:#04x}")] UnknownEndCause { cause: u8 },
+}
+
+pub fn encode_frame(frame: &TunnelFrame, out: &mut Vec<u8>) -> Result<(), FrameError>;
+
+#[derive(Debug, Default)]
+pub struct FrameDecoder { /* private */ }
+impl FrameDecoder {
+    pub fn new() -> Self;
+    pub fn push(&mut self, input: &[u8]);
+    /// `Ok(None)` when more input is needed; frames come out in order; byte-exact for any input chunking.
+    pub fn next_frame(&mut self) -> Result<Option<TunnelFrame>, FrameError>;
+}
+```
+
+Session sequencing rules (invariants the session enforces and the model checks, not codec errors):
+1. Each direction carries `DATA*` then at most one `HALF_CLOSE`; `DATA` after a sender's `HALF_CLOSE` is a protocol violation (the receiver closes the connection).
+2. Client to server: stdin EOF sends `HALF_CLOSE`; the server answers it with `GuestWriteHalf::shutdown_write`. The client never sends `END`; an abnormal client end is a closed connection.
+3. Server to client: guest `Ok(0)` read with `end() == Some(HalfClose)` sends `HALF_CLOSE`.
+4. `END` is sent exactly once and is the last frame. `END(Completed)` only when both directions have half-closed. A guest read `Err(ConnectionReset)` sends `END(GuestReset)`; `Err(ConnectionAborted)` sends `END(AllocationEnded)`; supervisor cancellation sends `END(ServeShutdown)`. The cause is that of the first terminal event the session's single conductor observes; there is no claim about occurrence order, and when several terminal events are ready together any of them may be the one observed.
+5. Every `DATA` frame queued before a terminal event is flushed before `END`. One deadline, `TUNNEL_END_WRITE_DEADLINE` (1 s on the injected `Clock`), starts at the terminal event the conductor observes and covers the flush of all queued `DATA` and the `END` write together; if it expires, or a write fails, the connection is dropped with no `END`.
+6. A client that sees EOF or a TLS error with no `END` reports `ConnectionLost`. A client connection that closes before `END(Completed)` ends the session with no `END`: the server drops both halves and the permit is released. `END(Completed)` is never sent for a vanished client.
+
+### C4. Core port `GuestAllocationDial` and `GuestStream` split (`overdrive-core::guest_transport::dial`)
+
+```rust
+#[async_trait::async_trait]
+pub trait GuestAllocationDial: Send + Sync {
+    /// Dials a declared TCP listen port of the allocation `alloc` (Relay purpose).
+    async fn dial_allocation(
+        &self,
+        alloc: &AllocationId,
+        port: ListenPort,
+    ) -> Result<GuestStream, GuestDialError>;
+}
+```
+Contract: identical to `GuestStreamDial::dial` (admission order, outcomes, aborts, late replies, cancellation, concurrency) with these differences. (1) Step 1 resolves the **allocation's own lease** in the owner's serialized order: no lease for `alloc`, a lease not Active, or `port` not among that lease's declared TCP listen ports gives `NotServing`; the target address is the lease's `workload_addr` read in the same serialized step, so no other allocation's address can be dialled. The lease resolution, the Active-phase check, the declared-port check, the check that the entry's allocation equals `alloc`, and the quiescence, session, quota and node-slot admission happen under **one** acquisition of the owner's state lock, with no release between a check and the admission it gates. (2) The purpose is `Relay` (node slot and allocation quota). Implemented by `HostSharedGuestNetworkOwner`, `OwnerDial` (unbound or dropped owner: `NotServing`), `SimSharedGuestNetworkOwner`, `SimGuestStreamDial`. `GuestStreamDial` is unchanged.
+
+```rust
+impl GuestStream {
+    /// Splits into independently usable halves. Consumes the stream.
+    pub fn into_split(self) -> (GuestReadHalf, GuestWriteHalf);
+}
+
+#[must_use] #[derive(Debug)] pub struct GuestReadHalf { /* private */ }
+impl GuestReadHalf {
+    pub async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+    pub fn end(&self) -> Option<GuestStreamEnd>;
+}
+
+#[must_use] #[derive(Debug)] pub struct GuestWriteHalf { /* private */ }
+impl GuestWriteHalf {
+    pub async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize>;
+    pub async fn shutdown_write(&mut self) -> std::io::Result<()>;
+}
+
+// GuestStreamIo gains one method; two new object traits mirror its read/write/shutdown_write/end members.
+pub trait GuestStreamIo { fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>); /* existing members unchanged */ }
+```
+Split contract: reads and writes on the two halves make progress independently (a pending write never delays a read, and the reverse); each method keeps its unsplit meaning, error mapping (`ConnectionReset` / `ConnectionAborted` / `BrokenPipe`) and cancel-safety; `end()` is answered from the read half; an owner abort wakes a pending call on **both** halves with `ConnectionAborted`; dropping one half changes nothing on the wire; the host vsock closes (guest receives `0x3`), the watch aborts and the node slot and quota place are released when the **last** half drops or at the owner's abort, whichever is first (EVMOD-AB). Splitting a stream that already ended is allowed; the halves report that end.
+
+### C5. Server components
+
+```rust
+// overdrive-control-plane::tunnel
+pub fn select_tunnel_allocation(
+    rows: &[AllocStatusRow],
+    workload: &WorkloadId,
+    node: &NodeId,
+    pin: Option<&AllocationId>,
+) -> Result<AllocationId, TunnelRefusal>;
+```
+Pure. Eligible: `workload_id == workload`, `node_id == node`, `state == Running`, `workload_addr.is_some()`. With `pin`: the pinned row must be eligible, else `AllocNotRunning`. Without: the eligible row with the greatest `updated_at`, ties by `alloc_id` descending order of `AllocationId`'s `Ord` (greatest wins). No eligible row: `NoRunningInstance { observed }` with the distinct states seen. The rule is documented in the verb's help and the route's OpenAPI text. The row read is a hint; the owner's `dial_allocation` is the authority on whether the allocation serves.
+
+```rust
+pub struct TunnelSupervisor { /* private */ }
+impl TunnelSupervisor {
+    pub fn new(clock: Arc<dyn Clock>) -> Self;                 // port required, never defaulted
+    /// Admits a session, or answers `Unavailable` once `shutdown` has begun.
+    /// Called after selection and before the dial.
+    pub fn admit(&self) -> Result<SessionPermit, TunnelRefusal>;
+    /// Number of live sessions (conformance projection).
+    pub fn live_count(&self) -> usize;
+    /// Stops admitting, cancels every session (an in-flight dial included), and returns when no session is live.
+    pub async fn shutdown(&self);
+}
+```
+Permit contract: a session is live from `admit` until its `SessionPermit` drops, which happens once, after the conductor has finished the terminal flush or deadline and both guest halves are dropped, or on any refusal, dial failure or client drop before `101`. Dropping a dial future mid-pairing aborts the dial and releases its node slot and quota place (ADR-0173 cancellation contract, `crates/overdrive-core/src/guest_transport/dial.rs:51-52`; the owner's `DialCancelGuard`, `crates/overdrive-control-plane/src/guest_network/dial.rs:141-144,158-169`). Between the `101` dispatch and `hyper::upgrade::on` resolving, the session waits on the upgrade future together with the supervisor cancel: a cancel or an `on` error drops both guest halves and the permit (slot and quota place released) and sends no `END`, because there is no upgraded connection to write it to. `shutdown` has no timeout parameter: every session's end is bounded by construction (the cancel is observed at every await including the dial and the upgrade wait, the terminal flush is bounded by C3 rule 5, halves drop without waiting), so it returns without leaving a live session. Cancellation is cooperative, never `abort()`, and a superseded session is not interrupted mid-effect except at shutdown, the cooperative-cancellation exception (`.claude/rules/reconcilers.md` § "Superseded in-flight work runs to its bound"; `.claude/rules/rust.md` § "Concurrency & async"). The caller measures its elapsed time on the `Clock` for the drain-deadline subtraction.
+`AppState` gains `pub(crate) guest_alloc_dial: Arc<dyn GuestAllocationDial>` and `pub(crate) tunnels: Arc<TunnelSupervisor>`; the fixture constructor `AppState::new` default-composes an unbound dial (`NotServing`) and a fresh supervisor, mirroring its `mtls_worker: None` precedent. `run_server` passes the boot's one `OwnerDial` (the same `Arc` already given to the probe runner and leg-S, `lib.rs:3358-3370`).
+
+### C6. Teardown contract
+
+- **Service stop / replacement / quiescence / session loss**: the owner aborts the stream; the session pump sees `ConnectionAborted`, the conductor sends `END(AllocationEnded)` (C3 rules 4 and 5) and drops both halves. No tunnel-specific action in the stop path.
+- **Guest VM exit / guest abort**: `ConnectionReset` becomes `END(GuestReset)`. **Guest clean close**: `HALF_CLOSE`, then `END(Completed)` once the client's `HALF_CLOSE` also arrived. A vanished client ends the session with no `END` (C3 rule 6).
+- **`serve` shutdown**: `ServerHandle::shutdown` runs a `tunnels` stage **first**, with the gateway stage (before the convergence cancel and before the guest-network owner stops), awaiting `TunnelSupervisor::shutdown()` and subtracting its elapsed time from the drain deadline exactly as the gateway stage does (`lib.rs:3065-3080`). Sessions end per C3 rules 4 and 5 (`END(ServeShutdown)` when the cancel is the terminal event observed); the stage never returns with a session live and the owner stops only after it; a pending guest write is dropped (cancel-safe). Graceful shutdown and the connection tracker do not end an upgraded session (V3), so the supervisor's cancel is the only ender.
+- **Operator-observable bound** (DISTILL asserts it; the US-OTT-3 "within the bound"): an open tunnel ends within **10 s** of a Service stop reaching Terminated.
+- **State left behind**: none persisted; the only resources are the node flow slot, quota place, and the connection, released at drop or abort.
+
+### C7. Observable projection for conformance (pinned)
+
+| Modelled variable | Production accessor |
+|---|---|
+| `adm` (live permits) | `TunnelSupervisor::live_count()` (C5) |
+| `dAlloc` (the allocation the session dialled) | the allocation whose CID holds the session's flow in `HostSharedGuestNetworkOwner::flow_observation()` (`CidObservation.held_flows`); no supervisor accessor |
+| `ls`, `la` (leases, which allocation holds which address) | `HostSharedGuestNetworkOwner::lease_observation()` (`flow_owner.rs:868`, existing) |
+| `slot` (flow slot held for the allocation) | `HostSharedGuestNetworkOwner::flow_observation()` -> `GuestOwnerObservation`, per-CID `CidObservation.held_flows` (`flow_owner.rs:432`, `:331-345`, existing) |
+| `cOut` (END cause or lost), `ph` (refused / established / ended) | the result of `commands::tunnel::tunnel` (`Ok`, `TunnelCliError::{Ended, ConnectionLost, Refused}`); established = the client got the `101` |
+| `cSent`, `cGot` | the injected stdin reader and stdout writer of `tunnel` |
+| `gGot`, `gShut`, `evReset` (guest side) | `SimSharedGuestNetworkOwner`'s sim guest endpoint is named the authentic arbiter of these driven-port facts (the owner holds none of them); paired Tier-3 scenario: the same bytes-in/half-close/reset assertions against a real guest process over the real vsock (`cgroup-default` group). Read with an inline `// conformance-lint: sim-arbiter-ok` marker |
+| `gRead`, `gProd`, `gEOF`, `gReads`, `rowRun`, `rowAddr` (observation rows), `quotaFull`, `cliStall`, `gone`, `cancelled`, `stageDone`, `sd`, `ownerUp`, `pend`, `srvRecv`, `sq`, `wireS`, `cHC`, `sHC`, `term`, `endSent`, `aborted`, ghosts | model-only: rows and quota fill, client stall and vanish are driver INPUTS (written through the sim store and sim client), not projected; `stageDone` is the return of `TunnelSupervisor::shutdown` plus the owner starting only after it (seeded-sim invariant, not a projection); buffer fill, `term`/`endSent` (seen through `cOut`) and abort ordering are internal |
+
+## Wave: DESIGN / [REF] Reuse Analysis
+
+| Existing asset | Decision | Why / contract shape | Universe + assertion mechanism the crafter uses |
+|---|---|---|---|
+| `GuestStreamDial` + `HostSharedGuestNetworkOwner::dial` admission | EXTEND: `dial_allocation` shares admission internals; trait untouched | One serialized owner decision, no duplicated quota or slot logic. Shape: bounded-change (declared mutation set: dial table, node slot, quota place) | owner acceptance + existing Quint owner-flow driver; slots released checked via owner flow accessor |
+| `DialPurpose::Relay` quota | REUSE | No existing alternative needed (DD-5) | quota-full acceptance reused |
+| `GuestStream` / `GuestStreamIo` | EXTEND with `into_split` | A split is the only way to decouple the directions without `&mut` aliasing | three impls + sim, owner conformance; cancel-safety carried |
+| leg-S relay (`mtls/inbound.rs`) | REUSE its half-close mapping idea only; NOT its pump shape | Single-task serial writes couple the directions (DD-4); leg-S itself is unchanged and not migrated (no scope added) | n/a |
+| `OwnerDial` | EXTEND: also implements `GuestAllocationDial` | One composition-root handle for all consumers | unit: unbound -> `NotServing` |
+| `AppState` | EXTEND two fields | Handler reads state like its siblings | fixture default |
+| `ControlPlaneError` / `to_response` | EXTEND one variant, exhaustive arm | typed branch preserved (rust.md) | exhaustiveness compile guard + status table test |
+| `ServerHandle::shutdown` | EXTEND one stage | Same shape as the gateway stage | seeded sim: sessions drained before owner stops |
+| `build_reqwest_client` | EXTEND: sibling builder sharing the TLS identity code | h1-only, no total timeout | CLI unit + conformance |
+| `handlers::alloc_status` row read | REUSE the `alloc_status_rows` port, not the handler | Selection needs rows, not the envelope | `select_tunnel_allocation` is pure: proptest over row sets |
+| `lifecycle_events` broadcast | NOT used | no need; teardown rides the owner abort | n/a |
+| New: frame codec, supervisor, selection fn | NEW | no existing alternative: nothing frames a byte stream today; no tracker exists for upgraded connections | codec: proptest roundtrip + chunking invariance; selection: proptest (determinism, never selects non-Running or other node) |
+
+**Contract shapes (principle 12).** `encode_frame`/`FrameDecoder`, `select_tunnel_allocation`: pure (return-only). `TunnelSupervisor::admit`/`shutdown`: bounded-change (mutates only its session set and cancel token). `tunnel_workload`: effect shell; every decision is in the two pure functions and the owner. The "preview that writes" bug class has no analogue: the route has no dry-run mode.
+
+## Wave: DESIGN / [REF] Technology choices
+
+| Choice | License | Rationale |
+|---|---|---|
+| HTTP/1.1 `Upgrade` via axum 0.7.9 / axum-server 0.7.3 / hyper 1.9.0 (`hyper::upgrade::on`, already used by `serve_connection_with_upgrades`) | MIT | no new crate |
+| reqwest 0.12.28 `Response::upgrade()` with `http1_only()` | MIT/Apache-2.0 | no new crate |
+| `bytes::Bytes` in the frame type | MIT | already in the workspace graph (store traits use it) |
+| tokio, `tokio_util::sync::CancellationToken`, `TaskTracker` | MIT | existing conventions (rust.md) |
+| No WebSocket, no h2 extended CONNECT | n/a | rejected in ADR-0365 |
+
+## Wave: DESIGN / [REF] Lifecycle Gate Ownership
+
+The feature adds, moves or removes **no lifecycle gate**: it is a consumer of existing states. It declares one consumption check so the boundary is explicit.
+
+| Signal or state | Owning component | Promise it makes | Inputs that may gate it | States it must not gate |
+|---|---|---|---|---|
+| `AllocState::Running` row | `WorkloadLifecycle` / action shim | the allocation was started | its own reconciliation | the tunnel (a Running row is a hint, not a serving promise) |
+| Active lease + live control session | guest-flow owner | the VM can be dialled over vsock now | owner admission | allocation `Running`, probes, `Stable` |
+| `Stable` (service health) | `ServiceLifecycle` | startup probe passed | probes | the tunnel |
+| Tunnel admission | handler (typed pre-checks), owner (authority) | a stream to this allocation's declared port is open | owner `dial_allocation` | any allocation or workload state |
+
+### Gate G-1 — tunnel admission (consumer check, not a lifecycle gate)
+
+- **Existing evidence**: ADR-0173 decision 3 and 8 (owner admission, `NotServing` before activation); production path `run_server` -> `OwnerDial` -> owner `dial`; `AllocStatusRow` written by the action shim.
+- **Owner**: the guest-flow owner decides serving; the handler only classifies.
+- **Promise**: a paired guest connection to the allocation's declared port exists.
+- **Affected state**: only the tunnel session result.
+- **Failure projection**: `Refused`, `TimedOut`/`PairingDeadline`, `Unreachable`, `NotServing`/`NoSession`, `Capacity`, `Quiesced`, cancelled (supervisor closed), disconnected client (dial future dropped; ADR-0173 cancellation releases the slot) map per C2.
+- **Explicitly unaffected**: allocation `Running`/`Stable`, probe results, restart budget, mesh flows (except the shared quota place, DD-5).
+- **Ordering**: select (rows) -> `admit` -> `dial_allocation` (one 3 s pairing deadline, ADR-0173) -> `101`. No new deadline stacks on the dial.
+- **Counterexample**: gating the tunnel on `Stable` would refuse a guest whose sshd is up but whose probe fails; gating `Stable` on tunnel success would make an operator session decide health.
+- **Evidence lane**: pure (selection), seeded sim (drain, replaced-instance race), real kernel (V1 duplex, scp).
+
+Boundary scenarios for DISTILL (design.md list): (1) gate available -> 101 and bytes flow; (2) dial refused/timeout -> typed status, no 101; (3) unrelated state: a `Stable`/Failed sibling instance is untouched by a tunnel to another; (4) late success: a dial completing after supervisor close or client drop never yields a session; a stale `Running` row for a retired allocation never opens (race run); (5) disconnect: client vanishes mid-dial releases slot; reconnect is a new session, never resumed; (6) feature unused: no obligation; nothing is activated until the route is called.
+
+## Wave: DESIGN / [REF] Formal protocol model
+
+**Required** (concurrent, ordered, multi-owner teardown: client, session conductor, two pumps, guest-flow owner leases, serve shutdown). The model is `specs/quint/operator-tunnel/` (decisions DD-3, DD-4, DD-6, DD-8): all invariants hold, all four hazards violate, 12 named runs pass.
+
+- **Stateful module** `tunnel_session` (declares `step`), abstraction: one tunnel session over a small lease table (2 allocations, 2 addresses, an address may be re-leased after retire), byte counters per direction, per-direction state {Open, HalfClosed}, owner actions {abort, retire, release, re-lease}, `serve` actions {shutdown begin, cancel}, environment faults {guest reset, client vanish}, conductor actions {pump step, send END}.
+- **Invariants** (named after decisions): `NoWrongInstance` (DD-6: a session never reads or writes through a lease of an allocation other than the one selected); `ByteConservation` (DD-3/DD-4: each receiver's bytes are a prefix of the sender's; equal at `END(Completed)`); `NoDataAfterHalfClose`; `EndOnceAndTruthful` (DD-3: exactly one `END`, cause = a terminal event that occurred); `CompletedNeedsBoth`; `NoSlotLeak` (an ended session holds no slot; owner abort or drop releases); `ShutdownDrains` (DD-8: the shutdown stage completes only after shutdown began and with no session live, and the owner goes down only after that stage); `DrainProgress` liveness (DD-8: once shutdown begins, live sessions eventually reach 0; each session's end is bounded by construction, C5); `DecoupledProgress` liveness (DD-4: if the guest has data and the client side is reading, guest-to-client progresses even while client-to-guest is blocked).
+- **Named runs** (each in `checks.toml`, `backend = "evaluator"`): `bulk_both_ways_completes`, `client_half_close_first`, `guest_half_close_first`, `guest_reset_mid_transfer`, `service_stop_mid_transfer`, `serve_shutdown_mid_transfer`, `replaced_between_select_and_dial`, `early_responder_no_reader`, `capacity_refused_before_101`, plus three boundary runs the Lifecycle Gate Ownership scenarios require:
+  - `shutdown_cancels_dial_in_flight`: boundary 4 (late success after supervisor close; a request after shutdown began is refused with `Unavailable`, never admitted).
+  - `client_vanishes_mid_dial`: boundary 5 (disconnect releases the slot).
+  - `serve_shutdown_client_stalled`: the deadline of C3 rule 5 and the `ConnectionLost` outcome.
+- **Hazards** (one per decision, `expect = "violation"`): H-DD3 `END(Completed)` after one direction only or before the queued data is flushed; H-DD4 serial coupled relay (one task, inline writes) violates `DecoupledProgress`; H-DD6 dial by address violates `NoWrongInstance` after a re-lease; H-DD8 shutdown that cancels nothing never drains, violating `DrainProgress` (V3: an upgraded session does not end unaided).
+- **Assumptions and their discharge**:
+  - A-HALFCLOSE (vsock `shutdown_write` reaches the guest; VMM exit resets the host vsock): V1 exercised half-close both ways over a real vsock on 7.0 (all candidates sha256-equal); reset on VMM exit `vsock.c:721-768 @ v7.0`; Tier-3 scenario paired with the sim guest arbiter (C7).
+  - A-ABORT (owner abort wakes both halves): acceptance test on the split contract (C4).
+  - A-NOAUTOEND (an upgraded session does not end at serve shutdown unaided): proven by V3.
+  - A-ADDR (an address can be re-leased): proven reachable by V4 (floor ~49,150 intervening admissions); the model grants it at no cost.
+  - A-DIAL (one attempt; a dropped dial releases its slot): ADR-0173 cancellation, owner acceptance.
+  - A-CLIENT (the CLI pumps its directions independently): pinned in C1; discharged by the CLI acceptance test with injected stdio that holds stdout unread while stdin is written, and the reverse.
+- **Conformance target**: `tunnel_session` is a state machine; the driver lives in the control-plane crate beside the supervisor and drives `commands::tunnel::tunnel` against the real handler composed with `SimSharedGuestNetworkOwner`; projections per C7.
+
+## Wave: DESIGN / [REF] Validation items
+
+Classification per design.md. **No contract-shaping item is Open: V1-V4 are proven facts, run on kernel `7.0.0-38-generic` (metal host).** Probes live in `spike-scratch/operator-tunnel-<name>/` (own `Cargo.toml`, Rust, no `crates/` edit). Spike results are evidence, not coverage: each property that must keep holding has its test or model check named elsewhere in this delta.
+
+| ID | Status | Proven fact (findings, run id, numbers) | Contract it settles |
+|---|---|---|---|
+| V1 | **PROVEN** | `spike/findings-duplex.md`, runs `ef391f19767c4855690ded90` (`evidence/full2`) and `bulk3`, repo `1983e5d4d`. Early-responder, 64 MiB reply, 20 s: serial leg-S relay delivered 0 bytes (biased) / 64 KiB (fair select), constant while the client sent; two independent pumps delivered 64 MiB by the first 1 s sample (guest wrote it in 136 ms). Bulk 512 MiB each way, sha256 equal both ways in every candidate (biased serial 2.05-2.13 s, fair serial 1.30 s, two pumps 1.09-1.27 s; n=2). Reduced shape: no `serve`/`deploy`/sshd, loopback TCP client, host-accepted vsock stream (state in decision request) | DD-4 split is necessary (ADR-0367) |
+| V2a | **PROVEN** | `spike/findings-upgrade.md`, run `002f546bbe6e963f29995c6c`. A 90 s idle-then-active upgraded stream survives a 30 s reqwest total timeout and no timeout alike; default ALPN negotiates h2 and the upgrade fails `PROTOCOL_ERROR` | client is `http1_only`; server guards HTTP/1.1 + upgrade before dialling (DD-2, ADR-0365) |
+| V2b | **PROVEN** | same run. Raw bytes: server `shutdown()` is clean `Ok(0)`; task drop, SIGKILL and process exit are `UnexpectedEof` without `close_notify`; a drop with unread client bytes is `ConnectionReset`. Client half-close works raw | framed `END{cause}` is required; the raw alternative misclassifies (DD-3, ADR-0366) |
+| V3 | **PROVEN** | same run. The tracker token drops at the upgrade hand-off (`conn_count` falls), `connections.wait()` returns with a tunnel live; `graceful_shutdown(Some(5s))` did not end the tunnel (alive 25 s, 18 s past the deadline) | supervisor must cancel and wait first (DD-8, ADR-0371) |
+| V4 | **Re-lease floor measured; consequence read from source (`guest_network/dial.rs:63`)** | `spike/findings-release.md`, run `52f9d0c1642f12c553526f9d`, HEAD `1983e5d4d`. Re-lease of a released address reachable only after 49,151 further assignments with 16,382 long-lived leases parked (analytic floor 49,149; 65,533 with none parked); a restart takes a new offset. That a by-address dial then reaches the new allocation is read from the owner's lookup, not run | DD-6 severity (defence-in-depth) |
+
+Open (not contract-shaping):
+
+| ID | Class | Probe shape |
+|---|---|---|
+| V5 | DELIVER | half-close with a guest that exits mid-transfer; guest backlog-full `TimedOut` (1.5 s guest connect timeout) | DELIVER step |
+| V6 | EDD capture | `ss -ltn` listener delta (K4) | EDD capture |
+
+Auth refusal behaviour (research V5) is dropped: out of scope by the user's ruling (D5, #81).
+
+## Wave: DESIGN / [REF] Test placement and lanes (for DISTILL)
+
+- Pure: codec roundtrip/chunking proptest, selection proptest: default lane, `#[overdrive_test(host_pure)]`.
+- Handler + supervisor + CLI function with injected stdio over `SimSharedGuestNetworkOwner` + a seeded sim: default lane in `overdrive-control-plane`/`overdrive-cli`, no subprocess (cli CLAUDE.md).
+- Quint conformance driver: in the control-plane crate under `integration-tests`.
+- Real duplex, kernel half-close and `ssh`/`scp`/`herdr` evidence: Tier 3 `cgroup-default` guest group for the in-process composed tunnel; the `ProxyCommand`/`scp`/`herdr --remote` captures are EDD expectations (spawn the built binary; not tests). No `native_launcher`. No mutation gate.
+
+## Wave: DESIGN / [REF] Enforcement tooling
+
+`dst-lint` already scans `core`-class crates (the codec and selection live in `overdrive-control-plane`, not scanned, but are pure and carry no clock). `cargo xtask conformance-lint` covers the Quint driver. The exhaustive `to_response` match is the refusal-table guard. `cargo openapi-check` gates the route doc.
+
+## Wave: DESIGN / [REF] External integrations
+
+No third-party service. Consumers outside the repo: OpenSSH `ssh`/`scp` and `herdr` via `ProxyCommand` (EDD capture, not contract tests). Contract tests recommended for: none; the upgrade token versions the wire (`overdrive-tunnel/1`).
+
+## Wave: DESIGN / [REF] Scope limitations
+
+| Limitation | Pinned at | Issue |
+|---|---|---|
+| No client-certificate verification; refusal-without-identity not delivered | D5 | #81 (open) |
+| Any endpoint-reaching operator can tunnel to any declared listener; no per-service authorization | DD-7 | #269 "Multi-tenancy primitives: project / environment / workspace hierarchy + dial-by-name scoping" (open) |
+| Tunnel only to a VM on the node the operator reaches | DISCUSS | #317 "Guest prefix is identical on every node — pin cross-node VM addressing before multi-node" (open) |
+| Stdio only, no local-listener mode (`--listen`) for non-ssh clients (DB GUI, `ssh -p`) | DD-1 | #391 "Operator tunnel local-listener mode (overdrive tunnel --listen)" |
+| Not a limitation: one tunnel per CLI process and one TLS connection per tunnel; shared relay quota (DD-5); one `AllocationEnded` cause (DD-3) are properties of the mechanism | | none |
+
+## Wave: DESIGN / [REF] Open questions
+
+1. `AppState::new` fixture ripple for the two new fields: default-composition chosen; DELIVER may find call-site fallout.
+
+## Wave: DESIGN / [REF] Handoff
+
+Status: DD-1 to DD-8 approved 2026-11-29; ready for independent DESIGN review, which gates DISTILL and DEVOPS. Platform-architect (DEVOPS): no new infrastructure; no new listener (D4); OpenAPI regenerated; EDD captures need a guest image with sshd (and herdr for K6) on the Metal box. DISTILL: acceptance designer owns scenario bodies per testing.md; boundary scenarios above; Quint driver after the model exists. Slice mapping: slice 01 needs DD-1, DD-2, DD-3, DD-4 (building the walking skeleton on a serial relay and replacing it in slice 02 would be rework), DD-6, DD-7; slice 02 proves DD-4 under bulk/concurrent load (V1 is evidence, not coverage: the early-responder case and bulk sha256 need their own test); slice 03 DD-8; slice 04 the refusal table and selection rules.

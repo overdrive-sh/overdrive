@@ -1,0 +1,379 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running `target/debug/xtask metal collect 002f546bbe6e963f29995c6c`
+/usr/bin/ssh
+xtask: running metal collect (read-only durable run record)
+
+########## [bootstrap] preflight: ssh to ubuntu@151.115.99.251
+
+########## [bootstrap] remote user=ubuntu home=/home/ubuntu sudo='sudo -n'
+=== uname -r: 7.0.0-38-generic
+Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+=== compile
+   Compiling proc-macro2 v1.0.106
+   Compiling quote v1.0.45
+   Compiling unicode-ident v1.0.24
+   Compiling libc v0.2.190
+   Compiling cfg-if v1.0.4
+   Compiling smallvec v1.15.1
+   Compiling find-msvc-tools v0.1.9
+   Compiling shlex v1.3.0
+   Compiling pin-project-lite v0.2.17
+   Compiling bytes v1.11.1
+   Compiling parking_lot_core v0.9.12
+   Compiling futures-core v0.3.32
+   Compiling scopeguard v1.2.0
+   Compiling itoa v1.0.18
+   Compiling stable_deref_trait v1.2.1
+   Compiling dunce v1.0.5
+   Compiling fs_extra v1.3.0
+   Compiling lock_api v0.4.14
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.32
+   Compiling once_cell v1.21.4
+   Compiling zeroize v1.8.2
+   Compiling aws-lc-rs v1.16.3
+   Compiling hashbrown v0.17.0
+   Compiling untrusted v0.9.0
+   Compiling writeable v0.6.3
+   Compiling litemap v0.8.2
+   Compiling tower-service v0.3.3
+   Compiling rustls-pki-types v1.14.0
+   Compiling tracing-core v0.1.36
+   Compiling tower-layer v0.3.3
+   Compiling equivalent v1.0.2
+   Compiling percent-encoding v2.3.2
+   Compiling httparse v1.10.1
+   Compiling futures-sink v0.3.32
+   Compiling serde_core v1.0.228
+   Compiling icu_normalizer_data v2.1.1
+   Compiling try-lock v0.2.5
+   Compiling fnv v1.0.7
+   Compiling atomic-waker v1.1.2
+   Compiling icu_properties_data v2.1.2
+   Compiling base64 v0.22.1
+   Compiling want v0.3.1
+   Compiling futures-channel v0.3.32
+   Compiling http v1.4.0
+   Compiling rustversion v1.0.22
+   Compiling httpdate v1.0.3
+   Compiling rustls v0.23.39
+   Compiling sync_wrapper v1.0.2
+   Compiling ipnet v2.12.0
+   Compiling zmij v1.0.21
+   Compiling syn v2.0.117
+   Compiling serde v1.0.228
+   Compiling tracing v0.1.44
+   Compiling subtle v2.6.1
+   Compiling indexmap v2.14.0
+   Compiling form_urlencoded v1.2.2
+   Compiling powerfmt v0.2.0
+   Compiling autocfg v1.5.0
+   Compiling serde_json v1.0.149
+   Compiling deranged v0.5.8
+   Compiling memchr v2.8.0
+   Compiling num-conv v0.1.0
+   Compiling ryu v1.0.23
+   Compiling time-core v0.1.7
+   Compiling jobserver v0.1.34
+   Compiling utf8_iter v1.0.4
+   Compiling webpki-roots v1.0.7
+   Compiling errno v0.3.14
+   Compiling mio v1.2.0
+   Compiling socket2 v0.6.3
+   Compiling getrandom v0.2.17
+   Compiling signal-hook-registry v1.4.8
+   Compiling cc v1.2.60
+   Compiling http-body v1.0.1
+   Compiling fs-err v3.3.0
+   Compiling bitflags v2.11.1
+   Compiling http-body-util v0.1.3
+   Compiling mime v0.3.17
+   Compiling parking_lot v0.12.5
+   Compiling iri-string v0.7.12
+   Compiling arc-swap v1.9.1
+   Compiling pem v3.0.6
+   Compiling rustls-pemfile v2.2.0
+   Compiling log v0.4.29
+   Compiling matchit v0.7.3
+   Compiling cmake v0.1.58
+   Compiling time v0.3.45
+   Compiling aws-lc-sys v0.40.0
+   Compiling ring v0.17.14
+   Compiling serde_path_to_error v0.1.20
+   Compiling yasna v0.6.0
+   Compiling synstructure v0.13.2
+   Compiling zerofrom-derive v0.1.7
+   Compiling yoke-derive v0.8.2
+   Compiling tokio-macros v2.7.0
+   Compiling futures-macro v0.3.32
+   Compiling zerovec-derive v0.11.3
+   Compiling displaydoc v0.2.5
+   Compiling serde_derive v1.0.228
+   Compiling async-trait v0.1.89
+   Compiling tokio v1.52.1
+   Compiling zerofrom v0.1.7
+   Compiling futures-util v0.3.32
+   Compiling yoke v0.8.2
+   Compiling zerovec v0.11.6
+   Compiling zerotrie v0.2.4
+   Compiling tinystr v0.8.3
+   Compiling potential_utf v0.1.5
+   Compiling icu_collections v2.1.1
+   Compiling icu_locale_core v2.1.1
+   Compiling axum-core v0.4.5
+   Compiling icu_provider v2.1.1
+   Compiling serde_urlencoded v0.7.1
+   Compiling icu_properties v2.1.2
+   Compiling icu_normalizer v2.1.1
+   Compiling idna_adapter v1.2.1
+   Compiling idna v1.1.0
+   Compiling url v2.5.8
+   Compiling tokio-util v0.7.18
+   Compiling tower v0.5.3
+   Compiling rcgen v0.14.8
+   Compiling tower-http v0.6.8
+   Compiling h2 v0.4.13
+   Compiling hyper v1.9.0
+   Compiling hyper-util v0.1.20
+   Compiling axum v0.7.9
+   Compiling rustls-webpki v0.103.13
+   Compiling tokio-rustls v0.26.4
+   Compiling hyper-rustls v0.27.9
+   Compiling axum-server v0.7.3
+   Compiling reqwest v0.12.28
+   Compiling operator-tunnel-upgrade v0.0.0 (/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/spike-scratch/operator-tunnel-upgrade)
+    Finished `release` profile [optimized] target(s) in 45.97s
+=== pinned versions (cargo tree)
+axum v0.7.9
+axum-server v0.7.3
+hyper v1.9.0
+hyper v1.9.0 (*)
+hyper-util v0.1.20
+hyper-util v0.1.20 (*)
+reqwest v0.12.28
+rustls v0.23.39
+rustls v0.23.39 (*)
+tokio v1.52.1
+tokio v1.52.1 (*)
+tokio-rustls v0.26.4
+tokio-rustls v0.26.4 (*)
+
+################ S1 V2a: idle-then-active, total timeout 30s vs none (90s idle) + h2-default upgrade attempt
+server s1 pid=2386242 port=41909
+--- client-h2default
+13:54:23.364 client[h2default]: send error: reqwest::Error { kind: Request, url: "https://localhost:41909/tunnel?mode=echo", source: hyper_util::client::legacy::Error(SendRequest, hyper::Error(Http2, Error { kind: Reset(StreamId(1), PROTOCOL_ERROR, Library) })) }
+13:54:23.364 client[h2default]: DONE
+--- client-idle-with
+13:54:23.322 client[idle]: total-timeout(30s)=true idle=90s
+13:54:23.324 client[idle]: response status=101 Switching Protocols version=HTTP/1.1
+13:54:23.324 client[idle]: upgraded
+13:55:53.324 client[idle]: wrote after 90s idle -> Ok(())
+13:55:53.324 client[idle]: echo read +90000ms -> Ok("ping-after-idle")
+13:55:53.324 client[idle]: DONE
+--- client-idle-without
+13:54:23.322 client[idle]: total-timeout(30s)=false idle=90s
+13:54:23.324 client[idle]: response status=101 Switching Protocols version=HTTP/1.1
+13:54:23.324 client[idle]: upgraded
+13:55:53.325 client[idle]: wrote after 90s idle -> Ok(())
+13:55:53.325 client[idle]: echo read +90001ms -> Ok("ping-after-idle")
+13:55:53.325 client[idle]: DONE
+--- s1 server.log
+13:54:23.315 server: READY port=41909 pid=2386242
+13:54:23.322 server: TCP accepted -> make_service conn#1 (token taken)
+13:54:23.323 server: TCP accepted -> make_service conn#2 (token taken)
+13:54:23.323 server: TCP accepted -> make_service conn#3 (token taken)
+13:54:23.323 server: GET /tunnel mode=echo conn_count=3
+13:54:23.324 server: TRACKER TOKEN DROPPED conn#1
+13:54:23.324 server: UPGRADE COMPLETE mode=echo conn_count=2
+13:54:23.324 server: GET /tunnel mode=echo conn_count=2
+13:54:23.324 server: upgrade error no upgrade available
+13:54:23.324 server: GET /tunnel mode=echo conn_count=2
+13:54:23.324 server: TRACKER TOKEN DROPPED conn#2
+13:54:23.324 server: UPGRADE COMPLETE mode=echo conn_count=1
+13:54:23.364 server: TRACKER TOKEN DROPPED conn#3
+13:55:53.324 server: echo: read 15 bytes, echoing
+13:55:53.324 server: echo: read err kind=UnexpectedEof peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof
+13:55:53.324 server: TUNNEL TASK END mode=echo (stream dropped now)
+13:55:53.325 server: echo: read 15 bytes, echoing
+13:55:53.325 server: echo: read err kind=UnexpectedEof peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof
+13:55:53.325 server: TUNNEL TASK END mode=echo (stream dropped now)
+
+################ S2 V2b: server drop / shutdown / halfclose observations
+server s2 pid=2452683 port=36901
+--- client-drop
+13:55:53.358 client[ev]: response status=101 Switching Protocols version=HTTP/1.1
+13:55:53.358 client[ev]: upgraded
+13:55:53.399 client[ev]: first read -> Ok(5) bytes Some("hello")
+13:55:54.360 client[ev]: read +960ms -> Err kind=UnexpectedEof os=None msg="peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof" None
+13:55:54.360 client[ev]: second read after terminal -> Err kind=UnexpectedEof os=None msg="peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof"
+13:55:54.360 client[ev]: write after terminal -> Ok(()); flush Ok(())
+13:55:54.360 client[ev]: DONE
+--- client-drop-unread
+13:55:54.371 client[ev]: response status=101 Switching Protocols version=HTTP/1.1
+13:55:54.371 client[ev]: upgraded
+13:55:54.412 client[ev]: first read -> Ok(5) bytes Some("hello")
+13:55:54.412 client[ev]: sent data the server never reads -> Ok(())
+13:55:55.373 client[ev]: read +961ms -> Err kind=ConnectionReset os=Some(104) msg="Connection reset by peer (os error 104)" None
+13:55:55.373 client[ev]: second read after terminal -> Err kind=UnexpectedEof os=None msg="peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof"
+13:55:55.373 client[ev]: write after terminal -> Err(Os { code: 32, kind: BrokenPipe, message: "Broken pipe" }); flush Err(Os { code: 32, kind: BrokenPipe, message: "Broken pipe" })
+13:55:55.373 client[ev]: DONE
+--- client-shutdown
+13:55:55.379 client[ev]: response status=101 Switching Protocols version=HTTP/1.1
+13:55:55.379 client[ev]: upgraded
+13:55:55.379 client[ev]: first read -> Ok(5) bytes Some("hello")
+13:55:55.379 client[ev]: read +0ms -> Ok(0) = clean EOF (TLS close_notify then FIN) Some("")
+13:55:55.379 client[ev]: second read after terminal -> Ok(0) = clean EOF (TLS close_notify then FIN)
+13:55:55.379 client[ev]: write after terminal -> Ok(()); flush Ok(())
+13:55:55.379 client[ev]: DONE
+--- client-halfclose
+13:55:55.384 client[halfclose]: response status=101 Switching Protocols version=HTTP/1.1
+13:55:55.385 client[halfclose]: upgraded
+13:55:55.425 client[halfclose]: first read -> Ok(5) bytes
+13:55:55.425 client[halfclose]: client write-shutdown (half-close) -> Ok(())
+13:55:55.425 client[halfclose]: read +0ms -> Ok(11) bytes Some("after-eof-1")
+13:55:55.727 client[halfclose]: read +301ms -> Ok(11) bytes Some("after-eof-2")
+13:55:56.028 client[halfclose]: read +603ms -> Ok(11) bytes Some("after-eof-3")
+13:55:56.330 client[halfclose]: read +904ms -> Ok(0) = clean EOF (TLS close_notify then FIN) Some("")
+13:55:56.330 client[halfclose]: second read after terminal -> Ok(0) = clean EOF (TLS close_notify then FIN)
+13:55:56.330 client[halfclose]: write after terminal -> Err(Os { code: 32, kind: BrokenPipe, message: "Broken pipe" }); flush Err(Os { code: 32, kind: BrokenPipe, message: "Broken pipe" })
+13:55:56.330 client[halfclose]: DONE
+--- s2 server.log
+13:55:53.348 server: READY port=36901 pid=2452683
+13:55:53.357 server: TCP accepted -> make_service conn#1 (token taken)
+13:55:53.357 server: GET /tunnel mode=drop conn_count=1
+13:55:53.357 server: TRACKER TOKEN DROPPED conn#1
+13:55:53.358 server: UPGRADE COMPLETE mode=drop conn_count=0
+13:55:53.358 server: drop: wrote hello, sleeping 1s then dropping stream WITHOUT shutdown
+13:55:54.359 server: TUNNEL TASK END mode=drop (stream dropped now)
+13:55:54.370 server: TCP accepted -> make_service conn#2 (token taken)
+13:55:54.371 server: GET /tunnel mode=drop conn_count=1
+13:55:54.371 server: TRACKER TOKEN DROPPED conn#2
+13:55:54.371 server: UPGRADE COMPLETE mode=drop conn_count=0
+13:55:54.371 server: drop: wrote hello, sleeping 1s then dropping stream WITHOUT shutdown
+13:55:55.373 server: TUNNEL TASK END mode=drop (stream dropped now)
+13:55:55.377 server: TCP accepted -> make_service conn#3 (token taken)
+13:55:55.379 server: GET /tunnel mode=shutdown conn_count=1
+13:55:55.379 server: TRACKER TOKEN DROPPED conn#3
+13:55:55.379 server: UPGRADE COMPLETE mode=shutdown conn_count=0
+13:55:55.379 server: shutdown: wrote hello, calling AsyncWriteExt::shutdown (graceful close_notify)
+13:55:55.379 server: shutdown: shutdown() -> Ok(()); now reading until peer end
+13:55:55.379 server: shutdown: read 4 bytes
+13:55:55.379 server: shutdown: read err kind=UnexpectedEof peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof
+13:55:55.379 server: TUNNEL TASK END mode=shutdown (stream dropped now)
+13:55:55.383 server: TCP accepted -> make_service conn#4 (token taken)
+13:55:55.384 server: GET /tunnel mode=halfclose conn_count=1
+13:55:55.384 server: TRACKER TOKEN DROPPED conn#4
+13:55:55.384 server: UPGRADE COMPLETE mode=halfclose conn_count=0
+13:55:55.425 server: halfclose: read EOF (client write-shutdown seen); will keep WRITING 3 frames then shutdown
+13:55:55.425 server: halfclose: write after-eof-1 -> Ok(()) flush Ok(())
+13:55:55.727 server: halfclose: write after-eof-2 -> Ok(()) flush Ok(())
+13:55:56.028 server: halfclose: write after-eof-3 -> Ok(()) flush Ok(())
+13:55:56.330 server: halfclose: shutdown -> Ok(())
+13:55:56.330 server: TUNNEL TASK END mode=halfclose (stream dropped now)
+
+################ S3 V2b: server process SIGKILL (a: client heartbeating, b: client quiet)
+server s3beat pid=2453726 port=39745
+13:56:01.379 harness: kill -9 2453726 (beat)
+--- s3beat client
+13:55:56.421 client[hold]: response status=101 Switching Protocols version=HTTP/1.1
+13:55:56.421 client[hold]: upgraded
+13:55:56.421 client[hold]: first read -> Ok(5) bytes
+13:55:58.423 client[hold]: heartbeat 1 write -> Ok(()) flush Ok(())
+13:55:58.423 client[hold]: read +2002ms -> Ok(5) bytes Some("beat1")
+13:56:00.425 client[hold]: heartbeat 2 write -> Ok(()) flush Ok(())
+13:56:00.425 client[hold]: read +4004ms -> Ok(5) bytes Some("beat2")
+13:56:01.382 client[hold]: read +4960ms -> Err kind=UnexpectedEof os=None msg="peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof" None
+13:56:01.382 client[hold]: DONE
+--- s3beat server.log
+13:55:56.362 server: READY port=39745 pid=2453726
+13:55:56.379 server: TCP accepted -> make_service conn#1 (token taken)
+13:55:56.380 server: GET /tunnel mode=hold conn_count=1
+13:55:56.380 server: TRACKER TOKEN DROPPED conn#1
+13:55:56.380 server: UPGRADE COMPLETE mode=hold conn_count=0
+13:55:58.423 server: hold: read 5 bytes, echo
+13:56:00.425 server: hold: read 5 bytes, echo
+server s3quiet pid=2455380 port=37245
+13:56:06.412 harness: kill -9 2455380 (quiet)
+--- s3quiet client
+13:56:01.407 client[hold]: response status=101 Switching Protocols version=HTTP/1.1
+13:56:01.407 client[hold]: upgraded
+13:56:01.448 client[hold]: first read -> Ok(5) bytes
+13:56:06.415 client[hold]: read +4966ms -> Err kind=UnexpectedEof os=None msg="peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof" None
+13:56:06.415 client[hold]: DONE
+--- s3quiet server.log
+13:56:01.397 server: READY port=37245 pid=2455380
+13:56:01.406 server: TCP accepted -> make_service conn#1 (token taken)
+13:56:01.407 server: GET /tunnel mode=hold conn_count=1
+13:56:01.407 server: TRACKER TOKEN DROPPED conn#1
+13:56:01.407 server: UPGRADE COMPLETE mode=hold conn_count=0
+
+################ S4 V3: production-shaped graceful shutdown with a live upgraded tunnel
+server s4 pid=2456615 port=33259
+13:56:11.437 harness: GET /admin/shutdown
+ok http=200
+--- s4 client
+13:56:06.435 client[hold]: response status=101 Switching Protocols version=HTTP/1.1
+13:56:06.435 client[hold]: upgraded
+13:56:06.476 client[hold]: first read -> Ok(5) bytes
+13:56:08.477 client[hold]: heartbeat 1 write -> Ok(()) flush Ok(())
+13:56:08.477 client[hold]: read +2001ms -> Ok(5) bytes Some("beat1")
+13:56:10.478 client[hold]: heartbeat 2 write -> Ok(()) flush Ok(())
+13:56:10.478 client[hold]: read +4002ms -> Ok(5) bytes Some("beat2")
+13:56:12.479 client[hold]: heartbeat 3 write -> Ok(()) flush Ok(())
+13:56:12.479 client[hold]: read +6003ms -> Ok(5) bytes Some("beat3")
+13:56:14.480 client[hold]: heartbeat 4 write -> Ok(()) flush Ok(())
+13:56:14.480 client[hold]: read +8004ms -> Ok(5) bytes Some("beat4")
+13:56:16.483 client[hold]: heartbeat 5 write -> Ok(()) flush Ok(())
+13:56:16.485 client[hold]: read +10009ms -> Ok(5) bytes Some("beat5")
+13:56:18.484 client[hold]: heartbeat 6 write -> Ok(()) flush Ok(())
+13:56:18.484 client[hold]: read +12008ms -> Ok(5) bytes Some("beat6")
+13:56:20.488 client[hold]: heartbeat 7 write -> Ok(()) flush Ok(())
+13:56:20.488 client[hold]: read +14011ms -> Ok(5) bytes Some("beat7")
+13:56:22.489 client[hold]: heartbeat 8 write -> Ok(()) flush Ok(())
+13:56:22.489 client[hold]: read +16013ms -> Ok(5) bytes Some("beat8")
+13:56:24.490 client[hold]: heartbeat 9 write -> Ok(()) flush Ok(())
+13:56:24.490 client[hold]: read +18014ms -> Ok(5) bytes Some("beat9")
+13:56:26.493 client[hold]: heartbeat 10 write -> Ok(()) flush Ok(())
+13:56:26.493 client[hold]: read +20017ms -> Ok(6) bytes Some("beat10")
+13:56:28.494 client[hold]: heartbeat 11 write -> Ok(()) flush Ok(())
+13:56:28.494 client[hold]: read +22018ms -> Ok(6) bytes Some("beat11")
+13:56:30.495 client[hold]: heartbeat 12 write -> Ok(()) flush Ok(())
+13:56:30.495 client[hold]: read +24019ms -> Ok(6) bytes Some("beat12")
+13:56:32.496 client[hold]: heartbeat 13 write -> Ok(()) flush Ok(())
+13:56:32.496 client[hold]: read +26020ms -> Ok(6) bytes Some("beat13")
+13:56:34.497 client[hold]: heartbeat 14 write -> Ok(()) flush Ok(())
+13:56:34.497 client[hold]: read +28021ms -> Ok(6) bytes Some("beat14")
+13:56:36.457 client[hold]: read +29981ms -> Err kind=UnexpectedEof os=None msg="peer closed connection without sending TLS close_notify: https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof" None
+13:56:36.457 client[hold]: DONE
+--- s4 server.log
+13:56:06.427 server: READY port=33259 pid=2456615
+13:56:06.434 server: TCP accepted -> make_service conn#1 (token taken)
+13:56:06.435 server: GET /tunnel mode=hold conn_count=1
+13:56:06.435 server: TRACKER TOKEN DROPPED conn#1
+13:56:06.435 server: UPGRADE COMPLETE mode=hold conn_count=0
+13:56:08.477 server: hold: read 5 bytes, echo
+13:56:10.478 server: hold: read 5 bytes, echo
+13:56:11.452 server: TCP accepted -> make_service conn#2 (token taken)
+13:56:11.456 server: GET /admin/shutdown -> starting production-shaped shutdown
+13:56:11.456 server: STAGE axum_graceful begin: handshake_abort.cancel + graceful_shutdown(Some(5s)); conn_count=1
+13:56:11.456 server: STAGE server_task begin
+13:56:11.456 server: TRACKER TOKEN DROPPED conn#2
+13:56:11.456 server: STAGE server_task complete (Ok(Ok(()))); conn_count=0
+13:56:11.456 server: STAGE connections begin: tracker.close + tracker.wait
+13:56:11.456 server: STAGE connections complete (tracker.wait returned); conn_count=0
+13:56:11.456 server: process stays alive 25 s more to see whether the tunnel survives graceful shutdown + deadline
+13:56:12.479 server: hold: read 5 bytes, echo
+13:56:14.480 server: hold: read 5 bytes, echo
+13:56:16.485 server: hold: read 5 bytes, echo
+13:56:18.484 server: hold: read 5 bytes, echo
+13:56:20.485 server: hold: read 5 bytes, echo
+13:56:22.489 server: hold: read 5 bytes, echo
+13:56:24.490 server: hold: read 5 bytes, echo
+13:56:26.493 server: hold: read 6 bytes, echo
+13:56:28.494 server: hold: read 6 bytes, echo
+13:56:30.495 server: hold: read 6 bytes, echo
+13:56:32.496 server: hold: read 6 bytes, echo
+13:56:34.497 server: hold: read 6 bytes, echo
+13:56:36.457 server: EXIT
+=== ALL DONE
+OVERDRIVE_METAL_RUN_COMPLETE run_id=002f546bbe6e963f29995c6c exit_code=0 cause=command_returned

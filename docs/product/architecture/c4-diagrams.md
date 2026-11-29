@@ -5,6 +5,43 @@ This file collects per-phase / per-feature C4 diagrams referenced from
 snapshot of the system at the close of a feature; superseded sections
 remain for traceability.
 
+## Operator TCP tunnel (GH #381, design approved)
+
+**Accepted by the user 2026-11-29** (ADR-0364 to ADR-0371; [feature delta](../../feature/operator-tcp-tunnel/feature-delta.md)). Level 1 and level 2 only.
+
+```mermaid
+C4Context
+  title System Context - operator TCP tunnel
+  Person(operator, "Operator", "Runs ssh, scp or herdr from a workstation")
+  System(overdrive, "Overdrive node", "Runs VM Services; operator API over HTTPS")
+  System_Ext(ssh, "OpenSSH client", "Starts the tunnel as its ProxyCommand")
+  System_Ext(guest, "Guest sshd", "Listens on a declared TCP port inside the VM")
+  Rel(operator, ssh, "Runs")
+  Rel(ssh, overdrive, "Reaches the guest listener through the tunnel verb of")
+  Rel(overdrive, guest, "Opens a vsock flow to")
+```
+
+```mermaid
+C4Container
+  title Container Diagram - operator TCP tunnel
+  Person(operator, "Operator")
+  Container(cli, "overdrive tunnel", "Rust CLI", "Stdio to frames; h1-only client; one connection per process")
+  Container(api, "Operator API", "axum over rustls", "GET /v1/workloads/{id}/tunnel upgrade handler")
+  Container(sel, "Selection and codec", "Rust, pure", "select_tunnel_allocation, frame codec")
+  Container(sup, "TunnelSupervisor", "Rust", "Admits, tracks and cancels sessions; two pumps per session")
+  ContainerDb(obs, "ObservationStore", "alloc_status rows", "Running instances of the workload")
+  Container(owner, "Guest-flow owner", "Rust", "GuestAllocationDial: resolves the allocation's own lease and dials")
+  Container(vm, "VM guest", "Cloud Hypervisor microVM", "Declared TCP listener, e.g. sshd on 22")
+  Rel(operator, cli, "Pipes ssh bytes through")
+  Rel(cli, api, "Upgrades one HTTPS connection on")
+  Rel(api, obs, "Reads Running rows from")
+  Rel(api, sel, "Selects the allocation with")
+  Rel(api, owner, "Dials the allocation through")
+  Rel(api, sup, "Registers the session with")
+  Rel(sup, owner, "Reads and writes the guest stream of")
+  Rel(owner, vm, "Pairs a host vsock flow with")
+```
+
 ## Guest public DNS resolution (GH #382, ACCEPTED)
 
 **ACCEPTED** (decisions GPD-1 to GPD-8 approved by the user 2026-11-25; [feature delta](../../feature/guest-public-dns-resolution/feature-delta.md)). Level 1 and level 2 only.

@@ -1,0 +1,15 @@
+# V4 probe (operator-tcp-tunnel DD-6). Self-contained; NOT a member of the repo workspace.
+[workspace]
+[package]
+name = "tunnel-release-probe"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+overdrive-core = { path = "../../crates/overdrive-core" }
+parking_lot = "0.12"
+ipnet = "2"
+tracing = "0.1"
+thiserror = "2"
+[[bin]]
+name = "probe"
+path = "src/main.rs"

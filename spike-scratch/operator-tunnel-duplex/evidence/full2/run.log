@@ -1,0 +1,180 @@
+== env
+uname -r: 7.0.0-38-generic
+Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+Sun Nov 29 14:30:17 UTC 2026
+sha: 1983e5d4dd7184246a0ab8f9c1aadc2af82effdd
+16
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::with_interest`: unsound due to lack of I/O safety; use `AsyncFd::register_with_interest` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/vm_host_state.rs:355:27
+    |
+355 |     let events = AsyncFd::with_interest(file, Interest::PRIORITY)?;
+    |                           ^^^^^^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::new`: unsound due to lack of I/O safety; use `AsyncFd::register` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/beacon_io.rs:127:42
+    |
+127 |         let listener = Arc::new(AsyncFd::new(listener)?);
+    |                                          ^^^
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::new`: unsound due to lack of I/O safety; use `AsyncFd::register` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/beacon_io.rs:158:46
+    |
+158 | ...                   socket: AsyncFd::new(socket)?,
+    |                                        ^^^
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::try_with_interest`: unsound due to lack of I/O safety; use `AsyncFd::register_with_interest` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/vmm/launch_clone.rs:242:24
+    |
+242 |         match AsyncFd::try_with_interest(pidfd, Interest::READABLE) {
+    |                        ^^^^^^^^^^^^^^^^^
+
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::with_interest`: unsound due to lack of I/O safety; use `AsyncFd::register_with_interest` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+   --> /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/crates/overdrive-host/src/vmm/launch_clone.rs:266:49
+    |
+266 |                     if let Ok(ready) = AsyncFd::with_interest(pidfd, Interest::READABLE) {
+    |                                                 ^^^^^^^^^^^^^
+
+warning: `overdrive-host` (lib) generated 5 warnings
+warning: use of deprecated associated function `tokio::io::unix::AsyncFd::<T>::new`: unsound due to lack of I/O safety; use `AsyncFd::register` instead (see https://github.com/tokio-rs/tokio/pull/8587)
+  --> src/bin/harness.rs:39:32
+   |
+39 |         Ok(Self { fd: AsyncFd::new(fd)? })
+   |                                ^^^
+   |
+   = note: `#[warn(deprecated)]` on by default
+
+warning: constant `SEED_GUEST_TO_CLIENT` is never used
+  --> src/bin/../stream.rs:20:11
+   |
+20 | pub const SEED_GUEST_TO_CLIENT: u64 = 0x5555_6666_7777_8888;
+   |           ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `SEED_CLIENT_TO_GUEST` is never used
+  --> src/bin/../stream.rs:19:11
+   |
+19 | pub const SEED_CLIENT_TO_GUEST: u64 = 0x1111_2222_3333_4444;
+   |           ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `operator-tunnel-duplex` (bin "harness") generated 2 warnings
+warning: `operator-tunnel-duplex` (bin "guestside") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.08s
+kernel_release=7.0.0-38-generic
+=== EARLY-RESPONDER candidate=A-serial-leg-S-biased head=65536B reply=64MiB window=20s
+  guest connected after 1.21850119s peer_cid=16785489
+  t= 1s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 2s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 3s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 4s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 5s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 6s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 7s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 8s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t= 9s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=10s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=11s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=12s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=13s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=14s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=15s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=16s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=17s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=18s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=19s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  t=20s client_bytes_accepted_by_relay=    3014656 reply_bytes_delivered=         0
+  RESULT cand=A-serial-leg-S-biased reply_delivered=0/67108864 first_reply_byte_at=None full_reply_at=None client_still_sending=true
+  guest exit=Ok(0)
+  console| GUEST connected mode=early t=67.712µs
+  console| GUEST head_read=65536 t=733.27µs
+  console| GUEST exiting t=28.000901899s
+=== EARLY-RESPONDER candidate=A2-serial-fair-select head=65536B reply=64MiB window=20s
+  guest connected after 1.292363167s peer_cid=16785490
+  t= 1s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 2s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 3s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 4s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 5s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 6s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 7s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 8s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t= 9s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=10s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=11s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=12s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=13s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=14s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=15s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=16s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=17s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=18s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=19s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  t=20s client_bytes_accepted_by_relay=    3145728 reply_bytes_delivered=     65536
+  RESULT cand=A2-serial-fair-select reply_delivered=65536/67108864 first_reply_byte_at=Some(1.000874886) full_reply_at=None client_still_sending=true
+  guest exit=Ok(0)
+  console| GUEST connected mode=early t=130.997µs
+  console| GUEST head_read=65536 t=997.546µs
+  console| GUEST exiting t=28.001788478s
+=== EARLY-RESPONDER candidate=B-two-pumps head=65536B reply=64MiB window=20s
+  guest connected after 1.159486746s peer_cid=16785491
+  t= 1s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 2s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 3s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 4s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 5s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 6s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 7s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 8s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t= 9s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=10s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=11s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=12s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=13s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=14s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=15s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=16s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=17s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=18s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=19s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  t=20s client_bytes_accepted_by_relay=    2949120 reply_bytes_delivered=  67108864
+  RESULT cand=B-two-pumps reply_delivered=67108864/67108864 first_reply_byte_at=Some(1.001586828) full_reply_at=Some(1.001587198) client_still_sending=true
+  guest exit=Ok(0)
+  console| GUEST connected mode=early t=127.381µs
+  console| GUEST head_read=65536 t=2.384416ms
+  console| GUEST reply_written=67108864 sha256=d2886c910cab8fd0f6bde2c57e167e8319713ab0c9e2e1cf696f6aeda6324653 t=136.112906ms
+  console| GUEST exiting t=28.003039024s
+=== BULK-BOTH-WAYS candidate=A-serial-leg-S-biased 512MiB each way concurrently
+  guest connected after 1.156497904s peer_cid=16785492
+  guest exit=Ok(0)
+  HOST cand=A-serial-leg-S-biased client_tx_done=1.21s client_rx_done=2.13s rx_bytes=536870912/536870912 process_cpu=1.85s (user+sys incl. client gen+sha256, identical work across candidates)
+  HOST client_tx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca
+  HOST client_rx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c
+  console| GUEST_RESULT rx_bytes=536870912 rx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca tx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c rx_secs=1.219
+  VERIFY guest_rx_sha256==client_tx_sha256: true
+  VERIFY client_rx_sha256==guest_tx_sha256: true
+  VERIFY rx_bytes complete both ways: host=true guest=true
+=== BULK-BOTH-WAYS candidate=A2-serial-fair-select 512MiB each way concurrently
+  guest connected after 1.157815959s peer_cid=16785493
+  guest exit=Ok(0)
+  HOST cand=A2-serial-fair-select client_tx_done=1.17s client_rx_done=1.30s rx_bytes=536870912/536870912 process_cpu=2.67s (user+sys incl. client gen+sha256, identical work across candidates)
+  HOST client_tx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca
+  HOST client_rx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c
+  console| GUEST_RESULT rx_bytes=536870912 rx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca tx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c rx_secs=1.175
+  VERIFY guest_rx_sha256==client_tx_sha256: true
+  VERIFY client_rx_sha256==guest_tx_sha256: true
+  VERIFY rx_bytes complete both ways: host=true guest=true
+=== BULK-BOTH-WAYS candidate=B-two-pumps 512MiB each way concurrently
+  guest connected after 1.145555014s peer_cid=16785494
+  guest exit=Ok(0)
+  HOST cand=B-two-pumps client_tx_done=0.96s client_rx_done=1.09s rx_bytes=536870912/536870912 process_cpu=2.57s (user+sys incl. client gen+sha256, identical work across candidates)
+  HOST client_tx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca
+  HOST client_rx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c
+  console| GUEST_RESULT rx_bytes=536870912 rx_sha256=b9cb476565fc0515508161f573e03731883ecc0bc52c61af7d206e3b2f70d2ca tx_sha256=30a07f972139c5ca632b240ce88a41366a7dab44a85b3690c3a23963e0d1339c rx_secs=0.966
+  VERIFY guest_rx_sha256==client_tx_sha256: true
+  VERIFY client_rx_sha256==guest_tx_sha256: true
+  VERIFY rx_bytes complete both ways: host=true guest=true
+harness exit: 0

@@ -1,0 +1,178 @@
+# Checks the `cargo xtask quint` runner executes for specs/quint/operator-tunnel/.
+# Main instance tunnel_ok (the approved rules, REC = false); hazard/ instances switch one decision's rule off each;
+# tunnel_conf is the conformance main (REC = true), the only instance that records conf_step; only the named runs use it.
+
+# ---- main instance: every invariant and progress property holds
+
+[[check]]
+name = "tunnel-safety"
+spec = "tunnel_session.qnt"
+main = "tunnel_ok"
+invariant = "Safety"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-decoupled-progress"
+spec = "tunnel_session.qnt"
+main = "tunnel_ok"
+temporal = "DecoupledProgress"
+backend = "tlc"
+expect = "holds"
+
+[[check]]
+name = "tunnel-drain-progress"
+spec = "tunnel_session.qnt"
+main = "tunnel_ok"
+temporal = "DrainProgress"
+backend = "tlc"
+expect = "holds"
+
+# ---- hazards: one per decision (each rule removed, the checker finds a counterexample)
+
+[[check]]
+name = "tunnel-hazard-dd3-eager-end"
+spec = "hazard/tunnel_hazards.qnt"
+main = "tunnel_bugEagerEnd"
+invariant = "CompletedNeedsBoth"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "tunnel-hazard-dd4-serial-relay"
+spec = "hazard/tunnel_hazards.qnt"
+main = "tunnel_bugSerialRelay"
+temporal = "DecoupledProgress"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "tunnel-hazard-dd6-dial-by-address"
+spec = "hazard/tunnel_hazards.qnt"
+main = "tunnel_bugDialByAddr"
+invariant = "NoWrongInstance"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "tunnel-hazard-dd8-no-cancel"
+spec = "hazard/tunnel_hazards.qnt"
+main = "tunnel_bugNoCancel"
+temporal = "DrainProgress"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+# ---- named runs (one per critical scenario), on the conformance main
+
+[[check]]
+name = "tunnel-run-bulk-both-ways-completes"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "bulk_both_ways_completes"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-client-half-close-first"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "client_half_close_first"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-guest-half-close-first"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "guest_half_close_first"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-guest-reset-mid-transfer"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "guest_reset_mid_transfer"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-service-stop-mid-transfer"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "service_stop_mid_transfer"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-serve-shutdown-mid-transfer"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "serve_shutdown_mid_transfer"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-serve-shutdown-client-stalled"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "serve_shutdown_client_stalled"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-replaced-between-select-and-dial"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "replaced_between_select_and_dial"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-early-responder-no-reader"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "early_responder_no_reader"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-capacity-refused-before-101"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "capacity_refused_before_101"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-client-vanishes-mid-dial"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "client_vanishes_mid_dial"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "tunnel-run-shutdown-cancels-dial-in-flight"
+spec = "tunnel_session.qnt"
+main = "tunnel_conf"
+run = "shutdown_cancels_dial_in_flight"
+backend = "evaluator"
+expect = "holds"
+ci = true

@@ -1,0 +1,24 @@
+# Throwaway V1 spike (operator-tcp-tunnel DD-4): serial relay vs independent pumps over a real
+# vhost-vsock stream to a real guest. Self-contained workspace; links workspace crates by path only.
+[package]
+name = "operator-tunnel-duplex"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "harness"
+path = "src/bin/harness.rs"
+
+[[bin]]
+name = "guestside"
+path = "src/bin/guestside.rs"
+
+[dependencies]
+overdrive-testing = { path = "../../crates/overdrive-testing" }
+overdrive-core = { path = "../../crates/overdrive-core" }
+tokio = { version = "1", features = ["full"] }
+libc = "0.2"
+sha2 = "0.10"
