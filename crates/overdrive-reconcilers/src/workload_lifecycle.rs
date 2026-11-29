@@ -367,17 +367,12 @@ impl Reconciler for WorkloadLifecycle {
         let restart_boundary = (|| {
             let run_desired = desired.job.is_some() && !desired.desired_to_stop;
             let allocs: Vec<&AllocStatusRow> = actual.allocations.values().collect();
-            let StartRules::Launch(Launch::Restart(restart)) =
+            let Ok(Launch::Restart(restart)) =
                 start_rules(desired.workload_kind, run_desired, &allocs, view, desired.generation)
             else {
                 return None;
             };
-            // An operator stop a pending generation lifts restarts at once: no backoff.
-            if !is_restartable(restart.failed) {
-                return None;
-            }
-            let seen_at = view.last_failure_seen_at.get(&restart.basis?.alloc_id)?;
-            let deadline = restart_retry_deadline(*seen_at, restart.attempts);
+            let deadline = restart.backoff_deadline(view)?;
             (tick.now_unix < deadline).then_some(deadline)
         })();
 
@@ -409,31 +404,17 @@ fn pending_restart_owner<'a>(
     view: &WorkloadLifecycleView,
     tick: &TickContext,
 ) -> Option<&'a AllocationId> {
-    if desired.desired_to_stop || desired.job.is_none() {
-        return None;
-    }
-
+    let run_desired = desired.job.is_some() && !desired.desired_to_stop;
     let allocations: Vec<&AllocStatusRow> = actual.allocations.values().collect();
-    let current = current_alloc(&allocations)?;
-    let basis = last_ran_alloc(&allocations);
-    let restart_pending = generation_replacement_pending(view, desired.generation, basis);
-    if job_attempt_fenced(desired.workload_kind, basis)
-        || !is_restart_candidate(current, restart_pending)
-    {
+    let Ok(Launch::Restart(restart)) =
+        start_rules(desired.workload_kind, run_desired, &allocations, view, desired.generation)
+    else {
         return None;
-    }
-
-    let attempts = basis_attempts(view, basis);
-    if !restart_decision(attempts, basis.is_some_and(is_platform_reclaimed), restart_pending) {
-        return None;
-    }
-
-    let restart_not_due = !restart_pending
-        && basis
-            .and_then(|row| view.last_failure_seen_at.get(&row.alloc_id))
-            .is_some_and(|seen_at| tick.now_unix < restart_retry_deadline(*seen_at, attempts));
+    };
+    let restart_not_due =
+        restart.backoff_deadline(view).is_some_and(|deadline| tick.now_unix < deadline);
     if restart_not_due || !actual.guest_attachments.occupancy.at_cap() {
-        return Some(&current.alloc_id);
+        return Some(&restart.failed.alloc_id);
     }
     None
 }
@@ -881,7 +862,7 @@ impl WorkloadLifecycle {
             &actual.guest_attachments,
         ) {
             StartDecision::NoStart(withheld) => {
-                Self::withheld_outcome(&withheld, desired, actual, view)
+                Self::withheld_outcome(withheld, desired, actual, view)
             }
             // Capacity is the only thing in the way: emit nothing. A leased
             // predecessor's row-neutral reclaim is appended by the wrapper.
@@ -899,17 +880,13 @@ impl WorkloadLifecycle {
     /// the reconciler owes it: a stop for a replaced instance, a Job's finalisation,
     /// a spent budget's terminal claim, or nothing.
     fn withheld_outcome(
-        withheld: &Withheld<'_>,
+        withheld: Withheld<'_>,
         desired: &WorkloadLifecycleState,
         actual: &WorkloadLifecycleState,
         view: &WorkloadLifecycleView,
     ) -> (Vec<Action>, WorkloadLifecycleView) {
-        match *withheld {
-            Withheld::NotDesired
-            | Withheld::JobFinished
-            | Withheld::Draining
-            | Withheld::OperatorStopVeto
-            | Withheld::NotAWait => (Vec::new(), view.clone()),
+        match withheld {
+            Withheld::NothingOwed => (Vec::new(), view.clone()),
             // R1 (no replacement pending): converged, emit nothing. R2 (a replacement
             // pending, ADR-0073 § 5): end the current Running instance before the fresh
             // placement so the new instance is a genuine replacement. The R2 stop tick
@@ -1062,13 +1039,8 @@ impl WorkloadLifecycle {
         tick: &TickContext,
         restart: &Restart<'_>,
     ) -> (Vec<Action>, WorkloadLifecycleView) {
-        let Restart {
-            failed,
-            basis,
-            attempts,
-            platform_reclaimed,
-            replacement_pending: restart_pending,
-        } = *restart;
+        let Restart { failed, basis, attempts, replacement_pending: restart_pending } = *restart;
+        let platform_reclaimed = basis.is_some_and(is_platform_reclaimed);
 
         // Persist-inputs read site (issue #141): recompute
         // the backoff deadline on every tick from the
@@ -1081,11 +1053,7 @@ impl WorkloadLifecycle {
         // `backoff_for_attempt` policy lands without a
         // schema migration — every persisted row picks up
         // the new policy on the next reconcile tick.
-        if !restart_pending
-            && let Some(seen_at) =
-                basis.and_then(|row| view.last_failure_seen_at.get(&row.alloc_id))
-            && tick.now_unix < restart_retry_deadline(*seen_at, attempts)
-        {
+        if restart.backoff_deadline(view).is_some_and(|deadline| tick.now_unix < deadline) {
             // Backoff window not yet elapsed.
             return (Vec::new(), view.clone());
         }
@@ -1558,25 +1526,20 @@ pub fn start_blocked_only_by_capacity(
 }
 
 /// Why a workload is not started, and what the reconciler owes it instead.
+#[derive(Clone, Copy)]
 enum Withheld<'a> {
-    /// The workload is not to run.
-    NotDesired,
-    /// A Job's durable terminal claim fences its attempt.
-    JobFinished,
+    /// The reconciler owes nothing: the workload is not to run, a Job's durable
+    /// terminal claim fences its attempt, the current row is being torn down, an
+    /// operator stop stands, or the node is at the cap but this is not a wait (the
+    /// kind never starts, the current row holds a lease the row-neutral reclaim pass
+    /// owns, or its launch is in flight).
+    NothingOwed,
     /// An active row is `Running`; with a replacement pending it is stopped first.
     Running { running: &'a AllocStatusRow, replacement_pending: bool },
-    /// The current row is being torn down.
-    Draining,
-    /// The count basis was stopped by an operator and no generation is pending.
-    OperatorStopVeto,
     /// A Job's active row exited on its own: finalise it, never start.
     NaturalExit(&'a AllocStatusRow),
     /// The restart budget of the count basis is spent: finalise it.
     BudgetSpent { basis: &'a AllocStatusRow, attempts: u32 },
-    /// The node is at the cap, but this is not a wait: the kind never starts, the
-    /// current row holds a lease (the row-neutral reclaim pass owns it), or its
-    /// launch is in flight.
-    NotAWait,
 }
 
 /// A successor for the current row after a failure.
@@ -1585,8 +1548,21 @@ struct Restart<'a> {
     /// The count basis ([`last_ran_alloc`]).
     basis: Option<&'a AllocStatusRow>,
     attempts: u32,
-    platform_reclaimed: bool,
     replacement_pending: bool,
+}
+
+impl Restart<'_> {
+    /// The instant the restart backoff elapses, recomputed from the persisted inputs
+    /// (`last_failure_seen_at`, the attempt count) against the live policy. `None`
+    /// when no backoff stands: a pending generation lifts it at once, and a basis
+    /// with no recorded failure has nothing to wait out.
+    fn backoff_deadline(&self, view: &WorkloadLifecycleView) -> Option<UnixInstant> {
+        if self.replacement_pending {
+            return None;
+        }
+        let seen_at = view.last_failure_seen_at.get(&self.basis?.alloc_id)?;
+        Some(restart_retry_deadline(*seen_at, self.attempts))
+    }
 }
 
 /// What a start places.
@@ -1596,12 +1572,6 @@ enum Launch<'a> {
     Fresh {
         current: Option<&'a AllocStatusRow>,
     },
-}
-
-/// The start rules' answer before capacity is considered.
-enum StartRules<'a> {
-    Withheld(Withheld<'a>),
-    Launch(Launch<'a>),
 }
 
 /// The one pure start decision (ADR-0336, H4).
@@ -1621,52 +1591,45 @@ fn start_rules<'a>(
     rows: &[&'a AllocStatusRow],
     view: &WorkloadLifecycleView,
     desired_generation: u64,
-) -> StartRules<'a> {
+) -> Result<Launch<'a>, Withheld<'a>> {
     if !run_desired {
-        return StartRules::Withheld(Withheld::NotDesired);
+        return Err(Withheld::NothingOwed);
     }
     let ran = last_ran_alloc(rows);
     let replacement_pending = generation_replacement_pending(view, desired_generation, ran);
     if job_attempt_fenced(kind, ran) {
-        return StartRules::Withheld(Withheld::JobFinished);
+        return Err(Withheld::NothingOwed);
     }
     // Intentional-stop rows (Operator or SystemGc) are not active: a re-submit after GC
     // places afresh rather than restarting or finalising the GC'd row.
     let active: Vec<&'a AllocStatusRow> =
         rows.iter().copied().filter(|row| !is_intentionally_stopped(row)).collect();
     if let Some(running) = active.iter().copied().find(|row| row.state == AllocState::Running) {
-        return StartRules::Withheld(Withheld::Running { running, replacement_pending });
+        return Err(Withheld::Running { running, replacement_pending });
     }
     let current = current_alloc(rows);
     if current.is_some_and(|row| row.state == AllocState::Draining) {
-        return StartRules::Withheld(Withheld::Draining);
+        return Err(Withheld::NothingOwed);
     }
     // Operator stop outranks a re-submit unless a newer generation is pending. Read on
     // the count basis: a stop from a superseded generation is history, not intent.
     if operator_stop_vetoes(ran, replacement_pending) {
-        return StartRules::Withheld(Withheld::OperatorStopVeto);
+        return Err(Withheld::NothingOwed);
     }
     if kind == WorkloadKind::Job
         && let Some(exited) = active.iter().copied().find(|row| is_natural_exit(row))
     {
-        return StartRules::Withheld(Withheld::NaturalExit(exited));
+        return Err(Withheld::NaturalExit(exited));
     }
     let Some(failed) = current.filter(|row| is_restart_candidate(row, replacement_pending)) else {
-        return StartRules::Launch(Launch::Fresh { current });
+        return Ok(Launch::Fresh { current });
     };
     let attempts = basis_attempts(view, ran);
-    let platform_reclaimed = ran.is_some_and(is_platform_reclaimed);
-    if restart_decision(attempts, platform_reclaimed, replacement_pending) {
-        return StartRules::Launch(Launch::Restart(Restart {
-            failed,
-            basis: ran,
-            attempts,
-            platform_reclaimed,
-            replacement_pending,
-        }));
+    if restart_decision(attempts, ran.is_some_and(is_platform_reclaimed), replacement_pending) {
+        return Ok(Launch::Restart(Restart { failed, basis: ran, attempts, replacement_pending }));
     }
     let basis = ran.unwrap_or_else(|| unreachable!("a spent restart budget implies a count basis"));
-    StartRules::Withheld(Withheld::BudgetSpent { basis, attempts })
+    Err(Withheld::BudgetSpent { basis, attempts })
 }
 
 /// The one pure start decision: [`start_rules`] with the node's guest-network
@@ -1682,8 +1645,8 @@ fn start_decision<'a>(
     observation: &GuestAttachmentObservation,
 ) -> StartDecision<'a> {
     let launch = match start_rules(kind, run_desired, rows, view, desired_generation) {
-        StartRules::Withheld(withheld) => return StartDecision::NoStart(withheld),
-        StartRules::Launch(launch) => launch,
+        Err(withheld) => return StartDecision::NoStart(withheld),
+        Ok(launch) => launch,
     };
     if !observation.occupancy.at_cap() {
         return StartDecision::Start(launch);
@@ -1694,8 +1657,8 @@ fn start_decision<'a>(
     };
     let (current, launch_in_flight) = match &launch {
         Launch::Restart(restart) => (Some(restart.failed), false),
-        // A fresh placement over a live row that is not an intentional stop (a
-        // `Pending` or `Suspended` launch) is not restarted, so it is no wait.
+        // A fresh placement over a live row that is not an intentional stop (any
+        // non-stopped row) is not restarted, so it is no wait.
         Launch::Fresh { current } => {
             (*current, current.is_some_and(|row| !is_intentionally_stopped(row)))
         }
@@ -1704,7 +1667,7 @@ fn start_decision<'a>(
     if kind_starts && !holds_lease && !launch_in_flight {
         return StartDecision::BlockedOnlyByCapacity;
     }
-    StartDecision::NoStart(Withheld::NotAWait)
+    StartDecision::NoStart(Withheld::NothingOwed)
 }
 
 /// True iff a Job's attempt is fenced by a durable `Completed` or `Failed` claim on
@@ -1792,7 +1755,7 @@ fn is_natural_exit(row: &AllocStatusRow) -> bool {
     // Collapsed onto `AllocState::is_terminal` per ADR-0078 § D1: the
     // terminal-bucket predicate lives on the enum that owns it, so this
     // site and `CrashFacts::advance` cannot drift. `is_restartable`'s
-    // predicate above is deliberately NOT collapsed — it is a different,
+    // predicate is deliberately NOT collapsed — it is a different,
     // wider set (`Terminated | Draining | Failed`).
     //
     // `&& !is_platform_reclaimed(row)` (brief.md §104/§105a.10, S-VM-26)
@@ -1801,11 +1764,10 @@ fn is_natural_exit(row: &AllocStatusRow) -> bool {
     // still stands; the platform owes a replacement, DD-1) matched this
     // predicate and the Job finalise branch fabricated
     // `TerminalCondition::Failed { exit_code: Some(0) }` on a workload
-    // that never exited. Excluding it here routes the row to the
-    // general `is_restartable` branch below instead, which DOES match a
-    // platform-reclaimed row (its `state == Terminated` and it is not
-    // `is_intentionally_stopped`), so the allocation is genuinely
-    // re-driven rather than finalised.
+    // that never exited. Excluding it here leaves the row to the restart
+    // path (`is_restartable` matches a platform-reclaimed row: its
+    // `state == Terminated` and it is not `is_intentionally_stopped`), so
+    // the allocation is genuinely re-driven rather than finalised.
     //
     // A launch that ended before it ran did not exit, so a Job whose launch
     // never ran is relaunched, not finalised `Failed { exit_code: Some(0) }`
