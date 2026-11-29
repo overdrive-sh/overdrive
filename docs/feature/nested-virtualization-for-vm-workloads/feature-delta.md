@@ -331,7 +331,7 @@ AC-5 and AC-14.
 - US-NV-0, US-NV-1, US-NV-3 and US-NV-4 pass their UAT scenarios through `overdrive serve` + `overdrive deploy`, with no test-installed CPU flag, module parameter, device node or hand-built `ServerConfig` standing in for the node file.
 - GH #327 is closed by this feature once slice 00 lands (verified with `gh issue view 327 --comments`).
 - A non-opted workload's guest CPU feature set is unchanged (AC-5).
-- ADR-0068's image configuration states that the node's KVM modules run nested (D-8); the amendment goes through the architect with user approval.
+- ADR-0068's image configuration states that the node's KVM modules run nested (D-8): ADR-0068 § 8, approved 2026-11-29.
 - The `kvm-tests` probe change, `testing.md`, `native-preflight.sh` and `provision.sh` agree (AC-15).
 - Operator docs state the opt-in, the node requirement, and every scope limitation with its tracking issue (Scope limitations).
 - Each DESIGN question has a recorded ruling before DISTILL.
@@ -457,7 +457,7 @@ without it (user ruling ND-9). No split proposed.
 DISCUSS text changed in place; the superseded wording, one line each:
 
 1. **CA-1.** DISCUSS grounding 8 and US-NV-3's examples said an opted-in deploy reaches "a node that is itself a VM ... may not receive VMX/SVM, so an opted-in guest there would boot without `/dev/kvm`" and that a Lima VM or the herdr box is such a node that still runs plain VMs. A host with no VMX/SVM has no `/dev/kvm`: `compose_vm_driver`'s `vmm.probe()` (`lib.rs:3658-3668`, `vmm.rs:988-998`) fails and no VM runs there. The reachable "does not offer" state is a node file that does not declare nesting (the default); the refusing DISTILL fixture is that file, not a guest with `nested=0` and not Lima.
-2. **CA-2.** US-NV-3 said "an opted-in workload does not reach Running, and `workload describe` names the cause" (AC-8), "No guest is started that was asked to nest and cannot" (AC-10) and "0 allocations reach Running; cause named in `describe`" (K-NV-4). Now the deploy is refused with a named cause, no intent is written, and `describe` reports the workload unknown; `describe` names the cause only for a workload admitted earlier and refused at launch after a restart (ND-8).
+2. **CA-2.** US-NV-3 said "an opted-in workload does not reach Running, and `workload describe` names the cause" (former AC-8), "No guest is started that was asked to nest and cannot" (former AC-10) and "0 allocations reach Running; cause named in `describe`" (former K-NV-4). Now the deploy is refused with a named cause, no intent is written, and `describe` reports the workload unknown; `describe` names the cause only for a workload admitted earlier and refused at launch after a restart (ND-8).
 
 ## Wave: DESIGN / [REF] DDD list and components
 
@@ -525,7 +525,7 @@ Benchmarking competing mechanisms: **not needed**; no choice here turns on a cos
 
 ## Wave: DESIGN / [REF] Reuse Analysis
 
-Shape: **pure** (return-only), **bounded** (declared mutation set over a closed universe), **preserve** (must write nothing). Where a preservation property is claimed it is made structural: the check is a pure predicate that runs before the first effect of its function, so nothing exists to assert-around.
+Shape: **pure** (return-only), **bounded** (declared mutation set over a closed universe). Where a preservation property is claimed it is made structural: the check is a pure predicate that runs before the first effect of its function, so nothing exists to assert-around.
 
 | Existing component | Action | Shape, universe, assertion |
 |---|---|---|
@@ -534,10 +534,10 @@ Shape: **pure** (return-only), **bounded** (declared mutation set over a closed 
 | `VmConfig` (`vm/config.rs:889`), `VmPayload` (`traits/driver.rs`) | **EXTEND**: one bool each | transient values |
 | Spec types `workload_spec::VmInput`, `aggregate::VmInput`, `VmV2`, `to_payload` | **EXTEND** with a persisted version bump (ADR-0048) | persisted input; round-trip proptest and golden fixtures per `testing.md` |
 | `NodeConfig` (`node_health.rs:102`), `ServerConfig.node` (`lib.rs:877`) | **EXTEND**: one field; **ADD** `parse_node_section` | pure over `&str`; assert by parsing text |
-| node id: `resolve_node_id`, `write_node_health_row`, `start_local_node`, `lib.rs:4151` | **EXTEND**: one resolver, hostname fallback and the `"local"` literal deleted (ND-10) | resolver pure; `write_node_health_row` is **bounded**: one `NodeHealthRow` keyed by the resolved id in the observation store |
+| node id: `resolve_node_id`, `write_node_health_row`, `start_local_node`, `lib.rs:4151` | **EXTEND**: one resolver, made `pub`; hostname fallback, its test `write_without_id_override_falls_back_to_hostname` (`node_health.rs:242`) and the `"local"` literal deleted (ND-10) | resolver pure; `write_node_health_row` is **bounded**: one `NodeHealthRow` keyed by the resolved id in the observation store |
 | `parse_dataplane_section`, `parse_vip_allocator_section` | **REUSE AS-IS**: the loader is their first production caller | pure over `&str` |
 | `NodeVsockPortConfig::new` and `ServerConfig.vsock_ports` | **REUSE** the constructor and field; **ADD** `parse_vsock_section` | pure over `&str`; validation is the existing constructor's |
-| Node file loader (new, one function; no existing alternative) | **ADD** `load_node_config` in `overdrive-control-plane` | **pure but for one file read**; it returns a `ServerConfig` before any boot effect, so "refusal precedes every boot effect" is structural: no effect can precede a returned value |
+| Node file loader (new, one function; no existing alternative) | **ADD** `load_node_config` in `overdrive-control-plane` | **pure but for one file read**; it returns a `ServerConfig` before any boot effect, so "refusal precedes every boot effect" is structural: no effect can precede a returned value, except the existing `health.startup.refused` log event the vip parser emits on refusal |
 | `ServeArgs` / `Serve` variant (`cli.rs:81`, `commands/serve.rs`) | **EXTEND**: `node_config: Option<PathBuf>`; **REMOVE** `ServeArgs.vsock_ports` | shell around the loader |
 | `VmDriver::new`, `VmDriver::start`, `VmStartFailure`, `TransitionReason` and its total matches | **EXTEND**: one constructor bool, one `start` check, one variant in each of the two enums and the existing total matches | the check is a **pure predicate before the claim** (`vm_driver.rs:1484`), the first effect of `start`; assert on the failed row's `reason` through the production start path |
 | `AppState` (`lib.rs`) | **EXTEND**: one required `bool` | value, no default |
@@ -560,14 +560,14 @@ nested_virtualization = true   # optional boolean; absent is the same as false
 ```
 
 - Wire (both `workload_spec::VmInput` and `aggregate::VmInput`): `nested_virtualization: bool`, `#[serde(default)]`, omitted when `false`; `deny_unknown_fields` stays; a non-boolean is a parse error. `describe` renders it through the shared `VmInput`; there is no separate obligation.
-- Persisted: `VmV2` becomes `VmV3` (adds the bool). The enclosing versioned types fork per ADR-0048's procedure: `WorkloadDriverV2`→`V3`, `JobV2`, `ServiceV2`, `ScheduleV2`→`V3`, `WorkloadIntentV2`→`V3` and a new `WorkloadIntentEnvelope` variant; the golden fixtures for `V1`/`V2` in `crates/overdrive-core/tests/schema_evolution/workload_intent.rs` stay frozen. Upgrade is the greenfield single-cut. `spec_digest` changes for every workload across the bump; moot under the single-cut. Compile fallout: every `VmInput { .. }`/`VmV2` struct literal (`rg 'VmInput|VmV2' crates`: 112 files at HEAD, mostly control-plane acceptance and integration tests, sim, gateway, `overdrive-cli` `deploy.rs`) gains `nested_virtualization: false`.
+- Persisted: `VmV2` becomes `VmV3` (adds the bool). The enclosing versioned types fork per ADR-0048's procedure: `WorkloadDriverV2`→`V3`, `JobV2`→`V3`, `ServiceV2`→`V3`, `ScheduleV2`→`V3`, `WorkloadIntentV2`→`V3` and a new `WorkloadIntentEnvelope` variant; the golden fixtures for `V1`/`V2` in `crates/overdrive-core/tests/schema_evolution/workload_intent.rs` stay frozen. Upgrade is the greenfield single-cut. `spec_digest` changes for every workload across the bump; moot under the single-cut. Compile fallout: every `VmInput { .. }`/`VmV2` struct literal (`rg 'VmInput|VmV2' crates`: about 112 files at HEAD, mostly control-plane acceptance and integration tests, sim, gateway, `overdrive-cli` `deploy.rs`) gains `nested_virtualization: false`.
 - `VmV3::to_payload` sets `VmPayload.nested_virtualization: bool` (the field on `DriverPayload::Vm`, read at `vm_driver.rs:1466`); `VmConfig.nested_virtualization: bool` is the transient copy built at `vm_driver.rs:1617`, **after** the claim (`:1484`), the run dir (`:1516`), the kernel preflight, the cgroup scope and the rootfs stat; the launch check does not read it.
 - `WorkloadIntent::requests_nested_virtualization(&self) -> bool`: pure; true iff the workload's `[vm]` sets the bool.
 
 ### Node configuration (ADR-0365)
 
 - `overdrive_worker::NodeConfig` gains `nested_virtualization: bool`, default `false`; it rides `ServerConfig.node`. `[node] nested_virtualization = true|false`; absent is `false`. There is no `serve` flag for it.
-- `run_server` copies it into `AppState.nested_virtualization: bool` (required, no default; every `AppState` constructor passes it). `compose_vm_driver` gains a trailing `nested_virtualization: bool` parameter (after `beacon_port`), and `VmDriver::new` a trailing required `nested_virtualization: bool` (no default); fallout is every `VmDriver::new` call site (about 30, in `overdrive-control-plane`, `overdrive-worker` and `overdrive-sim` src and tests) and the three `compose_vm_driver` test callers. Nothing else reads it; the launcher renders from the workload's bool only.
+- `run_server` copies it into `AppState.nested_virtualization: bool` (required, no default; every `AppState` constructor passes it). `compose_vm_driver` gains a trailing `nested_virtualization: bool` parameter (after `beacon_port`), and `VmDriver::new` a trailing required `nested_virtualization: bool` (no default); fallout is every `VmDriver::new` call site (approximately 30, in `overdrive-control-plane`, `overdrive-worker` and `overdrive-sim` src and tests) and the three `compose_vm_driver` test callers. Nothing else reads it; the launcher renders from the workload's bool only.
 - Relation to the kernel and the stated off-appliance exposure: ADR-0365 and ADR-0068 § 8.
 
 ### Node configuration file (ADR-0370, ND-9, ND-10, slice 00)
@@ -594,7 +594,7 @@ nested_virtualization = true   # optional boolean; absent is the same as false
 
 - `VmDriver::start` checks `payload.nested_virtualization && !self.nested_virtualization` **after the transport check (`vm_driver.rs:1469-1471`) and before the supersession check (`:1476`) and the claim (`:1484`)**. On failure it returns the existing `start_rejected` failure with `DriverStartClass::Vm(VmStartFailure::NestedNotOffered)` (a unit variant added to the `#[non_exhaustive]` `VmStartFailure`).
 - `TransitionReason::VmNestedNotOffered` (unit variant appended after `LaunchLostWithControlPlane`, so existing rkyv discriminants stay stable) is selected by one new arm of the total `From<&DriverStartFailure>`; `is_failure` is `true`; `human_readable`: `VM requested nested virtualization, but this node's configuration does not declare it ([node] nested_virtualization); declare it and restart the node, or redeploy without nested_virtualization`.
-- The action shim records the `Failed` row and the restart budget charges it like any start failure (ADR-0083); nothing is claimed, created or spawned because the check precedes the first effect.
+- The action shim records the `Failed` row and the restart budget charges it like any start failure (ADR-0083); retrying until the budget is spent is intended, since every retry repeats the same named cause and the operator fix is a node-configuration change plus restart; nothing is claimed, created or spawned because the check precedes the first effect.
 
 ### Launcher (Q6)
 
