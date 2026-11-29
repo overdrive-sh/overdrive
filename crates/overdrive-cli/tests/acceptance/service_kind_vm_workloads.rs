@@ -100,6 +100,7 @@ async fn spawn_server() -> (ServeHandle, TempDir) {
             data_dir,
             config_dir,
             vsock_ports: NodeVsockPortConfig::kernel_assigned(),
+            node_config: None,
             gateway_address: None,
             gateway_certified_key_id: None,
             gateway_certificate_chain: None,

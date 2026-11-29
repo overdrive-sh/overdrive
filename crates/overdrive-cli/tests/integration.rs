@@ -26,6 +26,13 @@ mod integration {
     #[path = "../../../overdrive-control-plane/tests/common/issue_fault_store.rs"]
     mod issue_fault_store;
 
+    // nested-virtualization-for-vm-workloads: US-NV-0 (the node configuration file) and
+    // US-NV-3 / G-1 (the nested admission gate).
+    mod nested_virtualization_admission;
+    mod nested_virtualization_guest;
+    mod nested_virtualization_restart;
+    mod node_configuration;
+
     mod cluster_and_node_commands;
     mod cluster_init_removed;
     mod endpoint_from_config;

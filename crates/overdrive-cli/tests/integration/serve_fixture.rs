@@ -89,6 +89,7 @@ pub const fn serve_args(bind: SocketAddr, data_dir: PathBuf, config_dir: PathBuf
         data_dir,
         config_dir,
         vsock_ports: NodeVsockPortConfig::kernel_assigned(),
+        node_config: None,
         gateway_address: None,
         gateway_certified_key_id: None,
         gateway_certificate_chain: None,

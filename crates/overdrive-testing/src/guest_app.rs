@@ -70,6 +70,14 @@ pub mod subcommand {
     /// round trip on a fresh socket. Exits [`super::exit::OK`] when every send
     /// succeeded and the reply came back.
     pub const UDP_CHURN: &str = "udp-churn";
+    /// `kvm-probe`: prints [`super::CPU_FLAGS_LINE_PREFIX`] with the guest's
+    /// hardware-virtualization CPU flag (`vmx`, `svm` or `none`), then opens
+    /// `/dev/kvm`, reads `KVM_GET_API_VERSION` and creates a VM. Prints
+    /// [`super::KVM_PROBE_OK_LINE`] and exits [`super::exit::OK`] when all
+    /// three pass; exits [`super::exit::KVM_ABSENT`], [`super::exit::KVM_API`]
+    /// or [`super::exit::KVM_CREATE_VM`] at the first that fails. It never
+    /// hangs.
+    pub const KVM_PROBE: &str = "kvm-probe";
     /// `idle`: sleeps forever (a VM that only needs to be running).
     pub const IDLE: &str = "idle";
     /// `resolve <name>...`: prints the guest's configured nameserver, then
@@ -167,6 +175,12 @@ pub mod exit {
     pub const FLOW_DRIVE: i32 = 40;
     /// The name did not resolve through the guest's resolver.
     pub const RESOLVE: i32 = 50;
+    /// `/dev/kvm` could not be opened.
+    pub const KVM_ABSENT: i32 = 70;
+    /// `KVM_GET_API_VERSION` did not return 12.
+    pub const KVM_API: i32 = 71;
+    /// `KVM_CREATE_VM` failed.
+    pub const KVM_CREATE_VM: i32 = 72;
     /// The arguments did not parse.
     pub const USAGE: i32 = 64;
     /// A module failed to load.
@@ -174,6 +188,12 @@ pub mod exit {
     /// The launched program could not be executed.
     pub const EXEC: i32 = 66;
 }
+
+/// Prefix of the line `kvm-probe` prints first: `cpu-flags=<vmx|svm|none>`.
+pub const CPU_FLAGS_LINE_PREFIX: &str = "cpu-flags=";
+
+/// The line `kvm-probe` prints when `/dev/kvm` passed the API and create-VM probe.
+pub const KVM_PROBE_OK_LINE: &str = "kvm-probe: ok";
 
 /// Prefix of the lines `resolve`, `resolve-connect` and `resolve-tcp-connect` print, followed by
 /// `nameserver=<ip>` once, then `<name> addr=<ip> ms=<n>` or

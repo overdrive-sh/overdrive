@@ -19,6 +19,8 @@ mod acceptance {
     mod support;
 
     mod cgroup_manager;
+    // nested-virtualization-for-vm-workloads (US-NV-0): the `[node]` section parser.
+    mod node_section_parser;
     // `cgroup_path_roundtrip` / `cgroup_path_validation` RELOCATED to
     // `overdrive-core/tests/acceptance/` (review remediation, step 01-01
     // F6) — `CgroupPath` itself lives in `overdrive_core::cgroup`

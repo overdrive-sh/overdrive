@@ -27,8 +27,10 @@ mod acceptance {
     // (Display / FromStr / serde roundtrip), the mandatory proptest call site
     // for the newtype the `MtlsEnforcement` port returns. DELIVER step 01-01.
     mod enforced_connection_id_completeness;
+    // nested-virtualization-for-vm-workloads (US-NV-1): the `[vm] nested_virtualization` spec field.
     mod extended_newtype_completeness;
     mod spiffe_region_validation;
+    mod vm_nested_virtualization_spec_field;
     // workload-spiffe-identity (ADR-0344) — the workload-grain SPIFFE identity constructor and its one inverse.
     mod workload_spiffe_identity;
 

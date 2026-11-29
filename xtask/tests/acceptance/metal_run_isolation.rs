@@ -28,6 +28,8 @@ mod controller;
 mod finalization;
 #[path = "metal_run_isolation/identity.rs"]
 mod identity;
+#[path = "metal_run_isolation/nested_qualification.rs"]
+mod nested_qualification;
 #[path = "metal_run_isolation/placement.rs"]
 mod placement;
 #[path = "metal_run_isolation/qualification.rs"]

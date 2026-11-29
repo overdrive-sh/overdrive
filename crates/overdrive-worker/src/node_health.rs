@@ -107,6 +107,10 @@ pub struct NodeConfig {
     /// Declared capacity for the local node. Phase 1 requires this
     /// from config; Phase 2+ may auto-detect from the kernel.
     pub capacity: overdrive_core::traits::driver::Resources,
+    /// `[node] nested_virtualization` (ADR-0365): whether this node's
+    /// configuration declares that it offers nested virtualization.
+    /// Absent is `false`.
+    pub nested_virtualization: bool,
 }
 
 impl Default for NodeConfig {
@@ -122,8 +126,44 @@ impl Default for NodeConfig {
                 cpu: CpuQuantity::from_millis(0),
                 memory: ByteSize::new(0),
             },
+            nested_virtualization: false,
         }
     }
+}
+
+/// Why a `[node]` section was refused (ADR-0370). The worker cannot return
+/// `ControlPlaneError` (the control plane depends on the worker).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NodeSectionError {
+    /// TOML error, unknown key or wrong type.
+    #[error("invalid [node] section: {cause}")]
+    Malformed {
+        /// The parse failure.
+        cause: String,
+    },
+    /// `id` or `region` failed `NodeId::new` / `Region::new` at parse time.
+    #[error("invalid [node] section, key {key}: {cause}")]
+    InvalidValue {
+        /// `"id"` or `"region"`.
+        key: &'static str,
+        /// The validator's refusal.
+        cause: String,
+    },
+}
+
+/// Parse the `[node]` section of the node configuration file.
+///
+/// SCAFFOLD: true. RED scaffold for the nested-virtualization DISTILL
+/// handoff; the signature is pinned by the feature-delta interface contract
+/// (ADR-0370). Returns the default configuration for every input until
+/// DELIVER implements the parse.
+///
+/// # Errors
+///
+/// Never, until DELIVER implements the parse.
+#[allow(clippy::unnecessary_wraps, reason = "RED scaffold: the pinned signature is fallible")]
+pub fn parse_node_section(_toml_input: &str) -> Result<NodeConfig, NodeSectionError> {
+    Ok(NodeConfig::default())
 }
 
 /// Errors from [`write_node_health_row`].
@@ -194,6 +234,7 @@ mod tests {
                 cpu: CpuQuantity::from_millis(0),
                 memory: ByteSize::new(0),
             },
+            nested_virtualization: false,
         };
 
         write_node_health_row(&obs, &config, &clock)
@@ -253,6 +294,7 @@ mod tests {
                 cpu: CpuQuantity::from_millis(0),
                 memory: ByteSize::new(0),
             },
+            nested_virtualization: false,
         };
 
         let expected_hostname_os = hostname::get().expect("hostname syscall succeeds");
@@ -310,6 +352,7 @@ mod tests {
                 cpu: CpuQuantity::from_millis(0),
                 memory: ByteSize::new(0),
             },
+            nested_virtualization: false,
         };
 
         crate::start_local_node(&obs, &config, &clock)

@@ -52,6 +52,9 @@ mod acceptance {
     // bug under audit lands here.
     mod job_kind_render;
 
+    // nested-virtualization-for-vm-workloads (US-NV-0): `serve --node-config` argv surface.
+    mod serve_node_config_flag;
+
     // Pure render helpers — format_human_duration, derive_job_verdict,
     // and the live `alloc_status` spec-digest branches.
     mod render_pure_fns;

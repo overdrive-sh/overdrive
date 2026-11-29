@@ -105,6 +105,10 @@ pub enum Command {
         /// PKCS#8 private key.
         #[arg(long = "gateway-private-key", value_name = "PATH")]
         gateway_private_key: Option<std::path::PathBuf>,
+        /// The node configuration file (`[node]`, `[dataplane]`, `[vsock]`).
+        /// No default path: without the flag `serve` reads no file.
+        #[arg(long = "node-config", value_name = "PATH")]
+        node_config: Option<std::path::PathBuf>,
     },
 }
 

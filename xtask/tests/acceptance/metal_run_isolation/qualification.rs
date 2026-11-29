@@ -8,7 +8,7 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-fn preflight(fixture: &Fixture) -> Command {
+pub(super) fn preflight(fixture: &Fixture) -> Command {
     let root = fixture.temp.path();
     for (file, value) in [
         ("cpuinfo", "flags : vmx\n"),

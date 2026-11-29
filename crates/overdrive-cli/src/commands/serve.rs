@@ -60,6 +60,10 @@ pub struct ServeArgs {
     /// `NodeVsockPortConfig::kernel_assigned()` and reads the bound ports
     /// back from the server.
     pub vsock_ports: NodeVsockPortConfig,
+    /// The node configuration file (`--node-config`, ADR-0370). `None` reads
+    /// no file. SCAFFOLD: true — `serve` does not read it until DELIVER wires
+    /// `load_node_config`.
+    pub node_config: Option<PathBuf>,
     /// Public-ingress gateway bind address (`--gateway-address`). The four
     /// gateway fields are all `None` (gateway disabled) or all `Some`.
     pub gateway_address: Option<Ipv4Addr>,

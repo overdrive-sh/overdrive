@@ -36,6 +36,9 @@ mod integration {
     //! `redesign-drop-commit-index` — the per-entry index assertion
     //! has no consumer on the post-ADR-0020 wire shape.
 
+    // nested-virtualization-for-vm-workloads (US-NV-0): the node configuration file loader.
+    mod node_config_loader;
+
     #[allow(dead_code)]
     pub mod serve_ports {
         use std::collections::BTreeMap;

@@ -267,6 +267,12 @@ impl Lane {
     /// directory (same filesystem: the VM driver reflinks the rootfs master
     /// into the data directory).
     pub(super) async fn boot(name: &str) -> Self {
+        Self::boot_with_node_file(name, None).await
+    }
+
+    /// [`Self::boot`] with `serve --node-config` naming a node configuration file whose body
+    /// is `node_file` (nested-virtualization-for-vm-workloads: the declaration lives there).
+    pub(super) async fn boot_with_node_file(name: &str, node_file: Option<&str>) -> Self {
         init_serve_trace_output();
         let kit = GuestKit::provision(&shared_staging_root())
             .expect("precondition: the guest kit provisions (kernel, ovd_fwd.ko, guest programs)");
@@ -276,11 +282,16 @@ impl Lane {
         std::fs::create_dir_all(&data_dir).expect("create V-6 server data dir");
         std::fs::create_dir_all(&config_dir).expect("create V-6 operator config dir");
         let remote_identity = prepare_remote_identity(&data_dir).await;
-        let args = super::serve_fixture::serve_args(
+        let mut args = super::serve_fixture::serve_args(
             "127.0.0.1:0".parse::<SocketAddr>().expect("bind addr"),
             data_dir,
             config_dir,
         );
+        if let Some(body) = node_file {
+            let path = server_tmp.path().join("node.toml");
+            std::fs::write(&path, body).expect("write the node configuration file");
+            args.node_config = Some(path);
+        }
         let handle = super::serve_fixture::serve(args, super::serve_fixture::DataplaneChoice::Host)
             .await
             .expect("serve must start (host dataplane)");
@@ -319,6 +330,24 @@ impl Lane {
             .await
             .unwrap_or_else(|e| panic!("deploy {id}: {e}"))
             .workload_id
+    }
+
+    /// [`Self::deploy_job`] with `nested_virtualization = true` in `[vm]`; the error is returned.
+    pub(super) async fn try_deploy_nested_job(
+        &self,
+        id: &str,
+        args: &[&str],
+    ) -> Result<String, overdrive_cli::http_client::CliError> {
+        let args_toml = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
+        let body = format!(
+            "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"{GUEST_PEER_GUEST_PATH}\"\nargs = [{args_toml}]\n\
+             kernel = \"{}\"\nrootfs = \"{}\"\nnested_virtualization = true\n\n[resources]\ncpu = \"500m\"\n\
+             memory = \"{LANE_VM_MEMORY_BYTES}B\"\n",
+            self.kit.kernel_path.display(),
+            self.image.rootfs.display(),
+        );
+        let spec = write_toml(self.server_tmp.path(), &format!("{id}.toml"), &body);
+        deploy(DeployArgs { spec, config_path: self.cfg() }).await.map(|out| out.workload_id)
     }
 
     /// Deploys the fault matrix's long-running `hold` workload as a Service.

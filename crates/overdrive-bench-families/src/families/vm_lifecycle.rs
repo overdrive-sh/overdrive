@@ -618,6 +618,7 @@ async fn boot(
         data_dir: node.data_dir.clone(),
         config_dir: node.config_dir.clone(),
         vsock_ports: NodeVsockPortConfig::kernel_assigned(),
+        node_config: None,
         gateway_address: None,
         gateway_certified_key_id: None,
         gateway_certificate_chain: None,

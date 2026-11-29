@@ -316,6 +316,9 @@ mod acceptance {
     // `health.startup.refused` event on every refusal.
     mod vip_allocator_config_parsing;
 
+    // nested-virtualization-for-vm-workloads (US-NV-0): the `[vsock]` section parser.
+    mod node_vsock_section_parser;
+
     // service-vip-allocator step 02-03d — Service-arm submit_workload /
     // alloc_status code paths. Six S-VIP scenarios per ADR-0049
     // (amended 2026-05-15) + ADR-0050 + ADR-0051.

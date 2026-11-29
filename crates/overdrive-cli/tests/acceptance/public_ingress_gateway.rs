@@ -53,6 +53,7 @@ fn serve_args_from(argv: &[&str]) -> Result<ServeArgs, clap::Error> {
         gateway_certified_key_id,
         gateway_certificate_chain,
         gateway_private_key,
+        node_config,
     } = cli.command
     else {
         panic!("`overdrive serve` must parse to Command::Serve");
@@ -62,6 +63,7 @@ fn serve_args_from(argv: &[&str]) -> Result<ServeArgs, clap::Error> {
         data_dir: PathBuf::from("/nonexistent/operator/data"),
         config_dir: PathBuf::from("/nonexistent/operator/config"),
         vsock_ports: NodeVsockPortConfig::kernel_assigned(),
+        node_config,
         gateway_address,
         gateway_certified_key_id,
         gateway_certificate_chain,

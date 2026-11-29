@@ -122,6 +122,42 @@ mod linux {
         };
         use overdrive_testing::vsock::{VMADDR_CID_LOCAL, VsockStream};
 
+        /// `kvm-probe`: the guest's hardware-virtualization flag, then `/dev/kvm`'s API version
+        /// and a create-VM. Never blocks.
+        fn kvm_probe() -> i32 {
+            const KVM_GET_API_VERSION: libc::Ioctl = 0xAE00;
+            const KVM_CREATE_VM: libc::Ioctl = 0xAE01;
+            let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+            let flags = cpuinfo
+                .lines()
+                .find(|line| line.starts_with("flags"))
+                .map(|line| line.split_whitespace().collect::<Vec<_>>())
+                .unwrap_or_default();
+            let flag = ["vmx", "svm"].into_iter().find(|f| flags.contains(f)).unwrap_or("none");
+            println!("{}{flag}", overdrive_testing::guest_app::CPU_FLAGS_LINE_PREFIX);
+            let Ok(device) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm")
+            else {
+                eprintln!("kvm-probe: /dev/kvm cannot be opened");
+                return exit::KVM_ABSENT;
+            };
+            // SAFETY: `KVM_GET_API_VERSION` takes no argument on an open KVM device fd.
+            let version = unsafe { libc::ioctl(device.as_raw_fd(), KVM_GET_API_VERSION, 0) };
+            if version != 12 {
+                eprintln!("kvm-probe: KVM_GET_API_VERSION returned {version}, expected 12");
+                return exit::KVM_API;
+            }
+            // SAFETY: `KVM_CREATE_VM` with machine type 0 on an open KVM device fd.
+            let vm = unsafe { libc::ioctl(device.as_raw_fd(), KVM_CREATE_VM, 0) };
+            if vm < 0 {
+                eprintln!("kvm-probe: KVM_CREATE_VM failed");
+                return exit::KVM_CREATE_VM;
+            }
+            // SAFETY: `vm` is the descriptor `KVM_CREATE_VM` just returned and is owned here.
+            unsafe { libc::close(vm) };
+            println!("{}", overdrive_testing::guest_app::KVM_PROBE_OK_LINE);
+            exit::OK
+        }
+
         fn usage(detail: &str) -> i32 {
             eprintln!("overdrive-guest-peer: usage: {detail}");
             exit::USAGE
@@ -171,6 +207,7 @@ mod linux {
                     }
                 }
                 [cmd] if *cmd == subcommand::IDLE => idle(),
+                [cmd] if *cmd == subcommand::KVM_PROBE => kvm_probe(),
                 [cmd, hold_seconds, exit_code, specs @ ..]
                     if *cmd == subcommand::BIND && !specs.is_empty() =>
                 {

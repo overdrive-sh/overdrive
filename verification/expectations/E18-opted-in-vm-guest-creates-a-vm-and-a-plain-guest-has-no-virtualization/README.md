@@ -1,0 +1,59 @@
+# E18 — an opted-in VM's guest creates a VM, and a plain VM's guest on the same node has no hardware virtualization
+
+**Surface:** E (end-to-end through a real deployment) · **KPI:** none (AC-4 is the north star of the feature's outcome KPIs; AC-5 its guardrail) · **Status:** `pending` (authored 2026-11-29 in DISTILL; uncaptured, capture is a DELIVER obligation)
+
+<!-- Status rationale: authored before any implementation evidence exists. Do not set `satisfied` from the authoring or implementing agent; a different reviewer judges the captured evidence. -->
+
+## Expectation
+
+Ana Moreno runs a development box that must build and test a VMM. On the native-metal host
+(AMD EPYC) she starts the node with `overdrive serve --node-config node.toml`, where `node.toml`
+declares `[node] nested_virtualization = true`, and deploys two VM workloads with
+`overdrive deploy`: `nested-probe.toml`, whose `[vm]` section sets `nested_virtualization = true`,
+and `plain-probe.toml`, the same spec without it. Both run the same guest program as their operator
+command: it prints its CPU's hardware-virtualization flag, opens `/dev/kvm`, reads the KVM API
+version and creates a VM.
+
+On the delivered product, one recorded run shows, each judged from the captured text:
+
+1. **The opted-in guest can create a VM.** Its console shows the `svm` flag, API version 12 and a
+   successful create-VM, and `overdrive workload describe nested-probe` shows the attempt
+   `Terminated` with exit 0 as reported by the guest agent.
+2. **The plain guest cannot, and does not hang.** On the same node its console shows neither `vmx`
+   nor `svm`, no usable `/dev/kvm`, and `overdrive workload describe plain-probe` shows a non-zero
+   exit reached within the run's bound.
+3. **Nothing was hand-installed.** The capture sets no CPU flag, module parameter or device node on
+   the host or in either guest; the host's `kvm_amd` `nested` parameter is read and recorded as it
+   was, and the capture's only inputs are the node file and the two specs.
+
+This is one point-in-time capture with the two deliberately contrasting cases, not a matrix, not a
+rate and not a performance claim. It does not claim the inner microVM boot (AC-4's second half), a
+second nesting level, or Intel.
+
+What would refute it: the opted-in guest lacking `svm`, `/dev/kvm` or a successful create-VM; the
+plain guest showing `svm`/`vmx` or a working `/dev/kvm`; either run hanging past its bound; or
+evidence that the capture installed a flag, parameter or device.
+
+- Anchor: docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md AC-4, AC-5 (DISCUSS US-NV-1)
+- Anchor: docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md AC-6 (D-8), P-5 (user ruling: one EDD expectation)
+- Anchor: docs/product/architecture/adr-0364-a-vm-workload-opts-in-to-nested-virtualization-per-workload-default-off.md
+- Anchor: docs/product/journeys/run-a-vm-workload.yaml step 8
+
+## Verification
+
+Evidence is captured at DELIVER against the built `overdrive` binary on the native-metal substrate
+(`.claude/rules/testing.md` § "Native-metal expectation captures run with `--exclusive`"): one
+`overdrive serve --node-config`, the two `overdrive deploy` commands and the two `describe` reads,
+recording verbatim console lines, the guests' reported exits, the host's
+`/sys/module/kvm_amd/parameters/nested`, `uname -r`, the SHA and the dirty state. The guest program
+is the guest kit's `kvm-probe` subcommand (`overdrive-guest-peer kvm-probe`). The guest kernel needs
+`CONFIG_KVM` and `CONFIG_KVM_AMD` (ADR-0364: the guest kernel's KVM is the workload's); if the kit's
+kernel lacks them the capture records that and the claim is not satisfied. A reviewer who did not
+write the implementation judges the claims from the captured text and sets the status. The in-process
+and guest-placed tests
+(`crates/overdrive-cli/tests/integration/nested_virtualization_guest.rs`) hold the regression
+protection; this expectation is the `why`.
+
+## Evidence
+
+None yet. Captured at DELIVER.

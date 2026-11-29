@@ -195,6 +195,7 @@ async fn run(cli: Cli) -> Result<()> {
             gateway_certified_key_id,
             gateway_certificate_chain,
             gateway_private_key,
+            node_config,
         } => {
             let bind_addr = bind
                 .parse()
@@ -210,6 +211,7 @@ async fn run(cli: Cli) -> Result<()> {
                 data_dir,
                 config_dir,
                 vsock_ports: overdrive_core::guest_transport::NodeVsockPortConfig::default(),
+                node_config,
                 gateway_address,
                 gateway_certified_key_id,
                 gateway_certificate_chain,

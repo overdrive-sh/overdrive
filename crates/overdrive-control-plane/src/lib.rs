@@ -103,6 +103,7 @@ pub mod journal;
 // per-tick cluster scan with an O(1) keyed read off a maintained view.
 pub mod listener_facts;
 pub mod node_adapters;
+pub mod node_config;
 // transparent-mtls-enrollment step 01-03 (ADR-0071, GH #242) —
 // `ServiceBackendsResolve`, the v1 host `MtlsResolve` adapter. Resolves
 // `orig_dst` against an in-RAM, ownership-aware `addr → {service → Backend}`
@@ -156,6 +157,7 @@ pub use node_adapters::{
     GatewayAdapters, GuestFlowAdapter, HostDataplaneComposer, IntentStoreAdapter, MtlsAdapters,
     NodeAdapters, ProbeAdapters, StoreAdapters, VmAdapters, VmCapability,
 };
+pub use node_config::{NodeConfigError, load_node_config, parse_vsock_section};
 
 // GH #295 (DISTILL gap B-4): crate-private test-local implementations of the
 // three ports this crate declares, for the source-local supervisor and

@@ -51,7 +51,7 @@ pub mod vm_driver;
 pub use beacon_intake::{BeaconIntake, BeaconIntakeError};
 pub use cgroup_manager::{CgroupManager, CgroupPath};
 pub use guest_listener_board::GuestListenerBoard;
-pub use node_health::{NodeConfig, NodeHealthWriteError};
+pub use node_health::{NodeConfig, NodeHealthWriteError, NodeSectionError, parse_node_section};
 pub use vm_driver::{BeaconObservation, VmDriver, VmHostLayout};
 
 use std::sync::Arc;

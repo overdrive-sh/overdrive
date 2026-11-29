@@ -1,0 +1,212 @@
+//! US-NV-3 / G-2 — the nested launch gate (AC-10; ADR-0371, ND-8): a node restarted with its
+//! declaration withdrawn launches no guest of an already-admitted opted-in workload, names the cause
+//! in `workload describe`, and leaves plain workloads unaffected.
+//!
+//! Driving path (composed system, production boot twice over one data directory): `serve
+//! --node-config` (file declares nesting) -> `overdrive deploy` of the opted-in `nested-probe` ->
+//! node shut down -> the operator removes the declaration from the file -> `serve --node-config`
+//! again over the same stores -> `workload describe`. The only replaced ports are the VMM (a
+//! `SimVmm` that counts `create` calls, a decorator at the `Vmm` port as `volume_boot_probe` does),
+//! the dataplane and the KEK. The workload arrives through `deploy`; nothing is seeded.
+//!
+//! Fault stimulus: the withdrawn declaration (the reachable "does not offer" state). Outcome oracle:
+//! the rendered `describe` text of the failed allocation (names the missing declaration) and the
+//! VMM double's `create` count for each workload. Evidence tier: layer 2/3 in-process composition
+//! with `SimVmm` (control-plane logic, no kernel effect), gated like every VM-fixture test.
+#![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
+#![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use overdrive_cli::commands::deploy::{DeployArgs, deploy};
+use overdrive_cli::commands::workload::{DescribeArgs, WorkloadDescribeOutput, describe};
+use overdrive_control_plane::api::AllocStateWire;
+use overdrive_core::traits::vmm::Vmm;
+use overdrive_sim::SimVmm;
+use overdrive_testing::overdrive_test;
+use overdrive_testing::vm_fixture::VmFixture;
+
+/// A `Vmm` over `SimVmm` that records the allocation of every `create`.
+struct CreateRecordingVmm {
+    inner: SimVmm,
+    created: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl Vmm for CreateRecordingVmm {
+    fn kind(&self) -> &'static str {
+        self.inner.kind()
+    }
+
+    async fn probe(&self) -> Result<(), overdrive_core::traits::vmm::VmmProbeError> {
+        self.inner.probe().await
+    }
+
+    async fn create(
+        &self,
+        config: &overdrive_core::vm::config::VmConfig,
+        cid: overdrive_core::guest_transport::GuestCid,
+    ) -> overdrive_core::traits::vmm::Result<overdrive_core::traits::vmm::VmProcess> {
+        self.created.lock().expect("created lock").push(config.alloc.to_string());
+        self.inner.create(config, cid).await
+    }
+
+    async fn terminate(
+        &self,
+        control: &overdrive_core::traits::vmm::VmControl,
+        grace: Duration,
+    ) -> overdrive_core::traits::vmm::Result<overdrive_core::traits::vmm::VmTermination> {
+        self.inner.terminate(control, grace).await
+    }
+}
+
+fn recording_vmm() -> (Arc<dyn Vmm>, Arc<Mutex<Vec<String>>>) {
+    let created = Arc::new(Mutex::new(Vec::new()));
+    let vmm = CreateRecordingVmm {
+        inner: SimVmm::new(Arc::new(overdrive_sim::adapters::clock::SimClock::new())),
+        created: Arc::clone(&created),
+    };
+    (Arc::new(vmm), created)
+}
+
+async fn boot(
+    tmp: &Path,
+    node_file: &Path,
+    vmm: Arc<dyn Vmm>,
+) -> overdrive_cli::commands::serve::ServeHandle {
+    let bind: SocketAddr = "127.0.0.1:0".parse().expect("bind");
+    let mut args = super::serve_fixture::serve_args(bind, tmp.join("data"), tmp.join("conf"));
+    args.node_config = Some(node_file.to_path_buf());
+    super::serve_fixture::serve_with_vm(
+        args,
+        super::serve_fixture::DataplaneChoice::Sim,
+        super::serve_fixture::VmPorts {
+            vmm,
+            beacon: Arc::new(overdrive_host::VsockBeaconIo::new()),
+        },
+    )
+    .await
+    .expect("serve boots from the node file")
+}
+
+fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> String {
+    let opt = if nested { "nested_virtualization = true\n" } else { "" };
+    format!(
+        "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"/sbin/true\"\nargs = []\nkernel = \"{}\"\n\
+         rootfs = \"{}\"\n{opt}\n[resources]\ncpu = '500m'\nmemory = '128MiB'\n",
+        fixture.kernel_path.display(),
+        fixture.rootfs_path.display(),
+    )
+}
+
+async fn deploy_job(tmp: &Path, id: &str, body: &str) {
+    let spec = tmp.join(format!("{id}.toml"));
+    std::fs::write(&spec, body).expect("write spec");
+    deploy(DeployArgs { spec, config_path: tmp.join("conf").join(".overdrive").join("config") })
+        .await
+        .unwrap_or_else(|e| {
+            panic!("an opted-in deploy on a node that declares nested virtualization must be admitted ({id}): {e}")
+        });
+}
+
+async fn describe_until(
+    tmp: &Path,
+    id: &str,
+    wanted: impl Fn(&WorkloadDescribeOutput) -> bool,
+) -> WorkloadDescribeOutput {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let out = describe(DescribeArgs {
+            id: id.to_owned(),
+            config_path: tmp.join("conf").join(".overdrive").join("config"),
+        })
+        .await
+        .expect("describe");
+        if wanted(&out) {
+            return out;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "timed out waiting on {id}: {out:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// AC-10, G-2, boundary 5 (restart): `nested-probe` was admitted and launched while the file
+/// declared nesting; after the declaration is withdrawn and the node restarted, no guest of it is
+/// launched, `describe` shows a failed allocation whose reason names that the node configuration
+/// does not declare nested virtualization, and `plain-probe` on the same node is launched.
+/// CONTRACT_SHAPE: bounded-change (the opted-in workload's allocation row; no VMM `create` for it).
+#[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(
+    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted"
+)]
+async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching() {
+    let fixture = VmFixture::provision(&overdrive_testing::vm_fixture::default_staging_root())
+        .expect("fixture");
+    let tmp = tempfile::Builder::new()
+        .prefix("nested-restart-")
+        .tempdir_in(overdrive_testing::vm_fixture::default_staging_root())
+        .expect("tempdir on the staging root");
+    for dir in ["data", "conf"] {
+        std::fs::create_dir_all(tmp.path().join(dir)).expect("dir");
+    }
+    let node_file = tmp.path().join("node.toml");
+
+    // First start: the file declares nesting; the opted-in workload is admitted and launched.
+    std::fs::write(&node_file, "[node]\nnested_virtualization = true\n").expect("node file");
+    let (vmm1, created1) = recording_vmm();
+    let first = boot(tmp.path(), &node_file, vmm1).await;
+    deploy_job(tmp.path(), "nested-probe", &vm_job("nested-probe", true, &fixture)).await;
+    let launched = tokio::time::Instant::now() + Duration::from_secs(60);
+    while created1.lock().expect("lock").is_empty() {
+        assert!(
+            tokio::time::Instant::now() < launched,
+            "the admitted opted-in workload must launch while the node declares nesting"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    first.shutdown().await.expect("clean shutdown");
+
+    // The operator withdraws the declaration and restarts the node.
+    std::fs::write(&node_file, "[node]\nregion = \"eu-west-1\"\n")
+        .expect("withdraw the declaration");
+    let (vmm2, created2) = recording_vmm();
+    let second = boot(tmp.path(), &node_file, vmm2).await;
+    deploy_job(tmp.path(), "plain-probe", &vm_job("plain-probe", false, &fixture)).await;
+
+    let failed = describe_until(tmp.path(), "nested-probe", |out| {
+        out.snapshot.rows.iter().any(|row| row.state == AllocStateWire::Failed)
+    })
+    .await;
+    let rendered = overdrive_cli::render::workload_describe(&failed);
+    assert!(
+        rendered.contains("does not declare it ([node] nested_virtualization)"),
+        "describe names that the node configuration does not declare nested virtualization:\n{rendered}"
+    );
+    let plain_launched = tokio::time::Instant::now() + Duration::from_secs(60);
+    while created2.lock().expect("lock").is_empty() {
+        assert!(tokio::time::Instant::now() < plain_launched, "plain-probe must still launch");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Every `create` the restarted node made was for the plain workload's allocation, never for
+    // the opted-in one: one workload launched, one refused.
+    let plain =
+        describe_until(tmp.path(), "plain-probe", |out| !out.snapshot.rows.is_empty()).await;
+    assert!(
+        plain.snapshot.rows.iter().all(|row| row.state != AllocStateWire::Failed
+            || row
+                .reason
+                .as_ref()
+                .is_none_or(|r| !format!("{r:?}").contains("VmNestedNotOffered"))),
+        "plain-probe is unaffected by the withdrawn declaration"
+    );
+    assert_eq!(
+        created2.lock().expect("lock").len(),
+        1,
+        "the restarted node created one guest (plain-probe) and none for nested-probe"
+    );
+    second.shutdown().await.expect("clean shutdown");
+}
