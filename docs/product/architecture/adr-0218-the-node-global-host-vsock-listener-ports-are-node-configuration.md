@@ -5,11 +5,21 @@
 **Accepted — user ruling PORTS-CONFIG, 2026-10-19** ("DISTILL rulings, after
 round 10"). Scope narrowed by the user's ruling
 NODE-CONFIG-LOADER (2026-10-20): the node-configuration file section is GH
-#327, not #295 (Decision, "Deferred to GH #327"). GH #295. Not yet implemented. The configuration
+#327, not #295. GH #295. The configuration
 type, its validation and the owners' bound-port accessors are architect
 elaborations under the ruling, pending adversarial review. Contract: the
 #295 feature delta, § *[REF] Composition — production entry points*, "Node
 vsock ports (PORTS-CONFIG)".
+
+**Amendment, 2026-11-29.** The node-configuration file section deferred to
+GH #327 is now implemented by
+[ADR-0370](adr-0370-overdrive-serve-loads-the-node-configuration-file.md)
+(feature `nested-virtualization-for-vm-workloads`, commit fb0a53825):
+`overdrive serve --node-config <PATH>` loads the operator node configuration
+file and reads the `[vsock]` section from it. `ServeArgs.vsock_ports` is
+removed, so the file is the only operator source for these ports. The
+decision itself is unchanged; "Where the configuration is set" and the
+former "Deferred to GH #327" subsection below describe the current state.
 
 Related decisions, each separately reversible: the guest learns the ports
 from the kernel command line its VM driver builds (ADR-0217); `run_server`
@@ -66,23 +76,18 @@ port the bind took (`vsk->local_addr`, set at `af_vsock.c:824`, read at
   — a kernel-assigned port bound at boot step 2 could take a fixed port that
   is bound only at step 9. The configuration value is validated where it is
   constructed, so an invalid port set never reaches the boot.
-- **Where the configuration is set.** It is a field of the server's
-  configuration value. `overdrive serve` passes the production defaults. A
-  test passes kernel-assigned ports. Under GH #295 no configuration-file
-  section or command-line flag carries it, because `serve` reads no node
-  configuration file. Loading the operator node configuration file is
-  GH #327 (user ruling NODE-CONFIG-LOADER, 2026-10-20); the file section it
-  would read is recorded below.
+- **Where the configuration is set.** In process it is the
+  `vsock_ports` field of the server's configuration value
+  (`ServerConfig.vsock_ports`). For an operator, the only source is the
+  `[vsock]` section of the node configuration file that
+  `overdrive serve --node-config <PATH>` loads (ADR-0370); there is no
+  command-line flag. A missing file, section or key takes the production
+  defaults. A test passes kernel-assigned ports in process.
 
-### Deferred to GH #327 — the `[vsock]` node-configuration section
+### The `[vsock]` node-configuration section
 
-**Not part of the #295 decision and not to be implemented under #295.**
-This design text is kept here so that GH #327, which makes `overdrive serve`
-load the operator node configuration file (ADR-0025 `[node]`, ADR-0049
-`[dataplane]`), inherits it. #327 adopts it as written
-([ADR-0370](adr-0370-overdrive-serve-loads-the-node-configuration-file.md)):
-`serve` reads the section from the node configuration file and
-`ServeArgs.vsock_ports` is replaced by the file.
+`overdrive_control_plane::node_config::parse_vsock_section` parses the
+section and `NodeVsockPortConfig::new` validates it (ADR-0370).
 
 - An optional `[vsock]` section with three keys: `beacon_port`,
   `flow_stream_port` and `flow_control_port`. A missing section or key
@@ -97,9 +102,6 @@ load the operator node configuration file (ADR-0025 `[node]`, ADR-0049
   all kernel-assigned, pairwise distinct). A bad value refuses the start
   before any boot effect, with `Validation { field: "vsock.<key>" }`
   naming the offending key.
-- The section was withdrawn from #295 because `serve` reads no node
-  configuration file today: a `[vsock]` parser would have no production
-  caller, which is also true of today's `[dataplane]` parser.
 
 ## Alternatives considered
 
