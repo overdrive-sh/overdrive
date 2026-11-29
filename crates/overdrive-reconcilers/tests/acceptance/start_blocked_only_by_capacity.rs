@@ -16,38 +16,17 @@
 //! `StartAllocation` / `RestartAllocation` in the reconciler's returned
 //! actions. Tier: Tier 1, default lane (pure, no I/O).
 //!
-//! Status of every test in this file but one: PENDING (proven RED); the
-//! exception is the non-vacuity guard, which judges the generator by the
-//! reconciler alone and passes today. The pinned
-//! production scaffold panics with the literal payload `SCAFFOLD_PANIC`; each
-//! body calls the predicate through `verdict` / `predicate`, which catch exactly
-//! that payload and yield `None` (any other panic is resumed), and the test then
-//! fails on its own named assertion ("start_blocked_only_by_capacity must
-//! classify ... as <verdict>", "... must agree with the reconciler ...").
-//! `#[should_panic(expected = ..)]` names that assertion, never the scaffold text. DELIVER removes the markers when it
-//! implements the predicate.
-//!
-//! Mutation targets killed (the predicate's step 6 and its inputs):
-//! - each arm of step 6: `a_job_with_a_natural_exit_row_never_waits`,
-//!   `an_operator_stopped_current_row_waits_only_once_a_generation_is_pending`,
-//!   `a_system_gc_row_waits`, the crashed / ceiling / `BackoffExhausted` /
-//!   liveness / reclaimed tests (the restartable arm and its attempts input),
-//!   `a_pending_state_current_row_never_waits` (the "anything else" arm);
-//! - the lease test: `a_leased_current_row_is_reclaim_progress_not_a_wait`,
-//!   `a_lease_on_a_historical_row_does_not_make_the_current_row_leased`;
-//! - the finished-Job exception: `a_finished_job_never_waits_even_with_the_generation_bumped`;
-//! - the `at_cap` comparison: every table runs the pool at `cap - 1`, `cap`
-//!   and `cap + 1`, and `retiring_leases_count_toward_held`;
-//! - the shared decision with the reconciler: the three agreement properties.
+//! Status: every test passes. The predicate and `WorkloadLifecycle::reconcile`
+//! derive from one private start decision (ADR-0336, H4), so the table and the
+//! agreement properties hold together; the two non-vacuity guards judge the
+//! agreement generator's reach.
 
 #![allow(clippy::doc_markdown, clippy::expect_used, clippy::missing_panics_doc)]
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
-use std::any::Any;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::time::{Duration, Instant};
 
 use overdrive_core::aggregate::{Job, Node, Vm, WorkloadDriver, WorkloadKind};
@@ -59,7 +38,7 @@ use overdrive_core::traits::driver::Resources;
 use overdrive_core::traits::guest_attachment_view::GuestAttachmentLease;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, LogicalTimestamp};
 use overdrive_core::transition_reason::{
-    ServiceFailureReason, StoppedBy, TerminalCondition, TransitionReason,
+    ServiceFailureReason, StoppedBy, TerminalCondition, TransitionReason, is_launch_abandoned,
 };
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
@@ -71,11 +50,6 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 const WORKLOAD: &str = "payments";
-
-/// The payload of the production scaffold's panic, matched exactly: only this
-/// panic is the pending state; any other panic is a real failure and propagates.
-const SCAFFOLD_PANIC: &str =
-    "RED scaffold: start_blocked_only_by_capacity is not implemented (ADR-0336)";
 
 const CAP: u32 = MAX_GUEST_NETWORK_ATTACHMENTS;
 
@@ -89,28 +63,6 @@ fn wid() -> WorkloadId {
 
 fn nid() -> NodeId {
     NodeId::new("local").expect("valid node id")
-}
-
-fn panic_text(payload: &(dyn Any + Send)) -> Option<&str> {
-    payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-}
-
-/// `Some(answer)`, or `None` while the production scaffold (exactly its literal
-/// panic payload) stands. Any other panic is resumed unchanged.
-fn scaffold_none<T>(outcome: Result<T, Box<dyn Any + Send>>) -> Option<T> {
-    match outcome {
-        Ok(answer) => Some(answer),
-        Err(payload) => {
-            if panic_text(&*payload) == Some(SCAFFOLD_PANIC) {
-                None
-            } else {
-                resume_unwind(payload)
-            }
-        }
-    }
 }
 
 const fn instant(seconds: u64) -> UnixInstant {
@@ -160,6 +112,16 @@ enum Class {
     Running,
     Pending,
     Draining,
+}
+
+impl Class {
+    const fn is_abandoned(self) -> bool {
+        matches!(self, Self::AbandonedSuperseded | Self::AbandonedLost)
+    }
+
+    const fn is_operator_stopped(self) -> bool {
+        matches!(self, Self::OperatorStoppedByShim | Self::OperatorStoppedByObserver)
+    }
 }
 
 fn row(suffix: u32, kind: WorkloadKind, class: Class) -> AllocStatusRow {
@@ -279,22 +241,19 @@ struct Scenario {
     attempts: Vec<(u32, u32)>,
     /// Allocation suffixes holding a guest-network lease.
     leases: Vec<(u32, GuestAttachmentLease)>,
-    /// `view.issued_generation` overrides per allocation suffix: `(suffix, n)`
-    /// serves generation `ISSUED + n` (the default is `ISSUED`).
-    issued_offset: Vec<(u32, u64)>,
 }
 
 /// The generation an issued id serves; a pending generation is one above it.
+/// Production authors an abandoned successor at the then-current generation, one
+/// above the row that ran, so an abandoned row serves `ISSUED + 1`.
 const ISSUED: u64 = 1;
 
 impl Scenario {
     fn view(&self) -> WorkloadLifecycleView {
         let mut view = WorkloadLifecycleView::default();
         for row in &self.rows {
-            view.issued_generation.insert(row.alloc_id.clone(), ISSUED);
-        }
-        for (suffix, offset) in &self.issued_offset {
-            view.issued_generation.insert(aid(*suffix), ISSUED + offset);
+            let issued = if is_launch_abandoned(row) { ISSUED + 1 } else { ISSUED };
+            view.issued_generation.insert(row.alloc_id.clone(), issued);
         }
         for (suffix, attempts) in &self.attempts {
             view.restart_counts.insert(aid(*suffix), *attempts);
@@ -309,22 +268,20 @@ impl Scenario {
         }
     }
 
-    /// The predicate's answer, or `None` while the production scaffold panics.
-    fn verdict(&self, generation_pending: bool, held: u32, retiring: u32) -> Option<bool> {
+    /// The predicate's answer at the given pool occupancy.
+    fn verdict(&self, generation_pending: bool, held: u32, retiring: u32) -> bool {
         let view = self.view();
         let refs: Vec<&AllocStatusRow> = self.rows.iter().collect();
         let generation = if generation_pending { ISSUED + 1 } else { ISSUED };
         let observation = self.observation(held, retiring);
-        scaffold_none(catch_unwind(AssertUnwindSafe(|| {
-            start_blocked_only_by_capacity(
-                self.kind,
-                self.run_desired,
-                &refs,
-                &view,
-                generation,
-                &observation,
-            )
-        })))
+        start_blocked_only_by_capacity(
+            self.kind,
+            self.run_desired,
+            &refs,
+            &view,
+            generation,
+            &observation,
+        )
     }
 
     /// Assert the predicate at the pool levels `cap`, `cap - 1`, `cap + 1`, with
@@ -337,7 +294,7 @@ impl Scenario {
                 let want = held >= CAP && blocked(generation_pending);
                 assert_eq!(
                     self.verdict(generation_pending, held, 0),
-                    Some(want),
+                    want,
                     "start_blocked_only_by_capacity must classify {} (held {held} of {CAP}, \
                      generation pending: {generation_pending}) as {want}",
                     self.class,
@@ -355,7 +312,6 @@ fn service(class: &'static str, current: Class) -> Scenario {
         rows: vec![row(0, WorkloadKind::Service, current)],
         attempts: vec![(0, 1)],
         leases: Vec::new(),
-        issued_offset: Vec::new(),
     }
 }
 
@@ -367,59 +323,67 @@ fn job(class: &'static str, current: Class) -> Scenario {
         rows: vec![row(0, WorkloadKind::Job, current)],
         attempts: vec![(0, 1)],
         leases: Vec::new(),
-        issued_offset: Vec::new(),
     }
+}
+
+/// A workload of `kind` with the given rows (suffix = position) and per-suffix
+/// restart counts, no leases.
+fn with_rows(
+    class: &'static str,
+    kind: WorkloadKind,
+    classes: &[Class],
+    attempts: Vec<(u32, u32)>,
+) -> Scenario {
+    let rows = classes
+        .iter()
+        .enumerate()
+        .map(|(n, class)| row(u32::try_from(n).expect("small index"), kind, *class))
+        .collect();
+    Scenario { class, kind, run_desired: true, rows, attempts, leases: Vec::new() }
 }
 
 // ---------------------------------------------------------------------------
 // The table
 // ---------------------------------------------------------------------------
 
-/// No row yet (a first placement or a first restart's fresh start): waiting
-/// whenever the pool is at the cap, pending or not.
+/// No row yet (a first placement, or a first restart's fresh start): a Service or
+/// a Job waits whenever the pool is at the cap, pending or not.
 #[test]
 fn a_workload_with_no_row_waits_at_the_cap() {
-    let scenario = Scenario {
-        class: "a workload with no row",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: Vec::new(),
-        attempts: Vec::new(),
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| true);
+    for kind in [WorkloadKind::Service, WorkloadKind::Job] {
+        with_rows("a workload with no row", kind, &[], Vec::new()).expect(|_| true);
+    }
 }
 
-/// A crashed row under budget: the restart is delayed only by capacity.
+/// A row restartable under budget: the restart is delayed only by capacity.
 #[test]
-fn a_crashed_row_under_budget_waits_at_the_cap() {
-    service("a crashed row under the restart budget", Class::Crashed).expect(|_| true);
+fn a_restartable_row_under_budget_waits_at_the_cap() {
+    for (label, class) in [
+        ("a crashed row under the restart budget", Class::Crashed),
+        ("a system-GC row (neither vetoed nor restartable: a fresh placement)", Class::SystemGc),
+        ("a liveness-killed row under budget", Class::LivenessKilled),
+        ("a startup-probe-killed row under budget", Class::StartupKilled),
+    ] {
+        service(label, class).expect(|_| true);
+    }
 }
 
 /// A row at the restart ceiling is blocked for good; a pending generation
-/// reopens it (a generation replacement is uncharged).
+/// reopens it (a generation replacement is uncharged). Both terminals the
+/// ceiling produces, `BackoffExhausted` and `ServiceFailed`, behave as the
+/// crash and the startup-probe kill do.
 #[test]
 fn a_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
-    let mut scenario = service("a crashed row at the restart ceiling", Class::Crashed);
-    scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
-    scenario.expect(|generation_pending| generation_pending);
-}
-
-/// `BackoffExhausted` is blocked for good; a pending generation reopens it.
-#[test]
-fn a_backoff_exhausted_row_waits_only_once_a_generation_is_pending() {
-    let mut scenario = service("a BackoffExhausted row", Class::BackoffExhausted);
-    scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
-    scenario.expect(|generation_pending| generation_pending);
-}
-
-/// The other terminal the ceiling produces (`ServiceFailed`) behaves the same.
-#[test]
-fn a_service_failed_row_waits_only_once_a_generation_is_pending() {
-    let mut scenario = service("a ServiceFailed row at the ceiling", Class::ServiceFailed);
-    scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
-    scenario.expect(|generation_pending| generation_pending);
+    for (label, class) in [
+        ("a crashed row at the restart ceiling", Class::Crashed),
+        ("a BackoffExhausted row", Class::BackoffExhausted),
+        ("a ServiceFailed row at the ceiling", Class::ServiceFailed),
+        ("a startup-probe-killed row at the ceiling", Class::StartupKilled),
+    ] {
+        let mut scenario = service(label, class);
+        scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
+        scenario.expect(|generation_pending| generation_pending);
+    }
 }
 
 /// An operator-stopped row (the veto): blocked for good unless a generation is
@@ -431,36 +395,6 @@ fn an_operator_stopped_current_row_waits_only_once_a_generation_is_pending() {
     }
 }
 
-/// `Stopped { SystemGc }` is neither vetoed nor restartable: it falls through to
-/// a fresh placement, which the cap delays.
-#[test]
-fn a_system_gc_row_waits() {
-    service("a system-GC row", Class::SystemGc).expect(|_| true);
-}
-
-/// `Stopped { LivenessProbe }` consumes restart budget like a crash: under
-/// budget it waits.
-#[test]
-fn a_liveness_killed_row_under_budget_waits() {
-    service("a liveness-killed row under budget", Class::LivenessKilled).expect(|_| true);
-}
-
-/// `Stopped { StartupProbe }` consumes restart budget like a crash: under
-/// budget it waits.
-#[test]
-fn a_startup_probe_killed_row_under_budget_waits() {
-    service("a startup-probe-killed row under budget", Class::StartupKilled).expect(|_| true);
-}
-
-/// A startup-probe-killed row at the restart ceiling is blocked for good; a
-/// pending generation reopens it.
-#[test]
-fn a_startup_probe_killed_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
-    let mut scenario = service("a startup-probe-killed row at the ceiling", Class::StartupKilled);
-    scenario.attempts = vec![(0, RESTART_BACKOFF_CEILING)];
-    scenario.expect(|generation_pending| generation_pending);
-}
-
 /// A platform-reclaimed row is exempt from the ceiling: it waits even at it.
 #[test]
 fn a_platform_reclaimed_row_waits_even_at_the_ceiling() {
@@ -470,46 +404,37 @@ fn a_platform_reclaimed_row_waits_even_at_the_ceiling() {
 }
 
 /// Count basis (feature-delta "Operator surface" item 5, ADR-0355, RB-13): the
-/// pending read and the restart count use the newest row that RAN, not the newest
-/// row. An abandoned current row beside a crashed row that ran, under budget,
-/// waits at the cap; the abandoned row's own (absent) count is not read.
+/// restart count is read on the newest row that RAN, not the newest row. An
+/// abandoned current row beside a crashed row that ran, under budget, waits at the
+/// cap.
 #[test]
 fn an_abandoned_current_row_beside_a_crashed_row_under_budget_waits() {
     for abandoned in [Class::AbandonedSuperseded, Class::AbandonedLost] {
-        let scenario = Scenario {
-            class: "an abandoned current row beside a crashed row under budget",
-            kind: WorkloadKind::Service,
-            run_desired: true,
-            rows: vec![
-                row(0, WorkloadKind::Service, Class::Crashed),
-                row(1, WorkloadKind::Service, abandoned),
-            ],
-            attempts: vec![(0, 1)],
-            leases: Vec::new(),
-            issued_offset: Vec::new(),
-        };
-        scenario.expect(|_| true);
+        with_rows(
+            "an abandoned current row beside a crashed row under budget",
+            WorkloadKind::Service,
+            &[Class::Crashed, abandoned],
+            vec![(0, 1)],
+        )
+        .expect(|_| true);
     }
 }
 
 /// The restart count is read from the row that ran: a crashed row at the ceiling
-/// beside an abandoned current row (count 0) is blocked for good; a pending
-/// generation reopens it.
+/// beside an abandoned current row (count 0) is blocked for good. The pending read
+/// is on that row too: the abandoned row serves the bumped generation (its issue
+/// was abandoned) while the crashed row that ran still serves the old one, so the
+/// generation is pending and reopens the ceiling. Reading the abandoned row would
+/// call the generation handled and stay blocked.
 #[test]
 fn an_abandoned_current_row_beside_a_row_at_the_ceiling_waits_only_once_a_generation_is_pending() {
-    let scenario = Scenario {
-        class: "an abandoned current row beside a crashed row at the ceiling",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Service, Class::Crashed),
-            row(1, WorkloadKind::Service, Class::AbandonedSuperseded),
-        ],
-        attempts: vec![(0, RESTART_BACKOFF_CEILING), (1, 0)],
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|generation_pending| generation_pending);
+    with_rows(
+        "an abandoned current row beside a crashed row at the ceiling",
+        WorkloadKind::Service,
+        &[Class::Crashed, Class::AbandonedSuperseded],
+        vec![(0, RESTART_BACKOFF_CEILING), (1, 0)],
+    )
+    .expect(|generation_pending| generation_pending);
 }
 
 /// The converse: the abandoned current row's own count is not the basis. A crashed
@@ -517,40 +442,13 @@ fn an_abandoned_current_row_beside_a_row_at_the_ceiling_waits_only_once_a_genera
 /// still waits.
 #[test]
 fn an_abandoned_rows_reserved_count_is_not_the_restart_count() {
-    let scenario = Scenario {
-        class: "a crashed row under budget beside an abandoned row reserved at the ceiling",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Service, Class::Crashed),
-            row(1, WorkloadKind::Service, Class::AbandonedSuperseded),
-        ],
-        attempts: vec![(0, 1), (1, RESTART_BACKOFF_CEILING)],
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| true);
-}
-
-/// The pending read is on the row that ran: the abandoned current row serves the
-/// bumped generation (its issue was abandoned), the crashed row that ran still
-/// serves the old one, so the generation is still pending and reopens the ceiling.
-/// Reading the abandoned row would call it handled and stay blocked.
-#[test]
-fn the_pending_read_is_on_the_row_that_ran_not_the_abandoned_replacement() {
-    let scenario = Scenario {
-        class: "an abandoned replacement beside a crashed row at the ceiling",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Service, Class::Crashed),
-            row(1, WorkloadKind::Service, Class::AbandonedSuperseded),
-        ],
-        attempts: vec![(0, RESTART_BACKOFF_CEILING)],
-        leases: Vec::new(),
-        issued_offset: vec![(1, 1)],
-    };
-    scenario.expect(|generation_pending| generation_pending);
+    with_rows(
+        "a crashed row under budget beside an abandoned row reserved at the ceiling",
+        WorkloadKind::Service,
+        &[Class::Crashed, Class::AbandonedSuperseded],
+        vec![(0, 1), (1, RESTART_BACKOFF_CEILING)],
+    )
+    .expect(|_| true);
 }
 
 /// Only abandoned rows (no row ran): nothing exited, so a Job and a Service both
@@ -558,16 +456,58 @@ fn the_pending_read_is_on_the_row_that_ran_not_the_abandoned_replacement() {
 #[test]
 fn a_workload_whose_only_row_is_an_abandoned_launch_waits() {
     for kind in [WorkloadKind::Service, WorkloadKind::Job] {
-        let scenario = Scenario {
-            class: "a workload whose only row is an abandoned launch",
+        with_rows(
+            "a workload whose only row is an abandoned launch",
             kind,
-            run_desired: true,
-            rows: vec![row(0, kind, Class::AbandonedLost)],
-            attempts: Vec::new(),
-            leases: Vec::new(),
-            issued_offset: Vec::new(),
-        };
-        scenario.expect(|_| true);
+            &[Class::AbandonedLost],
+            Vec::new(),
+        )
+        .expect(|_| true);
+    }
+}
+
+/// The veto reads the row that ran, not the newest row: an abandoned current row
+/// beside an operator-stopped row that ran, with no generation pending, is vetoed
+/// at every pool level; a pending generation lifts the veto, and the restart then
+/// waits at the cap. The reconciler starts nothing while the veto stands and
+/// starts exactly when the pool has a free slot once it is lifted. Both abandoned
+/// reasons, both writers of the operator stop.
+#[test]
+fn an_abandoned_current_row_beside_an_operator_stopped_row_is_vetoed_until_a_generation_is_pending()
+{
+    for stopped in [Class::OperatorStoppedByShim, Class::OperatorStoppedByObserver] {
+        for abandoned in [Class::AbandonedSuperseded, Class::AbandonedLost] {
+            let scenario = abandoned_beside_operator_stop(stopped, abandoned);
+            for held in [CAP - 1, CAP, CAP + 1] {
+                let vetoed = vetoed_generated(stopped, abandoned, false);
+                assert!(
+                    !scenario.verdict(false, held, 0),
+                    "start_blocked_only_by_capacity must classify an abandoned current row beside \
+                     an operator-stopped row ({stopped:?}, {abandoned:?}; held {held} of {CAP}, \
+                     generation pending: false) as false"
+                );
+                assert_eq!(
+                    reconcile_start_actions(&vetoed, &vetoed.observation(held)),
+                    0,
+                    "the reconciler must start nothing while the operator stop stands \
+                     ({stopped:?}, {abandoned:?}; held {held} of {CAP})"
+                );
+                let lifted = vetoed_generated(stopped, abandoned, true);
+                assert_eq!(
+                    scenario.verdict(true, held, 0),
+                    held >= CAP,
+                    "start_blocked_only_by_capacity must classify an abandoned current row beside \
+                     an operator-stopped row ({stopped:?}, {abandoned:?}; held {held} of {CAP}, \
+                     generation pending: true) as waiting exactly at the cap"
+                );
+                assert_eq!(
+                    reconcile_start_actions(&lifted, &lifted.observation(held)),
+                    usize::from(held < CAP),
+                    "the reconciler must start once the generation lifts the stop and a slot is free \
+                     ({stopped:?}, {abandoned:?}; held {held} of {CAP})"
+                );
+            }
+        }
     }
 }
 
@@ -576,19 +516,13 @@ fn a_workload_whose_only_row_is_an_abandoned_launch_waits() {
 /// and never waits.
 #[test]
 fn a_completed_job_row_beside_an_abandoned_current_row_never_waits() {
-    let scenario = Scenario {
-        class: "a Completed Job row beside an abandoned current row",
-        kind: WorkloadKind::Job,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Job, Class::Completed),
-            row(1, WorkloadKind::Job, Class::AbandonedSuperseded),
-        ],
-        attempts: vec![(0, 0)],
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| false);
+    with_rows(
+        "a Completed Job row beside an abandoned current row",
+        WorkloadKind::Job,
+        &[Class::Completed, Class::AbandonedSuperseded],
+        vec![(0, 0)],
+    )
+    .expect(|_| false);
 }
 
 /// H1, H3: a Job that completed or failed, or was operator-stopped, never waits,
@@ -616,21 +550,6 @@ fn a_job_with_a_natural_exit_row_never_waits() {
     job("a Job with a natural-exit row", Class::Crashed).expect(|_| false);
 }
 
-/// A Job with no row yet (a first placement) waits at the cap, like a Service.
-#[test]
-fn a_job_with_no_row_waits_at_the_cap() {
-    let scenario = Scenario {
-        class: "a Job with no row",
-        kind: WorkloadKind::Job,
-        run_desired: true,
-        rows: Vec::new(),
-        attempts: Vec::new(),
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| true);
-}
-
 /// A Job whose current row was platform-reclaimed (no terminal, the intent still
 /// stands) is not a natural exit: it waits at the cap.
 #[test]
@@ -650,19 +569,13 @@ fn a_job_whose_current_row_is_system_gc_waits() {
 /// finished, so it never waits.
 #[test]
 fn a_historical_completed_job_row_beside_a_reclaimed_current_row_never_waits() {
-    let scenario = Scenario {
-        class: "a historical Completed Job row beside a reclaimed current row",
-        kind: WorkloadKind::Job,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Job, Class::Completed),
-            row(1, WorkloadKind::Job, Class::Reclaimed),
-        ],
-        attempts: vec![(0, 0), (1, 1)],
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| false);
+    with_rows(
+        "a historical Completed Job row beside a reclaimed current row",
+        WorkloadKind::Job,
+        &[Class::Completed, Class::Reclaimed],
+        vec![(0, 0), (1, 1)],
+    )
+    .expect(|_| false);
 }
 
 /// A leased current row at the cap is the reconciler's row-neutral reclaim
@@ -680,18 +593,13 @@ fn a_leased_current_row_is_reclaim_progress_not_a_wait() {
 /// current row's own lease is the test.
 #[test]
 fn a_lease_on_a_historical_row_does_not_make_the_current_row_leased() {
-    let scenario = Scenario {
-        class: "a crashed current row beside a leased historical row",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Service, Class::Crashed),
-            row(1, WorkloadKind::Service, Class::Crashed),
-        ],
-        attempts: vec![(0, 1), (1, 2)],
-        leases: vec![(0, GuestAttachmentLease::Admitted)],
-        issued_offset: Vec::new(),
-    };
+    let mut scenario = with_rows(
+        "a crashed current row beside a leased historical row",
+        WorkloadKind::Service,
+        &[Class::Crashed, Class::Crashed],
+        vec![(0, 1), (1, 2)],
+    );
+    scenario.leases = vec![(0, GuestAttachmentLease::Admitted)];
     scenario.expect(|_| true);
 }
 
@@ -712,19 +620,13 @@ fn a_running_workload_never_waits() {
 /// Any active `Running` row, historical or not, means the workload is running.
 #[test]
 fn a_running_historical_row_beside_a_newer_crashed_row_never_waits() {
-    let scenario = Scenario {
-        class: "a running row beside a newer crashed row",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Service, Class::Running),
-            row(1, WorkloadKind::Service, Class::Crashed),
-        ],
-        attempts: vec![(0, 0), (1, 1)],
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| false);
+    with_rows(
+        "a running row beside a newer crashed row",
+        WorkloadKind::Service,
+        &[Class::Running, Class::Crashed],
+        vec![(0, 0), (1, 1)],
+    )
+    .expect(|_| false);
 }
 
 /// A `Draining` current row is being torn down; the reconciler leaves it alone.
@@ -737,19 +639,13 @@ fn a_draining_current_row_never_waits() {
 /// beside a newer crashed current row does NOT block the wait.
 #[test]
 fn a_draining_historical_row_beside_a_newer_crashed_row_waits() {
-    let scenario = Scenario {
-        class: "a draining historical row beside a newer crashed row",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: vec![
-            row(0, WorkloadKind::Service, Class::Draining),
-            row(1, WorkloadKind::Service, Class::Crashed),
-        ],
-        attempts: vec![(0, 0), (1, 1)],
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| true);
+    with_rows(
+        "a draining historical row beside a newer crashed row",
+        WorkloadKind::Service,
+        &[Class::Draining, Class::Crashed],
+        vec![(0, 0), (1, 1)],
+    )
+    .expect(|_| true);
 }
 
 /// The "anything else" arm: a `Pending` current row (a launch the reconciler
@@ -762,38 +658,49 @@ fn a_pending_state_current_row_never_waits() {
 /// A Schedule never waits: `describe` rejects it and it has no start rule here.
 #[test]
 fn a_schedule_never_waits() {
-    let scenario = Scenario {
-        class: "a Schedule",
-        kind: WorkloadKind::Schedule,
-        run_desired: true,
-        rows: Vec::new(),
-        attempts: Vec::new(),
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
-    scenario.expect(|_| false);
+    with_rows("a Schedule", WorkloadKind::Schedule, &[], Vec::new()).expect(|_| false);
 }
 
 /// Retiring leases still occupy the cap (ADR-0133): `held` is compared whole,
 /// `retiring` is not subtracted from it.
 #[test]
 fn retiring_leases_count_toward_held() {
-    let scenario = Scenario {
-        class: "a workload with no row",
-        kind: WorkloadKind::Service,
-        run_desired: true,
-        rows: Vec::new(),
-        attempts: Vec::new(),
-        leases: Vec::new(),
-        issued_offset: Vec::new(),
-    };
+    let scenario = with_rows("a workload with no row", WorkloadKind::Service, &[], Vec::new());
     for retiring in [0, 1, CAP] {
-        assert_eq!(
+        assert!(
             scenario.verdict(false, CAP, retiring),
-            Some(true),
             "start_blocked_only_by_capacity must count retiring leases toward held \
              (held {CAP}, retiring {retiring})"
         );
+    }
+}
+
+/// An abandoned current row (rows 0 = operator-stopped, 1 = abandoned) beside the
+/// operator-stopped row that ran, as the predicate sees it. The operator stop has
+/// no restart count to spend; the abandoned row carries a reserved one.
+fn abandoned_beside_operator_stop(stopped: Class, abandoned: Class) -> Scenario {
+    with_rows(
+        "an abandoned current row beside an operator-stopped row",
+        WorkloadKind::Service,
+        &[stopped, abandoned],
+        vec![(0, 0), (1, 1)],
+    )
+}
+
+/// The same workload as the reconciler sees it, with the generation pending or
+/// handled (the abandoned row serves the generation one above the row that ran).
+fn vetoed_generated(stopped: Class, abandoned: Class, generation_pending: bool) -> Generated {
+    let spec = |class, issued, attempts| RowSpec {
+        class,
+        lease: None,
+        issued: Some(issued),
+        attempts: Some(attempts),
+    };
+    Generated {
+        kind: WorkloadKind::Service,
+        stop: false,
+        rows: BTreeMap::from([(0, spec(stopped, ISSUED, 0)), (1, spec(abandoned, ISSUED + 1, 1))]),
+        generation: if generation_pending { ISSUED + 1 } else { ISSUED },
     }
 }
 
@@ -872,7 +779,7 @@ struct Generated {
     generation: u64,
 }
 
-fn generated_strategy() -> impl Strategy<Value = Generated> {
+fn general_strategy() -> impl Strategy<Value = Generated> {
     prop_oneof![
         Just(WorkloadKind::Service),
         Just(WorkloadKind::Service),
@@ -888,6 +795,40 @@ fn generated_strategy() -> impl Strategy<Value = Generated> {
         )
     })
     .prop_map(|(kind, stop, rows, generation)| Generated { kind, stop, rows, generation })
+}
+
+/// An abandoned current row directly beside an operator-stopped row that ran, with
+/// the generation pending or handled by the draw: the shape the veto reads on the
+/// count basis. The general draw reaches it about once in a thousand cases, so it
+/// is drawn deliberately, a fifth of the time.
+fn abandoned_beside_operator_stop_strategy() -> impl Strategy<Value = Generated> {
+    prop_oneof![Just(WorkloadKind::Service), Just(WorkloadKind::Job)]
+        .prop_flat_map(|kind| {
+            (
+                Just(kind),
+                prop_oneof![
+                    Just(Class::OperatorStoppedByShim),
+                    Just(Class::OperatorStoppedByObserver)
+                ],
+                prop_oneof![Just(Class::AbandonedSuperseded), Just(Class::AbandonedLost)],
+                0_u32..=4,
+                (row_spec_strategy(kind), row_spec_strategy(kind)),
+                0_u64..=4,
+            )
+        })
+        .prop_map(|(kind, stopped, abandoned, base, (ran, successor), generation)| Generated {
+            kind,
+            stop: false,
+            rows: BTreeMap::from([
+                (base, RowSpec { class: stopped, ..ran }),
+                (base + 1, RowSpec { class: abandoned, ..successor }),
+            ]),
+            generation,
+        })
+}
+
+fn generated_strategy() -> impl Strategy<Value = Generated> {
+    prop_oneof![4 => general_strategy().boxed(), 1 => abandoned_beside_operator_stop_strategy().boxed()]
 }
 
 impl Generated {
@@ -924,6 +865,20 @@ impl Generated {
     /// reclaim pass, not a wait) or is `Pending` (a launch it does not restart).
     fn current_is_leased_or_pending(&self) -> bool {
         self.current_spec().is_some_and(|spec| spec.lease.is_some() || spec.class == Class::Pending)
+    }
+
+    /// For a workload whose current row is abandoned beside an operator-stopped row
+    /// that ran, whether the generation is pending on that row (the veto stands
+    /// unless it is); `None` for any other shape, for a Job (a finished Job is never
+    /// replaced) or when the workload does not run.
+    fn abandoned_beside_operator_stop(&self) -> Option<bool> {
+        let (_, current) = self.rows.iter().next_back()?;
+        let (_, ran) = self.rows.iter().rev().find(|(_, spec)| !spec.class.is_abandoned())?;
+        (self.run_desired()
+            && self.kind == WorkloadKind::Service
+            && current.class.is_abandoned()
+            && ran.class.is_operator_stopped())
+        .then(|| ran.issued.unwrap_or(0) < self.generation)
     }
 
     fn observation(&self, held: u32) -> GuestAttachmentObservation {
@@ -1037,20 +992,18 @@ fn reconcile_start_actions(
     start_actions(&actions)
 }
 
-fn predicate(generated: &Generated, observation: &GuestAttachmentObservation) -> Option<bool> {
+fn predicate(generated: &Generated, observation: &GuestAttachmentObservation) -> bool {
     let rows = generated.rows();
     let refs: Vec<&AllocStatusRow> = rows.iter().collect();
     let view = generated.view();
-    scaffold_none(catch_unwind(AssertUnwindSafe(|| {
-        start_blocked_only_by_capacity(
-            generated.kind,
-            generated.run_desired(),
-            &refs,
-            &view,
-            generated.generation,
-            observation,
-        )
-    })))
+    start_blocked_only_by_capacity(
+        generated.kind,
+        generated.run_desired(),
+        &refs,
+        &view,
+        generated.generation,
+        observation,
+    )
 }
 
 proptest! {
@@ -1063,13 +1016,7 @@ proptest! {
         held in prop_oneof![Just(CAP - 1), Just(CAP), Just(CAP + 1)],
     ) {
         let observation = generated.observation(held);
-        let blocked = predicate(&generated, &observation);
-        prop_assert!(
-            blocked.is_some(),
-            "start_blocked_only_by_capacity must agree with the reconciler: blocked means no start \
-             (the predicate returned no verdict)"
-        );
-        if blocked == Some(true) {
+        if predicate(&generated, &observation) {
             prop_assert_eq!(
                 reconcile_start_actions(&generated, &observation),
                 0,
@@ -1088,13 +1035,7 @@ proptest! {
         held in prop_oneof![Just(CAP), Just(CAP + 1)],
     ) {
         let at_cap = generated.observation(held);
-        let blocked = predicate(&generated, &at_cap);
-        prop_assert!(
-            blocked.is_some(),
-            "start_blocked_only_by_capacity must agree with the reconciler: a freed slot starts \
-             the workload (the predicate returned no verdict)"
-        );
-        if blocked == Some(true) {
+        if predicate(&generated, &at_cap) {
             let lowered = generated.observation(CAP - 1);
             prop_assert_eq!(
                 reconcile_start_actions(&generated, &lowered),
@@ -1122,15 +1063,8 @@ proptest! {
             && reconcile_start_actions(&generated, &lowered) == 1
             && !generated.current_is_leased_or_pending();
         if released {
-            let blocked = predicate(&generated, &at_cap);
             prop_assert!(
-                blocked.is_some(),
-                "start_blocked_only_by_capacity must agree with the reconciler: a withheld start \
-                 that a freed slot releases is blocked (the predicate returned no verdict)"
-            );
-            prop_assert_eq!(
-                blocked,
-                Some(true),
+                predicate(&generated, &at_cap),
                 "start_blocked_only_by_capacity must agree with the reconciler: a withheld start \
                  that a freed slot releases is blocked"
             );
@@ -1160,55 +1094,61 @@ fn ensemble() -> Vec<(Generated, u32)> {
         .collect()
 }
 
-/// GUARD (passes today, judged by the reconciler alone): the generator emits
-/// starts, withholds them at the cap, and reaches the population property (c)
-/// quantifies over, so (a), (b) and (c) are not vacuous.
+/// GUARD: the generator emits starts, withholds them at the cap, and reaches the
+/// population property (c) quantifies over, so (a), (b) and (c) are not vacuous.
+/// It also reaches an abandoned current row beside an operator-stopped row that
+/// ran, both with the generation handled (the veto stands) and pending (the veto
+/// is lifted), so the agreement properties quantify over the veto's count basis.
 #[test]
 fn the_agreement_generator_reaches_starts_withheld_starts_and_released_starts() {
-    let (mut started_below_cap, mut withheld_at_cap, mut released_by_a_freed_slot, mut eligible) =
-        (0_u32, 0_u32, 0_u32, 0_u32);
+    let (mut started_below_cap, mut withheld_at_cap, mut eligible) = (0_u32, 0_u32, 0_u32);
+    let (mut vetoed, mut lifted) = (0_u32, 0_u32);
     for (generated, held) in ensemble() {
         let starts = reconcile_start_actions(&generated, &generated.observation(held));
         if held < CAP && starts >= 1 {
             started_below_cap += 1;
+        }
+        match generated.abandoned_beside_operator_stop() {
+            Some(false) => vetoed += 1,
+            Some(true) => lifted += 1,
+            None => {}
         }
         if held >= CAP {
             let lowered = reconcile_start_actions(&generated, &generated.observation(CAP - 1));
             if starts == 0 {
                 withheld_at_cap += 1;
             }
-            if starts == 0 && lowered == 1 {
-                released_by_a_freed_slot += 1;
-                if !generated.current_is_leased_or_pending() {
-                    eligible += 1;
-                }
+            if starts == 0 && lowered == 1 && !generated.current_is_leased_or_pending() {
+                eligible += 1;
             }
         }
     }
     assert!(started_below_cap >= 5, "the generator must emit starts below the cap");
     assert!(withheld_at_cap >= 5, "the generator must reach at-cap cases with no start");
     assert!(
-        released_by_a_freed_slot >= 5,
-        "the generator must reach cases where only a freed slot releases the start"
+        eligible >= 5,
+        "the generator must reach cases where only a freed slot releases the start, outside the \
+         leased and Pending exclusions"
     );
     assert!(
-        eligible >= 5,
-        "the generator must reach released starts outside the leased and Pending exclusions"
+        vetoed >= 5,
+        "the generator must reach an abandoned current row beside an operator-stopped row that ran \
+         with the generation handled"
+    );
+    assert!(
+        lifted >= 5,
+        "the generator must reach an abandoned current row beside an operator-stopped row that ran \
+         with the generation pending"
     );
 }
 
-/// PENDING: over the same ensemble the predicate answers both ways, so the
-/// `blocked == Some(true)` branches of (a) and (b) are reached and the verdict
-/// is not constant.
+/// GUARD: over the same ensemble the predicate answers both ways, so the
+/// `blocked` branches of (a) and (b) are reached and the verdict is not constant.
 #[test]
 fn the_agreement_generator_reaches_both_predicate_verdicts() {
     let (mut blocked, mut free) = (0_u32, 0_u32);
     for (generated, held) in ensemble() {
-        let verdict = predicate(&generated, &generated.observation(held)).expect(
-            "start_blocked_only_by_capacity must be reached with both verdicts by the agreement \
-             generator (the predicate returned no verdict)",
-        );
-        if verdict {
+        if predicate(&generated, &generated.observation(held)) {
             blocked += 1;
         } else {
             free += 1;

@@ -4223,9 +4223,57 @@ mod restart_ssot_agreement {
         prop::sample::select(vec![Intent::Declared, Intent::Stopped, Intent::Deleted])
     }
 
+    /// An operator stop by the exit observer: reason `Stopped { Operator }`, no terminal.
+    fn observer_operator_stopped_row(suffix: u32, kind: WorkloadKind) -> AllocStatusRow {
+        AllocStatusRow {
+            reason: Some(TransitionReason::Stopped { by: StoppedBy::Operator }),
+            terminal: None,
+            ..row(suffix, RowFact::OperatorStopped, kind)
+        }
+    }
+
+    /// The former disagreement, pinned directly (CONTRACT_SHAPE: pure-function): the current
+    /// row is an abandoned launch, the row that ran is operator-stopped, and no generation is
+    /// pending, so the operator-stop veto stands and the reconciler places no successor. The
+    /// decision gets the inputs `reconcile` derives: `failed` = the current row, `ran` = the
+    /// count basis, the restart count of `ran`, and the pending read on `ran`.
+    ///
+    /// PENDING (proven RED): `restart_after_failure` does not yet read the veto. The
+    /// delivering step removes `#[should_panic]`.
+    #[test]
+    #[should_panic(
+        expected = "restart_after_failure must not place a successor while the operator stop stands"
+    )]
+    fn restart_after_failure_honours_the_operator_stop_veto_on_the_count_basis() {
+        for observer_writer in [false, true] {
+            for lost in [false, true] {
+                let stopped = if observer_writer {
+                    observer_operator_stopped_row(0, WorkloadKind::Service)
+                } else {
+                    current_row(0, Class::OperatorStopped, WorkloadKind::Service)
+                };
+                let abandoned = abandoned_row(1, lost, WorkloadKind::Service);
+                let refs = [&stopped, &abandoned];
+                let current = current_alloc(&refs).expect("a current row");
+                let ran = last_ran_alloc(&refs);
+                assert!(
+                    !restart_after_failure(WorkloadKind::Service, true, current, ran, 0, false),
+                    "restart_after_failure must not place a successor while the operator stop \
+                     stands (observer writer {observer_writer}, abandoned lost {lost})"
+                );
+            }
+        }
+    }
+
     proptest! {
         /// CONTRACT_SHAPE: pure-function.
+        ///
+        /// PENDING (proven RED): `restart_after_failure` does not yet read the operator-stop
+        /// veto on the count basis, so for an abandoned current row beside an operator-stopped
+        /// row that ran, with no generation pending, it places a successor the reconciler
+        /// withholds. The delivering step removes `#[should_panic]`.
         #[test]
+        #[should_panic(expected = "restart_after_failure must agree with one reconcile")]
                 fn restart_after_failure_agrees_with_one_reconcile(
             kind in kind_strategy(),
             attempts in 0..=2 * RESTART_BACKOFF_CEILING,
@@ -4234,7 +4282,22 @@ mod restart_ssot_agreement {
             class in prop::sample::select(CLASSES.to_vec()),
             lineage in prop::collection::vec(any::<bool>(), 0..=2),
             abandoned_successor in prop::option::of(any::<bool>()),
+            // A stop no generation lifts, followed by an abandoned launch: the operator-stop veto
+            // reads the count basis, not the abandoned current row. Drawn deliberately (a third of
+            // the time); the general draw reaches it about once in a thousand cases.
+            unlifted_stop_shape in prop::bool::weighted(0.3),
+            abandoned_lost in any::<bool>(),
         ) {
+            let (kind, intent, class, abandoned_successor) = if unlifted_stop_shape {
+                (
+                    WorkloadKind::Service,
+                    Intent::Declared,
+                    Class::OperatorStopped,
+                    Some(abandoned_lost),
+                )
+            } else {
+                (kind, intent, class, abandoned_successor)
+            };
             let earlier = u32::try_from(lineage.len()).expect("at most two earlier rows");
             let mut rows: Vec<AllocStatusRow> = lineage
                 .iter()
@@ -4260,6 +4323,7 @@ mod restart_ssot_agreement {
             let abandoned_successor = abandoned_successor
                 .filter(|_| class.can_precede_an_abandoned_launch(kind) && !finished_job);
             let generation_replacement = !finished_job
+                && !unlifted_stop_shape
                 && (generation_replacement
                     || (abandoned_successor.is_some() && class.is_intentional_stop()));
             if let Some(lost) = abandoned_successor {
@@ -4297,8 +4361,8 @@ mod restart_ssot_agreement {
                     generation_replacement
                 ),
                 restarted,
-                "{:?} row of a {:?} at {} attempts, generation pending {}, intent {:?}, \
-                 abandoned successor {:?}",
+                "restart_after_failure must agree with one reconcile: {:?} row of a {:?} at {} \
+                 attempts, generation pending {}, intent {:?}, abandoned successor {:?}",
                 class, kind, attempts, generation_replacement, intent, abandoned_successor
             );
         }

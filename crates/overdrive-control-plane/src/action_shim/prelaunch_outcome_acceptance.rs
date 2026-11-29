@@ -2093,9 +2093,8 @@ async fn restart_arm_admission_refusal_releases_the_predecessor_and_the_next_tic
     );
 }
 
-/// PENDING (item 6, start arm). After the start-arm refusal the wait predicate
-/// over the resulting rows, the View and the pool is true (no row, pool at the
-/// cap). The predicate is a scaffold today.
+/// Item 6, start arm. After the start-arm refusal the wait predicate over the
+/// resulting rows, the View and the pool is true (no row, pool at the cap).
 #[tokio::test]
 async fn after_a_start_arm_admission_refusal_the_wait_predicate_is_true() {
     let driver = Arc::new(SimDriver::new(DriverType::Vm));
@@ -2117,7 +2116,7 @@ async fn after_a_start_arm_admission_refusal_the_wait_predicate_is_true() {
     assert_wait_predicate_true(&rig, &[alloc("alloc-prelaunch-service-0")]).await;
 }
 
-/// PENDING (item 6, restart arm). After a restart-arm refusal whose predecessor
+/// Item 6, restart arm. After a restart-arm refusal whose predecessor
 /// held no lease (the pool stays at the cap, another target's admission), the
 /// wait predicate is true. The predecessor row is production-authored: a
 /// first launch the driver rejected.
@@ -2156,14 +2155,13 @@ async fn after_a_restart_arm_admission_refusal_the_wait_predicate_is_true() {
 }
 
 /// Evaluate `start_blocked_only_by_capacity` over the resulting rows, the View
-/// and the pool, and fail with the pinned message when it is false or not yet
-/// implemented.
+/// and the pool, and fail with the pinned message when it is false.
 async fn assert_wait_predicate_true(rig: &Rig, allocs: &[AllocationId]) {
     let rows = rig.rows().await;
     let row_refs: Vec<&AllocStatusRow> = rows.iter().collect();
     let view = rig.view();
     let observation = rig.pool.observe(allocs);
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    assert!(
         overdrive_reconcilers::start_blocked_only_by_capacity(
             WorkloadKind::Service,
             true,
@@ -2171,24 +2169,9 @@ async fn assert_wait_predicate_true(rig: &Rig, allocs: &[AllocationId]) {
             &view,
             0,
             &observation,
-        )
-    }));
-    match outcome {
-        Ok(true) => {}
-        Ok(false) => panic!(
-            "the wait predicate must be true after an admission refusal: it returned false over rows {rows:?}"
         ),
-        Err(payload) => {
-            let reason = payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                .unwrap_or_else(|| "a non-string panic".to_owned());
-            panic!(
-                "the wait predicate must be true after an admission refusal: it panicked: {reason}"
-            )
-        }
-    }
+        "the wait predicate must be true after an admission refusal: it returned false over rows {rows:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------
