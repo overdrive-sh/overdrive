@@ -54,13 +54,13 @@ State 4: <rg_bugAbandonedRowCounts_restart_generation_LaunchPending line 623, co
   idFault |-> FALSE,
   capFull |-> FALSE ]
 
-State 5: <rg_bugAbandonedRowCounts_restart_generation_LaunchLost line 367, col 3 to line 392, col 61 of module rg_bugAbandonedRowCounts>
+State 5: <rg_bugAbandonedRowCounts_restart_generation_CpCrash line 805, col 3 to line 811, col 44 of module rg_bugAbandonedRowCounts>
 /\ rg_bugAbandonedRowCounts_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugAbandonedRowCounts_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   as |-> <<5, 0, 0, 0>>,
   why |-> <<7, 0, 0, 0>>,
-  faults |-> 1,
+  faults |-> 0,
   dg |-> 0,
   ig |-> <<0, 0, 0, 0>>,
   cnt |-> <<0, 0, 0, 0>>,
@@ -74,7 +74,7 @@ State 6: <rg_bugAbandonedRowCounts_restart_generation_WlStart line 1079, col 3 t
   stopped |-> FALSE,
   as |-> <<5, 6, 0, 0>>,
   why |-> <<7, 0, 0, 0>>,
-  faults |-> 1,
+  faults |-> 0,
   dg |-> 0,
   ig |-> <<0, 0, 0, 0>>,
   cnt |-> <<0, 1, 0, 0>>,

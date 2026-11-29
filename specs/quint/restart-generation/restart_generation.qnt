@@ -590,8 +590,7 @@ module rg_ok {
 // CONFORMANCE MAIN: LIMIT = 6 matches production's restart ceiling, `RESTART_BACKOFF_CEILING = 5`
 // (crates/overdrive-reconcilers/src/workload_lifecycle.rs:35) + 1, because LIMIT = CEILING + 1 in this model's terms (header).
 // NA = 8 = LIMIT + 2: the longest run mints LIMIT ids and one generation replacement (7), with a spare. Every other constant
-// is rg_ok's. The model-check mains (rg_ok, rg_live_*) keep the small LIMIT = 3 so state-space cost does not grow; the rule is
-// independent of the ceiling's value (the comparison `charged >= LIMIT`).
+// is rg_ok's. The model-check mains (rg_ok, rg_live_*) keep the small LIMIT = 3 so state-space cost does not grow.
 module rg_conf {
   import restart_generation(OFF = Set(), REC = true,
     OPS = Set("stop", "restart", "lost", "idFault", "capFull"), NA = 8, FB = 2, LIMIT = 6, DGMAX = 2, JOB = false).*

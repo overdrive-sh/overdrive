@@ -13,8 +13,8 @@ State 3 [WlStart]
 State 4 [LaunchPending]
   st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<1, 0, 0, 0>>, why |-> <<0, 0, 0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0, 0, 0>>, cnt |-> <<0, 0, 0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE ]
 
-State 5 [LaunchLost]
-  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<5, 0, 0, 0>>, why |-> <<7, 0, 0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0, 0, 0>>, cnt |-> <<0, 0, 0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE ]
+State 5 [CpCrash]
+  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<5, 0, 0, 0>>, why |-> <<7, 0, 0, 0>>, faults |-> 0, dg |-> 0, ig |-> <<0, 0, 0, 0>>, cnt |-> <<0, 0, 0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE ]
 
 State 6 [WlStart]
-  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<5, 6, 0, 0>>, why |-> <<7, 0, 0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0, 0, 0>>, cnt |-> <<0, 1, 0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE ]
+  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<5, 6, 0, 0>>, why |-> <<7, 0, 0, 0>>, faults |-> 0, dg |-> 0, ig |-> <<0, 0, 0, 0>>, cnt |-> <<0, 1, 0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE ]
