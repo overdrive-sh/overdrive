@@ -365,58 +365,19 @@ impl Reconciler for WorkloadLifecycle {
         tick: &TickContext,
     ) -> Option<UnixInstant> {
         let restart_boundary = (|| {
-            if desired.desired_to_stop && desired.job.is_some() {
-                return None;
-            }
-            let _job = desired.job.as_ref()?;
+            let run_desired = desired.job.is_some() && !desired.desired_to_stop;
             let allocs: Vec<&AllocStatusRow> = actual.allocations.values().collect();
-            let restart_pending =
-                generation_replacement_pending(view, desired.generation, last_ran_alloc(&allocs));
-
-            if desired.workload_kind == WorkloadKind::Job
-                && last_ran_alloc(&allocs).is_some_and(|row| {
-                    matches!(
-                        row.terminal,
-                        Some(
-                            TerminalCondition::Completed { .. } | TerminalCondition::Failed { .. }
-                        )
-                    )
-                })
-            {
+            let StartRules::Launch(Launch::Restart(restart)) =
+                start_rules(desired.workload_kind, run_desired, &allocs, view, desired.generation)
+            else {
+                return None;
+            };
+            // An operator stop a pending generation lifts restarts at once: no backoff.
+            if !is_restartable(restart.failed) {
                 return None;
             }
-
-            let active_allocs: Vec<&AllocStatusRow> =
-                allocs.iter().filter(|row| !is_intentionally_stopped(row)).copied().collect();
-            if active_allocs.iter().any(|row| row.state == AllocState::Running) {
-                return None;
-            }
-            let current = current_alloc(&allocs);
-            if current.is_some_and(|row| row.state == AllocState::Draining) {
-                return None;
-            }
-            if !restart_pending && last_ran_alloc(&allocs).is_some_and(is_operator_stopped) {
-                return None;
-            }
-
-            if desired.workload_kind == WorkloadKind::Job
-                && active_allocs.iter().any(|row| is_natural_exit(row))
-            {
-                return None;
-            }
-
-            current.filter(|row| is_restartable(row))?;
-            let basis = last_ran_alloc(&allocs);
-            let attempts = basis_attempts(view, basis);
-            if !restart_decision(
-                attempts,
-                basis.is_some_and(is_platform_reclaimed),
-                restart_pending,
-            ) {
-                return None;
-            }
-            let seen_at = view.last_failure_seen_at.get(&basis?.alloc_id)?;
-            let deadline = restart_retry_deadline(*seen_at, attempts);
+            let seen_at = view.last_failure_seen_at.get(&restart.basis?.alloc_id)?;
+            let deadline = restart_retry_deadline(*seen_at, restart.attempts);
             (tick.now_unix < deadline).then_some(deadline)
         })();
 
@@ -456,17 +417,9 @@ fn pending_restart_owner<'a>(
     let current = current_alloc(&allocations)?;
     let basis = last_ran_alloc(&allocations);
     let restart_pending = generation_replacement_pending(view, desired.generation, basis);
-    if desired.workload_kind == WorkloadKind::Job
-        && basis.is_some_and(|row| {
-            matches!(
-                row.terminal,
-                Some(TerminalCondition::Completed { .. } | TerminalCondition::Failed { .. })
-            )
-        })
+    if job_attempt_fenced(desired.workload_kind, basis)
+        || !is_restart_candidate(current, restart_pending)
     {
-        return None;
-    }
-    if !(is_restartable(current) || restart_pending && is_operator_stopped(current)) {
         return None;
     }
 
@@ -872,7 +825,7 @@ impl WorkloadLifecycle {
             }
             return (stop_actions, next_view);
         }
-        match desired.job.as_ref() {
+        let Some(job) = desired.job.as_ref() else {
             // Absent: no desired job. The Stop branch above handles
             // explicit stops via `desired_to_stop`; the GC branch
             // here handles the case where the workload's intent has
@@ -900,567 +853,384 @@ impl WorkloadLifecycle {
             // not on `desired.workload_kind`. An orphan-row scenario
             // can occur for any workload kind (architecture.md § 8
             // Open Q2).
-            None => {
-                let gc_terminal = Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc });
-                let stop_actions: Vec<Action> = actual
-                    .allocations
-                    .values()
-                    .filter(|row| row.state == AllocState::Running)
-                    .map(|row| Action::StopAllocation {
-                        alloc_id: row.alloc_id.clone(),
-                        terminal: gc_terminal.clone(),
-                    })
-                    .collect();
-                let mut next_view = view.clone();
-                if stop_actions.is_empty() {
-                    next_view.last_failure_seen_at.clear();
-                }
-                (stop_actions, next_view)
+            let gc_terminal = Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc });
+            let stop_actions: Vec<Action> = actual
+                .allocations
+                .values()
+                .filter(|row| row.state == AllocState::Running)
+                .map(|row| Action::StopAllocation {
+                    alloc_id: row.alloc_id.clone(),
+                    terminal: gc_terminal.clone(),
+                })
+                .collect();
+            let mut next_view = view.clone();
+            if stop_actions.is_empty() {
+                next_view.last_failure_seen_at.clear();
             }
-            // Run: a job is desired.
-            Some(job) => {
-                // Pure first-fit placement via the single SSOT
-                // `overdrive_core::scheduler::schedule` (ADR-0074). The scheduler
-                // module lives in-crate, so the reconciler calls it
-                // directly — no dependency-cycle workaround needed.
-                let allocs_vec: Vec<&AllocStatusRow> = actual.allocations.values().collect();
-
-                // backend-instance-replacement step 01-02 (ADR-0073 § 5).
-                // Compute the explicit-generation override before either the
-                // terminal-attempt fence or the running-origin replacement
-                // branch consumes it. A newer desired generation starts a new
-                // attempt; equal generations keep every current-attempt veto.
-                let restart_pending = generation_replacement_pending(
-                    view,
-                    desired.generation,
-                    last_ran_alloc(&allocs_vec),
-                );
-
-                // P-GTI-ILLEGAL-07: a Job's durable terminal claim fences the
-                // attempt identity even if a late READY/DISPATCH-shaped row tries
-                // to project that same allocation as Pending or Running. The
-                // fence is scoped to the current allocation, exactly like the
-                // existing operator-stop veto: historical terminal rows cannot
-                // veto a newer instance, and an explicit generation advance
-                // authorises a fresh attempt. Match canonical Job-result claims
-                // only; Operator/SystemGc stops retain their established
-                // override/resubmit semantics.
-                // Platform Reclamation remains the sole same-attempt reopening
-                // class by construction: its row carries `terminal: None`.
-                if desired.workload_kind == WorkloadKind::Job
-                    && last_ran_alloc(&allocs_vec).is_some_and(|row| {
-                        matches!(
-                            row.terminal,
-                            Some(
-                                TerminalCondition::Completed { .. }
-                                    | TerminalCondition::Failed { .. }
-                            )
-                        )
-                    })
-                {
-                    return (Vec::new(), view.clone());
-                }
-
-                // Per workload-gc-absent-stale-allocs step 01-04: derive
-                // a second view that excludes intentional-stop rows
-                // (Operator OR SystemGc). Used by the running-alloc /
-                // natural-exit / failed-alloc checks below so that a
-                // re-submit after GC lands a fresh placement (the
-                // architecture.md § 5 promise) rather than spuriously
-                // restarting / finalizing the GC'd row. Operator-
-                // stopped rows continue to short-circuit at the top
-                // of the Run branch via the narrower
-                // `is_operator_stopped` check (their semantics is
-                // strictly stronger — see comment block below).
-                let active_allocs_vec: Vec<&AllocStatusRow> =
-                    allocs_vec.iter().filter(|r| !is_intentionally_stopped(r)).copied().collect();
-
-                // Is any allocation already Running for this job?
-                //
-                // R1 (`!restart_pending`): converged — emit nothing.
-                //
-                // R2 (`restart_pending`, ADR-0073 § 5): a running-origin
-                // restart must END the current Running instance before the
-                // fresh placement, so the new instance is a genuine
-                // REPLACEMENT (end-then-bring-up). Emit one
-                // `StopAllocation { terminal: Stopped { by: Operator } }`
-                // for the current Running instance. `issued_generation`
-                // is NOT stamped on this stop tick — stamping here would
-                // re-arm the veto before the fresh instance exists,
-                // stranding the workload Terminated (the load-bearing
-                // ordering). The placement + stamp happens on a later tick
-                // (R3) once the prior instance is Terminated. R5 (no
-                // duplicate stop while draining) falls out for free: once
-                // the prior instance leaves Running it is no longer matched
-                // here, and the broker's `(reconciler, target)` keying +
-                // in-flight-action collapse debounce a same-tick re-emit.
-                let running_alloc =
-                    active_allocs_vec.iter().find(|r| r.state == AllocState::Running);
-                if let Some(running) = running_alloc {
-                    let mut next_view = view.clone();
-                    next_view.last_failure_seen_at.remove(&running.alloc_id);
-                    if restart_pending {
-                        let action = Action::StopAllocation {
-                            alloc_id: running.alloc_id.clone(),
-                            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-                        };
-                        return (vec![action], next_view);
-                    }
-                    return (Vec::new(), next_view);
-                }
-
-                // During a replacement, the current instance may be observably
-                // `Draining` — the transient teardown state — after the prior
-                // StopAllocation landed but before it reaches Terminated. Leave it alone:
-                // emit nothing and do NOT stamp. The same handoff rule applies to a
-                // crash-recovery evaluation: a Draining row is not an accepted terminal
-                // predecessor. The guard is scoped to the CURRENT instance
-                // (`current_alloc(&allocs_vec)`, the numeric-max suffix), so a historical
-                // Draining row cannot block a newer accepted terminal row.
-                if current_alloc(&allocs_vec).is_some_and(|r| r.state == AllocState::Draining) {
-                    return (Vec::new(), view.clone());
-                }
-
-                // Per `fix-exec-driver-exit-watcher` Step 01-02 RCA
-                // §Bug 3: an Operator-stopped Terminated alloc is a
-                // terminal intentional stop. The reconciler MUST NOT
-                // schedule a fresh replacement allocation for the
-                // job — operator stop intent is the load-bearing
-                // discriminator and a fresh schedule would undo the
-                // operator's stop. The alloc record remains in obs
-                // as the terminal state until the operator explicitly
-                // re-submits the job intent.
-                //
-                // (Distinct from `desired.desired_to_stop`, which is
-                // a separate signal carried by `IntentKey::for_workload_stop`
-                // and handled at the Stop branch above. The
-                // Operator-stopped row arrives via the watcher's
-                // `intentional_stop` flag — set by `Driver::stop`
-                // even when no `for_job_stop` intent exists, e.g.
-                // by direct CLI / API operator action.)
-                //
-                // **Asymmetry vs SystemGc** (workload-gc-absent-stale-
-                // allocs step 01-04). SystemGc-stopped rows are NOT
-                // short-circuited here — they are filtered out of
-                // `active_allocs_vec` above so that the Run branch
-                // falls through to fresh placement on resubmit. The
-                // semantic difference: Operator stop is OVERRIDING
-                // (operator's intent outranks the new submit; a
-                // fresh schedule would undo the operator's stop),
-                // while SystemGc stop is OVERRIDABLE (system stop
-                // was system-initiated because intent disappeared;
-                // a fresh submit IS the operator's overriding new
-                // intent and should land a fresh allocation —
-                // architecture.md § 5).
-                // backend-instance-replacement step 01-02 (ADR-0073 § 5).
-                // A replace bumps `desired.generation`. While the
-                // reconciler has not yet placed a fresh instance for this
-                // generation (`observed < desired` ⇒ `restart_pending`),
-                // the current instance's Operator-stop is OVERRIDABLE — the
-                // operator's restart intent (the generation advance)
-                // supersedes the prior stop. When generations are EQUAL
-                // (a same-spec deploy did NOT bump), the veto stands —
-                // Bug-3 preserved.
-                //
-                // CRITICAL: the veto keys off the workload's CURRENT
-                // instance only (`current_alloc(...)`, the numerically
-                // highest `mint_alloc_id` suffix), NOT
-                // `any(is_operator_stopped)` across all history.
-                // `mint_alloc_id` deliberately KEEPS the superseded
-                // `payments-0 / Terminated{Operator}` row (that retention
-                // is how `A1 ≠ A2` is achieved), but an Operator-stop from
-                // a SUPERSEDED generation is history, not current intent —
-                // it must not veto the current instance's lifecycle (incl.
-                // crash-restart of the fresh alloc). Keying off `any(...)`
-                // would let a stale superseded row re-arm the veto after
-                // the fresh instance is placed and later crashes, wedging
-                // the fresh instance forever (the post-iteration-2 bug
-                // this scoping fixes). `restart_pending` was computed above
-                // the running check (shared with the R2 stop).
-                if !restart_pending && last_ran_alloc(&allocs_vec).is_some_and(is_operator_stopped)
-                {
-                    return (Vec::new(), view.clone());
-                }
-
-                // Job-kind natural-exit handler per ADR-0037 Amendment
-                // 2026-05-10 / ADR-0047 §1. A run-to-completion workload
-                // (`WorkloadKind::Job`) terminates on the first observed
-                // exit — clean OR crashed — and the reconciler emits
-                // `Action::FinalizeFailed` carrying the typed terminal
-                // claim. There are no restart attempts (the workload's
-                // contract is "run once, until it exits"). Service-kind
-                // (and Schedule-kind, Phase 1 no-op) flow through the
-                // existing restart-budget branch below — preserves the
-                // pre-feature kind-agnostic semantics that the Service
-                // shape today emulates.
-                //
-                // Idempotency guard: if the row already carries a
-                // Completed/Failed terminal claim the reconciler has
-                // already finalised this alloc on a prior tick — do not
-                // re-emit. Without this guard the action shim's
-                // level-triggered re-enqueue would emit FinalizeFailed
-                // every tick forever once the alloc reached terminal.
-                if desired.workload_kind == WorkloadKind::Job
-                    && let Some(terminal_alloc) =
-                        active_allocs_vec.iter().find(|r| is_natural_exit(r))
-                {
-                    if matches!(
-                        terminal_alloc.terminal,
-                        Some(
-                            TerminalCondition::Completed { .. } | TerminalCondition::Failed { .. }
-                        )
-                    ) {
-                        let mut next_view = view.clone();
-                        next_view.last_failure_seen_at.remove(&terminal_alloc.alloc_id);
-                        return (Vec::new(), next_view);
-                    }
-                    let typed = classify_natural_exit_terminal(terminal_alloc);
-                    let action = Action::FinalizeFailed {
-                        alloc_id: terminal_alloc.alloc_id.clone(),
-                        terminal: Some(typed),
-                    };
-                    let mut next_view = view.clone();
-                    next_view.last_failure_seen_at.remove(&terminal_alloc.alloc_id);
-                    return (vec![action], next_view);
-                }
-
-                // Failed alloc with attempt budget remaining and
-                // backoff elapsed → emit RestartAllocation. Per US-03
-                // the reconciler tracks restart attempts in
-                // `view.restart_counts` and STOPS emitting
-                // RestartAllocation once `RESTART_BACKOFF_CEILING` is
-                // reached. The alloc then stays Terminated indefinitely
-                // (backoff exhausted).
-                // Per ADR-0032 §5 + slice 02 step 02-01: the action
-                // shim now writes `AllocState::Failed` on driver
-                // `StartRejected` (instead of `Terminated`) to
-                // distinguish operator-stop from driver-could-not-
-                // start. The restart-budget logic treats both states
-                // identically — both are "this alloc is not Running
-                // and the reconciler should consider restarting it"
-                // — so the matcher includes both.
-                //
-                // Per `fix-exec-driver-exit-watcher` Step 01-02 RCA
-                // §Bug 3: an alloc whose obs row carries
-                // `reason: Some(Stopped { by: Operator })` is a
-                // terminal intentional stop. The reconciler MUST NOT
-                // restart it — operator stop intent is observed via
-                // the watcher's `intentional_stop` flag (mapped to
-                // `StoppedBy::Operator` by the worker `exit_observer`
-                // subsystem) and is the load-bearing discriminator
-                // distinguishing operator-driven termination from
-                // crash. A reconciler that restarts an Operator-
-                // stopped alloc would over-write the observer's
-                // `Terminated` row with a fresh `Running`, masking
-                // the operator's stop in obs and contradicting the
-                // §intentional_stop ordering invariant on
-                // `Driver::take_exit_receiver`.
-                let failed_alloc = current_alloc(&allocs_vec).filter(|row| {
-                    is_restartable(row) || (restart_pending && is_operator_stopped(row))
-                });
-                if let Some(failed) = failed_alloc {
-                    // Backoff exhaustion check — emit no further
-                    // RestartAllocation past the ceiling. Pure check
-                    // against `view.restart_counts`.
-                    // RB-13 (ADR-0355): every count derivation below reads the count
-                    // basis, the newest row that ran, never an abandoned row.
-                    let basis = last_ran_alloc(&allocs_vec);
-                    let attempts = basis_attempts(view, basis);
-                    // `&& !is_platform_reclaimed(basis)` (brief.md
-                    // §105a.10, S-VM-27) — a platform-reclaimed row's
-                    // `terminal` is always `None` (§105a.5), so the
-                    // idempotency guard just below does NOT short-circuit
-                    // for it and this ceiling check is genuinely reached
-                    // on every reclaim-driven restart cycle. The
-                    // workload's intent still stands under DD-1 (the
-                    // platform, not the workload, ended this instance),
-                    // so a run of consecutive reclamations must never
-                    // exhaust the SAME restart budget a crash-loop
-                    // exhausts. Exempting the ceiling CHECK — not the
-                    // `attempts` bookkeeping below, which keeps
-                    // incrementing — means the restart-emission path is
-                    // reached unconditionally past its backoff window,
-                    // however high `attempts` has climbed from prior
-                    // reclamations.
-                    let platform_reclaimed = basis.is_some_and(is_platform_reclaimed);
-                    if !restart_decision(attempts, platform_reclaimed, restart_pending) {
-                        // The spent budget is the count basis's: the finalisation names it,
-                        // never an abandoned row (RB-13).
-                        let failed = basis.unwrap_or_else(|| {
-                            unreachable!("a spent restart budget implies a count basis")
-                        });
-                        // Idempotency guard: if the row already carries a
-                        // finalised terminal claim the reconciler has
-                        // already finalised this alloc on a prior tick —
-                        // do not re-emit. Without this guard the action
-                        // shim's level-triggered re-enqueue would emit
-                        // FinalizeFailed every tick forever once the alloc
-                        // reached ceiling. Per ADR-0087 D4 the guard
-                        // covers BOTH exhaustion terminals — the
-                        // crash-loop `BackoffExhausted` AND the
-                        // liveness-loop `ServiceFailed { LivenessProbeFailed }`.
-                        if matches!(
-                            failed.terminal,
-                            Some(
-                                TerminalCondition::BackoffExhausted { .. }
-                                    | TerminalCondition::ServiceFailed {
-                                        reason: ServiceFailureReason::LivenessProbeFailed { .. }
-                                            | ServiceFailureReason::EarlyExit { .. }
-                                            | ServiceFailureReason::StartupProbeFailed { .. }
-                                    }
-                            )
-                        ) {
-                            return (Vec::new(), view.clone());
-                        }
-                        // Backoff exhausted — emit the synthetic
-                        // FinalizeFailed action carrying the typed
-                        // terminal claim per ADR-0037 §4. The action
-                        // shim consumes this in step 02-02 to write
-                        // AllocStatusRow.terminal AND echo onto
-                        // LifecycleEvent.terminal — both surfaces
-                        // populated from the same value at the same
-                        // dispatch site (drift is structurally
-                        // impossible). The reconciler is the single
-                        // source of every terminal claim.
-                        //
-                        // Per ADR-0087 D4 (Hard Constraint 1) the terminal
-                        // is CAUSE-AWARE: a liveness-killed alloc (its prior
-                        // observed row carries `Stopped { by: LivenessProbe }`)
-                        // finalises `ServiceFailed { LivenessProbeFailed }`
-                        // so an operator can distinguish it from a crash
-                        // loop, which finalises `BackoffExhausted`. Both
-                        // carry `attempts = restart_counts` (the restart
-                        // budget consumed, = CEILING here) — the liveness
-                        // terminal's `attempts` parallels
-                        // `BackoffExhausted`'s, never the liveness streak
-                        // (that would require reading ServiceLifecycle's
-                        // private View, the cross-read this ADR eliminates).
-                        let pre_startup_crash_exit_code = if desired.workload_kind
-                            == WorkloadKind::Service
-                            && desired
-                                .probe_descriptors
-                                .iter()
-                                .any(|descriptor| descriptor.role == ProbeRole::Startup)
-                            && failed.state == AllocState::Failed
-                            && !matches!(
-                                actual.current_startup_probe.as_ref(),
-                                Some(ProbeStatus::Pass)
-                            ) {
-                            match failed.reason.as_ref() {
-                                Some(TransitionReason::WorkloadCrashedImmediately {
-                                    exit_code,
-                                    ..
-                                }) => Some(*exit_code),
-                                Some(TransitionReason::VmOutOfMemory { .. }) => Some(None),
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        // D7's startup-probe give-up case is inserted between the
-                        // existing liveness case and this D6 crash classification.
-                        let terminal = if is_liveness_killed(failed) {
-                            TerminalCondition::ServiceFailed {
-                                reason: ServiceFailureReason::LivenessProbeFailed {
-                                    probe_idx: 0,
-                                    attempts,
-                                },
-                            }
-                        } else if is_startup_killed(failed) {
-                            let last_fail = match actual.current_startup_probe.as_ref() {
-                                Some(ProbeStatus::Fail { last_fail_reason }) => {
-                                    last_fail_reason.clone()
-                                }
-                                _ => String::new(),
-                            };
-                            TerminalCondition::ServiceFailed {
-                                reason: ServiceFailureReason::StartupProbeFailed {
-                                    probe_idx: 0,
-                                    last_fail,
-                                    attempts,
-                                },
-                            }
-                        } else if let Some(exit_code) = pre_startup_crash_exit_code {
-                            TerminalCondition::ServiceFailed {
-                                reason: ServiceFailureReason::EarlyExit { exit_code },
-                            }
-                        } else {
-                            TerminalCondition::BackoffExhausted { attempts }
-                        };
-                        let action = Action::FinalizeFailed {
-                            alloc_id: failed.alloc_id.clone(),
-                            terminal: Some(terminal),
-                        };
-                        return (vec![action], view.clone());
-                    }
-                    // Persist-inputs read site (issue #141): recompute
-                    // the backoff deadline on every tick from the
-                    // persisted *inputs* (`last_failure_seen_at`,
-                    // `restart_counts`) against the current policy
-                    // (`backoff_for_attempt`). Mirrors the precedent at
-                    // `crates/overdrive-control-plane/src/worker/exit_observer.rs:291`
-                    // (`RETRY_BACKOFFS.get((attempts - 1) as usize)`).
-                    // A future operator-configurable per-job
-                    // `backoff_for_attempt` policy lands without a
-                    // schema migration — every persisted row picks up
-                    // the new policy on the next reconcile tick.
-                    if !restart_pending
-                        && let Some(seen_at) =
-                            basis.and_then(|row| view.last_failure_seen_at.get(&row.alloc_id))
-                        && tick.now_unix < restart_retry_deadline(*seen_at, attempts)
-                    {
-                        // Backoff window not yet elapsed.
-                        return (Vec::new(), view.clone());
-                    }
-                    // At the node cap, the row-neutral reclaim pass below
-                    // owns a leased predecessor. Without a lease, placement
-                    // waits for a later occupancy change.
-                    if actual.guest_attachments.occupancy.at_cap() {
-                        return (Vec::new(), view.clone());
-                    }
-                    let Some(attempt) = next_allocation_attempt(&allocs_vec, view) else {
-                        return (Vec::new(), view.clone());
-                    };
-                    let successor_alloc_id = mint_alloc_id(&job.id, attempt);
-                    let action =
-                        restart_allocation_action(job, desired, failed, successor_alloc_id.clone());
-                    let mut next_view = view.clone();
-                    next_view
-                        .issued_generation
-                        .insert(successor_alloc_id.clone(), desired.generation);
-                    // RB-13: no row ran → a fresh placement carrying 0 and no seen-at;
-                    // otherwise the basis row's count, plus one for a crash restart.
-                    match basis {
-                        None => {
-                            next_view.restart_counts.insert(successor_alloc_id, 0);
-                        }
-                        Some(basis_row) if restart_pending || platform_reclaimed => {
-                            next_view.restart_counts.insert(successor_alloc_id.clone(), attempts);
-                            if let Some(seen_at) =
-                                view.last_failure_seen_at.get(&basis_row.alloc_id)
-                            {
-                                next_view.last_failure_seen_at.insert(successor_alloc_id, *seen_at);
-                            }
-                        }
-                        Some(_) => {
-                            next_view
-                                .restart_counts
-                                .insert(successor_alloc_id.clone(), attempts.saturating_add(1));
-                            // Persist-inputs write site (issue #141): record
-                            // the wall-clock observation timestamp of this
-                            // failure (`tick.now_unix`) — NOT the precomputed
-                            // deadline `tick.now + RESTART_BACKOFF_DURATION`,
-                            // which would lock in the policy-at-write-time and
-                            // break the "policy evolution is a no-op for the
-                            // schema" guarantee. The deadline is recomputed at
-                            // the read site on every tick from this seen_at +
-                            // `backoff_for_attempt(restart_count)`.
-                            next_view
-                                .last_failure_seen_at
-                                .insert(successor_alloc_id, tick.now_unix);
-                        }
-                    }
-                    return (vec![action], next_view);
-                }
-
-                // No Running, no failed-needs-restart → schedule a
-                // fresh allocation via the SSOT scheduler (ADR-0074).
-                // `schedule` takes an owned `&[AllocStatusRow]`; the
-                // reconciler holds `allocs_vec: Vec<&AllocStatusRow>`, so
-                // materialise a small owned slice (Phase-1 clone; the
-                // running-alloc count is ≤1). The kind-agnostic `needed`
-                // envelope is projected from the workload as
-                // `&job.resources`.
-                let owned_allocs: Vec<AllocStatusRow> =
-                    allocs_vec.iter().map(|r| (*r).clone()).collect();
-                let placement = overdrive_core::scheduler::schedule(
-                    &desired.nodes,
-                    &job.resources,
-                    &owned_allocs,
-                    actual.guest_attachments.occupancy,
-                );
-                placement.map_or_else(
-                    |_placement_error| {
-                        // Placement miss — behaviour-preserving per
-                        // ADR-0074 §3: both `PlacementError::NoCapacity`
-                        // and `NoHealthyNode` map to the prior
-                        // no-action-on-miss branch. Emit no action; the
-                        // Pending row remains in obs (the renderer
-                        // surfaces the reason at render time). Backoff is
-                        // irrelevant here (nothing to back off from). The
-                        // richer `NoCapacity{needed, max_free}`
-                        // diagnostics are available at the SSOT but are
-                        // deliberately NOT surfaced into the reconciler's
-                        // action output by this ADR (out of scope).
-                        (Vec::new(), view.clone())
-                    },
-                    |node_id| {
-                        let Some(attempt) = next_allocation_attempt(&allocs_vec, view) else {
-                            return (Vec::new(), view.clone());
-                        };
-                        let alloc_id = mint_alloc_id(&job.id, attempt);
-                        let identity = SpiffeId::for_workload(&job.id);
-                        // Per ADR-0031 §5 + Amendment 1 + ADR-0083 § D3
-                        // (GH #42, step 01-08): the Start action carries
-                        // the operator-declared driver payload projected
-                        // from the tagged-enum `WorkloadDriver` field on
-                        // `Job`, preserving the driver kind. No more
-                        // literal `/bin/sleep` / `["60"]`.
-                        let driver = match &job.driver {
-                            WorkloadDriver::Vm(vm) => DriverPayload::Vm(vm.to_payload(&job.id)),
-                        };
-                        let action = Action::StartAllocation {
-                            alloc_id: alloc_id.clone(),
-                            workload_id: job.id.clone(),
-                            node_id,
-                            spec: AllocationSpec {
-                                alloc: alloc_id.clone(),
-                                identity,
-                                driver,
-                                resources: job.resources,
-                                // Per ADR-0054 §3 + GAP-8 close-out:
-                                // projected from the live intent at
-                                // hydrate-desired time. Job-kind = empty
-                                // vec; Service-kind = startup → readiness
-                                // → liveness in canonical order. See
-                                // `WorkloadLifecycleState::probe_descriptors`.
-                                probe_descriptors: desired.probe_descriptors.clone(),
-                                // D14: declared Service listeners, projected at hydrate-desired
-                                // time — same clone-from-desired shape as
-                                // `probe_descriptors`. See the RestartAllocation
-                                // spec above.
-                                declared_listeners: desired.declared_listeners.clone(),
-                                // Netns/veth/addr-agnostic reconciler (JOIN-2 +
-                                // D-A1) — see the RestartAllocation spec above.
-                                transport: None,
-                            },
-                            kind: desired.workload_kind,
-                        };
-                        // backend-instance-replacement step 01-02
-                        // (ADR-0073 § 5, R3/R4): a placement tick stamps (the
-                        // restart arm stamps its successor the same way; the
-                        // R2 stop tick never stamps). When `restart_pending`
-                        // (this fresh placement is satisfying a pending
-                        // generation), record `issued_generation[fresh] =
-                        // desired.generation` — NOT `observed + 1`. The
-                        // `= desired` stamp is what makes N pre-placement
-                        // restarts coalesce into ONE placement
-                        // (S-BIR-COALESCE-PLACE): two bumps to
-                        // `desired = 2` over `observed = 0` place once and
-                        // stamp `observed = 2`, so the next tick sees
-                        // `observed == desired` and does not re-place
-                        // (S-BIR-COALESCE-NO-REPLAY). When NOT
-                        // `restart_pending` (an ordinary first placement /
-                        // resubmit-after-GC), `issued_generation` is left
-                        // unchanged.
-                        let mut next_view = view.clone();
-                        next_view.restart_counts.insert(alloc_id.clone(), 0);
-                        next_view.issued_generation.insert(alloc_id, desired.generation);
-                        (vec![action], next_view)
-                    },
-                )
+            return (stop_actions, next_view);
+        };
+        // Run: a job is desired. The one start decision answers; the arms below
+        // map its answer to actions (ADR-0336 H4).
+        let allocs_vec: Vec<&AllocStatusRow> = actual.allocations.values().collect();
+        match start_decision(
+            desired.workload_kind,
+            true,
+            &allocs_vec,
+            view,
+            desired.generation,
+            &actual.guest_attachments,
+        ) {
+            StartDecision::NoStart(withheld) => {
+                Self::withheld_outcome(&withheld, desired, actual, view)
+            }
+            // Capacity is the only thing in the way: emit nothing. A leased
+            // predecessor's row-neutral reclaim is appended by the wrapper.
+            StartDecision::BlockedOnlyByCapacity => (Vec::new(), view.clone()),
+            StartDecision::Start(Launch::Restart(restart)) => {
+                Self::restart_outcome(job, desired, &allocs_vec, view, tick, &restart)
+            }
+            StartDecision::Start(Launch::Fresh { .. }) => {
+                Self::fresh_outcome(job, desired, actual, &allocs_vec, view)
             }
         }
+    }
+
+    /// Map a withheld start (the decision's `NoStart` answer) to the actions and View
+    /// the reconciler owes it: a stop for a replaced instance, a Job's finalisation,
+    /// a spent budget's terminal claim, or nothing.
+    fn withheld_outcome(
+        withheld: &Withheld<'_>,
+        desired: &WorkloadLifecycleState,
+        actual: &WorkloadLifecycleState,
+        view: &WorkloadLifecycleView,
+    ) -> (Vec<Action>, WorkloadLifecycleView) {
+        match *withheld {
+            Withheld::NotDesired
+            | Withheld::JobFinished
+            | Withheld::Draining
+            | Withheld::OperatorStopVeto
+            | Withheld::NotAWait => (Vec::new(), view.clone()),
+            // R1 (no replacement pending): converged, emit nothing. R2 (a replacement
+            // pending, ADR-0073 § 5): end the current Running instance before the fresh
+            // placement so the new instance is a genuine replacement. The R2 stop tick
+            // never stamps `issued_generation`: stamping here would re-arm the veto
+            // before the fresh instance exists.
+            Withheld::Running { running, replacement_pending } => {
+                let mut next_view = view.clone();
+                next_view.last_failure_seen_at.remove(&running.alloc_id);
+                if replacement_pending {
+                    let action = Action::StopAllocation {
+                        alloc_id: running.alloc_id.clone(),
+                        terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
+                    };
+                    return (vec![action], next_view);
+                }
+                (Vec::new(), next_view)
+            }
+
+            // Job natural-exit handler (ADR-0037 Amendment 2026-05-10 / ADR-0047 §1):
+            // a run-to-completion workload terminates on the first observed exit and
+            // the reconciler emits `FinalizeFailed` with the typed terminal claim.
+            // Idempotency guard: a row already carrying a Completed/Failed claim was
+            // finalised on a prior tick; do not re-emit.
+            Withheld::NaturalExit(terminal_alloc) => {
+                let mut next_view = view.clone();
+                next_view.last_failure_seen_at.remove(&terminal_alloc.alloc_id);
+                if matches!(
+                    terminal_alloc.terminal,
+                    Some(TerminalCondition::Completed { .. } | TerminalCondition::Failed { .. })
+                ) {
+                    return (Vec::new(), next_view);
+                }
+                let action = Action::FinalizeFailed {
+                    alloc_id: terminal_alloc.alloc_id.clone(),
+                    terminal: Some(classify_natural_exit_terminal(terminal_alloc)),
+                };
+                (vec![action], next_view)
+            }
+            // The restart budget is spent. The spent budget is the count basis's: the
+            // finalisation names it, never an abandoned row (RB-13).
+            Withheld::BudgetSpent { basis: failed, attempts } => {
+                // Idempotency guard: if the row already carries a
+                // finalised terminal claim the reconciler has
+                // already finalised this alloc on a prior tick —
+                // do not re-emit. Without this guard the action
+                // shim's level-triggered re-enqueue would emit
+                // FinalizeFailed every tick forever once the alloc
+                // reached ceiling. Per ADR-0087 D4 the guard
+                // covers BOTH exhaustion terminals — the
+                // crash-loop `BackoffExhausted` AND the
+                // liveness-loop `ServiceFailed { LivenessProbeFailed }`.
+                if matches!(
+                    failed.terminal,
+                    Some(
+                        TerminalCondition::BackoffExhausted { .. }
+                            | TerminalCondition::ServiceFailed {
+                                reason: ServiceFailureReason::LivenessProbeFailed { .. }
+                                    | ServiceFailureReason::EarlyExit { .. }
+                                    | ServiceFailureReason::StartupProbeFailed { .. }
+                            }
+                    )
+                ) {
+                    return (Vec::new(), view.clone());
+                }
+                // Backoff exhausted — emit the synthetic
+                // FinalizeFailed action carrying the typed
+                // terminal claim per ADR-0037 §4. The action
+                // shim consumes this in step 02-02 to write
+                // AllocStatusRow.terminal AND echo onto
+                // LifecycleEvent.terminal — both surfaces
+                // populated from the same value at the same
+                // dispatch site (drift is structurally
+                // impossible). The reconciler is the single
+                // source of every terminal claim.
+                //
+                // Per ADR-0087 D4 (Hard Constraint 1) the terminal
+                // is CAUSE-AWARE: a liveness-killed alloc (its prior
+                // observed row carries `Stopped { by: LivenessProbe }`)
+                // finalises `ServiceFailed { LivenessProbeFailed }`
+                // so an operator can distinguish it from a crash
+                // loop, which finalises `BackoffExhausted`. Both
+                // carry `attempts = restart_counts` (the restart
+                // budget consumed, = CEILING here) — the liveness
+                // terminal's `attempts` parallels
+                // `BackoffExhausted`'s, never the liveness streak
+                // (that would require reading ServiceLifecycle's
+                // private View, the cross-read this ADR eliminates).
+                let pre_startup_crash_exit_code = if desired.workload_kind == WorkloadKind::Service
+                    && desired
+                        .probe_descriptors
+                        .iter()
+                        .any(|descriptor| descriptor.role == ProbeRole::Startup)
+                    && failed.state == AllocState::Failed
+                    && !matches!(actual.current_startup_probe.as_ref(), Some(ProbeStatus::Pass))
+                {
+                    match failed.reason.as_ref() {
+                        Some(TransitionReason::WorkloadCrashedImmediately {
+                            exit_code, ..
+                        }) => Some(*exit_code),
+                        Some(TransitionReason::VmOutOfMemory { .. }) => Some(None),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                // D7's startup-probe give-up case is inserted between the
+                // existing liveness case and this D6 crash classification.
+                let terminal = if is_liveness_killed(failed) {
+                    TerminalCondition::ServiceFailed {
+                        reason: ServiceFailureReason::LivenessProbeFailed {
+                            probe_idx: 0,
+                            attempts,
+                        },
+                    }
+                } else if is_startup_killed(failed) {
+                    let last_fail = match actual.current_startup_probe.as_ref() {
+                        Some(ProbeStatus::Fail { last_fail_reason }) => last_fail_reason.clone(),
+                        _ => String::new(),
+                    };
+                    TerminalCondition::ServiceFailed {
+                        reason: ServiceFailureReason::StartupProbeFailed {
+                            probe_idx: 0,
+                            last_fail,
+                            attempts,
+                        },
+                    }
+                } else if let Some(exit_code) = pre_startup_crash_exit_code {
+                    TerminalCondition::ServiceFailed {
+                        reason: ServiceFailureReason::EarlyExit { exit_code },
+                    }
+                } else {
+                    TerminalCondition::BackoffExhausted { attempts }
+                };
+                let action = Action::FinalizeFailed {
+                    alloc_id: failed.alloc_id.clone(),
+                    terminal: Some(terminal),
+                };
+                (vec![action], view.clone())
+            }
+        }
+    }
+
+    /// The restart a `Start(Launch::Restart)` answer owes: backoff first, then the
+    /// successor allocation and the View's count and generation bookkeeping.
+    fn restart_outcome(
+        job: &Job,
+        desired: &WorkloadLifecycleState,
+        allocs_vec: &[&AllocStatusRow],
+        view: &WorkloadLifecycleView,
+        tick: &TickContext,
+        restart: &Restart<'_>,
+    ) -> (Vec<Action>, WorkloadLifecycleView) {
+        let Restart {
+            failed,
+            basis,
+            attempts,
+            platform_reclaimed,
+            replacement_pending: restart_pending,
+        } = *restart;
+
+        // Persist-inputs read site (issue #141): recompute
+        // the backoff deadline on every tick from the
+        // persisted *inputs* (`last_failure_seen_at`,
+        // `restart_counts`) against the current policy
+        // (`backoff_for_attempt`). Mirrors the precedent at
+        // `crates/overdrive-control-plane/src/worker/exit_observer.rs:291`
+        // (`RETRY_BACKOFFS.get((attempts - 1) as usize)`).
+        // A future operator-configurable per-job
+        // `backoff_for_attempt` policy lands without a
+        // schema migration — every persisted row picks up
+        // the new policy on the next reconcile tick.
+        if !restart_pending
+            && let Some(seen_at) =
+                basis.and_then(|row| view.last_failure_seen_at.get(&row.alloc_id))
+            && tick.now_unix < restart_retry_deadline(*seen_at, attempts)
+        {
+            // Backoff window not yet elapsed.
+            return (Vec::new(), view.clone());
+        }
+        let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
+            return (Vec::new(), view.clone());
+        };
+        let successor_alloc_id = mint_alloc_id(&job.id, attempt);
+        let action = restart_allocation_action(job, desired, failed, successor_alloc_id.clone());
+        let mut next_view = view.clone();
+        next_view.issued_generation.insert(successor_alloc_id.clone(), desired.generation);
+        // RB-13: no row ran → a fresh placement carrying 0 and no seen-at;
+        // otherwise the basis row's count, plus one for a crash restart.
+        match basis {
+            None => {
+                next_view.restart_counts.insert(successor_alloc_id, 0);
+            }
+            Some(basis_row) if restart_pending || platform_reclaimed => {
+                next_view.restart_counts.insert(successor_alloc_id.clone(), attempts);
+                if let Some(seen_at) = view.last_failure_seen_at.get(&basis_row.alloc_id) {
+                    next_view.last_failure_seen_at.insert(successor_alloc_id, *seen_at);
+                }
+            }
+            Some(_) => {
+                next_view
+                    .restart_counts
+                    .insert(successor_alloc_id.clone(), attempts.saturating_add(1));
+                // Persist-inputs write site (issue #141): record
+                // the wall-clock observation timestamp of this
+                // failure (`tick.now_unix`) — NOT the precomputed
+                // deadline `tick.now + RESTART_BACKOFF_DURATION`,
+                // which would lock in the policy-at-write-time and
+                // break the "policy evolution is a no-op for the
+                // schema" guarantee. The deadline is recomputed at
+                // the read site on every tick from this seen_at +
+                // `backoff_for_attempt(restart_count)`.
+                next_view.last_failure_seen_at.insert(successor_alloc_id, tick.now_unix);
+            }
+        }
+        (vec![action], next_view)
+    }
+
+    /// The fresh placement a `Start(Launch::Fresh)` answer owes, through the SSOT
+    /// scheduler.
+    fn fresh_outcome(
+        job: &Job,
+        desired: &WorkloadLifecycleState,
+        actual: &WorkloadLifecycleState,
+        allocs_vec: &[&AllocStatusRow],
+        view: &WorkloadLifecycleView,
+    ) -> (Vec<Action>, WorkloadLifecycleView) {
+        // No Running, no failed-needs-restart → schedule a
+        // fresh allocation via the SSOT scheduler (ADR-0074).
+        // `schedule` takes an owned `&[AllocStatusRow]`; the
+        // reconciler holds `allocs_vec: Vec<&AllocStatusRow>`, so
+        // materialise a small owned slice (Phase-1 clone; the
+        // running-alloc count is ≤1). The kind-agnostic `needed`
+        // envelope is projected from the workload as
+        // `&job.resources`.
+        let owned_allocs: Vec<AllocStatusRow> = allocs_vec.iter().map(|r| (*r).clone()).collect();
+        let placement = overdrive_core::scheduler::schedule(
+            &desired.nodes,
+            &job.resources,
+            &owned_allocs,
+            actual.guest_attachments.occupancy,
+        );
+        placement.map_or_else(
+            |_placement_error| {
+                // Placement miss — behaviour-preserving per
+                // ADR-0074 §3: both `PlacementError::NoCapacity`
+                // and `NoHealthyNode` map to the prior
+                // no-action-on-miss branch. Emit no action; the
+                // Pending row remains in obs (the renderer
+                // surfaces the reason at render time). Backoff is
+                // irrelevant here (nothing to back off from). The
+                // richer `NoCapacity{needed, max_free}`
+                // diagnostics are available at the SSOT but are
+                // deliberately NOT surfaced into the reconciler's
+                // action output by this ADR (out of scope).
+                (Vec::new(), view.clone())
+            },
+            |node_id| {
+                let Some(attempt) = next_allocation_attempt(allocs_vec, view) else {
+                    return (Vec::new(), view.clone());
+                };
+                let alloc_id = mint_alloc_id(&job.id, attempt);
+                let identity = SpiffeId::for_workload(&job.id);
+                // Per ADR-0031 §5 + Amendment 1 + ADR-0083 § D3
+                // (GH #42, step 01-08): the Start action carries
+                // the operator-declared driver payload projected
+                // from the tagged-enum `WorkloadDriver` field on
+                // `Job`, preserving the driver kind. No more
+                // literal `/bin/sleep` / `["60"]`.
+                let driver = match &job.driver {
+                    WorkloadDriver::Vm(vm) => DriverPayload::Vm(vm.to_payload(&job.id)),
+                };
+                let action = Action::StartAllocation {
+                    alloc_id: alloc_id.clone(),
+                    workload_id: job.id.clone(),
+                    node_id,
+                    spec: AllocationSpec {
+                        alloc: alloc_id.clone(),
+                        identity,
+                        driver,
+                        resources: job.resources,
+                        // Per ADR-0054 §3 + GAP-8 close-out:
+                        // projected from the live intent at
+                        // hydrate-desired time. Job-kind = empty
+                        // vec; Service-kind = startup → readiness
+                        // → liveness in canonical order. See
+                        // `WorkloadLifecycleState::probe_descriptors`.
+                        probe_descriptors: desired.probe_descriptors.clone(),
+                        // D14: declared Service listeners, projected at hydrate-desired
+                        // time — same clone-from-desired shape as
+                        // `probe_descriptors`. See the RestartAllocation
+                        // spec above.
+                        declared_listeners: desired.declared_listeners.clone(),
+                        // Netns/veth/addr-agnostic reconciler (JOIN-2 +
+                        // D-A1) — see the RestartAllocation spec above.
+                        transport: None,
+                    },
+                    kind: desired.workload_kind,
+                };
+                // backend-instance-replacement step 01-02
+                // (ADR-0073 § 5, R3/R4): a placement tick stamps (the
+                // restart arm stamps its successor the same way; the
+                // R2 stop tick never stamps). When `restart_pending`
+                // (this fresh placement is satisfying a pending
+                // generation), record `issued_generation[fresh] =
+                // desired.generation` — NOT `observed + 1`. The
+                // `= desired` stamp is what makes N pre-placement
+                // restarts coalesce into ONE placement
+                // (S-BIR-COALESCE-PLACE): two bumps to
+                // `desired = 2` over `observed = 0` place once and
+                // stamp `observed = 2`, so the next tick sees
+                // `observed == desired` and does not re-place
+                // (S-BIR-COALESCE-NO-REPLAY). When NOT
+                // `restart_pending` (an ordinary first placement /
+                // resubmit-after-GC), `issued_generation` is left
+                // unchanged.
+                let mut next_view = view.clone();
+                next_view.restart_counts.insert(alloc_id.clone(), 0);
+                next_view.issued_generation.insert(alloc_id, desired.generation);
+                (vec![action], next_view)
+            },
+        )
     }
 }
 
@@ -1766,14 +1536,12 @@ pub fn generation_replacement_pending(
 }
 
 /// Whether this workload's start is blocked only by guest-network capacity
-/// (ADR-0336, H2): the one predicate the reconciler's rules and
-/// `overdrive workload describe` share.
+/// (ADR-0336, H2, H4): the one predicate `overdrive workload describe` reads.
 ///
-/// True iff the kind is not a Schedule, the workload is to run, no active row
-/// is `Running`, the current row is not `Draining`, the node's guest-network
-/// attachments are at the cap, the current row (if any) holds no lease, and
-/// the class of the current row would otherwise be (re)started; the arms are
-/// in `feature-delta.md` § "Operator surface: a workload waiting for capacity".
+/// True iff [`start_decision`], the one decision `WorkloadLifecycle::reconcile`
+/// also maps to its actions, answers [`StartDecision::BlockedOnlyByCapacity`].
+/// The arms are in `feature-delta.md` § "Operator surface: a workload waiting
+/// for capacity".
 #[must_use]
 pub fn start_blocked_only_by_capacity(
     kind: WorkloadKind,
@@ -1781,53 +1549,182 @@ pub fn start_blocked_only_by_capacity(
     rows: &[&AllocStatusRow],
     view: &WorkloadLifecycleView,
     desired_generation: u64,
-    observation: &overdrive_core::traits::GuestAttachmentObservation,
+    observation: &GuestAttachmentObservation,
 ) -> bool {
+    matches!(
+        start_decision(kind, run_desired, rows, view, desired_generation, observation),
+        StartDecision::BlockedOnlyByCapacity
+    )
+}
+
+/// Why a workload is not started, and what the reconciler owes it instead.
+enum Withheld<'a> {
+    /// The workload is not to run.
+    NotDesired,
+    /// A Job's durable terminal claim fences its attempt.
+    JobFinished,
+    /// An active row is `Running`; with a replacement pending it is stopped first.
+    Running { running: &'a AllocStatusRow, replacement_pending: bool },
+    /// The current row is being torn down.
+    Draining,
+    /// The count basis was stopped by an operator and no generation is pending.
+    OperatorStopVeto,
+    /// A Job's active row exited on its own: finalise it, never start.
+    NaturalExit(&'a AllocStatusRow),
+    /// The restart budget of the count basis is spent: finalise it.
+    BudgetSpent { basis: &'a AllocStatusRow, attempts: u32 },
+    /// The node is at the cap, but this is not a wait: the kind never starts, the
+    /// current row holds a lease (the row-neutral reclaim pass owns it), or its
+    /// launch is in flight.
+    NotAWait,
+}
+
+/// A successor for the current row after a failure.
+struct Restart<'a> {
+    failed: &'a AllocStatusRow,
+    /// The count basis ([`last_ran_alloc`]).
+    basis: Option<&'a AllocStatusRow>,
+    attempts: u32,
+    platform_reclaimed: bool,
+    replacement_pending: bool,
+}
+
+/// What a start places.
+enum Launch<'a> {
+    Restart(Restart<'a>),
+    /// A fresh placement; `current` is the newest row, if any.
+    Fresh {
+        current: Option<&'a AllocStatusRow>,
+    },
+}
+
+/// The start rules' answer before capacity is considered.
+enum StartRules<'a> {
+    Withheld(Withheld<'a>),
+    Launch(Launch<'a>),
+}
+
+/// The one pure start decision (ADR-0336, H4).
+enum StartDecision<'a> {
+    NoStart(Withheld<'a>),
+    Start(Launch<'a>),
+    BlockedOnlyByCapacity,
+}
+
+/// The reconciler's start rules, in its order, over one workload's rows. The
+/// pending read, the restart count and the operator-stop veto read the count
+/// basis `ran` ([`last_ran_alloc`]); the class dispatch reads `current`, the
+/// newest row, abandoned or not. Capacity is not considered here.
+fn start_rules<'a>(
+    kind: WorkloadKind,
+    run_desired: bool,
+    rows: &[&'a AllocStatusRow],
+    view: &WorkloadLifecycleView,
+    desired_generation: u64,
+) -> StartRules<'a> {
+    if !run_desired {
+        return StartRules::Withheld(Withheld::NotDesired);
+    }
+    let ran = last_ran_alloc(rows);
+    let replacement_pending = generation_replacement_pending(view, desired_generation, ran);
+    if job_attempt_fenced(kind, ran) {
+        return StartRules::Withheld(Withheld::JobFinished);
+    }
+    // Intentional-stop rows (Operator or SystemGc) are not active: a re-submit after GC
+    // places afresh rather than restarting or finalising the GC'd row.
+    let active: Vec<&'a AllocStatusRow> =
+        rows.iter().copied().filter(|row| !is_intentionally_stopped(row)).collect();
+    if let Some(running) = active.iter().copied().find(|row| row.state == AllocState::Running) {
+        return StartRules::Withheld(Withheld::Running { running, replacement_pending });
+    }
+    let current = current_alloc(rows);
+    if current.is_some_and(|row| row.state == AllocState::Draining) {
+        return StartRules::Withheld(Withheld::Draining);
+    }
+    // Operator stop outranks a re-submit unless a newer generation is pending. Read on
+    // the count basis: a stop from a superseded generation is history, not intent.
+    if !replacement_pending && ran.is_some_and(is_operator_stopped) {
+        return StartRules::Withheld(Withheld::OperatorStopVeto);
+    }
+    if kind == WorkloadKind::Job
+        && let Some(exited) = active.iter().copied().find(|row| is_natural_exit(row))
+    {
+        return StartRules::Withheld(Withheld::NaturalExit(exited));
+    }
+    let Some(failed) = current.filter(|row| is_restart_candidate(row, replacement_pending)) else {
+        return StartRules::Launch(Launch::Fresh { current });
+    };
+    let attempts = basis_attempts(view, ran);
+    let platform_reclaimed = ran.is_some_and(is_platform_reclaimed);
+    if restart_decision(attempts, platform_reclaimed, replacement_pending) {
+        return StartRules::Launch(Launch::Restart(Restart {
+            failed,
+            basis: ran,
+            attempts,
+            platform_reclaimed,
+            replacement_pending,
+        }));
+    }
+    let basis = ran.unwrap_or_else(|| unreachable!("a spent restart budget implies a count basis"));
+    StartRules::Withheld(Withheld::BudgetSpent { basis, attempts })
+}
+
+/// The one pure start decision: [`start_rules`] with the node's guest-network
+/// capacity applied to a start. `WorkloadLifecycle::reconcile` maps the answer to
+/// actions and [`start_blocked_only_by_capacity`] is the answer
+/// [`StartDecision::BlockedOnlyByCapacity`], so the two cannot disagree.
+fn start_decision<'a>(
+    kind: WorkloadKind,
+    run_desired: bool,
+    rows: &[&'a AllocStatusRow],
+    view: &WorkloadLifecycleView,
+    desired_generation: u64,
+    observation: &GuestAttachmentObservation,
+) -> StartDecision<'a> {
+    let launch = match start_rules(kind, run_desired, rows, view, desired_generation) {
+        StartRules::Withheld(withheld) => return StartDecision::NoStart(withheld),
+        StartRules::Launch(launch) => launch,
+    };
+    if !observation.occupancy.at_cap() {
+        return StartDecision::Start(launch);
+    }
     let kind_starts = match kind {
         WorkloadKind::Service | WorkloadKind::Job => true,
         WorkloadKind::Schedule => false,
     };
-    if !kind_starts || !run_desired {
-        return false;
-    }
-    if rows.iter().any(|row| row.state == AllocState::Running) {
-        return false;
-    }
-    let current = current_alloc(rows);
-    if current.is_some_and(|row| row.state == AllocState::Draining) {
-        return false;
-    }
-    if !observation.occupancy.at_cap() {
-        return false;
-    }
-    let Some(current) = current else {
-        return true;
+    let (current, launch_in_flight) = match &launch {
+        Launch::Restart(restart) => (Some(restart.failed), false),
+        // A fresh placement over a live row that is not an intentional stop (a
+        // `Pending` or `Suspended` launch) is not restarted, so it is no wait.
+        Launch::Fresh { current } => {
+            (*current, current.is_some_and(|row| !is_intentionally_stopped(row)))
+        }
     };
-    if observation.leases.contains_key(&current.alloc_id) {
-        return false;
+    let holds_lease = current.is_some_and(|row| observation.leases.contains_key(&row.alloc_id));
+    if kind_starts && !holds_lease && !launch_in_flight {
+        return StartDecision::BlockedOnlyByCapacity;
     }
-    let ran = last_ran_alloc(rows);
-    let pending = generation_replacement_pending(view, desired_generation, ran);
-    if kind == WorkloadKind::Job && rows.iter().any(|row| is_natural_exit(row)) {
-        return false;
-    }
-    if is_operator_stopped(current) {
-        return pending;
-    }
-    if is_intentionally_stopped(current) {
-        return true;
-    }
-    if is_restartable(current) {
-        return restart_after_failure(
-            kind,
-            run_desired,
-            current,
-            ran,
-            basis_attempts(view, ran),
-            pending,
-        );
-    }
-    false
+    StartDecision::NoStart(Withheld::NotAWait)
+}
+
+/// True iff a Job's attempt is fenced by a durable `Completed` or `Failed` claim on
+/// its count basis `ran`: a late row cannot reopen it, and only a generation
+/// advance authorises a fresh attempt. Platform reclamation carries no terminal
+/// claim, so it is never fenced.
+fn job_attempt_fenced(kind: WorkloadKind, ran: Option<&AllocStatusRow>) -> bool {
+    kind == WorkloadKind::Job
+        && ran.is_some_and(|row| {
+            matches!(
+                row.terminal,
+                Some(TerminalCondition::Completed { .. } | TerminalCondition::Failed { .. })
+            )
+        })
+}
+
+/// True iff `row`, the current allocation, is a candidate for a successor: restartable,
+/// or an operator stop a pending generation lifts.
+fn is_restart_candidate(row: &AllocStatusRow, replacement_pending: bool) -> bool {
+    is_restartable(row) || replacement_pending && is_operator_stopped(row)
 }
 
 /// Whether `WorkloadLifecycle` places a successor (`RestartAllocation`) for
@@ -1862,7 +1759,7 @@ pub fn restart_after_failure(
     if kind == WorkloadKind::Job && is_natural_exit(failed) {
         return false;
     }
-    if !(is_restartable(failed) || generation_replacement && is_operator_stopped(failed)) {
+    if !is_restart_candidate(failed, generation_replacement) {
         return false;
     }
     restart_decision(attempts, ran.is_some_and(is_platform_reclaimed), generation_replacement)
