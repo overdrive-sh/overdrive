@@ -29,7 +29,6 @@ nested_virtualization = true
 /// AC-1: every `[node]` key in the file lands on the parsed `NodeConfig`.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the [node] id in the file must become the node's id override")]
 fn a_node_section_sets_every_declared_value() {
     let config = parse_node_section(FULL_SECTION).expect("a valid [node] section parses");
     assert_eq!(
@@ -47,7 +46,6 @@ fn a_node_section_sets_every_declared_value() {
 /// the values written, and a key left out takes `NodeConfig::default()`'s value.
 /// CONTRACT_SHAPE: pure-function. Evidence layer 1: property-based.
 #[test]
-#[should_panic(expected = "every [node] key written must be the value parsed")]
 fn property_every_valid_node_section_parses_to_the_values_written() {
     let config =
         ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() };
@@ -101,7 +99,6 @@ fn a_node_without_declarations_takes_the_defaults_and_does_not_offer_nesting() {
 /// one file carries all four.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the [node] region must apply when other sections precede it")]
 fn other_sections_in_the_file_do_not_disturb_the_node_section() {
     let text = "[vsock]\nbeacon_port = 80\n[dataplane]\nclient_iface = \"eth0\"\n[node]\nregion = \"eu-west-1\"\n";
     let parsed = parse_node_section(text).expect("[node] parses whatever else the file holds");
@@ -115,7 +112,6 @@ fn other_sections_in_the_file_do_not_disturb_the_node_section() {
 /// is iterated over each failure mode (unknown key, wrong type for each typed key, broken TOML).
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "a malformed [node] section must be refused as Malformed")]
 fn sad_a_malformed_node_section_is_refused_with_the_cause() {
     let cases: [(&str, &str); 7] = [
         ("unknown key", "[node]\nregoin = \"eu-west-1\"\n"),
@@ -142,7 +138,6 @@ fn sad_a_malformed_node_section_is_refused_with_the_cause() {
 /// key, so the refusal is the loader's and not a late observation-write failure.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "an invalid [node] value must be refused as InvalidValue")]
 fn sad_an_invalid_node_id_or_region_is_refused_naming_the_key() {
     let cases: [(&str, &str, &str); 4] = [
         ("empty id", "[node]\nid = \"\"\n", "id"),

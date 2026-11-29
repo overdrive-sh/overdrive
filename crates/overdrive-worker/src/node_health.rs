@@ -151,19 +151,66 @@ pub enum NodeSectionError {
     },
 }
 
-/// Parse the `[node]` section of the node configuration file.
+/// The whole node configuration file as this parser sees it: only `[node]`
+/// is read, every other top-level table belongs to its own parser.
+#[derive(serde::Deserialize)]
+struct NodeFile {
+    #[serde(default)]
+    node: RawNode,
+}
+
+/// The `[node]` table as written. Unknown keys are refused.
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawNode {
+    id: Option<String>,
+    region: Option<String>,
+    cpu_milli: Option<u32>,
+    memory_bytes: Option<u64>,
+    nested_virtualization: Option<bool>,
+}
+
+/// Parse the `[node]` section of the node configuration file (ADR-0370).
 ///
-/// SCAFFOLD: true. RED scaffold for the nested-virtualization DISTILL
-/// handoff; the signature is pinned by the feature-delta interface contract
-/// (ADR-0370). Returns the default configuration for every input until
-/// DELIVER implements the parse.
+/// Pure over text. An absent or empty `[node]` yields
+/// [`NodeConfig::default`]; a key left out takes the default's value.
+/// Sections other than `[node]` are ignored.
 ///
 /// # Errors
 ///
-/// Never, until DELIVER implements the parse.
-#[allow(clippy::unnecessary_wraps, reason = "RED scaffold: the pinned signature is fallible")]
-pub fn parse_node_section(_toml_input: &str) -> Result<NodeConfig, NodeSectionError> {
-    Ok(NodeConfig::default())
+/// [`NodeSectionError::Malformed`] for broken TOML, an unknown `[node]` key
+/// or a wrongly typed value; [`NodeSectionError::InvalidValue`] naming `id`
+/// or `region` when `NodeId::new` / `Region::new` refuses it.
+pub fn parse_node_section(toml_input: &str) -> Result<NodeConfig, NodeSectionError> {
+    let file: NodeFile = toml::from_str(toml_input)
+        .map_err(|e| NodeSectionError::Malformed { cause: e.to_string() })?;
+    let raw = file.node;
+    let default = NodeConfig::default();
+    if let Some(id) = &raw.id {
+        NodeId::new(id).map_err(|e| NodeSectionError::InvalidValue {
+            key: "id",
+            cause: e.to_string(),
+        })?;
+    }
+    let region = match raw.region {
+        Some(region) => {
+            Region::new(&region).map_err(|e| NodeSectionError::InvalidValue {
+                key: "region",
+                cause: e.to_string(),
+            })?;
+            region
+        }
+        None => default.region,
+    };
+    Ok(NodeConfig {
+        id_override: raw.id,
+        region,
+        capacity: overdrive_core::traits::driver::Resources {
+            cpu: raw.cpu_milli.map_or(default.capacity.cpu, CpuQuantity::from_millis),
+            memory: raw.memory_bytes.map_or(default.capacity.memory, ByteSize::new),
+        },
+        nested_virtualization: raw.nested_virtualization.unwrap_or(default.nested_virtualization),
+    })
 }
 
 /// Errors from [`write_node_health_row`].
