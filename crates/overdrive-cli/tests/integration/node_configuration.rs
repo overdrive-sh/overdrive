@@ -93,7 +93,6 @@ async fn the_node_id_and_region_in_the_file_are_the_booted_nodes() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(expected = "with no [node] id the node's id must be \"local\"")]
 async fn without_a_node_id_in_the_file_the_nodes_id_is_local() {
     let boot = boot_with_node_file("[node]\nregion = \"eu-west-1\"\n").await;
     let rows = node_rows(&boot).await.rows;

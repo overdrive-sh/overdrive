@@ -178,11 +178,9 @@ async fn boot_writes_node_health_row_visible_via_get_v1_nodes() {
          via GET /v1/nodes; got {} rows",
         body.rows.len(),
     );
-    // `node_id` is the resolved hostname (the default `NodeConfig`
-    // has no override, so the writer's hostname fallback fires) and
-    // `region` is the default `"local"`. The exact hostname depends
-    // on the test runner, but the row must carry SOME non-empty value
-    // and the region must be the configured default.
+    // `node_id` is the resolved node id (the default `NodeConfig`
+    // has no override, so it is `local`) and `region` is the default
+    // `"local"`.
     let row = &body.rows[0];
     assert!(!row.node_id.is_empty(), "node_id must be non-empty");
     assert_eq!(row.region, "local", "region must match the default NodeConfig");

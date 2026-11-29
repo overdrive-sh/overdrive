@@ -2797,7 +2797,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "hostname",
  "http-body-util",
  "hyper",
  "hyper-util",

@@ -51,11 +51,14 @@ pub mod vm_driver;
 pub use beacon_intake::{BeaconIntake, BeaconIntakeError};
 pub use cgroup_manager::{CgroupManager, CgroupPath};
 pub use guest_listener_board::GuestListenerBoard;
-pub use node_health::{NodeConfig, NodeHealthWriteError, NodeSectionError, parse_node_section};
+pub use node_health::{
+    NodeConfig, NodeHealthWriteError, NodeSectionError, parse_node_section, resolve_node_id,
+};
 pub use vm_driver::{BeaconObservation, VmDriver, VmHostLayout};
 
 use std::sync::Arc;
 
+use overdrive_core::id::NodeId;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::observation_store::ObservationStore;
 
@@ -89,7 +92,7 @@ overdrive_test_default!(host_pure);
 /// # Errors
 ///
 /// Returns the typed [`NodeHealthWriteError`] from the inner writer
-/// when `NodeId` resolution or the obs-store write fails. The
+/// when the region or the obs-store write fails. The
 /// composition root converts via `#[from]` into the top-level
 /// `ControlPlaneError::NodeHealthWrite` variant — never flattened to
 /// `Internal(String)` per `.claude/rules/development.md` § "Never
@@ -97,8 +100,9 @@ overdrive_test_default!(host_pure);
 /// boundary".
 pub async fn start_local_node(
     obs: &Arc<dyn ObservationStore>,
+    node_id: NodeId,
     config: &NodeConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<(), NodeHealthWriteError> {
-    node_health::write_node_health_row(obs, config, clock).await
+    node_health::write_node_health_row(obs, node_id, config, clock).await
 }

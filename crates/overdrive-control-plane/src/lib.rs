@@ -4026,6 +4026,14 @@ async fn boot_server(
     // `crates/overdrive-control-plane/tests/integration/cgroup_isolation/`
     // and `crates/overdrive-worker/tests/integration/`).
 
+    // ND-10: the node's id is one resolved value (`[node] id`, default
+    // `local`); every consumer below takes this value.
+    let node_id = overdrive_worker::resolve_node_id(&config.node).map_err(|e| {
+        error::ControlPlaneError::Validation {
+            message: format!("invalid node id: {e}"),
+            field: Some("node.id".to_owned()),
+        }
+    })?;
     // Per ADR-0025 step 5 (amended by ADR-0029): the worker subsystem
     // writes the local node's `NodeHealthRow` to the ObservationStore
     // BEFORE the listener binds. A failure here refuses the boot per
@@ -4036,7 +4044,7 @@ async fn boot_server(
     // typed error to `Internal(String)` at a composition boundary"
     // the conversion is `#[from]` — never
     // `ControlPlaneError::internal("context", e)`.
-    overdrive_worker::start_local_node(&obs, &config.node, &clock)
+    overdrive_worker::start_local_node(&obs, node_id.clone(), &config.node, &clock)
         .await
         .map_err(error::ControlPlaneError::from)?;
 
@@ -4146,14 +4154,6 @@ async fn boot_server(
             cgroup_attach_path: &cgroup_attach_path,
         })
         .await?;
-    // Phase 2.2: production single-mode uses a placeholder node id;
-    // Phase 2 introduces real node-bootstrap identity that will replace
-    // this. The shim writes this into `LogicalTimestamp.writer` on
-    // the observation rows it authors.
-    let node_id = overdrive_core::id::NodeId::new("local").map_err(|e| {
-        error::ControlPlaneError::Internal(format!("placeholder NodeId rejected: {e}"))
-    })?;
-
     // Service-health-check-probes — the `ProbeRunner` Earned-Trust gate is
     // owned by `run_server`; this split function accepts a caller-supplied
     // registry and intentionally does not repeat the boot gate. Test callers

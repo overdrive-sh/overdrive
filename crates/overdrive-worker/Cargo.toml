@@ -52,7 +52,6 @@ overdrive-dataplane.path = "../overdrive-dataplane"
 # edge is exactly why the crate exists; it does NOT force a worker→host edge.
 overdrive-netlink.path   = "../overdrive-netlink"
 async-trait.workspace    = true
-hostname.workspace       = true
 parking_lot.workspace    = true
 rkyv.workspace           = true
 serde.workspace          = true

@@ -6,8 +6,9 @@
 //! single-node ships exactly one row at runtime; Phase 2+ multi-node
 //! has every node writing its own.
 //!
-//! `NodeId` is resolved from the `[node].id` config override, falling
-//! back to `hostname` per ADR-0025.
+//! `NodeId` is resolved once from `[node].id`, defaulting to `local`
+//! (ADR-0370 / ND-10); the composition root passes the one resolved
+//! value to every writer.
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
@@ -32,15 +33,14 @@ use overdrive_core::traits::observation_store::{
 ///
 /// # Errors
 ///
-/// Returns an error if the observation store rejects the write, the
-/// `[node].id` config override fails to parse, or hostname resolution
-/// fails when no override was supplied.
+/// Returns an error if the observation store rejects the write or the
+/// configured region fails to parse.
 pub async fn write_node_health_row(
     obs: &Arc<dyn ObservationStore>,
+    node_id: NodeId,
     config: &NodeConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<(), NodeHealthWriteError> {
-    let node_id = resolve_node_id(config)?;
     let region = Region::new(&config.region).map_err(|e| {
         NodeHealthWriteError::IdResolve(format!("region {:?} rejected: {e}", config.region))
     })?;
@@ -63,44 +63,30 @@ pub async fn write_node_health_row(
     Ok(())
 }
 
-/// Resolve the local `NodeId` from `config.id_override` first,
-/// falling back to the host's hostname per ADR-0025. Surfaces every
-/// distinguishable failure (`hostname` syscall refusal, non-UTF8
-/// hostname, override parse failure) as a discrete
-/// [`NodeHealthWriteError::IdResolve`] message — never silently
-/// substitutes a default — per `.claude/rules/development.md`
-/// § Errors → "Distinct failure modes get distinct error variants".
-fn resolve_node_id(config: &NodeConfig) -> Result<NodeId, NodeHealthWriteError> {
-    if let Some(raw) = config.id_override.as_ref() {
-        return NodeId::new(raw).map_err(|e| {
-            NodeHealthWriteError::IdResolve(format!(
-                "[node].id override {raw:?} rejected by NodeId::new: {e}"
-            ))
-        });
-    }
-    let hostname_os = hostname::get().map_err(|e| {
-        NodeHealthWriteError::IdResolve(format!(
-            "hostname::get() failed (no [node].id override supplied): {e}"
-        ))
-    })?;
-    let hostname_str = hostname_os.into_string().map_err(|os| {
-        NodeHealthWriteError::IdResolve(format!("hostname is not valid UTF-8: {}", os.display()))
-    })?;
-    NodeId::new(&hostname_str).map_err(|e| {
-        NodeHealthWriteError::IdResolve(format!(
-            "hostname {hostname_str:?} rejected by NodeId::new (likely \
-             contains characters outside the NodeId charset): {e}"
-        ))
-    })
+/// Resolve the node's one id (ADR-0370 / ND-10): `[node] id` when the
+/// file names one, otherwise `local`. The composition root calls this
+/// once and passes the value to every consumer.
+///
+/// # Errors
+///
+/// [`NodeSectionError::InvalidValue`] naming `id` when the value fails
+/// [`NodeId::new`].
+pub fn resolve_node_id(config: &NodeConfig) -> Result<NodeId, NodeSectionError> {
+    let raw = config.id_override.as_deref().unwrap_or(DEFAULT_NODE_ID);
+    NodeId::new(raw)
+        .map_err(|e| NodeSectionError::InvalidValue { key: "id", cause: e.to_string() })
 }
 
+/// The node id when `[node] id` is absent.
+const DEFAULT_NODE_ID: &str = "local";
+
 /// Operator-supplied `[node]` config block per ADR-0025.
-/// `id` is optional (hostname fallback); `region` defaults to
+/// `id` is optional (defaults to `local`); `region` defaults to
 /// `"local"`; `capacity` is required for Phase 1 (no autodetection
 /// yet).
 #[derive(Debug, Clone)]
 pub struct NodeConfig {
-    /// Optional override; falls back to `hostname` per ADR-0025.
+    /// Optional override; defaults to `local` (ADR-0370).
     pub id_override: Option<String>,
     /// Region — Phase 1 default `"local"`.
     pub region: String,
@@ -114,7 +100,7 @@ pub struct NodeConfig {
 }
 
 impl Default for NodeConfig {
-    /// Phase 1 default: no override (hostname fallback), `region =
+    /// Phase 1 default: no override (`local`), `region =
     /// "local"`, zero capacity. Production binaries override these
     /// from the operator's `[node]` TOML section; tests use this
     /// default via `..Default::default()` rest-pattern construction.
@@ -216,8 +202,7 @@ pub fn parse_node_section(toml_input: &str) -> Result<NodeConfig, NodeSectionErr
 /// Errors from [`write_node_health_row`].
 #[derive(Debug, thiserror::Error)]
 pub enum NodeHealthWriteError {
-    /// Failed to resolve `NodeId` (hostname read failed AND no
-    /// override was supplied; or override failed to parse).
+    /// The configured region failed to parse.
     #[error("node id resolution failed: {0}")]
     IdResolve(String),
     /// Underlying observation-store write failure.
@@ -230,18 +215,11 @@ pub enum NodeHealthWriteError {
 mod tests {
     //! Unit tests for [`write_node_health_row`].
     //!
-    //! Both tests are port-to-port at the driving-port scope: each
+    //! These tests are port-to-port at the driving-port scope: each
     //! invokes the public `write_node_health_row` function and asserts
     //! observable state at the driven `ObservationStore` boundary via
-    //! `node_health_rows()`. The internal `resolve_node_id` helper is
-    //! tested indirectly through the two paths the production caller
-    //! exercises (override vs hostname fallback).
-    //!
-    //! Test 1 (override path) and Test 2 (hostname fallback) are
-    //! distinct invariants and remain distinct tests per project
-    //! review discipline — they cover different failure-mode branches
-    //! of `resolve_node_id` and therefore different acceptance
-    //! criteria.
+    //! `node_health_rows()`. The caller resolves the id with
+    //! `resolve_node_id` and passes it in.
 
     use super::*;
     use overdrive_core::byte_size::ByteSize;
@@ -253,7 +231,7 @@ mod tests {
     /// Test 1 — `id_override = Some("explicit-node-id")` path.
     /// Asserts:
     ///   (a) exactly one row lands in the obs store
-    ///   (b) `node_id` matches the parsed override (not the hostname)
+    ///   (b) `node_id` matches the parsed override (the `local` default is not used)
     ///   (c) `last_heartbeat.counter` reflects the injected clock's
     ///       `unix_now()` (non-default — proves clock was actually
     ///       consulted)
@@ -284,7 +262,7 @@ mod tests {
             nested_virtualization: false,
         };
 
-        write_node_health_row(&obs, &config, &clock)
+        write_node_health_row(&obs, resolve_node_id(&config).expect("valid id"), &config, &clock)
             .await
             .expect("write must succeed against SimObservationStore");
 
@@ -299,7 +277,7 @@ mod tests {
         assert_eq!(
             row.node_id,
             NodeId::new("explicit-node-id").expect("valid override id"),
-            "node_id must match the parsed override, not the hostname",
+            "node_id must match the parsed override, not the default",
         );
         assert_eq!(
             row.region,
@@ -313,64 +291,6 @@ mod tests {
         );
     }
 
-    /// Test 2 — `id_override = None` (hostname fallback path).
-    /// Asserts:
-    ///   (a) write succeeds without an override
-    ///   (b) resulting `node_id` matches `hostname::get()` (the same
-    ///       fallback the production resolver uses)
-    ///
-    /// Reads `hostname::get()` in the test so the assertion is
-    /// invariant under whatever the test environment's hostname is.
-    /// If `hostname::get()` returns a value `NodeId::new` rejects
-    /// (e.g. a hostname containing `@` or `/`, or one that starts
-    /// with a non-alphanumeric character), the test surfaces the
-    /// IdResolve error verbatim — the production code path's failure
-    /// mode is the test's failure mode.
-    #[tokio::test]
-    async fn write_without_id_override_falls_back_to_hostname() {
-        let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
-            NodeId::new("test-writer").expect("valid writer"),
-            0,
-        ));
-        let clock: Arc<dyn Clock> = Arc::new(SimClock::new());
-
-        let config = NodeConfig {
-            id_override: None,
-            region: "local".to_owned(),
-            capacity: overdrive_core::traits::driver::Resources {
-                cpu: CpuQuantity::from_millis(0),
-                memory: ByteSize::new(0),
-            },
-            nested_virtualization: false,
-        };
-
-        let expected_hostname_os = hostname::get().expect("hostname syscall succeeds");
-        let expected_hostname_str =
-            expected_hostname_os.into_string().expect("hostname is valid UTF-8 on the test runner");
-        // The test runner's hostname must be acceptable to NodeId's
-        // validator — if not, the production fallback would also
-        // fail and the test correctly surfaces that as a precondition
-        // failure rather than masking it.
-        let expected_node_id = NodeId::new(&expected_hostname_str).unwrap_or_else(|e| {
-            panic!(
-                "test precondition: hostname {expected_hostname_str:?} \
-                 must be acceptable to NodeId::new (the production fallback \
-                 would fail otherwise): {e}"
-            )
-        });
-
-        write_node_health_row(&obs, &config, &clock)
-            .await
-            .expect("write must succeed when hostname fallback is used");
-
-        let rows = obs.node_health_rows().await.expect("read rows");
-        assert_eq!(rows.len(), 1, "exactly one row must land in the obs store");
-        assert_eq!(
-            rows[0].node_id, expected_node_id,
-            "node_id must match the hostname-fallback value",
-        );
-    }
-
     /// Test 3 — `start_local_node` wrapper passthrough.
     /// Kills the mutation `start_local_node body -> Ok(())`. The
     /// wrapper IS a single-line passthrough today (per ADR-0029 it
@@ -381,8 +301,8 @@ mod tests {
     /// — this assertion catches that exact shape.
     ///
     /// Lives in this module rather than `lib.rs` so it's adjacent to
-    /// the writer it wraps; the test does NOT duplicate the override /
-    /// hostname-path coverage above (those exercise the inner
+    /// the writer it wraps; the test does NOT duplicate the override
+    /// coverage above (that exercises the inner
     /// `write_node_health_row` directly).
     #[tokio::test]
     async fn start_local_node_wrapper_observably_writes_row() {
@@ -402,7 +322,7 @@ mod tests {
             nested_virtualization: false,
         };
 
-        crate::start_local_node(&obs, &config, &clock)
+        crate::start_local_node(&obs, resolve_node_id(&config).expect("valid id"), &config, &clock)
             .await
             .expect("start_local_node must succeed against SimObservationStore");
 
