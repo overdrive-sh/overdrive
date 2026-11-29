@@ -20,8 +20,8 @@ enablement in node configuration, and this decision points the same way.
 
 ## Decision
 
-**The node configuration declares whether the node offers nested virtualization to workloads; that declaration is the SSOT.** It is a required, defaulted field of the
-node configuration (`NodeConfig`), default "not offered", set by `[node] nested_virtualization` in the node configuration file that `overdrive serve` loads (ADR-0370); there is no
+**The node configuration declares whether the node offers nested virtualization to workloads; that declaration is the SSOT.** It is a boolean in the
+node configuration, default "not offered", set by `[node] nested_virtualization` in the node configuration file that `overdrive serve` loads (ADR-0370); there is no
 `serve` flag for it. The control plane reads it from its own configuration at boot and holds it for the process lifetime, so withdrawing it takes a node restart. No port, probe or
 runtime query reads the kernel to confirm it.
 
@@ -42,7 +42,7 @@ error. This is not defended at runtime: Overdrive does not run on such a node, a
 
 ## Consequences
 
-- `NodeConfig` gains one field, read from `[node]` of the node configuration file (ADR-0370). No new port, no new `Vmm` method, no new probe error.
-- The declaration is the input to admission and to the launch check (ADR-0366).
+- The node configuration gains one field, read from `[node]` of the node configuration file (ADR-0370). No new port, no new `Vmm` method, no new probe error.
+- The declaration is the input to admission (ADR-0366) and to the launch check (ADR-0371).
 - Evidence about the kernel parameter (V-2, V-3) bounds the stated exposure; it is not consulted at runtime.
 - Multi-node: each node's declaration will be published and respected by placement under P-3 (tracked, #389 in the feature-delta).

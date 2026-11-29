@@ -216,6 +216,15 @@ NEVER write to it. This preserves the principle that the
 operator config's identity material is server-managed and the
 operator's Phase 1 escape hatches are operator-managed.
 
+**Amendment 2026-11-29 (GH #327, #347; ADR-0370).** `overdrive serve` now reads
+`[node]` from the node configuration file named by `--node-config`, not from the
+trust-triple file above; `serve` still never writes it, and the file is read only
+when the flag is given. `[node]` gains one key, `nested_virtualization` (ADR-0365).
+By user ruling the node's id is `[node] id`, defaulting to `local`: the hostname
+fallback of § 1 and the node-health row's separate resolution are removed, so the
+control plane, the observation rows and the node-health row use one id. This
+reverses § 1's hostname default and the rejection of Alternative A below.
+
 ## Alternatives considered
 
 ### Alternative A — Hardcoded `NodeId::new("local")`

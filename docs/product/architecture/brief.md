@@ -6496,13 +6496,13 @@ and no new reconciler or observation row; reclamation, erasure and a status row 
 
 ## Nested virtualization for VM workloads extension (GH #347)
 
-**Decisions accepted by the user 2026-11-29** (ADR-0364 to ADR-0366, ADR-0368 to ADR-0370, and ADR-0068 § 8; contracts in
+**Decisions accepted by the user 2026-11-29** (ADR-0364 to ADR-0366, ADR-0368, ADR-0370, ADR-0371, and ADR-0068 § 8; contracts in
 `docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md`, DESIGN section; the design as a whole awaits independent review). A VM workload may declare
 `nested_virtualization = true` in `[vm]` (ADR-0364); the node configuration declares whether the node offers nested virtualization, and that declaration is the
-single source (ADR-0365), set by `[node] nested_virtualization` in the node configuration file that `overdrive serve` now loads with `--node-config` (ADR-0370, closes GH #327);
-`overdrive deploy` of an opted-in spec is refused at admission, before any intent is written, when the node does not declare it, and an admitted opted-in workload does not
-launch after a restart that withdrew the declaration (`VmNestedNotOffered`; ADR-0366). The appliance image runs KVM with `nested` on and ships the node's declaration, so the two cannot disagree on an Overdrive node (ADR-0068 § 8). The
-metal runner admits a virtualized host for ordinary runs and records the substrate (ADR-0368); the guest kernel's KVM stays the workload's (ADR-0369).
+single source (ADR-0365), set by `[node] nested_virtualization` in the node configuration file that `overdrive serve` now loads when given `--node-config` (no default path; `[node] id` is the node's one id, default `local`; ADR-0370, closes GH #327);
+`overdrive deploy` of an opted-in spec is refused at admission, before any intent is written, when the node does not declare it (ADR-0366), and an admitted opted-in workload does not
+launch after a restart that withdrew the declaration (`VmNestedNotOffered`; ADR-0371). The appliance image runs KVM with `nested` on and ships the node's declaration and the flag, so the two cannot disagree on an Overdrive node (ADR-0068 § 8). The
+metal runner admits a virtualized host for ordinary runs and records the substrate (ADR-0368); the guest kernel's KVM stays the workload's (ADR-0364).
 
 ## docs-platform website (overdrive.sh)
 

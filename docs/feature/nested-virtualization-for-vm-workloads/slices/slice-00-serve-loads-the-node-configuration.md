@@ -17,8 +17,8 @@ or if a bad section lets the node boot.
 
 ## Serve + deploy loop
 
-`overdrive serve --node-config node.toml` with `[node] region = "eu-west-1"` and `[vsock]`
-ports set -> the node boots with that region and those ports (the server reports the bound
+`overdrive serve --node-config node.toml` with `[node] id = "edge-1"`, `region = "eu-west-1"` and `[vsock]`
+ports set -> the node boots with that id, region and those ports (the server reports the bound
 vsock ports). `overdrive serve` with `[vsock] beacon_port = 80` -> boot refused, the error
 names `[vsock]` and `beacon_port`, and nothing is bound.
 
@@ -29,8 +29,9 @@ names `[vsock]` and `beacon_port`, and nothing is bound.
 
 ## IN scope
 
-- `serve` locates and reads the node configuration file (location and flag: feature-delta, "Node configuration file").
+- `serve` reads the node configuration file named by `--node-config` (no default path; feature-delta, "Node configuration file").
 - `[node]` (ADR-0025), `[dataplane]` and `[dataplane.vip_allocator]` (ADR-0049), `[vsock]` (ADR-0218) applied through their parsers.
+- `[node] id` is the node's one id, default `local` (ND-10).
 - A malformed or invalid section refuses boot before any boot effect, naming the section.
 - One source per value: the `serve` vsock-port argument is replaced by the file.
 
@@ -50,7 +51,7 @@ names `[vsock]` and `beacon_port`, and nothing is bound.
 
 ## Acceptance
 
-AC-16 to AC-18 of US-NV-0.
+AC-1 to AC-3 of US-NV-0.
 
 ## Dependencies
 

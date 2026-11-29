@@ -1,6 +1,6 @@
 # Slice 04 — The `kvm-tests` lane runs inside a nested guest and says it did
 
-> Feature: `nested-virtualization-for-vm-workloads`. Story: **US-NV-4**. Job: J-OPS-006. Builds on slices 01 and 02.
+> Feature: `nested-virtualization-for-vm-workloads`. Story: **US-NV-4**. Job: J-OPS-006. Builds on slice 01.
 
 ## Goal
 
@@ -49,7 +49,7 @@ AC-11 to AC-15 of US-NV-4.
 
 ## Dependencies
 
-Slices 01 and 02. User ruling O-1. DESIGN questions 7 and 8.
+Slice 01. User ruling O-1. ADR-0368.
 
 ## Effort and reference class
 

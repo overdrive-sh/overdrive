@@ -8,7 +8,7 @@
 declare nested virtualization is refused with a named cause and writes no intent;
 plain workloads on that node are unaffected. An opted-in workload admitted earlier does not
 launch after a restart that withdrew the declaration; `workload describe` names the cause.
-(Reworded 2026-11-29 to user rulings ND-3 and ND-8; see the feature-delta CA-4.)
+(Reworded 2026-11-29 to user rulings ND-3 and ND-8; see the feature-delta CA-2.)
 
 ## Learning hypothesis
 
@@ -39,7 +39,7 @@ is restarted with the declaration removed -> the admitted `nested-probe` does no
 ## OUT of scope
 
 - Multi-node placement by node capability (see Scope limitations in the feature-delta).
-- A guest kernel lacking KVM on a capable node (DESIGN question 3 decides who reports it).
+- A guest kernel lacking KVM on a capable node (the workload's own failure, ADR-0364).
 - Operator health conditions or alerting.
 
 ## Carpaccio taste tests
@@ -52,7 +52,7 @@ is restarted with the declaration removed -> the admitted `nested-probe` does no
 
 ## Acceptance
 
-AC-8 to AC-10 and AC-19 of US-NV-3.
+AC-7 to AC-10 of US-NV-3.
 
 ## Dependencies
 

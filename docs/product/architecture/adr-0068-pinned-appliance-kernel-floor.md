@@ -249,7 +249,8 @@ host image:
   definition is the only place either is set: the appliance has no operator
   shell and no module unloading (§ 7), so the value holds for the node's life.
 - **The image ships the node configuration file with
-  `[node] nested_virtualization = true`**, which `overdrive serve` loads
+  `[node] nested_virtualization = true` and its `serve` unit passes
+  `--node-config` naming it**, which `overdrive serve` loads
   (ADR-0365, ADR-0370). Because one image writes both
   the kernel's `nested` and the declaration, they cannot disagree on an Overdrive
   node. The declaration may later be withheld by node configuration; it cannot
