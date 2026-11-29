@@ -65,7 +65,6 @@ fn refused(result: Result<ServerConfig, NodeConfigError>, what: &str) -> NodeCon
 /// AC-1: every section of the file is applied through its parser; the returned `ServerConfig`
 /// carries the file's values. CONTRACT_SHAPE: pure-function (the loader's only effect is the read).
 #[tokio::test]
-#[should_panic(expected = "the [node] id in the file must be the loaded node's id")]
 async fn the_file_sets_the_node_the_dataplane_and_the_vsock_ports() {
     let (_path, result) = load(FULL_FILE).await;
     let config = result.expect("a valid node configuration file loads");
@@ -119,7 +118,6 @@ async fn a_file_without_the_declaration_does_not_offer_nesting() {
 /// AC-1 (declaration true): `[node] nested_virtualization = true` is the node's offer.
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
-#[should_panic(expected = "the file's nested declaration must reach the loaded configuration")]
 async fn a_file_declaring_nested_virtualization_offers_it() {
     let (_path, result) = load("[node]\nnested_virtualization = true\n").await;
     let config = result.expect("the declaration loads");
@@ -213,7 +211,6 @@ async fn sad_an_incomplete_dataplane_section_refuses_naming_the_section() {
 /// AC-3 (Sad): a file that is not TOML refuses, naming the path.
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
-#[should_panic(expected = "the loader must refuse a file that is not TOML")]
 async fn sad_a_file_that_is_not_toml_refuses_naming_the_path() {
     let (path, result) = load("[node\nid = ").await;
     let error = refused(result, "a file that is not TOML");
@@ -226,7 +223,6 @@ async fn sad_a_file_that_is_not_toml_refuses_naming_the_path() {
 /// AC-3 (Sad): a named file that cannot be read refuses, naming the path and no section.
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
-#[should_panic(expected = "the loader must refuse a named file that does not exist")]
 async fn sad_a_missing_file_refuses_naming_the_path() {
     let dir = tempfile::tempdir().expect("tempdir");
     let missing = dir.path().join("missing.toml");

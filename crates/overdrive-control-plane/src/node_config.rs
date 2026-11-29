@@ -1,9 +1,7 @@
 //! The node configuration file loader (ADR-0370, GH #327).
 //!
-//! SCAFFOLD: true for `load_node_config` only. Its RED scaffold was created by
-//! the nested-virtualization DISTILL wave; the signature is pinned by the
-//! feature-delta interface contract ("Node configuration file") and the body is
-//! inert until DELIVER implements it. `parse_vsock_section` is implemented.
+//! The signature is pinned by the feature-delta interface contract
+//! ("Node configuration file").
 
 use std::path::{Path, PathBuf};
 
@@ -33,16 +31,48 @@ pub struct NodeConfigError {
 /// Read the node configuration file named by `path` and apply `[node]`,
 /// `[dataplane]` and `[vsock]` over `base`. `None` returns `base` unchanged.
 ///
+/// The file is read once. An absent section leaves the base value in place;
+/// `[dataplane]` is parsed only when its table is present, and the optional
+/// `[dataplane.vip_allocator]` pool replaces the base range when declared.
+/// Other top-level tables are ignored.
+///
 /// # Errors
 ///
-/// Never, until DELIVER implements the loader.
-#[allow(clippy::unused_async, reason = "RED scaffold: the pinned signature is async")]
-#[allow(clippy::unnecessary_wraps, reason = "RED scaffold: the pinned signature is fallible")]
+/// [`NodeConfigError`] naming `path` when the file cannot be read, is not
+/// TOML, or a section parser refuses it.
 pub async fn load_node_config(
-    _path: Option<&Path>,
+    path: Option<&Path>,
     base: ServerConfig,
 ) -> Result<ServerConfig, NodeConfigError> {
-    Ok(base)
+    let Some(path) = path else {
+        return Ok(base);
+    };
+    let text = tokio::fs::read_to_string(path)
+        .await
+        .map_err(|e| NodeConfigError::refused(path, e.to_string()))?;
+    apply_sections(&text, base).map_err(|cause| NodeConfigError::refused(path, cause))
+}
+
+impl NodeConfigError {
+    fn refused(path: &Path, cause: String) -> Self {
+        Self { path: path.to_path_buf(), section: None, key: None, cause }
+    }
+}
+
+fn apply_sections(text: &str, mut config: ServerConfig) -> Result<ServerConfig, String> {
+    let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    config.node = overdrive_worker::parse_node_section(text).map_err(|e| e.to_string())?;
+    if table.contains_key("dataplane") {
+        config.dataplane =
+            Some(crate::dataplane_config::parse_dataplane_section(text).map_err(|e| e.to_string())?);
+        if let Some(range) = crate::vip_allocator_config::parse_vip_allocator_section(text)
+            .map_err(|e| e.to_string())?
+        {
+            config.vip_range = range;
+        }
+    }
+    config.vsock_ports = parse_vsock_section(text).map_err(|e| e.to_string())?;
+    Ok(config)
 }
 
 /// The `[vsock]` table: each key is one listener's port; an absent key keeps
