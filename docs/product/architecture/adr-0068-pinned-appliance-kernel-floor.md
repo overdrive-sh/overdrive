@@ -234,6 +234,33 @@ forwarder's reference count governs unload), but it keeps an unload path the
 appliance never uses and needs a second configuration assertion that turning
 unloading off makes unnecessary.
 
+### 8 — Amendment (2026-11-29, GH #347, user approval of ND-4): the image runs KVM with `nested` on and ships the node's nested declaration
+
+This ADR never stated that VM workloads need KVM or how nested virtualization is
+configured. Linux 7.0 defaults `nested` on for both vendors
+(`arch/x86/kvm/vmx/vmx.c:126`, `arch/x86/kvm/svm/svm.c:139 @ v7.0`) and the
+parameter is read-only at runtime (mode 0444, `vmx.c:127`, `svm.c:140`), so the
+default holds until an image change removes it. The image requirement, for the
+host image:
+
+- **The image kernel includes KVM and the vendor module(s) for its CPU target**
+  (built in or as modules) **and never sets `nested=0`** for `kvm_amd` or
+  `kvm_intel`, on the kernel command line or in a module option. The image
+  definition is the only place either is set: the appliance has no operator
+  shell and no module unloading (§ 7), so the value holds for the node's life.
+- **The image ships the node configuration file with
+  `[node] nested_virtualization = true`**, which `overdrive serve` loads
+  (ADR-0365, ADR-0370). Because one image writes both
+  the kernel's `nested` and the declaration, they cannot disagree on an Overdrive
+  node. The declaration may later be withheld by node configuration; it cannot
+  offer what this image's kernel lacks.
+- Nothing is asserted at image build for the parameter: it is a runtime value and
+  the image never writes a disabling one. A kernel without the vendor module has
+  no `/dev/kvm`, and no VM driver (CA-1 of the feature).
+
+Evidence is AMD only; the requirement is vendor-neutral. This section is the
+single home of the image requirement.
+
 ## Consequences
 
 ### Positive

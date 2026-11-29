@@ -1,37 +1,40 @@
-# Slice 03 — An opted-in deploy on a node that cannot nest fails with a named cause
+# Slice 03 — An opted-in deploy on a node that does not offer nesting is refused with a named cause
 
-> Feature: `nested-virtualization-for-vm-workloads`. Story: **US-NV-3**. Job: J-OPS-006. Builds on slice 01.
+> Feature: `nested-virtualization-for-vm-workloads`. Story: **US-NV-3**. Job: J-OPS-006. Builds on slices 00 and 01.
 
 ## Goal
 
-An opted-in workload on a node that cannot provide nested virtualization never
-reaches Running, and `workload describe` names why; plain workloads on that node
-are unaffected.
+`overdrive deploy` of an opted-in workload on a node whose configuration file does not
+declare nested virtualization is refused with a named cause and writes no intent;
+plain workloads on that node are unaffected. An opted-in workload admitted earlier does not
+launch after a restart that withdrew the declaration; `workload describe` names the cause.
+(Reworded 2026-11-29 to user rulings ND-3 and ND-8; see the feature-delta CA-4.)
 
 ## Learning hypothesis
 
-An incapable node can be distinguished from a capable one in time to refuse
-honestly. Falsified if the node's state cannot be observed before the guest starts
-(the opted-in guest would boot without `/dev/kvm`), which would send DESIGN back
-to question 2.
+A node that does not declare nesting can refuse an opted-in deploy before any
+intent exists, and refuse the launch of one admitted before the declaration was
+withdrawn. (Settled by DESIGN: the node configuration file is the declaration.)
 
 ## Serve + deploy loop
 
-`overdrive serve` on a node without exposed VMX/SVM (a Lima VM or the herdr box)
--> `overdrive deploy nested-probe.toml` -> `overdrive workload describe nested-probe`
-shows a failure naming missing nested virtualization, never Running. `overdrive
-deploy plain-probe.toml` on the same node reaches Running.
+`overdrive serve` with a node configuration file that does not declare nested
+virtualization (the default) -> `overdrive deploy nested-probe.toml` fails with an
+error naming the missing declaration and creates nothing. `overdrive deploy
+plain-probe.toml` on the same node reaches Running. Restart: a node that offered nesting
+is restarted with the declaration removed -> the admitted `nested-probe` does not launch and
+`overdrive workload describe nested-probe` shows the named cause.
 
 ## Grounded producers of the state
 
-- The node is itself a VM that does not receive VMX/SVM (a cloud instance, the herdr box, Lima).
-- The node's KVM module has nested off through a wrong image configuration (Overdrive's own configuration, not foreign software).
+- Every node started without the declaration: the default node configuration does not declare nested virtualization (ADR-0365).
+- A restart with a changed file: the operator edits the file and restarts `serve`.
 
 ## IN scope
 
-- The named, honest outcome for the opted-in workload.
+- The named, honest outcome for the opted-in workload, at deploy and at launch.
 - Plain workloads unaffected.
-- No guest started that was asked to nest and cannot.
+- No guest started that was asked to nest on a node that does not declare it.
 
 ## OUT of scope
 
@@ -41,19 +44,19 @@ deploy plain-probe.toml` on the same node reaches Running.
 
 ## Carpaccio taste tests
 
-- End-to-end value: yes, the operator learns the cause from `describe`, not from a guest error.
-- Thinnest: one incapable node, two workloads.
-- Production data: the incapable state comes from a real node (Lima), not a fabricated flag.
-- No test-only wiring: the node's state is observed by the production path.
-- Dogfood moment: Ana tries it from the Lima VM she already has.
+- End-to-end value: yes, the operator learns the cause from the deploy error or from `describe`, not from a guest error.
+- Thinnest: one node file without the declaration, two workloads, one restart.
+- Production data: the refusing state is the default node configuration, not a fabricated flag.
+- No test-only wiring: the declaration comes through the node file `serve` loads.
+- Dogfood moment: Ana runs `serve` without the declaration and deploys the opted-in spec.
 
 ## Acceptance
 
-AC-8 to AC-10 of US-NV-3.
+AC-8 to AC-10 and AC-19 of US-NV-3.
 
 ## Dependencies
 
-Slice 01. DESIGN question 2 (capability model, failure projection).
+Slices 00 and 01.
 
 ## Effort and reference class
 

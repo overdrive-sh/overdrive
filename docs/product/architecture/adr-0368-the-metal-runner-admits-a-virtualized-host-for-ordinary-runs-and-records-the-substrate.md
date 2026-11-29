@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed** 2026-11-29 (decision ND-5, GH #347; user ruling O-1: nested runs are not delivery evidence). Not accepted until the user rules. Contract:
+**Accepted (user, 2026-11-29)** (decision ND-5, GH #347; user ruling O-1: nested runs are not delivery evidence). Contract:
 [`feature-delta.md`](../../feature/nested-virtualization-for-vm-workloads/feature-delta.md) § "Probe contract for the lane". Relates to ADR-0325 (benchmarks need a native host).
 
 ## Context

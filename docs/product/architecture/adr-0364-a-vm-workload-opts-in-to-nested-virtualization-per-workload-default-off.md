@@ -2,7 +2,7 @@
 
 ## Status
 
-**Proposed** 2026-11-29 (decision ND-1 of the nested-virtualization-for-vm-workloads feature, GH #347). Not accepted until the user rules. The exact contract (TOML, wire and persisted shape, `VmConfig` carrier, launcher rendering) is in
+**Accepted (user, 2026-11-29)** (decision ND-1 of the nested-virtualization-for-vm-workloads feature, GH #347). The exact contract (TOML, wire and persisted shape, `VmConfig` carrier, launcher rendering) is in
 [`feature-delta.md`](../../feature/nested-virtualization-for-vm-workloads/feature-delta.md) § "Interface contract".
 
 ## Context
@@ -20,7 +20,7 @@ Exposing nested virtualization to a guest adds host-kernel attack surface, so it
 ## Alternatives considered
 
 - **Always pass `nested=on`.** Rejected: widens the host-kernel surface for every guest, against the default-off containment (feature-delta § Security).
-- **A node-wide setting.** Rejected: the need belongs to one workload; a node switch cannot tell the herdr box from its neighbours.
+- **A node-wide switch that gives every guest nesting.** Rejected: the need belongs to one workload; a node switch cannot tell the herdr box from its neighbours. The node configuration declares what the node *offers* (ADR-0365); the workload still has to ask.
 - **A launch-time inference from the guest command or kernel.** Rejected: a heuristic about a fact the operator can state.
 
 ## Consequences
@@ -28,3 +28,4 @@ Exposing nested virtualization to a guest adds host-kernel attack surface, so it
 - The persisted `Vm` gains a field, so the intent types fork one version (ADR-0048); the greenfield single-cut is the upgrade path.
 - Workload `describe` shows the field.
 - The rendering is a pure function of `VmConfig`.
+- Both must hold for a guest to nest: the node declares the offer (ADR-0365) and the workload asks; a deploy that asks of a node that does not offer is refused at admission (ADR-0366).

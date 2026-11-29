@@ -79,7 +79,10 @@ port the bind took (`vsk->local_addr`, set at `af_vsock.c:824`, read at
 **Not part of the #295 decision and not to be implemented under #295.**
 This design text is kept here so that GH #327, which makes `overdrive serve`
 load the operator node configuration file (ADR-0025 `[node]`, ADR-0049
-`[dataplane]`), inherits it. #327 decides whether to adopt it as written.
+`[dataplane]`), inherits it. #327 adopts it as written
+([ADR-0370](adr-0370-overdrive-serve-loads-the-node-configuration-file.md)):
+`serve` reads the section from the node configuration file and
+`ServeArgs.vsock_ports` is replaced by the file.
 
 - An optional `[vsock]` section with three keys: `beacon_port`,
   `flow_stream_port` and `flow_control_port`. A missing section or key

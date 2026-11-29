@@ -2,11 +2,11 @@
 
 ## Status
 
-**Proposed** 2026-11-29 (decision ND-6, GH #347). Not accepted until the user rules. Relates to #259 (image factory), which owns real guest image contents.
+**Accepted (user, 2026-11-29)** (decision ND-6, GH #347). Relates to #259 (image factory), which owns real guest image contents.
 
 ## Context
 
-The `[vm]` kernel and rootfs are operator-supplied (BYO). `overdrive-init` has no `/dev/kvm` or module handling for KVM. The platform's gate (ADR-0366) can only promise
+The `[vm]` kernel and rootfs are operator-supplied (BYO). `overdrive-init` has no `/dev/kvm` or module handling for KVM. The platform's admission check (ADR-0366) and the node's declaration (ADR-0365) can only promise
 that the guest CPU carries VMX/SVM; whether the guest kernel has KVM, and whether `/dev/kvm` appears (kernel `CONFIG_KVM` plus `CONFIG_KVM_AMD` or `CONFIG_KVM_INTEL`,
 built in or loaded, and `devtmpfs`), is a property of the kernel the operator chose.
 

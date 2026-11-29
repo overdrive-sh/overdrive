@@ -49,7 +49,7 @@ AC-1 to AC-4 of US-NV-1.
 
 ## Dependencies
 
-None inside the feature. Needs DESIGN questions 1, 3 and 5 answered. Evidence limit:
+Slice 00 (the node's nested declaration is `[node] nested_virtualization` in the node configuration file `serve` loads). Needs DESIGN questions 1, 3 and 5 answered. Evidence limit:
 AMD only (grounding finding 9).
 
 ## Effort and reference class
