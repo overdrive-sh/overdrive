@@ -41,8 +41,9 @@ pub async fn write_node_health_row(
     config: &NodeConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<(), NodeHealthWriteError> {
-    let region = Region::new(&config.region).map_err(|e| {
-        NodeHealthWriteError::IdResolve(format!("region {:?} rejected: {e}", config.region))
+    let region = Region::new(&config.region).map_err(|e| NodeHealthWriteError::RegionInvalid {
+        region: config.region.clone(),
+        cause: e.to_string(),
     })?;
 
     // `LogicalTimestamp.counter` carries the wall-clock seconds since
@@ -73,8 +74,7 @@ pub async fn write_node_health_row(
 /// [`NodeId::new`].
 pub fn resolve_node_id(config: &NodeConfig) -> Result<NodeId, NodeSectionError> {
     let raw = config.id_override.as_deref().unwrap_or(DEFAULT_NODE_ID);
-    NodeId::new(raw)
-        .map_err(|e| NodeSectionError::InvalidValue { key: "id", cause: e.to_string() })
+    NodeId::new(raw).map_err(|e| NodeSectionError::InvalidValue { key: "id", cause: e.to_string() })
 }
 
 /// The node id when `[node] id` is absent.
@@ -173,10 +173,8 @@ pub fn parse_node_section(toml_input: &str) -> Result<NodeConfig, NodeSectionErr
     let raw = file.node;
     let default = NodeConfig::default();
     if let Some(id) = &raw.id {
-        NodeId::new(id).map_err(|e| NodeSectionError::InvalidValue {
-            key: "id",
-            cause: e.to_string(),
-        })?;
+        NodeId::new(id)
+            .map_err(|e| NodeSectionError::InvalidValue { key: "id", cause: e.to_string() })?;
     }
     let region = match raw.region {
         Some(region) => {
@@ -203,8 +201,13 @@ pub fn parse_node_section(toml_input: &str) -> Result<NodeConfig, NodeSectionErr
 #[derive(Debug, thiserror::Error)]
 pub enum NodeHealthWriteError {
     /// The configured region failed to parse.
-    #[error("node id resolution failed: {0}")]
-    IdResolve(String),
+    #[error("region {region:?} rejected: {cause}")]
+    RegionInvalid {
+        /// The region string as configured.
+        region: String,
+        /// Why `Region::new` refused it.
+        cause: String,
+    },
     /// Underlying observation-store write failure.
     #[error("observation store write failed: {0}")]
     Write(String),

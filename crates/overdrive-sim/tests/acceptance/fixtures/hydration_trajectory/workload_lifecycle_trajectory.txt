@@ -17,7 +17,7 @@ emitted_actions:
             "traj-job",
         ),
         node_id: NodeId(
-            "local",
+            "writer-1",
         ),
         spec: AllocationSpec {
             alloc: AllocationId(

@@ -102,6 +102,26 @@ async fn without_a_node_configuration_file_the_base_configuration_is_returned_un
     assert!(!loaded.node.nested_virtualization, "no file, no declaration");
 }
 
+/// GUARD: a file that omits `[node]` and `[vsock]` leaves the base values in place; an absent
+/// section never resets the base to its defaults.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
+#[tokio::test]
+async fn a_file_that_omits_a_section_keeps_the_base_value() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path =
+        write_file(dir.path(), "[dataplane]\nclient_iface = \"eth0\"\nbackend_iface = \"eth1\"\n");
+    let mut base = ServerConfig::new();
+    base.node.region = "base-region".to_owned();
+    base.vsock_ports = NodeVsockPortConfig::kernel_assigned();
+    let loaded = load_node_config(Some(&path), base).await.expect("the file loads");
+    assert_eq!(loaded.node.region, "base-region", "an absent [node] must keep the base node");
+    assert_eq!(
+        loaded.vsock_ports,
+        NodeVsockPortConfig::kernel_assigned(),
+        "an absent [vsock] must keep the base ports"
+    );
+}
+
 /// GUARD (ADR-0365): a file that does not declare nested virtualization leaves the node not
 /// offering it, for an absent key, an absent `[node]` and an explicit `false`.
 /// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).

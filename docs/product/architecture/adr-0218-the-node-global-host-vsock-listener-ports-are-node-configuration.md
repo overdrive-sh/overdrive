@@ -13,13 +13,12 @@ vsock ports (PORTS-CONFIG)".
 
 **Amendment, 2026-11-29.** The node-configuration file section deferred to
 GH #327 is now implemented by
-[ADR-0370](adr-0370-overdrive-serve-loads-the-node-configuration-file.md)
-(feature `nested-virtualization-for-vm-workloads`, commit fb0a53825):
+[ADR-0370](adr-0370-overdrive-serve-loads-the-node-configuration-file.md):
 `overdrive serve --node-config <PATH>` loads the operator node configuration
 file and reads the `[vsock]` section from it. `ServeArgs.vsock_ports` is
 removed, so the file is the only operator source for these ports. The
-decision itself is unchanged; "Where the configuration is set" and the
-former "Deferred to GH #327" subsection below describe the current state.
+decision itself is unchanged; "Where the configuration is set" below
+describes the current state.
 
 Related decisions, each separately reversible: the guest learns the ports
 from the kernel command line its VM driver builds (ADR-0217); `run_server`

@@ -18,8 +18,10 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use overdrive_cli::commands::deploy::DeployArgs;
 use overdrive_cli::commands::node::{ListArgs, NodeListOutput};
 use overdrive_cli::commands::serve::ServeHandle;
+use overdrive_cli::commands::workload::DescribeArgs;
 use overdrive_cli::http_client::CliError;
 use overdrive_testing::overdrive_test;
 use tempfile::TempDir;
@@ -175,5 +177,97 @@ async fn sad_a_missing_node_file_refuses_boot_naming_the_path() {
     assert!(
         !config_path(tmp.path()).exists(),
         "boot must be refused for a named file that does not exist, binding nothing"
+    );
+}
+
+/// AC-1 (PORTS-CONFIG, ruling L-6): the `[vsock]` ports in the file are the ports the booted node's
+/// listeners bound, as `ServeHandle::vsock_ports()` reports them. The triple is fixed and
+/// test-unique (47201..47203, above the reserved range); vsock ports are per network namespace and
+/// every guest test boots in its own guest, so parallel tests cannot collide.
+/// CONTRACT_SHAPE: bounded-change (the bound listener ports; nothing else is promised).
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+async fn the_vsock_ports_in_the_file_are_the_ports_the_node_bound() {
+    use overdrive_core::guest_transport::GuestFlowPorts;
+    use overdrive_core::vm::config::VsockPort;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let node_file = tmp.path().join("node.toml");
+    std::fs::write(
+        &node_file,
+        "[vsock]\nbeacon_port = 47201\nflow_stream_port = 47202\nflow_control_port = 47203\n",
+    )
+    .expect("write the node configuration file");
+    let bind: SocketAddr = "127.0.0.1:0".parse().expect("parse bind addr");
+    let data_dir = tmp.path().join("data");
+    let config_dir = tmp.path().join("conf");
+    std::fs::create_dir_all(&data_dir).expect("create data dir");
+    std::fs::create_dir_all(&config_dir).expect("create operator config dir");
+    let mut args = super::serve_fixture::serve_args(bind, data_dir, config_dir);
+    args.node_config = Some(node_file);
+    // The beacon listener binds only when a `Vm` driver is composed, so the boot carries the host
+    // VMM and beacon ports, as the sibling VM tests do.
+    let handle = super::serve_fixture::serve_with_vm(
+        args,
+        super::serve_fixture::DataplaneChoice::Sim,
+        super::serve_fixture::VmPorts {
+            vmm: std::sync::Arc::new(overdrive_sim::SimVmm::new(std::sync::Arc::new(
+                overdrive_sim::adapters::clock::SimClock::new(),
+            ))),
+            beacon: std::sync::Arc::new(overdrive_host::VsockBeaconIo::new()),
+        },
+    )
+    .await
+    .expect("a valid node file boots");
+    let bound = handle.vsock_ports();
+    handle.shutdown().await.expect("clean shutdown");
+    let flow = GuestFlowPorts::new(VsockPort::new(47_202), VsockPort::new(47_203))
+        .expect("valid flow ports");
+    assert_eq!(bound.flow, flow, "the [vsock] flow ports in the file must be the bound ports");
+    assert_eq!(
+        bound.beacon,
+        Some(VsockPort::new(47_201)),
+        "the [vsock] beacon_port in the file must be the bound beacon port"
+    );
+}
+
+/// AC-2: the node id in the file is the node placement targets: a deployed workload's allocation
+/// is on `edge-1`, not on a hard-coded `local`.
+/// CONTRACT_SHAPE: bounded-change (the allocation's node; nothing else is promised).
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+async fn a_deployed_workloads_allocation_is_placed_on_the_nodes_configured_id() {
+    let boot = boot_with_node_file("[node]\nid = \"edge-1\"\n").await;
+    let config = config_path(boot.tmp.path());
+    let handle = boot.result.expect("a valid node file boots");
+    let spec = boot.tmp.path().join("payments.toml");
+    std::fs::write(
+        &spec,
+        "id = \"payments\"\nreplicas = 1\n\n[resources]\ncpu = '500m'\nmemory = '512MiB'\n\n\
+         [vm]\ncommand = \"/bin/true\"\nargs = []\nkernel = \"/kernel\"\nrootfs = \"/rootfs\"\n",
+    )
+    .expect("write spec");
+    overdrive_cli::commands::deploy::deploy(DeployArgs { spec, config_path: config.clone() })
+        .await
+        .expect("deploy");
+    let mut rows = Vec::new();
+    for _ in 0..150 {
+        let described = overdrive_cli::commands::workload::describe(DescribeArgs {
+            id: "payments".to_owned(),
+            config_path: config.clone(),
+        })
+        .await
+        .expect("describe");
+        rows = described.snapshot.rows;
+        if !rows.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    handle.shutdown().await.expect("clean shutdown");
+    assert!(!rows.is_empty(), "the deployed workload must be given an allocation");
+    assert!(
+        rows.iter().all(|row| row.node_id == "edge-1"),
+        "every allocation must be placed on the configured node id edge-1: {rows:?}"
     );
 }

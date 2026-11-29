@@ -577,18 +577,19 @@ fn next_reclaim_evaluation_at(
 // (ADR-0086 S3). Read through `HydrationContext`, never a concrete `AppState`.
 // ---------------------------------------------------------------------------
 
-/// Phase 1 single-node baseline. Returns one `local` node with abundant
-/// capacity. Phase 2+ replaces this with a real node-registration handler.
-fn baseline_nodes_phase1() -> BTreeMap<NodeId, Node> {
+/// Phase 1 single-node baseline. Returns the one node this process serves
+/// (the resolved node id from `HydrationContext`) with abundant capacity.
+/// Phase 2+ replaces this with a real node-registration handler.
+fn baseline_nodes_phase1(node_id: &NodeId) -> BTreeMap<NodeId, Node> {
     let mut nodes = BTreeMap::new();
     #[allow(clippy::expect_used)]
     let node = Node::new(NodeSpecInput {
-        id: "local".to_string(),
+        id: node_id.to_string(),
         region: "local".to_string(),
         cpu: CpuQuantity::from_millis(4_000),
         memory: ByteSize::new(8 * 1024 * 1024 * 1024),
     })
-    .expect("baseline 'local' node spec is valid");
+    .expect("baseline node spec is valid");
     nodes.insert(node.id.clone(), node);
     nodes
 }
@@ -693,7 +694,7 @@ async fn hydrate_workload_lifecycle_desired(
         read_job(ctx, workload_id).await?;
     let desired_to_stop = stop_intent_present(ctx, workload_id).await?;
     let generation = generation_value(ctx, workload_id).await?;
-    let nodes = baseline_nodes_phase1();
+    let nodes = baseline_nodes_phase1(ctx.node_id);
     let workload_kind = read_workload_kind(ctx, workload_id).await?;
     let service_spec_digest =
         if workload_kind == WorkloadKind::Service { intent_digest } else { None };
@@ -746,7 +747,7 @@ async fn hydrate_workload_lifecycle_actual(
     };
     let allocation_ids = allocations.keys().cloned().collect::<Vec<_>>();
     let guest_attachments = ctx.guest_attachments.observe(&allocation_ids);
-    let nodes = baseline_nodes_phase1();
+    let nodes = baseline_nodes_phase1(ctx.node_id);
     let workload_kind = read_workload_kind(ctx, workload_id).await?;
     let (_, intent_digest, _, _) = read_job(ctx, workload_id).await?;
     let service_spec_digest =
@@ -2979,7 +2980,7 @@ mod baseline_nodes_tests {
     /// value distinguishes every variant.
     #[test]
     fn baseline_nodes_phase1_pins_local_node_capacity() {
-        let nodes = baseline_nodes_phase1();
+        let nodes = baseline_nodes_phase1(&NodeId::new("local").expect("valid NodeId"));
         assert_eq!(nodes.len(), 1, "phase 1 baseline must have exactly one node");
 
         let local_id = NodeId::new("local").expect("valid NodeId");
@@ -2995,6 +2996,17 @@ mod baseline_nodes_tests {
             8_589_934_592_u64,
             "memory must be exactly 8 GiB = 8589934592 bytes",
         );
+    }
+
+    /// The baseline node is the node this process serves: a resolved id other
+    /// than `local` is the only node placement can target.
+    #[test]
+    fn baseline_nodes_phase1_names_the_resolved_node_id() {
+        let edge = NodeId::new("edge-1").expect("valid NodeId");
+        let nodes = baseline_nodes_phase1(&edge);
+
+        assert_eq!(nodes.keys().collect::<Vec<_>>(), vec![&edge]);
+        assert_eq!(nodes[&edge].id, edge);
     }
 }
 

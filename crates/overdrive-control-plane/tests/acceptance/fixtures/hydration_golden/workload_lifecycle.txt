@@ -41,10 +41,10 @@ WorkloadLifecycle(
         generation: 0,
         nodes: {
             NodeId(
-                "local",
+                "writer-1",
             ): Node {
                 id: NodeId(
-                    "local",
+                    "writer-1",
                 ),
                 region: Region(
                     "local",
@@ -86,10 +86,10 @@ WorkloadLifecycle(
         generation: 0,
         nodes: {
             NodeId(
-                "local",
+                "writer-1",
             ): Node {
                 id: NodeId(
-                    "local",
+                    "writer-1",
                 ),
                 region: Region(
                     "local",

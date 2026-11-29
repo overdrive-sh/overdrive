@@ -80,17 +80,17 @@ pub struct VmPorts {
     pub beacon: Arc<dyn BeaconIo>,
 }
 
-/// The node configuration file every test `serve` names: kernel-assigned
-/// vsock listener ports (PORTS-CONFIG), the one operator source of the ports.
-const KERNEL_ASSIGNED_VSOCK_NODE_FILE: &str =
-    "[vsock]\nbeacon_port = 0\nflow_stream_port = 0\nflow_control_port = 0\n";
-
-/// Writes the kernel-assigned-vsock node configuration file into `config_dir`
-/// and returns its path.
-pub fn kernel_assigned_vsock_node_file(config_dir: &std::path::Path) -> PathBuf {
+/// Writes the node configuration file every test `serve` names into
+/// `config_dir` and returns its path: kernel-assigned vsock listener ports
+/// (PORTS-CONFIG), the one operator source of the ports.
+fn kernel_assigned_vsock_node_file(config_dir: &std::path::Path) -> PathBuf {
     std::fs::create_dir_all(config_dir).expect("create operator config dir");
     let path = config_dir.join("node.toml");
-    std::fs::write(&path, KERNEL_ASSIGNED_VSOCK_NODE_FILE).expect("write the node file");
+    std::fs::write(
+        &path,
+        "[vsock]\nbeacon_port = 0\nflow_stream_port = 0\nflow_control_port = 0\n",
+    )
+    .expect("write the node file");
     path
 }
 

@@ -18,7 +18,9 @@ use std::time::Duration;
 
 use overdrive_control_plane::error::ControlPlaneError;
 use overdrive_control_plane::node_adapters::NodeAdapters;
-use overdrive_control_plane::{ServerConfig, ServerHandle, load_node_config, run_server};
+use overdrive_control_plane::{
+    BoundVsockPorts, ServerConfig, ServerHandle, load_node_config, run_server,
+};
 use overdrive_core::guest_network::ServeShutdownRequest;
 use overdrive_core::id::PublicCertifiedKeyId;
 use overdrive_core::traits::cgroup_fs::CgroupFs;
@@ -132,6 +134,13 @@ impl ServeHandle {
     #[must_use]
     pub const fn endpoint(&self) -> &Url {
         &self.endpoint
+    }
+
+    /// PORTS-CONFIG (ADR-0218): the ports this server's node-global vsock
+    /// listeners bound, as `ServerHandle::vsock_ports` reports them.
+    #[must_use]
+    pub fn vsock_ports(&self) -> BoundVsockPorts {
+        self.inner.vsock_ports()
     }
 
     /// Wait for the retained shared guest-network owner to request shutdown.

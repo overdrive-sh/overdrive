@@ -4011,6 +4011,14 @@ async fn boot_server(
         guest_dns,
         gateway: gateway_adapters,
     } = boot;
+    // ND-10: the node's id is one resolved value (`[node] id`, default
+    // `local`); every consumer below takes this value.
+    let node_id = overdrive_worker::resolve_node_id(&config.node).map_err(|e| {
+        error::ControlPlaneError::Validation {
+            message: format!("invalid node id: {e}"),
+            field: Some("node.id".to_owned()),
+        }
+    })?;
     // Boot step 1 for a supplied owner (D-8, "Entry points and the supplied
     // owner"). A composed owner's step 1 is phase 1, which its caller ran over
     // the seam before this function (`run_server`, the composed rig).
@@ -4026,14 +4034,6 @@ async fn boot_server(
     // `crates/overdrive-control-plane/tests/integration/cgroup_isolation/`
     // and `crates/overdrive-worker/tests/integration/`).
 
-    // ND-10: the node's id is one resolved value (`[node] id`, default
-    // `local`); every consumer below takes this value.
-    let node_id = overdrive_worker::resolve_node_id(&config.node).map_err(|e| {
-        error::ControlPlaneError::Validation {
-            message: format!("invalid node id: {e}"),
-            field: Some("node.id".to_owned()),
-        }
-    })?;
     // Per ADR-0025 step 5 (amended by ADR-0029): the worker subsystem
     // writes the local node's `NodeHealthRow` to the ObservationStore
     // BEFORE the listener binds. A failure here refuses the boot per

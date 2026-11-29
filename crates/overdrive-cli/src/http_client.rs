@@ -166,8 +166,9 @@ pub enum CliError {
     },
 }
 
-/// The operator-facing text of [`CliError::NodeConfiguration`]: an unreadable
-/// file reads "cannot be read", a refused section names itself and its key.
+/// The operator-facing text of [`CliError::NodeConfiguration`]: a file-level
+/// refusal carries its own cause ("cannot be read: ..." or "is not valid
+/// TOML: ..."), a refused section names itself and its key.
 fn node_configuration_text(
     path: &std::path::Path,
     section: Option<&str>,
@@ -176,7 +177,7 @@ fn node_configuration_text(
 ) -> String {
     let path = path.display();
     match (section, key) {
-        (None, _) => format!("node configuration {path}: cannot be read: {cause}"),
+        (None, _) => format!("node configuration {path}: {cause}"),
         (Some(section), None) => {
             format!("node configuration {path}: invalid [{section}] section: {cause}")
         }
