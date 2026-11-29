@@ -1,0 +1,73 @@
+### host (L0): uname -r = 7.0.0-38-generic; CH = cloud-hypervisor v56.0.0
+### host sysfs kvm_amd.nested = 1
+### L0 ioctl (read-only):
+[host] uname -r = 7.0.0-38-generic
+[host] sysfs kvm_amd.nested = 1
+[host] sysfs kvm_intel.nested = <No such file or directory (os error 2)>
+[host] leaf 0x1 ecx = 0xf7fa3203
+[host] leaf 0x80000001 ecx = 0x00c003f7
+[host] KVM_GET_SUPPORTED_CPUID nent=67 VMX(1:ECX[5])=Some(0) SVM(0x80000001:ECX[2])=Some(1)
+### L1 experiment:
+# host kernel_release=7.0.0-38-generic ch=/usr/local/bin/cloud-hypervisor
+# L1 exec result: Ok(0)
+===== L1 console =====
+[    0.609705] RAS: Correctable Errors collector initialized.
+== L1 start; uname -r = 7.0.0-38-generic
+===== kvm_amd nested=1 =====
+insmod /lib/nv/irqbypass.ko '' ok
+insmod /lib/nv/ccp.ko '' ok
+insmod /lib/nv/kvm.ko '' ok
+[    0.878712] kvm_amd: Nested Virtualization enabled
+[    0.878800] kvm_amd: Nested Paging enabled
+insmod /lib/nv/kvm-amd.ko 'nested=1' ok
+[L1 n=1] uname -r = 7.0.0-38-generic
+[L1 n=1] sysfs kvm_amd.nested = 1
+[L1 n=1] sysfs kvm_intel.nested = <No such file or directory (os error 2)>
+[L1 n=1] leaf 0x1 ecx = 0xf7fa3203
+[L1 n=1] leaf 0x80000001 ecx = 0x00c003f7
+[L1 n=1] KVM_GET_SUPPORTED_CPUID nent=67 VMX(1:ECX[5])=Some(0) SVM(0x80000001:ECX[2])=Some(1)
+[n1-on] launching L2: /usr/bin/cloud-hypervisor --cpus boot=1,nested=on
+[n1-on] CH exit after 1.803066203s: Some(ExitStatus(unix_wait_status(0)))
+[n1-on] CH stdout: 
+[n1-on] CH stderr: 
+[n1-on] L2 serial log:
+[    1.037749] RAS: Correctable Errors collector initialized.
+L2-GUEST uname -r = 7.0.0-38-generic
+L2-GUEST has svm=true vmx=false hypervisor=true
+L2-GUEST /dev/kvm exists=false
+[n1-off] launching L2: /usr/bin/cloud-hypervisor --cpus boot=1
+[n1-off] CH exit after 1.808248867s: Some(ExitStatus(unix_wait_status(0)))
+[n1-off] CH stdout: 
+[n1-off] CH stderr: 
+[n1-off] L2 serial log:
+[    1.004296] RAS: Correctable Errors collector initialized.
+L2-GUEST uname -r = 7.0.0-38-generic
+L2-GUEST has svm=false vmx=false hypervisor=true
+L2-GUEST /dev/kvm exists=false
+rmmod kvm_amd ok
+rmmod kvm ok
+===== kvm_amd nested=0 =====
+insmod /lib/nv/irqbypass.ko '': File exists (os error 17)
+insmod /lib/nv/ccp.ko '': File exists (os error 17)
+insmod /lib/nv/kvm.ko '' ok
+[    5.486729] kvm_amd: Nested Paging enabled
+insmod /lib/nv/kvm-amd.ko 'nested=0' ok
+[L1 n=0] uname -r = 7.0.0-38-generic
+[L1 n=0] sysfs kvm_amd.nested = 0
+[L1 n=0] sysfs kvm_intel.nested = <No such file or directory (os error 2)>
+[L1 n=0] leaf 0x1 ecx = 0xf7fa3203
+[L1 n=0] leaf 0x80000001 ecx = 0x00c003f3
+[L1 n=0] KVM_GET_SUPPORTED_CPUID nent=67 VMX(1:ECX[5])=Some(0) SVM(0x80000001:ECX[2])=Some(0)
+[n0-on] launching L2: /usr/bin/cloud-hypervisor --cpus boot=1,nested=on
+[n0-on] CH exit after 1.809993735s: Some(ExitStatus(unix_wait_status(0)))
+[n0-on] CH stdout: 
+[n0-on] CH stderr: 
+[n0-on] L2 serial log:
+[    0.970416] RAS: Correctable Errors collector initialized.
+L2-GUEST uname -r = 7.0.0-38-generic
+L2-GUEST has svm=false vmx=false hypervisor=true
+L2-GUEST /dev/kvm exists=false
+rmmod kvm_amd ok
+rmmod kvm ok
+== L1 done
+### driver exit: 0

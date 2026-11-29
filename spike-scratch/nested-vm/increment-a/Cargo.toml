@@ -1,0 +1,18 @@
+# Throwaway V-1 probe: nested=on through the production confinement path.
+# Self-contained workspace; links production crates by path only; edits none.
+[package]
+name = "nested-launch"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "launch"
+path = "src/main.rs"
+
+[dependencies]
+overdrive-testing = { path = "../../../crates/overdrive-testing" }
+overdrive-core = { path = "../../../crates/overdrive-core" }
+libc = "0.2"
+
+[workspace]

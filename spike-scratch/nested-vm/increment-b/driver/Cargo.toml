@@ -1,0 +1,12 @@
+# Throwaway V-2/V-3 driver: boots one nested-capable L1 guest through the production guest kit.
+[package]
+name = "nvdriver"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+overdrive-testing = { path = "../../../../crates/overdrive-testing" }
+tempfile = "3"
+
+[workspace]

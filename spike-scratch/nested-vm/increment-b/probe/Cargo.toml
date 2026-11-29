@@ -1,0 +1,11 @@
+# Throwaway V-2/V-3 probe: KVM_GET_SUPPORTED_CPUID vs kvm_{amd,intel}.nested; static musl binary.
+[package]
+name = "nvprobe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+libc = "0.2"
+
+[workspace]
