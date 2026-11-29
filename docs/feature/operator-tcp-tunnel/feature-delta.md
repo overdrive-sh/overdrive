@@ -360,7 +360,7 @@ Minted J-OPS-006 (not elevated); persona Ana extended; walking skeleton = slice 
 
 ## Wave: DESIGN / [REF] Reading checklist
 
-> Status: DESIGN authored by Morgan (nw-solution-architect), PROPOSE mode, 2026-11-29. **DD-1 to DD-8 are APPROVED by the user (2026-11-29)** (`.claude/rules/design.md`); the design is ready for independent DESIGN review. Contract-shaping validation V1-V4 has run (findings under `spike/`) and the Quint model `specs/quint/operator-tunnel/` is checked; `nwave-ai outcomes check-delta` was not run. Issues #317 and #269 were verified open by the user's ruling (see Scope limitations).
+> Status: DESIGN authored by Morgan (nw-solution-architect), PROPOSE mode, 2026-11-29. **DD-1 to DD-9 are APPROVED by the user (2026-11-29)** (`.claude/rules/design.md`); the design is ready for independent DESIGN review. Contract-shaping validation V1-V4 has run (findings under `spike/`) and the Quint model `specs/quint/operator-tunnel/` is checked; `nwave-ai outcomes check-delta` was not run. Issues #317 and #269 were verified open by the user's ruling (see Scope limitations).
 
 - ✓ `CLAUDE.md`, `.claude/rules/{design,rust,testing,development,reconcilers,workflows}.md` (testing.md § "Classify external execution", § "Test placement", § "Quint conformance" read)
 - ✓ `docs/product/architecture/brief.md` (section map; `## Application Architecture` head), `c4-diagrams.md` (head)
@@ -373,7 +373,7 @@ Minted J-OPS-006 (not elevated); persona Ana extended; walking skeleton = slice 
 
 - A VMM exit resets the host vsock: `vendors/linux/drivers/vhost/vsock.c:721-768 @ v7.0` (`vhost_vsock_reset_orphans` sets `sk_err = ECONNRESET`, `:749`). Half-close is the existing `shutdown_write` contract (ADR-0173).
 - The owner's CID entry carries the allocation id: `guest_network/dial.rs:80-83` (`entry.alloc`); `flow_owner.rs:886` (`GuestLeaseObservation.leases`).
-- The existing by-address `dial` is a two-lock shape (ADR-0369 Context).
+- The existing by-address `dial` (`guest_network/dial.rs:52-100`) resolves the CID and checks `CidPhase::Active` and the declared port under one state-lock acquisition, drops it, then re-acquires it for admission (quiescence, session, quota, node slot) with no recheck of phase, ports or `entry.alloc`; a retire between the two locks admits leg-S or the VM probe runner to a guest that is no longer Active or no longer declares the port (rust.md § "Check-and-act must be atomic"). DD-9 removes this shape.
 
 ## Wave: DESIGN / [REF] Decisions (all APPROVED by the user, 2026-11-29)
 
@@ -387,8 +387,9 @@ Minted J-OPS-006 (not elevated); persona Ana extended; walking skeleton = slice 
 | DD-6 | The tunnel dials **by allocation** through a new narrow port `GuestAllocationDial` that the guest-flow owner implements, closing the stale-`workload_addr` hazard in the owner's serialized admission (defence-in-depth severity, measured by V4); the handler selects the newest Running allocation deterministically from observation rows, `--alloc` overrides the selection, and the dial is one attempt. | Q5, V4 | ADR-0369 | APPROVED (2026-11-29) |
 | DD-7 | Any declared TCP listener of a VM Service is tunnelable; no spec field is added; the owner and the handler both refuse an undeclared port. | Q4 | ADR-0370 | APPROVED (2026-11-29) |
 | DD-8 | A `TunnelSupervisor` owned by the server admits each session for its selected allocation before the dial and tracks it under a cooperative cancellation token; `ServerHandle::shutdown` cancels it and waits until no session is live as its first stage (no timeout that leaves sessions live); a Service stop ends sessions through the owner's existing abort. Each session has a 1 s `END` deadline. | Q6 (teardown) | ADR-0371 | APPROVED (2026-11-29) |
+| DD-9 | `GuestStreamDial::dial` performs resolution, the Active and declared-port checks and admission in one lock acquisition, the same atomicity C4 pins for `dial_allocation`; no public API change (the `GuestStreamDial` signature and documented contract are unchanged; the contract's "serialized admission" now holds in the implementation). User scope ruling folding the fix into this feature's DELIVER work. | user ruling | none (internal structure) | APPROVED (2026-11-29) |
 
-The user approved DD-1 to DD-8 on 2026-11-29; this table is the stable ID list.
+The user approved DD-1 to DD-9 on 2026-11-29; this table is the stable ID list.
 
 ### Consequences the user is asked to accept (not separate decisions)
 
@@ -409,6 +410,7 @@ The user approved DD-1 to DD-8 on 2026-11-29; this table is the stable ID list.
 | `GuestAllocationDial` port | `overdrive-core/src/guest_transport/dial.rs` | Driving port: dial an allocation's declared TCP port | New trait beside `GuestStreamDial` |
 | `GuestStream::into_split` | `overdrive-core` + three `GuestStreamIo` impls (host flow_io, sim flow_io, `OwnerObservedStream`) + `SimGuestStreamDial` | Owned read/write halves | EXTEND |
 | Owner `dial_allocation` | `overdrive-control-plane/src/guest_network/dial.rs`, `OwnerDial`, `overdrive-sim` | Same admission order as `dial`, resolved by allocation | EXTEND (shared internals with `dial`) |
+| Owner by-address `dial` | `overdrive-control-plane/src/guest_network/dial.rs` (`:52-100`) | Resolve CID, check Active and declared port, and admit (quiescence, session, quota, node slot) in one lock acquisition (DD-9); signature and contract unchanged | CHANGE (internal) |
 | `ControlPlaneError::Tunnel(TunnelRefusal)` | `error.rs` | Typed refusals mapped by `to_response` | EXTEND |
 
 Style: modular monolith, ports-and-adapters, unchanged. Team boundary: single team; Conway check not triggered. Paradigm: object-oriented (CLAUDE.md); the pure functions are free functions, the shell is the handler and the supervisor.
@@ -804,4 +806,4 @@ No third-party service. Consumers outside the repo: OpenSSH `ssh`/`scp` and `her
 
 ## Wave: DESIGN / [REF] Handoff
 
-Status: DD-1 to DD-8 approved 2026-11-29; ready for independent DESIGN review, which gates DISTILL and DEVOPS. Platform-architect (DEVOPS): no new infrastructure; no new listener (D4); OpenAPI regenerated; EDD captures need a guest image with sshd (and herdr for K6) on the Metal box. DISTILL: acceptance designer owns scenario bodies per testing.md; boundary scenarios above; Quint driver after the model exists. Slice mapping: slice 01 needs DD-1, DD-2, DD-3, DD-4 (building the walking skeleton on a serial relay and replacing it in slice 02 would be rework), DD-6, DD-7; slice 02 proves DD-4 under bulk/concurrent load (V1 is evidence, not coverage: the early-responder case and bulk sha256 need their own test); slice 03 DD-8; slice 04 the refusal table and selection rules.
+Status: DD-1 to DD-9 approved 2026-11-29; ready for independent DESIGN review, which gates DISTILL and DEVOPS. Platform-architect (DEVOPS): no new infrastructure; no new listener (D4); OpenAPI regenerated; EDD captures need a guest image with sshd (and herdr for K6) on the Metal box. DISTILL: acceptance designer owns scenario bodies per testing.md; boundary scenarios above; Quint driver after the model exists. Slice mapping: slice 01 needs DD-1, DD-2, DD-3, DD-4 (building the walking skeleton on a serial relay and replacing it in slice 02 would be rework), DD-6, DD-7; slice 02 proves DD-4 under bulk/concurrent load (V1 is evidence, not coverage: the early-responder case and bulk sha256 need their own test); slice 03 DD-8; slice 04 the refusal table and selection rules. DD-9: DISTILL covers it with a regression test that drives a retire between resolution and admission through the owner's existing driving ports and fails on today's code; it belongs with the first slice that touches the owner dial, or as a precursor step, and DISTILL/DELIVER place it.
