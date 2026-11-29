@@ -36,7 +36,6 @@ fn an_absent_vsock_section_takes_the_default_ports() {
 /// the kernel to assign them.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the [vsock] ports in the file must be the node's listener ports")]
 fn a_vsock_section_sets_the_listener_ports() {
     let named = parse_vsock_section(
         "[vsock]\nbeacon_port = 2000\nflow_stream_port = 2001\nflow_control_port = 2002\n",
@@ -58,7 +57,6 @@ fn a_vsock_section_sets_the_listener_ports() {
 /// listener ports in file order.
 /// CONTRACT_SHAPE: pure-function. Evidence layer 1: property-based.
 #[test]
-#[should_panic(expected = "any three distinct fixed ports above 1023 must round-trip")]
 fn property_any_three_distinct_fixed_ports_round_trip() {
     let config =
         ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() };
@@ -83,7 +81,6 @@ fn property_any_three_distinct_fixed_ports_round_trip() {
 /// names both; `Mixed` names `vsock`.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "a refused [vsock] section must be a Validation error")]
 fn sad_each_refused_vsock_section_names_the_key_at_fault() {
     let cases: [(&str, &str, &str); 6] = [
         ("reserved beacon port", "[vsock]\nbeacon_port = 80\n", "vsock.beacon_port"),
@@ -134,7 +131,6 @@ fn sad_each_refused_vsock_section_names_the_key_at_fault() {
 /// AC-3 (Sad): a `[vsock]` value of the wrong type is refused, not defaulted.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "a [vsock] port of the wrong type must be refused")]
 fn sad_a_vsock_port_of_the_wrong_type_is_refused() {
     for text in [
         "[vsock]\nbeacon_port = \"2000\"\n",

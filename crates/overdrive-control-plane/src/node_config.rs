@@ -1,14 +1,16 @@
 //! The node configuration file loader (ADR-0370, GH #327).
 //!
-//! SCAFFOLD: true. RED scaffold created by the nested-virtualization DISTILL
-//! wave. Every signature below is pinned by the feature-delta interface
-//! contract ("Node configuration file"); the bodies are inert until DELIVER
-//! implements them, so an acceptance test asserting the file's effect fails
-//! for the right reason (the value did not take effect).
+//! SCAFFOLD: true for `load_node_config` only. Its RED scaffold was created by
+//! the nested-virtualization DISTILL wave; the signature is pinned by the
+//! feature-delta interface contract ("Node configuration file") and the body is
+//! inert until DELIVER implements it. `parse_vsock_section` is implemented.
 
 use std::path::{Path, PathBuf};
 
-use overdrive_core::guest_transport::NodeVsockPortConfig;
+use overdrive_core::guest_transport::{
+    NodeVsockPortConfig, NodeVsockPortConfigError, VsockListenPort,
+};
+use overdrive_core::vm::config::VsockPort;
 
 use crate::ServerConfig;
 use crate::error::ControlPlaneError;
@@ -43,12 +45,69 @@ pub async fn load_node_config(
     Ok(base)
 }
 
+/// The `[vsock]` table: each key is one listener's port; an absent key keeps
+/// that listener's ADR-0218 default. `0` asks the kernel to assign the port.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawVsockSection {
+    #[serde(rename = "beacon_port")]
+    beacon: Option<u32>,
+    #[serde(rename = "flow_stream_port")]
+    flow_stream: Option<u32>,
+    #[serde(rename = "flow_control_port")]
+    flow_control: Option<u32>,
+}
+
+/// The whole file, read only for `[vsock]`; sibling sections belong to their
+/// own parsers.
+#[derive(Debug, Default, serde::Deserialize)]
+struct RawNodeFile {
+    #[serde(default)]
+    vsock: RawVsockSection,
+}
+
+fn listen_port(configured: Option<u32>, default: VsockListenPort) -> VsockListenPort {
+    match configured {
+        None => default,
+        Some(0) => VsockListenPort::KernelAssigned,
+        Some(port) => VsockListenPort::Fixed(VsockPort::new(port)),
+    }
+}
+
+fn vsock_validation(field: &str, message: String) -> ControlPlaneError {
+    ControlPlaneError::Validation { message, field: Some(field.to_owned()) }
+}
+
+fn refused_field(error: &NodeVsockPortConfigError) -> String {
+    match error {
+        NodeVsockPortConfigError::Reserved { listener, .. }
+        | NodeVsockPortConfigError::PortAny { listener } => {
+            format!("vsock.{listener}_port")
+        }
+        NodeVsockPortConfigError::Collision { second, .. } => format!("vsock.{second}_port"),
+        NodeVsockPortConfigError::Mixed => "vsock".to_owned(),
+    }
+}
+
 /// Parse the `[vsock]` section into the node's listener ports.
+///
+/// An absent section, or an absent key, keeps the ADR-0218 default
+/// (1234 / 1240 / 1243); `0` asks the kernel to assign the port.
 ///
 /// # Errors
 ///
-/// Never, until DELIVER implements the parse.
-#[allow(clippy::unnecessary_wraps, reason = "RED scaffold: the pinned signature is fallible")]
-pub fn parse_vsock_section(_toml_input: &str) -> Result<NodeVsockPortConfig, ControlPlaneError> {
-    Ok(NodeVsockPortConfig::default())
+/// [`ControlPlaneError::Validation`] naming the `[vsock]` key at fault (the
+/// section for a mixed set) when the text is not TOML, a key is unknown or of
+/// the wrong type, or the ports are refused by [`NodeVsockPortConfig::new`].
+pub fn parse_vsock_section(toml_input: &str) -> Result<NodeVsockPortConfig, ControlPlaneError> {
+    let file: RawNodeFile =
+        toml::from_str(toml_input).map_err(|e| vsock_validation("vsock", e.to_string()))?;
+    let default = NodeVsockPortConfig::default();
+    let raw = file.vsock;
+    NodeVsockPortConfig::new(
+        listen_port(raw.beacon, default.beacon()),
+        listen_port(raw.flow_stream, default.flow_stream()),
+        listen_port(raw.flow_control, default.flow_control()),
+    )
+    .map_err(|e| vsock_validation(&refused_field(&e), e.to_string()))
 }
