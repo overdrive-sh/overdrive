@@ -4,7 +4,8 @@
 
 **Accepted** 2026-11-18 (decisions W-1, W-2 and W-4 of the node-local persistent volume feature, GH #348; user rulings of 2026-11-18: option A
 for W-1 and W-2 and option 2 for W-4; the visible waiting state is the user's ruling of the same day on the admission handling of ADR-0338).
-The derivation of item 1 is **Accepted** 2026-11-19 by user ruling (H2, option A). This ADR is not implemented and is stated in the present
+The derivation of item 1 is **Accepted** 2026-11-19 by user ruling (H2, option A), and its single shared start decision by user approval of
+2026-11-29 (H4). This ADR is not implemented and is stated in the present
 tense.
 
 ## Context
@@ -23,9 +24,13 @@ the pool's occupancy; nothing is persisted for it.**
 
 1. **Derivation.** The wait holds iff the workload's start is blocked **only** by capacity: intent says run, nothing is running or launching,
    the current allocation holds no guest-network lease, the pool is at its cap, and the reconciler would otherwise emit a placement or a
-   restart. "Would otherwise emit" is one pure predicate, shared with the reconciler's own rules and built from the same helpers
-   (`current_alloc`, the restart decision, the generation-pending rule of ADR-0335 with its finished-Job exception, the operator-stop veto and
-   the Job natural-exit fence), so the display cannot call a workload waiting that the reconciler has finished with, or the reverse. Blocked for
+   restart. "Would otherwise emit" is not a second encoding of the reconciler's rules: the reconciler and the predicate derive from ONE pure
+   start decision that answers, for a workload, no start, start, or start blocked only by capacity, applying the start rules in the
+   reconciler's order (`current_alloc`, the restart decision, the generation-pending rule of ADR-0335 with its finished-Job exception, the
+   operator-stop veto read on the newest row that ran, and the Job natural-exit fence). `WorkloadLifecycle::reconcile` maps that answer to
+   actions, and `start_blocked_only_by_capacity` is the answer "blocked by capacity". The capacity input is computed during hydration, so
+   `reconcile` stays pure. The display therefore cannot call a workload waiting that the reconciler has finished with, or the reverse. The
+   shared decision function is internal structure and is the crafter's; only the public predicate is pinned. Blocked for
    good, and never a wait: a Job whose rows carry a terminal claim, a `BackoffExhausted` workload, and an operator-stopped workload, each
    with no generation pending. Waiting at the cap: a restarted workload (a generation is pending), `Stopped{LivenessProbe}`,
    `Stopped{SystemGc}` and a crashed row under budget. The Draining test reads the current row only, as the reconciler's does
@@ -61,6 +66,11 @@ Exact wire, rendering, derivation and test obligations: feature delta § "Operat
 - **A handler-local conjunct list ("the current allocation carries no terminal", and so on).** Rejected: it restates the reconciler's rules in a
   second place and drifts. A restarted workload whose current row is an operator-stopped or exhausted row waits at the cap, and a
   conjunct about `terminal` calls it finished; the shared predicate removes the class.
+- **Two encodings of the start rules bound by agreement properties (the shape `restart_after_failure` has).** Rejected (H4): the predicate
+  re-implemented the rules and only proptests kept it in step. They did not: for a Service whose current row is an abandoned launch
+  (`LaunchSuperseded` or `LaunchLostWithControlPlane`), whose newest row that ran is operator-stopped, with no generation pending, the
+  reconciler vetoes the start (it reads the stop from the newest row that ran) and the predicate read the current row and said waiting, so
+  `describe` would show a wait forever. One shared decision removes the class.
 - **Exclude issued allocation ids that hold a lease from the over-report window.** Rejected: more handler reads for a window that is bounded,
   self-clearing and only at the cap (Consequences).
 - **A "since" shown only where an input exists (a restart).** Rejected (W-1): right for a restart, absent for a first placement.

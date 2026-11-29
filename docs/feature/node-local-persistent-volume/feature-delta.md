@@ -58,7 +58,7 @@ Every overlapping component, with contract shape, universe and the crafter's ass
 | `VmReclamation` / `VmHostState` | Unchanged; volumes are not on its clone, run-dir or scope surfaces | pure-function plan | n/a | acceptance test: a reclamation pass leaves the volume untouched |
 | `WorkloadLifecycle` | Unchanged except the three `VmPayload` projection sites | pure-function `reconcile` | none | existing ESR/DST invariants |
 | `action_shim` `StartAllocation` / `RestartAllocation` pre-driver failure arms (SVID issuance; empty registry in restart) | Extend: write a typed `Failed` row, release the lease, return a failed teardown after the row (§ Launch outcomes) | bounded-change | the failed id's one allocation row and its guest lease; nothing else | shim tests at the driven ports; the seeded invariant's pre-driver fault dimension |
-| `WorkloadLifecycle` restart-pending rule (`generation_replacement_pending`) and the capacity predicate `start_blocked_only_by_capacity` | New helper (replaces three inline expressions) and new predicate, both pure and in `overdrive-reconcilers`, beside `current_alloc` and `restart_after_failure` | pure-function | none | proptests over `(rows, view, generation)`; the agreement properties of the waiting-state section |
+| `WorkloadLifecycle` restart-pending rule (`generation_replacement_pending`) and the capacity predicate `start_blocked_only_by_capacity` | New helper (replaces three inline expressions) and new predicate, both pure and in `overdrive-reconcilers`, beside `current_alloc` and `restart_after_failure` | pure-function | none | proptests over `(rows, view, generation)`; the agreement properties of the waiting-state section, kept as a regression check on the mapping from the one shared start decision (H4) |
 | `compose_vm_driver` / `run_server` | Extend: compose and probe the volume pool first, pass it to the driver | bounded-change | boot events, driver registry | boot test with a broken substrate |
 | `prepare_confined_paths` | Extend: chown the volume node | bounded-change | that node only; no operator artifact's mode widens | `stat` assertions |
 | `AllocStatusResponse`, `render::workload_describe` | Extend: volume size, capacity wait | pure-function | none | render golden tests |
@@ -1709,9 +1709,17 @@ response's `capacity_wait` (`CapacityWait { resource, held, cap }`) and nothing 
 dev-dependency. The rendered `Waiting` line and the emptied `empty_state_message` are pinned by the `overdrive-cli` render tests over a
 hand-built snapshot.
 
-**The derivation: one pure predicate shared with the reconciler (H2).** The wait is "this workload's start is blocked **only** by capacity",
-computed by one pure function in `overdrive-reconcilers`, beside `current_alloc`, `restart_after_failure` and `generation_replacement_pending`,
-and built from them:
+**The derivation: one pure start decision shared with the reconciler (H2, H4).** The wait is "this workload's start is blocked **only** by
+capacity". It is not a second encoding of the reconciler's start rules. The reconciler and the predicate derive from ONE pure start
+decision in `overdrive-reconcilers`, beside `current_alloc`, `restart_after_failure` and `generation_replacement_pending`. For a workload
+that decision answers exactly one of three things: no start; start; start blocked only by capacity. It applies the reconciler's start rules
+in their order (the list below). `WorkloadLifecycle::reconcile` maps the answer to actions: no start emits nothing, start emits the placement
+or restart, and a start blocked only by capacity emits nothing (the occupancy gate). `start_blocked_only_by_capacity` is the answer "start
+blocked only by capacity". The capacity input (pool occupancy and leases, `GuestAttachmentObservation`) is computed during hydration as today,
+so `reconcile` stays pure and the predicate stays a pure function of its arguments. The reconciler and the predicate can no longer encode the
+start rules separately, so they cannot disagree: the agreement properties become a regression check on the mapping, not the mechanism that
+keeps two encodings in step. The shared decision function is internal structure: its name, signature and module placement are the crafter's
+(`CLAUDE.md` § "Implement to the design"), and nothing in the interface contract pins them. Only the public predicate is pinned:
 
 ```
 pub fn start_blocked_only_by_capacity(
@@ -1724,7 +1732,8 @@ pub fn start_blocked_only_by_capacity(
 ) -> bool
 ```
 
-It is true iff all hold, in the order of the reconciler's own rules (`workload_lifecycle.rs`):
+It is true iff the shared start decision answers "start blocked only by capacity", that is iff all hold, in the order of the reconciler's own
+rules (`workload_lifecycle.rs`):
 
 1. `kind` is not a Schedule (the arm is written out: `WorkloadKind::Schedule => false`, never a wildcard; describe rejects a Schedule) and
    `run_desired` (`:843`).
@@ -1735,13 +1744,16 @@ It is true iff all hold, in the order of the reconciler's own rules (`workload_l
    `observation.leases`: a leased predecessor at the cap is the reconciler's row-neutral reclaim pass (`:1295-1297`), already shown as
    `network_cleanup_pending`; that is progress, not a wait.
 5. `ran = last_ran_alloc(rows)` (the count basis, ADR-0355, RB-13) and `pending = generation_replacement_pending(view, desired_generation,
-   ran)` (ADR-0335, with the finished-Job exception). Only the pending read and the restart count use `ran`; every other read in this list
-   (items 2 to 4 and the class of item 6) stays on `current`, the newest row, abandoned or not. When `current` is not abandoned, `ran` is
-   `current`.
+   ran)` (ADR-0335, with the finished-Job exception). The pending read, the restart count and the operator-stop veto of item 6 use `ran`, as
+   the reconciler does (`:1079`); every other read in this list (items 2 to 4 and the class dispatch of item 6) stays on `current`, the newest
+   row, abandoned or not. When `current` is not abandoned, `ran` is `current`.
 6. By the class of `current`, mirroring the reconciler's order:
    - a Job and **any** row `is_natural_exit` (the Job natural-exit branch scans every active row, `:1091-1104`; it finalises or idles and never
      starts): false;
-   - `is_operator_stopped(current)` (veto, `:1069`): `pending`;
+   - the operator-stop veto, read on `ran` (`:1079`: `!pending && ran.is_some_and(is_operator_stopped)`): when `ran` is operator-stopped and
+     no generation is pending, false. This holds even when `current` is an abandoned launch (`LaunchSuperseded` or `LaunchLostWithControlPlane`)
+     newer than the operator-stopped `ran`: the reconciler vetoes the start, so the predicate is false and `describe` never shows a wait for it.
+     With a generation pending the veto does not apply and the class dispatch below runs on `current`;
    - `is_intentionally_stopped(current)` otherwise (a `Stopped { SystemGc }` row: not vetoed, not restartable, so it falls through to a fresh
      placement, `:1146-1148`, `:1348`): true;
    - `is_restartable(current)` (a crashed row, `Stopped { LivenessProbe | StartupProbe }`, a platform-reclaimed row, a `BackoffExhausted` or
