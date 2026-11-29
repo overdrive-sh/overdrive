@@ -5,7 +5,7 @@
 **Accepted** 2026-11-18 (decisions W-1, W-2 and W-4 of the node-local persistent volume feature, GH #348; user rulings of 2026-11-18: option A
 for W-1 and W-2 and option 2 for W-4; the visible waiting state is the user's ruling of the same day on the admission handling of ADR-0338).
 The derivation of item 1 is **Accepted** 2026-11-19 by user ruling (H2, option A), and its single shared start decision by user approval of
-2026-11-29 (H4). This ADR is not implemented and is stated in the present
+2026-11-29 (H4), extended the same day by user approval to the restart status `restart_after_failure`. This ADR is not implemented and is stated in the present
 tense.
 
 ## Context
@@ -30,7 +30,11 @@ the pool's occupancy; nothing is persisted for it.**
    operator-stop veto read on the newest row that ran, and the Job natural-exit fence). `WorkloadLifecycle::reconcile` maps that answer to
    actions, and `start_blocked_only_by_capacity` is the answer "blocked by capacity". The capacity input is computed during hydration, so
    `reconcile` stays pure. The display therefore cannot call a workload waiting that the reconciler has finished with, or the reverse. The
-   shared decision function is internal structure and is the crafter's; only the public predicate is pinned. Blocked for
+   shared decision function is internal structure and is the crafter's; only the public predicate is pinned. The restart status that
+   `describe` and the Job stream report, `restart_after_failure`, derives from the same decision, ignoring capacity: it takes the workload's
+   rows, the View and the generation, and is true exactly when the start rules answer a restart, so no hand-written copy of the start rules
+   remains outside the decision (its signature and callers: feature delta § "Restart generation is handled when its successor is observed").
+   Blocked for
    good, and never a wait: a Job whose rows carry a terminal claim, a `BackoffExhausted` workload, and an operator-stopped workload, each
    with no generation pending. Waiting at the cap: a restarted workload (a generation is pending), `Stopped{LivenessProbe}`,
    `Stopped{SystemGc}` and a crashed row under budget. The Draining test reads the current row only, as the reconciler's does
@@ -70,7 +74,9 @@ Exact wire, rendering, derivation and test obligations: feature delta § "Operat
   re-implemented the rules and only proptests kept it in step. They did not: for a Service whose current row is an abandoned launch
   (`LaunchSuperseded` or `LaunchLostWithControlPlane`), whose newest row that ran is operator-stopped, with no generation pending, the
   reconciler vetoes the start (it reads the stop from the newest row that ran) and the predicate read the current row and said waiting, so
-  `describe` would show a wait forever. One shared decision removes the class.
+  `describe` would show a wait forever. One shared decision removes the class. The same rejection covers `restart_after_failure` over a single
+  row: it was the last hand-written copy of the start rules, kept in step only by an agreement proptest, and it drifted once (the
+  operator-stop veto). It takes the workload's rows and derives from the shared decision.
 - **Exclude issued allocation ids that hold a lease from the over-report window.** Rejected: more handler reads for a window that is bounded,
   self-clearing and only at the cap (Consequences).
 - **A "since" shown only where an input exists (a restart).** Rejected (W-1): right for a restart, absent for a first placement.

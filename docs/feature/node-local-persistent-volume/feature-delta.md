@@ -1272,7 +1272,7 @@ It holds because every read of the derivation below takes the basis row and neve
   ceiling decision (`restart_decision(attempts, is_platform_reclaimed(basis), generation_replacement)`) and the finalisation of an exhausted
   budget (`FinalizeFailed` names the basis row) at `workload_lifecycle.rs:410`, `:467`, `:1156`, `:1173`, `:1315-1325`;
 - whether a generation is pending: `generation_replacement_pending(view, desired.generation, last_ran_alloc(rows))`, at `:366`, `:451`, `:925` and
-  in `restart_status_for_alloc`, which receives the basis from its caller (§ "Restart generation is handled when its successor is observed", `ran`);
+  in `restart_status_for_alloc`, which derives it from the rows its caller passes (§ "Restart generation is handled when its successor is observed");
 - the natural-exit test: `is_natural_exit` excludes an abandoned row (`&& !is_launch_abandoned(row)`), so a Job whose launch never ran is not
   finalised `Failed { exit_code: Some(0) }`.
 
@@ -1332,7 +1332,7 @@ the interest router's List reach the closed rows. A read or write failure refuse
 | `WorkloadLifecycle` | `current_alloc` returns the abandoned row; § 2 is the whole change (the count basis is the newest row that ran); `next_allocation_attempt` mints above it, so the id is no longer a gap |
 | LWW counter, ADR-0077 and ADR-0078 | `Pending -> Terminated` is neither a terminal-to-`Running` transition nor a terminal row superseded by a non-terminal one: `restart_count` and `last_terminated` stay the `Pending` row's and are never counted twice; the relaunch takes a new id |
 | ADR-0335 handled-generation rule | a generation is handled when its issued id has a row that ran; an abandoned row handles nothing, so a generation whose successor was abandoned is still pending and its relaunch is a generation replacement with the count basis's count |
-| `describe`, the restart-budget answer of the handlers | `describe` shows the newest row, abandoned or not; `restart_status_for_alloc` reads attempts and pending through the count basis its caller passes as `ran` |
+| `describe`, the restart-budget answer of the handlers | `describe` shows the newest row, abandoned or not; `restart_status_for_alloc` takes the workload's rows and reads attempts and pending through the count basis it derives from them |
 | `describe` and the API | state `Terminated` with the reason through `TransitionReason::human_readable`; the OpenAPI enum gains two reasons |
 
 **6. Tests.** Tier 1 seeded unless stated, over the production shim and observation store.
@@ -1356,7 +1356,7 @@ the interest router's List reach the closed rows. A read or write failure refuse
   `Running`, and runs of consecutive abandoned rows of both reasons at arbitrary positions), generated desired generations and a View whose
   `restart_counts`, `last_failure_seen_at` and `issued_generation` entries for abandoned ids are arbitrary: the `reconcile` output over the chain
   and over the chain with its abandoned rows deleted agree on whether a restart or `FinalizeFailed` is emitted, on the successor's `restart_counts`
-  entry and on `last_failure_seen_at` of the successor, and `restart_after_failure` / `generation_replacement_pending` agree likewise. The
+  entry and on `last_failure_seen_at` of the successor, and `restart_after_failure` / `generation_replacement_pending` agree likewise (the former is derived from the same start decision as `reconcile`). The
   generator draws ids from one counter so the deleted chain keeps its order; the property fails if any read takes the abandoned row.
 - **Every crash-left `Pending` row ends with `LaunchLostWithControlPlane`** (RB-11). Tier 1, seeded, production `converge` over `SimVmm`,
   `SimVmHostState` and the production observation store, one case per kind of leftover: a `Pending` row with no host artifact; one whose VM left a
@@ -1497,26 +1497,42 @@ workload down beside the old operator-stopped or replaced row (veto `:1069`, res
   highest `-<N>` suffix among rows whose suffix parses and that are not abandoned, `workload_lifecycle.rs:1506`), so an issued id with no row, and
   an issued id whose row is abandoned, are invisible to it. With no such row it is false. It is the only definition of `restart_pending`: it
   replaces the three expressions in `workload_lifecycle.rs` (`:366`, `:451`, `:925`) and the one in
-  `ReconcilerRuntime::restart_status_for_alloc` (`reconciler_runtime.rs:583`), which takes the count basis as a parameter (below).
-- `pub fn restart_after_failure(kind: WorkloadKind, run_desired: bool, failed: &AllocStatusRow, ran: Option<&AllocStatusRow>, attempts: u32,
-  generation_replacement: bool) -> bool` gains `ran`, the count basis, and nothing else: `failed` is still the current row, named as the
-  `RestartAllocation` predecessor and tested for `Draining`, restartability and a Job's natural exit; `attempts` is
-  `view.restart_counts[ran]` (0 with none); the ceiling decision reads `ran.is_some_and(is_platform_reclaimed)`. When the current row is not
-  abandoned, callers pass `Some(failed)` and the function is as before.
-- `ReconcilerRuntime::restart_status_for_alloc(&self, target: &TargetResource, kind: WorkloadKind, run_desired: bool, failed: &AllocStatusRow,
-  ran: Option<&AllocStatusRow>, desired_generation: u64) -> (u32, bool)` gains `ran`, the count basis, and nothing else (RB-14). The runtime
-  holds no observation store, so it cannot read the basis; the caller, which holds the workload's observed rows, passes it, and the method reads
-  only the `WorkloadLifecycle` view it already holds. `failed` is the workload's current row (`current_alloc`), as before. With `attempts =
-  view.restart_counts[ran.alloc_id]` (0 with `ran` `None`): `.0 = attempts.saturating_add(1)`; `.1 = restart_after_failure(kind, run_desired,
-  failed, ran, attempts, generation_replacement_pending(&view, desired_generation, ran))`. **Callers pass `ran = last_ran_alloc(rows)` over the
-  workload's observed rows.** A caller that holds only a just-written `Failed` row (the Job stream, `failed_row_from_event`) passes
-  `Some(failed)`: a `Failed` row is never abandoned, so it is its own basis and the answer is as before. The answer differs from a
-  `failed`-only decision only when `failed` is abandoned, which only a `Terminated` current row can be: for a Job, `is_natural_exit` excludes
-  it, so it is a restart candidate rather than a finished run; and the abandoned row's own `restart_counts` and `issued_generation` entries
-  (written at its issue, a crash restart's at the basis count + 1, a generation replacement's at the desired generation) would move the ceiling
-  boundary one early and hide a pending generation that the basis still shows. The model-driven callers that pass the current row
-  (`quint_restart_generation::finalize_observed`, `quint_node_volume`, `quint_cid_lease::decision`) pass `last_ran_alloc` over the rows they
-  already read. No function reads a store: `reconcile` and `restart_after_failure` stay pure, and the hydration of the rows stays with the caller.
+  `ReconcilerRuntime::restart_status_for_alloc` (`reconciler_runtime.rs:583`), which derives it through `restart_after_failure` from the rows (below).
+- `pub fn restart_after_failure(kind: WorkloadKind, run_desired: bool, rows: &[&AllocStatusRow], view: &WorkloadLifecycleView,
+  desired_generation: u64) -> bool` (RB-14, H4) takes the workload's rows, as `start_blocked_only_by_capacity` does, and derives its answer from
+  the one shared start decision the reconciler maps to actions. It is true exactly when the start rules (the decision before capacity is
+  applied) answer a **restart**: one `WorkloadLifecycle::reconcile` over these rows, the View and the generation, past the backoff deadline and
+  with a free guest-network slot, would emit `RestartAllocation { alloc_id: current_alloc(rows).alloc_id, .. }`. It is false for every other
+  answer: no row, a workload not to run, a fenced or natural-exit Job, a `Running` or `Draining` row, a standing operator-stop veto, a spent
+  budget, and a fresh placement (a workload whose current row is an intentional stop is placed afresh, not restarted). It does **not**
+  consult capacity: it answers "will it restart", the restart intent, whether or not the pool is at its cap, which is what a status read
+  reports and what the Job stream's `will_restart` means. The count basis (`last_ran_alloc(rows)`), `attempts` (`view.restart_counts[basis]`,
+  0 with none), the pending generation (`generation_replacement_pending(view, desired_generation, basis)`), the operator-stop veto and the
+  ceiling decision are all derived inside the shared decision; the function takes no `failed`, `ran`, `attempts` or pending argument, so no
+  caller can pass a basis that disagrees with `reconcile`. The function is pure. The shared decision stays internal (H4).
+- `ReconcilerRuntime::restart_status_for_alloc(&self, target: &TargetResource, kind: WorkloadKind, run_desired: bool, rows: &[&AllocStatusRow],
+  desired_generation: u64) -> (u32, bool)` (RB-14, H4) takes the workload's observed rows in place of `failed` and `ran`. The runtime holds no
+  observation store, so the caller, which holds the rows, passes them; the method reads only the `WorkloadLifecycle` view it already holds
+  (`view_for_workload_lifecycle(target)`). With `ran = last_ran_alloc(rows)` and `attempts = view.restart_counts[ran.alloc_id]` (0 with none):
+  `.0 = attempts.saturating_add(1)`; `.1 = restart_after_failure(kind, run_desired, rows, &view, desired_generation)`. Capacity is not an
+  input: the method holds no occupancy and answers restart intent. `rows` are all of the workload's observed allocation rows, unfiltered by
+  state. Callers and what they pass:
+  - **The Job stream, state-aware path (`streaming::workload_event_from_lifecycle_with_state`).** It reads `state.obs.alloc_status_rows()`, the
+    read the module already makes (`workload_terminal_from_snapshot`, `best_effort_attempt_count`), keeps the rows with `workload_id ==` the
+    stream's workload, and passes them. The failed row is among them: the lifecycle event is emitted from the accepted write of that row. It no
+    longer passes `Some(failed)` as its own basis and no longer builds a row from the event (`failed_row_from_event`) or substitutes it for a
+    missing row: the answer is derived from the rows the store holds, and a row newer than the event (a `Running` successor) correctly answers
+    false. A read error ends the evaluation with the typed `std::io::Error` the path already returns. `run_desired` and `desired_generation` are
+    read from `hydrate_desired` as before.
+  - **The Job stream, event-only entry (`streaming::workload_event_from_lifecycle`, called by the integration tests with an `obs` and no
+    `AppState`).** It holds `obs`, so it reads and filters the rows the same way. It has no desired projection, so it keeps its existing inputs
+    `run_desired = true` and `desired_generation = 0`. A failed read of the rows is propagated, never absorbed into "no event": the entry
+    returns `std::io::Result<Option<…>>` (its current `Option` wrapped in the `io::Result` the state-aware path already returns), and its
+    callers handle the error. A test of this entry seeds the workload's rows in `obs` (DISTILL's).
+  - **The model-driven callers (`quint_restart_generation::finalize_observed`, `quint_node_volume`, `quint_cid_lease::decision`).** They already
+    read the workload's rows through `alloc_status_rows()` and pass those; they no longer compute `current_alloc` or `last_ran_alloc`.
+  No function reads a store: `reconcile` and `restart_after_failure` stay pure, and the hydration of the rows stays with the caller. No new
+  port or read is needed: every caller already holds, or already reads, the rows.
 - `ReconcilerRuntime::issued_generation_for_alloc(&self, target: &TargetResource, alloc_id: &AllocationId) -> Option<u64>`: the conformance and
   test read of `issued_generation`, in the shape of `attempt_index_for_alloc` (`reconciler_runtime.rs:546`).
 - Where `restart_pending` is false, behaviour is unchanged. Where it is true, ADR-0073's R2 stop and R3/R4 placement are unchanged, except that
@@ -1716,7 +1732,9 @@ that decision answers exactly one of three things: no start; start; start blocke
 in their order (the list below). `WorkloadLifecycle::reconcile` maps the answer to actions: no start emits nothing, start emits the placement
 or restart, and a start blocked only by capacity emits nothing (the occupancy gate). `start_blocked_only_by_capacity` is the answer "start
 blocked only by capacity". The capacity input (pool occupancy and leases, `GuestAttachmentObservation`) is computed during hydration as today,
-so `reconcile` stays pure and the predicate stays a pure function of its arguments. The reconciler and the predicate can no longer encode the
+so `reconcile` stays pure and the predicate stays a pure function of its arguments. `restart_after_failure`, the restart status `describe` and the Job stream report,
+is derived from the same decision with capacity ignored (pinned with `restart_status_for_alloc` in § "Restart generation is handled when its
+successor is observed"). The reconciler and the two public answers can no longer encode the
 start rules separately, so they cannot disagree: the agreement properties become a regression check on the mapping, not the mechanism that
 keeps two encodings in step. The shared decision function is internal structure: its name, signature and module placement are the crafter's
 (`CLAUDE.md` § "Implement to the design"), and nothing in the interface contract pins them. Only the public predicate is pinned:
@@ -1757,9 +1775,9 @@ rules (`workload_lifecycle.rs`):
    - `is_intentionally_stopped(current)` otherwise (a `Stopped { SystemGc }` row: not vetoed, not restartable, so it falls through to a fresh
      placement, `:1146-1148`, `:1348`): true;
    - `is_restartable(current)` (a crashed row, `Stopped { LivenessProbe | StartupProbe }`, a platform-reclaimed row, a `BackoffExhausted` or
-     `ServiceFailed` row): `restart_after_failure(kind, run_desired, current, ran, attempts, pending)` with `attempts` read from
-     `view.restart_counts[ran]` (0 with no `ran`) (the decision `:1175-1260` takes: a row at the ceiling with no generation pending is blocked for good; a pending
-     generation reopens it);
+     `ServiceFailed` row): the restart decision the start rules take, with `attempts` read from `view.restart_counts[ran]` (0 with no `ran`);
+     `restart_after_failure(kind, run_desired, rows, view, desired_generation)` is the same decision over the same rows with capacity ignored
+     (H4). A row at the ceiling with no generation pending is blocked for good; a pending generation reopens it;
    - anything else (including a `Pending` row): false.
 
 Blocked for good (false): a finished Job (a terminal claim, or operator-stopped; never pending, H1, H3), `BackoffExhausted` with no generation
