@@ -152,6 +152,38 @@ pub enum CliError {
         #[source]
         source: overdrive_gateway::GatewayConfigError,
     },
+
+    /// The node configuration file named by `--node-config` was unreadable or
+    /// refused by a section parser. Raised by `serve` before any startup
+    /// effect; names the file, and the section and key at fault when there is
+    /// one.
+    #[error("{}", node_configuration_text(path, section.as_deref(), key.as_deref(), cause))]
+    NodeConfiguration {
+        path: std::path::PathBuf,
+        section: Option<String>,
+        key: Option<String>,
+        cause: String,
+    },
+}
+
+/// The operator-facing text of [`CliError::NodeConfiguration`]: an unreadable
+/// file reads "cannot be read", a refused section names itself and its key.
+fn node_configuration_text(
+    path: &std::path::Path,
+    section: Option<&str>,
+    key: Option<&str>,
+    cause: &str,
+) -> String {
+    let path = path.display();
+    match (section, key) {
+        (None, _) => format!("node configuration {path}: cannot be read: {cause}"),
+        (Some(section), None) => {
+            format!("node configuration {path}: invalid [{section}] section: {cause}")
+        }
+        (Some(section), Some(key)) => {
+            format!("node configuration {path}: invalid [{section}] section, key {key}: {cause}")
+        }
+    }
 }
 
 /// Hand-rolled typed REST client for the Phase 1 control-plane. One

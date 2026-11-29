@@ -24,7 +24,7 @@ use overdrive_bench::{HostClock, HostInstant, Replicate, ReplicateFailure};
 use overdrive_cli::commands::deploy::{DeployArgs, StopArgs, deploy, stop};
 use overdrive_cli::commands::serve::{ServeArgs, ServeHandle, run_with_adapters};
 use overdrive_control_plane::{NodeAdapters, VmCapability};
-use overdrive_core::guest_transport::{GuestCid, NodeVsockPortConfig};
+use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::traits::observation_store::{
     ObservationRow, ObservationStore, SubscriptionEvent,
 };
@@ -550,6 +550,9 @@ struct NodeDir {
     _directory: tempfile::TempDir,
     data_dir: PathBuf,
     config_dir: PathBuf,
+    /// The node configuration file `serve` loads: kernel-assigned vsock ports, so no replicate
+    /// collides with another `serve` on the host.
+    node_config: PathBuf,
     specs: Vec<(String, PathBuf)>,
 }
 
@@ -567,6 +570,12 @@ impl NodeDir {
                 .map_err(|error| fail(&format!("creating {}: {error}", path.display())))?;
             open_to_the_vmm_identity(path)?;
         }
+        let node_config = directory.path().join("node.toml");
+        std::fs::write(
+            &node_config,
+            "[vsock]\nbeacon_port = 0\nflow_stream_port = 0\nflow_control_port = 0\n",
+        )
+        .map_err(|error| fail(&format!("writing {}: {error}", node_config.display())))?;
         let command =
             if shape.ignores_stop { subcommand::LISTEN_IGNORING_STOP } else { subcommand::LISTEN };
         let mut specs: Vec<(String, PathBuf)> = Vec::with_capacity(shape.concurrency);
@@ -580,7 +589,7 @@ impl NodeDir {
             .map_err(|error| fail(&format!("writing {}: {error}", spec.display())))?;
             specs.push((id, spec));
         }
-        Ok(Self { _directory: directory, data_dir, config_dir, specs })
+        Ok(Self { _directory: directory, data_dir, config_dir, node_config, specs })
     }
 
     /// The operator config the CLI calls read, as `serve` writes it under its config directory.
@@ -617,8 +626,7 @@ async fn boot(
         bind: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         data_dir: node.data_dir.clone(),
         config_dir: node.config_dir.clone(),
-        vsock_ports: NodeVsockPortConfig::kernel_assigned(),
-        node_config: None,
+        node_config: Some(node.node_config.clone()),
         gateway_address: None,
         gateway_certified_key_id: None,
         gateway_certificate_chain: None,

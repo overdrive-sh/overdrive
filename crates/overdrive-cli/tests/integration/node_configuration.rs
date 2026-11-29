@@ -79,7 +79,6 @@ async fn refused(boot: Boot, what: &str) -> (CliError, TempDir, PathBuf) {
 /// CONTRACT_SHAPE: bounded-change (the booted node's identity; nothing else is promised).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(expected = "the [node] id in the file must be the booted node's id")]
 async fn the_node_id_and_region_in_the_file_are_the_booted_nodes() {
     let boot = boot_with_node_file("[node]\nid = \"edge-1\"\nregion = \"eu-west-1\"\n").await;
     assert!(boot.result.is_ok(), "a valid node file boots");
@@ -111,7 +110,6 @@ async fn without_a_node_id_in_the_file_the_nodes_id_is_local() {
 /// directories exactly as they were).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(expected = "boot must be refused for a reserved [vsock] beacon_port")]
 async fn sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key() {
     let boot = boot_with_node_file("[vsock]\nbeacon_port = 80\n").await;
     let (error, tmp, node_file) = refused(boot, "a reserved [vsock] beacon_port").await;
@@ -133,7 +131,6 @@ async fn sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key() {
 /// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data and operator-config directories as they were).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(expected = "boot must be refused for an invalid [node] id")]
 async fn sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key() {
     let boot = boot_with_node_file("[node]\nid = \"edge 1\"\n").await;
     let (error, tmp, _file) = refused(boot, "an invalid [node] id").await;
@@ -152,7 +149,6 @@ async fn sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key() {
 /// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data and operator-config directories as they were).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(expected = "boot must be refused for a [dataplane] section without backend_iface")]
 async fn sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section() {
     let boot = boot_with_node_file("[dataplane]\nclient_iface = \"eth0\"\n").await;
     let (error, _tmp, _file) = refused(boot, "a [dataplane] section without backend_iface").await;
@@ -167,7 +163,6 @@ async fn sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section() {
 /// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data and operator-config directories as they were).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(expected = "boot must be refused for a named file that does not exist")]
 async fn sad_a_missing_node_file_refuses_boot_naming_the_path() {
     let tmp = TempDir::new().expect("tempdir");
     let missing = tmp.path().join("missing.toml");

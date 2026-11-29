@@ -26,8 +26,8 @@
 //!
 //! No fixture sets a `ServerConfig` adapter or fault field (none exists).
 //!
-//! **Ports.** Every fixture's [`serve_args`] carries
-//! `NodeVsockPortConfig::kernel_assigned()`, so the real beacon, flow and
+//! **Ports.** Every fixture's [`serve_args`] names a node configuration file
+//! holding kernel-assigned `[vsock]` ports, so the real beacon, flow and
 //! control listeners bind kernel-assigned vsock ports and no `serve` test
 //! collides with another on the host, whichever workspace runs it. A test
 //! reads the bound ports back (`ServerHandle::vsock_ports`), never assumes a
@@ -54,7 +54,6 @@ use std::sync::Arc;
 use overdrive_cli::commands::serve::{ServeArgs, ServeHandle, run_with_adapters};
 use overdrive_cli::http_client::CliError;
 use overdrive_control_plane::{NodeAdapters, VmCapability};
-use overdrive_core::guest_transport::NodeVsockPortConfig;
 use overdrive_core::traits::vmm::Vmm;
 use overdrive_core::vm::beacon::BeaconIo;
 use overdrive_host::RealCgroupFs;
@@ -81,15 +80,30 @@ pub struct VmPorts {
     pub beacon: Arc<dyn BeaconIo>,
 }
 
+/// The node configuration file every test `serve` names: kernel-assigned
+/// vsock listener ports (PORTS-CONFIG), the one operator source of the ports.
+const KERNEL_ASSIGNED_VSOCK_NODE_FILE: &str =
+    "[vsock]\nbeacon_port = 0\nflow_stream_port = 0\nflow_control_port = 0\n";
+
+/// Writes the kernel-assigned-vsock node configuration file into `config_dir`
+/// and returns its path.
+pub fn kernel_assigned_vsock_node_file(config_dir: &std::path::Path) -> PathBuf {
+    std::fs::create_dir_all(config_dir).expect("create operator config dir");
+    let path = config_dir.join("node.toml");
+    std::fs::write(&path, KERNEL_ASSIGNED_VSOCK_NODE_FILE).expect("write the node file");
+    path
+}
+
 /// `ServeArgs` for an in-process test `serve`: the requested bind, the two
-/// directories, and kernel-assigned vsock listener ports (PORTS-CONFIG).
-pub const fn serve_args(bind: SocketAddr, data_dir: PathBuf, config_dir: PathBuf) -> ServeArgs {
+/// directories, and a node configuration file giving kernel-assigned vsock
+/// listener ports (PORTS-CONFIG).
+pub fn serve_args(bind: SocketAddr, data_dir: PathBuf, config_dir: PathBuf) -> ServeArgs {
+    let node_config = Some(kernel_assigned_vsock_node_file(&config_dir));
     ServeArgs {
         bind,
         data_dir,
         config_dir,
-        vsock_ports: NodeVsockPortConfig::kernel_assigned(),
-        node_config: None,
+        node_config,
         gateway_address: None,
         gateway_certified_key_id: None,
         gateway_certificate_chain: None,

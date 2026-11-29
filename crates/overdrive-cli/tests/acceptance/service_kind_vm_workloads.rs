@@ -82,7 +82,6 @@ protocol = "tcp"
 )]
 async fn spawn_server() -> (ServeHandle, TempDir) {
     use overdrive_control_plane::NodeAdapters;
-    use overdrive_core::guest_transport::NodeVsockPortConfig;
     use overdrive_host::RealCgroupFs;
     use overdrive_sim::adapters::dataplane::SimDataplane;
     use overdrive_sim::adapters::{SimDataplaneComposer, SimKek};
@@ -93,14 +92,22 @@ async fn spawn_server() -> (ServeHandle, TempDir) {
     std::fs::create_dir_all(&data_dir).expect("create data directory");
     std::fs::create_dir_all(&config_dir).expect("create config directory");
 
+    // PORTS-CONFIG: the node file is the one operator source of the vsock
+    // ports; kernel-assigned so this boot never collides with another `serve`.
+    let node_config = config_dir.join("node.toml");
+    std::fs::write(
+        &node_config,
+        "[vsock]\nbeacon_port = 0\nflow_stream_port = 0\nflow_control_port = 0\n",
+    )
+    .expect("write the node configuration file");
+
     overdrive_testing::forwarder_module::expect_forwarder_module();
     let handle = overdrive_cli::commands::serve::run_with_adapters(
         ServeArgs {
             bind: "127.0.0.1:0".parse::<SocketAddr>().expect("socket address"),
             data_dir,
             config_dir,
-            vsock_ports: NodeVsockPortConfig::kernel_assigned(),
-            node_config: None,
+            node_config: Some(node_config),
             gateway_address: None,
             gateway_certified_key_id: None,
             gateway_certificate_chain: None,

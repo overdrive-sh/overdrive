@@ -19,7 +19,6 @@ use clap::Parser as _;
 use clap::error::ErrorKind;
 use overdrive_cli::cli::{Cli, Command};
 use overdrive_cli::commands::serve::ServeArgs;
-use overdrive_core::guest_transport::NodeVsockPortConfig;
 use overdrive_gateway::{GatewayConfig, GatewayConfigError, GatewayConfigField};
 
 use overdrive_testing::placement;
@@ -62,7 +61,6 @@ fn serve_args_from(argv: &[&str]) -> Result<ServeArgs, clap::Error> {
         bind: bind.parse().expect("bind default parses"),
         data_dir: PathBuf::from("/nonexistent/operator/data"),
         config_dir: PathBuf::from("/nonexistent/operator/config"),
-        vsock_ports: NodeVsockPortConfig::kernel_assigned(),
         node_config,
         gateway_address,
         gateway_certified_key_id,

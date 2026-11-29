@@ -18,9 +18,8 @@ use std::time::Duration;
 
 use overdrive_control_plane::error::ControlPlaneError;
 use overdrive_control_plane::node_adapters::NodeAdapters;
-use overdrive_control_plane::{ServerConfig, ServerHandle, run_server};
+use overdrive_control_plane::{ServerConfig, ServerHandle, load_node_config, run_server};
 use overdrive_core::guest_network::ServeShutdownRequest;
-use overdrive_core::guest_transport::NodeVsockPortConfig;
 use overdrive_core::id::PublicCertifiedKeyId;
 use overdrive_core::traits::cgroup_fs::CgroupFs;
 use overdrive_gateway::{
@@ -54,15 +53,10 @@ pub struct ServeArgs {
     /// `commands::cluster::default_operator_config_dir()`; tests pass
     /// an explicit subdirectory of their `TempDir`.
     pub config_dir: PathBuf,
-    /// The node-global host vsock listener ports (PORTS-CONFIG, ADR-0218),
-    /// copied into `ServerConfig.vsock_ports`. The `overdrive` binary passes
-    /// `NodeVsockPortConfig::default()`; a test passes
-    /// `NodeVsockPortConfig::kernel_assigned()` and reads the bound ports
-    /// back from the server.
-    pub vsock_ports: NodeVsockPortConfig,
-    /// The node configuration file (`--node-config`, ADR-0370). `None` reads
-    /// no file. SCAFFOLD: true — `serve` does not read it until DELIVER wires
-    /// `load_node_config`.
+    /// The node configuration file (`--node-config`, ADR-0370): the only
+    /// operator source of the node identity, dataplane and vsock listener
+    /// ports. `None` reads no file and the node runs on the base
+    /// configuration (ADR-0218 default vsock ports).
     pub node_config: Option<PathBuf>,
     /// Public-ingress gateway bind address (`--gateway-address`). The four
     /// gateway fields are all `None` (gateway disabled) or all `Some`.
@@ -206,8 +200,11 @@ pub async fn run(args: ServeArgs, nofile_soft: u64) -> Result<ServeHandle, CliEr
 /// (NO-OVERRIDE-SEAMS, PROBE-ROOT-ENV; ADR-0219).
 ///
 /// Builds the `ServerConfig` from `args` (`bind`, `data_dir`,
-/// `operator_config_dir` = `config_dir`, `vsock_ports`, the rest
-/// `ServerConfig::new()`), then, in this order:
+/// `operator_config_dir` = `config_dir`, the rest `ServerConfig::new()`), then,
+/// in this order:
+/// 0. applies the node configuration file named by `args.node_config`
+///    ([`load_node_config`]); a refusal returns
+///    [`CliError::NodeConfiguration`] before the probe, any store or any bind;
 /// 1. probes `cgroup_fs` (ADR-0054); on `Err` emits `health.startup.refused`
 ///    (reason `cgroup_fs.probe`) and returns `CliError::ProbeRefused` —
 ///    `adapters` is never called, so a refused probe opens no store;
@@ -217,7 +214,9 @@ pub async fn run(args: ServeArgs, nofile_soft: u64) -> Result<ServeHandle, CliEr
 ///
 /// # Errors
 ///
-/// [`CliError::ProbeRefused`] when the cgroupfs probe fails;
+/// [`CliError::NodeConfiguration`] when the node configuration file is
+/// unreadable or refused; [`CliError::ProbeRefused`] when the cgroupfs probe
+/// fails;
 /// [`CliError::Transport`] for every error of step 2 or 3 (a `ViewStoreBoot`
 /// error emits `health.startup.refused` first).
 pub async fn run_with_adapters<F>(
@@ -233,6 +232,19 @@ where
     let gateway =
         args.gateway_config().map_err(|source| CliError::GatewayConfiguration { source })?;
     let requested_endpoint = format!("https://{}", args.bind);
+
+    // The node configuration file is read next, still before any startup
+    // effect: a refusal binds nothing and opens no store.
+    let base = ServerConfig {
+        bind: args.bind,
+        data_dir: args.data_dir,
+        operator_config_dir: args.config_dir,
+        gateway,
+        ..ServerConfig::new()
+    };
+    let config = load_node_config(args.node_config.as_deref(), base).await.map_err(|e| {
+        CliError::NodeConfiguration { path: e.path, section: e.section, key: e.key, cause: e.cause }
+    })?;
 
     // ADR-0054 § Composition root wiring — Earned-Trust probe, BEFORE the
     // bundle is built (so a refused probe opens no store) and before
@@ -250,14 +262,6 @@ where
         return Err(CliError::ProbeRefused { cause });
     }
 
-    let config = ServerConfig {
-        bind: args.bind,
-        data_dir: args.data_dir,
-        operator_config_dir: args.config_dir,
-        vsock_ports: args.vsock_ports,
-        gateway,
-        ..ServerConfig::new()
-    };
     let map_boot_error = |e: ControlPlaneError| {
         // ADR-0035 §5: a `ViewStore` boot failure surfaces as the typed
         // `ControlPlaneError::ViewStoreBoot`; branch on the variant, not on

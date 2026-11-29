@@ -210,7 +210,6 @@ async fn run(cli: Cli) -> Result<()> {
                 bind: bind_addr,
                 data_dir,
                 config_dir,
-                vsock_ports: overdrive_core::guest_transport::NodeVsockPortConfig::default(),
                 node_config,
                 gateway_address,
                 gateway_certified_key_id,
