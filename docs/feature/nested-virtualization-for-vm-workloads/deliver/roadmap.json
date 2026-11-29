@@ -1,0 +1,371 @@
+{
+  "roadmap": {
+    "project_id": "nested-virtualization-for-vm-workloads",
+    "created_at": "2026-11-29T00:00:00Z",
+    "total_steps": 13,
+    "goal": "GH #347 (and GH #327, folded in): a VM workload can opt in to nested virtualization per workload; `overdrive serve --node-config` loads the node configuration file whose `[node] nested_virtualization` declaration gates admission (409) and launch; an opted-in guest gets a create-VM-capable /dev/kvm; a plain guest keeps today's CPU feature set; the metal runner admits a virtualized host for ordinary runs and records the substrate.",
+    "authoritative_inputs": [
+      "docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md (DESIGN: ND-1..ND-10, Interface contract, gates G-1/G-2; DISTILL: scenario list, Scaffolds, Blockers B-1/B-2/B-3 and rulings, DELIVER activation order)",
+      "docs/feature/nested-virtualization-for-vm-workloads/slices/slice-00, slice-01, slice-03, slice-04",
+      "docs/product/architecture/adr-0364, adr-0365, adr-0366, adr-0368, adr-0370, adr-0371, adr-0068 section 8, adr-0218, adr-0048"
+    ],
+    "execution_note": "Every command runs on the metal box through `cargo xtask metal run -- ...` (.claude/rules/testing.md); guest-placed tests need `cargo xtask metal run -- cargo xtask guest-kit-prepare` first. Pending scenarios are pre-authored `#[should_panic(expected = ...)]` bodies from DISTILL (commits d2a7843fb, aeca99736): a step removes ONLY the pending marker of the scenarios it names, confirms the semantic RED named by `expected`, implements, and ends GREEN. The crafter never writes, weakens, completes or edits any test body or `expected` oracle; a missing body, fixture or oracle routes back to the acceptance designer. The six unit tests ruled in B-2 (launcher argument vector; VmV3::to_payload; requests_nested_virtualization; VmV3 rkyv round-trip proptest plus golden fixtures; VmNestedNotOffered reason arms and text; VmDriver::start check order) are the crafter's, each in the step that adds its surface. GUARD tests (13 at DISTILL plus the 3 serve_node_config_flag tests) are already green and must stay green at every step. Mutation testing is disabled for this project: no mutation criteria. The E18 verification expectation is captured after the steps by the orchestrator and is not a roadmap step. Bulk mechanical fallout files (VmInput/VmV3 struct literals, AppState::new, VmDriver::new, VmConfig/VmPayload literals, ServeArgs.vsock_ports removal) are expected in the steps that name them; the crafter lists them via `rg` at step start and no bulk file counts against the thin-step rule. Any new public surface beyond the pinned feature-delta Interface contract is a blocker, not an improvisation (CLAUDE.md, Implement to the design). Deferrals: P-3 is #389, S-3 is #390; no other deferral may be written. The 50 pre-authored pending tests map to exactly one step each (01-01:5, 01-02:4, 01-03:4, 01-04:4, 01-05:5, 01-06:1, 02-01:5, 02-02:1, 03-01:4, 03-02:1, 04-01:1, 04-02:14, 04-03:1).",
+    "known_sequencing_hazard": "resolved 2026-11-29: oracles rewritten by the acceptance designer before DELIVER. The `expected` strings of the admission, plain-VM and restart pending tests now hold both before and after the spec field parses (step 02-01), so no step edits any oracle."
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "Slice 00: serve loads the node configuration file",
+      "description": "US-NV-0 (GH #327): `overdrive serve --node-config` reads [node], [dataplane] and [vsock] through their parsers; a bad section refuses boot naming it; [node] id is the node's one id.",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Parse the [node] section including the nested declaration",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "A [node] section with id, region, cpu_milli, memory_bytes and nested_virtualization parses to exactly those values, for every valid combination (property).",
+            "Sections other than [node] in the same file do not change the parsed node values.",
+            "A malformed [node] section is refused with the cause; an invalid id or region is refused naming the key.",
+            "An absent or empty [node] still yields the defaults and does not offer nesting (guard stays green)."
+          ],
+          "test_file": "crates/overdrive-worker/tests/acceptance/node_section_parser.rs",
+          "scenario_name": "crates/overdrive-worker/tests/acceptance/node_section_parser.rs::a_node_section_sets_every_declared_value; crates/overdrive-worker/tests/acceptance/node_section_parser.rs::property_every_valid_node_section_parses_to_the_values_written; crates/overdrive-worker/tests/acceptance/node_section_parser.rs::other_sections_in_the_file_do_not_disturb_the_node_section; crates/overdrive-worker/tests/acceptance/node_section_parser.rs::sad_a_malformed_node_section_is_refused_with_the_cause; crates/overdrive-worker/tests/acceptance/node_section_parser.rs::sad_an_invalid_node_id_or_region_is_refused_naming_the_key",
+          "files_to_modify": [
+            "crates/overdrive-worker/src/node_health.rs",
+            "crates/overdrive-worker/src/lib.rs"
+          ],
+          "deps": [],
+          "dependencies": [],
+          "implementation_notes": "Pinned contract: feature-delta Interface contract 'Node configuration file', Parsers (ADR-0365, ADR-0370). `parse_node_section(&str) -> Result<NodeConfig, NodeSectionError>` with NodeSectionError { Malformed { cause }, InvalidValue { key, cause } }; both already scaffolded inert (SCAFFOLD: true). id and region validate through NodeId::new / Region::new at parse time; unknown keys inside [node] are refused (deny_unknown_fields). NodeConfig.nested_virtualization already exists (default false). No new API beyond the pinned items. 5 tests. Test command: cargo xtask metal run -- cargo nextest run -p overdrive-worker -E 'binary(acceptance) & test(node_section_parser)'; also cargo clippy -p overdrive-worker --all-targets -- -D warnings through metal."
+        },
+        {
+          "id": "01-02",
+          "name": "Parse the [vsock] section into the listener port configuration",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "A [vsock] section sets the three listener ports; any three distinct fixed ports round-trip exactly (property).",
+            "Each refused section (reserved port, port any, collision, mixed fixed and kernel-assigned) is refused with the field naming the key at fault, or the section for a mixed set.",
+            "A port of the wrong type is refused.",
+            "An absent [vsock] still yields the default ports 1234/1240/1243 (guard stays green)."
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/node_vsock_section_parser.rs",
+          "scenario_name": "crates/overdrive-control-plane/tests/acceptance/node_vsock_section_parser.rs::a_vsock_section_sets_the_listener_ports; crates/overdrive-control-plane/tests/acceptance/node_vsock_section_parser.rs::property_any_three_distinct_fixed_ports_round_trip; crates/overdrive-control-plane/tests/acceptance/node_vsock_section_parser.rs::sad_each_refused_vsock_section_names_the_key_at_fault; crates/overdrive-control-plane/tests/acceptance/node_vsock_section_parser.rs::sad_a_vsock_port_of_the_wrong_type_is_refused",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/node_config.rs"
+          ],
+          "deps": [],
+          "dependencies": [],
+          "implementation_notes": "Pinned contract: Interface contract 'Parsers': `parse_vsock_section(&str) -> Result<NodeVsockPortConfig, ControlPlaneError>`, always ControlPlaneError::Validation { field, message } with message the NodeVsockPortConfigError Display; Reserved and PortAny -> field vsock.<listener key>; Collision -> the second listener's key; Mixed -> field vsock. In the file 0 means kernel-assigned (ADR-0218); validation is the existing NodeVsockPortConfig::new. Scaffolded inert in node_config.rs. 4 tests. Test command: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'binary(acceptance) & test(node_vsock_section_parser)'."
+        },
+        {
+          "id": "01-03",
+          "name": "Loader reads the node file and applies its sections",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "load_node_config applies [node], [dataplane] and [vsock] over the base: the returned ServerConfig carries the file's node, dataplane and vsock values.",
+            "A file declaring [node] nested_virtualization = true yields a node configuration that offers nesting.",
+            "A file that is not TOML, and a named file that does not exist, are each refused with an error naming the path.",
+            "With no path the base is returned unchanged; a file without the declaration does not offer nesting (guards stay green)."
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/node_config_loader.rs",
+          "scenario_name": "crates/overdrive-control-plane/tests/integration/node_config_loader.rs::the_file_sets_the_node_the_dataplane_and_the_vsock_ports; crates/overdrive-control-plane/tests/integration/node_config_loader.rs::a_file_declaring_nested_virtualization_offers_it; crates/overdrive-control-plane/tests/integration/node_config_loader.rs::sad_a_file_that_is_not_toml_refuses_naming_the_path; crates/overdrive-control-plane/tests/integration/node_config_loader.rs::sad_a_missing_file_refuses_naming_the_path",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/node_config.rs",
+            "crates/overdrive-control-plane/src/lib.rs"
+          ],
+          "deps": [
+            "01-01",
+            "01-02"
+          ],
+          "dependencies": [
+            "01-01",
+            "01-02"
+          ],
+          "implementation_notes": "Pinned contract: Interface contract 'Loader': `async fn load_node_config(path: Option<&Path>, base: ServerConfig) -> Result<ServerConfig, NodeConfigError>`, tokio::fs read, applies the four sections (an absent section leaves the base value; parse_dataplane_section is called only when the [dataplane] table is present; other top-level tables are ignored; the file is read once). NodeConfigError { path, section: Option, key: Option, cause } is a control-plane thiserror struct; a read failure has section None. This step lands read, TOML decode and application; the mapping of each section parser refusal into section and key is 01-04 (a parser refusal may propagate with the path and cause only until then). GUARDs `without_a_node_configuration_file_the_base_configuration_is_returned_unchanged` and `a_file_without_the_declaration_does_not_offer_nesting` stay green. Integration-gated test: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'binary(integration) & test(node_config_loader)'."
+        },
+        {
+          "id": "01-04",
+          "name": "Loader refusals name the section and the key",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "A reserved [vsock] port refuses with an error naming the vsock section and the beacon_port key.",
+            "An invalid [node] id refuses naming the node section and the id key.",
+            "A wrongly typed nested_virtualization refuses naming the node section.",
+            "An incomplete [dataplane] section refuses naming the dataplane section."
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/node_config_loader.rs",
+          "scenario_name": "crates/overdrive-control-plane/tests/integration/node_config_loader.rs::sad_a_reserved_vsock_port_refuses_naming_the_section_and_key; crates/overdrive-control-plane/tests/integration/node_config_loader.rs::sad_an_invalid_node_id_refuses_naming_the_section_and_key; crates/overdrive-control-plane/tests/integration/node_config_loader.rs::sad_a_wrongly_typed_nested_declaration_refuses_naming_the_section; crates/overdrive-control-plane/tests/integration/node_config_loader.rs::sad_an_incomplete_dataplane_section_refuses_naming_the_section",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/node_config.rs"
+          ],
+          "deps": [
+            "01-03"
+          ],
+          "dependencies": [
+            "01-03"
+          ],
+          "implementation_notes": "Pinned contract: NodeConfigError section/key fields and the CLI text pinned in Interface contract 'CLI error' (key omitted when None; a TOML type error carries the key in cause). The vip-allocator parser's existing health.startup.refused event still fires for its own refusals. Refusal precedes every boot effect because load_node_config returns before any effect. Test command: same node_config_loader filter as 01-03."
+        },
+        {
+          "id": "01-05",
+          "name": "serve loads --node-config; the file replaces the vsock argument",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "`serve --node-config` with a file naming id edge-1 and region eu-west-1 boots a node whose `node list` shows that id and region.",
+            "A reserved [vsock] beacon_port, an invalid [node] id and an incomplete [dataplane] each refuse boot before anything is bound, with an error naming the section and key.",
+            "A named file that is missing refuses boot with an error naming the path.",
+            "A [vsock] file value with fixed ports reaches the bound listeners; the serve vsock-port argument no longer exists."
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/node_configuration.rs",
+          "scenario_name": "crates/overdrive-cli/tests/integration/node_configuration.rs::the_node_id_and_region_in_the_file_are_the_booted_nodes; crates/overdrive-cli/tests/integration/node_configuration.rs::sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key; crates/overdrive-cli/tests/integration/node_configuration.rs::sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key; crates/overdrive-cli/tests/integration/node_configuration.rs::sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section; crates/overdrive-cli/tests/integration/node_configuration.rs::sad_a_missing_node_file_refuses_boot_naming_the_path",
+          "files_to_modify": [
+            "crates/overdrive-cli/src/commands/serve.rs",
+            "crates/overdrive-cli/src/cli.rs",
+            "crates/overdrive-cli/src/main.rs",
+            "crates/overdrive-cli/src/http_client.rs",
+            "crates/overdrive-cli/src/error.rs",
+            "crates/overdrive-cli/tests/integration/serve_fixture.rs",
+            "crates/overdrive-cli/tests/acceptance/service_kind_vm_workloads.rs",
+            "crates/overdrive-cli/tests/acceptance/public_ingress_gateway.rs",
+            "crates/overdrive-bench-families/src/families/vm_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/acceptance/required_serve_ports_source_scan.rs",
+            "docs/product/architecture/adr-0218-the-node-global-host-vsock-listener-ports-are-node-configuration.md"
+          ],
+          "deps": [
+            "01-04"
+          ],
+          "dependencies": [
+            "01-04"
+          ],
+          "implementation_notes": "Pinned contract: Interface contract 'Node configuration file' (Flag, CLI error, One source per value). serve calls load_node_config first, at the position of the gateway-argument check, before the cgroup probe and any store or bind; CliError::NodeConfiguration { path, section, key, cause } built from NodeConfigError, never flattened to Transport; text 'node configuration <path>: invalid [<section>] section, key <key>: <cause>' or 'node configuration <path>: cannot be read: <io cause>'. ServeArgs.vsock_ports is REMOVED (ServerConfig.vsock_ports stays the in-process value); a serve test needing kernel-assigned ports passes a node file with [vsock] ports 0; the five spike-scratch probes naming ServeArgs are not touched. Bulk fallout files are expected (the ServeArgs literal sites listed). The three serve_node_config_flag GUARDs stay green. NODE ID TEST OWNERSHIP (decided): `the_node_id_and_region_in_the_file_are_the_booted_nodes` turns green HERE. Once serve applies the file, the loader populates config.node (id_override and region); `write_node_health_row` (crates/overdrive-worker/src/node_health.rs, resolve_node_id at ~73) already resolves id_override first and Region::new(config.region), and that node-health row is what `node list` reads. The hardcoded NodeId::new(\"local\") at crates/overdrive-control-plane/src/lib.rs ~4153 feeds AppState.node_id, the SVID and shim writers and the observation writer, not the node-health row, so it does not gate this test; it is unified in 01-06. DISTILL OBLIGATION L-6 (feature-delta DISTILL decisions, 'DELIVER obligation ([vsock] through serve)'): with the removal, add the assertion that a node file with fixed [vsock] ports reaches the bound listeners through serve, read back through the accessor the contract pins for the bound ports; if no pinned accessor exists, STOP and surface the gap (do not add API). ADR-0218 STALE TEXT: 'Where the configuration is set' and the 'Deferred to GH #327' subsection still say serve reads no node file and the section is not to be implemented; correct them. ADR edits go through the architect agent (dispatch nw-solution-architect), not inline; ADR text is present tense per design.md. 5 tests. Test command: cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(node_configuration) | test(serve_node_config_flag)'."
+        },
+        {
+          "id": "01-06",
+          "name": "The node id is one resolved value, defaulting to local",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "With no [node] id in the file, the node-health row read through `node list` shows the id local.",
+            "With [node] id = edge-1, the node-health row read through `node list` still shows edge-1 (guard: the 01-05 test stays green)."
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/node_configuration.rs",
+          "scenario_name": "crates/overdrive-cli/tests/integration/node_configuration.rs::without_a_node_id_in_the_file_the_nodes_id_is_local",
+          "files_to_modify": [
+            "crates/overdrive-worker/src/node_health.rs",
+            "crates/overdrive-control-plane/src/lib.rs"
+          ],
+          "deps": [
+            "01-05"
+          ],
+          "dependencies": [
+            "01-05"
+          ],
+          "implementation_notes": "Pinned contract: Interface contract 'Node id (ND-10)': overdrive_worker::resolve_node_id(&NodeConfig) -> Result<NodeId, NodeSectionError> made pub, Some(raw) -> NodeId::new(raw), None -> NodeId::new(\"local\"); run_server resolves once from config.node, replacing the literal at lib.rs ~4153, and uses the one value for AppState.node_id, the SVID and shim writers, the observation writer and the node-health row; write_node_health_row and start_local_node take the resolved NodeId. DELETE the hostname fallback (node_health.rs resolve_node_id ~81-94), its test `write_without_id_override_falls_back_to_hostname` (node_health.rs ~242) and the \"local\" literal at lib.rs ~4153 (deletion discipline: production code and its test in the same commit). The invalid-id-override boot failure and the removed hostname fallback have no test at a driving port and are therefore implementation detail here, not acceptance criteria. The node-id-in-file test is owned by 01-05, not this step. 1 pre-authored test."
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Slice 01: opted-in guest gets /dev/kvm (walking skeleton)",
+      "description": "US-NV-1: the [vm] nested_virtualization opt-in is accepted, persisted and reaches the launcher; an opted-in guest creates a VM, a plain guest keeps today's CPU feature set.",
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "Spec opt-in field and VmV3 version bump",
+          "agent": "nw-software-crafter",
+          "tags": [
+            "@sizing-review-needed"
+          ],
+          "criteria": [
+            "A [vm] nested_virtualization boolean is accepted and carried for a Job and a Service; an absent field equals an explicit false; the flag is carried exactly when true.",
+            "A non-boolean nested_virtualization is refused as a type error.",
+            "A deploy opting in on a node declaring nesting is admitted."
+          ],
+          "test_file": "crates/overdrive-core/tests/acceptance/vm_nested_virtualization_spec_field.rs",
+          "scenario_name": "crates/overdrive-core/tests/acceptance/vm_nested_virtualization_spec_field.rs::the_opt_in_is_accepted_and_carried_for_a_job_and_a_service; crates/overdrive-core/tests/acceptance/vm_nested_virtualization_spec_field.rs::an_absent_field_and_an_explicit_false_are_the_same_plain_spec; crates/overdrive-core/tests/acceptance/vm_nested_virtualization_spec_field.rs::property_the_flag_is_carried_exactly_when_it_is_true; crates/overdrive-core/tests/acceptance/vm_nested_virtualization_spec_field.rs::sad_a_non_boolean_opt_in_is_refused_as_a_type_error; crates/overdrive-cli/tests/integration/nested_virtualization_admission.rs::an_opted_in_workload_is_admitted_on_a_node_that_declares_nesting",
+          "files_to_modify": [
+            "crates/overdrive-core/src/aggregate/mod.rs",
+            "crates/overdrive-core/src/aggregate/workload_spec.rs",
+            "crates/overdrive-core/src/traits/driver.rs",
+            "crates/overdrive-core/tests/schema_evolution/workload_intent.rs",
+            "crates/overdrive-cli/src/commands/deploy.rs"
+          ],
+          "deps": [
+            "01-06"
+          ],
+          "dependencies": [
+            "01-06"
+          ],
+          "implementation_notes": "SIZING: 5 pre-authored tests plus 3 crafter-authored tests (to_payload, VmV3 round-trip proptest, V3 golden fixture) = 8; flagged @sizing-review-needed and accepted as one step because the persisted bump (ADR-0048 steps 1-6) must land in one commit and the tests all exercise that one surface. Pinned contract: Interface contract 'Spec field and carriers' (ADR-0364, ADR-0048). Wire (both workload_spec::VmInput and aggregate::VmInput): `nested_virtualization: bool`, #[serde(default)], omitted when false, deny_unknown_fields stays. Persisted: VmV2 becomes VmV3; WorkloadDriverV2->V3, JobV2->V3, ServiceV2->V3, ScheduleV2->V3, WorkloadIntentV2->V3 and a new WorkloadIntentEnvelope variant, appended (never reordered), alias-to-payload re-pointed, From<V2> for V3 chained in into_latest, all in ONE commit. V1/V2 golden fixtures in tests/schema_evolution/workload_intent.rs stay frozen; add the V3 fixture. VmPayload.nested_virtualization: bool (on DriverPayload::Vm) is added here, and `VmV3::to_payload` sets it from the persisted bool; nothing consumes it until 02-02 (VmConfig, the launcher and the driver start path are 02-02). CRAFTER UNIT TESTS (B-2, same commit as the bump): (a) VmV3::to_payload carries the bool, both values; (b) VmV3 rkyv round-trip proptest plus the V3 golden fixture per testing.md 'Archive schema-evolution roundtrip'. `requests_nested_virtualization` and its unit test belong to 03-01. `an_opted_in_workload_is_admitted_on_a_node_that_declares_nesting` activates here because it goes green as soon as the field parses (no gate exists yet); the still-pending refusal, plain-VM and restart tests keep a matching first failure thanks to the rewritten oracles (known_sequencing_hazard). Upgrade is the greenfield single-cut. Bulk fallout expected: every VmInput { .. } / VmV2 struct literal (~112 files, mostly control-plane acceptance and integration tests, sim, gateway, overdrive-cli deploy.rs) gains `nested_virtualization: false`, and every VmPayload literal (~64 sites / 62 files) likewise. Test commands: cargo xtask metal run -- cargo nextest run -p overdrive-core -E 'test(vm_nested_virtualization_spec_field) | test(schema_evolution)'; cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(an_opted_in_workload_is_admitted)'."
+        },
+        {
+          "id": "02-02",
+          "name": "Walking skeleton: launcher renders nested=on and the guest creates a VM",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "An opted-in guest's console shows the svm flag and a successful KVM probe, and its allocation reports Terminated.",
+            "A plain guest on the same node shows no virtualization flag and a non-zero probe, without hanging.",
+            "A VM launched without the opt-in renders the CPU argument byte-identical to today, `--cpus boot=N`; a VM launched with the opt-in renders `--cpus boot=N,nested=on` and no other launch argument changes.",
+            "Existing guest suite tests that run under the nested placement profiles stay green."
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/nested_virtualization_guest.rs",
+          "scenario_name": "crates/overdrive-cli/tests/integration/nested_virtualization_guest.rs::an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_cannot",
+          "files_to_modify": [
+            "crates/overdrive-core/src/vm/config.rs",
+            "crates/overdrive-host/src/vmm.rs",
+            "crates/overdrive-worker/src/vm_driver.rs",
+            "crates/overdrive-testing/src/guest_kit.rs",
+            "crates/overdrive-testing/src/guest_suite.rs"
+          ],
+          "deps": [
+            "02-01"
+          ],
+          "dependencies": [
+            "02-01"
+          ],
+          "implementation_notes": "2 tests: 1 pre-authored (guest-placed, cgroup-default, profile nested) plus the crafter-authored launcher argument-vector unit test. Pinned contract: Interface contract 'Spec field and carriers' and 'Launcher (Q6)' (ADR-0364). VmConfig.nested_virtualization: bool is added; VmDriver::start builds the transient VmConfig from the payload (vm_driver.rs ~1617, after the claim, run dir, kernel preflight, cgroup scope and rootfs stat); the launcher renders `--cpus boot=N,nested=on` only for the opted-in bool. No new Vmm method or probe error; no seccomp, Landlock or other argument changes. B-2 UNIT TEST (crafter writes): the rendered argument vector for plain and opted-in guests, AC-5 byte-identity; build_confined_command is private, so the test sits in the module (or an existing pub(crate) seam) and asserts on the rendered vector only. Test kit (Reuse Analysis row for write_nested_virt_shim, guest_kit.rs ~439-466, used ~750-757): REPLACE. The kit sets the bool on the VmConfig it passes to CloudHypervisorVmm::create; the CPU-argument rewriting shim, its staging and its tests are deleted in the same change (deletion discipline: no gate, no relocation); guest_suite.rs still loads kvm and kvm-amd only. The existing nested-profile guest tests are the guard for the kit change. Bulk fallout: VmConfig struct literals (~27 sites / 13 files) gain `nested_virtualization: false`. The walking skeleton is RED-today at the missing opt-in; if the guest kit kernel lacks KVM the test fails at kvm-probe (exit 70): surface it as a fixture gap to the acceptance designer, do not work around it. Run the guest-placed lane after `cargo xtask guest-kit-prepare`. Test command: cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(nested_virtualization_guest)'; plus the launcher unit test in -p overdrive-host."
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "name": "Slice 03: a node that does not declare nesting refuses honestly",
+      "description": "US-NV-3: gate G-1 refuses an opted-in deploy with 409 at admission; gate G-2 refuses the launch of an admitted opted-in workload after a restart that withdraws the declaration.",
+      "steps": [
+        {
+          "id": "03-01",
+          "name": "Gate G-1: admission refuses an opted-in deploy with 409",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "An opted-in Job deployed to a node whose file does not declare nesting fails with 409 nested_virtualization_not_offered naming [node] nested_virtualization; describe reports it unknown and no intent exists.",
+            "An opted-in Service is refused alike and allocates no VIP; an explicit false declaration refuses like an absent one.",
+            "A plain VM on the same node is admitted and unaffected; a repeated refused deploy refuses identically."
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/nested_virtualization_admission.rs",
+          "scenario_name": "crates/overdrive-cli/tests/integration/nested_virtualization_admission.rs::sad_an_opted_in_job_is_refused_on_a_node_that_does_not_declare_nesting; crates/overdrive-cli/tests/integration/nested_virtualization_admission.rs::sad_an_opted_in_service_is_refused_on_a_node_that_does_not_declare_nesting; crates/overdrive-cli/tests/integration/nested_virtualization_admission.rs::sad_an_explicit_false_declaration_refuses_like_an_absent_one; crates/overdrive-cli/tests/integration/nested_virtualization_admission.rs::plain_vms_are_unaffected_on_a_node_that_does_not_declare_nesting",
+          "files_to_modify": [
+            "crates/overdrive-core/src/aggregate/mod.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/error.rs",
+            "crates/overdrive-control-plane/src/lib.rs",
+            "crates/overdrive-control-plane/src/openapi.rs"
+          ],
+          "deps": [
+            "02-01"
+          ],
+          "dependencies": [
+            "02-01"
+          ],
+          "implementation_notes": "Real code dependency: the spec field from 02-01. Pinned contract: Interface contract 'Admission refusal (G-1)' and Lifecycle Gate G-1 (ADR-0366). `WorkloadIntent::requests_nested_virtualization(&self) -> bool` (pure, true iff [vm] sets the bool); AppState.nested_virtualization: bool, required, no default, copied by run_server from config.node; the check `requests_nested_virtualization() && !state.nested_virtualization` runs in handlers::submit_workload immediately after step 1 (from_submit validation) and BEFORE archive, Service frontend assign (4a), VIP allocate (4b), put_if_absent and the Accept branch. ControlPlaneError::NestedNotOffered is a unit variant with the pinned #[error] text; HTTP 409 ErrorBody { error: \"nested_virtualization_not_offered\", message, field: Some(\"vm.nested_virtualization\") }; widen the utoipa 409 description and regenerate the OpenAPI document (cargo run -p overdrive-control-plane --bin openapi -- generate, then check). CLI: no code change, ApiClient returns CliError::HttpStatus { status: 409, .. }. B-2 UNIT TEST (crafter writes): requests_nested_virtualization over VM off and on, and a non-VM workload. Bulk fallout: every AppState::new call site (~108 sites / 95 files) passes the required bool. 4 pre-authored tests. Test command: cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(nested_virtualization_admission)'; also cargo run -p overdrive-control-plane --bin openapi -- check through metal."
+        },
+        {
+          "id": "03-02",
+          "name": "Gate G-2: launch refuses a withdrawn declaration with a named cause",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "After a restart whose node file no longer declares nesting, an admitted opted-in workload launches no guest and `workload describe` shows a failed allocation whose reason names that [node] nested_virtualization is not declared.",
+            "A plain workload on the same restarted node still reaches Running.",
+            "The failed start is recorded and charged like any start failure; nothing is claimed, created or spawned for the refused launch."
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/nested_virtualization_restart.rs",
+          "scenario_name": "crates/overdrive-cli/tests/integration/nested_virtualization_restart.rs::a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching",
+          "files_to_modify": [
+            "crates/overdrive-worker/src/vm_driver.rs",
+            "crates/overdrive-core/src/transition_reason.rs",
+            "crates/overdrive-control-plane/src/lib.rs"
+          ],
+          "deps": [
+            "03-01",
+            "02-02"
+          ],
+          "dependencies": [
+            "03-01",
+            "02-02"
+          ],
+          "implementation_notes": "Real code dependencies: 03-01 (the node-declared bool in run_server) and 02-02 (the VmDriver::start path that carries the payload bool). Pinned contract: Interface contract 'Launch refusal (G-2)' and Lifecycle Gate G-2 (ADR-0371). VmDriver::start checks `payload.nested_virtualization && !self.nested_virtualization` AFTER the transport check and BEFORE the supersession check and the claim, returning the existing start_rejected failure with DriverStartClass::Vm(VmStartFailure::NestedNotOffered) (unit variant on the #[non_exhaustive] VmStartFailure). TransitionReason::VmNestedNotOffered is a unit variant APPENDED after LaunchLostWithControlPlane (rkyv discriminants of existing variants stay stable), selected by one new arm of the total From<&DriverStartFailure>, is_failure true, human_readable: 'VM requested nested virtualization, but this node's configuration does not declare it ([node] nested_virtualization); declare it and restart the node, or redeploy without nested_virtualization'. compose_vm_driver gains a trailing nested_virtualization: bool (after beacon_port); VmDriver::new gains a trailing required bool, no default; nothing else reads it and the launcher renders only from the workload's bool. B-2 UNIT TESTS (crafter writes): (a) the VmNestedNotOffered arms: From<&DriverStartFailure> selection, is_failure, exact human_readable text; (b) VmDriver::start check order with SimVmm: refused before the claim and after the transport check, no Vmm::create, no run dir. Assert only on the failed row's reason and the Vmm call record through the production start path. Bulk fallout: every VmDriver::new call site (~36 sites / 27 files in overdrive-control-plane, overdrive-worker, overdrive-sim) and the three compose_vm_driver test callers; every total match over TransitionReason / VmStartFailure gains its arm. No seeded overdrive-sim invariant is authored (P-D2 ruled skip). 1 pre-authored test. Test command: cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(nested_virtualization_restart)'."
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "name": "Slice 04: the kvm-tests lane runs inside a nested guest and says so",
+      "description": "US-NV-4: the metal runner forwards its execution class, the preflight classifies the substrate for ordinary runs and keeps exclusive runs native, and the rules text matches.",
+      "steps": [
+        {
+          "id": "04-01",
+          "name": "Runner forwards the execution class to the remote preflight",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "The remote preflight command logged for an ordinary run carries OVERDRIVE_METAL_EXECUTION_CLASS=ordinary.",
+            "The remote preflight command logged for an exclusive run carries OVERDRIVE_METAL_EXECUTION_CLASS=exclusive."
+          ],
+          "test_file": "xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs",
+          "scenario_name": "xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::the_runner_forwards_the_execution_class_to_the_remote_preflight_for_ordinary_and_exclusive_runs",
+          "files_to_modify": [
+            "infra/metal/bootstrap.sh"
+          ],
+          "deps": [],
+          "dependencies": [],
+          "implementation_notes": "No code dependency on slices 00-03: this step edits only infra/metal/bootstrap.sh. It is ordered after them for sequencing only (slice order), not because it needs their output. Pinned contract: DISTILL B-3 and P-D3 (user-approved): bootstrap.sh builds the remote preflight command with a closed `env` list (REMOTE_PREFLIGHT_CMD) that lacks the class; add OVERDRIVE_METAL_EXECUTION_CLASS (ordinary | exclusive) from the run's class. The preflight reads it (DISTILL decision), so the variable name and values are fixed. Do not widen the closed ordinary command grammar. 1 test. Test command: cargo xtask metal run -- cargo nextest run -p xtask -E 'test(nested_qualification)'."
+        },
+        {
+          "id": "04-02",
+          "name": "Preflight classifies the substrate for ordinary runs",
+          "agent": "nw-software-crafter",
+          "tags": [
+            "@sizing-review-needed"
+          ],
+          "criteria": [
+            "An ordinary run on a nested guest with a working /dev/kvm passes, whichever of the three virtualization signals report a hypervisor, and says substrate=virtualized.",
+            "An ordinary run on a native host says substrate=native.",
+            "An ordinary virtualized host with no vmx or svm flag, no /dev/kvm, or a failing KVM probe is refused before any test naming probe=cpu, probe=kvm_device or probe=kvm_api.",
+            "On a nested guest, missing cgroup v2, VMM, guest kernel, guest rootfs, owner token or matching source each still refuse naming their probe.",
+            "Exclusive, absent and unknown classes stay refused on every virtualization signal (guards stay green)."
+          ],
+          "test_file": "xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs",
+          "scenario_name": "xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::an_ordinary_run_on_a_nested_guest_with_a_working_kvm_runs_and_says_it_is_virtualized; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::an_ordinary_run_is_admitted_as_virtualized_when_only_the_detection_tool_reports_a_hypervisor; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::an_ordinary_run_is_admitted_as_virtualized_when_only_the_cpu_hypervisor_flag_is_set; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::an_ordinary_run_is_admitted_as_virtualized_when_only_the_hypervisor_type_is_set; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::an_ordinary_run_on_a_native_host_says_it_is_native; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_virtualized_ordinary_host_whose_cpu_has_no_virtualization_extension_is_refused; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_virtualized_ordinary_host_without_a_kvm_device_is_refused; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_virtualized_ordinary_host_whose_kvm_probe_fails_is_refused; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_missing_cgroup_v2_still_refuses_an_ordinary_run_on_a_nested_guest; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_missing_vmm_still_refuses_an_ordinary_run_on_a_nested_guest; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_missing_guest_kernel_still_refuses_an_ordinary_run_on_a_nested_guest; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_missing_guest_rootfs_still_refuses_an_ordinary_run_on_a_nested_guest; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_foreign_run_owner_still_refuses_an_ordinary_run_on_a_nested_guest; xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::sad_a_mismatched_source_still_refuses_an_ordinary_run_on_a_nested_guest",
+          "files_to_modify": [
+            "infra/metal/native-preflight.sh"
+          ],
+          "deps": [
+            "04-01"
+          ],
+          "dependencies": [
+            "04-01"
+          ],
+          "implementation_notes": "14 TESTS: flagged @sizing-review-needed (>= 8) and accepted as one step. All 14 turn green from the SAME single edit to one shell script: the three virtualization signals (systemd-detect-virt, the CPU hypervisor flag, /sys/hypervisor/type) are classified instead of failed, so every probe after the virtualization checks becomes reachable for a nested-guest fixture at once; a partial edit would leave should_panic markers on tests that already pass. The tests are table-style variants of one fixture and one code path. Pinned contract: Interface contract 'Probe contract for the lane' (ADR-0368). OVERDRIVE_METAL_EXECUTION_CLASS: exclusive keeps today's checks unchanged and substrate=native; ordinary requires arch, cpu (a vmx or svm flag), kvm_device, kvm_api (API version 12 AND KVM_CREATE_VM, as the existing probe already does), cgroup_v2, vmm, guest_kernel, guest_rootfs, owner, source; substrate=native if all three signals are clean, virtualized otherwise. An ABSENT or UNRECOGNISED class fails closed as exclusive (DISTILL decision). A missing systemd-detect-virt stays probe=virtualization. Print `OVERDRIVE_METAL_SUBSTRATE substrate=<native|virtualized>` (stdout or stderr; the runner's combined log carries both, no run-record schema change). Keep stable probe= names. The GUARDs (exclusive refused for each signal, absent/unknown class, missing detection tool, arch ordering, provision.sh native demand) stay green. Test command: cargo xtask metal run -- cargo nextest run -p xtask -E 'test(nested_qualification)'."
+        },
+        {
+          "id": "04-03",
+          "name": "Rules text states nested runs are iteration signal, not evidence",
+          "agent": "nw-software-crafter",
+          "criteria": [
+            "testing.md states ordinary runs are accepted on a virtualized host whose /dev/kvm passes the API and create-VM probe, and are recorded substrate=virtualized.",
+            "testing.md states nested results are iteration signal and never delivery evidence, and captures, benchmarks and maintenance run --exclusive and require substrate=native.",
+            "provision.sh still demands a native host and its text agrees with the preflight."
+          ],
+          "test_file": "xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs",
+          "scenario_name": "xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs::text_agreement_the_rules_text_states_which_runs_are_accepted_nested_and_that_they_are_not_delivery_evidence",
+          "files_to_modify": [
+            ".claude/rules/testing.md",
+            "infra/metal/provision.sh",
+            "infra/metal/native-preflight.sh",
+            "infra/metal/README.md"
+          ],
+          "deps": [
+            "04-02"
+          ],
+          "dependencies": [
+            "04-02"
+          ],
+          "implementation_notes": "Pinned contract: Interface contract 'Probe contract for the lane', last bullet (ADR-0368, user ruling O-1, AC-15). Edit testing.md section 'Running tests - native x86_64 bare-metal KVM host' (the fail-closed substrate paragraph and the 'Native-metal expectation captures run with --exclusive' text) to match the behaviour from 04-01 and 04-02; the rules text is timeless discipline (principle plus symptoms), with no feature-phase or in-flight status (project rule: rules docs are timeless). provision.sh keeps demanding native (the guard `provisioning_the_metal_box_still_demands_a_native_host` stays green); update only comments so the three artifacts agree. Operator docs for the opt-in, node requirement and scope limitations (#389, #390, Intel untested) are FINALIZE's per finalize.md, not this step. 1 test. Test command: cargo xtask metal run -- cargo nextest run -p xtask -E 'test(nested_qualification)'."
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "approved",
+    "reviewer": "nw-acceptance-designer-reviewer",
+    "date": "2026-11-29",
+    "notes": "F1-F8 applied; oracle hazard fixed by acceptance designer before DELIVER"
+  }
+}

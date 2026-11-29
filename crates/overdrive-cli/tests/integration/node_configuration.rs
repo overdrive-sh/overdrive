@@ -119,11 +119,13 @@ async fn sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key() {
     assert!(
         text.contains(&format!("node configuration {}", node_file.display()))
             && text.contains("invalid [vsock] section, key beacon_port"),
-        "the error names the file, the section and the key: {text}"
+        "boot must be refused for a reserved [vsock] beacon_port, naming the file, the section \
+         and the key: {text}"
     );
     assert!(
         !config_path(tmp.path()).exists(),
-        "a refused boot binds nothing: no trust triple was written"
+        "boot must be refused for a reserved [vsock] beacon_port, binding nothing: no trust \
+         triple was written"
     );
 }
 
@@ -136,8 +138,14 @@ async fn sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key() {
     let boot = boot_with_node_file("[node]\nid = \"edge 1\"\n").await;
     let (error, tmp, _file) = refused(boot, "an invalid [node] id").await;
     let text = error.to_string();
-    assert!(text.contains("invalid [node] section, key id"), "names the section and key: {text}");
-    assert!(!config_path(tmp.path()).exists(), "nothing was bound");
+    assert!(
+        text.contains("invalid [node] section, key id"),
+        "boot must be refused for an invalid [node] id, naming the section and key: {text}"
+    );
+    assert!(
+        !config_path(tmp.path()).exists(),
+        "boot must be refused for an invalid [node] id, binding nothing"
+    );
 }
 
 /// AC-3 (Sad): a malformed `[dataplane]` section refuses boot naming `[dataplane]`.
@@ -148,7 +156,10 @@ async fn sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key() {
 async fn sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section() {
     let boot = boot_with_node_file("[dataplane]\nclient_iface = \"eth0\"\n").await;
     let (error, _tmp, _file) = refused(boot, "a [dataplane] section without backend_iface").await;
-    assert!(error.to_string().contains("invalid [dataplane] section"), "{error}");
+    assert!(
+        error.to_string().contains("invalid [dataplane] section"),
+        "boot must be refused for a [dataplane] section without backend_iface, naming it: {error}"
+    );
 }
 
 /// AC-3 (Sad): a named file that does not exist refuses boot and the error names the path, as
@@ -165,7 +176,10 @@ async fn sad_a_missing_node_file_refuses_boot_naming_the_path() {
     let text = error.to_string();
     assert!(
         text.contains(&format!("node configuration {}: cannot be read", missing.display())),
-        "the error names the path and says it cannot be read: {text}"
+        "boot must be refused for a named file that does not exist, naming the path: {text}"
     );
-    assert!(!config_path(tmp.path()).exists(), "nothing was bound");
+    assert!(
+        !config_path(tmp.path()).exists(),
+        "boot must be refused for a named file that does not exist, binding nothing"
+    );
 }

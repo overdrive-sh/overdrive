@@ -14,8 +14,12 @@
 //!
 //! Evidence tier: layer 3/4, example-only; every refusal a named test (Mandate 11).
 //!
-//! Today the spec parser refuses `[vm] nested_virtualization` as an unknown field, so each pending
-//! test fails on the first assertion that the opted-in spec reached the node.
+//! Pending-test RED: each refusal test panics on the contract assertion
+//! (`assert_refused_with_the_named_cause`) in every state before gate G-1 lands: while the spec
+//! parser still refuses `[vm] nested_virtualization` as an unknown field (the deploy is an
+//! `InvalidSpec`, not the 409), and once the field parses but the node admits the opted-in deploy
+//! (an `Ok` outcome, not the 409). The `should_panic` text is the contract assertion's own prefix,
+//! so it holds in both states.
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
 
 use std::path::{Path, PathBuf};
@@ -137,7 +141,7 @@ async fn intent_keys(boot: Boot) -> (Vec<String>, tempfile::TempDir) {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[should_panic(
-    expected = "must be refused 409 with the named cause: Err(InvalidSpec { field: \"toml\""
+    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
 )]
 async fn sad_an_opted_in_job_is_refused_on_a_node_that_does_not_declare_nesting() {
     let boot = running(NO_DECLARATION).await;
@@ -159,7 +163,7 @@ async fn sad_an_opted_in_job_is_refused_on_a_node_that_does_not_declare_nesting(
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[should_panic(
-    expected = "must be refused 409 with the named cause: Err(InvalidSpec { field: \"toml\""
+    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
 )]
 async fn sad_an_opted_in_service_is_refused_on_a_node_that_does_not_declare_nesting() {
     let boot = running(NO_DECLARATION).await;
@@ -192,7 +196,7 @@ async fn sad_an_opted_in_service_is_refused_on_a_node_that_does_not_declare_nest
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[should_panic(
-    expected = "must be refused 409 with the named cause: Err(InvalidSpec { field: \"toml\""
+    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
 )]
 async fn sad_an_explicit_false_declaration_refuses_like_an_absent_one() {
     let boot = running("[node]\nnested_virtualization = false\n").await;
@@ -211,7 +215,7 @@ async fn sad_an_explicit_false_declaration_refuses_like_an_absent_one() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[should_panic(
-    expected = "must be refused 409 with the named cause: Err(InvalidSpec { field: \"toml\""
+    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
 )]
 async fn plain_vms_are_unaffected_on_a_node_that_does_not_declare_nesting() {
     let boot = running(NO_DECLARATION).await;

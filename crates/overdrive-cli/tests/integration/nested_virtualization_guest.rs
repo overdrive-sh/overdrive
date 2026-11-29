@@ -29,6 +29,11 @@ use super::vsock_support::{Lane, alloc_of, console_of};
 
 const DECLARED: &str = "[node]\nnested_virtualization = true\n";
 
+/// Every failure of the opted-in half starts with this text, so the pending `should_panic` holds
+/// both while the spec is still refused and once it is admitted but launched without nesting.
+const CONTRACT: &str =
+    "an opted-in guest on a node that declares nested virtualization must create a VM";
+
 async fn end_of(lane: &Lane, workload: &str) -> (AllocStateWire, String) {
     let rows = lane
         .wait_rows(workload, Duration::from_secs(120), "a terminal allocation", |rows| {
@@ -50,7 +55,7 @@ async fn end_of(lane: &Lane, workload: &str) -> (AllocStateWire, String) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
 #[should_panic(
-    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted: invalid job spec: field `toml`"
+    expected = "an opted-in guest on a node that declares nested virtualization must create a VM"
 )]
 async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_cannot() {
     let lane = Lane::boot_with_node_file("nv-ws", Some(DECLARED)).await;
@@ -60,8 +65,8 @@ async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_canno
         .await
         .unwrap_or_else(|e| {
             panic!(
-                "an opted-in deploy on a node that declares nested virtualization must be \
-                 admitted: {e}"
+                "{CONTRACT}: the opted-in deploy must be admitted on a node that declares nested \
+                 virtualization: {e}"
             )
         });
     let plain = lane.deploy_job("plain-probe", &[subcommand::KVM_PROBE]).await;
@@ -70,7 +75,7 @@ async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_canno
     assert_eq!(
         nested_state,
         AllocStateWire::Terminated,
-        "the opted-in guest's program ends cleanly only when /dev/kvm passed the API and create-VM \
+        "{CONTRACT}: the program ends cleanly only when /dev/kvm passed the API and create-VM \
          probe; console:\n{nested_console}"
     );
     assert!(nested_console.contains(KVM_PROBE_OK_LINE), "console:\n{nested_console}");

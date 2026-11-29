@@ -30,8 +30,14 @@ use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
 use serial_test::serial;
 
+/// The contract this test pins; every failure that stands for it starts with this text, so the
+/// pending `should_panic` holds whether the opted-in spec is still refused at the first start
+/// (the field does not parse yet) or is admitted and then launches after the withdrawal (the
+/// launch gate is absent).
+const CONTRACT: &str =
+    "a withdrawn nested declaration must stop an admitted opted-in workload launching";
 const NESTED_ADMITTED: &str =
-    "an opted-in deploy on a node that declares nested virtualization must be admitted";
+    "the opted-in workload must be admitted while the node declares nested virtualization";
 
 /// A `Vmm` over `SimVmm` that records the allocation of every `create`.
 struct CreateRecordingVmm {
@@ -111,7 +117,7 @@ async fn deploy_job(tmp: &Path, id: &str, body: &str, expectation: &str) {
     std::fs::write(&spec, body).expect("write spec");
     deploy(DeployArgs { spec, config_path: tmp.join("conf").join(".overdrive").join("config") })
         .await
-        .unwrap_or_else(|e| panic!("{expectation} ({id}): {e}"));
+        .unwrap_or_else(|e| panic!("{CONTRACT}: {expectation} ({id}): {e}"));
 }
 
 async fn describe_until(
@@ -144,7 +150,7 @@ async fn describe_until(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
 #[should_panic(
-    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted (nested-probe): invalid job spec: field `toml`"
+    expected = "a withdrawn nested declaration must stop an admitted opted-in workload launching"
 )]
 async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching() {
     let fixture = VmFixture::provision(&overdrive_testing::vm_fixture::default_staging_root())
@@ -197,14 +203,48 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
     )
     .await;
 
-    let failed = describe_until(tmp.path(), "nested-probe", |out| {
-        out.snapshot.rows.iter().any(|row| row.state == AllocStateWire::Failed)
-    })
-    .await;
+    // The opted-in workload either ends in a failed allocation (the gate) or is created by the
+    // VMM (no gate); either settles the wait. Anything else (no allocation settles) is the
+    // contract unmet too.
+    let settle = tokio::time::Instant::now() + Duration::from_secs(60);
+    let failed = loop {
+        let out = describe(DescribeArgs {
+            id: "nested-probe".to_owned(),
+            config_path: tmp.path().join("conf").join(".overdrive").join("config"),
+        })
+        .await
+        .expect("describe");
+        let created = created2.lock().expect("lock").clone();
+        let created_nested = out.snapshot.rows.iter().any(|row| created.contains(&row.alloc_id));
+        if created_nested || out.snapshot.rows.iter().any(|r| r.state == AllocStateWire::Failed) {
+            break out;
+        }
+        assert!(
+            tokio::time::Instant::now() < settle,
+            "{CONTRACT}: nested-probe never reached a failed allocation naming the withdrawn \
+             declaration: {out:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let created_for_nested: Vec<String> = {
+        let created = created2.lock().expect("lock");
+        failed
+            .snapshot
+            .rows
+            .iter()
+            .map(|r| r.alloc_id.clone())
+            .filter(|id| created.contains(id))
+            .collect()
+    };
+    assert!(
+        created_for_nested.is_empty(),
+        "{CONTRACT}: the VMM created guests for the opted-in workload on the restarted node: \
+         {created_for_nested:?}"
+    );
     let rendered = overdrive_cli::render::workload_describe(&failed);
     assert!(
         rendered.contains("does not declare it ([node] nested_virtualization)"),
-        "describe names that the node configuration does not declare nested virtualization:\n{rendered}"
+        "{CONTRACT}: describe names that the node configuration does not declare nested virtualization:\n{rendered}"
     );
     let plain_launched = tokio::time::Instant::now() + Duration::from_secs(60);
     while created2.lock().expect("lock").is_empty() {

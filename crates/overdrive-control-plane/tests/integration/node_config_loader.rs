@@ -136,9 +136,20 @@ async fn a_file_declaring_nested_virtualization_offers_it() {
 async fn sad_a_reserved_vsock_port_refuses_naming_the_section_and_key() {
     let (path, result) = load("[vsock]\nbeacon_port = 80\n").await;
     let error = refused(result, "a reserved [vsock] beacon_port");
-    assert_eq!(error.path, path, "the error names the file");
-    assert_eq!(error.section.as_deref(), Some("vsock"));
-    assert_eq!(error.key.as_deref(), Some("beacon_port"));
+    assert_eq!(
+        error.path, path,
+        "the loader must refuse a reserved [vsock] beacon_port naming the file: {error:?}"
+    );
+    assert_eq!(
+        error.section.as_deref(),
+        Some("vsock"),
+        "the loader must refuse a reserved [vsock] beacon_port naming the section: {error:?}"
+    );
+    assert_eq!(
+        error.key.as_deref(),
+        Some("beacon_port"),
+        "the loader must refuse a reserved [vsock] beacon_port naming the key: {error:?}"
+    );
 }
 
 /// AC-3 (Sad): an invalid `[node] id` refuses at the loader, naming `[node]` and `id`, not at a late
@@ -149,8 +160,16 @@ async fn sad_a_reserved_vsock_port_refuses_naming_the_section_and_key() {
 async fn sad_an_invalid_node_id_refuses_naming_the_section_and_key() {
     let (_path, result) = load("[node]\nid = \"edge 1\"\n").await;
     let error = refused(result, "an invalid [node] id");
-    assert_eq!(error.section.as_deref(), Some("node"));
-    assert_eq!(error.key.as_deref(), Some("id"));
+    assert_eq!(
+        error.section.as_deref(),
+        Some("node"),
+        "the loader must refuse an invalid [node] id naming the section: {error:?}"
+    );
+    assert_eq!(
+        error.key.as_deref(),
+        Some("id"),
+        "the loader must refuse an invalid [node] id naming the key: {error:?}"
+    );
 }
 
 /// AC-3 (Sad): a `[node]` key of the wrong type refuses naming the section (the key is in the cause).
@@ -162,11 +181,17 @@ async fn sad_an_invalid_node_id_refuses_naming_the_section_and_key() {
 async fn sad_a_wrongly_typed_nested_declaration_refuses_naming_the_section() {
     let (_path, result) = load("[node]\nnested_virtualization = \"true\"\n").await;
     let error = refused(result, "a string where nested_virtualization is a boolean");
-    assert_eq!(error.section.as_deref(), Some("node"));
+    assert_eq!(
+        error.section.as_deref(),
+        Some("node"),
+        "the loader must refuse a string where nested_virtualization is a boolean naming the \
+         section: {error:?}"
+    );
     assert!(
         error.cause.contains("nested_virtualization")
             || error.key.as_deref() == Some("nested_virtualization"),
-        "the refusal names the key: {error:?}"
+        "the loader must refuse a string where nested_virtualization is a boolean naming the \
+         key: {error:?}"
     );
 }
 
@@ -177,7 +202,12 @@ async fn sad_a_wrongly_typed_nested_declaration_refuses_naming_the_section() {
 async fn sad_an_incomplete_dataplane_section_refuses_naming_the_section() {
     let (_path, result) = load("[dataplane]\nclient_iface = \"eth0\"\n").await;
     let error = refused(result, "a [dataplane] section without backend_iface");
-    assert_eq!(error.section.as_deref(), Some("dataplane"));
+    assert_eq!(
+        error.section.as_deref(),
+        Some("dataplane"),
+        "the loader must refuse a [dataplane] section without backend_iface naming the section: \
+         {error:?}"
+    );
 }
 
 /// AC-3 (Sad): a file that is not TOML refuses, naming the path.
@@ -187,7 +217,10 @@ async fn sad_an_incomplete_dataplane_section_refuses_naming_the_section() {
 async fn sad_a_file_that_is_not_toml_refuses_naming_the_path() {
     let (path, result) = load("[node\nid = ").await;
     let error = refused(result, "a file that is not TOML");
-    assert_eq!(error.path, path);
+    assert_eq!(
+        error.path, path,
+        "the loader must refuse a file that is not TOML naming the path: {error:?}"
+    );
 }
 
 /// AC-3 (Sad): a named file that cannot be read refuses, naming the path and no section.
@@ -199,6 +232,12 @@ async fn sad_a_missing_file_refuses_naming_the_path() {
     let missing = dir.path().join("missing.toml");
     let result = load_node_config(Some(&missing), ServerConfig::new()).await;
     let error = refused(result, "a named file that does not exist");
-    assert_eq!(error.path, missing, "the error names the path");
-    assert_eq!(error.section, None, "a read failure names no section");
+    assert_eq!(
+        error.path, missing,
+        "the loader must refuse a named file that does not exist naming the path: {error:?}"
+    );
+    assert_eq!(
+        error.section, None,
+        "the loader must refuse a named file that does not exist, naming no section: {error:?}"
+    );
 }
