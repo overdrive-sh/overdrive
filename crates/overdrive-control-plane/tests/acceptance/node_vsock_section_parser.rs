@@ -76,7 +76,8 @@ fn property_any_three_distinct_fixed_ports_round_trip() {
     });
 }
 
-/// AC-3 (Sad, one named case per refusal of `NodeVsockPortConfig::new` plus the parse refusals):
+/// AC-3 (Sad, the pure parser iterated over each refusal of `NodeVsockPortConfig::new` plus the parse
+/// refusals; a failure names the case):
 /// each is `Validation` and names the `[vsock]` key at fault (ADR-0370 mapping): `Reserved` and
 /// `PortAny` name the listener's key; `Collision` names the second listener's key and the message
 /// names both; `Mixed` names `vsock`.

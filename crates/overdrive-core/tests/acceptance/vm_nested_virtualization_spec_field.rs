@@ -93,8 +93,8 @@ fn property_the_flag_is_carried_exactly_when_it_is_true() {
     });
 }
 
-/// AC-7 (Sad): a non-boolean `nested_virtualization` is refused as a type error, one named case per
-/// wrong type, and says it expects a boolean (so it is not the "unknown field" refusal of today).
+/// AC-7 (Sad): a non-boolean `nested_virtualization` is refused as a type error for each wrong type
+/// (the pure parser is iterated; a failure names the case), and says it expects a boolean (so it is not the "unknown field" refusal of today).
 /// CONTRACT_SHAPE: pure-function.
 #[test]
 #[should_panic(expected = "a non-boolean nested_virtualization must be refused as a type error")]

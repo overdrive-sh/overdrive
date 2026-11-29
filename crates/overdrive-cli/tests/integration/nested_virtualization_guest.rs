@@ -5,7 +5,7 @@
 //! `nested`: one nesting level for `serve`'s own VMM) runs `serve --node-config` whose file declares
 //! nested virtualization; `overdrive deploy` submits the opted-in `nested-probe` (the guest program
 //! `kvm-probe`, run as the workload's operator command) and a plain `plain-probe` beside it; the
-//! outcome is read through `workload describe` (state, guest-reported exit) and the guest console.
+//! outcome is read through `workload describe` (the allocation's state) and the guest console.
 //! The VMM's `--cpus ...,nested=on` is the production launcher's, not a test shim.
 //!
 //! Evidence limit (feature-delta, P-1, O-1): AMD only; one guest level under the test guest; a
@@ -43,14 +43,14 @@ async fn end_of(lane: &Lane, workload: &str) -> (AllocStateWire, String) {
 
 /// AC-4 (probe half) and AC-5 (contrast), US-NV-1 walking skeleton: on a node that declares nested
 /// virtualization, the opted-in guest sees `svm` or `vmx`, opens `/dev/kvm`, reads API version 12 and
-/// creates a VM, so its program exits 0 and `describe` shows `Terminated`; the plain guest on the same
-/// node has neither flag and no working `/dev/kvm`, ends non-zero, and does not hang.
+/// creates a VM, so its program ends cleanly and `describe` shows `Terminated`; the plain guest on the
+/// same node has neither flag and no working `/dev/kvm`, does not end `Terminated`, and does not hang.
 /// CONTRACT_SHAPE: bounded-change (each guest's own CPU flags and exit; the other guest's are unchanged).
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
 #[should_panic(
-    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted"
+    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted: invalid job spec: field `toml`"
 )]
 async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_cannot() {
     let lane = Lane::boot_with_node_file("nv-ws", Some(DECLARED)).await;
@@ -70,7 +70,7 @@ async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_canno
     assert_eq!(
         nested_state,
         AllocStateWire::Terminated,
-        "the opted-in guest's program exits 0 only when /dev/kvm passed the API and create-VM \
+        "the opted-in guest's program ends cleanly only when /dev/kvm passed the API and create-VM \
          probe; console:\n{nested_console}"
     );
     assert!(nested_console.contains(KVM_PROBE_OK_LINE), "console:\n{nested_console}");
@@ -91,8 +91,8 @@ async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_canno
 }
 
 /// AC-5 (Sad / guardrail), no declaration at all: on a node whose file does not declare nesting a
-/// plain guest keeps today's CPU feature set (no `vmx`, no `svm`) and its probe ends non-zero without
-/// hanging. This holds today and must keep holding: GUARD.
+/// plain guest keeps today's CPU feature set (no `vmx`, no `svm`) and its probe does not end
+/// `Terminated`, without hanging. This holds today and must keep holding: GUARD.
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

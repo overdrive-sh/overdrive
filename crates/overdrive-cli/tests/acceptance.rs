@@ -53,6 +53,7 @@ mod acceptance {
     mod job_kind_render;
 
     // nested-virtualization-for-vm-workloads (US-NV-0): `serve --node-config` argv surface.
+    mod nested_virtualization_spec_refusal;
     mod serve_node_config_flag;
 
     // Pure render helpers — format_human_duration, derive_job_verdict,

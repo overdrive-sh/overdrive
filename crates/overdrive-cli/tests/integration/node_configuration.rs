@@ -128,6 +128,7 @@ async fn sad_a_reserved_vsock_port_refuses_boot_naming_the_section_and_key() {
 }
 
 /// AC-3 (Sad): an invalid `[node] id` refuses boot naming `[node]` and `id`.
+/// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data and operator-config directories as they were).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[should_panic(expected = "boot must be refused for an invalid [node] id")]
@@ -140,6 +141,7 @@ async fn sad_an_invalid_node_id_refuses_boot_naming_the_section_and_key() {
 }
 
 /// AC-3 (Sad): a malformed `[dataplane]` section refuses boot naming `[dataplane]`.
+/// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data and operator-config directories as they were).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[should_panic(expected = "boot must be refused for a [dataplane] section without backend_iface")]
@@ -151,6 +153,7 @@ async fn sad_an_incomplete_dataplane_section_refuses_boot_naming_the_section() {
 
 /// AC-3 (Sad): a named file that does not exist refuses boot and the error names the path, as
 /// "cannot be read" (not as a section fault).
+/// CONTRACT_SHAPE: unbounded-preservation (a refused boot leaves the data and operator-config directories as they were).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[should_panic(expected = "boot must be refused for a named file that does not exist")]

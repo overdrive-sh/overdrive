@@ -28,6 +28,10 @@ use overdrive_core::traits::vmm::Vmm;
 use overdrive_sim::SimVmm;
 use overdrive_testing::overdrive_test;
 use overdrive_testing::vm_fixture::VmFixture;
+use serial_test::serial;
+
+const NESTED_ADMITTED: &str =
+    "an opted-in deploy on a node that declares nested virtualization must be admitted";
 
 /// A `Vmm` over `SimVmm` that records the allocation of every `create`.
 struct CreateRecordingVmm {
@@ -102,14 +106,12 @@ fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> String {
     )
 }
 
-async fn deploy_job(tmp: &Path, id: &str, body: &str) {
+async fn deploy_job(tmp: &Path, id: &str, body: &str, expectation: &str) {
     let spec = tmp.join(format!("{id}.toml"));
     std::fs::write(&spec, body).expect("write spec");
     deploy(DeployArgs { spec, config_path: tmp.join("conf").join(".overdrive").join("config") })
         .await
-        .unwrap_or_else(|e| {
-            panic!("an opted-in deploy on a node that declares nested virtualization must be admitted ({id}): {e}")
-        });
+        .unwrap_or_else(|e| panic!("{expectation} ({id}): {e}"));
 }
 
 async fn describe_until(
@@ -140,8 +142,9 @@ async fn describe_until(
 /// CONTRACT_SHAPE: bounded-change (the opted-in workload's allocation row; no VMM `create` for it).
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial(cgroup)]
 #[should_panic(
-    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted"
+    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted (nested-probe): invalid job spec: field `toml`"
 )]
 async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching() {
     let fixture = VmFixture::provision(&overdrive_testing::vm_fixture::default_staging_root())
@@ -159,7 +162,13 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
     std::fs::write(&node_file, "[node]\nnested_virtualization = true\n").expect("node file");
     let (vmm1, created1) = recording_vmm();
     let first = boot(tmp.path(), &node_file, vmm1).await;
-    deploy_job(tmp.path(), "nested-probe", &vm_job("nested-probe", true, &fixture)).await;
+    deploy_job(
+        tmp.path(),
+        "nested-probe",
+        &vm_job("nested-probe", true, &fixture),
+        NESTED_ADMITTED,
+    )
+    .await;
     let launched = tokio::time::Instant::now() + Duration::from_secs(60);
     while created1.lock().expect("lock").is_empty() {
         assert!(
@@ -168,6 +177,11 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // Every allocation id the opted-in workload has had on the first start.
+    let before_restart =
+        describe_until(tmp.path(), "nested-probe", |out| !out.snapshot.rows.is_empty()).await;
+    let mut nested_ids: Vec<String> =
+        before_restart.snapshot.rows.iter().map(|row| row.alloc_id.clone()).collect();
     first.shutdown().await.expect("clean shutdown");
 
     // The operator withdraws the declaration and restarts the node.
@@ -175,7 +189,13 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
         .expect("withdraw the declaration");
     let (vmm2, created2) = recording_vmm();
     let second = boot(tmp.path(), &node_file, vmm2).await;
-    deploy_job(tmp.path(), "plain-probe", &vm_job("plain-probe", false, &fixture)).await;
+    deploy_job(
+        tmp.path(),
+        "plain-probe",
+        &vm_job("plain-probe", false, &fixture),
+        "a plain workload must be admitted on the restarted node",
+    )
+    .await;
 
     let failed = describe_until(tmp.path(), "nested-probe", |out| {
         out.snapshot.rows.iter().any(|row| row.state == AllocStateWire::Failed)
@@ -191,22 +211,30 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
         assert!(tokio::time::Instant::now() < plain_launched, "plain-probe must still launch");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    // Every `create` the restarted node made was for the plain workload's allocation, never for
-    // the opted-in one: one workload launched, one refused.
-    let plain =
-        describe_until(tmp.path(), "plain-probe", |out| !out.snapshot.rows.is_empty()).await;
+    nested_ids.extend(failed.snapshot.rows.iter().map(|row| row.alloc_id.clone()));
+    // `plain-probe` is launched and reaches a started state (not `Failed`), and the restarted
+    // node's `create` calls name its allocation and none of the opted-in workload's.
+    let plain = describe_until(tmp.path(), "plain-probe", |out| {
+        out.snapshot
+            .rows
+            .iter()
+            .any(|row| matches!(row.state, AllocStateWire::Running | AllocStateWire::Terminated))
+    })
+    .await;
     assert!(
-        plain.snapshot.rows.iter().all(|row| row.state != AllocStateWire::Failed
-            || row
-                .reason
-                .as_ref()
-                .is_none_or(|r| !format!("{r:?}").contains("VmNestedNotOffered"))),
-        "plain-probe is unaffected by the withdrawn declaration"
+        plain.snapshot.rows.iter().all(|row| row.state != AllocStateWire::Failed),
+        "plain-probe is unaffected by the withdrawn declaration: {plain:?}"
     );
-    assert_eq!(
-        created2.lock().expect("lock").len(),
-        1,
-        "the restarted node created one guest (plain-probe) and none for nested-probe"
+    let plain_ids: Vec<String> =
+        plain.snapshot.rows.iter().map(|row| row.alloc_id.clone()).collect();
+    let created = created2.lock().expect("lock").clone();
+    assert!(
+        plain_ids.iter().any(|id| created.contains(id)),
+        "the restarted node created a guest for plain-probe ({plain_ids:?}); created: {created:?}"
+    );
+    assert!(
+        nested_ids.iter().all(|id| !created.contains(id)),
+        "the restarted node created no guest for nested-probe ({nested_ids:?}); created: {created:?}"
     );
     second.shutdown().await.expect("clean shutdown");
 }

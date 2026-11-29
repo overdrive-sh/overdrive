@@ -91,6 +91,7 @@ async fn the_file_sets_the_node_the_dataplane_and_the_vsock_ports() {
 
 /// GUARD (AC-1, "without the flag the defaults are today's"): no path reads no file and returns the
 /// base configuration unchanged.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 async fn without_a_node_configuration_file_the_base_configuration_is_returned_unchanged() {
     let mut base = ServerConfig::new();
@@ -104,6 +105,7 @@ async fn without_a_node_configuration_file_the_base_configuration_is_returned_un
 
 /// GUARD (ADR-0365): a file that does not declare nested virtualization leaves the node not
 /// offering it, for an absent key, an absent `[node]` and an explicit `false`.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 async fn a_file_without_the_declaration_does_not_offer_nesting() {
     for body in ["", "[node]\nregion = \"eu-west-1\"\n", "[node]\nnested_virtualization = false\n"]
@@ -115,6 +117,7 @@ async fn a_file_without_the_declaration_does_not_offer_nesting() {
 }
 
 /// AC-1 (declaration true): `[node] nested_virtualization = true` is the node's offer.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 #[should_panic(expected = "the file's nested declaration must reach the loaded configuration")]
 async fn a_file_declaring_nested_virtualization_offers_it() {
@@ -127,6 +130,7 @@ async fn a_file_declaring_nested_virtualization_offers_it() {
 }
 
 /// AC-3 (Sad): an invalid `[vsock]` port refuses, naming the section and the key and the path.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 #[should_panic(expected = "the loader must refuse a reserved [vsock] beacon_port")]
 async fn sad_a_reserved_vsock_port_refuses_naming_the_section_and_key() {
@@ -139,6 +143,7 @@ async fn sad_a_reserved_vsock_port_refuses_naming_the_section_and_key() {
 
 /// AC-3 (Sad): an invalid `[node] id` refuses at the loader, naming `[node]` and `id`, not at a late
 /// observation write.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 #[should_panic(expected = "the loader must refuse an invalid [node] id")]
 async fn sad_an_invalid_node_id_refuses_naming_the_section_and_key() {
@@ -149,6 +154,7 @@ async fn sad_an_invalid_node_id_refuses_naming_the_section_and_key() {
 }
 
 /// AC-3 (Sad): a `[node]` key of the wrong type refuses naming the section (the key is in the cause).
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 #[should_panic(
     expected = "the loader must refuse a string where nested_virtualization is a boolean"
@@ -165,6 +171,7 @@ async fn sad_a_wrongly_typed_nested_declaration_refuses_naming_the_section() {
 }
 
 /// AC-3 (Sad): a `[dataplane]` section missing a required key refuses naming `[dataplane]`.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 #[should_panic(expected = "the loader must refuse a [dataplane] section without backend_iface")]
 async fn sad_an_incomplete_dataplane_section_refuses_naming_the_section() {
@@ -174,6 +181,7 @@ async fn sad_an_incomplete_dataplane_section_refuses_naming_the_section() {
 }
 
 /// AC-3 (Sad): a file that is not TOML refuses, naming the path.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 #[should_panic(expected = "the loader must refuse a file that is not TOML")]
 async fn sad_a_file_that_is_not_toml_refuses_naming_the_path() {
@@ -183,6 +191,7 @@ async fn sad_a_file_that_is_not_toml_refuses_naming_the_path() {
 }
 
 /// AC-3 (Sad): a named file that cannot be read refuses, naming the path and no section.
+/// CONTRACT_SHAPE: pure-function (the loader reads one file and returns a configuration or a typed refusal; nothing is written).
 #[tokio::test]
 #[should_panic(expected = "the loader must refuse a named file that does not exist")]
 async fn sad_a_missing_file_refuses_naming_the_path() {

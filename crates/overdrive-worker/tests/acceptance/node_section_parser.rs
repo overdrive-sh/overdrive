@@ -111,8 +111,8 @@ fn other_sections_in_the_file_do_not_disturb_the_node_section() {
     );
 }
 
-/// AC-3 (Sad): a malformed `[node]` is refused as `Malformed`, never silently defaulted. One named
-/// case per failure mode (unknown key, wrong type for each typed key, broken TOML).
+/// AC-3 (Sad): a malformed `[node]` is refused as `Malformed`, never silently defaulted. The pure parser
+/// is iterated over each failure mode (unknown key, wrong type for each typed key, broken TOML).
 /// CONTRACT_SHAPE: pure-function.
 #[test]
 #[should_panic(expected = "a malformed [node] section must be refused as Malformed")]

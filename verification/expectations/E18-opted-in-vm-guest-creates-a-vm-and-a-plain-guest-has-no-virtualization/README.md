@@ -18,10 +18,10 @@ On the delivered product, one recorded run shows, each judged from the captured 
 
 1. **The opted-in guest can create a VM.** Its console shows the `svm` flag, API version 12 and a
    successful create-VM, and `overdrive workload describe nested-probe` shows the attempt
-   `Terminated` with exit 0 as reported by the guest agent.
+   `Terminated` (the state the control plane records when the guest program ends cleanly).
 2. **The plain guest cannot, and does not hang.** On the same node its console shows neither `vmx`
-   nor `svm`, no usable `/dev/kvm`, and `overdrive workload describe plain-probe` shows a non-zero
-   exit reached within the run's bound.
+   nor `svm`, no usable `/dev/kvm`, and `overdrive workload describe plain-probe` shows the attempt
+   reaching a terminal state other than `Terminated` within the run's bound.
 3. **Nothing was hand-installed.** The capture sets no CPU flag, module parameter or device node on
    the host or in either guest; the host's `kvm_amd` `nested` parameter is read and recorded as it
    was, and the capture's only inputs are the node file and the two specs.
@@ -35,7 +35,7 @@ plain guest showing `svm`/`vmx` or a working `/dev/kvm`; either run hanging past
 evidence that the capture installed a flag, parameter or device.
 
 - Anchor: docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md AC-4, AC-5 (DISCUSS US-NV-1)
-- Anchor: docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md AC-6 (D-8), P-5 (user ruling: one EDD expectation)
+- Anchor: docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md P-5 (user ruling: one EDD expectation)
 - Anchor: docs/product/architecture/adr-0364-a-vm-workload-opts-in-to-nested-virtualization-per-workload-default-off.md
 - Anchor: docs/product/journeys/run-a-vm-workload.yaml step 8
 
@@ -44,7 +44,7 @@ evidence that the capture installed a flag, parameter or device.
 Evidence is captured at DELIVER against the built `overdrive` binary on the native-metal substrate
 (`.claude/rules/testing.md` § "Native-metal expectation captures run with `--exclusive`"): one
 `overdrive serve --node-config`, the two `overdrive deploy` commands and the two `describe` reads,
-recording verbatim console lines, the guests' reported exits, the host's
+recording verbatim console lines, each attempt's state as `describe` renders it, the host's
 `/sys/module/kvm_amd/parameters/nested`, `uname -r`, the SHA and the dirty state. The guest program
 is the guest kit's `kvm-probe` subcommand (`overdrive-guest-peer kvm-probe`). The guest kernel needs
 `CONFIG_KVM` and `CONFIG_KVM_AMD` (ADR-0364: the guest kernel's KVM is the workload's); if the kit's

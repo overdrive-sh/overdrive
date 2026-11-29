@@ -153,17 +153,17 @@ CPU has the virtualization extensions masked, so the guest cannot create a VM.
 Today there is no way to declare the need. Passing the create-VM probe proves the device works, not that a VMM can run a guest to completion; the existing nested evidence comes from the test guest kit's kernel and shim (grounding 3), not the production launcher with a bring-your-own kernel.
 
 **Domain Examples:**
-1. **Opted in:** `nested-probe` on the AMD EPYC node deploys, its guest sees `svm` in `/proc/cpuinfo`, the probe opens `/dev/kvm`, reads API version 12, creates a VM, boots the inner microVM, exits 0.
+1. **Opted in:** `nested-probe` on the AMD EPYC node deploys, its guest sees `svm` in `/proc/cpuinfo`, the probe opens `/dev/kvm`, reads API version 12, creates a VM, exits 0.
 2. **Plain contrast:** `plain-probe` runs on the same node; its guest cpuinfo carries neither `svm` nor `vmx`, and it exits non-zero at the probe without hanging.
 
 **UAT Scenarios (BDD):**
 
 ```gherkin
-Scenario: An opted-in VM's guest can create a VM and boot a microVM
+Scenario: An opted-in VM's guest can create a VM
   Given Ana has run "overdrive serve --node-config node.toml" on a node whose CPU exposes SVM and whose file declares nested virtualization
   And Ana has run "overdrive deploy nested-probe.toml"
-  When the guest opens /dev/kvm, reads the KVM API version, creates a VM and boots a 1 vCPU, 128 MiB inner guest with Cloud Hypervisor
-  Then "overdrive workload describe nested-probe" shows the guest exited 0
+  When the guest opens /dev/kvm, reads the KVM API version, creates a VM
+  Then "overdrive workload describe nested-probe" shows the attempt Terminated
 
 Scenario: A VM that did not opt in keeps the current CPU feature set
   Given Ana has run "overdrive deploy plain-probe.toml" on the same node
@@ -289,12 +289,12 @@ checks three signals, not one (grounding 6). A nested result does not count as d
 ## Wave: DISCUSS / [REF] Story map, slices, prioritization
 
 **Backbone (Ana and Marcus, left to right):** Configure the node from its file →
-Declare the VM with the opt-in → Deploy it → The guest creates a VM and boots a microVM →
+Declare the VM with the opt-in → Deploy it → The guest creates a VM →
 A node that does not offer nesting says so → The lane runs from the dev box.
 
-| Configure node | Declare | Deploy | Guest creates VM and boots a microVM | Node without the declaration | Lane from dev box |
+| Configure node | Declare | Deploy | Guest creates a VM | Node without the declaration | Lane from dev box |
 |---|---|---|---|---|---|
-| `serve` loads the file (US-NV-0) | the opt-in (DESIGN) | `overdrive deploy` (exists) | **probe passes, inner boot reported (US-NV-1)** | named refusal (US-NV-3) | nested preflight (US-NV-4) |
+| `serve` loads the file (US-NV-0) | the opt-in (DESIGN) | `overdrive deploy` (exists) | **probe passes: the guest creates a VM (US-NV-1)** | named refusal (US-NV-3) | nested preflight (US-NV-4) |
 | node id and bad section (US-NV-0) | | | plain VM unchanged (US-NV-1) | plain VM unaffected; restart withdraws the launch (US-NV-3) | native evidence stays native (US-NV-4) |
 
 | Slice | Stories | Hypothesis | Closes a loop through serve + deploy |
@@ -313,7 +313,7 @@ nested-virtualization behaviour).
 ### Priority Rationale
 
 0. Slice 00 first (ruling ND-9): the declaration the feature rests on has no production surface until `serve` reads the node file. Value 4, urgency 5 (blocks 01 and 03), effort 2.
-1. Slice 01 next: the walking skeleton and the issue's core behaviour, including the inner boot, the highest remaining uncertainty; nothing else is observable without it. Value 5, urgency 5, effort 4.
+1. Slice 01 next: the walking skeleton and the issue's core behaviour, the guest's create-VM probe, the highest remaining uncertainty; nothing else is observable without it. Value 5, urgency 5, effort 4.
 2. Slice 03 third: honesty on nodes that do not offer nesting; a correctness hazard for operators but not for the motivating case. Value 4, urgency 3, effort 2.
 3. Slice 04 last: it needs a nested guest (01) and carries a rules ruling (O-1). Value 4, urgency 3, effort 2.
 
@@ -682,7 +682,7 @@ Probes: `spike-scratch/nested-vm/increment-{a,b,c}`. **Non-contract-shaping:** t
 
 - G-1 at unit and handler level; AC-4 to AC-6 on the real kernel through `serve --node-config` (a file with `[node] nested_virtualization = true`) + `deploy` (AMD only, guest-placed groups; nested runs are not delivery evidence, O-1); AC-1 to AC-3 through the loader and `serve` in-process with node files (set values observed on the returned `ServerConfig` and the booted node, including the bound vsock ports and the node id; a bad `[vsock]`, a bad `[node] id` and a missing named file each refuse with the pinned text); AC-7 to AC-9 through the in-process control plane booted from a node file that does not declare nesting (no kernel fixture); AC-10 through a seeded `overdrive-sim` boot restarted with a changed file (G-2); AC-11 to AC-15 for the preflight (shell fixtures over the existing `OVERDRIVE_PREFLIGHT_*` overrides plus the class input). One EDD expectation (P-5): an opted-in VM's guest creates a VM, a plain VM's guest has no VMX/SVM, captured on the native metal box.
 - Test-kit follow-through: the kit sets the bool on `VmConfig`; shim deleted.
-- Open for DISTILL: the inner-VMM fixture (kernel, rootfs, CH binary in the guest rootfs); how the preflight receives the class (argument versus the existing env var).
+- Open for DISTILL: how the preflight receives the class (argument versus the existing env var).
 
 ## Wave: DESIGN / [REF] Scope limitations and deferrals
 
@@ -716,7 +716,7 @@ Ruled elsewhere and already tracked: x86_64 only on #302 (P-2), #346 and #305 in
 
 ## Wave: DISTILL / [REF] Scenario list
 
-54 tests: 41 RED (pending, `should_panic` passes today for its semantic reason), 13 GUARD (pass today and must keep passing). Slice: S00 = US-NV-0, S01 = US-NV-1, S03 = US-NV-3, S04 = US-NV-4 (US-NV-2 does not exist). Tier numbers: 1 pure, 2 in-memory composition, 3 real file / script, 4 in-process `serve`, 5 real guest.
+66 tests: 50 RED (pending, `should_panic` passes today for its semantic reason, each with its own `expected` text), 16 GUARD (pass today and must keep passing). Revised 2026-11-29 after DISTILL review: every sad-path `for` loop over a production effect is one test per case; every test carries a `CONTRACT_SHAPE` line. Slice: S00 = US-NV-0, S01 = US-NV-1, S03 = US-NV-3, S04 = US-NV-4 (US-NV-2 does not exist). Tier numbers: 1 pure, 2 in-memory composition, 3 real file / script, 4 in-process `serve`, 5 real guest.
 
 | # | Test | File | Placement | Tier | AC / gate | State today |
 |---|---|---|---|---|---|---|
@@ -761,23 +761,35 @@ Ruled elsewhere and already tracked: x86_64 only on #302 (P-2), #346 and #305 in
 | S03 | `sad_an_explicit_false_declaration_refuses_like_an_absent_one` | `nested_virtualization_admission.rs` | guest cgroup-default | 4 in-process serve | AC-7, G-1 | RED |
 | S03 | `plain_vms_are_unaffected_on_a_node_that_does_not_declare_nesting` | `nested_virtualization_admission.rs` | guest cgroup-default | 4 in-process serve | AC-8, AC-9 | RED |
 | S03 | `an_opted_in_workload_is_admitted_on_a_node_that_declares_nesting` | `nested_virtualization_admission.rs` | guest cgroup-default | 4 in-process serve | AC-4 input, G-1 boundary 1 | RED |
-| S03 | `sad_a_non_boolean_nested_virtualization_is_refused_as_an_invalid_spec` | `nested_virtualization_admission.rs` | guest cgroup-default | 4 in-process serve | AC-7 (spec shape) | RED |
+| S03 | `sad_a_string_nested_virtualization_is_refused_as_an_invalid_spec` | `nested_virtualization_spec_refusal.rs` | host_pure | 1 argv/client | AC-7 (client-side refusal) | GUARD |
+| S03 | `sad_an_integer_nested_virtualization_is_refused_as_an_invalid_spec` | `nested_virtualization_spec_refusal.rs` | host_pure | 1 argv/client | AC-7 (client-side refusal) | GUARD |
 | S03 | `a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching` | `nested_virtualization_restart.rs` | guest cgroup-default, profile nested-launch | 2/3 SimVmm composition | AC-10, G-2 | RED |
 | S04 | `an_ordinary_run_on_a_nested_guest_with_a_working_kvm_runs_and_says_it_is_virtualized` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
-| S04 | `each_virtualization_signal_alone_classifies_an_ordinary_run_as_virtualized` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `an_ordinary_run_is_admitted_as_virtualized_when_only_the_detection_tool_reports_a_hypervisor` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `an_ordinary_run_is_admitted_as_virtualized_when_only_the_cpu_hypervisor_flag_is_set` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `an_ordinary_run_is_admitted_as_virtualized_when_only_the_hypervisor_type_is_set` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
 | S04 | `an_ordinary_run_on_a_native_host_says_it_is_native` | `nested_qualification.rs` | host_pure | 3 real script | AC-13 | RED |
-| S04 | `sad_a_virtualized_ordinary_host_without_a_working_kvm_is_refused_naming_the_probe` | `nested_qualification.rs` | host_pure | 3 real script | AC-12 | RED |
+| S04 | `sad_a_virtualized_ordinary_host_whose_cpu_has_no_virtualization_extension_is_refused` | `nested_qualification.rs` | host_pure | 3 real script | AC-12 | RED |
+| S04 | `sad_a_virtualized_ordinary_host_without_a_kvm_device_is_refused` | `nested_qualification.rs` | host_pure | 3 real script | AC-12 | RED |
+| S04 | `sad_a_virtualized_ordinary_host_whose_kvm_probe_fails_is_refused` | `nested_qualification.rs` | host_pure | 3 real script | AC-12 | RED |
 | S04 | `sad_an_ordinary_run_without_the_detection_tool_is_refused_as_virtualization` | `nested_qualification.rs` | host_pure | 3 real script | AC-12 | GUARD |
 | S04 | `sad_an_exclusive_run_on_a_virtualized_host_is_refused_for_each_signal` | `nested_qualification.rs` | host_pure | 3 real script | AC-14 | GUARD |
 | S04 | `sad_an_absent_execution_class_fails_closed_as_exclusive` | `nested_qualification.rs` | host_pure | 3 real script | AC-14 | GUARD |
 | S04 | `sad_an_unknown_execution_class_fails_closed_as_exclusive` | `nested_qualification.rs` | host_pure | 3 real script | AC-14 | GUARD |
-| S04 | `sad_every_other_prerequisite_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
-| S04 | `the_rules_text_states_which_runs_are_accepted_nested_and_that_they_are_not_delivery_evidence` | `nested_qualification.rs` | host_pure | 3 real script | AC-15 | RED |
+| S04 | `sad_the_architecture_check_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | GUARD |
+| S04 | `sad_a_missing_cgroup_v2_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `sad_a_missing_vmm_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `sad_a_missing_guest_kernel_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `sad_a_missing_guest_rootfs_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `sad_a_foreign_run_owner_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `sad_a_mismatched_source_still_refuses_an_ordinary_run_on_a_nested_guest` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-13 | RED |
+| S04 | `text_agreement_the_rules_text_states_which_runs_are_accepted_nested_and_that_they_are_not_delivery_evidence` | `nested_qualification.rs` | host_pure | 3 real script | AC-15 (text-agreement check) | RED |
 | S04 | `provisioning_the_metal_box_still_demands_a_native_host` | `nested_qualification.rs` | host_pure | 3 real script | AC-14, AC-15 | GUARD |
+| S04 | `the_runner_forwards_the_execution_class_to_the_remote_preflight_for_ordinary_and_exclusive_runs` | `nested_qualification.rs` | host_pure | 3 real script | AC-11, AC-14 (B-3, P-D3) | RED |
 
-**Counts per slice and error-path ratio** (sad / refusal / fault scenarios over all): S00 15 of 30; S01 2 of 7 (the slice is the happy path and its contrast); S03 5 of 6; S04 6 of 11; **feature 28 of 54 (52%)**.
+**Counts per slice and error-path ratio** (sad / refusal / fault scenarios over all): S00 15 of 30; S01 2 of 7 (the slice is the happy path and its contrast); S03 5 of 7 (the two client-side refusals are GUARDs); S04 14 of 22; **feature 36 of 66 (55%)**.
 
-Files (all under the repository root): `crates/overdrive-worker/tests/acceptance/node_section_parser.rs`; `crates/overdrive-control-plane/tests/acceptance/node_vsock_section_parser.rs`; `crates/overdrive-control-plane/tests/integration/node_config_loader.rs`; `crates/overdrive-cli/tests/acceptance/serve_node_config_flag.rs`; `crates/overdrive-cli/tests/integration/{node_configuration,nested_virtualization_admission,nested_virtualization_restart,nested_virtualization_guest}.rs`; `crates/overdrive-core/tests/acceptance/vm_nested_virtualization_spec_field.rs`; `xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs`; wired in each crate's `acceptance.rs` / `integration.rs` entrypoint (and `metal_run_isolation.rs`).
+Files (all under the repository root): `crates/overdrive-worker/tests/acceptance/node_section_parser.rs`; `crates/overdrive-control-plane/tests/acceptance/node_vsock_section_parser.rs`; `crates/overdrive-control-plane/tests/integration/node_config_loader.rs`; `crates/overdrive-cli/tests/acceptance/serve_node_config_flag.rs`; `crates/overdrive-cli/tests/integration/{node_configuration,nested_virtualization_admission,nested_virtualization_restart,nested_virtualization_guest}.rs`; `crates/overdrive-core/tests/acceptance/vm_nested_virtualization_spec_field.rs`; `xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs`; `crates/overdrive-cli/tests/acceptance/nested_virtualization_spec_refusal.rs`; wired in each crate's `acceptance.rs` / `integration.rs` entrypoint (and `metal_run_isolation.rs`).
 
 ## Wave: DISTILL / [REF] Composed-system fault table
 
@@ -785,7 +797,7 @@ Contract, owner path, stimulus, oracle and tier per cross-boundary criterion (`t
 
 | Contract / invariant | Production owner path | Fault stimulus (bound) | Outcome oracle | Tier / test |
 |---|---|---|---|---|
-| G-1: no intent exists for a nested workload on a node that does not declare it (AC-7, AC-9) | `deploy` -> `POST /v1/workloads` -> `submit_workload` -> typed 409 | the default node file (no declaration, or `false`), then a plain sibling on the same node; one deploy each, node shut down after | 409 `nested_virtualization_not_offered`, field `vm.nested_virtualization`, text names `[node] nested_virtualization`; `describe` 404; no intent key for the refused id, keys for the plain ids (read after shutdown) | 4 / admission file (3 refusals, plain) |
+| G-1: no intent exists for a nested workload on a node that does not declare it (AC-7, AC-9) | `deploy` -> `POST /v1/workloads` -> `submit_workload` -> typed 409 | the default node file (no declaration, or `false`), then a plain sibling on the same node; one deploy each, node shut down after | 409 `nested_virtualization_not_offered`, field `vm.nested_virtualization`, text names `[node] nested_virtualization`; `describe` 404; no intent key for the refused id, keys for the plain ids (read after shutdown); a refused Service allocates no VIP (the next plain Service's VIP read through `describe` is the very next address); a repeated refused deploy refuses identically | 4 / admission file (3 refusals, plain) |
 | G-1 boundary 1: declared + opted-in is admitted, Job and Service | same path, file declares | one deploy each | `Inserted` | 4 / `an_opted_in_workload_is_admitted_on_a_node_that_declares_nesting` |
 | G-2: a withdrawn declaration refuses the launch of an admitted opted-in workload, plain unaffected (AC-10) | `serve --node-config` twice over one data dir -> `WorkloadLifecycle` -> `VmDriver::start` -> `Failed` row -> `describe` | file edited to drop the declaration between boots (one restart; 60 s bounds per wait) | opted-in: a `Failed` row whose rendered `describe` names `does not declare it ([node] nested_virtualization)`; `Vmm::create` count 0 for it, 1 for `plain-probe` on the restarted node | 2/3 / restart file (`SimVmm` recording decorator at the `Vmm` port; real boot, no seeded invariant, P-D2) |
 | US-NV-0: a refused file boots nothing (AC-3) | `serve --node-config` -> `load_node_config` (first step of `run`) | bad `[vsock]` port, bad `[node] id`, incomplete `[dataplane]`, missing file; one boot each | the typed error names path, section and key (text per the CLI contract); no trust triple is written (the boot bound nothing) | 4 / `node_configuration`; loader matrix 3 / `node_config_loader` |
@@ -793,6 +805,7 @@ Contract, owner path, stimulus, oracle and tier per cross-boundary criterion (`t
 | AC-5: a plain guest keeps today's CPU feature set and cannot create a VM, with and without a declaration on the node | `deploy` of a plain VM -> production launcher | none (the control case beside the opted-in guest on the same node; plain on an undeclared node) | guest console `cpu-flags=none`, probe exit non-zero, bounded (120 s) | 5 / guest file (WS control inside the WS test; the undeclared-node case is a GUARD) |
 | AC-4: an opted-in guest creates a VM | `deploy` of the opted-in spec -> launcher `--cpus boot=N,nested=on` | none (one guest level under the test guest) | console `cpu-flags=svm`, `kvm-probe: ok`, `describe` `Terminated` (exit 0) | 5 / WS (RED today at admission) |
 | AC-11..AC-14: the metal runner's substrate classification | `native-preflight.sh` run as the box runs it | each of three virtualization signals alone and together; no `/dev/kvm`, failing KVM probe, no vmx/svm; absent and unknown class; missing detection tool | exit status, `probe=` name in the typed refusal, `OVERDRIVE_METAL_SUBSTRATE substrate=` line | 3 / `nested_qualification` |
+| AC-11, AC-14 (B-3): the runner hands its execution class to the remote preflight | `bootstrap.sh --run` -> remote `native-preflight.sh` command over the fixture transport | one ordinary run and one exclusive run over a prepared fixture checkout | the logged remote preflight command carries `OVERDRIVE_METAL_EXECUTION_CLASS=ordinary` / `=exclusive` | 3 / `the_runner_forwards_the_execution_class_...` (pending until DELIVER) |
 
 Evidence-tier notes. Real-kernel evidence for AC-4/AC-5 is the Tier-3 guest test above (nested iteration signal, never delivery evidence: O-1) and the native-metal EDD expectation E18 (captured at DELIVER). Model-checked protocol: none (`Formal protocol model` is `Not applicable`), so no conformance driver exists.
 
@@ -806,7 +819,7 @@ Evidence-tier notes. Real-kernel evidence for AC-4/AC-5 is the Tier-3 guest test
 | Observation store (`node_health` row) | yes | `node_configuration` (read through `node list`) |
 | Intent store (`LocalIntentStore`) | yes | admission tests read the redb file after shutdown |
 | `native-preflight.sh` external probes (`systemd-detect-virt`, `/proc/cpuinfo`, `/sys/hypervisor/type`, `/dev/kvm`, the KVM probe) | partly | fixture inputs model the probes (`qualification.rs`'s own rule: no native credit); the real probes run in every Metal run and in E18's capture |
-| Metal runner forwarding the execution class to the preflight | **no** | see Blockers B-3 |
+| Metal runner forwarding the execution class to the preflight | yes (fixture transport) | `the_runner_forwards_the_execution_class_to_the_remote_preflight_for_ordinary_and_exclusive_runs` (B-3, P-D3) |
 
 ## Wave: DISTILL / [REF] Driving-adapter coverage
 
@@ -815,7 +828,7 @@ Evidence-tier notes. Real-kernel evidence for AC-4/AC-5 is the Tier-3 guest test
 | `overdrive serve --node-config` | argv: `serve_node_config_flag` (3); behaviour: `node_configuration` (6), `nested_virtualization_*` (boot through `run_with_adapters`, the production entry the CLI crate's rule requires; tests never spawn the binary) | `ServeArgs.node_config` |
 | `overdrive deploy <SPEC>` | admission (6), restart, guest WS | `commands::deploy::deploy` handler |
 | `overdrive workload describe <id>` | admission (404), restart (rendered cause) | `commands::workload::describe` + `render::workload_describe` |
-| `cargo xtask metal run -- ...` | `nested_qualification` (11) | the preflight script it runs; the runner's own forwarding is B-3 |
+| `cargo xtask metal run -- ...` | `nested_qualification` (22) | the preflight script it runs; the runner's own forwarding is `the_runner_forwards_the_execution_class_...` (B-3) |
 
 ## Wave: DISTILL / [REF] Scaffolds
 
@@ -844,6 +857,8 @@ Run on the metal box, Linux 7.0.0-38, AMD EPYC, 2026-11-29. Commands (each foreg
 
 (Totals: 54 = 36 + 15 + 3; 41 RED + 13 GUARD. After the lint-driven edits of step 5 both groups were re-run: 36 of 36 and 18 of 18 passed.)
 
+**Revision run after the 2026-11-29 review fixes** (same box and kernel, foreground): `cargo check --workspace --all-targets --features integration-tests` and `-p overdrive-cli ... integration-tests,kvm-tests`: exit 0; `cargo xtask placement-lint`: exit 0; `cargo clippy ... -D warnings` over `overdrive-cli`, `overdrive-core`, `overdrive-control-plane`, `overdrive-worker`, `xtask`, `overdrive-testing`: exit 0; `nextest -p overdrive-worker -p overdrive-core -p overdrive-control-plane -p xtask`: **47 run, 47 passed**; `nextest -p overdrive-cli --features integration-tests,kvm-tests` over the admission, restart, guest, node configuration, spec-refusal and `--node-config` tests: **19 run, 19 passed**. Total 66 = 47 + 19; 50 RED (each `should_panic` matched its own text) and 16 GUARD. The bodies behind each RED's first assertion (the restart test's alloc-id and plain-probe assertions, the Service refusal's VIP-adjacency assertion, the class-forwarding test's exclusive half) are complete and compile but cannot run until DELIVER lands the behaviour in front of them.
+
 Classification (all RED are MISSING_FUNCTIONALITY; none is IMPORT/FIXTURE/SETUP or WRONG_ASSERTION):
 
 - **Slice 00 RED (the file is ignored today):** `parse_node_section` ignores every key; the loader returns `base`; `parse_vsock_section` never refuses; `serve` ignores `ServeArgs.node_config`, so the node id is not `edge-1` and no boot is refused. Each `should_panic` names that assertion (for example "the [node] id in the file must be the booted node's id", "boot must be refused for a reserved [vsock] beacon_port").
@@ -855,9 +870,12 @@ Classification (all RED are MISSING_FUNCTIONALITY; none is IMPORT/FIXTURE/SETUP 
 ## Wave: DISTILL / [REF] DISTILL decisions
 
 - **How the preflight receives the class (open item from DESIGN):** the environment variable `OVERDRIVE_METAL_EXECUTION_CLASS` (`ordinary` | `exclusive`); the runner already names it. **An absent or unrecognised value is treated as `exclusive`** (fail closed), so a runner that does not forward it can never admit a virtualized host, and the existing `qualification.rs` test, which sets no class, stays valid. Pinned by `sad_an_absent_execution_class_fails_closed_as_exclusive` and `sad_an_unknown_execution_class_...`.
+- **AC-9 as asserted.** The tests assert "a refused deploy writes no intent" (and, for a Service, allocates no VIP); they do not assert "starts no guest", because the admission node composes no VM driver. No intent means no allocation, which is what would start a guest.
+- **Review round 2026-11-29.** (1) Sad-path `for` loops over production effects are one test per case, each with its own `expected` text; a case that already holds today (`arch` ordering, the client-side non-boolean refusal) is a GUARD. Loops over pure parser cases (`node_section_parser`, `node_vsock_section_parser`, the spec-field parser) stay and name the failing case in their message. (2) The non-boolean opt-in at the deploy lane moved to the host-pure `nested_virtualization_spec_refusal`. The deploy lane reports any `[job]` or `[service]` parse failure through the flat-spec fall-through in `commands/deploy.rs` ("missing field `id`"), so it cannot say "expected a boolean"; the wording is pinned at the parser (`vm_nested_virtualization_spec_field`) and the CLI tests pin only the client-side `InvalidSpec` refusal. The same fall-through is why the pending admission tests' `expected` text names `invalid job spec: field `toml`` (today's masked cause). (3) The AC-15 test is a text-agreement check, not behaviour (`text_agreement_...`). (4) The exit code is not read through `describe` (`exit_code` is `None` in Phase 1); the guest test and E18 claim state plus console only, and E18 no longer anchors AC-6. (5) The C4a gap is closed: the Job refusal test deploys the refused spec twice.
 - **Substrate line:** asserted on stdout plus stderr combined; the script may print it to either, because the runner's combined log carries both.
 - **ADR-0048 fixtures for `VmV3`:** authored by DELIVER in the version-bump commit (ADR-0048 step 5-6 requires the new variant and its fixture to land together; the type does not exist). The existing `V1`/`V2` fixtures stay frozen. Before that commit the only observable of the new field is the parser's wire form, covered in `vm_nested_virtualization_spec_field`.
 - **`ServeArgs.vsock_ports` is not removed here** (DELIVER's, per the contract's fallout list); the node file's `[vsock]` is observed on the loader's returned `ServerConfig` (an in-process port-level oracle), not on the booted node, because `serve` still has the argument until DELIVER removes it.
+- **DELIVER obligation (`[vsock]` through `serve`).** When `ServeArgs.vsock_ports` is removed, a `[vsock]` file value must reach the bound listeners through `serve`; that becomes observable then. No serve-booted test can assert it today: `ServeHandle` exposes no bound-port accessor and adding one is API the contract does not name. DELIVER adds the assertion with the removal (a node file with fixed `[vsock]` ports, read back through the accessor the contract pins for the bound ports).
 - **`[dataplane.vip_allocator]` is not asserted** (its parser's own tests exist; the loader's returned `ServerConfig.dataplane` equals the parsed value, per DESIGN's note).
 
 ## Wave: DISTILL / [REF] Pre-requisites
@@ -868,24 +886,24 @@ Classification (all RED are MISSING_FUNCTIONALITY; none is IMPORT/FIXTURE/SETUP 
 
 ## Wave: DISTILL / [REF] DELIVER activation order
 
-One scenario at a time, removing only the `should_panic` marker, in this order: S00 parsers (`parse_node_section`, `parse_vsock_section`), the loader, `serve` wiring + node id (`node_configuration`), then S01 spec field -> `VmV3` bump (with its fixtures) -> launcher -> WS guest, then S03 gate G-1 (admission file), gate G-2 (restart), then S04 preflight (and `bootstrap.sh` class forwarding, B-3), `testing.md` text last (`the_rules_text_...`).
+One scenario at a time, removing only the `should_panic` marker, in this order: S00 parsers (`parse_node_section`, `parse_vsock_section`), the loader, `serve` wiring + node id (`node_configuration`), then S01 spec field -> `VmV3` bump (with its fixtures) -> launcher -> WS guest, then S03 gate G-1 (admission file), gate G-2 (restart), then S04 preflight (and `bootstrap.sh` class forwarding, B-3), `testing.md` text last (`text_agreement_the_rules_text_...`).
 
 ## Wave: DISTILL / [REF] AT completeness audit
 
-15-item checklist: **13 of 15 pass, COMPLETE**. C1a (empty node file, empty `[node]`), C1b (reserved range edge 1023, `0`, `u32::MAX`; upper edge covered by the property's range only), C2a/b (G-1/G-2 states; withdrawn declaration is the illegal event), C3 (workload count 0/1/2 in the admission files), C4b (n/a), C5a (declaration x opt-in: all four cells exercised), C5b (the opt-in changes nothing for a plain spec: absent == false), C6a (wrong types for every typed key), C6b (each declared error: 409, `VmNestedNotOffered` text, loader error), C7a (missing and non-TOML file), C7b (restart mid-life), C7c (single-actor claim). **Gaps:** C4a (a repeated refused deploy is not asserted to refuse identically; DESIGN states it, no test) and C6c (no assertion that the error set is closed). Both `AT_GAP_IN_DELIVERY_SCOPE`, low severity, left as documented gaps; no `SPECIFICATION_AMBIGUITY` was found, so nothing routes upstream. Telemetry: (nested-virtualization-for-vm-workloads, C4a, 1, LOW), (.., C6c, 1, LOW).
+15-item checklist: **14 of 15 pass, COMPLETE**. C1a (empty node file, empty `[node]`), C1b (reserved range edge 1023, `0`, `u32::MAX`; upper edge covered by the property's range only), C2a/b (G-1/G-2 states; withdrawn declaration is the illegal event), C3 (workload count 0/1/2 in the admission files), C4b (n/a), C5a (declaration x opt-in: all four cells exercised), C5b (the opt-in changes nothing for a plain spec: absent == false), C6a (wrong types for every typed key), C6b (each declared error: 409, `VmNestedNotOffered` text, loader error), C7a (missing and non-TOML file), C7b (restart mid-life), C7c (single-actor claim). **Gaps:** C6c (no assertion that the error set is closed): `AT_GAP_IN_DELIVERY_SCOPE`, low severity, left as a documented gap. C4a (a repeated refused deploy refuses identically) was closed 2026-11-29: the Job refusal test deploys the refused spec twice; no `SPECIFICATION_AMBIGUITY` was found, so nothing routes upstream. Telemetry: (.., C6c, 1, LOW).
 
 ## Wave: DISTILL / [REF] Blockers
 
 - **B-1 — inner microVM boot (AC-4, second half).** Needs an inner kernel (with virtio and the root device), an inner rootfs and a Cloud Hypervisor binary staged inside the opted-in workload's image, plus a guest-program subcommand that boots it and reports its exit. The artefact source is an open decision (ADR-0364: the guest kernel and its KVM are the workload's; the guest kit's image contains no Cloud Hypervisor). Not written; AC-4's probe half (API 12, create-VM) is covered by the WS test and by E18, and V-4 evidence shows L1 to L3 boots work. **Ruled 2026-11-29 (user): option (a)** — the inner-boot half is dropped from AC-4; no inner-boot fixture, no lane (P-D1 lapses).
 - **B-2 — unit tests that cannot compile until the field/variant lands, because adding it is the fallout DESIGN assigns to DELIVER:** (1) the launcher argument vector for plain (byte-identical to today, AC-5) and for opted-in (`--cpus boot=N,nested=on`): `build_confined_command` is private and `VmConfig.nested_virtualization` does not exist; (2) `VmV3::to_payload` carries the bool; (3) `WorkloadIntent::requests_nested_virtualization` over VM off and on; (4) ADR-0048 `VmV3` round-trip proptest and golden fixtures (single-commit rule); (5) `TransitionReason::VmNestedNotOffered` (`From<&DriverStartFailure>` arm, `is_failure`, `human_readable` exact text) and `VmStartFailure::NestedNotOffered`; (6) `VmDriver::start`'s check order (before the claim, after the transport check) with a `SimVmm` (no `create`, no run dir): observable through `Vmm` only with the new constructor parameter. Their behaviour is covered end to end above (G-1 and G-2 acceptance, the WS), but a pure arm is only a unit test of the pinned shape. **Ruled 2026-11-29 (user): option (a)** — the crafter writes these six as per-step unit tests in DELIVER; the `VmV3` round-trip proptest and golden fixtures land in the version-bump commit (ADR-0048 single-commit rule). Reviewers check each is present.
-- **B-3 — the runner forwarding of the class.** `infra/metal/bootstrap.sh` builds the remote preflight command with a closed `env` list (`REMOTE_PREFLIGHT_CMD`) that does not include `OVERDRIVE_METAL_EXECUTION_CLASS`. With the fail-closed default above, an ordinary run would keep being refused until DELIVER adds the variable. No test drives the runner's remote preflight call today (the ssh fixture logs it, so a test is feasible: assert the logged command carries the class for an ordinary and an exclusive run). Not written (a new fixture-driven runner scenario is beyond what the pinned contract names); see P-D3.
+- **B-3 — the runner forwarding of the class.** `infra/metal/bootstrap.sh` builds the remote preflight command with a closed `env` list (`REMOTE_PREFLIGHT_CMD`) that does not include `OVERDRIVE_METAL_EXECUTION_CLASS`. With the fail-closed default above, an ordinary run would keep being refused until DELIVER adds the variable. **Approved 2026-11-29 (user, P-D3):** one pending test asserts the logged remote preflight command carries the class for an ordinary and an exclusive run (`nested_qualification`).
 
 ## Wave: DISTILL / [REF] Proposals (unrequested scope considered, not added)
 
-- **P-D1 — an E2E lane for the inner boot.** Only if B-1 is resolved in favour of an inner-boot fixture; cost: a staged kernel, rootfs and CH in the kit (kit size, `guest-kit-prepare` time); alternative: keep the create-VM claim in E18 and the V-4 evidence. No lane is added.
-- **P-D2 — a seeded `overdrive-sim` invariant for G-2.** DESIGN's evidence lane names one. The gate reads a boot-time bool in one synchronous step, so no schedule can change its outcome; a seeded invariant would add a harness invariant and runtime for no new coverage over the real-boot restart test. Not authored; if the user wants it, it is a new invariant in `overdrive-sim`.
-- **P-D3 — a runner fixture test for the class forwarding (B-3):** one ssh-log assertion in `metal_run_isolation`, no new lane.
-- **P-D4 — AC-6 (the image states `nested`):** a statement in ADR-0068 § 8 and an image configuration that lives outside this repository's tests; E18 records `/sys/module/kvm_amd/parameters/nested` at capture. No automated test home exists; not added.
+- ~~**P-D1 — an E2E lane for the inner boot.**~~ Lapsed: B-1 was ruled option (a) on 2026-11-29 (the inner-boot half is dropped from AC-4); no lane is added.
+- **P-D2 — a seeded `overdrive-sim` invariant for G-2.** **Ruled 2026-11-29 (user): skip.** DESIGN's evidence lane names one; the gate reads a boot-time bool in one synchronous step, so no schedule can change its outcome, and the real-boot restart test (`nested_virtualization_restart`) covers G-2. No invariant is authored.
+- **P-D3 — a runner fixture test for the class forwarding (B-3).** **Approved 2026-11-29 (user).** One test, `the_runner_forwards_the_execution_class_to_the_remote_preflight_for_ordinary_and_exclusive_runs` in `xtask/tests/acceptance/metal_run_isolation/nested_qualification.rs`, drives the full `bootstrap.sh --run` over the existing fixture transport (`NativeController`) and asserts the logged remote preflight command carries `OVERDRIVE_METAL_EXECUTION_CLASS=ordinary` for an ordinary run and `=exclusive` for an exclusive one. Pending (`should_panic`) until DELIVER adds the forwarding; no new lane.
+- **P-D4 — AC-6 (the image states `nested`):** a statement in ADR-0068 § 8 and an image configuration that lives outside this repository's tests; E18 records `/sys/module/kvm_amd/parameters/nested` at capture as context but does not claim AC-6. No automated test home exists; not added.
 
 ## Wave: DISTILL / [REF] Observations on DESIGN
 
@@ -893,4 +911,4 @@ None found wrong. Three points DESIGN left open and this wave pinned or surfaced
 
 ## Wave: DISTILL / [REF] EDD expectation
 
-`verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/` (README with `- Anchor:` lines to AC-4, AC-5, AC-6, P-5, ADR-0364 and the journey step; `execution-substrate: native-metal`), indexed in `verification/expectations/INDEX.md`. Status `pending`, uncaptured; capture, runner script and the different-fox review are DELIVER's. It claims only that an opted-in guest creates a VM and that a plain guest on the same node has no `vmx`/`svm`, not the inner boot.
+`verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/` (README with `- Anchor:` lines to AC-4, AC-5, P-5, ADR-0364 and the journey step; `execution-substrate: native-metal`), indexed in `verification/expectations/INDEX.md`. Status `pending`, uncaptured; capture, runner script and the different-fox review are DELIVER's. It claims only that an opted-in guest creates a VM and that a plain guest on the same node has no `vmx`/`svm` (judged from console text and the allocation's state, not a guest-reported exit code), not the inner boot.
