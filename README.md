@@ -167,10 +167,6 @@ In progress:
   A second virtio-blk disk with one writer, owned by the workload rather than
   the allocation, so the repository, the Rust build cache and herdr's sessions
   survive a crash, a `workload restart` and a redeploy on the same node.
-- [#382: VM guests cannot resolve public DNS names](https://github.com/overdrive-sh/overdrive/issues/382).
-  Guests already connect to public addresses, but the node's DNS responder
-  drops every query that is not a mesh name, so `github.com` and
-  `api.anthropic.com` do not resolve.
 
 Next:
 
