@@ -66,7 +66,6 @@ pub enum Command {
     ///
     /// The instance is the Running one on this node with the most recent
     /// update; ties go to the greatest allocation ID. `--alloc` pins one.
-    // SCAFFOLD: true
     Tunnel {
         /// The VM Service to tunnel into.
         workload: overdrive_core::id::WorkloadId,

@@ -27,6 +27,7 @@ use overdrive_control_plane::api::{
 };
 use overdrive_control_plane::streaming::PROGRESS_DEADLINE_MARGIN;
 use overdrive_control_plane::tls_bootstrap::{TrustTriple, load_trust_triple};
+use overdrive_control_plane::tunnel::wire::TUNNEL_UPGRADE_TOKEN;
 use overdrive_core::guest_network::ServeShutdownRequest;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::net::ListenPort;
@@ -198,43 +199,42 @@ fn node_configuration_text(
 
 /// An established upgraded connection to the tunnel route: carries
 /// `overdrive-tunnel/1` frames.
-// SCAFFOLD: true
 #[derive(Debug)]
 pub struct TunnelStream {
-    _private: (),
+    upgraded: reqwest::Upgraded,
 }
 
 impl tokio::io::AsyncRead for TunnelStream {
     fn poll_read(
-        self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
-        _buf: &mut tokio::io::ReadBuf<'_>,
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        panic!("RED scaffold: TunnelStream read is not implemented")
+        std::pin::Pin::new(&mut self.upgraded).poll_read(cx, buf)
     }
 }
 
 impl tokio::io::AsyncWrite for TunnelStream {
     fn poll_write(
-        self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
-        _buf: &[u8],
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
     ) -> std::task::Poll<std::io::Result<usize>> {
-        panic!("RED scaffold: TunnelStream write is not implemented")
+        std::pin::Pin::new(&mut self.upgraded).poll_write(cx, buf)
     }
 
     fn poll_flush(
-        self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        panic!("RED scaffold: TunnelStream flush is not implemented")
+        std::pin::Pin::new(&mut self.upgraded).poll_flush(cx)
     }
 
     fn poll_shutdown(
-        self: std::pin::Pin<&mut Self>,
-        _cx: &mut std::task::Context<'_>,
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        panic!("RED scaffold: TunnelStream shutdown is not implemented")
+        std::pin::Pin::new(&mut self.upgraded).poll_shutdown(cx)
     }
 }
 
@@ -244,6 +244,8 @@ impl tokio::io::AsyncWrite for TunnelStream {
 #[derive(Debug, Clone)]
 pub struct ApiClient {
     inner: reqwest::Client,
+    /// HTTP/1-only client with no total timeout, for the tunnel upgrade.
+    tunnel_client: reqwest::Client,
     base: Url,
 }
 
@@ -273,10 +275,12 @@ impl ApiClient {
             cause: format!("invalid endpoint URL `{endpoint_str}`: {e}"),
         })?;
 
-        let inner = build_reqwest_client(&triple)
-            .map_err(|cause| CliError::ConfigLoad { path: path.display().to_string(), cause })?;
+        let config_err =
+            |cause: String| CliError::ConfigLoad { path: path.display().to_string(), cause };
+        let inner = build_reqwest_client(&triple).map_err(config_err)?;
+        let tunnel_client = build_tunnel_client(&triple).map_err(config_err)?;
 
-        Ok(Self { inner, base })
+        Ok(Self { inner, tunnel_client, base })
     }
 
     /// The base URL this client posts to — useful for diagnostics and
@@ -293,15 +297,33 @@ impl ApiClient {
     /// # Errors
     ///
     /// See [`CliError`] variants.
-    // SCAFFOLD: true
-    #[allow(clippy::unused_async)]
     pub async fn open_tunnel(
         &self,
-        _workload: &WorkloadId,
-        _port: ListenPort,
-        _alloc: Option<&AllocationId>,
+        workload: &WorkloadId,
+        port: ListenPort,
+        alloc: Option<&AllocationId>,
     ) -> Result<TunnelStream, CliError> {
-        panic!("RED scaffold: ApiClient::open_tunnel is not implemented")
+        let mut url = self.build_url(&format!("v1/workloads/{workload}/tunnel"))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("port", &port.get().to_string());
+            if let Some(alloc) = alloc {
+                query.append_pair("alloc", &alloc.to_string());
+            }
+        }
+        let resp = self
+            .tunnel_client
+            .get(url)
+            .header(reqwest::header::CONNECTION, "Upgrade")
+            .header(reqwest::header::UPGRADE, TUNNEL_UPGRADE_TOKEN)
+            .send()
+            .await
+            .map_err(|e| self.transport_err(&e))?;
+        if resp.status() != StatusCode::SWITCHING_PROTOCOLS {
+            return Err(http_status_error(resp).await);
+        }
+        let upgraded = resp.upgrade().await.map_err(|e| self.transport_err(&e))?;
+        Ok(TunnelStream { upgraded })
     }
 
     /// `POST /v1/routes` — declare, replace or re-apply the one public Route.
@@ -569,19 +591,51 @@ impl ApiClient {
                 .map_err(|e| CliError::BodyDecode { cause: stringify_reqwest_error(&e) });
         }
 
-        // 4xx / 5xx — decode ErrorBody per ADR-0015. If the body is
-        // not a valid ErrorBody we fall back to a synthesised ErrorBody
-        // so the caller still sees a well-typed variant.
-        let status_u16 = status.as_u16();
-        let body = resp.json::<ErrorBody>().await.unwrap_or_else(|_| synthesize_error_body(status));
-        Err(CliError::HttpStatus { status: status_u16, body })
+        Err(http_status_error(resp).await)
     }
+}
+
+/// A non-success response as a typed [`CliError::HttpStatus`]: the body is
+/// decoded as an `ErrorBody` per ADR-0015; if it is not a valid one a
+/// synthesised `ErrorBody` keeps the caller's variant well-typed.
+async fn http_status_error(resp: reqwest::Response) -> CliError {
+    let status = resp.status();
+    let body = resp.json::<ErrorBody>().await.unwrap_or_else(|_| synthesize_error_body(status));
+    CliError::HttpStatus { status: status.as_u16(), body }
 }
 
 /// Build the reqwest client from a loaded trust triple, returning a
 /// stripped cause string on failure so callers can wrap it as
 /// [`CliError::ConfigLoad`].
 fn build_reqwest_client(triple: &TrustTriple) -> Result<reqwest::Client, String> {
+    // Bounded connect + total-request deadlines so the CLI cannot
+    // hang indefinitely on an unreachable or silent control plane.
+    // Chosen to fit the Phase 1 single-node / localhost shape — the
+    // operator sees a typed `CliError::Transport` with a "request
+    // timed out" cause instead of a process that never returns.
+    trusted_client_builder(triple)?
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("failed to build HTTPS client: {e}"))
+}
+
+/// The client for the tunnel upgrade: the same trust triple, HTTP/1.1 only
+/// (the default ALPN negotiates h2, where the upgrade fails with
+/// `PROTOCOL_ERROR`), the connect timeout kept, and no total timeout — a
+/// total timeout governs only the request before `101`, never the upgraded
+/// stream.
+fn build_tunnel_client(triple: &TrustTriple) -> Result<reqwest::Client, String> {
+    trusted_client_builder(triple)?
+        .http1_only()
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| format!("failed to build HTTPS tunnel client: {e}"))
+}
+
+/// A client builder pinning the minted CA as the sole root and attaching the
+/// client leaf identity from `triple`.
+fn trusted_client_builder(triple: &TrustTriple) -> Result<reqwest::ClientBuilder, String> {
     let ca = reqwest::Certificate::from_pem(triple.ca_cert_pem())
         .map_err(|e| format!("failed to parse CA certificate: {e}"))?;
 
@@ -599,20 +653,11 @@ fn build_reqwest_client(triple: &TrustTriple) -> Result<reqwest::Client, String>
     let identity = reqwest::Identity::from_pem(&identity_pem)
         .map_err(|e| format!("failed to parse client identity: {e}"))?;
 
-    reqwest::Client::builder()
+    Ok(reqwest::Client::builder()
         .add_root_certificate(ca)
         .identity(identity)
         .https_only(true)
-        .use_rustls_tls()
-        // Bounded connect + total-request deadlines so the CLI cannot
-        // hang indefinitely on an unreachable or silent control plane.
-        // Chosen to fit the Phase 1 single-node / localhost shape — the
-        // operator sees a typed `CliError::Transport` with a "request
-        // timed out" cause instead of a process that never returns.
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("failed to build HTTPS client: {e}"))
+        .use_rustls_tls())
 }
 
 /// Synthesise a plausible [`ErrorBody`] for a non-2xx response whose

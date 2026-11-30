@@ -135,7 +135,6 @@ fn refusal(result: Result<(), CliError>) -> (u16, ErrorBody) {
 /// Contract shape: pure-function on the refusal.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_unknown_service_is_refused_naming_it_and_listing_the_declared_services() {
     let (handle, tmp) = spawn_server().await;
     deploy_toml(tmp.path(), "herdr-box.toml", VM_SERVICE).await;
@@ -156,7 +155,6 @@ async fn an_unknown_service_is_refused_naming_it_and_listing_the_declared_servic
 /// Contract shape: pure-function on the refusal.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_job_is_refused_because_tunnels_need_a_vm_service() {
     let (handle, tmp) = spawn_server().await;
     deploy_toml(tmp.path(), "payments.toml", VM_JOB).await;
@@ -178,7 +176,6 @@ async fn a_job_is_refused_because_tunnels_need_a_vm_service() {
 /// Contract shape: pure-function on the refusal.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_service_with_no_running_instance_is_refused_naming_the_restart_verb() {
     let (handle, tmp) = spawn_server().await;
     deploy_toml(tmp.path(), "herdr-box.toml", VM_SERVICE).await;
@@ -213,7 +210,6 @@ async fn a_service_with_no_running_instance_is_refused_naming_the_restart_verb()
 /// Contract shape: pure-function on the refusal.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[should_panic(expected = "HTTP/2 request")]
 async fn a_request_that_is_not_an_http1_upgrade_is_refused_before_selection() {
     let (handle, tmp) = spawn_server().await;
     deploy_toml(tmp.path(), "herdr-box.toml", VM_SERVICE).await;

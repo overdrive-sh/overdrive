@@ -52,7 +52,6 @@ const BULK_BYTES: usize = 16 * 1024 * 1024;
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_operator_reaches_a_vm_service_listener_and_the_node_gains_no_listener() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-ws").await;
