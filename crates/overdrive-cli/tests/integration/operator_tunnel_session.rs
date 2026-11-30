@@ -13,11 +13,7 @@
 //! acceptance criteria is the EDD / `scp` capture size (a point-in-time
 //! receipt on a real image); a test that size would be a stress cohort.
 //!
-//! **Pending marker.** Each test carries its complete body and
-//! `#[should_panic(expected = ...)]` with the failure the body produces
-//! today: the scaffolded client panics `RED scaffold: operator tunnel client
-//! is not implemented` where the body first calls it. The crafter removes the
-//! marker and runs the body.
+//! **Status.** Every test here runs against the real tunnel client.
 //!
 //! Lane: `integration-tests,kvm-tests`, `cargo xtask metal run --`.
 
@@ -93,7 +89,6 @@ async fn an_operator_reaches_a_vm_service_listener_and_the_node_gains_no_listene
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn bulk_transfers_in_both_directions_at_once_are_byte_exact() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-bulk").await;
@@ -158,7 +153,6 @@ async fn bulk_transfers_in_both_directions_at_once_are_byte_exact() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn stdin_end_of_input_half_closes_and_completes_a_guest_side_consumer() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-sink").await;
@@ -204,7 +198,6 @@ async fn stdin_end_of_input_half_closes_and_completes_a_guest_side_consumer() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_stdin_that_cannot_drain_does_not_stall_stdout() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-early").await;
@@ -261,7 +254,6 @@ async fn a_stdin_that_cannot_drain_does_not_stall_stdout() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_stdout_that_is_not_read_does_not_stall_stdin() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-unread").await;
@@ -301,7 +293,6 @@ async fn a_stdout_that_is_not_read_does_not_stall_stdin() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn two_concurrent_sessions_to_one_service_do_not_interfere() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-two").await;
@@ -353,7 +344,6 @@ async fn two_concurrent_sessions_to_one_service_do_not_interfere() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_vanished_operator_releases_the_session_and_a_new_tunnel_starts_fresh() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-vanish").await;

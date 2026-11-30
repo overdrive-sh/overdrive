@@ -46,7 +46,7 @@ const STREAM_BYTES: u64 = 1 << 30;
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "left: GuestReset\n right: AllocationEnded")]
 async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause_within_the_bound()
 {
     let _bound = TeardownBound::arm();
@@ -125,7 +125,7 @@ async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_caus
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "left: AllocationEnded\n right: ServeShutdown")]
 async fn shutting_down_serve_ends_an_open_tunnel_with_the_serve_shutdown_cause() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-down").await;
@@ -158,7 +158,7 @@ async fn shutting_down_serve_ends_an_open_tunnel_with_the_serve_shutdown_cause()
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "expected ConnectionLost, got")]
 async fn shutting_down_serve_with_a_stalled_operator_drops_the_connection_and_reports_connection_lost()
  {
     let _bound = TeardownBound::arm();
@@ -203,7 +203,6 @@ async fn shutting_down_serve_with_a_stalled_operator_drops_the_connection_and_re
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_guest_that_closes_first_is_not_reported_as_a_platform_fault() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-bye").await;
@@ -232,7 +231,6 @@ async fn a_guest_that_closes_first_is_not_reported_as_a_platform_fault() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-crash").await;
@@ -265,7 +263,7 @@ async fn a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "the tunnel did not end within 60s")]
 async fn nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-again").await;

@@ -58,7 +58,6 @@ async fn boot_id(cfg: &std::path::Path, workload: &str, alloc: Option<&Allocatio
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_tunnel_after_a_restart_lands_on_the_new_instance() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-roll").await;
@@ -110,7 +109,7 @@ async fn a_tunnel_after_a_restart_lands_on_the_new_instance() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "the named allocation is not a Running instance of this workload")]
 async fn alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-pin").await;
@@ -162,7 +161,6 @@ async fn alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_undeclared_port_is_refused_naming_the_declared_ports_and_nothing_is_dialled() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-ports").await;
@@ -193,7 +191,6 @@ async fn an_undeclared_port_is_refused_naming_the_declared_ports_and_nothing_is_
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_stopped_service_is_refused_naming_the_restart_verb() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-off").await;
@@ -224,7 +221,6 @@ async fn a_stopped_service_is_refused_naming_the_restart_verb() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_running_guest_that_accepts_nothing_is_reported_as_refused_by_the_guest() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-deaf").await;
@@ -249,7 +245,7 @@ async fn a_running_guest_that_accepts_nothing_is_reported_as_refused_by_the_gues
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "the tunnel did not end within 10s")]
 async fn the_six_failure_classes_print_six_distinct_messages() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-six").await;
