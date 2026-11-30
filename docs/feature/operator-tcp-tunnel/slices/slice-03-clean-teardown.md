@@ -2,17 +2,20 @@
 
 Story: US-OTT-3. Job: J-OPS-006. Persona: Ana Moreno.
 
+## Learning hypothesis
+
+If the server-side supervisor ends every session on stop and on serve shutdown within the stated bounds, with the cause named by the server, then Ana never has to kill a tunnel by hand or guess why it ended; disproved if any ending leaves a live session, a tunnel process, or an unclassified message.
+
 ## Goal
 
 With `ssh herdr-box` open, `overdrive job stop herdr-box` or a `serve` restart ends the session promptly with a one-line cause on stderr, and nothing is left running or recorded.
 
 ## In scope
 
-- Service stop ends the tunnel with a classified error and non-zero exit.
-- `serve` shutdown or restart ends the tunnel with a different classified error.
-- A guest-initiated close (poweroff, VM exit by the guest) is not reported as a platform fault.
+- Service stop ends the tunnel with the `AllocationEnded` line (C1) and non-zero exit, within 10 s of the stop reaching Terminated (C6).
+- `serve` shutdown ends the tunnel with the `ServeShutdown` line within the 1 s `END` deadline of the shutdown cancel (C3, C6); an abrupt loss is the distinct `ConnectionLost` line.
+- A guest reset is the `GuestReset` line with non-zero exit; a guest clean close (sshd closing on poweroff) is exit 0 with no fault message.
 - No state left: no tunnel process, listener or retained record on the node or on Ana's machine.
-- A bound on how long an ending takes (proposed 10 s; DESIGN confirms or justifies another value).
 
 ## Out of scope
 
@@ -32,11 +35,11 @@ Real `serve`, real `deploy`, the verb; the causes are produced by the existing `
 
 ## Acceptance (from US-OTT-3)
 
-Stop and serve shutdown each end the tunnel within the bound with a distinguishable stderr line; guest-initiated close is silent about the platform; zero leftovers; a new tunnel works after `workload restart`.
+Stop ends the tunnel within 10 s and serve shutdown within the 1 s `END` deadline, each with its distinguishable C1 stderr line; guest clean close exits 0 silently, guest reset is its own line; zero leftovers; a new tunnel works after `workload restart`.
 
-## DESIGN inputs (open)
+## DESIGN decisions this slice needs (approved 2026-11-29)
 
-Cooperative cancellation at serve shutdown (research Q6, V3); how the CLI classifies an ended stream and whether an in-band marker is needed after the stream is established (V2, open risk 4).
+DD-8 (`TunnelSupervisor`, cooperative cancellation, `ServerHandle::shutdown` stage); DD-3's `END{cause}` frame (built in slice 01) supplies the classification.
 
 ## Dependencies
 

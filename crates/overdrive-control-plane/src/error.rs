@@ -411,6 +411,10 @@ pub enum MtlsBootError {
 /// Top-level control-plane error.
 #[derive(Debug, Error)]
 pub enum ControlPlaneError {
+    /// A tunnel request refused before the `101` (operator-tcp-tunnel C2).
+    #[error("tunnel refused: {0}")]
+    Tunnel(#[from] crate::tunnel::TunnelRefusal),
+
     #[error("validation: {field:?}: {message}")]
     Validation { message: String, field: Option<String> },
 
@@ -912,6 +916,7 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
         ControlPlaneError::Validation { message, field } => {
             (StatusCode::BAD_REQUEST, ErrorBody { error: "validation".into(), message, field })
         }
+        ControlPlaneError::Tunnel(refusal) => tunnel_refusal_response(refusal),
         ControlPlaneError::NotFound { resource } => (
             StatusCode::NOT_FOUND,
             ErrorBody { error: "not_found".into(), message: resource, field: None },
@@ -1259,6 +1264,30 @@ impl IntoResponse for ControlPlaneError {
         let (status, body) = to_response(self);
         (status, Json(body)).into_response()
     }
+}
+
+/// Maps a [`TunnelRefusal`](crate::tunnel::TunnelRefusal) to its pinned status
+/// and `error` string (operator-tcp-tunnel C2). The messages are placeholders.
+// SCAFFOLD: true
+#[allow(clippy::needless_pass_by_value)]
+fn tunnel_refusal_response(refusal: crate::tunnel::TunnelRefusal) -> (StatusCode, ErrorBody) {
+    use crate::tunnel::TunnelRefusal;
+    let message = refusal.to_string();
+    let (status, error) = match refusal {
+        TunnelRefusal::NotVmService => (StatusCode::CONFLICT, "tunnel_not_vm_service"),
+        TunnelRefusal::PortNotDeclared { .. } => (StatusCode::CONFLICT, "tunnel_port_not_declared"),
+        TunnelRefusal::NoRunningInstance { .. } => {
+            (StatusCode::CONFLICT, "tunnel_no_running_instance")
+        }
+        TunnelRefusal::AllocNotRunning => (StatusCode::CONFLICT, "tunnel_alloc_not_running"),
+        TunnelRefusal::InstanceNotServing => (StatusCode::CONFLICT, "tunnel_instance_not_serving"),
+        TunnelRefusal::GuestRefused => (StatusCode::BAD_GATEWAY, "tunnel_guest_refused"),
+        TunnelRefusal::GuestTimedOut => (StatusCode::GATEWAY_TIMEOUT, "tunnel_guest_timeout"),
+        TunnelRefusal::GuestUnreachable => (StatusCode::BAD_GATEWAY, "tunnel_guest_unreachable"),
+        TunnelRefusal::Capacity => (StatusCode::SERVICE_UNAVAILABLE, "tunnel_capacity"),
+        TunnelRefusal::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "tunnel_unavailable"),
+    };
+    (status, ErrorBody { error: error.into(), message, field: None })
 }
 
 #[cfg(test)]

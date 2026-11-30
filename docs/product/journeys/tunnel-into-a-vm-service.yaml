@@ -21,8 +21,9 @@ journey:
     middle: "Cautiously relieved: the first ssh prompt appears, then she watches a large scp come out byte-identical."
     end: "Trusting and forgetful: the box is just another host in her ssh config, and when she stops or restarts things the tunnel says why it ended."
   scope_note: >
-    Today's auth posture applies: the operator server does not verify client
-    certificates (tracked on #81), and any operator can tunnel into any Service
+    The tunnel is private (no public listener, no new socket on the node), not
+    authenticated: the operator server does not verify client certificates
+    today (known limit, #81), and any operator can tunnel into any Service
     (#269). Disk persistence of a herdr box waits for #348.
 
 steps:

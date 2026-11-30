@@ -213,6 +213,10 @@ mod acceptance {
     #[cfg(feature = "integration-tests")]
     mod job_stop_unknown;
     mod route_set_error_mapping;
+    mod tunnel_refusals;
+    mod tunnel_select;
+    mod tunnel_supervisor;
+    mod tunnel_wire;
     mod workload_lifecycle_backoff;
     // `pending_no_capacity_renders_reason` was retired in slice 01 step
     // 01-03: the legacy `AllocStatusRowBody.reason: Option<String>`

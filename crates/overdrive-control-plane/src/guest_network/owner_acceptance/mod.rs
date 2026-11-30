@@ -51,3 +51,7 @@ mod flow_end;
 mod legs_dial;
 mod policy;
 mod quota;
+mod tunnel_dial;
+pub(crate) mod tunnel_harness;
+pub(crate) mod tunnel_route;
+mod tunnel_scripted;

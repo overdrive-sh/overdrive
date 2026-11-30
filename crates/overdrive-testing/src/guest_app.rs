@@ -148,6 +148,121 @@ pub mod subcommand {
     /// trips, and prints the [`super::print_program_return`] text. Exits [`super::exit::OK`] when
     /// it ran to the end, [`super::exit::FLOW_DRIVE`] when a flow could not be driven.
     pub const FORWARDING_BENCH: &str = "forwarding-bench";
+    /// `tunnel-peer <port> <tag>`: the guest listener of the operator-tunnel lanes
+    /// (feature `operator-tcp-tunnel`). Listens on TCP `0.0.0.0:<port>` and serves each
+    /// connection on its own thread by the first line the client sends (the
+    /// [`super::tunnel_peer`] commands). It prints [`super::tunnel_peer::LISTENING_PREFIX`]
+    /// once bound, one [`super::tunnel_peer::CONN_PREFIX`] line per finished connection, and
+    /// never exits.
+    pub const TUNNEL_PEER: &str = "tunnel-peer";
+}
+
+/// The `tunnel-peer` guest listener's protocol: the first line a client sends names the
+/// behaviour of its connection. Every byte stream is the deterministic [`StreamGen`] of
+/// the program's tag, so both ends verify it without shipping it.
+pub mod tunnel_peer {
+    use super::{Direction, StreamGen};
+    use sha2::{Digest, Sha256};
+
+    /// Printed once the listener is bound.
+    pub const LISTENING_PREFIX: &str = "tunnel-peer: listening port=";
+    /// One line per finished connection: `tunnel-peer: conn=<n> cmd=<name> <detail>`.
+    pub const CONN_PREFIX: &str = "tunnel-peer: conn=";
+    /// Boot identity request; the reply is `BOOT-ID <boot_id>\n`
+    /// (`/proc/sys/kernel/random/boot_id` of the guest).
+    pub const BOOT_ID: &[u8] = b"BOOT-ID\n";
+    /// The reply prefix of [`BOOT_ID`].
+    pub const BOOT_ID_REPLY_PREFIX: &str = "BOOT-ID ";
+    /// Reads until the client half-closes, then replies `SINK-DONE bytes=<n> sha256=<hex>\n`
+    /// and closes. The reply exists only once the guest saw end of stream.
+    pub const SINK: &[u8] = b"SINK\n";
+    /// The reply prefix of [`SINK`].
+    pub const SINK_DONE_PREFIX: &str = "SINK-DONE ";
+    /// Replies `BYE\n` and closes the connection cleanly (a guest-side orderly close).
+    pub const CLOSE: &[u8] = b"CLOSE\n";
+    /// The reply of [`CLOSE`].
+    pub const BYE: &[u8] = b"BYE\n";
+    /// Crashes the guest kernel (a guest reset that ends the VMM).
+    pub const CRASH: &[u8] = b"CRASH\n";
+    /// The reply prefix of a bulk transfer's trailer.
+    pub const BULK_DONE_PREFIX: &str = "BULK-DONE ";
+
+    /// The request `ECHO` sends and the reply it gets: byte-distinct, so a correct reply
+    /// proves the guest-to-client pipe and not an echo. After the reply the guest reads
+    /// until end of stream, then closes.
+    #[must_use]
+    pub fn request(tag: &str) -> Vec<u8> {
+        format!("TUNNEL-REQUEST-{tag}\n").into_bytes()
+    }
+
+    /// The guest's reply to [`request`].
+    #[must_use]
+    pub fn response(tag: &str) -> Vec<u8> {
+        format!("TUNNEL-RESPONSE-{tag}-from-the-guest-listener\n").into_bytes()
+    }
+
+    /// `BULK <n>`: the guest writes the first `n` bytes of its [`Direction::PeerToGuest`]
+    /// stream while it reads and hashes whatever the client sends until the client
+    /// half-closes, then writes the trailer `BULK-DONE bytes=<up> sha256=<hex>\n` and closes.
+    #[must_use]
+    pub fn bulk(n: u64) -> Vec<u8> {
+        format!("BULK {n}\n").into_bytes()
+    }
+
+    /// `EARLY <n>`: the guest writes the first `n` bytes of its [`Direction::PeerToGuest`]
+    /// stream at once and then never reads again; it holds the connection open.
+    #[must_use]
+    pub fn early(n: u64) -> Vec<u8> {
+        format!("EARLY {n}\n").into_bytes()
+    }
+
+    /// The trailer a `BULK` or `SINK` connection ends with.
+    #[must_use]
+    pub fn trailer(prefix: &str, bytes: u64, sha256_hex: &str) -> String {
+        format!("{prefix}bytes={bytes} sha256={sha256_hex}\n")
+    }
+
+    /// Parses `bytes=<n> sha256=<hex>` out of a trailer line (any prefix).
+    #[must_use]
+    pub fn parse_trailer(line: &str) -> Option<(u64, String)> {
+        let bytes = line.split("bytes=").nth(1)?.split(' ').next()?.parse().ok()?;
+        let sha = line.split("sha256=").nth(1)?.trim().to_owned();
+        Some((bytes, sha))
+    }
+
+    /// Lower-case hex of `bytes`.
+    #[must_use]
+    pub fn hex(bytes: &[u8]) -> String {
+        use std::fmt::Write as _;
+        bytes.iter().fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
+    }
+
+    /// Lower-case hex SHA-256 of `bytes`.
+    #[must_use]
+    pub fn sha256_hex(bytes: &[u8]) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(bytes);
+        hex(&hasher.finalize())
+    }
+
+    /// The first `n` bytes of the guest's stream of `tag`.
+    #[must_use]
+    pub fn guest_stream(tag: &str, n: usize) -> Vec<u8> {
+        let mut out = vec![0u8; n];
+        StreamGen::new(tag, Direction::PeerToGuest).fill(&mut out);
+        out
+    }
+
+    /// The first `n` bytes of the client's stream of `tag`.
+    #[must_use]
+    pub fn client_stream(tag: &str, n: usize) -> Vec<u8> {
+        let mut out = vec![0u8; n];
+        StreamGen::new(tag, Direction::GuestToPeer).fill(&mut out);
+        out
+    }
 }
 
 /// The metric the `forwarding-bench` program returns as its series block.

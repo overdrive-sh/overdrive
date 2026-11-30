@@ -67,6 +67,8 @@ mod quint_fwd_pair;
 #[cfg(all(test, feature = "integration-tests"))]
 mod quint_owner_flows;
 #[cfg(all(test, feature = "integration-tests"))]
+mod quint_tunnel_session;
+#[cfg(all(test, feature = "integration-tests"))]
 mod quint_udp_slots;
 
 pub use flow_owner::{

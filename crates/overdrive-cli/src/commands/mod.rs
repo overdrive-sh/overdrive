@@ -11,4 +11,5 @@ pub mod deploy;
 pub mod node;
 pub mod serve;
 pub mod serve_lifetime;
+pub mod tunnel;
 pub mod workload;

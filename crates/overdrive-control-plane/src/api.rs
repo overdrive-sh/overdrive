@@ -139,6 +139,18 @@ pub struct RestartWorkloadResponse {
     pub outcome: RestartOutcome,
 }
 
+/// Query of `GET /v1/workloads/{id}/tunnel` (operator-tcp-tunnel C2).
+///
+/// `port` is the raw wire value; the handler parses it through `ListenPort`
+/// so a zero port answers a typed validation refusal. `alloc` pins one
+/// instance by its `AllocationId`.
+// SCAFFOLD: true
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TunnelQuery {
+    pub port: u16,
+    pub alloc: Option<String>,
+}
+
 /// Outcome of `POST /v1/workloads/{id}/restart` per ADR-0073 item 2.
 ///
 /// The two-variant decision is PINNED. The variant is the rollout-restart
@@ -937,6 +949,7 @@ impl From<overdrive_core::public_ingress::PublicCertifiedKeyStatusRowV1>
         crate::handlers::describe_workload,
         crate::handlers::stop_workload,
         crate::handlers::restart_workload,
+        crate::handlers::tunnel_workload,
         crate::handlers::cluster_status,
         crate::handlers::alloc_status,
         crate::handlers::node_list,

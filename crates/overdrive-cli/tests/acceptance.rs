@@ -18,6 +18,9 @@
 #![allow(clippy::unwrap_used)]
 
 mod acceptance {
+    // operator-tcp-tunnel: the CLI surface of `overdrive tunnel` (argv and stderr texts).
+    mod tunnel_cli_surface;
+
     // workload-resources-human-readable (GH #372).
     mod deploy_workload_resources;
     mod insecure_rejected;

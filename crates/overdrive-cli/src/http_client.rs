@@ -28,6 +28,8 @@ use overdrive_control_plane::api::{
 use overdrive_control_plane::streaming::PROGRESS_DEADLINE_MARGIN;
 use overdrive_control_plane::tls_bootstrap::{TrustTriple, load_trust_triple};
 use overdrive_core::guest_network::ServeShutdownRequest;
+use overdrive_core::id::{AllocationId, WorkloadId};
+use overdrive_core::net::ListenPort;
 use overdrive_core::public_ingress::PublicRouteInput;
 use reqwest::StatusCode;
 use thiserror::Error;
@@ -164,6 +166,13 @@ pub enum CliError {
         key: Option<String>,
         cause: String,
     },
+
+    /// An operator tunnel session was refused or ended abnormally.
+    #[error("{source}")]
+    Tunnel {
+        #[from]
+        source: crate::commands::tunnel::TunnelCliError,
+    },
 }
 
 /// The operator-facing text of [`CliError::NodeConfiguration`]: a file-level
@@ -184,6 +193,48 @@ fn node_configuration_text(
         (Some(section), Some(key)) => {
             format!("node configuration {path}: invalid [{section}] section, key {key}: {cause}")
         }
+    }
+}
+
+/// An established upgraded connection to the tunnel route: carries
+/// `overdrive-tunnel/1` frames.
+// SCAFFOLD: true
+#[derive(Debug)]
+pub struct TunnelStream {
+    _private: (),
+}
+
+impl tokio::io::AsyncRead for TunnelStream {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        _buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        panic!("RED scaffold: TunnelStream read is not implemented")
+    }
+}
+
+impl tokio::io::AsyncWrite for TunnelStream {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        _buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        panic!("RED scaffold: TunnelStream write is not implemented")
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        panic!("RED scaffold: TunnelStream flush is not implemented")
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        panic!("RED scaffold: TunnelStream shutdown is not implemented")
     }
 }
 
@@ -233,6 +284,24 @@ impl ApiClient {
     #[must_use]
     pub const fn base_url(&self) -> &Url {
         &self.base
+    }
+
+    /// `GET /v1/workloads/{id}/tunnel` — opens the upgraded tunnel connection
+    /// (operator-tcp-tunnel C1/C2). Uses an HTTP/1-only client with no total
+    /// timeout; any non-101 answer is [`CliError::HttpStatus`].
+    ///
+    /// # Errors
+    ///
+    /// See [`CliError`] variants.
+    // SCAFFOLD: true
+    #[allow(clippy::unused_async)]
+    pub async fn open_tunnel(
+        &self,
+        _workload: &WorkloadId,
+        _port: ListenPort,
+        _alloc: Option<&AllocationId>,
+    ) -> Result<TunnelStream, CliError> {
+        panic!("RED scaffold: ApiClient::open_tunnel is not implemented")
     }
 
     /// `POST /v1/routes` — declare, replace or re-apply the one public Route.

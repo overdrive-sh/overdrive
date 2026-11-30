@@ -29,8 +29,10 @@ use std::sync::{Arc, OnceLock, Weak};
 use ipnet::Ipv4Net;
 use overdrive_core::guest_transport::VsockListenPort;
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestDialError, GuestStream, GuestStreamDial,
+    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial,
 };
+use overdrive_core::id::AllocationId;
+use overdrive_core::net::ListenPort;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::mtls_enforcement::MtlsEnforcement;
 use overdrive_core::traits::mtls_resolve::MtlsResolve;
@@ -163,6 +165,19 @@ impl GuestStreamDial for OwnerDial {
     ) -> Result<GuestStream, GuestDialError> {
         let owner = self.owner().ok_or(GuestDialError::NotServing)?;
         owner.dial(target, purpose).await
+    }
+}
+
+// SCAFFOLD: true
+#[async_trait::async_trait]
+impl GuestAllocationDial for OwnerDial {
+    #[allow(clippy::unused_async)]
+    async fn dial_allocation(
+        &self,
+        _alloc: &AllocationId,
+        _port: ListenPort,
+    ) -> std::result::Result<GuestStream, GuestDialError> {
+        panic!("RED scaffold: dial_allocation is not implemented")
     }
 }
 

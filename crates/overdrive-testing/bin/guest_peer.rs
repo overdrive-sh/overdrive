@@ -114,7 +114,7 @@ mod linux {
             V6_POPULATION_BASE_PORT, V6_POPULATION_MAX, V6_REMOTE_REQUEST, V6_REMOTE_RESPONSE,
             V6_TCP_PROBE_PORT, V6_VIP_REQUEST, V6_VIP_RESPONSE, churn_datagram, datagram_request,
             datagram_response, exit, flood_hello, hold_hello, subcommand, tag_is_valid,
-            tcp_request, tcp_response,
+            tcp_request, tcp_response, tunnel_peer,
         };
         use overdrive_testing::guest_app::{
             FORWARDING_BENCH_METRIC, GuestReading, RESOLVE_CONNECT_OK_LINE, RESOLVE_LINE_PREFIX,
@@ -230,6 +230,12 @@ mod linux {
                     match (port.parse::<u16>(), tag_is_valid(tag)) {
                         (Ok(port), true) if port != 0 => listen(port),
                         _ => usage("listen <port> <tag>"),
+                    }
+                }
+                [cmd, port, tag] if *cmd == subcommand::TUNNEL_PEER => {
+                    match (port.parse::<u16>(), tag_is_valid(tag)) {
+                        (Ok(port), true) if port != 0 => tunnel_peer_listen(port, tag),
+                        _ => usage("tunnel-peer <port> <tag>"),
                     }
                 }
                 [cmd, port, tag] if *cmd == subcommand::LISTEN_IGNORING_STOP => {
@@ -1217,6 +1223,181 @@ mod linux {
                     thread::sleep(Duration::from_millis(2));
                 }
             });
+        }
+
+        /// The operator-tunnel guest listener: one thread per connection, behaviour chosen by
+        /// the first line the client sends (`guest_app::tunnel_peer`).
+        fn tunnel_peer_listen(port: u16, tag: &str) -> i32 {
+            let listener = match TcpListener::bind(("0.0.0.0", port)) {
+                Ok(listener) => listener,
+                Err(e) => {
+                    eprintln!("tunnel-peer: bind 0.0.0.0:{port}: {e}");
+                    return exit::TCP_CONNECT;
+                }
+            };
+            println!("{}{port}", tunnel_peer::LISTENING_PREFIX);
+            let mut accepted: u64 = 0;
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        accepted += 1;
+                        let conn = accepted;
+                        let tag = tag.to_owned();
+                        thread::spawn(move || serve_tunnel_conn(conn, &tag, stream));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        eprintln!("tunnel-peer: accept: {e}");
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                }
+            }
+        }
+
+        fn tunnel_conn_line(conn: u64, cmd: &str, detail: &str) {
+            println!("{}{conn} cmd={cmd} {detail}", tunnel_peer::CONN_PREFIX);
+        }
+
+        /// Reads the first line (without consuming past it) one byte at a time, so the bytes
+        /// after it stay in the socket for the command's own reads.
+        fn read_command_line(stream: &mut TcpStream) -> io::Result<String> {
+            let mut line = Vec::new();
+            let mut byte = [0u8; 1];
+            loop {
+                if stream.read(&mut byte)? == 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                if byte[0] == b'\n' {
+                    return Ok(String::from_utf8_lossy(&line).into_owned());
+                }
+                line.push(byte[0]);
+                if line.len() > 256 {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+        }
+
+        /// Reads to end of stream; the byte count and its SHA-256.
+        fn read_to_end_hashed(stream: &mut TcpStream) -> io::Result<(u64, String)> {
+            let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
+            let mut total: u64 = 0;
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                match stream.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        sha2::Digest::update(&mut hasher, &buf[..n]);
+                        total += n as u64;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok((total, tunnel_peer::hex(&sha2::Digest::finalize(hasher))))
+        }
+
+        fn write_stream_bytes(stream: &mut TcpStream, tag: &str, n: u64) -> io::Result<()> {
+            let mut stream_gen = StreamGen::new(tag, Direction::PeerToGuest);
+            let mut left = n;
+            let mut chunk = vec![0u8; 64 * 1024];
+            while left > 0 {
+                let take = usize::try_from(left).map_or(chunk.len(), |l| l.min(chunk.len()));
+                stream_gen.fill(&mut chunk[..take]);
+                stream.write_all(&chunk[..take])?;
+                left -= take as u64;
+            }
+            Ok(())
+        }
+
+        #[allow(clippy::too_many_lines, reason = "one arm per tunnel-peer command")]
+        fn serve_tunnel_conn(conn: u64, tag: &str, mut stream: TcpStream) {
+            let Ok(line) = read_command_line(&mut stream) else {
+                // A probe that connects and drops, or a malformed first line.
+                tunnel_conn_line(conn, "none", "first line unreadable");
+                return;
+            };
+            let bytes = line.as_bytes();
+            if line == String::from_utf8_lossy(&tunnel_peer::request(tag)).trim_end() {
+                let ok = stream.write_all(&tunnel_peer::response(tag)).is_ok();
+                let end = read_to_end_hashed(&mut stream).map(|(n, _)| n);
+                tunnel_conn_line(conn, "echo", &format!("replied={ok} then-read={end:?}"));
+                return;
+            }
+            if bytes == b"BOOT-ID" {
+                let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+                    .unwrap_or_else(|e| format!("unreadable:{e}"));
+                let _ = stream.write_all(
+                    format!("{}{}\n", tunnel_peer::BOOT_ID_REPLY_PREFIX, id.trim()).as_bytes(),
+                );
+                let _ = read_to_end_hashed(&mut stream);
+                tunnel_conn_line(conn, "boot-id", "served");
+                return;
+            }
+            if bytes == b"SINK" {
+                match read_to_end_hashed(&mut stream) {
+                    Ok((n, hex)) => {
+                        let _ = stream.write_all(
+                            tunnel_peer::trailer(tunnel_peer::SINK_DONE_PREFIX, n, &hex).as_bytes(),
+                        );
+                        tunnel_conn_line(conn, "sink", &format!("bytes={n} sha256={hex} end=eof"));
+                    }
+                    Err(e) => tunnel_conn_line(conn, "sink", &format!("end=error:{e}")),
+                }
+                return;
+            }
+            if bytes == b"CLOSE" {
+                let _ = stream.write_all(tunnel_peer::BYE);
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                tunnel_conn_line(conn, "close", "closed");
+                return;
+            }
+            if bytes == b"CRASH" {
+                tunnel_conn_line(conn, "crash", "crashing the guest kernel");
+                crash_kernel();
+                return;
+            }
+            if let Some(n) = line.strip_prefix("BULK ").and_then(|n| n.parse::<u64>().ok()) {
+                let Ok(mut writer) = stream.try_clone() else {
+                    tunnel_conn_line(conn, "bulk", "clone failed");
+                    return;
+                };
+                let tag_owned = tag.to_owned();
+                let sender = thread::spawn(move || write_stream_bytes(&mut writer, &tag_owned, n));
+                let received = read_to_end_hashed(&mut stream);
+                let sent =
+                    sender.join().map_err(|_| io::Error::other("sender panicked")).and_then(|r| r);
+                match (received, sent) {
+                    (Ok((up, hex)), Ok(())) => {
+                        let _ = stream.write_all(
+                            tunnel_peer::trailer(tunnel_peer::BULK_DONE_PREFIX, up, &hex)
+                                .as_bytes(),
+                        );
+                        tunnel_conn_line(
+                            conn,
+                            "bulk",
+                            &format!("down={n} up={up} sha256={hex} end=eof"),
+                        );
+                    }
+                    (received, sent) => tunnel_conn_line(
+                        conn,
+                        "bulk",
+                        &format!("failed received={received:?} sent={sent:?}"),
+                    ),
+                }
+                return;
+            }
+            if let Some(n) = line.strip_prefix("EARLY ").and_then(|n| n.parse::<u64>().ok()) {
+                let written = write_stream_bytes(&mut stream, tag, n);
+                tunnel_conn_line(
+                    conn,
+                    "early",
+                    &format!("wrote={n} result={written:?} not-reading"),
+                );
+                // Hold the connection open without reading until the guest is stopped.
+                thread::sleep(Duration::from_secs(3_600));
+                return;
+            }
+            tunnel_conn_line(conn, "unknown", &format!("line={line:?}"));
         }
 
         fn crash_kernel() {

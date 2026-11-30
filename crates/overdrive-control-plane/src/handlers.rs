@@ -39,6 +39,7 @@ use overdrive_reconcilers::{
 };
 use serde::Deserialize;
 
+use crate::api::TunnelQuery;
 use crate::api::{
     AllocStateWire, RestartBudget, RestartOutcome, RestartWorkloadResponse, StopOutcome,
     StopWorkloadResponse, TransitionRecord, TransitionSource,
@@ -1677,4 +1678,40 @@ pub async fn gateway_status(
         application: application.map(api::GatewayApplicationStatusBody::from),
         certified_key: certified_key.map(api::PublicCertifiedKeyStatusBody::from),
     }))
+}
+
+/// `GET /v1/workloads/{id}/tunnel?port=<u16>[&alloc=<AllocationId>]`: opens a
+/// byte tunnel to a declared TCP port of one Running instance of a VM
+/// Service (operator-tcp-tunnel C2). Upgrades to `overdrive-tunnel/1`.
+///
+/// Instance selection: the Running instance on this node with the greatest
+/// `updated_at`, ties by the greatest `AllocationId`; `alloc` pins one.
+// SCAFFOLD: true
+#[utoipa::path(
+    get,
+    path = "/v1/workloads/{id}/tunnel",
+    params(
+        ("id" = String, Path, description = "Canonical WorkloadId"),
+        ("port" = u16, Query, description = "A declared TCP listen port of the Service"),
+        ("alloc" = Option<String>, Query, description = "Pin one instance by AllocationId"),
+    ),
+    responses(
+        (status = 101, description = "Switching Protocols: the connection carries overdrive-tunnel/1 frames"),
+        (status = 400, description = "Validation error", body = api::ErrorBody),
+        (status = 404, description = "Workload not found", body = api::ErrorBody),
+        (status = 409, description = "Not a VM Service, port not declared, or no Running instance", body = api::ErrorBody),
+        (status = 502, description = "The guest refused or is unreachable", body = api::ErrorBody),
+        (status = 503, description = "Capacity or tunnels unavailable", body = api::ErrorBody),
+        (status = 504, description = "The guest did not answer in time", body = api::ErrorBody),
+    ),
+    tag = "workloads",
+)]
+#[allow(clippy::unused_async, clippy::needless_pass_by_value)]
+pub async fn tunnel_workload(
+    State(_state): State<AppState>,
+    Path(_workload_id): Path<String>,
+    Query(_query): Query<TunnelQuery>,
+    _request: axum::extract::Request,
+) -> Result<axum::response::Response, ControlPlaneError> {
+    panic!("RED scaffold: operator tunnel route is not implemented")
 }

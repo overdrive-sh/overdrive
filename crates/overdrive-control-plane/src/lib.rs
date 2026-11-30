@@ -127,6 +127,7 @@ pub mod probe_runner_boot;
 pub mod reconciler_runtime;
 pub mod streaming;
 pub mod tls_bootstrap;
+pub mod tunnel;
 // single-node-dataplane-wiring step 01-02 — single-node veth provisioner
 // (adapter-host) per ADR-0061 § 3. Pure `derive_veth_plan` (default
 // lane) + idempotent `provision` production code (NOT
@@ -483,6 +484,16 @@ pub struct AppState {
     /// refuse an opted-in deploy before any write. Copied by `run_server` from
     /// `config.node.nested_virtualization`.
     pub nested_virtualization: bool,
+    /// The one guest-flow owner's by-allocation dial port the operator tunnel
+    /// route dials through (operator-tcp-tunnel C5). Production passes the
+    /// boot's one `OwnerDial`; `AppState::new` default-composes an unbound one
+    /// (`NotServing`).
+    #[allow(dead_code, reason = "RED scaffold: read by the tunnel route once implemented")]
+    pub(crate) guest_alloc_dial:
+        Arc<dyn overdrive_core::guest_transport::dial::GuestAllocationDial>,
+    /// Live operator-tunnel sessions (operator-tcp-tunnel C5).
+    #[allow(dead_code, reason = "RED scaffold: read by the tunnel route once implemented")]
+    pub(crate) tunnels: Arc<tunnel::TunnelSupervisor>,
 }
 
 /// Test-only helper: build the default `PersistentServiceVipAllocator`
@@ -726,6 +737,7 @@ impl AppState {
             guest_pool,
             GatewayAppStateComposition::disabled(),
             nested_virtualization,
+            Arc::new(guest_network_composition::OwnerDial::unbound()),
         );
         // The single-driver fixture convenience path can be built over an
         // owner its fixture has already converged. Carry those existing
@@ -787,7 +799,9 @@ impl AppState {
         gateway: GatewayAppStateComposition,
         // The node's `[node] nested_virtualization` declaration (ADR-0365).
         nested_virtualization: bool,
+        guest_alloc_dial: Arc<dyn overdrive_core::guest_transport::dial::GuestAllocationDial>,
     ) -> Self {
+        let tunnels = Arc::new(tunnel::TunnelSupervisor::new(Arc::clone(&clock)));
         let (tx, _rx) = tokio::sync::broadcast::channel(DEFAULT_LIFECYCLE_BROADCAST_CAPACITY);
         let tx = Arc::new(tx);
         Self {
@@ -834,6 +848,8 @@ impl AppState {
             frontend_addr_allocator,
             gateway,
             nested_virtualization,
+            guest_alloc_dial,
+            tunnels,
         }
     }
 }
@@ -4399,7 +4415,7 @@ async fn boot_server(
         guest_network::guest_flow_fd_requirement() + guest_network::NODE_FD_RESERVE;
     let forward_permits =
         crate::dns_responder::forwarder::forward_permits(nofile_soft, forward_reserve);
-    let (mtls_worker, shared_guest_network, guest_flow_owner) = {
+    let (mtls_worker, shared_guest_network, guest_flow_owner, guest_alloc_dial) = {
         // (1) the root's enforcement factory builds the enforcement port over
         // the held identity, the F7 limits, the guest prefix and the boot's
         // guest dial (NO-OVERRIDE-SEAMS, LEGS-DIAL). `IdentityMgr` impls
@@ -4488,9 +4504,18 @@ async fn boot_server(
                         clock.clone(),
                         Arc::clone(&mtls_adapters.intercept),
                     ));
-                (worker, owner, None)
+                // The supplied owner-level doubles carry no by-allocation dial,
+                // so the tunnel route gets an unbound one (`NotServing`).
+                let alloc_dial: Arc<
+                    dyn overdrive_core::guest_transport::dial::GuestAllocationDial,
+                > = Arc::new(guest_network_composition::OwnerDial::unbound());
+                (worker, owner, None, alloc_dial)
             }
             GuestNetworkSource::Composed { io, dial } => {
+                // The boot's one `OwnerDial` also serves the operator tunnel.
+                let alloc_dial: Arc<
+                    dyn overdrive_core::guest_transport::dial::GuestAllocationDial,
+                > = Arc::clone(&dial) as _;
                 // D-UP-16 / D-8 phase 2: the owner takes this worker, and the
                 // enforcement the worker is built over reaches the owner
                 // through `dial`, which the composition binds; one
@@ -4514,6 +4539,7 @@ async fn boot_server(
                     worker,
                     Arc::clone(&owner) as Arc<dyn guest_network::SharedGuestNetworkOwner>,
                     Some(owner),
+                    alloc_dial,
                 )
             }
         }
@@ -4573,6 +4599,7 @@ async fn boot_server(
         Arc::clone(&guest_pool),
         gateway_composition,
         config.node.nested_virtualization,
+        guest_alloc_dial,
     );
 
     // microvm-driver-cloud-hypervisor step 02-02 (ADR-0083 §D7, brief.md
@@ -5052,6 +5079,7 @@ async fn boot_server(
         .route("/v1/workloads/:id", get(handlers::describe_workload))
         .route("/v1/workloads/:id/stop", post(handlers::stop_workload))
         .route("/v1/workloads/:id/restart", post(handlers::restart_workload))
+        .route("/v1/workloads/:id/tunnel", get(handlers::tunnel_workload))
         .route("/v1/allocs", get(handlers::alloc_status))
         .route("/v1/nodes", get(handlers::node_list))
         .route("/v1/cluster/info", get(handlers::cluster_status))

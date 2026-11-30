@@ -464,6 +464,78 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
+  /v1/workloads/{id}/tunnel:
+    get:
+      tags:
+      - workloads
+      summary: |-
+        `GET /v1/workloads/{id}/tunnel?port=<u16>[&alloc=<AllocationId>]`: opens a
+        byte tunnel to a declared TCP port of one Running instance of a VM
+        Service (operator-tcp-tunnel C2). Upgrades to `overdrive-tunnel/1`.
+      description: |-
+        Instance selection: the Running instance on this node with the greatest
+        `updated_at`, ties by the greatest `AllocationId`; `alloc` pins one.
+      operationId: tunnel_workload
+      parameters:
+      - name: id
+        in: path
+        description: Canonical WorkloadId
+        required: true
+        schema:
+          type: string
+      - name: port
+        in: query
+        description: A declared TCP listen port of the Service
+        required: true
+        schema:
+          type: integer
+          format: int32
+          minimum: 0
+      - name: alloc
+        in: query
+        description: Pin one instance by AllocationId
+        required: false
+        schema:
+          type: string
+      responses:
+        '101':
+          description: 'Switching Protocols: the connection carries overdrive-tunnel/1 frames'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '404':
+          description: Workload not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: Not a VM Service, port not declared, or no Running instance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '502':
+          description: The guest refused or is unreachable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '503':
+          description: Capacity or tunnels unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '504':
+          description: The guest did not answer in time
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
 components:
   schemas:
     AllocStateWire:

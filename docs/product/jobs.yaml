@@ -821,7 +821,7 @@ jobs:
       habit: Native evidence runs stay on the metal box; guests keep today's CPU feature set unless they opt in
 
   - id: J-OPS-007
-    title: "Get into a VM Service I deployed over a private, authenticated stream, with the tools I already use and nothing bound publicly"
+    title: "Get into a VM Service I deployed over a private stream, with the tools I already use and nothing bound publicly"
     relates_to: [J-OPS-003, J-OPS-005]
     situation: >
       When I need to get into a VM Service I deployed with `overdrive deploy`
@@ -851,8 +851,10 @@ jobs:
       anxiety: Exposure of sshd, a hung or leaked tunnel, a corrupted scp
       habit: ProxyCommand in ssh config; fly proxy / northflank ssh --proxyOnly mental model
     known_limits: >
-      Client-certificate verification is not enforced by the operator server
-      today, so the tunnel ships with that posture (tracked on #81); any
+      "Private" means no public listener and no new socket on the node, not
+      authenticated: operator client-certificate verification is not enforced
+      by the operator server today (#81), so the tunnel ships with that
+      posture and a client that can reach the endpoint can use it; any
       operator can tunnel into any Service (per-service authorization is #269).
 
 changelog:

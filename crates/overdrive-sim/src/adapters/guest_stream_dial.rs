@@ -65,8 +65,11 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd, GuestStreamIo,
+    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd,
+    GuestStreamIo,
 };
+use overdrive_core::id::AllocationId;
+use overdrive_core::net::ListenPort;
 
 /// What a dial of a scripted target returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +177,11 @@ pub struct SimDial {
     pub target: SocketAddrV4,
     /// The purpose `dial` was called with.
     pub purpose: DialPurpose,
+    /// The allocation and declared port a [`GuestAllocationDial::dial_allocation`]
+    /// call named; `None` for an address dial. For an allocation dial
+    /// [`Self::target`] is the unspecified address on that port (a sim
+    /// allocation has no lease address).
+    pub allocation: Option<(AllocationId, ListenPort)>,
     /// The script that answered the call ([`SimDialScript::Pending`] for a
     /// dial the harness answers later; [`Self::answer`] is its answer).
     pub answered: SimDialScript,
@@ -266,8 +274,21 @@ impl SimDial {
     }
 }
 
-/// Script-driven [`GuestStreamDial`] sim binding.
+/// Script-driven [`GuestStreamDial`] and [`GuestAllocationDial`] sim binding.
+///
+/// **Scripting a guest endpoint by allocation (test support).** A test
+/// scripts what the guest of an allocation does on a declared port with
+/// [`Self::script_allocation`] (`Accept*` answers the dial, `Refuse` refuses
+/// it, `Pending` parks it until [`Self::answer_pending_allocation`]); the
+/// returned [`SimDial`] handle of [`Self::dials_of_allocation`] is the guest's
+/// side of the connection: read what the host sent ([`SimDial::written`]),
+/// the host's half-close ([`SimDial::host_half_closed`]) and close
+/// ([`SimDial::host_closed`]), and send bytes ([`SimDial::guest_send`]),
+/// half-close or reset ([`SimDial::guest_end`]), or end the stream as the
+/// owner does ([`SimDial::owner_abort`]). An unscripted allocation is
+/// answered like an unscripted address (the default script, `NotServing`).
 pub struct SimGuestStreamDial {
+    by_allocation: Mutex<BTreeMap<(AllocationId, u16), SimDialScript>>,
     by_purpose: Mutex<BTreeMap<(SocketAddrV4, u8), SimDialScript>>,
     by_target: Mutex<BTreeMap<SocketAddrV4, SimDialScript>>,
     default: Mutex<SimDialScript>,
@@ -286,11 +307,55 @@ impl SimGuestStreamDial {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            by_allocation: Mutex::new(BTreeMap::new()),
             by_purpose: Mutex::new(BTreeMap::new()),
             by_target: Mutex::new(BTreeMap::new()),
             default: Mutex::new(SimDialScript::Refuse(GuestDialError::NotServing)),
             dials: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Script every later [`GuestAllocationDial::dial_allocation`] of `alloc`
+    /// on `port` (sticky until re-scripted); it takes precedence over the
+    /// default script.
+    pub fn script_allocation(&self, alloc: &AllocationId, port: ListenPort, script: SimDialScript) {
+        self.by_allocation.lock().insert((alloc.clone(), port.get()), script);
+    }
+
+    /// Answer the oldest [`SimDialScript::Pending`] allocation dial of
+    /// `alloc` on `port` that is still waiting. `false` when none waits, or
+    /// when `script` is itself [`SimDialScript::Pending`].
+    pub fn answer_pending_allocation(
+        &self,
+        alloc: &AllocationId,
+        port: ListenPort,
+        script: SimDialScript,
+    ) -> bool {
+        if matches!(script, SimDialScript::Pending) {
+            return false;
+        }
+        let waiting = self
+            .dials
+            .lock()
+            .iter()
+            .filter(|dial| dial.allocation.as_ref() == Some(&(alloc.clone(), port)))
+            .filter(|dial| dial.is_pending())
+            .find_map(|dial| dial.pending.clone());
+        let Some(pending) = waiting else { return false };
+        pending.state.lock().answer = Some(script);
+        pending.answered.notify_waiters();
+        true
+    }
+
+    /// The allocation dials of `alloc` on `port` so far, in call order.
+    #[must_use]
+    pub fn dials_of_allocation(&self, alloc: &AllocationId, port: ListenPort) -> Vec<SimDial> {
+        self.dials
+            .lock()
+            .iter()
+            .filter(|dial| dial.allocation.as_ref() == Some(&(alloc.clone(), port)))
+            .cloned()
+            .collect()
     }
 
     /// Script every later dial of `target` (sticky until re-scripted).
@@ -365,15 +430,23 @@ impl SimGuestStreamDial {
     }
 }
 
-#[async_trait]
-impl GuestStreamDial for SimGuestStreamDial {
-    async fn dial(
+impl std::fmt::Debug for SimGuestStreamDial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SimGuestStreamDial").field("dials", &self.dial_count()).finish()
+    }
+}
+
+impl SimGuestStreamDial {
+    /// One dial: record it, answer it from `script` (parking a pending one
+    /// until the harness answers or the future drops).
+    async fn run_dial(
         &self,
         target: SocketAddrV4,
         purpose: DialPurpose,
+        allocation: Option<(AllocationId, ListenPort)>,
+        script: SimDialScript,
     ) -> Result<GuestStream, GuestDialError> {
-        let script = self.lookup(target, purpose);
-        let (dial, io) = open_stream(target, purpose, script);
+        let (dial, io) = open_stream(target, purpose, allocation, script);
         self.dials.lock().push(dial.clone());
         let Some(pending) = dial.pending.clone() else {
             return match (dial.answered, io) {
@@ -402,6 +475,40 @@ impl GuestStreamDial for SimGuestStreamDial {
         };
         drop(guard);
         resolve_pending(target, &dial.shared, answer)
+    }
+}
+
+#[async_trait]
+impl GuestStreamDial for SimGuestStreamDial {
+    async fn dial(
+        &self,
+        target: SocketAddrV4,
+        purpose: DialPurpose,
+    ) -> Result<GuestStream, GuestDialError> {
+        let script = self.lookup(target, purpose);
+        self.run_dial(target, purpose, None, script).await
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestAllocationDial for SimGuestStreamDial {
+    /// Answers from the allocation's script ([`Self::script_allocation`]),
+    /// else the default script. The purpose is `Relay`. The sim has no
+    /// leases, quota or slots: those belong to the production owner's own
+    /// acceptance tests.
+    async fn dial_allocation(
+        &self,
+        alloc: &AllocationId,
+        port: ListenPort,
+    ) -> std::result::Result<GuestStream, GuestDialError> {
+        let script = self
+            .by_allocation
+            .lock()
+            .get(&(alloc.clone(), port.get()))
+            .cloned()
+            .unwrap_or_else(|| self.default.lock().clone());
+        let target = SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, port.get());
+        self.run_dial(target, DialPurpose::Relay, Some((alloc.clone(), port)), script).await
     }
 }
 
@@ -443,6 +550,7 @@ fn resolve_pending(
 fn open_stream(
     target: SocketAddrV4,
     purpose: DialPurpose,
+    allocation: Option<(AllocationId, ListenPort)>,
     script: SimDialScript,
 ) -> (SimDial, Option<SimGuestStreamIo>) {
     let (unread, guest_end, accepts) = match &script {
@@ -457,7 +565,7 @@ fn open_stream(
     });
     let io = accepts.then(|| SimGuestStreamIo { shared: Arc::clone(&shared), write_shut: false });
     let pending = matches!(script, SimDialScript::Pending).then(|| Arc::new(Pending::default()));
-    (SimDial { target, purpose, answered: script, shared, pending }, io)
+    (SimDial { target, purpose, allocation, answered: script, shared, pending }, io)
 }
 
 fn aborted() -> io::Error {
@@ -577,7 +685,7 @@ mod tests {
     const TARGET: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(100, 96, 0, 2), 8080);
 
     fn open(script: SimDialScript) -> (SimDial, SimGuestStreamIo) {
-        let (dial, io) = open_stream(TARGET, DialPurpose::Relay, script);
+        let (dial, io) = open_stream(TARGET, DialPurpose::Relay, None, script);
         (dial, io.expect("an accepting script opens a stream"))
     }
 
@@ -761,5 +869,86 @@ mod tests {
         let (bytes, last) = read_all(&mut io).await;
         assert_eq!(bytes, b"abc");
         assert_eq!(last.expect("half-close"), 0);
+    }
+
+    fn alloc(name: &str) -> AllocationId {
+        name.parse().expect("allocation id")
+    }
+
+    fn port(raw: u16) -> ListenPort {
+        ListenPort::new(raw).expect("non-zero port")
+    }
+
+    /// A scripted allocation guest accepts the dial; the test reads what the
+    /// host sent (data, then half-close) and drives the guest's side (reply,
+    /// half-close); an unscripted allocation or port is `NotServing`.
+    /// `CONTRACT_SHAPE`: bounded-change.
+    #[tokio::test]
+    async fn a_scripted_allocation_guest_is_read_and_driven_through_its_handle() {
+        let dialer = SimGuestStreamDial::new();
+        dialer.script_allocation(
+            &alloc("alloc-a"),
+            port(22),
+            SimDialScript::AcceptOpen { reply: Vec::new() },
+        );
+        assert_eq!(
+            dialer.dial_allocation(&alloc("alloc-b"), port(22)).await.expect_err("unscripted"),
+            GuestDialError::NotServing
+        );
+        assert_eq!(
+            dialer.dial_allocation(&alloc("alloc-a"), port(80)).await.expect_err("other port"),
+            GuestDialError::NotServing
+        );
+        let mut stream = dialer
+            .dial_allocation(&alloc("alloc-a"), port(22))
+            .await
+            .expect("the scripted guest accepts");
+        let guest = dialer.dials_of_allocation(&alloc("alloc-a"), port(22)).pop().expect("dial");
+        assert_eq!(guest.purpose, DialPurpose::Relay);
+        assert_eq!(stream.write(b"ping").await.expect("write"), 4);
+        stream.shutdown_write().await.expect("half-close");
+        assert_eq!(guest.written(), b"ping");
+        assert!(guest.host_half_closed());
+        assert!(guest.guest_send(b"pong"));
+        assert!(guest.guest_end(GuestStreamEnd::HalfClose));
+        let mut buf = [0_u8; 16];
+        let n = stream.read(&mut buf).await.expect("read");
+        assert_eq!(&buf[..n], b"pong");
+        assert_eq!(stream.read(&mut buf).await.expect("half-close"), 0);
+        drop(stream);
+        assert!(guest.host_closed());
+    }
+
+    /// A pending allocation dial parks until answered; dropping it records
+    /// the cancellation.
+    /// `CONTRACT_SHAPE`: bounded-change.
+    #[tokio::test]
+    async fn a_pending_allocation_dial_is_answered_or_recorded_cancelled() {
+        let dialer = Arc::new(SimGuestStreamDial::new());
+        dialer.script_allocation(&alloc("alloc-a"), port(22), SimDialScript::Pending);
+        let answered = {
+            let dialer = Arc::clone(&dialer);
+            tokio::spawn(async move { dialer.dial_allocation(&alloc("alloc-a"), port(22)).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(dialer.answer_pending_allocation(
+            &alloc("alloc-a"),
+            port(22),
+            SimDialScript::Refuse(GuestDialError::Capacity)
+        ));
+        assert_eq!(
+            answered.await.expect("joins").expect_err("answered with a refusal"),
+            GuestDialError::Capacity
+        );
+        let dropped = {
+            let dialer = Arc::clone(&dialer);
+            tokio::spawn(async move { dialer.dial_allocation(&alloc("alloc-a"), port(22)).await })
+        };
+        tokio::task::yield_now().await;
+        dropped.abort();
+        let _ = dropped.await;
+        let dials = dialer.dials_of_allocation(&alloc("alloc-a"), port(22));
+        assert_eq!(dials.len(), 2);
+        assert!(!dials[0].cancelled() && dials[1].cancelled());
     }
 }

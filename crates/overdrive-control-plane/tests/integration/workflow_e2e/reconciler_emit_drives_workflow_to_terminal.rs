@@ -206,6 +206,7 @@ async fn fixture_reconciler_emit_start_workflow_drives_provision_record_to_termi
         crate::integration::serve_ports::pool(),
         overdrive_control_plane::GatewayAppStateComposition::disabled(),
         false,
+        crate::integration::serve_ports::owner(),
     );
 
     // --- The fixture trigger reconciler emits StartWorkflow. The

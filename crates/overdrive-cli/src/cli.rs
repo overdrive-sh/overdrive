@@ -61,6 +61,22 @@ pub enum Command {
         detach: bool,
     },
 
+    /// Open a TCP tunnel to a port of a VM Service instance; stdin and
+    /// stdout carry the tunnelled bytes.
+    ///
+    /// The instance is the Running one on this node with the most recent
+    /// update; ties go to the greatest allocation ID. `--alloc` pins one.
+    // SCAFFOLD: true
+    Tunnel {
+        /// The VM Service to tunnel into.
+        workload: overdrive_core::id::WorkloadId,
+        /// A declared TCP listen port of the Service.
+        port: overdrive_core::net::ListenPort,
+        /// Pin one instance by allocation ID.
+        #[arg(long)]
+        alloc: Option<overdrive_core::id::AllocationId>,
+    },
+
     /// Job lifecycle — list, stop.
     #[command(subcommand)]
     Job(JobCommand),

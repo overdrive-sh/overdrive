@@ -16,6 +16,8 @@
 use std::net::SocketAddrV4;
 
 use super::wire::KernelErrno;
+use crate::id::AllocationId;
+use crate::net::ListenPort;
 
 /// INB-1 (ADR-0173): opens a host-initiated TCP connection to a declared
 /// listen port of an Active VM allocation, carried by one host-opened vsock
@@ -58,6 +60,22 @@ pub trait GuestStreamDial: Send + Sync {
         &self,
         target: SocketAddrV4,
         purpose: DialPurpose,
+    ) -> Result<GuestStream, GuestDialError>;
+}
+
+/// Driving port: dials a declared TCP listen port of one named allocation.
+///
+/// Contract: identical to [`GuestStreamDial::dial`] except that step 1
+/// resolves the allocation's own lease (feature delta C4, operator-tcp-tunnel).
+// SCAFFOLD: true
+#[async_trait::async_trait]
+pub trait GuestAllocationDial: Send + Sync {
+    /// Dials a declared TCP listen port of the allocation `alloc` (Relay
+    /// purpose).
+    async fn dial_allocation(
+        &self,
+        alloc: &AllocationId,
+        port: ListenPort,
     ) -> Result<GuestStream, GuestDialError>;
 }
 
@@ -180,6 +198,67 @@ impl GuestStream {
     /// The classified end of the guest→host direction, once it has ended.
     pub fn end(&self) -> Option<GuestStreamEnd> {
         self.io.end()
+    }
+}
+
+// SCAFFOLD: true
+impl GuestStream {
+    /// Splits into independently usable halves. Consumes the stream.
+    #[allow(clippy::missing_const_for_fn, clippy::needless_pass_by_value, clippy::unused_self)]
+    pub fn into_split(self) -> (GuestReadHalf, GuestWriteHalf) {
+        panic!("RED scaffold: GuestStream::into_split is not implemented")
+    }
+}
+
+/// The read half of a split [`GuestStream`].
+// SCAFFOLD: true
+#[must_use]
+#[derive(Debug)]
+pub struct GuestReadHalf {
+    _private: (),
+}
+
+#[allow(
+    clippy::unused_async,
+    clippy::missing_const_for_fn,
+    clippy::unused_self,
+    clippy::needless_pass_by_ref_mut
+)]
+impl GuestReadHalf {
+    /// Reads guest application bytes.
+    pub async fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        panic!("RED scaffold: GuestReadHalf::read is not implemented")
+    }
+
+    /// The classified end of the guest-to-host direction, once it has ended.
+    pub fn end(&self) -> Option<GuestStreamEnd> {
+        panic!("RED scaffold: GuestReadHalf::end is not implemented")
+    }
+}
+
+/// The write half of a split [`GuestStream`].
+// SCAFFOLD: true
+#[must_use]
+#[derive(Debug)]
+pub struct GuestWriteHalf {
+    _private: (),
+}
+
+#[allow(
+    clippy::unused_async,
+    clippy::missing_const_for_fn,
+    clippy::unused_self,
+    clippy::needless_pass_by_ref_mut
+)]
+impl GuestWriteHalf {
+    /// Writes bytes toward the guest application.
+    pub async fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        panic!("RED scaffold: GuestWriteHalf::write is not implemented")
+    }
+
+    /// Ends the host-to-guest direction cleanly.
+    pub async fn shutdown_write(&mut self) -> std::io::Result<()> {
+        panic!("RED scaffold: GuestWriteHalf::shutdown_write is not implemented")
     }
 }
 

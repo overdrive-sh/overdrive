@@ -16,10 +16,12 @@ Brownfield: `serve`, `deploy`, the operator HTTPS surface, the CLI client and th
 - One tunnel per invocation to a declared TCP listener of a Running VM Service.
 - Three refusal classes with distinct messages: unknown service, no running instance, guest refused the connection.
 - Normal end: ssh exit ends the tunnel with status 0.
+- DD-3 framing: after the upgrade the stream carries `DATA` / `HALF_CLOSE` / `END{cause}` frames, so the client learns the classified end from the server (the end-cause frame exists from the first slice; the slice-03 causes are produced by it).
+- DD-4 `GuestStream` owned-halves split: each direction is pumped independently from the start. Building the skeleton on a serial relay and replacing it in slice 02 would be rework.
 
 ## Out of scope (later slices)
 
-Bulk/concurrent correctness and herdr (02); teardown on Service stop/serve restart (03); undeclared-port/non-VM refusal, replacement, replica choice (04). Authentication limit: #81.
+Proof of the relay under load (02: 512 MiB both ways, half-close, concurrent sessions, herdr); the supervised teardown on Service stop/serve shutdown with its bounds (03); undeclared-port/non-VM refusal, replacement, replica choice (04). Authentication limit: #81. Local-listener mode: #391.
 
 ## Production entry points (D9)
 
@@ -30,7 +32,7 @@ Real `overdrive serve`, real `overdrive deploy herdr-box.toml` (BYO image with s
 - End-to-end: yes, ssh to sshd and back.
 - Demonstrable in one sitting: yes, `ssh herdr-box`, `uname -r`, `exit`.
 - Not infrastructure-only: Ana sees a shell prompt.
-- Independently shippable: yes; the box is usable even if slices 02-04 never land (small files work; teardown is the OS default of a dead stream).
+- Independently shippable: yes; the box is usable even if slices 02-04 never land (shell and small files work through the framed, split relay; endings are still classified by the `END` frame, only the supervised bounds of slice 03 are missing).
 - Single outcome: reach a shell.
 - Valuable on its own: yes, replaces the "no way in" state.
 
@@ -38,9 +40,9 @@ Real `overdrive serve`, real `overdrive deploy herdr-box.toml` (BYO image with s
 
 Shell reached with one ProxyCommand line; stdout bytes only; zero listener delta; three distinguishable refusals; clean exit status.
 
-## DESIGN inputs (open, not locked)
+## DESIGN decisions this slice needs (approved 2026-11-29)
 
-Verb shape; transport (research: HTTP/1.1 Upgrade, server dials first); dial purpose/quota; any-declared-vs-opted-in listener; which instance when several run.
+DD-1 (verb), DD-2 (HTTP/1.1 upgrade), DD-3 (framing), DD-4 (stream split), DD-6 (dial by allocation, selection), DD-7 (any declared listener).
 
 ## Dependencies
 
@@ -52,4 +54,4 @@ K1, K4, K5 (three of six failure classes).
 
 ## Effort
 
-About 2 days across CLI, operator route and server relay, plus the EDD capture.
+About 3 days across CLI, operator route, server relay, the DD-3 frame codec and the DD-4 stream split (three `GuestStreamIo` impls), plus the EDD capture. The upper end of the 1-3 day band; if it overruns, the split is the first candidate to carve out as a precursor step, not the framing.

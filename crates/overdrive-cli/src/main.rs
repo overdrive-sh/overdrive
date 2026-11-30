@@ -138,6 +138,24 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
+        Command::Tunnel { workload, port, alloc } => {
+            let config_path = default_config_path();
+            let args =
+                overdrive_cli::commands::tunnel::TunnelArgs { workload, port, alloc, config_path };
+            match overdrive_cli::commands::tunnel::tunnel(
+                args,
+                tokio::io::stdin(),
+                tokio::io::stdout(),
+            )
+            .await
+            {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    eprintln!("overdrive tunnel: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Command::Job(JobCommand::Stop { id }) => {
             let config_path = default_config_path();
             let args = overdrive_cli::commands::deploy::StopArgs { id, config_path };

@@ -27,13 +27,15 @@ use std::sync::atomic::Ordering;
 
 use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd, GuestStreamIo,
+    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd,
+    GuestStreamIo,
 };
 use overdrive_core::guest_transport::forwarder::ForwarderError;
 use overdrive_core::guest_transport::wire::{
     ControlMessage, FlowId, FlowOrigin, FlowRefusal, FlowRequest, GUEST_DIAL_PAIRING_DEADLINE,
     GUEST_FLOW_MAX_PAIRS, KernelErrno,
 };
+use overdrive_core::id::AllocationId;
 use overdrive_core::net::ListenPort;
 use overdrive_core::traits::clock::Clock;
 use tokio::sync::oneshot;
@@ -142,6 +144,19 @@ impl GuestStreamDial for HostSharedGuestNetworkOwner {
         let result = result_rx.await.unwrap_or(Err(GuestDialError::PairingDeadline));
         guard.complete = true;
         result
+    }
+}
+
+// SCAFFOLD: true
+#[async_trait::async_trait]
+impl GuestAllocationDial for HostSharedGuestNetworkOwner {
+    #[allow(clippy::unused_async)]
+    async fn dial_allocation(
+        &self,
+        _alloc: &AllocationId,
+        _port: ListenPort,
+    ) -> Result<GuestStream, GuestDialError> {
+        panic!("RED scaffold: dial_allocation is not implemented")
     }
 }
 

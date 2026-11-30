@@ -1,0 +1,73 @@
+//! Operator TCP tunnel (feature `operator-tcp-tunnel`): the server side of
+//! `overdrive tunnel`.
+//!
+//! Pinned contracts: `docs/feature/operator-tcp-tunnel/feature-delta.md`
+//! § "Pinned interface contracts" C2, C3, C5.
+// SCAFFOLD: true
+#![allow(
+    clippy::missing_const_for_fn,
+    clippy::needless_pass_by_value,
+    clippy::unused_async,
+    clippy::unused_self,
+    clippy::doc_markdown
+)]
+
+pub mod select;
+pub mod supervisor;
+pub mod wire;
+
+use overdrive_core::id::WorkloadId;
+use overdrive_core::net::ListenPort;
+use overdrive_core::traits::observation_store::AllocState;
+
+pub use select::select_tunnel_allocation;
+pub use supervisor::{SessionPermit, TunnelSupervisor};
+
+/// A typed refusal of a tunnel request, before the `101` (C2). Carried by
+/// `ControlPlaneError::Tunnel`; `to_response` maps each variant to its pinned
+/// status and `error` string.
+// SCAFFOLD: true
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TunnelRefusal {
+    /// The workload is not a VM Service.
+    #[error("tunnels need a VM Service")]
+    NotVmService,
+    /// The port is not a declared TCP listener of the Service.
+    #[error("port is not a declared TCP listener; declared ports: {declared:?}")]
+    PortNotDeclared {
+        /// The ports the Service declares.
+        declared: Vec<ListenPort>,
+    },
+    /// No Running instance of the workload exists on this node.
+    #[error(
+        "no Running instance of `{workload}` on this node; states observed: {observed:?}; \
+         run `overdrive workload restart {workload}`"
+    )]
+    NoRunningInstance {
+        /// The workload the tunnel named (the next step names it).
+        workload: WorkloadId,
+        /// The distinct states of the workload's rows seen on this node.
+        observed: Vec<AllocState>,
+    },
+    /// `--alloc` names a row that is not a Running instance of this workload.
+    #[error("the named allocation is not a Running instance of this workload")]
+    AllocNotRunning,
+    /// The owner answered `NotServing` or `NoSession`.
+    #[error("the instance is not serving")]
+    InstanceNotServing,
+    /// The guest refused the connection (nothing listens).
+    #[error("the guest refused the connection")]
+    GuestRefused,
+    /// The guest's connect timed out, or the pairing deadline passed.
+    #[error("the guest did not answer in time")]
+    GuestTimedOut,
+    /// The VMM is gone.
+    #[error("the guest is unreachable")]
+    GuestUnreachable,
+    /// The allocation's flow quota or the node's flow slots are exhausted.
+    #[error("guest flow capacity exhausted")]
+    Capacity,
+    /// Node forwarding is quiesced, or serve is shutting down.
+    #[error("tunnels are unavailable")]
+    Unavailable,
+}

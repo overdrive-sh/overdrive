@@ -109,7 +109,7 @@ modelled: the model has one session and no sibling, and an unused feature is the
 
 | Id | Assumption | Discharged by |
 |---|---|---|
-| A-HALFCLOSE | vsock `shutdown_write` reaches the guest as EOF; a VMM exit resets the host vsock | V1 (proven, half-close both ways over a real vsock on 7.0); `vendors/linux/drivers/vhost/vsock.c:721-768 @ v7.0`; paired Tier-3 scenario (C7) |
+| A-HALFCLOSE | vsock `shutdown_write` reaches the guest as EOF; a VMM exit resets the host vsock | V1 (proven, half-close both ways over a real vsock on 7.0); `vendors/linux/drivers/vhost/vsock.c:721-768 @ v7.0`; paired Tier-3 scenarios `operator_tunnel_session.rs` and `operator_tunnel_teardown.rs` (C7) |
 | A-ABORT | an owner abort wakes a pending read and write on BOTH halves with `ConnectionAborted` and releases the slot and quota place at once; otherwise the last half drop releases them | acceptance test on the split contract (C4) |
 | A-BOUND | (no longer an assumption) every session's end is bounded: shutdown takes no bound and `StageDone` needs no live session; one 1 s deadline from the terminal event covers the flush and END, the cancel is observed at every await | discharged by construction (C3 rule 5, C5); the model has no `StageBound` action |
 | A-NOAUTOEND | without a supervisor cancel, an upgraded session does not end by itself at `serve` shutdown (the `noCancel` hazard) | V3 (proven): `docs/feature/operator-tcp-tunnel/spike/findings-upgrade.md` |
@@ -121,14 +121,15 @@ modelled: the model has one session and no sibling, and an unused feature is the
 
 | Model variable | Pinned accessor | Status |
 |---|---|---|
-| `ls`, `la` (leases, which allocation holds an address) | `HostSharedGuestNetworkOwner::lease_observation()` | pinned (C7) |
-| `slot` | `HostSharedGuestNetworkOwner::flow_observation()` -> `GuestOwnerObservation`, per-CID `CidObservation.held_flows` | pinned (C7) |
+| `ls` (lease state) | `GuestAddressPool::lease_observation(&self) -> GuestLeaseObservation` (`Admitted` -> active, `Retiring` -> retiring, absent -> none; `none` and `released` are one image: a released lease is absent from the pool) | pinned (C7) |
+| `la` (which allocation holds an address) | none: the pool never re-leases an address within its cursor's bound (V4), so the re-lease has no production image; `NoWrongInstance` is observed through `dAlloc` | model-only |
+| `slot` | `HostSharedGuestNetworkOwner::flow_observation()` -> `GuestOwnerObservation`, per-CID `CidObservation.held_flows`; sum over the leased CIDs | pinned (C7) |
 | `adm` (live permits) | `TunnelSupervisor::live_count()` | pinned (C5, C7) |
-| `dAlloc` (the allocation the dial connected to) | which CID's `CidObservation.held_flows` holds the session's flow in `flow_observation()`; no supervisor accessor | pinned (C7) |
-| `cOut` (END cause, or lost) | the return of `commands::tunnel::tunnel` (`Ok`, `TunnelCliError::{Ended, ConnectionLost, Refused}`) | pinned (C1, C7) |
-| `ph` (refused / established / ended) | the `tunnel` result and `Refused { status }`; established = the client got the 101 | pinned (C7) |
-| `cSent`, `cGot` | the injected stdin reader and stdout writer of `tunnel` | pinned (C7) |
-| `gGot`, `gShut`, `evReset` (guest side) | the sim guest endpoint of `SimSharedGuestNetworkOwner`, named the authentic arbiter (the owner holds none of these facts); paired Tier-3 scenario against a real guest over real vsock (`cgroup-default`); inline `// conformance-lint: sim-arbiter-ok` | arbiter-projected (C7) |
+| `dAlloc` (the allocation the dial connected to) | the model allocation whose lease CID has `CidObservation.held_flows > 0` in `flow_observation()` (one session, no guest-opened flows, so `held_flows` counts only its Relay flow); 0 when none; no supervisor accessor | pinned (C7) |
+| `cOut` (END cause, or lost) | what the driver's wire client received over the real upgrade connection (the decoded `END` cause, or lost when no `END`); the driver plays the operator client with the pub `tunnel::wire` codec | pinned (C7) |
+| `ph` (refused / established / ended) | the wire client's observed status (non-101 = refused; 101 = established) and END | pinned (C7) |
+| `cSent`, `cGot` | the payload bytes the driver's wire client sent and received as `DATA` frames | pinned (C7) |
+| `gGot`, `gShut`, `evReset` (guest side) | the driver composes the real guest-flow owner over `SimGuestFlowIo`; the sim guest at that seam is the authentic arbiter (the owner holds none of these facts; user ruling 2026-11-29); inline `// conformance-lint: sim-arbiter-ok`; paired Tier-3 scenarios against a real guest over real vsock (`cgroup-default`): `crates/overdrive-cli/tests/integration/operator_tunnel_session.rs` and `operator_tunnel_teardown.rs` | arbiter-projected (C7) |
 | `gRead`, `gProd`, `gEOF`, `gReads` | none | model-only (guest application internals) |
 | `rowRun`, `rowAddr`, `quotaFull`, `sd`, `cancelled`, `ownerUp`, `cliStall`, `gone`, `stageDone` | none | model-only: rows, quota fill, client stall and vanish are driver INPUTS (sim store, sim client); `stageDone` is the return of `TunnelSupervisor::shutdown` plus the owner starting only after it (seeded-sim invariant) |
 | `pend`, `srvRecv`, `sq`, `wireS`, `cHC`, `sHC`, `term`, `endSent`, `aborted`, `ends`, `dataAfterHC`, `sel`, `selAddr` | none | model-only (buffer fill, byte counters, abort ordering, ghosts); `term` and `endSent` are seen through `cOut` |

@@ -34,16 +34,18 @@ use overdrive_control_plane::guest_network::{
 };
 use overdrive_core::guest_network::{GuestNetworkExecWiring, SharedGuestNetworkComponent};
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestDialError, GuestStream, GuestStreamDial,
+    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial,
 };
 use overdrive_core::guest_transport::{
     GUEST_FLOW_CONTROL_PORT, GUEST_FLOW_STREAM_PORT, GuestFlowPorts,
 };
 use overdrive_core::id::AllocationId;
+use overdrive_core::net::ListenPort;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::vm_host_state::{VmHostObservation, VmHostState};
 use parking_lot::Mutex;
 
+use super::guest_stream_dial::SimGuestStreamDial;
 use super::vm_host_state::SimVmHostState;
 
 /// Host-state snapshot observed at one real Sim shared-owner sweep call.
@@ -109,6 +111,8 @@ pub struct SimSharedGuestNetworkOwner {
     condemned: Mutex<BTreeSet<AllocationId>>,
     audit_error: Mutex<Option<(SharedGuestNetworkComponent, GuestNetworkError)>>,
     sweep_host_state: Option<SimVmHostState>,
+    /// The scripted guest endpoints `dial_allocation` answers from.
+    allocation_dial: Arc<SimGuestStreamDial>,
     quiescence: SimQuiescence,
     trace: Mutex<Trace>,
 }
@@ -118,6 +122,22 @@ impl SimSharedGuestNetworkOwner {
     #[must_use]
     pub fn with_sweep_host_state(host: SimVmHostState) -> Self {
         Self { sweep_host_state: Some(host), ..Self::default() }
+    }
+
+    /// An owner whose `dial_allocation` answers from `dial`'s scripted guest
+    /// endpoints (test support: the same handle the test scripts and reads).
+    #[must_use]
+    pub fn with_allocation_dial(dial: Arc<SimGuestStreamDial>) -> Self {
+        Self { allocation_dial: dial, ..Self::default() }
+    }
+
+    /// The scripted guest endpoints behind `dial_allocation`: script an
+    /// allocation's port ([`SimGuestStreamDial::script_allocation`]), then
+    /// read and drive the guest side of each connection through the returned
+    /// [`super::guest_stream_dial::SimDial`] handles.
+    #[must_use]
+    pub const fn allocation_dial(&self) -> &Arc<SimGuestStreamDial> {
+        &self.allocation_dial
     }
 
     pub fn script_provision_failure(&self, armed: bool) {
@@ -311,6 +331,19 @@ impl GuestStreamDial for SimSharedGuestNetworkOwner {
     ) -> std::result::Result<GuestStream, GuestDialError> {
         self.trace.lock().dials.push(SimSharedGuestNetworkDial { target, purpose });
         Err(GuestDialError::NotServing)
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestAllocationDial for SimSharedGuestNetworkOwner {
+    /// Answers from the scripted guest endpoints of [`Self::allocation_dial`]
+    /// (an unscripted allocation is `NotServing`, no state change).
+    async fn dial_allocation(
+        &self,
+        alloc: &AllocationId,
+        port: ListenPort,
+    ) -> std::result::Result<GuestStream, GuestDialError> {
+        self.allocation_dial.dial_allocation(alloc, port).await
     }
 }
 

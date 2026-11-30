@@ -2,6 +2,10 @@
 
 Story: US-OTT-4. Job: J-OPS-006. Persona: Ana Moreno.
 
+## Learning hypothesis
+
+If the tunnel is selected and dialled by allocation (newest Running allocation, or `--alloc`), then after any restart Ana lands on the new instance and never on a stale address or another workload's VM, and undeclared ports and non-VM workloads are refused distinctly; disproved if any post-restart tunnel reaches a non-current instance.
+
 ## Goal
 
 After `overdrive workload restart herdr-box`, `ssh herdr-box` reaches the new instance; `overdrive tunnel herdr-box 5900` and a tunnel to a non-VM workload are refused with clear messages.
@@ -11,7 +15,7 @@ After `overdrive workload restart herdr-box`, `ssh herdr-box` reaches the new in
 - A tunnel opened after an instance replacement lands on a current Running instance of the named Service, never a stale or reassigned address (D8).
 - Undeclared port refusal naming the declared ports (D6).
 - Non-VM workload refusal (D6).
-- A Service with several Running instances: deterministic documented choice; how the operator pins one is DESIGN Q5.
+- The selection rule (newest Running allocation of the workload on this node, stated in the verb's help) and `--alloc <id>` pinning (a replaced or unknown pin is refused). A node never places two replicas of one Service, so the production-drivable case is the restart landing on the new instance; multi-row selection is proven by pure-function tests.
 
 ## Out of scope
 
@@ -31,15 +35,15 @@ Real `serve`, `deploy`, `overdrive workload restart` (ADR-0073), the verb. The i
 
 ## Acceptance (from US-OTT-4)
 
-Post-restart tunnel on the new instance; undeclared-port and non-VM refusals distinct; multi-instance choice deterministic and documented.
+Post-restart tunnel on the new instance; undeclared-port and non-VM refusals distinct; selection rule deterministic and documented, `--alloc` pins.
 
-## DESIGN inputs (open)
+## DESIGN decisions this slice needs (approved 2026-11-29)
 
-Selection rule and `--alloc`-style pinning (Q5); research V4 (can `workload_addr` be re-leased between observation read and dial); whether undeclared-port refusal follows from "declared listener only" or needs an opt-in field (Q4).
+DD-6 (dial by allocation, selection, stale-address hazard), DD-7 (any declared listener; no spec field), DD-9 (owner by-address dial atomicity, placed with the first slice that touches the owner dial).
 
 ## Dependencies
 
-Slice 01; `workload restart` exists. Contract-shaping spike V4 in DESIGN.
+Slice 01; `workload restart` exists. V4 ran in DESIGN.
 
 ## KPIs
 

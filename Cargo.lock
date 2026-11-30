@@ -2414,6 +2414,7 @@ dependencies = [
  "hostname",
  "http-body-util",
  "hyper",
+ "hyper-util",
  "ipnet",
  "itf",
  "libc",

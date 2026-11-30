@@ -249,6 +249,9 @@ trybuild.workspace       = true
 # read NDJSON response bodies via `BodyExt::frame()`.
 tower.workspace             = true
 http-body-util.workspace    = true
+# The tunnel conformance driver and the scripted-guest acceptance tests serve
+# the real route over an in-memory connection (`TokioIo`, `TowerToHyperService`).
+hyper-util.workspace        = true
 
 [lints]
 workspace = true
