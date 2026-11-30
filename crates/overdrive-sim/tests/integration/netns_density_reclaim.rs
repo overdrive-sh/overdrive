@@ -514,6 +514,7 @@ impl Fixture {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             Arc::clone(&gate),
             Arc::clone(&pool),
+            false,
         );
         // The production exit observer authors a crashed allocation's Failed
         // row from the driver's exit event.

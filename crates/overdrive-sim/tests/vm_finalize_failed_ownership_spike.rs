@@ -329,6 +329,7 @@ async fn drive(seed: u64) {
             as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
         wiring.gate(),
         Arc::clone(&pool),
+        false,
     );
     assert!(
         wiring.supervisor().open_after_boot(),

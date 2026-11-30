@@ -101,6 +101,7 @@ async fn a_running_allocation_is_published_behind_its_workloads_identity() {
             as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
         exec_wiring.gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     assert!(
         exec_wiring.supervisor().open_after_boot(),

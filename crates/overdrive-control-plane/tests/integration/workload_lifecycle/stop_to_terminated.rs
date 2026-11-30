@@ -78,6 +78,7 @@ async fn job_stop_drives_running_to_terminated() {
         seam_owner.clone(),
         seam_gate.clone(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     crate::integration::vm_dispatch::start_shared_mtls_owner(&state).await;
 

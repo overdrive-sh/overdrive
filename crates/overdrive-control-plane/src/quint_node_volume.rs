@@ -554,6 +554,7 @@ pub fn boot_serve(node: &Node, boot: u32) -> (Serve, Arc<ReconcilerRuntime>) {
             owner,
             wiring.gate(),
             Arc::clone(&pool),
+            false,
         );
         state.vm_host_state = Arc::clone(&node.host) as Arc<dyn VmHostState>;
         (state, pool, vm_driver, beacon_port, reconcilers)

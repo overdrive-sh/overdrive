@@ -266,6 +266,7 @@ impl ShimFixture {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             wiring.gate(),
             Arc::clone(&pool),
+            false,
         );
         Self { state, driver, owner, io, pool, _wiring: wiring, _tmp: tmp }
     }

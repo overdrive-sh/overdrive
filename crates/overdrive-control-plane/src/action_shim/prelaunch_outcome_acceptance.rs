@@ -691,6 +691,7 @@ impl Rig {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             wiring.gate(),
             Arc::clone(&pool),
+            false,
         );
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_guard = tracing::subscriber::set_default(

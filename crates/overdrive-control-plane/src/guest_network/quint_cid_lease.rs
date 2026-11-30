@@ -648,6 +648,7 @@ fn compose(node: &Node, boot: u32) -> Composed {
             owner,
             wiring.gate(),
             Arc::clone(&pool),
+            false,
         );
         state.vm_host_state = Arc::clone(&node.host) as Arc<dyn VmHostState>;
         (state, pool, reconcilers, vm_driver, beacon_port)

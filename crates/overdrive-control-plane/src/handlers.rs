@@ -281,7 +281,7 @@ impl From<overdrive_core::traits::observation_store::NodeHealthRow> for api::Nod
             )
         ),
         (status = 400, description = "Validation error", body = api::ErrorBody),
-        (status = 409, description = "Conflict at existing key", body = api::ErrorBody),
+        (status = 409, description = "Conflict at existing key, or the workload requests nested virtualization the node does not declare", body = api::ErrorBody),
         (status = 500, description = "Internal error", body = api::ErrorBody),
     ),
     tag = "workloads",
@@ -345,6 +345,15 @@ pub async fn submit_workload(
             });
         }
     };
+
+    // 1b. Gate G-1 (ADR-0366): a workload that opts in to nested virtualization
+    //     is refused on a node whose configuration does not declare it. A pure
+    //     predicate, so it precedes every write — the archive, the Service
+    //     frontend assign (4a), the VIP allocate (4b), `put_if_absent` — and the
+    //     `Accept` branch: one-shot and streaming submits refuse alike.
+    if intent.requests_nested_virtualization() && !state.nested_virtualization {
+        return Err(ControlPlaneError::NestedNotOffered);
+    }
 
     // 2. Wrap the validated workload payload in the kind-agnostic
     //    `WorkloadIntent` aggregate per ADR-0050 and archive canonically

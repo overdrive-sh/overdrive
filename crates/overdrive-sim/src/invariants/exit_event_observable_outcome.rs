@@ -504,6 +504,7 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
             as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
         Arc::clone(&vm.gate),
         Arc::clone(&vm.pool),
+        false,
     );
 
     exit_observer::spawn(

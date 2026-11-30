@@ -603,6 +603,7 @@ impl World {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             wiring.gate(),
             guest_pool(),
+            false,
         );
         let observer = exit_observer::spawn(
             state.obs.clone(),

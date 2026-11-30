@@ -426,6 +426,7 @@ fn build_in_process_state(tmp: &TempDir) -> AppState {
         crate::integration::serve_ports::owner(),
         crate::integration::serve_ports::exec_gate(),
         crate::integration::serve_ports::pool(),
+        false,
     )
 }
 

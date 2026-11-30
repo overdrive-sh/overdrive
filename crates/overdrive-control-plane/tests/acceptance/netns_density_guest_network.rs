@@ -759,6 +759,7 @@ where
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             wiring.gate(),
             Arc::clone(&pool),
+            false,
         );
         let trace_guard = tracing::subscriber::set_default(
             tracing_subscriber::registry().with(LeaseEventLayer { trace: Arc::clone(&trace) }),

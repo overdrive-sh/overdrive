@@ -2262,6 +2262,7 @@ mod tests {
                 crate::shared_network_test_ports::shared_guest_network_owner(),
                 crate::shared_network_test_ports::guest_network_exec_gate(),
                 crate::shared_network_test_ports::guest_pool(),
+                false,
             )
         }
 
@@ -2940,6 +2941,7 @@ mod tests {
                 crate::shared_network_test_ports::shared_guest_network_owner(),
                 crate::shared_network_test_ports::guest_network_exec_gate(),
                 crate::shared_network_test_ports::guest_pool(),
+                false,
             )
         }
 
@@ -3354,6 +3356,7 @@ mod tests {
                 crate::shared_network_test_ports::shared_guest_network_owner(),
                 crate::shared_network_test_ports::guest_network_exec_gate(),
                 crate::shared_network_test_ports::guest_pool(),
+                false,
             )
         }
 

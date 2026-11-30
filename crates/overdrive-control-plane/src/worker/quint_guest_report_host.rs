@@ -397,6 +397,7 @@ fn build_world() -> std::result::Result<World, DriverError> {
             Arc::clone(&owner) as Arc<dyn crate::guest_network::SharedGuestNetworkOwner>,
             wiring.gate(),
             Arc::clone(&pool),
+            false,
         );
         state.vm_host_state = Arc::clone(&host) as Arc<dyn VmHostState>;
         // The production exit observer takes the exit receiver itself and

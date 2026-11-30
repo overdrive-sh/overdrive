@@ -1219,6 +1219,26 @@ impl VersionedEnvelope for WorkloadIntentEnvelope {
 }
 
 impl WorkloadIntentV3 {
+    /// Whether the workload's VM driver input opts in to nested
+    /// virtualization (ADR-0364).
+    ///
+    /// # Postconditions
+    ///
+    /// `true` iff the driver declaration of the Job, Service, or Schedule's
+    /// embedded Job sets `nested_virtualization`. A plain workload (field
+    /// absent or `false`) returns `false`. Pure: reads the declaration only.
+    #[must_use]
+    pub const fn requests_nested_virtualization(&self) -> bool {
+        let driver = match self {
+            Self::Job(job) => &job.driver,
+            Self::Service(service) => &service.driver,
+            Self::Schedule(schedule) => &schedule.job.driver,
+        };
+        match driver {
+            WorkloadDriverV3::Vm(vm) => vm.nested_virtualization,
+        }
+    }
+
     /// Archive a [`WorkloadIntent`] for persistence through the
     /// [`IntentStore`].
     ///

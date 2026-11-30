@@ -101,6 +101,7 @@ async fn build_converged_state(tmp: &TempDir, clock: Arc<SimClock>) -> AppState 
         guest_owner,
         crate::acceptance::serve_ports::exec_gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     )
 }
 
@@ -344,6 +345,7 @@ async fn eval_dispatch_runs_only_the_named_reconciler() {
         crate::acceptance::serve_ports::owner(),
         crate::acceptance::serve_ports::exec_gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
 
     // --- Preload IntentStore with one converged Job (replicas=1).
@@ -586,6 +588,7 @@ async fn stop_after_failed_alloc_drains_broker() {
         seam_owner.clone(),
         seam_gate.clone(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     crate::acceptance::vm_dispatch::start_shared_mtls_owner(&state).await;
 
@@ -917,6 +920,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
         restart_guest_owner,
         crate::acceptance::serve_ports::exec_gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     crate::acceptance::vm_dispatch::start_shared_mtls_owner(&state).await;
 
@@ -1260,6 +1264,7 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
         crate::acceptance::serve_ports::owner(),
         crate::acceptance::serve_ports::exec_gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     crate::acceptance::vm_dispatch::start_shared_mtls_owner(&state).await;
 

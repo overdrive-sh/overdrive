@@ -140,9 +140,6 @@ async fn intent_keys(boot: Boot) -> (Vec<String>, tempfile::TempDir) {
 /// CONTRACT_SHAPE: unbounded-preservation (a refused deploy changes nothing the store holds).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
-)]
 async fn sad_an_opted_in_job_is_refused_on_a_node_that_does_not_declare_nesting() {
     let boot = running(NO_DECLARATION).await;
     assert_refused_with_the_named_cause(
@@ -162,9 +159,6 @@ async fn sad_an_opted_in_job_is_refused_on_a_node_that_does_not_declare_nesting(
 /// CONTRACT_SHAPE: unbounded-preservation (a refused deploy changes neither the store nor the VIP pool).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
-)]
 async fn sad_an_opted_in_service_is_refused_on_a_node_that_does_not_declare_nesting() {
     let boot = running(NO_DECLARATION).await;
     // A plain Service first, so the allocator has an issued VIP to compare the next one against.
@@ -195,9 +189,6 @@ async fn sad_an_opted_in_service_is_refused_on_a_node_that_does_not_declare_nest
 /// CONTRACT_SHAPE: unbounded-preservation (a refused deploy changes nothing the store holds).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
-)]
 async fn sad_an_explicit_false_declaration_refuses_like_an_absent_one() {
     let boot = running("[node]\nnested_virtualization = false\n").await;
     assert_refused_with_the_named_cause(
@@ -214,9 +205,6 @@ async fn sad_an_explicit_false_declaration_refuses_like_an_absent_one() {
 /// CONTRACT_SHAPE: bounded-change (the plain workloads' intents and nothing for the refused one).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "an opted-in deploy on a node that does not declare nested virtualization must be refused 409 with the named cause"
-)]
 async fn plain_vms_are_unaffected_on_a_node_that_does_not_declare_nesting() {
     let boot = running(NO_DECLARATION).await;
     let plain = deploy_spec(&boot, "plain-probe.toml", &job_toml("plain-probe", None))

@@ -451,6 +451,7 @@ mod loop_shutdown {
                 guest_owner,
                 wiring.gate(),
                 crate::shared_network_test_ports::guest_pool(),
+                false,
             );
             Self {
                 state,

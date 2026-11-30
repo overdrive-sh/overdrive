@@ -118,6 +118,7 @@ fn build_app_state(tmp: &TempDir) -> (AppState, Arc<dyn IntentStore>, std::path:
         crate::acceptance::serve_ports::owner(),
         crate::acceptance::serve_ports::exec_gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     (state, store, store_path)
 }

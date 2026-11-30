@@ -278,6 +278,7 @@ impl RestartWorld {
             Arc::clone(&owner) as _,
             exec_wiring.gate(),
             crate::acceptance::serve_ports::pool(),
+            false,
         );
         assert!(exec_wiring.supervisor().open_after_boot(), "the EXEC gate opens after the owner");
 

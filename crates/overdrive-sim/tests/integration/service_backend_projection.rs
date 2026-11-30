@@ -280,6 +280,7 @@ impl World {
             owner.clone(),
             wiring.gate(),
             crate::integration::serve_ports::pool(),
+            false,
         );
         assert!(
             wiring.supervisor().open_after_boot(),

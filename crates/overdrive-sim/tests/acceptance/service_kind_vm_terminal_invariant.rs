@@ -607,6 +607,7 @@ async fn seeded_probe_result_wake_converges_vm_readiness_without_restart() {
             as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
         exec_wiring.gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     assert!(
         exec_wiring.supervisor().open_after_boot(),

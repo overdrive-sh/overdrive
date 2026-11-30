@@ -423,6 +423,7 @@ impl ProbeWorld {
             guest_owner,
             guest_network_wiring.gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
 
         // The VIP the readiness projection publishes the backend under

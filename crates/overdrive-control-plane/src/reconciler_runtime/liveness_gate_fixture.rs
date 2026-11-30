@@ -370,6 +370,7 @@ impl LivenessWorld {
             guest_owner,
             wiring.gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
         let service_id = {
             let digest = intent.spec_digest().expect("spec digest");

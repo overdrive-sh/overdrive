@@ -132,6 +132,7 @@ impl VmDispatchFixture {
             Arc::clone(&ports.owner),
             Arc::clone(&gate),
             super::serve_ports::pool(),
+            false,
         );
         state.vm_host_state = ports.vm_host_state;
         Self {

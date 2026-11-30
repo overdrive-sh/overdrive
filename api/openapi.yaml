@@ -278,7 +278,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
         '409':
-          description: Conflict at existing key
+          description: Conflict at existing key, or the workload requests nested virtualization the node does not declare
           content:
             application/json:
               schema:

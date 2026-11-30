@@ -239,6 +239,7 @@ async fn build_harness(tmp: &TempDir, workload_id: &str, driver_type: DriverType
         Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
         wiring.gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
 
     crate::acceptance::vm_dispatch::start_shared_mtls_owner(&state).await;

@@ -147,6 +147,7 @@ fn build_state_with_range(
         crate::integration::serve_ports::owner(),
         crate::integration::serve_ports::exec_gate(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     (state, allocator)
 }
@@ -604,6 +605,7 @@ async fn build_state_with_range_and_reconciler(
         crate::integration::serve_ports::owner(),
         crate::integration::serve_ports::exec_gate(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     (state, allocator)
 }

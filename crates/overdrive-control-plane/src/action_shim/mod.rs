@@ -4804,6 +4804,7 @@ mod admission_refusal_acceptance {
                 Arc::clone(&owner) as Arc<dyn crate::guest_network::SharedGuestNetworkOwner>,
                 wiring.gate(),
                 Arc::clone(&pool),
+                false,
             );
             let events = Arc::new(Mutex::new(Vec::new()));
             let events_guard = tracing::subscriber::set_default(

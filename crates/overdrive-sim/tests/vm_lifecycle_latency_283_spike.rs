@@ -1119,6 +1119,7 @@ async fn view_fsync_failure_prevents_dispatch_and_recovers() {
             std::net::Ipv4Addr::new(100, 95, 0, 1),
             std::sync::Arc::new(overdrive_sim::adapters::entropy::SimEntropy::new(0x295)),
         )),
+        false,
     );
     let name = ReconcilerName::new("workload-lifecycle").unwrap();
     let control = TargetResource::new("workload/control").unwrap();

@@ -560,6 +560,7 @@ impl HookOwnershipDriver {
                 Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
                 Arc::clone(&gate),
                 crate::shared_network_test_ports::guest_pool(),
+                false,
             );
             state.drivers = drivers;
             state.lifecycle_events = Arc::new(events);

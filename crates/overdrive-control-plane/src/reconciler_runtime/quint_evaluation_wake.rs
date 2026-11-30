@@ -504,6 +504,7 @@ impl WakeWorld {
             guest_owner,
             wiring.gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
 
         // The `orders` listener's service id, fixed here so the key table can name the hydrator

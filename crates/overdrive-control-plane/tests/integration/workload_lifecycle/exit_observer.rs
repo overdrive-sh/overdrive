@@ -135,6 +135,7 @@ async fn build_harness(tmp: &TempDir) -> Harness {
         seam_owner.clone(),
         seam_gate.clone(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     crate::integration::vm_dispatch::start_shared_mtls_owner(&state).await;
 
@@ -701,6 +702,7 @@ async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exi
         seam_owner.clone(),
         seam_gate.clone(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     crate::integration::vm_dispatch::start_shared_mtls_owner(&state).await;
 

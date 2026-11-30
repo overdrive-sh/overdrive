@@ -119,6 +119,7 @@ async fn build_harness(tmp: &TempDir) -> Harness {
         seam_owner.clone(),
         seam_gate.clone(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     crate::integration::vm_dispatch::start_shared_mtls_owner(&state).await;
 

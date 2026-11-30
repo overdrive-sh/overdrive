@@ -978,6 +978,7 @@ impl SimNode {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             Arc::clone(&exec_gate),
             Arc::clone(&guest_pool),
+            false,
         );
         assert!(
             exec_supervisor.open_after_boot(),

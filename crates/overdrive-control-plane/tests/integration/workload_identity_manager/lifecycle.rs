@@ -644,6 +644,7 @@ async fn build_harness_with_ca_and_clock(
         crate::integration::serve_ports::owner(),
         crate::integration::serve_ports::exec_gate(),
         crate::integration::serve_ports::pool(),
+        false,
     );
 
     let target = TargetResource::new(&format!("workload/{WORKLOAD_NAME}")).expect("valid target");

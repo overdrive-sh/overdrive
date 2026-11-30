@@ -864,6 +864,7 @@ impl Harness {
             Arc::clone(&network) as Arc<dyn SharedGuestNetworkOwner>,
             wiring.gate(),
             Arc::clone(&guest_pool),
+            false,
         );
         let supervisor = wiring.supervisor();
         assert!(supervisor.open_after_boot(), "the fixture's gate leaves BootClosed once");

@@ -426,6 +426,15 @@ pub enum ControlPlaneError {
     #[error("public ingress gateway is disabled")]
     GatewayDisabled,
 
+    /// A workload opted in to nested virtualization (`[vm] nested_virtualization`)
+    /// but this node's configuration does not declare it (`[node]
+    /// nested_virtualization`, ADR-0365). Raised at admission before any write
+    /// (gate G-1, ADR-0366); maps to 409 `nested_virtualization_not_offered`.
+    #[error(
+        "nested_virtualization = true requested in [vm], but this node's configuration does not declare it ([node] nested_virtualization); appliance nodes ship it declared, on a development host set it in the --node-config file and restart serve"
+    )]
+    NestedNotOffered,
+
     /// The stored public Route set failed to decode or validate; maps to 500
     /// `route_decode` with a fixed message.
     #[error("stored public Route is undecodable: {0}")]
@@ -916,6 +925,14 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
                 error: "gateway_disabled".into(),
                 message: "public ingress gateway is disabled".into(),
                 field: None,
+            },
+        ),
+        ControlPlaneError::NestedNotOffered => (
+            StatusCode::CONFLICT,
+            ErrorBody {
+                error: "nested_virtualization_not_offered".into(),
+                message: ControlPlaneError::NestedNotOffered.to_string(),
+                field: Some("vm.nested_virtualization".into()),
             },
         ),
         ControlPlaneError::RouteDecode(_) => (

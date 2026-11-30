@@ -318,6 +318,7 @@ impl Rig {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             wiring.gate(),
             crate::acceptance::serve_ports::pool(),
+            false,
         );
         Self { state, clock, sim, driver, owner, tick_n: 0, _wiring: wiring, _tmp: tmp }
     }

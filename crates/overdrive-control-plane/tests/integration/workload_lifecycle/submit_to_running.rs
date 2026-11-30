@@ -68,6 +68,7 @@ async fn submitted_job_reaches_running_via_simulated_vm_driver() {
         seam_owner.clone(),
         seam_gate.clone(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     crate::integration::vm_dispatch::start_shared_mtls_owner(&state).await;
 

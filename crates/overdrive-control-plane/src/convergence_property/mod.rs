@@ -197,6 +197,7 @@ impl Composed {
             guest_owner,
             wiring.gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
         state.vm_host_state = Arc::new(vm_host.clone());
         let gateway_slot = if matches!(gateway, GatewayComposition::Enabled(_)) {

@@ -477,6 +477,12 @@ pub struct AppState {
     /// `ServerConfig.gateway` is set, otherwise the canonical disabled
     /// composition. `AppState::new` always stores the disabled composition.
     pub gateway: GatewayAppStateComposition,
+    /// Whether this node's configuration declares that it offers nested
+    /// virtualization (`[node] nested_virtualization`, ADR-0365). Required at
+    /// construction, no default: the admission gate (G-1, ADR-0366) reads it to
+    /// refuse an opted-in deploy before any write. Copied by `run_server` from
+    /// `config.node.nested_virtualization`.
+    pub nested_virtualization: bool,
 }
 
 /// Test-only helper: build the default `PersistentServiceVipAllocator`
@@ -662,6 +668,7 @@ impl AppState {
         shared_guest_network: Arc<dyn guest_network::SharedGuestNetworkOwner>,
         guest_network_exec: Arc<overdrive_core::guest_network::GuestNetworkExecGate>,
         guest_pool: Arc<guest_network::GuestAddressPool>,
+        nested_virtualization: bool,
     ) -> Self {
         // Default-compose a `WorkflowEngine` with an EMPTY registry over an
         // in-memory journal (ADR-0064 §5). `new` is the broad fixture
@@ -718,6 +725,7 @@ impl AppState {
             guest_network_exec,
             guest_pool,
             GatewayAppStateComposition::disabled(),
+            nested_virtualization,
         );
         // The single-driver fixture convenience path can be built over an
         // owner its fixture has already converged. Carry those existing
@@ -777,6 +785,8 @@ impl AppState {
         // `ServerConfig.gateway` is set, otherwise
         // `GatewayAppStateComposition::disabled()`.
         gateway: GatewayAppStateComposition,
+        // The node's `[node] nested_virtualization` declaration (ADR-0365).
+        nested_virtualization: bool,
     ) -> Self {
         let (tx, _rx) = tokio::sync::broadcast::channel(DEFAULT_LIFECYCLE_BROADCAST_CAPACITY);
         let tx = Arc::new(tx);
@@ -823,6 +833,7 @@ impl AppState {
             // same held map.
             frontend_addr_allocator,
             gateway,
+            nested_virtualization,
         }
     }
 }
@@ -4558,6 +4569,7 @@ async fn boot_server(
         guest_network_exec.gate(),
         Arc::clone(&guest_pool),
         gateway_composition,
+        config.node.nested_virtualization,
     );
 
     // microvm-driver-cloud-hypervisor step 02-02 (ADR-0083 §D7, brief.md

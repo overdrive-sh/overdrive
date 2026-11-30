@@ -471,6 +471,7 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
         crate::invariants::serve_ports::owner(),
         crate::invariants::serve_ports::exec_gate(),
         crate::invariants::serve_ports::pool(),
+        false,
     );
 
     // The svid-lifecycle reconciler ticks against a `workload/<workload>` target —

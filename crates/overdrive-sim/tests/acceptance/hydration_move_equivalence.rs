@@ -100,6 +100,7 @@ async fn build_app_state(tmp: &TempDir, obs: Arc<dyn ObservationStore>) -> AppSt
         crate::acceptance::serve_ports::owner(),
         crate::acceptance::serve_ports::exec_gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     )
 }
 

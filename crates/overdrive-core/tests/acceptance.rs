@@ -31,6 +31,7 @@ mod acceptance {
     mod extended_newtype_completeness;
     mod spiffe_region_validation;
     mod vm_nested_virtualization_spec_field;
+    mod workload_intent_requests_nested_virtualization;
     // workload-spiffe-identity (ADR-0344) — the workload-grain SPIFFE identity constructor and its one inverse.
     mod workload_spiffe_identity;
 

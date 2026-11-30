@@ -96,6 +96,7 @@ async fn drive(seed: u64) {
             as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
         exec_wiring.gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     assert!(
         exec_wiring.supervisor().open_after_boot(),

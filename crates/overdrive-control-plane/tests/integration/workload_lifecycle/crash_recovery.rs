@@ -85,6 +85,7 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
         seam_owner.clone(),
         seam_gate.clone(),
         crate::integration::serve_ports::pool(),
+        false,
     );
     crate::integration::vm_dispatch::start_shared_mtls_owner(&state).await;
 

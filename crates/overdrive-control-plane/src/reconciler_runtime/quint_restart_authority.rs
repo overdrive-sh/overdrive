@@ -302,6 +302,7 @@ impl RaWorld {
             guest_owner,
             wiring.gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
         // The production exit observer for the driver (one per registry driver).
         let observer_stop = CancellationToken::new();

@@ -132,6 +132,7 @@ async fn compose(seed: u64) -> Composition {
             Ipv4Addr::new(100, 95, 0, 1),
             Arc::new(SimEntropy::new(0x295)),
         )),
+        false,
     );
     assert!(exec_wiring.supervisor().open_after_boot(), "the EXEC gate opens after the owner");
     Composition { state, clock, obs, _tmp: tmp }

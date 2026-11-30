@@ -122,6 +122,7 @@ async fn bootstrap_async(
         Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
         gate,
         crate::integration::serve_ports::pool(),
+        false,
     );
     let receiver = state.lifecycle_events.subscribe();
     (state, receiver, sim_clock, GuestNetwork { owner, _supervisor: supervisor })

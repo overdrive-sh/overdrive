@@ -110,6 +110,7 @@ async fn parked_loop() -> Loop {
         guest_owner,
         wiring.gate(),
         crate::shared_network_test_ports::guest_pool(),
+        false,
     );
     let shutdown = CancellationToken::new();
     let _task = spawn_convergence_loop(

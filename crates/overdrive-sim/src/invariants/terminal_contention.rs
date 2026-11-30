@@ -518,6 +518,7 @@ async fn drive(seed: u64) -> Result<Evidence, String> {
             as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
         Arc::clone(&vm.gate),
         Arc::clone(&vm.pool),
+        false,
     );
     state.drivers = Arc::new(drivers);
     state.lifecycle_events = Arc::new(events_tx.clone());

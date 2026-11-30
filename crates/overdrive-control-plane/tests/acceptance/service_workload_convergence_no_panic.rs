@@ -76,6 +76,7 @@ async fn build_state(tmp: &TempDir, clock: Arc<SimClock>) -> AppState {
         guest_owner,
         crate::acceptance::serve_ports::exec_gate(),
         crate::acceptance::serve_ports::pool(),
+        false,
     )
 }
 

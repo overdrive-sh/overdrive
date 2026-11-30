@@ -635,6 +635,7 @@ impl Fixture {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             Arc::clone(&gate),
             Arc::clone(&pool),
+            false,
         );
         Self {
             _tmp: tmp,

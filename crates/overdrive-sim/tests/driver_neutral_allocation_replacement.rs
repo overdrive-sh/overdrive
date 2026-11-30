@@ -232,6 +232,7 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
         Arc::clone(&vm.owner) as Arc<dyn SharedGuestNetworkOwner>,
         Arc::clone(&vm.gate),
         Arc::clone(&vm.pool),
+        false,
     );
     let desired = service_intent(&workload);
     let workload_id = wid(&workload);
@@ -684,6 +685,7 @@ async fn dispatch_one(
         Arc::clone(&vm.owner) as Arc<dyn SharedGuestNetworkOwner>,
         Arc::clone(&vm.gate),
         Arc::clone(&vm.pool),
+        false,
     );
     for (alloc, driver_type) in alloc_drivers.lock().iter() {
         state.alloc_drivers.lock().insert(alloc.clone(), *driver_type);

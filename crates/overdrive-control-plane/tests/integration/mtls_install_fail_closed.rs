@@ -844,6 +844,7 @@ impl SeamFixture {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             wiring.gate(),
             Arc::clone(&guest_pool),
+            false,
         );
         Self {
             _tmp: tmp,

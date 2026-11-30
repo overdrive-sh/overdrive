@@ -339,6 +339,7 @@ mod tests {
             crate::shared_network_test_ports::shared_guest_network_owner(),
             crate::shared_network_test_ports::guest_network_exec_gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
         state.vm_host_state = vm_host_state;
         state
@@ -1156,6 +1157,7 @@ pub(crate) mod sim_vm_host {
             crate::shared_network_test_ports::shared_guest_network_owner(),
             crate::shared_network_test_ports::guest_network_exec_gate(),
             Arc::clone(&pool),
+            false,
         );
         state.vm_host_state = Arc::clone(host) as Arc<dyn VmHostState>;
         VmComposition { state, driver, pool, root: root.to_path_buf() }
@@ -2176,6 +2178,7 @@ mod launches_lost_with_the_control_plane {
             crate::shared_network_test_ports::shared_guest_network_owner(),
             crate::shared_network_test_ports::guest_network_exec_gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
         state.vm_host_state = Arc::new(host.clone()) as Arc<dyn VmHostState>;
         state
@@ -2696,6 +2699,7 @@ mod stuck_vm_boot {
             crate::shared_network_test_ports::shared_guest_network_owner(),
             crate::shared_network_test_ports::guest_network_exec_gate(),
             crate::shared_network_test_ports::guest_pool(),
+            false,
         );
         state.vm_host_state = host;
         state

@@ -212,6 +212,7 @@ impl Node {
             Arc::clone(&owner) as Arc<dyn SharedGuestNetworkOwner>,
             exec.gate(),
             Arc::clone(&pool),
+            false,
         );
         assert!(supervisor.open_after_boot(), "the EXEC gate opens after owner convergence");
         exit_observer::spawn(

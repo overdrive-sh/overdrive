@@ -638,6 +638,7 @@ fn boot_serve(node: &Node) -> Serve {
             Arc::clone(&owner) as Arc<dyn crate::guest_network::SharedGuestNetworkOwner>,
             wiring.gate(),
             Arc::clone(&pool),
+            false,
         );
         (state, owner, pool, sim, driver, wiring)
     });

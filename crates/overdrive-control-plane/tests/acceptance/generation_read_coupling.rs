@@ -117,6 +117,7 @@ async fn build_state(
         seam_owner.clone(),
         seam_gate.clone(),
         crate::acceptance::serve_ports::pool(),
+        false,
     );
     crate::acceptance::vm_dispatch::start_shared_mtls_owner(&state).await;
     (state, seam_owner)
