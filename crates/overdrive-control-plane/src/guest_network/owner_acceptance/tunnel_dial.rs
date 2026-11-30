@@ -542,28 +542,29 @@ fn spawn_hammer(
 /// `Capacity`, every dial after it is `NotServing`), while `teardown`, the
 /// production retire, runs once. The only third outcome is a dial that
 /// resolved the lease as Active and was admitted against it after the retire
-/// had cleared its control session: `NoSession`. Repeated over fresh leases
-/// until a cycle observes it (the failure count excludes the legitimate
-/// outcomes: `Capacity`, `NotServing`, `Quiesced`). With resolution and admission in one step the
+/// had cleared its control session: `NoSession`. Each of ten cycles runs against a
+/// fresh owner, so cost is flat per cycle (a shared owner slowed every cycle
+/// as retired leases accumulated). The failure count excludes the legitimate
+/// outcomes: `Capacity`, `NotServing`, `Quiesced`. With resolution and admission in one step the
 /// third outcome is unreachable, so the scenario passes on the fixed owner.
 ///
-/// Reproduction rate on today's owner: 6 of 6 metal runs failed in the first
-/// cycle with 2 to 3 `NoSession` outcomes (it is a race, not a deterministic
-/// seam). Pending until the owner dial resolves and admits in one step.
+/// Reproduction rate on the two-lock owner: 6 of 6 metal runs failed within the
+/// first three cycles with 1 to 2 `NoSession` outcomes (a race, not a
+/// deterministic seam).
 /// Boundary scenario: 4. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "a dial that resolved Active was admitted against the retired lease")]
 async fn a_retire_between_resolution_and_admission_never_changes_the_dials_refusal() {
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::Ordering::Relaxed;
 
-    const CYCLES: usize = 60;
+    const CYCLES: usize = 10;
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
-    let c = Composition::booted(990).await;
     let quota = usize::try_from(GUEST_FLOW_MAX_PAIRS_PER_ALLOCATION).expect("fits usize");
     let mut racing_noses = 0_u64;
 
     for cycle in 0..CYCLES {
+        // A fresh owner per cycle: nothing accumulates, so every cycle costs the same.
+        let c = Composition::booted(990 + cycle as u64).await;
         let (lease, _session) = c.active_lease(&format!("race-{cycle}"), &[PORT]).await;
         for seq in 1..=u32::try_from(quota).expect("fits u32") {
             let _opened = c.open_tcp_flow(&lease, seq, remote(443), 10_000 + seq);

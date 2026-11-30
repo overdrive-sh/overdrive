@@ -59,8 +59,8 @@ impl GuestStreamDial for HostSharedGuestNetworkOwner {
         let Some(listen_port) = ListenPort::new(target.port()).ok() else {
             return Err(GuestDialError::NotServing);
         };
-        let cid = {
-            let state = self.runtime.state.lock();
+        let (cid, flow, cancellation, reply_rx, launch, gateway, alloc) = {
+            let mut state = self.runtime.state.lock();
             let Some((cid, entry)) =
                 state.cids.iter().find(|(_, entry)| entry.workload_addr == *target.ip())
             else {
@@ -70,11 +70,6 @@ impl GuestStreamDial for HostSharedGuestNetworkOwner {
                 return Err(GuestDialError::NotServing);
             }
             let cid = *cid;
-            drop(state);
-            cid
-        };
-        let (flow, cancellation, reply_rx, launch, gateway, alloc) = {
-            let mut state = self.runtime.state.lock();
             if state.admission == super::GuestAdmission::Quiesced {
                 return Err(GuestDialError::Quiesced);
             }
@@ -112,7 +107,7 @@ impl GuestStreamDial for HostSharedGuestNetworkOwner {
             entry.dials.insert(flow, DialObservation { purpose, phase: DialPhase::AwaitingReply });
             entry.dial_replies.insert(flow, reply_tx);
             entry.dial_cancels.insert(flow, cancellation.clone());
-            let dial = (flow, cancellation, reply_rx, launch, gateway, alloc);
+            let dial = (cid, flow, cancellation, reply_rx, launch, gateway, alloc);
             drop(state);
             dial
         };
