@@ -127,6 +127,118 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-11-29T22:25:29Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T00:09:17Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-11-30T00:17:07Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: frozen V1/V2 golden fixtures and vm_volume_spec discriminant assertion break under the VmV3 bump; needs a ruling before regenerating",
+      "t": "2026-11-30T00:17:07Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T01:04:43Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T01:05:37Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: workload guest kernel has no KVM modules loaded (/dev/kvm cannot be opened); fixture gap, escalated, nothing committed",
+      "t": "2026-11-30T01:26:45Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "GREEN",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: workload guest kernel has no KVM modules loaded (/dev/kvm cannot be opened); fixture gap, escalated, nothing committed",
+      "t": "2026-11-30T01:26:45Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: workload guest kernel has no KVM modules loaded (/dev/kvm cannot be opened); fixture gap, escalated, nothing committed",
+      "t": "2026-11-30T01:26:45Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T02:18:33Z"
+    },
+    {
+      "sid": "02-02",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T02:19:24Z"
+    },
+    {
+      "sid": "03-01",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T03:48:21Z"
+    },
+    {
+      "sid": "03-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T04:31:19Z"
+    },
+    {
+      "sid": "03-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T04:31:48Z"
+    },
+    {
+      "sid": "03-02",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T04:40:06Z"
+    },
+    {
+      "sid": "03-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T07:31:48Z"
+    },
+    {
+      "sid": "03-02",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T07:32:15Z"
     }
   ]
 }
