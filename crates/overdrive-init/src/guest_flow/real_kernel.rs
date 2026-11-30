@@ -175,6 +175,11 @@ const TCP_FASTOPEN_SYSCTL: &str = "/proc/sys/net/ipv4/tcp_fastopen";
 const BPF_FS: &str = "/sys/fs/bpf";
 const CHILD_CORRELATION_MAX_ENTRIES: u32 = 8_194;
 const TFO_QDISC_CLASS: i32 = 0x0001_0003;
+/// The delay the private NETEM gate puts on every gated packet. An unprimed
+/// Fast Open falls back to a plain handshake, so both the SYN and the final
+/// ACK cross the gate and the child-correlation row appears about two delays
+/// after the connect starts.
+const TFO_GATE_DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -516,14 +521,14 @@ fn wait_child_phase(
 }
 
 fn wait_only_child_cookie(maps: CorrelationMaps, what: &str) -> u64 {
-    let deadline = Instant::now() + Duration::from_secs(1);
+    let deadline = Instant::now() + TFO_GATE_DELAY + Duration::from_secs(2);
     loop {
         let cookies = maps.child_cookies();
         match cookies.as_slice() {
             [cookie] => return *cookie,
             [] => assert!(
                 Instant::now() < deadline,
-                "{what} created no child-correlation row within one second"
+                "{what} created no child-correlation row within the gate delay and two seconds"
             ),
             _ => panic!("{what} created more than one child-correlation row: {cookies:?}"),
         }
@@ -551,8 +556,19 @@ impl TfoFinalAckGate {
         let gate = Self;
         let output = Command::new(TC_GUEST_PATH)
             .args([
-                "qdisc", "add", "dev", "lo", "parent", "1:3", "handle", "30:", "netem", "delay",
-                "1000ms", "limit", "1000",
+                "qdisc",
+                "add",
+                "dev",
+                "lo",
+                "parent",
+                "1:3",
+                "handle",
+                "30:",
+                "netem",
+                "delay",
+                &format!("{}ms", TFO_GATE_DELAY.as_millis()),
+                "limit",
+                "1000",
             ])
             .output()
             .expect("run tc to install the private TFO NETEM gate");

@@ -553,19 +553,24 @@ async fn a_stuck_stop_is_reported_cleanup_pending_and_is_not_a_running_replica()
 /// S-ND295-59 — Describe reports a stuck stop as cleanup-pending and never counts it as a running replica
 /// CONTRACT_SHAPE: bounded-change.
 ///
-/// A crashed allocation (a `Failed` row whose lease is still admitted, before
-/// any cleanup begins) and an allocation being reclaimed (a `Failed` row whose
-/// lease is Retiring because its reclaim cannot remove its protection members)
-/// are both reported `network_cleanup_pending: true`; once the reclaim succeeds
-/// the lease is released and the allocation is no longer pending.
+/// An allocation being reclaimed (a `Failed` row whose lease is Retiring
+/// because its reclaim cannot remove its protection members) is reported
+/// `network_cleanup_pending: true`; once the reclaim succeeds the lease is
+/// released and the allocation is no longer pending.
 ///
-/// The two pending states are told apart by the pinned lease events, never by
-/// the row: the crash state has no `guest_network.lease_retired` for the
-/// allocation (its lease is admitted), and the reclaim in progress has at
-/// least one `lease_retired` and no `lease_released` (its lease is Retiring)
-/// while the row reports pending. Whether a retry's `retire` of an
-/// already-Retiring lease emits `lease_retired` again is not pinned, so the
-/// retired events are not counted exactly; the release is.
+/// The reclaim in progress is told apart by the pinned lease events, never by
+/// the row: it has at least one `lease_retired` and no `lease_released` (its
+/// lease is Retiring) while the row reports pending. Whether a retry's
+/// `retire` of an already-Retiring lease emits `lease_retired` again is not
+/// pinned, so the retired events are not counted exactly; the release is.
+///
+/// The crashed-but-still-admitted state (`Failed` row, admitted lease) is not
+/// asserted here: the convergence loop is woken by a notification and a crashed
+/// Job's reclaim is emitted on its first reconcile, so that window lasts
+/// milliseconds and no test can hold it. The pure table
+/// `cleanup_pending_matches_the_lease_and_row_state_table`
+/// (`overdrive-core`, `netns_density_cleanup_pending`) covers
+/// `cleanup_pending(Admitted, Failed)`.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn crashed_and_reclaiming_allocations_are_reported_cleanup_pending() {
@@ -581,34 +586,22 @@ async fn crashed_and_reclaiming_allocations_are_reported_cleanup_pending() {
     let alloc = single_running(&running).expect("one Running allocation");
     let alloc_id = AllocationId::new(&alloc).expect("wire alloc id parses");
 
-    // WHEN the VM crashes. The clock is not advanced, so no reconcile begins
-    // any cleanup: the row is Failed and the lease is still admitted.
+    // WHEN the VM crashes, the exit observer records the crash as a Failed row.
     node.driver.inject_exit_after(
         &alloc_id,
         Duration::ZERO,
         ExitKind::Crashed { exit_code: Some(1), signal: None },
     );
-    let mut crashed = None;
+    let mut crashed = false;
     for _ in 0..200 {
         let listing = node.allocs("cleanup-job").await;
         if row(&listing, &alloc).is_some_and(|row| row.state == AllocStateWire::Failed) {
-            crashed = Some(listing);
+            crashed = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let crashed = crashed.expect("the exit observer records the crash as a Failed row");
-    let crashed_row = row(&crashed, &alloc).expect("the crashed row");
-    assert!(
-        crashed_row.network_cleanup_pending,
-        "a crashed allocation awaiting cleanup (Failed, admitted lease) is pending: {crashed_row:?}"
-    );
-    assert_eq!(
-        lease_events_for(&alloc),
-        Vec::<&str>::new(),
-        "before any cleanup begins the crashed allocation's lease is admitted: no lease event \
-         names it"
-    );
+    assert!(crashed, "the exit observer records the crash as a Failed row");
 
     // AND WHEN the workload is stopped while its reclaim cannot remove the
     // protection members, the allocation is being reclaimed: its lease is

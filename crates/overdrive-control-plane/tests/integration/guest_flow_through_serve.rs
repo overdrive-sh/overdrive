@@ -884,11 +884,18 @@ async fn the_forwarder_inventory_counts_every_held_guest_flow_through_serve() {
             .wait_observation("the stopped workload's pair returned", |o| {
                 matches!(o.forwarder_inventory, ForwarderInventoryRead::Read(inv)
                     if inv.live_pairs == left)
+                    && paired_guest_flows(o) == left
             })
             .await;
         assert_eq!(paired_guest_flows(&obs), left, "the owner's table agrees: {obs:#?}");
     }
-    let obs = node.observe().await;
+    let obs = node
+        .wait_observation("teardown released every CID and returned every pair", |o| {
+            o.cids.is_empty()
+                && matches!(o.forwarder_inventory, ForwarderInventoryRead::Read(inv)
+                    if (inv.live_pairs, inv.live_watches) == (0, 0))
+        })
+        .await;
     assert_eq!(inventory(&obs), (0, 0), "cleanup by teardown leaves the inventory at zero");
     assert!(obs.cids.is_empty(), "every CID was released: {obs:#?}");
 
@@ -1008,6 +1015,23 @@ fn dials_of(obs: &GuestOwnerObservation, alloc: &AllocationId, purpose: DialPurp
     (in_flight, paired)
 }
 
+/// [`assert_inventory_agrees`] as a predicate. The forwarder's inventory and
+/// the owner's tables are two reads of one teardown, and the owner's table
+/// drops after the kernel side; a snapshot taken between the two is not a
+/// disagreement, so the oracles wait for the agreement before asserting it.
+fn inventory_agrees(obs: &GuestOwnerObservation) -> bool {
+    let ForwarderInventoryRead::Read(inv) = obs.forwarder_inventory else {
+        return false;
+    };
+    inv.live_pairs == paired_guest_flows(obs)
+        && inv.live_watches == paired_dials(obs)
+        && obs.cids.values().all(|c| {
+            let relay = c.dials.values().filter(|d| d.purpose == DialPurpose::Relay).count();
+            usize::try_from(c.held_flows)
+                .is_ok_and(|held| held == c.guest_flows.len() + c.datagrams.len() + relay)
+        })
+}
+
 /// R5-57's agreement, checked on one snapshot: the owner's own context
 /// counts one pair per Paired guest-opened flow and one watch per Paired
 /// dial of either purpose, and each CID's quota counts its guest-opened
@@ -1037,14 +1061,10 @@ async fn sample_agreement(node: &Node, alloc: &AllocationId, window: Duration) -
     let mut most = 0;
     while tokio::time::Instant::now() < end {
         let obs = node
-            .wait_observation("probe pair/watch agreement after the operation completed", |o| {
-                matches!(
-                    o.forwarder_inventory,
-                    ForwarderInventoryRead::Read(inv)
-                        if inv.live_pairs == paired_guest_flows(o)
-                            && inv.live_watches == paired_dials(o)
-                )
-            })
+            .wait_observation(
+                "probe pair/watch/quota agreement after the operation completed",
+                inventory_agrees,
+            )
             .await;
         assert_inventory_agrees(&obs);
         let (in_flight, paired) = dials_of(&obs, alloc, DialPurpose::Probe);
@@ -1140,6 +1160,7 @@ async fn the_forwarder_inventory_counts_probe_and_relay_watches_through_serve() 
             dials_of(o, &svc_alloc, DialPurpose::Relay).1 == 1
                 && o.cids.values().any(|c| c.alloc == client_alloc)
                 && paired_guest_flows(o) == 1
+                && inventory_agrees(o)
         })
         .await;
     assert_inventory_agrees(&obs);
@@ -1154,6 +1175,7 @@ async fn the_forwarder_inventory_counts_probe_and_relay_watches_through_serve() 
         .wait_observation("the relay dial gone", |o| {
             dials_of(o, &svc_alloc, DialPurpose::Relay) == (0, 0)
                 && o.cids.values().all(|c| c.alloc != client_alloc)
+                && inventory_agrees(o)
         })
         .await;
     assert_inventory_agrees(&obs);
@@ -1288,7 +1310,7 @@ async fn a_vmm_exit_under_a_held_relay_stream_resets_the_client_through_serve() 
     trace_relay_kill_phase(&svc_alloc, &client_alloc, "observe_dead_launch", "start");
     let obs = node
         .wait_observation("the dead launch and its relay dial gone", |o| {
-            o.cids.values().all(|c| c.alloc != svc_alloc)
+            o.cids.values().all(|c| c.alloc != svc_alloc) && inventory_agrees(o)
         })
         .await;
     trace_relay_kill_phase(&svc_alloc, &client_alloc, "observe_dead_launch", "complete");
