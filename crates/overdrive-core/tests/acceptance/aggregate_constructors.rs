@@ -54,6 +54,7 @@ fn job_from_spec_accepts_canonical_input() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
 
@@ -150,6 +151,7 @@ fn job_resources_and_node_capacity_resolve_to_the_same_resources_type() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("canonical Job input");
@@ -286,6 +288,7 @@ fn job_public_fields_are_typed_newtypes_not_raw_primitives() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("canonical input");

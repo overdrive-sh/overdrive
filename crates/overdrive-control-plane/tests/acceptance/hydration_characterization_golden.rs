@@ -188,6 +188,7 @@ fn exec_job(id: &str) -> Job {
             args: vec!["--job".to_owned()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec")
@@ -207,6 +208,7 @@ fn service_with_startup_probe(id: &str) -> Service {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
         startup_probes: vec![ProbeDescriptor {

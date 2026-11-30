@@ -892,6 +892,7 @@ impl RgCore {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         });
         let spec = if self.job {
             SubmitSpecInput::Job(JobSpecInput {

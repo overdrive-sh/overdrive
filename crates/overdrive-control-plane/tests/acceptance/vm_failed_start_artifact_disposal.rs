@@ -130,6 +130,7 @@ fn spec(
             args: Vec::new(),
             kernel,
             rootfs,
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

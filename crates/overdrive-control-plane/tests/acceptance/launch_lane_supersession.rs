@@ -265,6 +265,7 @@ fn service_spec(id: &str, memory_size: u64) -> ServiceSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
         startup_probes: vec![],

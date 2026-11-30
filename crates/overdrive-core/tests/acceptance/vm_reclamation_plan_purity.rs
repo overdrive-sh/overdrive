@@ -417,6 +417,7 @@ fn vm_job(workload_id: &WorkloadId) -> Job {
             args: Vec::new(),
             kernel: "/var/lib/overdrive/kernels/vmlinux".to_string(),
             rootfs: "/var/lib/overdrive/images/rootfs.img".to_string(),
+            nested_virtualization: false,
         }),
     }
 }

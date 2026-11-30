@@ -76,6 +76,7 @@ fn service_with_ports(ports: &[NonZeroU16]) -> Service {
             args: Vec::new(),
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: ports.iter().map(|p| Listener { port: *p, protocol: Proto::Tcp }).collect(),
         startup_probes: Vec::new(),

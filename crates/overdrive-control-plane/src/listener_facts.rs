@@ -482,6 +482,7 @@ mod tests {
                 args: vec![],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: listener_inputs,
             startup_probes: vec![],
@@ -522,6 +523,7 @@ mod tests {
                     args: vec![],
                     kernel: "/kernel".to_owned(),
                     rootfs: "/rootfs".to_owned(),
+                    nested_virtualization: false,
                 }),
             })
             .expect("valid job spec");
@@ -817,6 +819,7 @@ mod tests {
                     args: vec![],
                     kernel: "/kernel".to_owned(),
                     rootfs: "/rootfs".to_owned(),
+                    nested_virtualization: false,
                 }),
                 listeners: vec![ListenerInput { port: 7000, protocol: "tcp".into() }],
                 startup_probes: vec![],
@@ -1158,6 +1161,7 @@ mod tests {
                     args: vec![],
                     kernel: "/kernel".to_owned(),
                     rootfs: "/rootfs".to_owned(),
+                    nested_virtualization: false,
                 }),
                 listeners: listener_inputs,
                 startup_probes: vec![],
@@ -1300,6 +1304,7 @@ mod tests {
                 args: vec![],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: listeners
                 .iter()
@@ -1328,6 +1333,7 @@ mod tests {
                 args: vec![],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
         })
     }

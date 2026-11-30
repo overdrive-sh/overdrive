@@ -106,6 +106,7 @@ fn vm_spec(alloc: &AllocationId, probe_descriptors: Vec<ProbeDescriptor>) -> All
             args: Vec::new(),
             kernel: PathBuf::from("/nonexistent/kernel"),
             rootfs: PathBuf::from("/nonexistent/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

@@ -153,6 +153,7 @@ async fn noop_heartbeat_against_converged_target_does_not_re_enqueue() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -359,6 +360,7 @@ async fn eval_dispatch_runs_only_the_named_reconciler() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -604,6 +606,7 @@ async fn stop_after_failed_alloc_drains_broker() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -933,6 +936,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -1273,6 +1277,7 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

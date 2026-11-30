@@ -147,6 +147,7 @@ fn service_intent(workload: &str) -> WorkloadIntent {
         args: vec!["--serve".to_owned()],
         kernel: "/srv/vm/kernel".to_owned(),
         rootfs: "/srv/vm/rootfs.ext4".to_owned(),
+        nested_virtualization: false,
     });
     WorkloadIntent::Service(
         Service::from_submit(ServiceSpecInput {
@@ -597,6 +598,7 @@ fn payload(_driver_type: DriverType) -> DriverPayload {
         args: vec!["--serve".to_owned()],
         kernel: Path::new("/srv/vm/kernel").to_path_buf(),
         rootfs: Path::new("/srv/vm/rootfs.ext4").to_path_buf(),
+        nested_virtualization: false,
     })
 }
 

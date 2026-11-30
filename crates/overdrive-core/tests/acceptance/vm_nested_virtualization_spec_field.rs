@@ -43,7 +43,6 @@ fn vm_wire(source: &str) -> Result<Value, String> {
 /// parsed `[vm]` block.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "a [vm] nested_virtualization = true must parse and be carried")]
 fn the_opt_in_is_accepted_and_carried_for_a_job_and_a_service() {
     for kind in ["job", "service"] {
         let wire = vm_wire(&spec(kind, Some("true"))).unwrap_or_else(|e| {
@@ -57,7 +56,6 @@ fn the_opt_in_is_accepted_and_carried_for_a_job_and_a_service() {
 /// on the wire (omitted when false), so the plain workload's wire form and digest are today's.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "an explicit nested_virtualization = false must parse as a plain spec")]
 fn an_absent_field_and_an_explicit_false_are_the_same_plain_spec() {
     for kind in ["job", "service"] {
         let absent = vm_wire(&spec(kind, None)).expect("an absent field parses");
@@ -75,7 +73,6 @@ fn an_absent_field_and_an_explicit_false_are_the_same_plain_spec() {
 /// exactly when it is true.
 /// CONTRACT_SHAPE: pure-function. Evidence layer 1: property-based.
 #[test]
-#[should_panic(expected = "the flag must be carried exactly when it is true")]
 fn property_the_flag_is_carried_exactly_when_it_is_true() {
     let config =
         ProptestConfig { cases: 16, failure_persistence: None, ..ProptestConfig::default() };
@@ -97,7 +94,6 @@ fn property_the_flag_is_carried_exactly_when_it_is_true() {
 /// (the pure parser is iterated; a failure names the case), and says it expects a boolean (so it is not the "unknown field" refusal of today).
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "a non-boolean nested_virtualization must be refused as a type error")]
 fn sad_a_non_boolean_opt_in_is_refused_as_a_type_error() {
     for (name, value) in
         [("string", "\"yes\""), ("integer", "1"), ("array", "[true]"), ("table", "{ on = true }")]

@@ -94,6 +94,7 @@ fn make_job(id: &str) -> Job {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }
@@ -432,6 +433,7 @@ fn at_04_canonical_role_order_startup_readiness_liveness_is_preserved() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
         startup_probes: startup.clone(),

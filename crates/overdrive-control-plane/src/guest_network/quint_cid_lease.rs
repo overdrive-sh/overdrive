@@ -1182,6 +1182,7 @@ impl CidLeaseDriver {
                         args: Vec::new(),
                         kernel: self.node.root().join("vmlinuz").display().to_string(),
                         rootfs: self.node.root().join("master.img").display().to_string(),
+                        nested_virtualization: false,
                     }),
                     listeners: vec![ListenerInput {
                         port: LISTENER_PORT,

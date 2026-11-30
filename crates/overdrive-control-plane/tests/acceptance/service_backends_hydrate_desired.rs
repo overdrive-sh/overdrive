@@ -142,6 +142,7 @@ async fn persist_service_and_allocate_vip(
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: listener_port, protocol: protocol.to_string() }],
         startup_probes: vec![],

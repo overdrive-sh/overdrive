@@ -68,6 +68,7 @@ fn vm_spec(alloc: &AllocationId, probe_descriptors: Vec<ProbeDescriptor>) -> All
             args: Vec::new(),
             kernel: "/kernel".into(),
             rootfs: "/rootfs".into(),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

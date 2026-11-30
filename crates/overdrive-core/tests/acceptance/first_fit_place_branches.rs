@@ -80,6 +80,7 @@ fn make_job_with_resources(id: &str, resources: Resources) -> Job {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }

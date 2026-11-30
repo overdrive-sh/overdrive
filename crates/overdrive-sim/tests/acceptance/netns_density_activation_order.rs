@@ -668,6 +668,7 @@ impl Fixture {
                 args: vec!["3600".to_owned()],
                 kernel: "/nd295/kernel".to_owned(),
                 rootfs: "/nd295/rootfs.ext4".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
             startup_probes: Vec::new(),
@@ -717,6 +718,7 @@ impl Fixture {
                 args: vec!["3600".to_owned()],
                 kernel: PathBuf::from("/nd295/kernel"),
                 rootfs: PathBuf::from("/nd295/rootfs.ext4"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(0),

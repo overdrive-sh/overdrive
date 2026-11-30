@@ -67,6 +67,7 @@ async fn sim_driver_live_map_returns_to_zero_after_eight_start_stop_cycles() {
                 args: vec![],
                 kernel: PathBuf::from("/nonexistent/kernel"),
                 rootfs: PathBuf::from("/nonexistent/rootfs"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),

@@ -171,6 +171,7 @@ fn build_service_spec(wid: &WorkloadId, startup_probes: Vec<ProbeDescriptor>) ->
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
         startup_probes,

@@ -102,6 +102,7 @@ fn service_intent(
             args: vec![],
             kernel: kernel.to_owned(),
             rootfs: rootfs.to_owned(),
+            nested_virtualization: false,
         }),
         listeners,
         startup_probes: startup,

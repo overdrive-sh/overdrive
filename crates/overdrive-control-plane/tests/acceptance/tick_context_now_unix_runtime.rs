@@ -167,6 +167,7 @@ async fn run_convergence_tick_populates_now_unix_from_state_clock() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

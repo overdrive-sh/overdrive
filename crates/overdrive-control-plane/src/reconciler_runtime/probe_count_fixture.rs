@@ -278,6 +278,7 @@ pub(super) fn service_intent(probes: ProbeSet) -> WorkloadIntent {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: LISTENER_PORT, protocol: "tcp".to_owned() }],
         startup_probes: startup,
@@ -304,6 +305,7 @@ pub(super) fn vm_spec(
             args: Vec::new(),
             kernel: PathBuf::from("/kernel"),
             rootfs: PathBuf::from("/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

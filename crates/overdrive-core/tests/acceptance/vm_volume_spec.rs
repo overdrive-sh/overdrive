@@ -210,14 +210,15 @@ fn the_spec_digest_changes_with_the_volume_declaration() {
     assert_ne!(forty, digest(&Value::Null), "a volume is part of the identity");
 }
 
-/// The intent envelope gains a second version for the volume field; version 1
-/// stays decodable (ADR-0048, development.md rkyv schema evolution).
+/// The intent envelope gains a second version for the volume field and a third for the
+/// nested-virtualization opt-in; versions 1 and 2 stay decodable (ADR-0048,
+/// development.md rkyv schema evolution).
 /// CONTRACT_SHAPE: pure-function.
 #[test]
 fn the_intent_envelope_gains_version_two_and_keeps_version_one() {
     assert_eq!(
         WorkloadIntentEnvelope::known_discriminants(),
-        &[0, 1],
-        "the workload intent envelope must know discriminants [0, 1]"
+        &[0, 1, 2],
+        "the workload intent envelope must know discriminants [0, 1, 2]"
     );
 }

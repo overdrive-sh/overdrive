@@ -145,6 +145,7 @@ fn arb_service_spec_input() -> impl Strategy<Value = ServiceSpecInput> {
                 args: vec![],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
             startup_probes,
@@ -393,6 +394,7 @@ fn at_04_toml_to_intent_end_to_end_carries_startup_probes() {
                 args: vm.args.clone(),
                 kernel: vm.kernel.clone(),
                 rootfs: vm.rootfs.clone(),
+                nested_virtualization: false,
             }),
         },
         listeners: service_spec
@@ -462,6 +464,7 @@ proptest! {
                 args: vec![],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
 }),
             listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
             startup_probes: startup,

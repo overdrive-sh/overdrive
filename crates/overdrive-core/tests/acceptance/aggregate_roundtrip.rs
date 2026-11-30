@@ -49,6 +49,7 @@ fn sample_job() -> Job {
             args: vec!["--port".to_string(), "8080".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("canonical JobSpecInput constructs a Job")
@@ -334,6 +335,7 @@ fn arb_job() -> impl Strategy<Value = Job> {
                     args: vec![],
                     kernel: "/kernel".to_owned(),
                     rootfs: "/rootfs".to_owned(),
+                    nested_virtualization: false,
                 }),
             })
             .expect("generator yields valid Job")

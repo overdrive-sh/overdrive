@@ -416,6 +416,7 @@ impl FlowsBeaconDriver {
                 args: vec![],
                 kernel: self.tmp.path().join("vmlinuz"),
                 rootfs: self.tmp.path().join("master.img"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),

@@ -241,6 +241,7 @@ impl World {
                 args: vec![],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
         })
         .expect("Job::from_submit");

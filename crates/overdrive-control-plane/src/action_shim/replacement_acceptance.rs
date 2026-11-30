@@ -345,6 +345,7 @@ fn payload(_driver_type: DriverType) -> DriverPayload {
         args: vec!["--serve".to_owned()],
         kernel: Path::new("/srv/vm/kernel").to_path_buf(),
         rootfs: Path::new("/srv/vm/rootfs.ext4").to_path_buf(),
+        nested_virtualization: false,
     })
 }
 

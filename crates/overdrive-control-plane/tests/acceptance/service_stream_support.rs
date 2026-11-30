@@ -140,6 +140,7 @@ pub fn service_spec(id: &str, interval_seconds: u32, max_attempts: u32) -> Servi
             args: vec!["3600".into()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 18081, protocol: "tcp".into() }],
         startup_probes: vec![ProbeDescriptor {

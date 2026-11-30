@@ -273,6 +273,7 @@ fn service_spec(id: &str) -> ServiceSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: LISTENER_PORT, protocol: "tcp".to_owned() }],
         // The explicit startup opt-out: the first Running allocation is its Stable.

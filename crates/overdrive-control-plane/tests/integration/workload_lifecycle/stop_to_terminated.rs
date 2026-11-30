@@ -108,6 +108,7 @@ async fn job_stop_drives_running_to_terminated() {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

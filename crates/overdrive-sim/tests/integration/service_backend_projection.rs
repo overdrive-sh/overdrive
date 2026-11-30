@@ -176,6 +176,7 @@ fn input(listeners: &[(u16, &str)], replicas: u32) -> ServiceSpecInput {
             args: vec!["3600".into()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: listeners
             .iter()

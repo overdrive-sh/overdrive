@@ -164,6 +164,7 @@ fn service_with(wid: &WorkloadId, descriptor: ProbeDescriptor) -> Service {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
         startup_probes: vec![],

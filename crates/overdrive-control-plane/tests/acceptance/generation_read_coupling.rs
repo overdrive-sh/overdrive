@@ -152,6 +152,7 @@ async fn reconciler_observes_generation_written_at_for_workload_generation_key()
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

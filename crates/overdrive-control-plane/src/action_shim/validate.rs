@@ -156,6 +156,7 @@ mod tests {
                 args: Vec::new(),
                 kernel: std::path::PathBuf::from("/nd295/kernel"),
                 rootfs: std::path::PathBuf::from("/nd295/rootfs.ext4"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),

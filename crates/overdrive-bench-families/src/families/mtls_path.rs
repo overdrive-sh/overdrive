@@ -1153,6 +1153,7 @@ fn intercept_spec(
             kernel: "/nonexistent/kernel".into(),
             rootfs: "/nonexistent/rootfs".into(),
             volume: None,
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(50),

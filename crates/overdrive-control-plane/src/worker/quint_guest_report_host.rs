@@ -217,6 +217,7 @@ fn service_spec(root: &Path, alloc: &AllocationId) -> AllocationSpec {
             args: Vec::new(),
             kernel: root.join("vmlinuz"),
             rootfs: root.join("master.img"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

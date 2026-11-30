@@ -215,6 +215,7 @@ impl Node {
                 args: Vec::new(),
                 kernel: kernel.display().to_string(),
                 rootfs: rootfs.display().to_string(),
+                nested_virtualization: false,
             }),
             listeners: vec![
                 ListenerInput { port: TCP_PORT, protocol: "tcp".to_owned() },

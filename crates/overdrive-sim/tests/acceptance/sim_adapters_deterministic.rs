@@ -331,6 +331,7 @@ fn sample_spec() -> AllocationSpec {
             args: vec![],
             kernel: PathBuf::from("/nonexistent/kernel"),
             rootfs: PathBuf::from("/nonexistent/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(500),

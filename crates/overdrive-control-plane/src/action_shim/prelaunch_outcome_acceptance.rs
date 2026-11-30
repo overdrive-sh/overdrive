@@ -580,6 +580,7 @@ fn spec(name: &str) -> AllocationSpec {
             args: Vec::new(),
             kernel: PathBuf::from("/prelaunch/kernel"),
             rootfs: PathBuf::from("/prelaunch/rootfs.ext4"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),
@@ -919,6 +920,7 @@ impl Rig {
                 args: Vec::new(),
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
             startup_probes: Vec::new(),
@@ -2254,6 +2256,7 @@ impl Rig {
                     args: Vec::new(),
                     kernel: "/kernel".to_owned(),
                     rootfs: "/rootfs".to_owned(),
+                    nested_virtualization: false,
                 }),
             })
             .expect("valid job spec");

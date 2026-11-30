@@ -86,6 +86,7 @@ async fn submitted_job_reaches_running_via_simulated_vm_driver() {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

@@ -424,6 +424,7 @@ fn service_job(workload_id: &WorkloadId) -> Job {
             args: vec![],
             kernel: "/kernel".to_string(),
             rootfs: "/rootfs".to_string(),
+            nested_virtualization: false,
         }),
     }
 }

@@ -429,6 +429,7 @@ impl Composition {
                 args: Vec::new(),
                 kernel: std::path::PathBuf::from("/nonexistent/kernel"),
                 rootfs: std::path::PathBuf::from("/nonexistent/rootfs"),
+                nested_virtualization: false,
             }),
             resources: Resources { cpu: CpuQuantity::from_millis(1), memory: ByteSize::new(1) },
             probe_descriptors: Vec::new(),

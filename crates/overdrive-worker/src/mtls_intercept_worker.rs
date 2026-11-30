@@ -4050,6 +4050,7 @@ mod tests {
                 args: Vec::new(),
                 kernel: PathBuf::from("/nonexistent/kernel"),
                 rootfs: PathBuf::from("/nonexistent/rootfs"),
+                nested_virtualization: false,
             }),
             resources: Resources { cpu: CpuQuantity::from_millis(1), memory: ByteSize::new(1) },
             probe_descriptors: Vec::new(),

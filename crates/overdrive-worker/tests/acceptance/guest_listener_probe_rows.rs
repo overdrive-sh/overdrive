@@ -78,6 +78,7 @@ fn spec(alloc: &AllocationId, declared: Vec<Listener>) -> AllocationSpec {
             args: Vec::new(),
             kernel: PathBuf::from("/kernel"),
             rootfs: PathBuf::from("/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

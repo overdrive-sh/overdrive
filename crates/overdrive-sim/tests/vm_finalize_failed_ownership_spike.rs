@@ -354,6 +354,7 @@ async fn drive(seed: u64) {
             args: vec![],
             kernel: kernel.display().to_string(),
             rootfs: rootfs.display().to_string(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
         startup_probes: vec![ProbeDescriptor {

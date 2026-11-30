@@ -959,6 +959,7 @@ impl World {
                 args: Vec::new(),
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: SERVICE_PORT, protocol: "tcp".to_owned() }],
             startup_probes: Vec::new(),

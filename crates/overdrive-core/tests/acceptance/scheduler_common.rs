@@ -82,6 +82,7 @@ pub fn make_job(id: &str, resources: Resources) -> Job {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }
@@ -220,6 +221,7 @@ pub fn arb_job() -> impl Strategy<Value = Job> {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
 }

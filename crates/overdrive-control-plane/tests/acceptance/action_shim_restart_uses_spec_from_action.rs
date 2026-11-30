@@ -156,6 +156,7 @@ async fn action_shim_restart_passes_spec_from_action_to_driver_start_unchanged()
             args: vec!["--mode=fast".to_string()],
             kernel: PathBuf::from("/nonexistent/kernel"),
             rootfs: PathBuf::from("/nonexistent/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(200),

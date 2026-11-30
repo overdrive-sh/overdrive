@@ -256,6 +256,7 @@ async fn service_lifecycle_reenqueues_until_pass_then_emits_stable() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
         startup_probes: vec![startup_probe(8080)],

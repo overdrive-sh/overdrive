@@ -1168,6 +1168,7 @@ fn allocation_spec_at(name: &str, address: Ipv4Addr) -> AllocationSpec {
             args: Vec::new(),
             kernel: "/kernel".into(),
             rootfs: "/rootfs".into(),
+            nested_virtualization: false,
         }),
         resources: Resources { cpu: CpuQuantity::from_millis(1), memory: ByteSize::new(1) },
         probe_descriptors: Vec::new(),

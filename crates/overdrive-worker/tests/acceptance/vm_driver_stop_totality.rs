@@ -158,6 +158,7 @@ fn build_spec(alloc: &AllocationId, tmp: &TempDir) -> AllocationSpec {
                 args: vec![],
                 kernel: fixture_kernel_path(tmp),
                 rootfs: fixture_rootfs_path(tmp),
+                nested_virtualization: false,
             },
         ),
         resources: Resources {

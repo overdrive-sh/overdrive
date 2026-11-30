@@ -530,6 +530,7 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
             args: vec!["--quiet".to_string()],
             kernel: "/kernel".to_string(),
             rootfs: "/rootfs".to_string(),
+            nested_virtualization: false,
         }),
     })
     .map_err(|e| format!("valid job spec: {e:?}"))?;

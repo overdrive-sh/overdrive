@@ -148,6 +148,7 @@ fn service_intent(workload: &str, listeners: &[Listener]) -> Service {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: listener_inputs,
         startup_probes: vec![],

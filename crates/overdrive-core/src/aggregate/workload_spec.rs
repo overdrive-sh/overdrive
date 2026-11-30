@@ -471,6 +471,10 @@ pub struct VmInput {
     /// (GH #348, ADR-0310). Absent when the workload declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<VmVolumeInput>,
+    /// The workload opts in to nested virtualization (ADR-0364). Omitted
+    /// from the wire when `false`, so a plain spec is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested_virtualization: bool,
 }
 
 /// The `[vm.volume]` table (GH #348, ADR-0310): one field, `size`, validated

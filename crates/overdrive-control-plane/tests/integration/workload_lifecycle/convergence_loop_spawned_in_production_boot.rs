@@ -168,6 +168,7 @@ async fn submitted_job_reaches_running_via_real_server_boot() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
     let resp = client

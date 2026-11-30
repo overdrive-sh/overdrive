@@ -209,6 +209,7 @@ impl Node {
                 args,
                 kernel: self.kit.kernel_path.display().to_string(),
                 rootfs: self.image.rootfs.display().to_string(),
+                nested_virtualization: false,
             }),
             listeners: declared
                 .iter()

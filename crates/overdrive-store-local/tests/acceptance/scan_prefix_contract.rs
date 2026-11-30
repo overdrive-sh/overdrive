@@ -58,6 +58,7 @@ fn job_intent(id_str: &str) -> WorkloadIntent {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
     WorkloadIntent::Job(Job::from_submit(spec).expect("canonical job spec must validate"))

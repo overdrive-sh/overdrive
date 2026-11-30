@@ -776,6 +776,7 @@ fn member_spec(alloc: &str, address: Ipv4Addr) -> AllocationSpec {
             args: Vec::new(),
             kernel: "/nonexistent/kernel".into(),
             rootfs: "/nonexistent/rootfs".into(),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(50),

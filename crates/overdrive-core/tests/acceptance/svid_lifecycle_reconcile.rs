@@ -801,6 +801,7 @@ fn wl_make_job(id: &str) -> Job {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }

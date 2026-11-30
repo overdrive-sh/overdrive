@@ -151,6 +151,7 @@ fn make_job() -> Job {
             args: vec![],
             kernel: "/kernel".to_string(),
             rootfs: "/rootfs".to_string(),
+            nested_virtualization: false,
         }),
     }
 }

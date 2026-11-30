@@ -171,6 +171,7 @@ async fn repeatedly_crashing_workload_exhausts_backoff_and_stops_retrying() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

@@ -81,6 +81,7 @@ fn payments_spec() -> JobSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }
@@ -1516,6 +1517,7 @@ async fn foreign_service_terminal_does_not_leak_into_service_stream() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
         startup_probes: vec![],

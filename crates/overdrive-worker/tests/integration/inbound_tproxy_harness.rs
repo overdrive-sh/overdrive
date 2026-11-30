@@ -169,6 +169,7 @@ pub fn build_inbound_spec(
                 args: vec![],
                 kernel: "/nonexistent/kernel".into(),
                 rootfs: "/nonexistent/rootfs".into(),
+                nested_virtualization: false,
             },
         ),
         resources: Resources {

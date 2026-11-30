@@ -146,6 +146,7 @@ async fn build_harness(tmp: &TempDir) -> Harness {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

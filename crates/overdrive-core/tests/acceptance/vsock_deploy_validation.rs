@@ -84,6 +84,7 @@ fn service_submit_with_listeners(ports: &[(u16, &str)]) -> ServiceSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: ports
             .iter()

@@ -488,6 +488,7 @@ fn build_job_spec() -> Result<Job, String> {
             args: vec!["--quiet".to_owned()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .map_err(|e| format!("valid job spec: {e:?}"))

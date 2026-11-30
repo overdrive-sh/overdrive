@@ -2999,6 +2999,7 @@ mod tests {
                 args: vec![],
                 kernel,
                 rootfs: master,
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),

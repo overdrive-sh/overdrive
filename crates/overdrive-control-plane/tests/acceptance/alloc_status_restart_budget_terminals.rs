@@ -101,6 +101,7 @@ async fn install_workload(state: &AppState) -> WorkloadId {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("a valid spec");

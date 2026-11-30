@@ -11,7 +11,7 @@ WorkloadLifecycle(
             "job-app",
         ),
         job: Some(
-            JobV2 {
+            JobV3 {
                 id: WorkloadId(
                     "job-app",
                 ),
@@ -25,7 +25,7 @@ WorkloadLifecycle(
                     ),
                 },
                 driver: Vm(
-                    VmV2 {
+                    VmV3 {
                         command: "/bin/serve",
                         args: [
                             "--job",
@@ -33,6 +33,7 @@ WorkloadLifecycle(
                         kernel: "/kernel",
                         rootfs: "/rootfs",
                         volume: None,
+                        nested_virtualization: false,
                     },
                 ),
             },

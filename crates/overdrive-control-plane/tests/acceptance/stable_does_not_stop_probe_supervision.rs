@@ -109,6 +109,7 @@ fn spec_with(alloc: &AllocationId, probe_descriptors: Vec<ProbeDescriptor>) -> A
             args: Vec::new(),
             kernel: "/kernel".into(),
             rootfs: "/rootfs".into(),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

@@ -116,7 +116,7 @@ pub enum AggregateError {
 /// `driver: WorkloadDriver` field instead of flat `command` / `args`.
 /// `WorkloadDriver::Vm(Vm { .. })` is the current microVM execution
 /// contract. Future microVM-family variants append additively; validation
-/// lives in `JobV2::from_submit`.
+/// lives in `JobV3::from_submit`.
 ///
 /// # Canonicalisation (rkyv)
 ///
@@ -137,13 +137,13 @@ pub enum AggregateError {
 ///
 /// Per ADR-0050 single-cut migration: the `Job` payload is wrapped
 /// at the persistence boundary by [`WorkloadIntentEnvelope`] via
-/// the [`WorkloadIntentV2::Job`] variant — NOT by a per-type
-/// `JobEnvelope`. Public callers construct `Job { ... }` (= `JobV2`
+/// the [`WorkloadIntentV3::Job`] variant — NOT by a per-type
+/// `JobEnvelope`. Public callers construct `Job { ... }` (= `JobV3`
 /// values) via struct-literal syntax and wrap with
 /// `WorkloadIntent::Job(job)` at the persistence boundary; the
-/// codec ([`WorkloadIntentV2::archive_for_store`]) is the SOLE
+/// codec ([`WorkloadIntentV3::archive_for_store`]) is the SOLE
 /// wrapping site.
-pub type Job = JobV2;
+pub type Job = JobV3;
 
 /// Validated intent-side counterpart to wire-shape [`DriverInput`].
 /// Current VM-only tagged workload driver declaration.
@@ -153,7 +153,7 @@ pub type Job = JobV2;
 /// (per ADR-0030 §1). The trait is the driver implementation surface
 /// (`Driver::start(&AllocationSpec)`); this enum is the operator's
 /// declared driver-class intent on the [`Job`] aggregate.
-pub type WorkloadDriver = WorkloadDriverV2;
+pub type WorkloadDriver = WorkloadDriverV3;
 
 /// Current workload driver declaration persisted in the VM-only intent
 /// envelope.
@@ -168,7 +168,7 @@ pub type WorkloadDriver = WorkloadDriverV2;
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-pub enum WorkloadDriverV2 {
+pub enum WorkloadDriverV3 {
     /// Cloud Hypervisor microVM driver.
     Vm(Vm),
 }
@@ -215,7 +215,7 @@ impl From<WorkloadDriverV1> for WorkloadDriverV2 {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-pub struct VmV2 {
+pub struct VmV3 {
     /// Command run INSIDE the guest.
     pub command: String,
     /// Argv passed verbatim to the in-guest command.
@@ -228,10 +228,13 @@ pub struct VmV2 {
     pub rootfs: String,
     /// The workload's node-local persistent volume, when it declares one.
     pub volume: Option<VmVolume>,
+    /// The workload opts in to nested virtualization (ADR-0364): its guest
+    /// kernel owns KVM and `/dev/kvm`. `false` is the plain workload.
+    pub nested_virtualization: bool,
 }
 
 /// Public payload alias for the current microVM declaration.
-pub type Vm = VmV2;
+pub type Vm = VmV3;
 
 /// **FROZEN.** V1 microVM declaration, before `[vm.volume]` existed.
 #[derive(
@@ -286,7 +289,7 @@ pub struct VmVolume {
     pub size: VolumeSize,
 }
 
-impl VmV2 {
+impl VmV3 {
     /// The one projection from the persisted intent to the driver payload
     /// (ADR-0310). Converts `kernel` and `rootfs` to paths and carries the
     /// declared volume, owned by `workload`, when there is one.
@@ -301,6 +304,7 @@ impl VmV2 {
                 .volume
                 .as_ref()
                 .map(|volume| VolumePayload { workload: workload.clone(), size: volume.size }),
+            nested_virtualization: self.nested_virtualization,
         }
     }
 }
@@ -315,7 +319,7 @@ impl VmV2 {
 // `Job::spec_digest`) was deleted in this commit. The `Job` payload
 // is now persisted as the inner variant of
 // [`WorkloadIntent::Job`]; the codec lives on
-// [`WorkloadIntent`]. `JobV2` carries the validating constructor and is
+// [`WorkloadIntent`]. `JobV3` carries the validating constructor and is
 // the current payload behind the `Job` alias. Every CLI and server
 // handler routes through `Job::from_submit`. Callers wrap the value via
 // `WorkloadIntent::Job(job)` at the persistence boundary.
@@ -333,11 +337,11 @@ impl VmV2 {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-pub struct JobV2 {
+pub struct JobV3 {
     pub id: WorkloadId,
     pub replicas: NonZeroU32,
     pub resources: Resources,
-    pub driver: WorkloadDriverV2,
+    pub driver: WorkloadDriverV3,
 }
 
 /// **FROZEN.** Inner V1 payload of the intent-side `Job`, before
@@ -384,7 +388,7 @@ fn validate_workload_memory(memory: ByteSize) -> Result<(), AggregateError> {
     Ok(())
 }
 
-impl JobV2 {
+impl JobV3 {
     /// Validating constructor for the wire-side
     /// [`crate::api::submit::SubmitSpecInput::Job`] payload per
     /// ADR-0051 § 4 / OQ-6. Renames the legacy `from_spec` entry point
@@ -439,18 +443,18 @@ impl JobV2 {
 /// Callers construct values via `WorkloadIntent::Job(job)` /
 /// `WorkloadIntent::Service(svc)` / `WorkloadIntent::Schedule(sched)`
 /// and pass the value to the persistence-boundary codec
-/// ([`WorkloadIntentV2::archive_for_store`]).
-pub type WorkloadIntent = WorkloadIntentV2;
+/// ([`WorkloadIntentV3::archive_for_store`]).
+pub type WorkloadIntent = WorkloadIntentV3;
 
 /// Documentation alias for "the latest payload variant of
 /// [`WorkloadIntentEnvelope`].
-pub type WorkloadIntentLatest = WorkloadIntentV2;
+pub type WorkloadIntentLatest = WorkloadIntentV3;
 
 /// Per-type rkyv versioned envelope for the intent-side workload
 /// aggregate per ADR-0048 § 4 + ADR-0050 § 4.
 ///
 /// Codec-internal — named only inside the typed
-/// [`WorkloadIntentV2::archive_for_store`] / [`WorkloadIntentV2::from_store_bytes`]
+/// [`WorkloadIntentV3::archive_for_store`] / [`WorkloadIntentV3::from_store_bytes`]
 /// codec methods and the persistence-boundary call sites that consume
 /// them. Public callers use the [`WorkloadIntent`] alias and
 /// construct payloads via the per-variant struct-literal syntax;
@@ -470,6 +474,7 @@ pub type WorkloadIntentLatest = WorkloadIntentV2;
 pub enum WorkloadIntentEnvelope {
     V1(WorkloadIntentV1),
     V2(WorkloadIntentV2),
+    V3(WorkloadIntentV3),
 }
 
 /// Current VM-only workload intent payload. Its three variants preserve
@@ -486,14 +491,14 @@ pub enum WorkloadIntentEnvelope {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-pub enum WorkloadIntentV2 {
+pub enum WorkloadIntentV3 {
     /// Run-to-completion workload.
-    Job(JobV2),
+    Job(JobV3),
     /// Long-running supervised workload — Phase 1 minimal shape per
     /// ADR-0050 OQ-3.
-    Service(ServiceV2),
+    Service(ServiceV3),
     /// Cron-scheduled Job — embedded-job shape per ADR-0050 OQ-4.
-    Schedule(ScheduleV2),
+    Schedule(ScheduleV3),
 }
 
 /// **FROZEN.** V1 workload intent payload, before `[vm.volume]` existed.
@@ -540,11 +545,11 @@ impl From<WorkloadIntentV1> for WorkloadIntentV2 {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-pub struct ServiceV2 {
+pub struct ServiceV3 {
     pub id: WorkloadId,
     pub replicas: NonZeroU32,
     pub resources: Resources,
-    pub driver: WorkloadDriverV2,
+    pub driver: WorkloadDriverV3,
     pub listeners: Vec<Listener>,
     pub startup_probes: Vec<ProbeDescriptor>,
     pub readiness_probes: Vec<ProbeDescriptor>,
@@ -552,7 +557,7 @@ pub struct ServiceV2 {
 }
 
 /// Public payload alias for the intent-side `Service` aggregate.
-pub type Service = ServiceV2;
+pub type Service = ServiceV3;
 
 /// **FROZEN.** Inner V1 payload of the intent-side `Service`, before
 /// `[vm.volume]` existed.
@@ -605,13 +610,13 @@ impl From<ServiceV1> for ServiceV2 {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-pub struct ScheduleV2 {
+pub struct ScheduleV3 {
     pub id: WorkloadId,
-    pub job: JobV2,
+    pub job: JobV3,
     pub cron_expr: CronExpr,
 }
 
-pub type Schedule = ScheduleV2;
+pub type Schedule = ScheduleV3;
 
 /// **FROZEN.** Inner V1 payload of the intent-side `Schedule`, before
 /// `[vm.volume]` existed.
@@ -638,7 +643,7 @@ impl From<ScheduleV1> for ScheduleV2 {
     }
 }
 
-impl ServiceV2 {
+impl ServiceV3 {
     /// Validating constructor for the wire-side
     /// [`crate::api::submit::SubmitSpecInput::Service`] payload per
     /// ADR-0051 § 4. Mirrors [`Job::from_submit`]'s validation
@@ -835,6 +840,7 @@ fn validate_driver_input(
                 kernel: vm.kernel,
                 rootfs: vm.rootfs,
                 volume,
+                nested_virtualization: vm.nested_virtualization,
             }))
         }
     }
@@ -943,7 +949,7 @@ fn validate_guest_listener_sole_startup(startup: &[ProbeDescriptor]) -> Result<(
     Ok(())
 }
 
-impl ScheduleV2 {
+impl ScheduleV3 {
     /// Validating constructor for the wire-side
     /// [`crate::api::submit::SubmitSpecInput::Schedule`] payload per
     /// ADR-0051 § 4 / OQ-5.
@@ -956,28 +962,215 @@ impl ScheduleV2 {
     /// Schedule streaming endpoint ships.
     #[expect(
         clippy::todo,
-        reason = "RED scaffold for ScheduleV2::from_submit — lands in a future slice per ADR-0051 OQ-5"
+        reason = "RED scaffold for ScheduleV3::from_submit — lands in a future slice per ADR-0051 OQ-5"
     )]
     pub fn from_submit(
         _input: crate::api::submit::ScheduleSpecInput,
     ) -> Result<Self, AggregateError> {
         todo!(
-            "RED scaffold: ScheduleV2::from_submit lands in a future slice — Schedule wire-arm wiring is intentionally deferred per ADR-0051 OQ-5"
+            "RED scaffold: ScheduleV3::from_submit lands in a future slice — Schedule wire-arm wiring is intentionally deferred per ADR-0051 OQ-5"
         )
     }
 }
 
+// ---------------------------------------------------------------------------
+// FROZEN V2 payload family (before `[vm] nested_virtualization`, ADR-0364)
+// ---------------------------------------------------------------------------
+
+/// **FROZEN.** V2 workload driver declaration, carried only so
+/// [`WorkloadIntentEnvelope::V2`] keeps its archived layout (ADR-0048).
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub enum WorkloadDriverV2 {
+    /// Cloud Hypervisor microVM driver.
+    Vm(VmV2),
+}
+
+impl From<WorkloadDriverV2> for WorkloadDriverV3 {
+    fn from(v2: WorkloadDriverV2) -> Self {
+        match v2 {
+            WorkloadDriverV2::Vm(vm) => Self::Vm(vm.into()),
+        }
+    }
+}
+
+/// **FROZEN.** V2 microVM declaration, before `nested_virtualization`.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub struct VmV2 {
+    /// Command run INSIDE the guest.
+    pub command: String,
+    /// Argv passed verbatim to the in-guest command.
+    pub args: Vec<String>,
+    /// Operator-supplied kernel artifact path (BYO).
+    pub kernel: String,
+    /// Operator-supplied rootfs artifact path (BYO).
+    pub rootfs: String,
+    /// The workload's node-local persistent volume, when it declares one.
+    pub volume: Option<VmVolume>,
+}
+
+impl From<VmV2> for VmV3 {
+    fn from(v2: VmV2) -> Self {
+        Self {
+            command: v2.command,
+            args: v2.args,
+            kernel: v2.kernel,
+            rootfs: v2.rootfs,
+            volume: v2.volume,
+            nested_virtualization: false,
+        }
+    }
+}
+
+/// **FROZEN.** Inner V2 payload of the intent-side `Job`.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub struct JobV2 {
+    pub id: WorkloadId,
+    pub replicas: NonZeroU32,
+    pub resources: Resources,
+    pub driver: WorkloadDriverV2,
+}
+
+impl From<JobV2> for JobV3 {
+    fn from(v2: JobV2) -> Self {
+        Self { id: v2.id, replicas: v2.replicas, resources: v2.resources, driver: v2.driver.into() }
+    }
+}
+
+/// **FROZEN.** Inner V2 payload of the intent-side `Service`.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub struct ServiceV2 {
+    pub id: WorkloadId,
+    pub replicas: NonZeroU32,
+    pub resources: Resources,
+    pub driver: WorkloadDriverV2,
+    pub listeners: Vec<Listener>,
+    pub startup_probes: Vec<ProbeDescriptor>,
+    pub readiness_probes: Vec<ProbeDescriptor>,
+    pub liveness_probes: Vec<ProbeDescriptor>,
+}
+
+impl From<ServiceV2> for ServiceV3 {
+    fn from(v2: ServiceV2) -> Self {
+        Self {
+            id: v2.id,
+            replicas: v2.replicas,
+            resources: v2.resources,
+            driver: v2.driver.into(),
+            listeners: v2.listeners,
+            startup_probes: v2.startup_probes,
+            readiness_probes: v2.readiness_probes,
+            liveness_probes: v2.liveness_probes,
+        }
+    }
+}
+
+/// **FROZEN.** Inner V2 payload of the intent-side `Schedule`.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub struct ScheduleV2 {
+    pub id: WorkloadId,
+    pub job: JobV2,
+    pub cron_expr: CronExpr,
+}
+
+impl From<ScheduleV2> for ScheduleV3 {
+    fn from(v2: ScheduleV2) -> Self {
+        Self { id: v2.id, job: v2.job.into(), cron_expr: v2.cron_expr }
+    }
+}
+
+/// **FROZEN.** V2 workload intent payload, before `nested_virtualization`.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub enum WorkloadIntentV2 {
+    /// Run-to-completion workload.
+    Job(JobV2),
+    /// Long-running supervised workload.
+    Service(ServiceV2),
+    /// Cron-scheduled Job.
+    Schedule(ScheduleV2),
+}
+
+impl From<WorkloadIntentV2> for WorkloadIntentV3 {
+    fn from(v2: WorkloadIntentV2) -> Self {
+        match v2 {
+            WorkloadIntentV2::Job(job) => Self::Job(job.into()),
+            WorkloadIntentV2::Service(service) => Self::Service(service.into()),
+            WorkloadIntentV2::Schedule(schedule) => Self::Schedule(schedule.into()),
+        }
+    }
+}
+
 impl VersionedEnvelope for WorkloadIntentEnvelope {
-    type Latest = WorkloadIntentV2;
+    type Latest = WorkloadIntentV3;
 
     fn latest(payload: Self::Latest) -> Self {
-        Self::V2(payload)
+        Self::V3(payload)
     }
 
     fn into_latest(self) -> Result<Self::Latest, EnvelopeError> {
         match self {
-            Self::V1(payload) => Ok(payload.into()),
-            Self::V2(payload) => Ok(payload),
+            Self::V1(payload) => Ok(WorkloadIntentV2::from(payload).into()),
+            Self::V2(payload) => Ok(payload.into()),
+            Self::V3(payload) => Ok(payload),
         }
     }
 
@@ -1003,13 +1196,13 @@ impl VersionedEnvelope for WorkloadIntentEnvelope {
     // `discriminant_offset_from_end` returns `None` (see the
     // COUPLING note on that method above — the two are pinned
     // together and must be re-derived together). Mutations that
-    // replace the `&[0, 1]` slice with `Vec::leak(vec![])` /
+    // replace the `&[0, 1, 2]` slice with `Vec::leak(vec![])` /
     // `Vec::leak(vec![1])` produce no
     // observable behaviour change while the offset probe is a
     // no-op.
     fn known_discriminants() -> &'static [u8] {
-        // V1 carries rkyv discriminant 0, V2 carries 1.
-        &[0, 1]
+        // V1 carries rkyv discriminant 0, V2 carries 1, V3 carries 2.
+        &[0, 1, 2]
     }
 
     // mutants: skip — `type_name` feeds only the `EnvelopeError`
@@ -1025,14 +1218,14 @@ impl VersionedEnvelope for WorkloadIntentEnvelope {
     }
 }
 
-impl WorkloadIntentV2 {
+impl WorkloadIntentV3 {
     /// Archive a [`WorkloadIntent`] for persistence through the
     /// [`IntentStore`].
     ///
     /// # Postconditions
     ///
     /// On `Ok(bytes)`, `bytes` is the canonical rkyv-archived byte
-    /// sequence of `WorkloadIntentEnvelope::V2(self.clone())`. Two
+    /// sequence of `WorkloadIntentEnvelope::V3(self.clone())`. Two
     /// archivals of the same logical [`WorkloadIntent`] produce
     /// byte-identical output. Callers pass `bytes.as_ref()` to the
     /// `IntentStore` trait's `&[u8]` write surface.
@@ -1103,7 +1296,7 @@ impl WorkloadIntentV2 {
     /// Per ADR-0050: `WorkloadIntent::Job(j).spec_digest()` produces
     /// a value distinct from `j.spec_digest()` would have produced
     /// pre-migration — the bytes hashed are now the outer enum's
-    /// archive (with discriminant + padding), not the bare `JobV2`.
+    /// archive (with discriminant + padding), not the bare `JobV3`.
     /// This is the operator-observable single-cut migration boundary
     /// for content-addressed identity. The `ServiceVipAllocator`
     /// memo (ADR-0049) keys by the value this method returns —
@@ -1199,6 +1392,10 @@ pub struct VmInput {
     /// The `[vm.volume]` declaration, when the workload has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<VmVolumeInput>,
+    /// The workload opts in to nested virtualization (ADR-0364). Omitted
+    /// from the wire when `false`, so a plain spec is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nested_virtualization: bool,
 }
 
 /// Reverse conversion — reconstruct the wire-shape `JobSpecInput` from a
@@ -1221,6 +1418,7 @@ impl From<&Job> for JobSpecInput {
                 kernel: vm.kernel.clone(),
                 rootfs: vm.rootfs.clone(),
                 volume: vm.volume.as_ref().map(VmVolumeInput::from),
+                nested_virtualization: vm.nested_virtualization,
             }),
         };
         Self {
@@ -1240,7 +1438,7 @@ impl From<&Job> for JobSpecInput {
 // `crate::api::describe`.
 // ---------------------------------------------------------------------------
 
-impl JobV2 {
+impl JobV3 {
     /// Project a persisted `Job` onto its describe-wire shape per
     /// ADR-0064 § 3. The Job arm carries no platform-derived field, so
     /// this delegates to the existing [`From<&Job>`] impl. (`Job =
@@ -1251,7 +1449,7 @@ impl JobV2 {
     }
 }
 
-impl ServiceV2 {
+impl ServiceV3 {
     /// The **single source** for this Service's operator-declared
     /// listener-port set, in declaration order (D-BLOCKER1
     /// one-source/two-readers, GH #241).
@@ -1308,6 +1506,7 @@ impl ServiceV2 {
                 kernel: vm.kernel.clone(),
                 rootfs: vm.rootfs.clone(),
                 volume: vm.volume.as_ref().map(VmVolumeInput::from),
+                nested_virtualization: vm.nested_virtualization,
             }),
         };
         let listeners = self
@@ -1332,7 +1531,7 @@ impl ServiceV2 {
     }
 }
 
-impl ScheduleV2 {
+impl ScheduleV3 {
     /// RED scaffold per `.claude/rules/testing.md` § "Production-side
     /// scaffolds": Schedule describe is unreachable in Phase 1 (no
     /// Schedule can be persisted — [`Schedule::from_submit`] is itself

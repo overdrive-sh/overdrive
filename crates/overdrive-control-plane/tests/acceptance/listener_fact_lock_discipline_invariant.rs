@@ -130,6 +130,7 @@ async fn persist_and_allocate(
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: listener_inputs,
         startup_probes: vec![],

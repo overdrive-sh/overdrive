@@ -52,6 +52,7 @@ fn sample_job_spec() -> JobSpecInput {
             args: vec![],
             kernel: "/srv/vm/kernel".to_string(),
             rootfs: "/srv/vm/rootfs.ext4".to_string(),
+            nested_virtualization: false,
         }),
     }
 }

@@ -152,6 +152,7 @@ mod tests {
                     kernel,
                     rootfs,
                     volume: None,
+                    nested_virtualization: false,
                 })
             },
         )
@@ -292,6 +293,7 @@ mod tests {
                 args: vec!["--flag".to_owned()],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
         }
     }
@@ -339,6 +341,7 @@ mod tests {
                 args: vec![],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![
                 ListenerInput { port: 8080, protocol: "tcp".to_owned() },

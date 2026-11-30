@@ -147,6 +147,7 @@ impl ProgressDeadlineDriver {
                 args: vec!["3600".into()],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: 18081, protocol: "tcp".into() }],
             startup_probes: self.probes.clone(),

@@ -871,6 +871,7 @@ fn spec(name: &str) -> AllocationSpec {
             args: Vec::new(),
             kernel: PathBuf::from("/conformance/kernel"),
             rootfs: PathBuf::from("/conformance/rootfs.ext4"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

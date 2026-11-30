@@ -107,6 +107,7 @@ fn payments_spec() -> JobSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }

@@ -720,6 +720,7 @@ impl Fixture {
                 args: vec!["3600".to_owned()],
                 kernel: "/nd295/kernel".to_owned(),
                 rootfs: "/nd295/rootfs.ext4".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: SERVICE_PORT, protocol: "tcp".to_owned() }],
             startup_probes: Vec::new(),

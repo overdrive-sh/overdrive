@@ -297,6 +297,7 @@ async fn graceful_shutdown_propagates_worker_failure_without_a_retry_capability(
             args: vec!["3600".to_owned()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     });
     let submitted = client

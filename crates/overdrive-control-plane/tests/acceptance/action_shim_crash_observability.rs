@@ -189,6 +189,7 @@ fn spec() -> AllocationSpec {
             args: Vec::new(),
             kernel: PathBuf::from("/nonexistent/kernel"),
             rootfs: PathBuf::from("/nonexistent/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),
@@ -207,6 +208,7 @@ fn vm_spec() -> AllocationSpec {
             args: Vec::new(),
             kernel: PathBuf::from("/nonexistent/kernel"),
             rootfs: PathBuf::from("/nonexistent/rootfs"),
+            nested_virtualization: false,
         }),
         ..spec()
     }

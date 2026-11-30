@@ -146,6 +146,7 @@ pub fn intent_of(shape: Shape) -> WorkloadIntent {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: LISTENER_PORT, protocol: "tcp".to_owned() }],
         startup_probes: startup,

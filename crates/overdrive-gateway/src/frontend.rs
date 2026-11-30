@@ -169,6 +169,7 @@ mod acceptance {
             args: Vec::new(),
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         })
     }
 

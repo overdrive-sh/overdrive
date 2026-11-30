@@ -85,6 +85,7 @@ fn sample_job_spec(id: &str) -> JobSpecInput {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }

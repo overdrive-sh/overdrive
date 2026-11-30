@@ -233,6 +233,7 @@ async fn a_job_stream_keeps_the_streaming_cap_and_its_timeout_line() {
             args: vec!["3600".into()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
     let mut tap = node.submit_streaming_input(SubmitSpecInput::Job(job)).await;

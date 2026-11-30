@@ -263,6 +263,7 @@ async fn build_harness(tmp: &TempDir, workload_id: &str, driver_type: DriverType
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -450,6 +451,7 @@ async fn release_supervision_fires_on_no_prior_row_arm() {
                 args: vec![],
                 kernel: std::path::PathBuf::from("/nonexistent/kernel"),
                 rootfs: std::path::PathBuf::from("/nonexistent/rootfs"),
+                nested_virtualization: false,
             },
         ),
         resources: overdrive_core::traits::driver::Resources {

@@ -193,6 +193,7 @@ async fn submit_job_then_describe_round_trips_via_http_client() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
 
@@ -307,6 +308,7 @@ async fn submit_with_invalid_spec_returns_http_status_400_with_error_body() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
 

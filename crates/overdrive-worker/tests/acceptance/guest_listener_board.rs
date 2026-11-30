@@ -204,6 +204,7 @@ impl Harness {
                 args: vec![],
                 kernel: self.root.join("vmlinuz"),
                 rootfs: self.root.join("master.img"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),

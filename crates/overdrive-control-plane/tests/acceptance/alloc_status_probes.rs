@@ -139,6 +139,7 @@ async fn install_service(state: &AppState) -> Service {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
         startup_probes: vec![descriptor(
@@ -192,6 +193,7 @@ async fn install_job(state: &AppState) -> Job {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("Job::from_submit");

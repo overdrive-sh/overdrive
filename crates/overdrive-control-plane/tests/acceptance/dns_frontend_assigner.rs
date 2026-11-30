@@ -136,6 +136,7 @@ fn service_spec(id: &str, listeners: Vec<(u16, &str)>) -> ServiceSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: listeners
             .into_iter()
@@ -161,6 +162,7 @@ fn job_spec(id: &str) -> JobSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }

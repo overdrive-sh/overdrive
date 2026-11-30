@@ -764,6 +764,7 @@ mod release_for_exit_emission_tests {
                 args: vec![],
                 kernel: PathBuf::from("/nonexistent/kernel"),
                 rootfs: PathBuf::from("/nonexistent/rootfs"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),

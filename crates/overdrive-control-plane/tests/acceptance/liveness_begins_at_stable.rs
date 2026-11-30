@@ -63,6 +63,7 @@ fn spec(alloc: &AllocationId, roles: &[ProbeRole]) -> AllocationSpec {
             args: Vec::new(),
             kernel: "/kernel".into(),
             rootfs: "/rootfs".into(),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

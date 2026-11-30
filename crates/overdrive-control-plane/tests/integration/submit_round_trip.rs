@@ -145,6 +145,7 @@ fn payments_spec() -> JobSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }
@@ -164,6 +165,7 @@ fn payments_spec_alt() -> JobSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     }
 }
@@ -295,6 +297,7 @@ async fn post_v1_jobs_with_invalid_spec_returns_400_with_error_body_naming_field
             args: vec![],
             kernel: "/srv/vm/kernel".to_string(),
             rootfs: "/srv/vm/rootfs.ext4".to_string(),
+            nested_virtualization: false,
         }),
     };
 

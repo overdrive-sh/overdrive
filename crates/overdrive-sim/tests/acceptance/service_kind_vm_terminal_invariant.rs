@@ -629,6 +629,7 @@ async fn seeded_probe_result_wake_converges_vm_readiness_without_restart() {
             args: vec![],
             kernel: kernel.display().to_string(),
             rootfs: rootfs.display().to_string(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 18_081, protocol: "tcp".to_owned() }],
         startup_probes: vec![startup.clone()],

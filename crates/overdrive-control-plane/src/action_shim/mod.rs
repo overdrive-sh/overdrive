@@ -4924,6 +4924,7 @@ mod admission_refusal_acceptance {
                 args: Vec::new(),
                 kernel: PathBuf::from("/nd295/kernel"),
                 rootfs: PathBuf::from("/nd295/rootfs.ext4"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),

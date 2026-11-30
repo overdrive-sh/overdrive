@@ -117,6 +117,7 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

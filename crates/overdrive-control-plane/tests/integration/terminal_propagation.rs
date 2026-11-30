@@ -181,6 +181,7 @@ async fn terminal_backoff_exhausted_appears_on_alloc_status_and_streaming() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -284,6 +285,7 @@ async fn terminal_stopped_appears_on_both_surfaces() {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -409,6 +411,7 @@ async fn non_terminal_transitions_emit_none() {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

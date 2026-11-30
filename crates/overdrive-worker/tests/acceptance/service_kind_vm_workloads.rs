@@ -120,6 +120,7 @@ fn vm_payload() -> DriverPayload {
         args: Vec::new(),
         kernel: PathBuf::from("/kernel"),
         rootfs: PathBuf::from("/rootfs"),
+        nested_virtualization: false,
     })
 }
 

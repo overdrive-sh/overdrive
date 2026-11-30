@@ -81,6 +81,7 @@ fn spec(tmp: &TempDir, alloc: &AllocationId, argument_bytes: usize) -> Allocatio
             args: vec!["x".repeat(argument_bytes)],
             kernel: tmp.path().join("vmlinuz"),
             rootfs: tmp.path().join("rootfs.img"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

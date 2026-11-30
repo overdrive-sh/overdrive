@@ -143,6 +143,7 @@ impl Server {
                 args: vec!["3600".to_owned()],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
         });
         let response = self

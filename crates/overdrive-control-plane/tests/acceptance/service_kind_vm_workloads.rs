@@ -146,6 +146,7 @@ async fn one_server_boot_shares_exactly_one_trusted_probe_runner_with_vm_driver(
             args: Vec::new(),
             kernel: PathBuf::from("/kernel"),
             rootfs: PathBuf::from("/rootfs"),
+            nested_virtualization: false,
         }),
         vec![ProbeDescriptor {
             idx: ProbeIdx::new(0),

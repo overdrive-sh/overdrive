@@ -428,6 +428,7 @@ fn intercept_live_spec(alloc: &AllocationId, guest: GuestAddressing) -> Allocati
             args: vec![],
             kernel: "/nonexistent/kernel".into(),
             rootfs: "/nonexistent/rootfs".into(),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(50),

@@ -339,6 +339,7 @@ fn vm_spec(alloc: &AllocationId, workload: &WorkloadId) -> AllocationSpec {
             args: Vec::new(),
             kernel: PathBuf::from("/sim/kernel"),
             rootfs: PathBuf::from("/sim/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

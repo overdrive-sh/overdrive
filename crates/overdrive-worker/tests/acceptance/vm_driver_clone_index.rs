@@ -150,6 +150,7 @@ fn build_spec(alloc: &AllocationId, tmp: &TempDir, cid_offset: u32) -> Allocatio
             args: vec![],
             kernel: kernel_path(tmp),
             rootfs: operator_rootfs_path(tmp),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

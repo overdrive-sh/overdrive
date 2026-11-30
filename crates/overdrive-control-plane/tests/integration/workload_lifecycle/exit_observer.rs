@@ -169,6 +169,7 @@ async fn build_harness(tmp: &TempDir) -> Harness {
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");
@@ -733,6 +734,7 @@ async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exi
             args: vec!["3600".to_string()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
     .expect("valid job spec");

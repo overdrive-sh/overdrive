@@ -351,6 +351,7 @@ impl Node {
                 args: args.to_vec(),
                 kernel: self.kit.kernel_path.display().to_string(),
                 rootfs: self.image.rootfs.display().to_string(),
+                nested_virtualization: false,
             }),
         };
         let resp = self
@@ -382,6 +383,7 @@ impl Node {
                 args: args.to_vec(),
                 kernel: self.kit.kernel_path.display().to_string(),
                 rootfs: self.image.rootfs.display().to_string(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: SERVICE_PORT, protocol: "tcp".to_owned() }],
             startup_probes: Vec::new(),
@@ -417,6 +419,7 @@ impl Node {
                 args: vec![subcommand::LISTEN.to_owned(), SERVICE_PORT.to_string(), id.to_owned()],
                 kernel: self.kit.kernel_path.display().to_string(),
                 rootfs: self.image.rootfs.display().to_string(),
+                nested_virtualization: false,
             }),
             listeners: vec![ListenerInput { port: SERVICE_PORT, protocol: "tcp".to_owned() }],
             startup_probes: Vec::new(),

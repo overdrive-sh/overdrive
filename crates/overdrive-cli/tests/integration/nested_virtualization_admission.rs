@@ -251,9 +251,6 @@ async fn plain_vms_are_unaffected_on_a_node_that_does_not_declare_nesting() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "an opted-in deploy on a node that declares nested virtualization must be admitted (nested-probe): invalid job spec: field `toml`"
-)]
 async fn an_opted_in_workload_is_admitted_on_a_node_that_declares_nesting() {
     let boot = running(DECLARED).await;
     for (name, body) in [

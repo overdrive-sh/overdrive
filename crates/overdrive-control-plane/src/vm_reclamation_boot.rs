@@ -421,6 +421,7 @@ mod tests {
                 args: Vec::new(),
                 kernel: "/boot/vmlinux".to_owned(),
                 rootfs: "/boot/rootfs.ext4".to_owned(),
+                nested_virtualization: false,
             }),
         };
 
@@ -615,6 +616,7 @@ mod tests {
                 args: Vec::new(),
                 kernel: "/boot/vmlinux".to_owned(),
                 rootfs: "/boot/rootfs.ext4".to_owned(),
+                nested_virtualization: false,
             }),
         };
         let intent = WorkloadIntent::Job(job);
@@ -1173,6 +1175,7 @@ pub(crate) mod sim_vm_host {
                 args: vec![],
                 kernel: root.join("vmlinuz"),
                 rootfs: root.join("master.img"),
+                nested_virtualization: false,
             }),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(100),
@@ -2194,6 +2197,7 @@ mod launches_lost_with_the_control_plane {
                 args: Vec::new(),
                 kernel: "/boot/vmlinux".to_owned(),
                 rootfs: "/boot/rootfs.ext4".to_owned(),
+                nested_virtualization: false,
             }),
         };
         let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive");
@@ -2713,6 +2717,7 @@ mod stuck_vm_boot {
                 args: Vec::new(),
                 kernel: "/boot/vmlinux".to_owned(),
                 rootfs: "/boot/rootfs.ext4".to_owned(),
+                nested_virtualization: false,
             }),
         };
         let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive");

@@ -207,6 +207,7 @@ pub async fn deploy(args: DeployArgs) -> Result<DeployOutput, CliError> {
                     kernel: vm.kernel,
                     rootfs: vm.rootfs,
                     volume: vm.volume,
+                    nested_virtualization: vm.nested_virtualization,
                 }),
             },
             resources: LegacyResourcesInput {
@@ -567,6 +568,7 @@ async fn deploy_streaming_job(
                 kernel: vm.kernel,
                 rootfs: vm.rootfs,
                 volume: vm.volume,
+                nested_virtualization: vm.nested_virtualization,
             }),
         },
         resources: LegacyResourcesInput {
@@ -621,6 +623,7 @@ fn project_service_driver(driver: ParserDriverInput) -> DriverInput {
             kernel: vm.kernel,
             rootfs: vm.rootfs,
             volume: vm.volume,
+            nested_virtualization: vm.nested_virtualization,
         }),
     }
 }

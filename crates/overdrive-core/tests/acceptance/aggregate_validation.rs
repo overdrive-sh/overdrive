@@ -61,6 +61,7 @@ fn job_from_spec_rejects_zero_replicas_with_validation_variant_naming_replicas_f
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
 
@@ -105,6 +106,7 @@ fn job_from_spec_rejects_forbidden_space_in_id_via_id_parse_error_passthrough_wi
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
 
@@ -158,6 +160,7 @@ fn job_from_spec_rejects_zero_memory_with_validation_variant_naming_memory_field
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
 
@@ -327,6 +330,7 @@ fn err_branch_of_from_spec_carries_no_job_value_by_construction() {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     };
 
@@ -381,6 +385,7 @@ mod property {
                         args: vec![],
                         kernel: "/kernel".to_owned(),
                         rootfs: "/rootfs".to_owned(),
+                        nested_virtualization: false,
     }),
                 };
                 match Job::from_submit(spec) {
@@ -412,6 +417,7 @@ mod property {
                         args: vec![],
                         kernel: "/kernel".to_owned(),
                         rootfs: "/rootfs".to_owned(),
+                        nested_virtualization: false,
     }),
                 };
                 match Job::from_submit(spec) {
@@ -473,6 +479,7 @@ fn canonical_service_spec() -> ServiceSpecInput {
             args: vec![],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
         startup_probes: vec![],

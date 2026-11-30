@@ -34,6 +34,7 @@ emitted_actions:
                     kernel: "/kernel",
                     rootfs: "/rootfs",
                     volume: None,
+                    nested_virtualization: false,
                 },
             ),
             resources: Resources {

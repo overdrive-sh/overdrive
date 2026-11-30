@@ -243,6 +243,7 @@ async fn submit(client: &reqwest::Client, base: &str, id: &str) {
                 args: vec!["3600".to_owned()],
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
         }),
     };

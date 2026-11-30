@@ -49,6 +49,7 @@ impl ComposedDriver {
             args: vec!["--serve".to_owned()],
             kernel: "/srv/vm/kernel".to_owned(),
             rootfs: "/srv/vm/rootfs.ext4".to_owned(),
+            nested_virtualization: false,
         });
         Job {
             id: wid(workload),

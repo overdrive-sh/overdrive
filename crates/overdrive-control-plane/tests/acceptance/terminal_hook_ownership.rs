@@ -154,6 +154,7 @@ fn spec(alloc: &AllocationId, probe_descriptors: Vec<ProbeDescriptor>) -> Alloca
             args: Vec::new(),
             kernel: PathBuf::from("/kernel"),
             rootfs: PathBuf::from("/rootfs"),
+            nested_virtualization: false,
         }),
         resources: Resources {
             cpu: CpuQuantity::from_millis(100),

@@ -228,6 +228,7 @@ fn build_spec(alloc_id: &AllocationId, workload_id: &WorkloadId) -> AllocationSp
                 args: vec![],
                 kernel: PathBuf::from("/nonexistent/kernel"),
                 rootfs: PathBuf::from("/nonexistent/rootfs"),
+                nested_virtualization: false,
             },
         ),
         resources: Resources {

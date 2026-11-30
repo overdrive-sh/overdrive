@@ -2239,6 +2239,7 @@ mod project_service_listen_ports_tests {
                 args: vec![],
                 kernel: "/kernel".to_string(),
                 rootfs: "/rootfs".to_string(),
+                nested_virtualization: false,
             }),
         }
     }
@@ -2261,6 +2262,7 @@ mod project_service_listen_ports_tests {
                 args: vec![],
                 kernel: "/kernel".to_string(),
                 rootfs: "/rootfs".to_string(),
+                nested_virtualization: false,
             }),
             listeners,
             startup_probes: vec![],
@@ -2344,6 +2346,7 @@ mod project_service_listen_ports_tests {
                 args: Vec::new(),
                 kernel: "/kernel".to_owned(),
                 rootfs: "/rootfs".to_owned(),
+                nested_virtualization: false,
             }),
             listeners: vec![
                 Listener { port: NonZeroU16::new(8080).expect("non-zero"), protocol: Proto::Tcp },
@@ -2455,6 +2458,7 @@ mod service_vip_release_emission_tests {
                 args: vec![],
                 kernel: "/kernel".to_string(),
                 rootfs: "/rootfs".to_string(),
+                nested_virtualization: false,
             }),
         }
     }
@@ -2965,6 +2969,7 @@ mod eligibility_tests {
                 args: vec![],
                 kernel: "/kernel".into(),
                 rootfs: "/rootfs".into(),
+                nested_virtualization: false,
             }),
         };
         let desired = WorkloadLifecycleState {
@@ -3084,6 +3089,7 @@ mod netns_density_lifecycle_fixture {
                 args: Vec::new(),
                 kernel: "/srv/vm/kernel".to_owned(),
                 rootfs: "/srv/vm/rootfs.ext4".to_owned(),
+                nested_virtualization: false,
             }),
         }
     }

@@ -389,6 +389,7 @@ fn build_client_spec(pki: &TestPki, _host_veth: Option<String>) -> AllocationSpe
                 args: vec![],
                 kernel: "/nonexistent/kernel".into(),
                 rootfs: "/nonexistent/rootfs".into(),
+                nested_virtualization: false,
             },
         ),
         resources: Resources {

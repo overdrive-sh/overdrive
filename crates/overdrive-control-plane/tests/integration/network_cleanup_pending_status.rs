@@ -444,6 +444,7 @@ fn vm_service(id: &str) -> SubmitSpecInput {
             args: vec!["3600".to_owned()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
         listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_owned() }],
         startup_probes: vec![],
@@ -466,6 +467,7 @@ fn vm_job(id: &str) -> SubmitSpecInput {
             args: vec!["3600".to_owned()],
             kernel: "/kernel".to_owned(),
             rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
         }),
     })
 }
