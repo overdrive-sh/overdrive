@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use ipnet::Ipv4Net;
 use nix::sys::socket::{MsgFlags, sockopt};
-use overdrive_core::guest_transport::dial::{GuestStream, GuestStreamEnd, GuestStreamIo};
+use overdrive_core::guest_transport::dial::{
+    GuestStream, GuestStreamEnd, GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo,
+};
 use overdrive_core::guest_transport::forwarder::{
     AbortResult, FlowForwarder, ForwardEnd, ForwardId, ForwardOutcome, ForwarderError,
     ForwarderGeneration, ForwarderOp, PairMode,
@@ -621,11 +623,13 @@ impl GuestFlowIo for HostGuestFlowIo {
         GuestStream::new(
             target,
             Box::new(HostGuestStream {
-                socket: socket.0,
-                shared: Arc::clone(&self.inner),
-                generation: socket.1,
-                watch,
-                flow,
+                inner: Arc::new(HostStreamInner {
+                    socket: socket.0,
+                    shared: Arc::clone(&self.inner),
+                    generation: socket.1,
+                    watch,
+                    flow,
+                }),
                 host_shut: false,
             }),
         )
@@ -960,16 +964,53 @@ fn accept_nonblocking(listener: &Socket) -> io::Result<(Socket, SockAddr)> {
     Ok((socket, peer))
 }
 
-struct HostGuestStream {
+/// The host end of one paired flow: `V_h`, its watch and the resolution
+/// state. Shared by the halves of a split stream; the last holder's drop
+/// aborts the watch and closes `V_h`.
+struct HostStreamInner {
     socket: Arc<AsyncFd<Socket>>,
     shared: Arc<HostShared>,
     generation: ForwarderGeneration,
     watch: ForwardId,
     flow: FlowId,
+}
+
+/// An unsplit host stream.
+struct HostGuestStream {
+    inner: Arc<HostStreamInner>,
+    host_shut: bool,
+}
+
+/// The read half of a split host stream.
+struct HostReadHalf {
+    inner: Arc<HostStreamInner>,
+}
+
+/// The write half of a split host stream.
+struct HostWriteHalf {
+    inner: Arc<HostStreamInner>,
     host_shut: bool,
 }
 
 impl std::fmt::Debug for HostGuestStream {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inner.fmt(formatter)
+    }
+}
+
+impl std::fmt::Debug for HostReadHalf {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inner.fmt(formatter)
+    }
+}
+
+impl std::fmt::Debug for HostWriteHalf {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.inner.fmt(formatter)
+    }
+}
+
+impl std::fmt::Debug for HostStreamInner {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("HostGuestStream")
@@ -979,7 +1020,7 @@ impl std::fmt::Debug for HostGuestStream {
     }
 }
 
-impl HostGuestStream {
+impl HostStreamInner {
     fn resolution(&self) -> StreamResolution {
         self.shared
             .state
@@ -1028,7 +1069,7 @@ impl HostGuestStream {
     }
 }
 
-impl Drop for HostGuestStream {
+impl Drop for HostStreamInner {
     fn drop(&mut self) {
         let mut state = self.shared.state.lock();
         if let Some(forwarder) = state.forwarder.as_ref() {
@@ -1040,9 +1081,8 @@ impl Drop for HostGuestStream {
     }
 }
 
-#[async_trait::async_trait]
-impl GuestStreamIo for HostGuestStream {
-    async fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+impl HostStreamInner {
+    async fn read(&self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
         }
@@ -1086,11 +1126,11 @@ impl GuestStreamIo for HostGuestStream {
         }
     }
 
-    async fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    async fn write(&self, bytes: &[u8], host_shut: bool) -> io::Result<usize> {
         if bytes.is_empty() {
             return Ok(0);
         }
-        if self.host_shut {
+        if host_shut {
             return Err(io::Error::from(io::ErrorKind::BrokenPipe));
         }
         let mut written = 0;
@@ -1128,19 +1168,13 @@ impl GuestStreamIo for HostGuestStream {
         Ok(written)
     }
 
-    async fn shutdown_write(&mut self) -> io::Result<()> {
-        if self.host_shut {
-            return Ok(());
-        }
+    async fn shutdown_write(&self) -> io::Result<()> {
         if let Some(error) = self.write_end() {
             return Err(error);
         }
         loop {
             match self.socket.get_ref().shutdown(std::net::Shutdown::Write) {
-                Ok(()) => {
-                    self.host_shut = true;
-                    return Ok(());
-                }
+                Ok(()) => return Ok(()),
                 Err(error) => {
                     if let Some(end) = self.write_end() {
                         return Err(end);
@@ -1169,6 +1203,66 @@ impl GuestStreamIo for HostGuestStream {
                 ForwardOutcome::GuestHalfClose | ForwardOutcome::Completed,
             ) => Some(GuestStreamEnd::HalfClose),
         }
+    }
+}
+
+
+#[async_trait::async_trait]
+impl GuestStreamIo for HostGuestStream {
+    async fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buffer).await
+    }
+
+    async fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.inner.write(bytes, self.host_shut).await
+    }
+
+    async fn shutdown_write(&mut self) -> io::Result<()> {
+        if self.host_shut {
+            return Ok(());
+        }
+        self.inner.shutdown_write().await?;
+        self.host_shut = true;
+        Ok(())
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        self.inner.end()
+    }
+
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>) {
+        let Self { inner, host_shut } = *self;
+        (
+            Box::new(HostReadHalf { inner: Arc::clone(&inner) }),
+            Box::new(HostWriteHalf { inner, host_shut }),
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestStreamReadIo for HostReadHalf {
+    async fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buffer).await
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        self.inner.end()
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestStreamWriteIo for HostWriteHalf {
+    async fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.inner.write(bytes, self.host_shut).await
+    }
+
+    async fn shutdown_write(&mut self) -> io::Result<()> {
+        if self.host_shut {
+            return Ok(());
+        }
+        self.inner.shutdown_write().await?;
+        self.host_shut = true;
+        Ok(())
     }
 }
 

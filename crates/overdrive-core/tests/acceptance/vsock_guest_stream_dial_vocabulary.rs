@@ -38,6 +38,7 @@ use std::sync::Arc;
 
 use overdrive_core::guest_transport::dial::{
     DialPurpose, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd, GuestStreamIo,
+    GuestStreamReadIo, GuestStreamWriteIo,
 };
 use overdrive_core::guest_transport::wire::KernelErrno;
 use parking_lot::Mutex;
@@ -115,6 +116,40 @@ impl GuestStreamIo for ScriptedPipe {
 
     fn end(&self) -> Option<GuestStreamEnd> {
         self.0.lock().end
+    }
+
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>) {
+        (Box::new(ScriptedReadHalf(self.as_ref().clone())), Box::new(ScriptedWriteHalf(*self)))
+    }
+}
+
+/// The read half over the same scripted log.
+#[derive(Debug)]
+struct ScriptedReadHalf(ScriptedPipe);
+
+/// The write half over the same scripted log.
+#[derive(Debug)]
+struct ScriptedWriteHalf(ScriptedPipe);
+
+#[async_trait::async_trait]
+impl GuestStreamReadIo for ScriptedReadHalf {
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        GuestStreamIo::read(&mut self.0, buf).await
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        GuestStreamIo::end(&self.0)
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestStreamWriteIo for ScriptedWriteHalf {
+    async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        GuestStreamIo::write(&mut self.0, buf).await
+    }
+
+    async fn shutdown_write(&mut self) -> std::io::Result<()> {
+        GuestStreamIo::shutdown_write(&mut self.0).await
     }
 }
 

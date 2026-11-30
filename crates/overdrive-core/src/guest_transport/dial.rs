@@ -201,64 +201,57 @@ impl GuestStream {
     }
 }
 
-// SCAFFOLD: true
 impl GuestStream {
     /// Splits into independently usable halves. Consumes the stream.
-    #[allow(clippy::missing_const_for_fn, clippy::needless_pass_by_value, clippy::unused_self)]
+    ///
+    /// The halves share the stream's one resource state: an owner abort ends
+    /// pending and later calls on both with `ConnectionAborted`, and the
+    /// host vsock, watch, node slot and quota place are released at the owner
+    /// abort or when the last half drops, whichever comes first. Splitting a
+    /// stream that already ended is allowed; the halves report that end.
     pub fn into_split(self) -> (GuestReadHalf, GuestWriteHalf) {
-        panic!("RED scaffold: GuestStream::into_split is not implemented")
+        let (read, write) = self.io.split();
+        (GuestReadHalf { io: read }, GuestWriteHalf { io: write })
     }
 }
 
 /// The read half of a split [`GuestStream`].
-// SCAFFOLD: true
 #[must_use]
 #[derive(Debug)]
 pub struct GuestReadHalf {
-    _private: (),
+    io: Box<dyn GuestStreamReadIo>,
 }
 
-#[allow(
-    clippy::unused_async,
-    clippy::missing_const_for_fn,
-    clippy::unused_self,
-    clippy::needless_pass_by_ref_mut
-)]
 impl GuestReadHalf {
-    /// Reads guest application bytes.
-    pub async fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
-        panic!("RED scaffold: GuestReadHalf::read is not implemented")
+    /// Reads guest application bytes; see [`GuestStream::read`].
+    pub async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.io.read(buf).await
     }
 
     /// The classified end of the guest-to-host direction, once it has ended.
     pub fn end(&self) -> Option<GuestStreamEnd> {
-        panic!("RED scaffold: GuestReadHalf::end is not implemented")
+        self.io.end()
     }
 }
 
 /// The write half of a split [`GuestStream`].
-// SCAFFOLD: true
 #[must_use]
 #[derive(Debug)]
 pub struct GuestWriteHalf {
-    _private: (),
+    io: Box<dyn GuestStreamWriteIo>,
 }
 
-#[allow(
-    clippy::unused_async,
-    clippy::missing_const_for_fn,
-    clippy::unused_self,
-    clippy::needless_pass_by_ref_mut
-)]
 impl GuestWriteHalf {
-    /// Writes bytes toward the guest application.
-    pub async fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
-        panic!("RED scaffold: GuestWriteHalf::write is not implemented")
+    /// Writes bytes toward the guest application; see
+    /// [`GuestStream::write`].
+    pub async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.io.write(buf).await
     }
 
-    /// Ends the host-to-guest direction cleanly.
+    /// Ends the host-to-guest direction cleanly; see
+    /// [`GuestStream::shutdown_write`].
     pub async fn shutdown_write(&mut self) -> std::io::Result<()> {
-        panic!("RED scaffold: GuestWriteHalf::shutdown_write is not implemented")
+        self.io.shutdown_write().await
     }
 }
 
@@ -277,6 +270,29 @@ pub trait GuestStreamIo: Send + std::fmt::Debug {
     async fn shutdown_write(&mut self) -> std::io::Result<()>;
     /// See [`GuestStream::end`].
     fn end(&self) -> Option<GuestStreamEnd>;
+    /// See [`GuestStream::into_split`]. The two halves share this stream's
+    /// one resource state; the last of them to drop releases it.
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>);
+}
+
+/// The read direction of a split [`GuestStreamIo`]; each member keeps the
+/// contract of the member of the same name on `GuestStreamIo`.
+#[async_trait::async_trait]
+pub trait GuestStreamReadIo: Send + std::fmt::Debug {
+    /// See [`GuestStream::read`].
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize>;
+    /// See [`GuestStream::end`].
+    fn end(&self) -> Option<GuestStreamEnd>;
+}
+
+/// The write direction of a split [`GuestStreamIo`]; each member keeps the
+/// contract of the member of the same name on `GuestStreamIo`.
+#[async_trait::async_trait]
+pub trait GuestStreamWriteIo: Send + std::fmt::Debug {
+    /// See [`GuestStream::write`].
+    async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize>;
+    /// See [`GuestStream::shutdown_write`].
+    async fn shutdown_write(&mut self) -> std::io::Result<()>;
 }
 
 /// R2-END: how the guest ended its direction of the flow, as the watch's end

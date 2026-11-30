@@ -59,6 +59,7 @@ use overdrive_core::AllocationId;
 use overdrive_core::guest_transport::GUEST_NODE_PREFIX;
 use overdrive_core::guest_transport::dial::{
     DialPurpose, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd, GuestStreamIo,
+    GuestStreamReadIo, GuestStreamWriteIo,
 };
 use overdrive_core::traits::IdentityRead;
 use overdrive_core::traits::ca::{SvidMaterial, TrustBundle};
@@ -139,12 +140,80 @@ struct PipeIo {
     pipe: DuplexStream,
     end: Option<GuestStreamEnd>,
     shut: bool,
+    hold: Arc<PipeHold>,
+}
+
+/// The stream's hold on the guest end: its drop (the last holder's, once the
+/// stream is split) records the drop.
+#[derive(Debug)]
+struct PipeHold {
     record: Arc<Mutex<LegSRecord>>,
+    host_shut: std::sync::atomic::AtomicBool,
 }
 
 impl PipeIo {
     fn record(&self) -> &Mutex<LegSRecord> {
-        &self.record
+        &self.hold.record
+    }
+}
+
+#[derive(Debug)]
+struct PipeReadIo {
+    pipe: tokio::io::ReadHalf<DuplexStream>,
+    end: Option<GuestStreamEnd>,
+    hold: Arc<PipeHold>,
+}
+
+#[derive(Debug)]
+struct PipeWriteIo {
+    pipe: tokio::io::WriteHalf<DuplexStream>,
+    shut: bool,
+    hold: Arc<PipeHold>,
+}
+
+#[async_trait::async_trait]
+impl GuestStreamReadIo for PipeReadIo {
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.end == Some(GuestStreamEnd::Abort) {
+            return Err(ErrorKind::ConnectionReset.into());
+        }
+        let n = self.pipe.read(buf).await?;
+        if n == 0 {
+            if self.hold.record.lock().guest_reset {
+                self.end = Some(GuestStreamEnd::Abort);
+                return Err(ErrorKind::ConnectionReset.into());
+            }
+            self.end = Some(GuestStreamEnd::HalfClose);
+        }
+        Ok(n)
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        self.end
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestStreamWriteIo for PipeWriteIo {
+    async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.shut {
+            return Err(ErrorKind::BrokenPipe.into());
+        }
+        if self.hold.record.lock().guest_reset {
+            return Err(ErrorKind::ConnectionReset.into());
+        }
+        self.pipe.write(buf).await
+    }
+
+    async fn shutdown_write(&mut self) -> std::io::Result<()> {
+        if self.shut {
+            return Ok(());
+        }
+        self.pipe.shutdown().await?;
+        self.shut = true;
+        self.hold.host_shut.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.hold.record.lock().events.push(LegSEvent::HostHalfClose);
+        Ok(())
     }
 }
 
@@ -181,6 +250,7 @@ impl GuestStreamIo for PipeIo {
         }
         self.pipe.shutdown().await?;
         self.shut = true;
+        self.hold.host_shut.store(true, std::sync::atomic::Ordering::SeqCst);
         self.record().lock().events.push(LegSEvent::HostHalfClose);
         Ok(())
     }
@@ -188,12 +258,20 @@ impl GuestStreamIo for PipeIo {
     fn end(&self) -> Option<GuestStreamEnd> {
         self.end
     }
+
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>) {
+        let (read, write) = tokio::io::split(self.pipe);
+        (
+            Box::new(PipeReadIo { pipe: read, end: self.end, hold: Arc::clone(&self.hold) }),
+            Box::new(PipeWriteIo { pipe: write, shut: self.shut, hold: self.hold }),
+        )
+    }
 }
 
-impl Drop for PipeIo {
+impl Drop for PipeHold {
     fn drop(&mut self) {
-        let host_direction_open = !self.shut;
-        self.record().lock().events.push(LegSEvent::Dropped { host_direction_open });
+        let host_direction_open = !self.host_shut.load(std::sync::atomic::Ordering::SeqCst);
+        self.record.lock().events.push(LegSEvent::Dropped { host_direction_open });
     }
 }
 
@@ -279,7 +357,15 @@ impl GuestStreamDial for ScriptedDial {
                 let (host, guest) = tokio::io::duplex(64 * 1024);
                 *self.guest.lock() = Some(guest);
                 let io =
-                    PipeIo { pipe: host, end: None, shut: false, record: Arc::clone(&self.record) };
+                    PipeIo {
+                        pipe: host,
+                        end: None,
+                        shut: false,
+                        hold: Arc::new(PipeHold {
+                            record: Arc::clone(&self.record),
+                            host_shut: std::sync::atomic::AtomicBool::new(false),
+                        }),
+                    };
                 Ok(GuestStream::new(target, Box::new(io)))
             }
         }

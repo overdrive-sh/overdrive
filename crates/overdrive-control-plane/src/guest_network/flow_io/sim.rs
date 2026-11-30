@@ -91,7 +91,9 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use overdrive_core::guest_transport::dial::{GuestStream, GuestStreamEnd, GuestStreamIo};
+use overdrive_core::guest_transport::dial::{
+    GuestStream, GuestStreamEnd, GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo,
+};
 use overdrive_core::guest_transport::forwarder::{
     FlowForwarder, ForwardOutcome, ForwarderOp, ForwarderProbeObservation, ForwarderProbeStage,
     PairSide,
@@ -1785,9 +1787,8 @@ fn reset() -> io::Error {
     io::Error::from(io::ErrorKind::ConnectionReset)
 }
 
-#[async_trait::async_trait]
-impl GuestStreamIo for SimGuestStreamIo {
-    async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+impl SimGuestStreamIo {
+    async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             let waiter = self.changed.notified();
             tokio::pin!(waiter);
@@ -1816,7 +1817,7 @@ impl GuestStreamIo for SimGuestStreamIo {
         }
     }
 
-    async fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+    async fn write(&self, buf: &[u8]) -> io::Result<usize> {
         let (generation, watch, vsock) = self.ids();
         if self.owner_aborted(generation, watch) {
             return Err(aborted());
@@ -1844,7 +1845,7 @@ impl GuestStreamIo for SimGuestStreamIo {
         Ok(buf.len())
     }
 
-    async fn shutdown_write(&mut self) -> io::Result<()> {
+    fn shutdown_write(&self) -> io::Result<()> {
         let (generation, watch, vsock) = self.ids();
         if self.owner_aborted(generation, watch) {
             return Err(aborted());
@@ -1875,6 +1876,63 @@ impl GuestStreamIo for SimGuestStreamIo {
             Resolved::HalfClose => Some(GuestStreamEnd::HalfClose),
             Resolved::Pending => None,
         }
+    }
+}
+
+/// The unsplit stream: a handle on the shared hold.
+#[derive(Debug)]
+struct SimStreamHandle(Arc<SimGuestStreamIo>);
+
+/// The read half of a split sim stream.
+#[derive(Debug)]
+struct SimStreamReadHalf(Arc<SimGuestStreamIo>);
+
+/// The write half of a split sim stream.
+#[derive(Debug)]
+struct SimStreamWriteHalf(Arc<SimGuestStreamIo>);
+
+#[async_trait::async_trait]
+impl GuestStreamIo for SimStreamHandle {
+    async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).await
+    }
+
+    async fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf).await
+    }
+
+    async fn shutdown_write(&mut self) -> io::Result<()> {
+        self.0.shutdown_write()
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        self.0.end()
+    }
+
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>) {
+        (Box::new(SimStreamReadHalf(Arc::clone(&self.0))), Box::new(SimStreamWriteHalf(self.0)))
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestStreamReadIo for SimStreamReadHalf {
+    async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).await
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        self.0.end()
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestStreamWriteIo for SimStreamWriteHalf {
+    async fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(buf).await
+    }
+
+    async fn shutdown_write(&mut self) -> io::Result<()> {
+        self.0.shutdown_write()
     }
 }
 
@@ -2324,12 +2382,12 @@ impl GuestFlowIo for SimGuestFlowIo {
         self.bump();
         GuestStream::new(
             target,
-            Box::new(SimGuestStreamIo {
+            Box::new(SimStreamHandle(Arc::new(SimGuestStreamIo {
                 flow,
                 pipe,
                 state: Arc::clone(&self.state),
                 changed: Arc::clone(&self.changed),
-            }),
+            }))),
         )
     }
 

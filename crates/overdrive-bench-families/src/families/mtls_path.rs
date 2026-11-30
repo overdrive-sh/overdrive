@@ -42,6 +42,7 @@ use async_trait::async_trait;
 use overdrive_bench::{HostClock, HostInstant, Replicate, ReplicateFailure};
 use overdrive_core::guest_transport::dial::{
     DialPurpose, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd, GuestStreamIo,
+    GuestStreamReadIo, GuestStreamWriteIo,
 };
 use overdrive_core::guest_transport::{
     GUEST_CID_BASE, GUEST_FLOW_CONTROL_PORT, GUEST_FLOW_STREAM_PORT, GUEST_NODE_PREFIX, GuestCid,
@@ -1252,6 +1253,61 @@ impl GuestStreamIo for PipeIo {
 
     fn end(&self) -> Option<GuestStreamEnd> {
         self.end
+    }
+
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>) {
+        let (read, write) = tokio::io::split(self.pipe);
+        (
+            Box::new(PipeReadIo { pipe: read, end: self.end }),
+            Box::new(PipeWriteIo { pipe: write, shut: self.shut }),
+        )
+    }
+}
+
+/// The read half of a split [`PipeIo`].
+#[derive(Debug)]
+struct PipeReadIo {
+    pipe: tokio::io::ReadHalf<DuplexStream>,
+    end: Option<GuestStreamEnd>,
+}
+
+#[async_trait]
+impl GuestStreamReadIo for PipeReadIo {
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.pipe.read(buf).await?;
+        if read == 0 {
+            self.end = Some(GuestStreamEnd::HalfClose);
+        }
+        Ok(read)
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        self.end
+    }
+}
+
+/// The write half of a split [`PipeIo`].
+#[derive(Debug)]
+struct PipeWriteIo {
+    pipe: tokio::io::WriteHalf<DuplexStream>,
+    shut: bool,
+}
+
+#[async_trait]
+impl GuestStreamWriteIo for PipeWriteIo {
+    async fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.shut {
+            return Err(ErrorKind::BrokenPipe.into());
+        }
+        self.pipe.write(buf).await
+    }
+
+    async fn shutdown_write(&mut self) -> std::io::Result<()> {
+        if !self.shut {
+            self.pipe.shutdown().await?;
+            self.shut = true;
+        }
+        Ok(())
     }
 }
 

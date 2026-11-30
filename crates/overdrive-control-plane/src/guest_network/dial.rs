@@ -28,7 +28,7 @@ use std::sync::atomic::Ordering;
 use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::guest_transport::dial::{
     DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd,
-    GuestStreamIo,
+    GuestReadHalf, GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo, GuestWriteHalf,
 };
 use overdrive_core::guest_transport::forwarder::ForwarderError;
 use overdrive_core::guest_transport::wire::{
@@ -305,12 +305,14 @@ async fn run_dial(
                 Ok(GuestStream::new(
                     target,
                     Box::new(OwnerObservedStream {
+                        hold: Arc::new(OwnerDialHold {
+                            runtime: Arc::clone(&runtime),
+                            cid,
+                            flow,
+                            watch: observed_watch,
+                            alloc,
+                        }),
                         stream,
-                        runtime: Arc::clone(&runtime),
-                        cid,
-                        flow,
-                        watch: observed_watch,
-                        alloc,
                     }),
                 ))
             }
@@ -412,8 +414,11 @@ fn errno_from_forwarder(error: ForwarderError) -> KernelErrno {
     }
 }
 
-struct OwnerObservedStream {
-    stream: GuestStream,
+/// The owner's bookkeeping for one paired host dial. Shared by the halves of
+/// a split stream: the last holder's drop removes the dial's entry. It is
+/// declared before the stream it guards so the entry goes before `V_h`
+/// closes.
+struct OwnerDialHold {
     runtime: Arc<OwnerRuntime>,
     cid: GuestCid,
     flow: FlowId,
@@ -421,7 +426,22 @@ struct OwnerObservedStream {
     alloc: overdrive_core::id::AllocationId,
 }
 
-impl std::fmt::Debug for OwnerObservedStream {
+struct OwnerObservedStream {
+    hold: Arc<OwnerDialHold>,
+    stream: GuestStream,
+}
+
+struct OwnerObservedReadHalf {
+    hold: Arc<OwnerDialHold>,
+    half: GuestReadHalf,
+}
+
+struct OwnerObservedWriteHalf {
+    hold: Arc<OwnerDialHold>,
+    half: GuestWriteHalf,
+}
+
+impl std::fmt::Debug for OwnerDialHold {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("OwnerObservedStream")
@@ -430,11 +450,29 @@ impl std::fmt::Debug for OwnerObservedStream {
     }
 }
 
+impl std::fmt::Debug for OwnerObservedStream {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.hold.fmt(formatter)
+    }
+}
+
+impl std::fmt::Debug for OwnerObservedReadHalf {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.hold.fmt(formatter)
+    }
+}
+
+impl std::fmt::Debug for OwnerObservedWriteHalf {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.hold.fmt(formatter)
+    }
+}
+
 #[async_trait::async_trait]
 impl GuestStreamIo for OwnerObservedStream {
     async fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let result = self.stream.read(buffer).await;
-        self.refresh_end();
+        self.hold.refresh_end(self.stream.end());
         result
     }
 
@@ -444,12 +482,8 @@ impl GuestStreamIo for OwnerObservedStream {
 
     async fn shutdown_write(&mut self) -> std::io::Result<()> {
         let result = self.stream.shutdown_write().await;
-        if result.is_ok()
-            && let Some(entry) = self.runtime.state.lock().cids.get_mut(&self.cid)
-            && let Some(dial) = entry.dials.get_mut(&self.flow)
-            && let DialPhase::Paired { host_shut, .. } = &mut dial.phase
-        {
-            *host_shut = true;
+        if result.is_ok() {
+            self.hold.record_host_shut();
         }
         result
     }
@@ -457,11 +491,48 @@ impl GuestStreamIo for OwnerObservedStream {
     fn end(&self) -> Option<GuestStreamEnd> {
         self.stream.end()
     }
+
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>) {
+        let Self { hold, stream } = *self;
+        let (read, write) = stream.into_split();
+        (
+            Box::new(OwnerObservedReadHalf { hold: Arc::clone(&hold), half: read }),
+            Box::new(OwnerObservedWriteHalf { hold, half: write }),
+        )
+    }
 }
 
-impl OwnerObservedStream {
-    fn refresh_end(&self) {
-        let Some(end) = self.stream.end() else { return };
+#[async_trait::async_trait]
+impl GuestStreamReadIo for OwnerObservedReadHalf {
+    async fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let result = self.half.read(buffer).await;
+        self.hold.refresh_end(self.half.end());
+        result
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        self.half.end()
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestStreamWriteIo for OwnerObservedWriteHalf {
+    async fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.half.write(buffer).await
+    }
+
+    async fn shutdown_write(&mut self) -> std::io::Result<()> {
+        let result = self.half.shutdown_write().await;
+        if result.is_ok() {
+            self.hold.record_host_shut();
+        }
+        result
+    }
+}
+
+impl OwnerDialHold {
+    fn refresh_end(&self, end: Option<GuestStreamEnd>) {
+        let Some(end) = end else { return };
         if let Some(entry) = self.runtime.state.lock().cids.get_mut(&self.cid)
             && let Some(dial) = entry.dials.get_mut(&self.flow)
             && let DialPhase::Paired { guest_end, .. } = &mut dial.phase
@@ -469,9 +540,18 @@ impl OwnerObservedStream {
             *guest_end = Some(end);
         }
     }
+
+    fn record_host_shut(&self) {
+        if let Some(entry) = self.runtime.state.lock().cids.get_mut(&self.cid)
+            && let Some(dial) = entry.dials.get_mut(&self.flow)
+            && let DialPhase::Paired { host_shut, .. } = &mut dial.phase
+        {
+            *host_shut = true;
+        }
+    }
 }
 
-impl Drop for OwnerObservedStream {
+impl Drop for OwnerDialHold {
     fn drop(&mut self) {
         let (phase, existed) = {
             let mut state = self.runtime.state.lock();

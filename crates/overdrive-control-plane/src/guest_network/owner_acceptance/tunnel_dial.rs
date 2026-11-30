@@ -359,7 +359,6 @@ async fn a_dial_dropped_before_pairing_releases_its_place() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn split_halves_carry_their_own_directions_independently() {
     let (c, lease, session) = serving(910, "tunnel-split").await;
     let (stream, flow) = paired_address_dial(&c, &lease, session).await;
@@ -385,7 +384,6 @@ async fn split_halves_carry_their_own_directions_independently() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn the_read_half_reports_the_guests_end_and_the_write_half_half_closes() {
     let (c, lease, session) = serving(911, "tunnel-ends").await;
     let (stream, flow) = paired_address_dial(&c, &lease, session).await;
@@ -408,7 +406,6 @@ async fn the_read_half_reports_the_guests_end_and_the_write_half_half_closes() {
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_owner_abort_wakes_both_halves_and_releases_the_slot_at_once() {
     let (c, lease, session) = serving(912, "tunnel-abort").await;
     let (stream, _flow) = paired_address_dial(&c, &lease, session).await;
@@ -440,7 +437,6 @@ async fn an_owner_abort_wakes_both_halves_and_releases_the_slot_at_once() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn the_slot_is_released_when_the_last_half_drops_not_the_first() {
     let (c, lease, session) = serving(913, "tunnel-drop-halves").await;
     let (stream, flow) = paired_address_dial(&c, &lease, session).await;
@@ -467,7 +463,6 @@ async fn the_slot_is_released_when_the_last_half_drops_not_the_first() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn splitting_an_already_ended_stream_reports_that_end_on_both_halves() {
     let (c, lease, session) = serving(914, "tunnel-ended").await;
     let (stream, flow) = paired_address_dial(&c, &lease, session).await;

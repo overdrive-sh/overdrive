@@ -66,7 +66,7 @@ use tokio::sync::Notify;
 
 use overdrive_core::guest_transport::dial::{
     DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd,
-    GuestStreamIo,
+    GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo,
 };
 use overdrive_core::id::AllocationId;
 use overdrive_core::net::ListenPort;
@@ -542,7 +542,7 @@ fn resolve_pending(
     }
     Ok(GuestStream::new(
         target,
-        Box::new(SimGuestStreamIo { shared: Arc::clone(shared), write_shut: false }),
+        Box::new(SimGuestStreamIo::new(Arc::clone(shared))),
     ))
 }
 
@@ -563,7 +563,7 @@ fn open_stream(
         state: Mutex::new(StreamState { unread, guest_end, ..StreamState::default() }),
         changed: Notify::new(),
     });
-    let io = accepts.then(|| SimGuestStreamIo { shared: Arc::clone(&shared), write_shut: false });
+    let io = accepts.then(|| SimGuestStreamIo::new(Arc::clone(&shared)));
     let pending = matches!(script, SimDialScript::Pending).then(|| Arc::new(Pending::default()));
     (SimDial { target, purpose, allocation, answered: script, shared, pending }, io)
 }
@@ -576,96 +576,167 @@ fn reset() -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionReset, "the guest aborted its direction")
 }
 
+/// The stream's hold on `V_h`: its drop closes `V_h` (the guest receives
+/// `0x3`). Shared by the halves of a split stream, so it fires when the last
+/// half drops.
+#[derive(Debug)]
+struct StreamHold {
+    shared: Arc<Shared>,
+}
+
+impl Drop for StreamHold {
+    /// The stream's drop closes `V_h`: the guest receives `0x3`.
+    fn drop(&mut self) {
+        self.shared.state.lock().host_closed = true;
+        self.shared.changed.notify_waiters();
+    }
+}
+
 /// In-memory I/O behind a sim [`GuestStream`]: reads drain the guest's
 /// bytes and then report its end; writes are recorded for the harness.
 #[derive(Debug)]
 pub struct SimGuestStreamIo {
-    shared: Arc<Shared>,
+    hold: Arc<StreamHold>,
     write_shut: bool,
+}
+
+impl SimGuestStreamIo {
+    fn new(shared: Arc<Shared>) -> Self {
+        Self { hold: Arc::new(StreamHold { shared }), write_shut: false }
+    }
+}
+
+#[derive(Debug)]
+struct SimReadHalf {
+    hold: Arc<StreamHold>,
+}
+
+#[derive(Debug)]
+struct SimWriteHalf {
+    hold: Arc<StreamHold>,
+    write_shut: bool,
+}
+
+async fn read_stream(shared: &Shared, buf: &mut [u8]) -> io::Result<usize> {
+    loop {
+        // Register for the wake before reading the state, so a change
+        // between the check and the park is not lost.
+        let changed = shared.changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        {
+            let mut state = shared.state.lock();
+            if state.owner_aborted {
+                return Err(aborted());
+            }
+            if !state.unread.is_empty() {
+                let n = state.unread.len().min(buf.len());
+                buf[..n].copy_from_slice(&state.unread[..n]);
+                state.unread.drain(..n);
+                return Ok(n);
+            }
+            match state.guest_end {
+                Some(GuestStreamEnd::HalfClose) => return Ok(0),
+                Some(GuestStreamEnd::Abort) => return Err(reset()),
+                None => {}
+            }
+        }
+        changed.await;
+    }
+}
+
+fn write_stream(shared: &Shared, write_shut: bool, buf: &[u8]) -> io::Result<usize> {
+    let mut state = shared.state.lock();
+    if state.owner_aborted {
+        return Err(aborted());
+    }
+    if write_shut {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "host→guest direction already shut down",
+        ));
+    }
+    if state.guest_end == Some(GuestStreamEnd::Abort) {
+        return Err(reset());
+    }
+    state.written.extend_from_slice(buf);
+    drop(state);
+    Ok(buf.len())
+}
+
+fn shutdown_stream(shared: &Shared, write_shut: &mut bool) -> io::Result<()> {
+    let mut state = shared.state.lock();
+    if state.owner_aborted {
+        return Err(aborted());
+    }
+    if !*write_shut {
+        *write_shut = true;
+        state.host_half_closed = true;
+    }
+    drop(state);
+    Ok(())
+}
+
+fn end_of_stream(shared: &Shared) -> Option<GuestStreamEnd> {
+    let state = shared.state.lock();
+    if state.owner_aborted {
+        return Some(GuestStreamEnd::Abort);
+    }
+    match state.guest_end {
+        Some(GuestStreamEnd::HalfClose) if state.unread.is_empty() => {
+            Some(GuestStreamEnd::HalfClose)
+        }
+        Some(GuestStreamEnd::Abort) => Some(GuestStreamEnd::Abort),
+        _ => None,
+    }
 }
 
 #[async_trait]
 impl GuestStreamIo for SimGuestStreamIo {
     async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            // Register for the wake before reading the state, so a change
-            // between the check and the park is not lost.
-            let changed = self.shared.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            {
-                let mut state = self.shared.state.lock();
-                if state.owner_aborted {
-                    return Err(aborted());
-                }
-                if !state.unread.is_empty() {
-                    let n = state.unread.len().min(buf.len());
-                    buf[..n].copy_from_slice(&state.unread[..n]);
-                    state.unread.drain(..n);
-                    return Ok(n);
-                }
-                match state.guest_end {
-                    Some(GuestStreamEnd::HalfClose) => return Ok(0),
-                    Some(GuestStreamEnd::Abort) => return Err(reset()),
-                    None => {}
-                }
-            }
-            changed.await;
-        }
+        read_stream(&self.hold.shared, buf).await
     }
 
     async fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut state = self.shared.state.lock();
-        if state.owner_aborted {
-            return Err(aborted());
-        }
-        if self.write_shut {
-            return Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "host→guest direction already shut down",
-            ));
-        }
-        if state.guest_end == Some(GuestStreamEnd::Abort) {
-            return Err(reset());
-        }
-        state.written.extend_from_slice(buf);
-        drop(state);
-        Ok(buf.len())
+        write_stream(&self.hold.shared, self.write_shut, buf)
     }
 
     async fn shutdown_write(&mut self) -> io::Result<()> {
-        let mut state = self.shared.state.lock();
-        if state.owner_aborted {
-            return Err(aborted());
-        }
-        if !self.write_shut {
-            self.write_shut = true;
-            state.host_half_closed = true;
-        }
-        drop(state);
-        Ok(())
+        shutdown_stream(&self.hold.shared, &mut self.write_shut)
     }
 
     fn end(&self) -> Option<GuestStreamEnd> {
-        let state = self.shared.state.lock();
-        if state.owner_aborted {
-            return Some(GuestStreamEnd::Abort);
-        }
-        match state.guest_end {
-            Some(GuestStreamEnd::HalfClose) if state.unread.is_empty() => {
-                Some(GuestStreamEnd::HalfClose)
-            }
-            Some(GuestStreamEnd::Abort) => Some(GuestStreamEnd::Abort),
-            _ => None,
-        }
+        end_of_stream(&self.hold.shared)
+    }
+
+    fn split(self: Box<Self>) -> (Box<dyn GuestStreamReadIo>, Box<dyn GuestStreamWriteIo>) {
+        let Self { hold, write_shut } = *self;
+        (
+            Box::new(SimReadHalf { hold: Arc::clone(&hold) }),
+            Box::new(SimWriteHalf { hold, write_shut }),
+        )
     }
 }
 
-impl Drop for SimGuestStreamIo {
-    /// The stream's drop closes `V_h`: the guest receives `0x3`.
-    fn drop(&mut self) {
-        self.shared.state.lock().host_closed = true;
-        self.shared.changed.notify_waiters();
+#[async_trait]
+impl GuestStreamReadIo for SimReadHalf {
+    async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        read_stream(&self.hold.shared, buf).await
+    }
+
+    fn end(&self) -> Option<GuestStreamEnd> {
+        end_of_stream(&self.hold.shared)
+    }
+}
+
+#[async_trait]
+impl GuestStreamWriteIo for SimWriteHalf {
+    async fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        write_stream(&self.hold.shared, self.write_shut, buf)
+    }
+
+    async fn shutdown_write(&mut self) -> io::Result<()> {
+        shutdown_stream(&self.hold.shared, &mut self.write_shut)
     }
 }
 
