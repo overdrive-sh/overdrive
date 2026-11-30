@@ -34,7 +34,9 @@ use overdrive_core::traits::intent_store::{PutOutcome, TxnOp};
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::observation_store::AllocStatusRow;
 use overdrive_core::transition_reason::{ServiceFailureReason, TerminalCondition};
-use overdrive_reconcilers::{RESTART_BACKOFF_CEILING, WorkloadLifecycle};
+use overdrive_reconcilers::{
+    RESTART_BACKOFF_CEILING, WorkloadLifecycle, start_blocked_only_by_capacity,
+};
 use serde::Deserialize;
 
 use crate::api::{
@@ -1209,7 +1211,7 @@ pub async fn alloc_status(
     let workload_rows: Vec<AllocStatusRow> =
         raw_rows.into_iter().filter(|row| row.workload_id == workload_id).collect();
     let alloc_ids: Vec<_> = workload_rows.iter().map(|row| row.alloc_id.clone()).collect();
-    let observed_leases = state.guest_pool.observe(&alloc_ids).leases;
+    let observation = state.guest_pool.observe(&alloc_ids);
 
     // Per ADR-0037 §4: derive the RestartBudget from the durable
     // `AllocStatusRow.terminal` field rather than from a recomputed
@@ -1252,11 +1254,53 @@ pub async fn alloc_status(
         }
     }
 
+    // Per ADR-0047 §1 / step 02-02 [D4]: read the workload-kind
+    // discriminator from the dedicated `workloads/<id>/kind` intent record.
+    // Phase-1 greenfield: missing record defaults to `Service` (the
+    // kind-agnostic shape the reconciler emulated before slice 02-04).
+    let kind_byte = state
+        .store
+        .get(IntentKey::for_workload_kind(&workload_id).as_bytes())
+        .await?
+        .and_then(|bytes| bytes.first().copied());
+    let kind = kind_byte
+        .map(overdrive_core::aggregate::WorkloadKind::from_discriminator_byte)
+        .unwrap_or_default();
+
+    // ADR-0336 (H2, H4): the wait is the reconciler's own start decision over
+    // the same inputs it hydrates — the workload's rows, its View, the
+    // committed generation, the stop sentinel and the pool's occupancy.
+    let stop_present =
+        state.store.get(IntentKey::for_workload_stop(&workload_id).as_bytes()).await?.is_some();
+    let generation = TxnOp::decode_counter(
+        state
+            .store
+            .get(IntentKey::for_workload_generation(&workload_id).as_bytes())
+            .await?
+            .as_deref(),
+    );
+    let lifecycle_view = state.runtime.view_for_workload_lifecycle(&workload_target(&workload_id)?);
+    let row_refs: Vec<&AllocStatusRow> = workload_rows.iter().collect();
+    let capacity_wait = start_blocked_only_by_capacity(
+        kind,
+        !stop_present,
+        &row_refs,
+        &lifecycle_view,
+        generation,
+        &observation,
+    )
+    .then_some(api::CapacityWait {
+        resource: api::CapacityResource::GuestNetworkAttachments,
+        held: observation.occupancy.held,
+        cap: overdrive_core::guest_network::MAX_GUEST_NETWORK_ATTACHMENTS,
+    });
+
     let rows: Vec<api::AllocStatusRowBody> = workload_rows
         .into_iter()
         .map(|row| {
             let issue_status = svid_issue_failures.remove(&row.alloc_id);
-            let network_cleanup_pending = observed_leases
+            let network_cleanup_pending = observation
+                .leases
                 .get(&row.alloc_id)
                 .is_some_and(|lease| lease.cleanup_pending(row.state));
             let mut body = api::AllocStatusRowBody::from(row);
@@ -1278,19 +1322,6 @@ pub async fn alloc_status(
     )
     .unwrap_or(u32::MAX);
 
-    // Per ADR-0047 §1 / step 02-02 [D4]: read the workload-kind
-    // discriminator from the dedicated `workloads/<id>/kind` intent record.
-    // Phase-1 greenfield: missing record defaults to `Service` (the
-    // kind-agnostic shape the reconciler emulated before slice 02-04).
-    let kind_byte = state
-        .store
-        .get(IntentKey::for_workload_kind(&workload_id).as_bytes())
-        .await?
-        .and_then(|bytes| bytes.first().copied());
-    let kind = kind_byte
-        .map(overdrive_core::aggregate::WorkloadKind::from_discriminator_byte)
-        .unwrap_or_default();
-
     Ok(Json(api::AllocStatusResponse {
         workload_id: Some(workload_id.to_string()),
         spec_digest: Some(spec_digest),
@@ -1304,7 +1335,7 @@ pub async fn alloc_status(
         issued_certificates,
         probes,
         probe_results,
-        capacity_wait: None,
+        capacity_wait,
         volume: declared_volume(&intent),
     }))
 }

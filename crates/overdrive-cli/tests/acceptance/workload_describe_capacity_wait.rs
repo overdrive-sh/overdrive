@@ -83,7 +83,6 @@ fn has_line(text: &str, line: &str) -> bool {
 /// PENDING. A waiting workload shows the `Waiting` line verbatim, for a Service and for a Job.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the Waiting line must be printed for a workload of kind Service")]
 fn describe_shows_the_waiting_line_for_a_waiting_service_and_job() {
     for kind in [WorkloadKind::Service, WorkloadKind::Job] {
         let text = render(response(kind, Some(full_node())));
@@ -98,7 +97,6 @@ fn describe_shows_the_waiting_line_for_a_waiting_service_and_job() {
 /// output of the same response without the wait, byte for byte, so nothing
 /// else in the describe output moves. CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the Waiting section must add exactly its own line")]
 fn the_waiting_section_adds_exactly_one_line_and_changes_nothing_else() {
     let without = render(response(WorkloadKind::Service, None));
     let with = render(response(WorkloadKind::Service, Some(full_node())));
@@ -116,7 +114,6 @@ fn the_waiting_section_adds_exactly_one_line_and_changes_nothing_else() {
 /// Service header and replicas line, before the VIP and Listeners sections
 /// that follow the body. CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the Waiting line must come right after the kind-aware body")]
 fn the_waiting_line_follows_the_kind_aware_body_and_precedes_the_shared_sections() {
     let text = render(response(WorkloadKind::Service, Some(full_node())));
 
@@ -135,7 +132,6 @@ fn the_waiting_line_follows_the_kind_aware_body_and_precedes_the_shared_sections
 /// PENDING, edge. The held and cap counts are the response's, not a constant:
 /// a response carrying other counts prints them. CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "the Waiting line must print the response's held and cap")]
 fn the_waiting_line_prints_the_counts_the_response_carries() {
     let wait = CapacityWait { held: 100, cap: 200, ..full_node() };
     let text = render(response(WorkloadKind::Job, Some(wait)));

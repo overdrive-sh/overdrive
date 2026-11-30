@@ -184,7 +184,9 @@ pub async fn describe(args: DescribeArgs) -> Result<WorkloadDescribeOutput, CliE
     let snapshot = client.alloc_status_for_workload(&args.id).await?;
 
     let allocations_total = snapshot.rows.len();
-    let empty_state_message = if allocations_total == 0 {
+    // A workload waiting for capacity carries its own `Waiting` line; the
+    // generic eligibility hint would misdiagnose it (ADR-0336).
+    let empty_state_message = if allocations_total == 0 && snapshot.capacity_wait.is_none() {
         format!(
             "0 allocations for workload {id} — the spec is committed, but no \
              allocation has converged to a Running instance yet. If it stays at \

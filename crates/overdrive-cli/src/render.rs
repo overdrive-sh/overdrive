@@ -249,6 +249,9 @@ pub fn workload_describe(out: &WorkloadDescribeOutput) -> String {
 
     // Kind-specific body (the workload-kind-discriminator [D4] design).
     render_kind_aware_body(&mut s, &out.snapshot);
+    // ADR-0336: a workload waiting for node capacity says so right after the
+    // body; absent wait renders byte-identically to before.
+    render_capacity_wait_section(&mut s, out.snapshot.capacity_wait.as_ref());
 
     // Declared memory figure (`[resources] memory`, the SSOT for VM
     // and process size alike). Read from the per-row `resources` the
@@ -630,6 +633,23 @@ fn render_vip_section(out: &mut String, vip: Option<&str>) {
         return;
     };
     let _ = writeln!(out, "VIP:           {vip}");
+}
+
+/// Append the operator-facing `Waiting` line IFF the workload's start is
+/// blocked only by node capacity (ADR-0336).
+fn render_capacity_wait_section(
+    out: &mut String,
+    wait: Option<&overdrive_control_plane::api::CapacityWait>,
+) {
+    use std::fmt::Write as _;
+    let Some(wait) = wait else {
+        return;
+    };
+    let _ = writeln!(
+        out,
+        "Waiting  guest-network attachment capacity is full on this node ({} of {} attached); placement resumes when one frees.",
+        wait.held, wait.cap
+    );
 }
 
 /// Append the operator-facing `Volume` line IFF the workload declares a

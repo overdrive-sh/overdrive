@@ -66,9 +66,6 @@ fn assert_not_waiting(response: &AllocStatusResponse, what: &str) {
 /// gives it a new allocation) and an operator-stopped workload (stopped, not
 /// withheld) are not waiting. CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-#[should_panic(
-    expected = "a withheld first placement on a full node: the response must carry the pool's wait at the cap"
-)]
 async fn a_full_node_reports_the_wait_for_a_withheld_first_placement_and_for_no_other_workload() {
     let node = Node::compose().await;
 

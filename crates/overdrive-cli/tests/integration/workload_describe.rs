@@ -1262,9 +1262,6 @@ mod capacity_wait_empty_state {
     /// CONTRACT_SHAPE: bounded-change.
     #[overdrive_test(guest = "cgroup-default")]
     #[tokio::test]
-    #[should_panic(
-        expected = "describe must show the capacity wait and suppress the eligibility hint: the Waiting line is absent"
-    )]
     async fn describe_of_a_waiting_workload_shows_the_wait_and_not_the_eligibility_hint() {
         let wait = CapacityWait {
             resource: CapacityResource::GuestNetworkAttachments,

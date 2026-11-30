@@ -46,9 +46,6 @@ placement!(host_pure);
 /// a freed slot; recovery: another workload's cleanup releases one attachment.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-#[should_panic(
-    expected = "a deploy onto a full node: describe must show the capacity wait while a deploy is withheld"
-)]
 async fn a_deploy_onto_a_full_node_and_a_restart_that_loses_its_slot_wait_without_charge_and_resume_when_a_slot_frees()
  {
     let node = Node::compose().await;
