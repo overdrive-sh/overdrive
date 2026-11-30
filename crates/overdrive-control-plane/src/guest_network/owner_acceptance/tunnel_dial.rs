@@ -159,7 +159,6 @@ async fn assert_refused_not_serving(c: &Composition, alloc: &AllocationId, raw_p
 ///
 /// Boundary scenario: 1. Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_dial_of_an_allocations_declared_port_pairs_as_a_relay_dial_on_its_own_lease() {
     let (c, lease, session) = serving(900, "tunnel-a").await;
     let mut task = spawn_alloc_dial(&c, &lease.alloc, PORT);
@@ -184,7 +183,6 @@ async fn a_dial_of_an_allocations_declared_port_pairs_as_a_relay_dial_on_its_own
 ///
 /// Boundary scenario: 4. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_allocation_with_no_lease_is_not_serving_with_no_state_change() {
     let (c, _lease, _session) = serving(901, "tunnel-b").await;
     let ghost = AllocationId::new("tunnel-ghost").expect("valid id");
@@ -196,7 +194,6 @@ async fn an_allocation_with_no_lease_is_not_serving_with_no_state_change() {
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_lease_that_is_not_yet_active_is_not_serving() {
     let c = Composition::booted(902).await;
     let lease = c.lease("tunnel-prov", &[PORT]).await;
@@ -208,7 +205,6 @@ async fn a_lease_that_is_not_yet_active_is_not_serving() {
 ///
 /// Boundary scenario: 4. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_retired_lease_is_not_serving() {
     let (c, lease, _session) = serving(903, "tunnel-retired").await;
     assert!(c.pool.retire(&lease.alloc));
@@ -223,7 +219,6 @@ async fn a_retired_lease_is_not_serving() {
 ///
 /// Boundary scenario: 3. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_undeclared_port_is_refused_and_a_sibling_instance_is_untouched() {
     let c = Composition::booted(904).await;
     let (a, a_session) = c.active_lease("tunnel-a1", &[PORT]).await;
@@ -248,7 +243,6 @@ async fn an_undeclared_port_is_refused_and_a_sibling_instance_is_untouched() {
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_retired_allocations_name_never_reaches_the_instance_that_took_its_address() {
     let c = one_cid_composition(905).await;
     let old = c.lease("tunnel-old", &[PORT]).await;
@@ -277,7 +271,6 @@ async fn a_retired_allocations_name_never_reaches_the_instance_that_took_its_add
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn quiescence_and_session_loss_are_answered_in_the_orders_dial_uses() {
     let (c, lease, session) = serving(906, "tunnel-q").await;
     let (hold, _) = c.owner.quiesce().await;
@@ -303,7 +296,6 @@ async fn quiescence_and_session_loss_are_answered_in_the_orders_dial_uses() {
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_dial_over_the_allocations_quota_is_capacity_exactly_as_a_relay_dial_is() {
     let (c, lease, _session) = serving(907, "tunnel-quota").await;
     let quota = usize::try_from(GUEST_FLOW_MAX_PAIRS_PER_ALLOCATION).expect("fits usize");
@@ -334,7 +326,6 @@ async fn a_dial_over_the_allocations_quota_is_capacity_exactly_as_a_relay_dial_i
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_dial_dropped_before_pairing_releases_its_place() {
     let (c, lease, session) = serving(909, "tunnel-drop").await;
     let mut task = spawn_alloc_dial(&c, &lease.alloc, PORT);

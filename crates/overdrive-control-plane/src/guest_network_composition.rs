@@ -168,16 +168,17 @@ impl GuestStreamDial for OwnerDial {
     }
 }
 
-// SCAFFOLD: true
 #[async_trait::async_trait]
 impl GuestAllocationDial for OwnerDial {
-    #[allow(clippy::unused_async)]
+    /// Delegates to the owner; an unbound or dropped owner serves no
+    /// allocation: `NotServing`.
     async fn dial_allocation(
         &self,
-        _alloc: &AllocationId,
-        _port: ListenPort,
+        alloc: &AllocationId,
+        port: ListenPort,
     ) -> std::result::Result<GuestStream, GuestDialError> {
-        panic!("RED scaffold: dial_allocation is not implemented")
+        let owner = self.owner().ok_or(GuestDialError::NotServing)?;
+        owner.dial_allocation(alloc, port).await
     }
 }
 

@@ -27,8 +27,8 @@ use std::sync::atomic::Ordering;
 
 use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd,
-    GuestReadHalf, GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo, GuestWriteHalf,
+    DialPurpose, GuestAllocationDial, GuestDialError, GuestReadHalf, GuestStream, GuestStreamDial,
+    GuestStreamEnd, GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo, GuestWriteHalf,
 };
 use overdrive_core::guest_transport::forwarder::ForwarderError;
 use overdrive_core::guest_transport::wire::{
@@ -45,31 +45,78 @@ use super::flow_io::{GuestFlowIo, RecordSocket};
 use super::flow_owner::{CidPhase, DialObservation, DialPhase, OwnerRuntime};
 use super::{FlowCloseCause, HostSharedGuestNetworkOwner};
 
+/// What a dial names: the lease is resolved, inside the one admission lock,
+/// from a guest address or from the allocation that holds it.
+enum DialSelector<'a> {
+    Address(SocketAddrV4),
+    Allocation { alloc: &'a AllocationId, port: ListenPort },
+}
+
 #[async_trait::async_trait]
 impl GuestStreamDial for HostSharedGuestNetworkOwner {
-    #[allow(
-        clippy::too_many_lines,
-        reason = "dial admission and task ownership are one serialized owner-port operation"
-    )]
     async fn dial(
         &self,
         target: SocketAddrV4,
         purpose: DialPurpose,
     ) -> Result<GuestStream, GuestDialError> {
-        let Some(listen_port) = ListenPort::new(target.port()).ok() else {
-            return Err(GuestDialError::NotServing);
-        };
-        let (cid, flow, cancellation, reply_rx, launch, gateway, alloc) = {
+        self.dial_selected(DialSelector::Address(target), purpose).await
+    }
+}
+
+#[async_trait::async_trait]
+impl GuestAllocationDial for HostSharedGuestNetworkOwner {
+    async fn dial_allocation(
+        &self,
+        alloc: &AllocationId,
+        port: ListenPort,
+    ) -> Result<GuestStream, GuestDialError> {
+        self.dial_selected(DialSelector::Allocation { alloc, port }, DialPurpose::Relay).await
+    }
+}
+
+impl HostSharedGuestNetworkOwner {
+    /// Resolution, phase and declared-port checks, and quota/slot admission
+    /// happen under one acquisition of the owner's state lock; the dial then
+    /// runs on its own task.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dial admission and task ownership are one serialized owner-port operation"
+    )]
+    async fn dial_selected(
+        &self,
+        selector: DialSelector<'_>,
+        purpose: DialPurpose,
+    ) -> Result<GuestStream, GuestDialError> {
+        let (cid, flow, cancellation, reply_rx, launch, gateway, alloc, target, listen_port) = {
             let mut state = self.runtime.state.lock();
-            let Some((cid, entry)) =
-                state.cids.iter().find(|(_, entry)| entry.workload_addr == *target.ip())
-            else {
-                return Err(GuestDialError::NotServing);
+            let (cid, target, listen_port) = match &selector {
+                DialSelector::Address(target) => {
+                    let Some(listen_port) = ListenPort::new(target.port()).ok() else {
+                        return Err(GuestDialError::NotServing);
+                    };
+                    let Some((cid, entry)) =
+                        state.cids.iter().find(|(_, entry)| entry.workload_addr == *target.ip())
+                    else {
+                        return Err(GuestDialError::NotServing);
+                    };
+                    if entry.phase != CidPhase::Active || !entry.listen_ports.contains(&listen_port)
+                    {
+                        return Err(GuestDialError::NotServing);
+                    }
+                    (*cid, *target, listen_port)
+                }
+                DialSelector::Allocation { alloc, port } => {
+                    let Some((cid, entry)) = state.cids.iter().find(|(_, entry)| {
+                        entry.alloc == **alloc && entry.phase == CidPhase::Active
+                    }) else {
+                        return Err(GuestDialError::NotServing);
+                    };
+                    if !entry.listen_ports.contains(port) {
+                        return Err(GuestDialError::NotServing);
+                    }
+                    (*cid, SocketAddrV4::new(entry.workload_addr, port.get()), *port)
+                }
             };
-            if entry.phase != CidPhase::Active || !entry.listen_ports.contains(&listen_port) {
-                return Err(GuestDialError::NotServing);
-            }
-            let cid = *cid;
             if state.admission == super::GuestAdmission::Quiesced {
                 return Err(GuestDialError::Quiesced);
             }
@@ -107,7 +154,8 @@ impl GuestStreamDial for HostSharedGuestNetworkOwner {
             entry.dials.insert(flow, DialObservation { purpose, phase: DialPhase::AwaitingReply });
             entry.dial_replies.insert(flow, reply_tx);
             entry.dial_cancels.insert(flow, cancellation.clone());
-            let dial = (cid, flow, cancellation, reply_rx, launch, gateway, alloc);
+            let dial =
+                (cid, flow, cancellation, reply_rx, launch, gateway, alloc, target, listen_port);
             drop(state);
             dial
         };
@@ -139,19 +187,6 @@ impl GuestStreamDial for HostSharedGuestNetworkOwner {
         let result = result_rx.await.unwrap_or(Err(GuestDialError::PairingDeadline));
         guard.complete = true;
         result
-    }
-}
-
-// SCAFFOLD: true
-#[async_trait::async_trait]
-impl GuestAllocationDial for HostSharedGuestNetworkOwner {
-    #[allow(clippy::unused_async)]
-    async fn dial_allocation(
-        &self,
-        _alloc: &AllocationId,
-        _port: ListenPort,
-    ) -> Result<GuestStream, GuestDialError> {
-        panic!("RED scaffold: dial_allocation is not implemented")
     }
 }
 
