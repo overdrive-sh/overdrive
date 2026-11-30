@@ -499,13 +499,12 @@ module udp_slots {
   val Safety: bool = SlotHeldOnce and ReleasedSlotCarriesNoData and RouteCurrent and LatePairedAborted and
     NoReassociationWithoutNewDatagram
 
-  // ------------------------------------------------------------------ liveness (TLC)
-  def orphan(s: int): bool = kernelSlots.get(s).owned and not(sockAlive.get(kernelSlots.get(s).sock))
-  val anyOrphan: bool = SLOTS.exists(s => orphan(s))
-  // A slot held by a released socket eventually returns to the pool (becomes claimable).
-  temporal ReleasedSlotBecomesFree =
-    and { weakFair(releaseAny, slots), weakFair(GuestAudit, slots) }
-      .implies(always(anyOrphan.implies(eventually(not(anyOrphan)))))
+  // ------------------------------------------------------------------ liveness: none
+  // `ReleasedSlotBecomesFree` (a slot held by a released socket returns to the pool) is retired. It held only under weak
+  // fairness of the guest owner's own actions, the report of the release (GuestReleaseSock) and its audit tick
+  // (GuestAudit); a guest that hangs never releases the slot, and Overdrive cannot promise otherwise (user ruling
+  // 2026-11-30: fairness only on actions Overdrive controls). The slot pool dies with its VM; the audit is the guest
+  // owner's self-heal, validated at Tier 3, not a promise the host makes.
 
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // Deterministic scenarios on the conformance main `slots_conf`, each ending in an `expect` of its outcome with

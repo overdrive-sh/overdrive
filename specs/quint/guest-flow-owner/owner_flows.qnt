@@ -149,25 +149,26 @@ module owner_flows_conf {
     | GuestAcceptedError({ h: int }) | HostRecvAbort({ h: int }) | GuestSessionLossObserved({ c: int })
     | GuestQueueReset({ h: int })
     | GuestOpenBeacon({ b: int }) | HostAcceptBeacon({ b: int }) | HostReadReady({ b: int }) | DriverStop
+    | AttemptBegin | AttemptNext | AttemptWake | DeadlineFires | Supersede | AttemptStutter
 }
 
 module owner_flows {
   import owner_flows_conf.ConfStep from "./owner_flows"
   // ------------------------------------------------------------------ parameters
   const OFF: Set[str]
-  const CFG: str            // "core" | "core2" | "one" | "sess" | "beacon"
+  const CFG: str            // "core" | "core2" | "sess" | "att" | "beacon"
   // D-UP-1: true only on a conformance main (`flows_conf`, `flows_beacon_conf`): `conf_step` records the action taken.
   // Every model-checking, liveness and hazard instance passes false and keeps `conf_step` at its initial value.
   const REC: bool
 
-  val CORE: bool = CFG == "core" or CFG == "core2" or CFG == "one" or CFG == "sess"
+  val CORE: bool = CFG == "core" or CFG == "core2" or CFG == "sess" or CFG == "att"
   val BEACON: bool = CFG == "beacon"
 
   val CONNS: Set[int] = Set(1, 2)
   val BCONNS: Set[int] = Set(1, 2)
-  val FLOW_IDS: Set[int] = if (CFG == "sess") Set() else if (CFG == "one") Set(1) else Set(1, 2)
+  val FLOW_IDS: Set[int] = if (CFG == "sess" or CFG == "att") Set() else Set(1, 2)
   val MAXGEN: int = 2
-  val HFLOWS: Set[int] = if (CFG == "core2") Set(1, 2) else if (CFG == "sess") Set() else Set(1)
+  val HFLOWS: Set[int] = if (CFG == "core2") Set(1, 2) else if (CFG == "sess" or CFG == "att") Set() else Set(1)
 
   val BUG_SESSION_SPLIT_CLAIM: bool = OFF.contains("sessionSplitClaim")     // L-3 violated: "no live claim?" checked, then claimed later
   val BUG_ATTACH_BEFORE_READ: bool = OFF.contains("attachBeforeRead")       // H-1 violated: the acceptor connects and attaches V_h before the full request is read
@@ -182,8 +183,12 @@ module owner_flows {
   val BUG_BEACON_PEER_CID_ONLY: bool = OFF.contains("beaconPeerCidOnly")    // ATTR-TOKEN off for the beacon: READY attributed by peer CID
   val BUG_DRIVER_STOP_KEEPS_CLAIM: bool = OFF.contains("driverStopKeepsClaim") // ADR-0157 off: driver.stop closes the session but does not
                                                                             // release the CID's beacon claim
-  val BUG_NO_ACCEPTED_WATCH: bool = OFF.contains("noAcceptedWatch")         // DG-5-E off: an accepted, unattached V_g is not watched
-  val ENV_GUEST_MISSES_SESSION_LOSS: bool = OFF.contains("K-A5S")            // drop K-A5S: the guest never observes the end of its control connection
+  val BUG_DEAD_LOSS_UNPROCESSED: bool = OFF.contains("deadLossUnprocessed") // the owner never processes the loss of a session whose VM is gone
+  val BUG_BEACON_READ_STALLS: bool = OFF.contains("beaconReadStalls")       // the driver never reads the READY of an accepted beacon connection
+  // ACT-1: the shim's activation wait. Exactly one of the three: today's loop (the default, no flag), (A) event-driven, (B) bounded poll.
+  val ATT_A: bool = OFF.contains("attA")                                    // candidate A: the wait parks on the owner's events; a deadline is the backstop
+  val ATT_B: bool = OFF.contains("attB")                                    // candidate B: the loop retries under a deadline and ends on supersession
+  val ATT_NO_DEADLINE: bool = OFF.contains("attNoDeadline")                 // A without its deadline backstop
   val BUG_DIAL_NO_ADMISSION: bool = OFF.contains("dialNoAdmission")         // the owner opens a dial without the Active ∧ session ∧ not-quiesced check
   val BUG_REFUSAL_REGISTERS: bool = OFF.contains("refusalRegisters")        // a typed admission refusal registers (and closes) the dial slot
   val BUG_ACTIVATE_NO_GUARD: bool = OFF.contains("activateNoGuard")         // G-V3 off: activate marks the CID Active without a live session / while quiesced
@@ -256,6 +261,13 @@ module owner_flows {
   var act: str             // the result of an activation attempt in the step that made it: none | Activated |
                            // ControlSessionPending | QuiescenceLatched | LeaseRetiring (every other step resets it to none)
   var badAct: bool         // ghost: the CID was marked Active without a live session, or while quiesced
+  // ACT-1: the shim's activation attempt (CFG "att"; "none" and constant elsewhere). att: none | ready (the shim is about
+  // to call the owner's activate) | refusedP / refusedQ (the owner answered ControlSessionPending / QuiescenceLatched; the
+  // shim decides what to do next) | parkedP / parkedQ (candidate A: the shim waits for an event) | the attempt's ends:
+  // Activated | Failed:LeaseRetiring | Failed:VmExit | Failed:Deadline:Pending | Failed:Deadline:Quiesced | Withdrawn
+  var att: str
+  var sup: bool            // the launch lane's supersession signal (ADR-0334: a level, raised by a stop / restart commit or node shutdown)
+  var dlExp: bool          // the attempt's deadline has passed (an Overdrive timer)
   // D-UP-8: the control connection the guest owner holds as its session (0 = none; guest-side state)
   var gSess: int
   var conf_step: ConfStep  // D-UP-1: the action that produced this state (model-only)
@@ -309,7 +321,7 @@ module owner_flows {
     readyCross' = readyCross, bHeldByOther' = bHeldByOther,
   }
   // not an activation attempt: no activation result in this step
-  action keepAct = all { act' = "none", badAct' = badAct }
+  action keepAct = all { act' = "none", badAct' = badAct, att' = att, sup' = sup, dlExp' = dlExp }
   // the beacon unchanged, no activation result
   action keepX = all { keepB, keepAct }
 
@@ -335,6 +347,7 @@ module owner_flows {
     drvLive' = false, bclaim' = 0, bcn' = BCONNS.mapBy(b => { st: "none", gen: 0 }), bq' = List(),
     readyCross' = false, bHeldByOther' = false,
     act' = "none", badAct' = false,
+    att' = "none", sup' = false, dlExp' = false,
     gSess' = 0,
     conf_step' = variant("InitWith", { o: if (REC) o else "g" }),
   }
@@ -349,7 +362,9 @@ module owner_flows {
     if (BEACON) and { not(vmUp), not(drvLive), vmGen == gen } else alloc == "Absent",
     alloc' = "Provisioned", gen' = gen + 1,
     vmGen' = vmGen, vmUp' = vmUp, quiesced' = quiesced, claim' = claim, sess' = sess, flows' = flows,
-    badPaired' = badPaired, keepAttr, keepH, keepX,
+    badPaired' = badPaired, keepAttr, keepH, keepB,
+    // a new lease is a new attempt on a new launch lane (ACT-1): no attempt, no supersession signal, no deadline
+    act' = "none", badAct' = badAct, att' = "none", sup' = false, dlExp' = false,
   }
   // driver.start: CH launched with the leased CID and the lease's launch token (once per lease); the
   // driver's launch becomes live (only the beacon instance tracks it)
@@ -402,11 +417,16 @@ module owner_flows {
   }
   // activate (G-V3): the only Provisioned -> Active edge; requires a live session and no quiescence
   // (activateNoGuard: neither is checked)
+  // ACT-1: the shim's activation attempt is running (it holds the allocation's convergence lane)
+  val attInProgress: bool = att.in(Set("ready", "refusedP", "refusedQ", "parkedP", "parkedQ"))
+  // in the attempt instance the owner's activate is called only by the shim, one call per loop iteration
+  val attGate: bool = if (CFG == "att") att == "ready" else true
   def canActivate: bool = all {
     CORE, alloc == "Provisioned", BUG_ACTIVATE_NO_GUARD or (sessLive and not(quiesced)) }
   action Activate = all {
     conf_step' = if (REC) variant("Activate", ()) else conf_step, gSess' = gSess,
     canActivate,   // UI-V-BEACON-ACTIONS: no VM-driver driving port
+    attGate, att' = (if (CFG == "att") "Activated" else att), sup' = sup, dlExp' = dlExp,
     alloc' = "Active", act' = "Activated", badAct' = (badAct or not(sessLive and not(quiesced))),
     gen' = gen, vmGen' = vmGen, vmUp' = vmUp, quiesced' = quiesced, claim' = claim, sess' = sess,
     flows' = flows, badPaired' = badPaired, keepAttr, keepH, keepB,
@@ -416,16 +436,19 @@ module owner_flows {
   action keepActRefused = all {
     alloc' = alloc, gen' = gen, vmGen' = vmGen, vmUp' = vmUp, quiesced' = quiesced, claim' = claim, sess' = sess,
     flows' = flows, badPaired' = badPaired, keepAttr, keepH, keepB, badAct' = badAct,
+    sup' = sup, dlExp' = dlExp,
   }
   action ActivatePending = all {
     conf_step' = if (REC) variant("ActivatePending", ()) else conf_step, gSess' = gSess,
     CORE,   // UI-V-BEACON-ACTIONS: no VM-driver driving port
     alloc == "Provisioned", not(quiesced), not(sessLive), act' = "ControlSessionPending", keepActRefused,
+    attGate, att' = (if (CFG == "att") "refusedP" else att),
   }
   action ActivateQuiesced = all {
     conf_step' = if (REC) variant("ActivateQuiesced", ()) else conf_step, gSess' = gSess,
     CORE,   // UI-V-BEACON-ACTIONS: no VM-driver driving port
     alloc == "Provisioned", quiesced, act' = "QuiescenceLatched", keepActRefused,
+    attGate, att' = (if (CFG == "att") "refusedQ" else att),
   }
   // activate after teardown: the CID is Retiring; refused, no state change (G-V3 row 4: LeaseRetiring; the
   // provisioner contract names the same case Err(PostconditionMismatch { ForwardingActivate }))
@@ -433,6 +456,7 @@ module owner_flows {
     conf_step' = if (REC) variant("ActivateRetiring", ()) else conf_step, gSess' = gSess,
     CORE,   // UI-V-BEACON-ACTIONS: no VM-driver driving port
     alloc == "Retiring", act' = "LeaseRetiring", keepActRefused,
+    attGate, att' = (if (CFG == "att") "Failed:LeaseRetiring" else att),
   }
   // teardown: Retiring — which ends the CID's live launch token — closes the control session and
   // releases its claim, in one step; aborts every flow of the CID (registrations
@@ -441,6 +465,7 @@ module owner_flows {
   action Teardown = all {
     conf_step' = if (REC) variant("Teardown", ()) else conf_step, gSess' = gSess,
     CORE,   // UI-V-BEACON-ACTIONS: no VM-driver driving port
+    not(attInProgress),   // ACT-2 (ADR-0102): the allocation's convergence lane is busy while its activation attempt runs
     alloc.in(Set("Provisioned", "Active")),
     alloc' = "Retiring",
     sess' = sess.keys().mapBy(c =>
@@ -478,6 +503,85 @@ module owner_flows {
     quiesced' = false,
     alloc' = alloc, gen' = gen, vmGen' = vmGen, vmUp' = vmUp, claim' = claim, sess' = sess,
     flows' = flows, badPaired' = badPaired, keepAttr, keepH, keepX,
+  }
+
+
+  // ------------------------------------------------------------------ the shim's activation attempt (ACT-1; CFG "att")
+  // The shim's `activate_guest_network` starts after the allocation's Running row (the VM booted and sent READY). Each
+  // iteration is one owner call, `activate` (the owner's per-CID step: Activate, ActivatePending, ActivateQuiesced or
+  // ActivateRetiring above, gated by `att == "ready"`); an Activated result or a LeaseRetiring error ends the attempt,
+  // a ControlSessionPending / QuiescenceLatched result is retried. What the shim does after a refusal is the mode:
+  //   today (no flag): yield and retry, with no bound and no event;
+  //   candidate B ("attB", bounded poll): retry; end on supersession, or when the deadline (the VM boot deadline,
+  //     measured from the attempt's start) has passed;
+  //   candidate A ("attA", event-driven): park until the owner reports that activation can proceed, or the VMM
+  //     exited, or the lane is superseded, or the deadline passed (the backstop; "attNoDeadline" removes it).
+  // Inputs the model reads, each already in the design: `sup` (ADR-0334 LaunchSupersession::is_superseded, a level
+  // raised by a stop or restart commit, or node shutdown); `vmUp` (the VM driver's observation of the VMM's exit,
+  // D-UP-9); `dlExp` (an Overdrive timer). Candidate A also reads `activatable`: the owner's per-CID state, which
+  // the owner would have to expose as a wait (session became live, quiescence ended): not in the design today.
+  // FAIRNESS POLICY (user ruling 2026-11-30): weak fairness only on actions Overdrive itself controls: the shim's
+  // steps, the deadline timer, the host's accept / read / dead-session-loss steps. The guest's actions, the VMM's
+  // exit, quiescence's start and end, an operator's stop have none: they may never happen.
+  val activatable: bool = alloc == "Provisioned" and sessLive and not(quiesced)
+  def refusedCause: str = if (att.in(Set("refusedP", "parkedP"))) "Pending" else "Quiesced"
+  def deadlineEnd: str = if (refusedCause == "Pending") "Failed:Deadline:Pending" else "Failed:Deadline:Quiesced"
+  action attFrame = all {
+    alloc' = alloc, gen' = gen, vmGen' = vmGen, vmUp' = vmUp, quiesced' = quiesced, claim' = claim, sess' = sess,
+    flows' = flows, badPaired' = badPaired, crossMsg' = crossMsg, heldByOther' = heldByOther, keepH, keepB,
+    badAct' = badAct, gSess' = gSess, act' = "none",
+  }
+  // the attempt starts: the launch is Provisioned and was started (the Running row exists)
+  action AttemptBegin = all {
+    conf_step' = if (REC) variant("AttemptBegin", ()) else conf_step,
+    CFG == "att", att == "none", alloc == "Provisioned", vmGen == gen,
+    att' = "ready", sup' = sup, dlExp' = dlExp, attFrame,
+  }
+  // the shim's decision after a refusal (ControlSessionPending / QuiescenceLatched), at its step boundary
+  action AttemptNext = all {
+    conf_step' = if (REC) variant("AttemptNext", ()) else conf_step,
+    CFG == "att", att.in(Set("refusedP", "refusedQ")),
+    sup' = sup, dlExp' = dlExp, attFrame,
+    att' = if (ATT_A) (if (sup) "Withdrawn" else if (not(vmUp)) "Failed:VmExit" else if (dlExp) deadlineEnd
+                       else if (att == "refusedP") "parkedP" else "parkedQ")
+           else if (ATT_B) (if (sup) "Withdrawn" else if (dlExp) deadlineEnd else "ready")
+           else "ready",
+  }
+  // candidate A: the parked shim wakes on an event
+  action AttemptWake = all {
+    conf_step' = if (REC) variant("AttemptWake", ()) else conf_step,
+    CFG == "att", ATT_A, att.in(Set("parkedP", "parkedQ")),
+    or { sup, not(vmUp), dlExp, activatable },
+    sup' = sup, dlExp' = dlExp, attFrame,
+    att' = if (sup) "Withdrawn" else if (not(vmUp)) "Failed:VmExit" else if (dlExp) deadlineEnd else "ready",
+  }
+  // the deadline timer (Overdrive's): fires once while the attempt runs; today's loop has none
+  action DeadlineFires = all {
+    conf_step' = if (REC) variant("DeadlineFires", ()) else conf_step,
+    CFG == "att", ATT_A or ATT_B, not(ATT_NO_DEADLINE), attInProgress, not(dlExp),
+    dlExp' = true, sup' = sup, att' = att, attFrame,
+  }
+  // a stop or restart commit, or node shutdown, raises the launch lane's supersession signal (operator: no fairness)
+  action Supersede = all {
+    conf_step' = if (REC) variant("Supersede", ()) else conf_step,
+    CFG == "att", not(sup),
+    sup' = true, dlExp' = dlExp, att' = att, attFrame,
+  }
+  // no change (a named run's step that exists only in one candidate)
+  action AttemptStutter = all {
+    conf_step' = if (REC) variant("AttemptStutter", ()) else conf_step,
+    CFG == "att", sup' = sup, dlExp' = dlExp, att' = att, attFrame,
+  }
+  // the owner's activate call of one iteration
+  action AttemptTry = any { Activate, ActivatePending, ActivateQuiesced, ActivateRetiring }
+  action attStep = {
+    nondet c = CONNS.oneOf()
+    any {
+      AttemptBegin, AttemptNext, AttemptWake, DeadlineFires, Supersede,
+      GuestSessionLossObserved(c), Quiesce, Restore,
+      GuestOpenSession(c), WorkloadOpenSession(c), HostAcceptSession(c), HostReadOpen(c), HostClaimSession(c),
+      HostSessionLoss(c), HostDeadSessionLoss(c),
+    }
   }
 
   // ------------------------------------------------------------------ control session (D18a, ATTR-TOKEN, ATTR-LIVE-CLAIM)
@@ -581,6 +685,7 @@ module owner_flows {
   // the owner processes the loss of a session whose VM is gone (fair in SessionBecomesLive)
   action HostDeadSessionLoss(c: int): bool = all {
     conf_step' = if (REC) variant("HostDeadSessionLoss", { c: c }) else conf_step, gSess' = gSess,
+    not(BUG_DEAD_LOSS_UNPROCESSED),
     sess.get(c).st == "dead", sessionLoss(c),
   }
 
@@ -890,7 +995,7 @@ module owner_flows {
   action GuestSeesHostClose(h: int): bool = all {
     conf_step' = if (REC) variant("GuestSeesHostClose", { h: h }) else conf_step, gSess' = gSess,
     hf.get(h).st == "closed",
-    gf.get(h).st == "attached" or (gf.get(h).st == "acc" and not(BUG_NO_ACCEPTED_WATCH)),
+    gf.get(h).st.in(Set("attached", "acc")),
     gf' = gf.set(h, { ...gf.get(h), st: "closed" }),
     hf' = hf, toHostPaired' = toHostPaired, toHostRefused' = toHostRefused, toGuestAbort' = toGuestAbort, toHostAbort' = toHostAbort,
     keepGhostsH, keepCoreMsg,
@@ -900,7 +1005,7 @@ module owner_flows {
   // U-1, U-5)
   action GuestAcceptedError(h: int): bool = all {
     conf_step' = if (REC) variant("GuestAcceptedError", { h: h }) else conf_step, gSess' = gSess,
-    not(BUG_NO_ACCEPTED_WATCH), gf.get(h).st == "acc",
+    gf.get(h).st == "acc",
     gf' = gf.set(h, { ...gf.get(h), st: "closed" }),
     toHostAbort' = if (connLive(gf.get(h).c)) toHostAbort.union(Set(h)) else toHostAbort,
     hf' = hf, toHostPaired' = toHostPaired, toHostRefused' = toHostRefused, toGuestAbort' = toGuestAbort,
@@ -924,7 +1029,7 @@ module owner_flows {
   def ofSession(h: int, c: int): bool = gf.get(h).st.in(Set("acc", "attached")) and gf.get(h).c == c
   action GuestSessionLossObserved(c: int): bool = all {
     conf_step' = if (REC) variant("GuestSessionLossObserved", { c: c }) else conf_step,
-    not(ENV_GUEST_MISSES_SESSION_LOSS), CONNS.contains(c), not(connLive(c)),
+    CONNS.contains(c), not(connLive(c)),
     HFLOWS.exists(h => ofSession(h, c)) or (gSess == c and sess.get(c).st == "closed"),
     gSess' = if (gSess == c) 0 else gSess,
     gf' = gf.keys().mapBy(h => if (ofSession(h, c)) { ...gf.get(h), st: "closed" } else gf.get(h)),
@@ -938,11 +1043,6 @@ module owner_flows {
     gf' = gf.set(h, { st: "reset", gen: vmGen, c: 0 }),
     hf' = hf, toHostPaired' = toHostPaired, toHostRefused' = toHostRefused, toGuestAbort' = toGuestAbort, toHostAbort' = toHostAbort,
     keepGhostsH, keepCoreMsg,
-  }
-  action guestCleanup = {
-    nondet h = HFLOWS.oneOf()
-    nondet c = CONNS.oneOf()
-    any { GuestRecvAbort(h), GuestSeesHostClose(h), GuestSessionLossObserved(c), GuestQueueReset(h) }
   }
 
   // ------------------------------------------------------------------ beacon (VM driver, port 1234; ADR-0157, ATTR-TOKEN, ATTR-LIVE-CLAIM)
@@ -982,7 +1082,7 @@ module owner_flows {
     else drvLive and g == vmGen
   action HostReadReady(b: int): bool = all {
     conf_step' = if (REC) variant("HostReadReady", { b: b }) else conf_step, gSess' = gSess,
-    BEACON, bcn.get(b).st == "reading",
+    BEACON, not(BUG_BEACON_READ_STALLS), bcn.get(b).st == "reading",
     val x = bcn.get(b)
     if (not(beaconTokOk(x.gen))) all {
       bcn' = bcn.set(b, { ...x, st: "closed" }), bclaim' = bclaim, readyCross' = readyCross,
@@ -1010,7 +1110,7 @@ module owner_flows {
   }
 
   // ------------------------------------------------------------------ next
-  action lifeStep = any { Provision, VmStart, VmStop, Activate, ActivatePending, ActivateQuiesced, ActivateRetiring, Teardown, Release }
+  action lifeStep = any { Provision, VmStart, VmStop, AttemptTry, Teardown, Release }
   action coreStep = {
     nondet c = CONNS.oneOf()
     nondet f = FLOW_IDS.oneOf()
@@ -1047,8 +1147,9 @@ module owner_flows {
   }
   action step = any {
     lifeStep,
-    all { CORE, CFG != "sess", coreStep },
+    all { CORE, CFG != "sess", CFG != "att", coreStep },
     all { CFG == "sess", sessStep },
+    all { CFG == "att", attStep },
     all { BEACON, beaconStep },
   }
 
@@ -1100,8 +1201,15 @@ module owner_flows {
   val NoPairedAfterDialEnded: bool = not(dl.lateReply)
   // (D-UP-8) the session the guest holds is a connection of the running launch: the guest owner dies with its VM
   val GuestSessionOfCurrentLaunch: bool = gSess != 0 implies (vmUp and sess.get(gSess).gen == vmGen)
+  // (ACT-1) an attempt ends only for its stated cause
+  val AttemptEndCauses: bool = and {
+    att == "Withdrawn" implies sup,
+    att == "Failed:VmExit" implies not(vmUp),
+    att.in(Set("Failed:Deadline:Pending", "Failed:Deadline:Quiesced")) implies dlExp,
+    att == "Activated" implies (alloc == "Active" or alloc == "Retiring" or alloc == "Absent"),
+  }
   val Safety: bool = and {
-    OneLiveSession, NoAttachBeforeRead, NoAdmitWhenClosed, CurrentGeneration, ClosedIsTerminal,
+    AttemptEndCauses, OneLiveSession, NoAttachBeforeRead, NoAdmitWhenClosed, CurrentGeneration, ClosedIsTerminal,
     NoCrossLaunchMsg, NoCrossLaunchSessionHeld, GuestFlowsDoNotOutliveSession,
     TypedRefusalChangesNothing, DialDeadlineAfterGuestReply, NoPairedAfterDialEnded, ActivateOnlyWithLiveSession,
     GuestSessionOfCurrentLaunch,
@@ -1128,37 +1236,49 @@ module owner_flows {
 
 
   // ------------------------------------------------------------------ liveness (TLC)
-  // U-5 with K-A4: a guest-side TcpAccept connection whose host side is closed is eventually torn down
-  temporal GuestHalfEnds =
-    weakFair(guestCleanup, gf).implies(HFLOWS.forall(h =>
-      always((hf.get(h).st == "closed" and guestHalf(h)).implies(eventually(not(guestHalf(h)))))))
+  // FAIRNESS POLICY (user ruling 2026-11-30): a liveness property may assume weak fairness only of actions Overdrive itself
+  // controls: the host's accept / read / loss-processing steps, the shim's steps, Overdrive's timers and deadlines, the
+  // delivery of its own stop signal. The guest's actions (open a session or a beacon connection, observe a loss, clean up a
+  // half), the VMM's exit, quiescence's start and end, a workload's or an operator's act have NO fairness: they may never
+  // happen. Retired because they held only under guest fairness: SessionBecomesLive, ReadyReleased (a guest that never
+  // connects never gets a session or a READY released) and GuestHalfEnds (the guest's teardown of V_g is assumption K-A4
+  // plus guest software, not an Overdrive step).
 
-  // (ATTR-TOKEN, D18a) a provisioned launch whose guest keeps reconnecting eventually holds a live
-  // session — no connection of another launch keeps it out — under weak fairness of the host's
-  // session steps and of the guest's connect / write, per connection
   val allVars = (alloc, gen, vmGen, vmUp, quiesced, claim, sess, flows, badPaired, crossMsg,
                  heldByOther, hf, gf, toHostPaired, toHostRefused, toGuestAbort, resurrected,
                  abortDiscarded, phantom, drvLive, bclaim, bcn, bq, readyCross, bHeldByOther, toHostAbort, dl, act, badAct,
-                 gSess)
+                 att, sup, dlExp, gSess)
+
   val awaitingSession: bool = alloc == "Provisioned" and vmUp and vmGen == gen
   val launchLive: bool = CONNS.exists(c => sess.get(c).st == "live" and sess.get(c).gen == gen)
-  temporal SessionBecomesLive =
-    CONNS.forall(c => and {
-      weakFair(GuestOpenSession(c), allVars), weakFair(HostAcceptSession(c), allVars),
-      weakFair(HostReadOpen(c), allVars), weakFair(HostClaimSession(c), allVars),
-      weakFair(HostDeadSessionLoss(c), allVars), weakFair(GuestSessionLossObserved(c), allVars),
-    }).implies(always(awaitingSession.implies(eventually(launchLive or not(awaitingSession)))))
-
-  // (ATTR-LIVE-CLAIM, beacon) a live launch whose guest keeps reconnecting gets its READY released,
-  // under weak fairness of the driver's beacon steps and the guest's dial / write, per connection
   val awaitingReady: bool = drvLive and vmUp
   val readyLive: bool = BCONNS.exists(b => bcn.get(b).st == "live" and bcn.get(b).gen == vmGen)
-  temporal ReadyReleased =
-    BCONNS.forall(b => and {
-      weakFair(GuestOpenBeacon(b), allVars), weakFair(HostAcceptBeacon(b), allVars),
-      weakFair(HostReadReady(b), allVars),
-    }).implies(always(awaitingReady.implies(eventually(readyLive or not(awaitingReady)))))
 
+  // (ATTR-TOKEN, ATTR-LIVE-CLAIM, D18a) every control connection that reaches the host is resolved: accepted, read and made
+  // the live session or closed, and the loss of a session whose VM is gone is processed. Under fairness of the HOST's
+  // session steps only: whether a guest ever connects is not promised.
+  def sessUnresolved(c: int): bool = sess.get(c).st.in(Set("pending", "reading", "checked", "dead"))
+  temporal SessionConnectionsResolve =
+    CONNS.forall(c => and {
+      weakFair(HostAcceptSession(c), allVars), weakFair(HostReadOpen(c), allVars),
+      weakFair(HostClaimSession(c), allVars), weakFair(HostDeadSessionLoss(c), allVars),
+    }).implies(CONNS.forall(c => always(sessUnresolved(c).implies(eventually(not(sessUnresolved(c)))))))
+
+  // (ATTR-LIVE-CLAIM, ADR-0157) every beacon connection that reaches the host is resolved: accepted, its READY read,
+  // released or closed. Under fairness of the driver's beacon steps only.
+  def bcnUnresolved(b: int): bool = bcn.get(b).st.in(Set("pending", "reading"))
+  temporal BeaconConnectionsResolve =
+    BCONNS.forall(b => and { weakFair(HostAcceptBeacon(b), allVars), weakFair(HostReadReady(b), allVars) })
+      .implies(BCONNS.forall(b => always(bcnUnresolved(b).implies(eventually(not(bcnUnresolved(b)))))))
+
+  // (ACT-1) every activation attempt ends: Activated, a failure with a named cause (LeaseRetiring, VmExit, Deadline), or
+  // Withdrawn on supersession; whether or not the guest ever opens its control session. Fairness of the shim's steps and of
+  // the deadline timer only.
+  temporal ActivationAttemptEnds =
+    and {
+      weakFair(AttemptTry, allVars), weakFair(AttemptNext, allVars), weakFair(AttemptWake, allVars),
+      weakFair(DeadlineFires, allVars),
+    }.implies(always(attInProgress.implies(eventually(not(attInProgress)))))
 
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // Deterministic scenarios (`InitWith`, `HostReadReqN`, `HostFlowEndsMsg`, `GuestPairOrRefuseOk` fix the
@@ -1505,6 +1625,48 @@ module owner_flows {
     .then(Provision).then(VmStart).then(GuestOpenBeacon(1)).then(HostAcceptBeacon(1)).then(VmStop)
     .expect(BeaconSafety and bcn.get(1).st == "closed" and bclaim == 0)
 
+
+  // ---- activation attempt (ACT-1), instances flows_att_a (candidate A) and flows_att_b (candidate B); `Safety` holds throughout.
+  // the step of a named run that exists in one candidate only: A's parked shim wakes; B's loop is already at its next try
+  action AttemptSettle = if (ATT_A) AttemptWake else AttemptStutter
+  // the session is live when the attempt starts: the first try activates
+  run ActivationSucceedsWhenTheSessionIsAlreadyLive = InitWith("g")
+    .then(Provision).then(VmStart).then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1))
+    .then(AttemptBegin).expect(Safety and att == "ready" and sessLive)
+    .then(Activate).expect(Safety and att == "Activated" and alloc == "Active" and not(attInProgress))
+  // a guest that never opens its control session: the attempt still ends, at the deadline, with a named cause
+  run ActivationEndsWhenTheGuestNeverOpensItsSession = InitWith("g")
+    .then(Provision).then(VmStart).then(AttemptBegin)
+    .then(ActivatePending).expect(Safety and att == "refusedP" and act == "ControlSessionPending" and not(sessLive) and attInProgress)
+    .then(DeadlineFires).expect(Safety and dlExp and attInProgress)
+    .then(AttemptNext).expect(Safety and att == "Failed:Deadline:Pending" and not(attInProgress) and alloc == "Provisioned")
+  // quiescence held across the whole wait: the attempt ends at the deadline naming QuiescenceLatched
+  run ActivationEndsWhenQuiescenceIsNeverLifted = InitWith("g")
+    .then(Provision).then(VmStart).then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1)).then(Quiesce)
+    .then(AttemptBegin).then(ActivateQuiesced).expect(Safety and att == "refusedQ" and act == "QuiescenceLatched")
+    .then(DeadlineFires).then(AttemptNext).expect(Safety and att == "Failed:Deadline:Quiesced" and not(attInProgress))
+  // the guest opens its session late, before the deadline: the attempt activates (the counterpart of
+  // ActivationWithSessionPendingReturnsPendingThenActivates on the shim's loop)
+  run ActivationActivatesWhenTheSessionOpensWithinTheBound = InitWith("g")
+    .then(Provision).then(VmStart).then(AttemptBegin)
+    .then(ActivatePending).expect(Safety and att == "refusedP")
+    .then(AttemptNext).expect(Safety and attInProgress and not(dlExp))
+    .then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1)).expect(Safety and sessLive and attInProgress)
+    .then(AttemptSettle).expect(Safety and att == "ready")
+    .then(Activate).expect(Safety and att == "Activated" and alloc == "Active" and badAct == false and not(dlExp))
+  // a stop during the wait: the supersession signal withdraws the attempt, which frees the lane, so the stop's teardown runs
+  run ActivationIsWithdrawnWhenTheLaunchIsSuperseded = InitWith("g")
+    .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending)
+    .then(Supersede).expect(Safety and sup and attInProgress)
+    .then(AttemptNext).expect(Safety and att == "Withdrawn" and not(attInProgress))
+    .then(Teardown).expect(Safety and alloc == "Retiring")
+  // candidate A only: a parked shim wakes on the VMM's exit (the guest crashed after READY; guest reset ends the VMM)
+  run ParkedActivationEndsWhenTheVmmExits = InitWith("g")
+    .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending).then(AttemptNext)
+    .expect(Safety and att == "parkedP" and vmUp)
+    .then(VmStop).expect(Safety and att == "parkedP" and not(vmUp))
+    .then(AttemptWake).expect(Safety and att == "Failed:VmExit" and not(attInProgress))
+
   // non-vacuity witness kept: no named run reaches the phantom connect (violated: the state is reachable)
   val WitnessNoPhantomConnect: bool = not(phantom)
 }
@@ -1514,11 +1676,14 @@ module owner_flows {
 // Model-checking, liveness and hazard instances pass REC = false: `conf_step` stays at its initial value (D-UP-1).
 // the design: one CID reused by 2 allocations, 2 control connections, 2 guest-opened flows, 1 host-opened flow
 module flows_ok { import owner_flows(OFF = Set(), CFG = "core", REC = false).* from "./owner_flows" }
-// the design, core, without guest-opened flows and dials: the instance of the SessionBecomesLive liveness check
+// the design, core, without guest-opened flows and dials: the instance of the SessionConnectionsResolve liveness check
 module flows_sess { import owner_flows(OFF = Set(), CFG = "sess", REC = false).* from "./owner_flows" }
-// the design, core, one guest-opened flow and one host-opened flow: the instance of the GuestHalfEnds liveness check
-// (the property mentions the host-opened flow only; TLC's liveness mode on `flows_ok` took 53 min and 10 GB)
-module flows_one { import owner_flows(OFF = Set(), CFG = "one", REC = false).* from "./owner_flows" }
+// the activation attempt (ACT-1): sessions, quiescence, VM start / exit, supersession and the shim's wait; no flows, no
+// dials. Candidate A (event-driven wait with a deadline backstop) and candidate B (bounded poll under a deadline,
+// ended by supersession). The user decides between them; both are checked. Today's loop is the hazard
+// `flows_att_today` (hazard/owner_flows_activation_hazards.qnt).
+module flows_att_a { import owner_flows(OFF = Set("attA"), CFG = "att", REC = false).* from "./owner_flows" }
+module flows_att_b { import owner_flows(OFF = Set("attB"), CFG = "att", REC = false).* from "./owner_flows" }
 // the design, core, two host-opened flows (two dial slots): the instance of the bounded Safety check of two concurrent dials
 module flows_two { import owner_flows(OFF = Set(), CFG = "core2", REC = false).* from "./owner_flows" }
 // the design, beacon: one CID reused by 2 allocations, VM start / exit and driver.stop, 2 beacon connections

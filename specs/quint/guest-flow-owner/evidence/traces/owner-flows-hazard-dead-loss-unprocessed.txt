@@ -1,0 +1,90 @@
+# owner-flows-hazard-dead-loss-unprocessed: counterexample, 15 state(s) (from the TLC trace)
+
+State 1
+  crossMsg = FALSE
+  flows = << >>
+  badAct = FALSE
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  sup = FALSE
+  badPaired = FALSE
+  heldByOther = FALSE
+  vmGen = 0
+  bHeldByOther = FALSE
+  bclaim = 0
+  dlExp = FALSE
+  bq = <<>>
+  drvLive = FALSE
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
+  gSess = 0
+  gen = 0
+  toGuestAbort = {}
+  gf = << >>
+  att = "none"
+  hf = << >>
+  alloc = "Absent"
+  readyCross = FALSE
+  toHostAbort = {}
+  vmUp = FALSE
+  claim = 0
+  act = "none"
+  toHostPaired = {}
+  phantom = FALSE
+  abortDiscarded = {}
+  resurrected = FALSE
+  toHostRefused = {}
+  quiesced = FALSE
+  conf_step = [InitWith |-> [o |-> "g"]]
+
+State 2 [Provision]
+  gen = 1
+  alloc = "Provisioned"
+
+State 3 [Teardown]
+  alloc = "Retiring"
+
+State 4 [Release]
+  alloc = "Absent"
+
+State 5 [Provision]
+  gen = 2
+  alloc = "Provisioned"
+
+State 6 [VmStart]
+  vmGen = 2
+  vmUp = TRUE
+
+State 7 [step]
+  sess = <<[st |-> "pending", gen |-> 2], [st |-> "none", gen |-> 0]>>
+  gSess = 1
+
+State 8 [step]
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "none", gen |-> 0]>>
+
+State 9 [step]
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+
+State 10 [step]
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+
+State 11 [step]
+  sess = <<[st |-> "live", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+  claim = 1
+
+State 12 [Activate]
+  alloc = "Active"
+  act = "Activated"
+
+State 13 [VmStop]
+  sess = <<[st |-> "dead", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+  gSess = 0
+  vmUp = FALSE
+  act = "none"
+
+State 14 [step]
+  quiesced = TRUE
+
+State 15 [step]
+  quiesced = FALSE
+
+-> loops back to State 14

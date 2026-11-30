@@ -30,6 +30,9 @@ State 1
   bHeldByOther = false
   act = "none"
   badAct = false
+  att = "none"
+  sup = false
+  dlExp = false
   gSess = 0
   conf_step = InitWith({ o: "g" })
 
@@ -62,10 +65,9 @@ State 8
   act = "none"
 
 State 9
-  quiesced = true
   hf = Map(1 -> { gen: 1, st: "closed" })
   toGuestAbort = Set(1)
-  dl = { adm: Set(), earlyDl: false, lateReply: false, res: Map(1 -> "Quiesced"), tout: Set() }
+  dl = { adm: Set(), earlyDl: false, lateReply: false, res: Map(1 -> "Cancelled"), tout: Set() }
 
 State 10
   toGuestAbort = Set()

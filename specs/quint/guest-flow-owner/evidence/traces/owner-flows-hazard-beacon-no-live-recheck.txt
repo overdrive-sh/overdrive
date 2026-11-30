@@ -5,6 +5,7 @@ State 1
   bHeldByOther = FALSE
   badPaired = FALSE
   bq = <<>>
+  sup = FALSE
   vmUp = FALSE
   dl = [ res |-> <<"none">>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE ]
   alloc = "Absent"
@@ -16,6 +17,7 @@ State 1
   heldByOther = FALSE
   gen = 0
   resurrected = FALSE
+  att = "none"
   flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE], [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
   quiesced = FALSE
   drvLive = FALSE
@@ -27,6 +29,7 @@ State 1
   sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
   abortDiscarded = {}
   toHostAbort = {}
+  dlExp = FALSE
   toHostRefused = {}
   conf_step = [InitWith |-> [o |-> "g"]]
   bclaim = 0

@@ -1,0 +1,81 @@
+# owner-flows-hazard-beacon-read-stalls: counterexample, 11 state(s) (from the TLC trace)
+
+State 1
+  gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
+  badAct = FALSE
+  resurrected = FALSE
+  hf = <<[st |-> "none", gen |-> 0]>>
+  gen = 0
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  att = "none"
+  abortDiscarded = {}
+  flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE], [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
+  bclaim = 0
+  conf_step = [InitWith |-> [o |-> "g"]]
+  vmGen = 0
+  toHostPaired = {}
+  badPaired = FALSE
+  toHostAbort = {}
+  phantom = FALSE
+  vmUp = FALSE
+  dlExp = FALSE
+  act = "none"
+  quiesced = FALSE
+  gSess = 0
+  crossMsg = FALSE
+  toGuestAbort = {}
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  readyCross = FALSE
+  alloc = "Absent"
+  sup = FALSE
+  toHostRefused = {}
+  bHeldByOther = FALSE
+  bq = <<>>
+  drvLive = FALSE
+  claim = 0
+  dl = [ res |-> <<"none">>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE ]
+  heldByOther = FALSE
+
+State 2 [Provision]
+  gen = 1
+  alloc = "Provisioned"
+
+State 3 [VmStart]
+  vmGen = 1
+  vmUp = TRUE
+  drvLive = TRUE
+
+State 4 [step]
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 1]>>
+  bq = <<2>>
+
+State 5 [step]
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "reading", gen |-> 1]>>
+  bq = <<>>
+
+State 6 [step]
+  bcn = <<[st |-> "pending", gen |-> 1], [st |-> "reading", gen |-> 1]>>
+  bq = <<1>>
+
+State 7 [VmStop]
+  vmUp = FALSE
+  bcn = <<[st |-> "pending", gen |-> 1], [st |-> "closed", gen |-> 1]>>
+  drvLive = FALSE
+
+State 8 [Provision]
+  gen = 2
+
+State 9 [VmStart]
+  vmGen = 2
+  vmUp = TRUE
+  drvLive = TRUE
+
+State 10 [step]
+  bcn = <<[st |-> "reading", gen |-> 1], [st |-> "closed", gen |-> 1]>>
+  bq = <<>>
+
+State 11 [VmStop]
+  vmUp = FALSE
+  drvLive = FALSE
+
+-> stutters forever in State 11

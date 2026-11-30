@@ -1075,7 +1075,8 @@ module cid_lease {
   // a workload waiting to be placed (`wait`, or `ended` with `retry`) is eventually placed: serve restarts are bounded
   // (BOOTS), boot reclamation progresses (weak fairness on Reclaim and Restart), a held teardown completes (weak fairness
   // on Release, which frees a predecessor lease that blocks the workload's next placement), and assign is strongly fair
-  // (the pool lock is shared)
+  // (the pool lock is shared). No fairness on `OrphanExit` (an orphan VMM's own exit, an environment action): boot
+  // reclamation kills the orphans, so placement does not wait for one to exit by itself (user ruling 2026-11-30).
   def waiting(a: int): bool = al.get(a).st == "wait" or (al.get(a).st == "ended" and al.get(a).retry)
   temporal EventuallyPlaced =
     and {
@@ -1083,7 +1084,6 @@ module cid_lease {
       ALLOCS.forall(a => weakFair(Release(a), (lease, al, g))),
       weakFair(Restart, (up, reclaimed, dev)),
       OFFS.powerset().forall(s => weakFair(Reclaim(s), (dev, reclaimed, up, g))),
-      OFFS.forall(o => weakFair(OrphanExit(o), dev)),
     }.implies(ALLOCS.forall(a => always((waiting(a) and (freeOffs != Set())).implies(
         eventually(not(waiting(a)) or freeOffs == Set())))))
   // decision 12: a held lease of an unreaped VMM is eventually released once the process is reaped (the device is

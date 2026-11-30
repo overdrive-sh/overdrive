@@ -596,7 +596,7 @@ safe_bugRemoveWaitAfterFreeQueued_fwd_safe_st = [ kind |-> "pair",
   unclassified |-> FALSE,
   delivered |-> 0 ]
 
-State 14: <safe_bugRemoveWaitAfterFreeQueued_fwd_safe_WRet line 966, col 3 to line 977, col 7 of module safe_bugRemoveWaitAfterFreeQueued>
+State 14: <safe_bugRemoveWaitAfterFreeQueued_fwd_safe_WsEnter line 348, col 3 to line 358, col 8 of module safe_bugRemoveWaitAfterFreeQueued>
 safe_bugRemoveWaitAfterFreeQueued_fwd_safe_st = [ kind |-> "pair",
   cb |-> [s |-> "ovr", t |-> "ovr"],
   ud |-> [s |-> "P", t |-> "P"],
@@ -606,7 +606,7 @@ safe_bugRemoveWaitAfterFreeQueued_fwd_safe_st = [ kind |-> "pair",
   lk |-> "none",
   pend |-> TRUE,
   dis |-> FALSE,
-  wrun |-> "idle",
+  wrun |-> "ret",
   wprog |-> <<>>,
   oprog |-> <<>>,
   pst |-> "live",
@@ -636,13 +636,13 @@ safe_bugRemoveWaitAfterFreeQueued_fwd_safe_st = [ kind |-> "pair",
   faults |-> 0,
   needUnhook |-> FALSE,
   wqe |-> TRUE,
-  ws |-> "called",
+  ws |-> "entry",
   uaf |-> FALSE,
   recursed |-> FALSE,
   unclassified |-> FALSE,
   delivered |-> 0 ]
 
-State 15: <safe_bugRemoveWaitAfterFreeQueued_fwd_safe_WsEnter line 348, col 3 to line 358, col 8 of module safe_bugRemoveWaitAfterFreeQueued>
+State 15: <safe_bugRemoveWaitAfterFreeQueued_fwd_safe_WRet line 966, col 3 to line 977, col 7 of module safe_bugRemoveWaitAfterFreeQueued>
 safe_bugRemoveWaitAfterFreeQueued_fwd_safe_st = [ kind |-> "pair",
   cb |-> [s |-> "ovr", t |-> "ovr"],
   ud |-> [s |-> "P", t |-> "P"],

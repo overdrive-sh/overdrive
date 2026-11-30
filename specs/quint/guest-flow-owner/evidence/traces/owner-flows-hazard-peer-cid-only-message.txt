@@ -12,6 +12,7 @@ State 1
   toHostAbort = {}
   toHostRefused = {}
   bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  sup = FALSE
   toGuestAbort = {}
   heldByOther = FALSE
   conf_step = [InitWith |-> [o |-> "g"]]
@@ -22,8 +23,10 @@ State 1
   badPaired = FALSE
   abortDiscarded = {}
   gen = 0
+  att = "none"
   sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
   bq = <<>>
+  dlExp = FALSE
   toHostPaired = {}
   dl = [ res |-> <<"none">>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE ]
   gSess = 0

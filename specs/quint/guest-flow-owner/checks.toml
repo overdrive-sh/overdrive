@@ -56,19 +56,6 @@ ci = false
 timeout_secs = 3600
 
 [[check]]
-name = "owner-flows-guest-half-ends"
-spec = "owner_flows.qnt"
-main = "flows_one"
-temporal = "GuestHalfEnds"
-backend = "tlc"
-expect = "holds"
-ci = false
-# U-5 + K-A4: a guest TcpAccept half (accepted, or still in the guest's accept queue) whose host side closed is
-# eventually torn down. The property mentions the host-opened flow only, so it is checked on the one-flow instance
-# `flows_one` (one guest-opened flow, one host-opened flow), not on `flows_ok` (15.1 M states, 53 min, 10 GB heap)
-timeout_secs = 1800
-
-[[check]]
 name = "owner-flows-witness-phantom-connect"
 spec = "owner_flows.qnt"
 main = "flows_ok"
@@ -119,30 +106,21 @@ max_steps = 14
 expect = "violation"
 ci = false
 
-# (ATTR-TOKEN, D18a) a provisioned launch whose guest keeps reconnecting eventually holds a live session.
+# (ATTR-TOKEN, ATTR-LIVE-CLAIM, D18a) every control connection that reaches the host is resolved (live, closed, or its
+# loss processed), under fairness of the HOST's session steps only. The earlier property SessionBecomesLive (a launch whose
+# guest keeps reconnecting eventually holds a live session) held only under fairness of the guest's actions, which Overdrive
+# cannot promise (user ruling 2026-11-30); it is retired.
 # Checked on instance flows_sess (2 control connections, 2 launches; NO guest-opened flows, NO dial slots):
 # the property mentions sessions only, and the full flows_ok instance (15.1M states) does not finish
 # its liveness check in 900 s. The flow / dial parts do not gate session steps (session loss aborts them
 # in the same atomic step), so removing them drops no session interleaving.
 [[check]]
-name = "owner-flows-session-becomes-live"
+name = "owner-flows-session-connections-resolve"
 spec = "owner_flows.qnt"
 main = "flows_sess"
-temporal = "SessionBecomesLive"
+temporal = "SessionConnectionsResolve"
 backend = "tlc"
 expect = "holds"
-ci = true
-
-# K-A5S dropped (environment variant): the guest owner never observes the end of the control connection it holds
-# (D-UP-8: it re-opens only after observing the loss), so after the launch's session is refused or lost the launch
-# never holds a live session again. Teeth for SessionBecomesLive, on its own instance flows_sess
-[[check]]
-name = "owner-flows-sess-env-guest-misses-session-loss"
-spec = "hazard/owner_flows_session_hazards.qnt"
-main = "flows_sess_envGuestMissesSessionLoss"
-temporal = "SessionBecomesLive"
-backend = "tlc"
-expect = "violation"
 ci = true
 
 [[check]]
@@ -170,7 +148,7 @@ ci = true
 # Beacon (VM driver, port 1234; ADR-0157, ATTR-TOKEN, ATTR-LIVE-CLAIM): instance `flows_beacon`. READY is
 # read, then compared with the live launch's token and the beacon claim taken in one step; driver.stop ends
 # liveness, closes the beacon session and releases the claim in one step, before pool.release. Prediction:
-# the three invariants and ReadyReleased hold
+# the three invariants and BeaconConnectionsResolve hold
 [[check]]
 name = "owner-flows-beacon-current-launch"
 spec = "owner_flows.qnt"
@@ -199,15 +177,14 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "owner-flows-beacon-ready-released"
+name = "owner-flows-beacon-connections-resolve"
 spec = "owner_flows.qnt"
 main = "flows_beacon"
-temporal = "ReadyReleased"
+temporal = "BeaconConnectionsResolve"
 backend = "tlc"
 expect = "holds"
 ci = true
 
-# D-UP-8, D-UP-9
 [[check]]
 name = "owner-flows-run-ok-guest-reopens-session-only-after-observing-its-loss"
 spec = "owner_flows.qnt"
@@ -485,15 +462,6 @@ main = "flows_beacon_conf"
 run = "VmDeathClosesUnreadBeaconConnection"
 backend = "evaluator"
 expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-hazard-no-accepted-watch"
-spec = "hazard/owner_flows_hazards.qnt"
-main = "flows_bugNoAcceptedWatch"
-temporal = "GuestHalfEnds"
-backend = "tlc"
-expect = "violation"
 ci = true
 
 [[check]]
@@ -2142,16 +2110,6 @@ ci = false
 timeout_secs = 1800
 
 [[check]]
-name = "udp-slots-release-liveness"
-spec = "udp_slots.qnt"
-main = "slots_live"
-temporal = "ReleasedSlotBecomesFree"
-backend = "tlc"
-expect = "holds"
-ci = false
-timeout_secs = 1800
-
-[[check]]
 name = "udp-slots-hazard-claim-split"
 spec = "hazard/udp_slots_hazards.qnt"
 main = "slots_bugClaimSplit"
@@ -2198,15 +2156,6 @@ main = "slots_bugKeepFramesOnEnd"
 invariant = "NoReassociationWithoutNewDatagram"
 backend = "apalache"
 max_steps = 12
-expect = "violation"
-ci = true
-
-[[check]]
-name = "udp-slots-hazard-no-audit-fairness"
-spec = "hazard/udp_slots_hazards.qnt"
-main = "slots_liveTeeth"
-temporal = "NoAuditFairness"
-backend = "tlc"
 expect = "violation"
 ci = true
 
@@ -2419,15 +2368,195 @@ temporal = "EventuallyPlaced"
 backend = "tlc"
 expect = "violation"
 ci = true
-# ADR-0157 off: driver.stop does not release the beacon claim; the next launch's READY is held out and never released
+# ADR-0157 off: driver.stop does not release the beacon claim: a claim outlives its launch (BeaconCurrentLaunch; the liveness form
+# ReadyReleased held only under guest fairness and is retired)
 
 [[check]]
 name = "owner-flows-hazard-beacon-driver-stop-keeps-claim"
 spec = "hazard/owner_flows_beacon_hazards.qnt"
 main = "flows_bugDriverStopKeepsClaim"
-temporal = "ReadyReleased"
+invariant = "BeaconCurrentLaunch"
 backend = "tlc"
 expect = "violation"
+ci = true
+
+# ==== ACT-1: the shim's activation attempt (activate_guest_network). Instances: flows_att_a (candidate A: event-driven wait,
+# deadline backstop), flows_att_b (candidate B: bounded poll under the VM boot deadline, ended by supersession). Today's
+# loop is the hazard flows_att_today. Fairness: the shim's steps and the deadline timer only; the guest, the VMM's exit,
+# quiescence and the operator's stop have none.
+[[check]]
+name = "owner-flows-att-a-safety"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+invariant = "Safety"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-att-b-safety"
+spec = "owner_flows.qnt"
+main = "flows_att_b"
+invariant = "Safety"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-att-a-activation-attempt-ends"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+temporal = "ActivationAttemptEnds"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-att-b-activation-attempt-ends"
+spec = "owner_flows.qnt"
+main = "flows_att_b"
+temporal = "ActivationAttemptEnds"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+# TODAY's behaviour: the shim yields and retries on ControlSessionPending / QuiescenceLatched with no bound and no event.
+# Prediction: violated (a guest that never opens its session keeps the attempt, and the lane's tick, running forever)
+[[check]]
+name = "owner-flows-hazard-att-today-spins"
+spec = "hazard/owner_flows_activation_hazards.qnt"
+main = "flows_att_today"
+temporal = "ActivationAttemptEnds"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+# candidate A without the deadline: a hung guest with the VMM still up parks the shim forever. Prediction: violated
+[[check]]
+name = "owner-flows-hazard-att-a-without-deadline"
+spec = "hazard/owner_flows_activation_hazards.qnt"
+main = "flows_att_a_no_deadline"
+temporal = "ActivationAttemptEnds"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+# teeth for the host-resolution properties (a rule switched off)
+[[check]]
+name = "owner-flows-hazard-dead-loss-unprocessed"
+spec = "hazard/owner_flows_resolve_hazards.qnt"
+main = "flows_sess_bugDeadLossUnprocessed"
+temporal = "SessionConnectionsResolve"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "owner-flows-hazard-beacon-read-stalls"
+spec = "hazard/owner_flows_resolve_hazards.qnt"
+main = "flows_beacon_bugReadStalls"
+temporal = "BeaconConnectionsResolve"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-activation-succeeds-when-the-session-is-already-live"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+run = "ActivationSucceedsWhenTheSessionIsAlreadyLive"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-b-activation-succeeds-when-the-session-is-already-live"
+spec = "owner_flows.qnt"
+main = "flows_att_b"
+run = "ActivationSucceedsWhenTheSessionIsAlreadyLive"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-activation-ends-when-the-guest-never-opens-its-session"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+run = "ActivationEndsWhenTheGuestNeverOpensItsSession"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-b-activation-ends-when-the-guest-never-opens-its-session"
+spec = "owner_flows.qnt"
+main = "flows_att_b"
+run = "ActivationEndsWhenTheGuestNeverOpensItsSession"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-activation-ends-when-quiescence-is-never-lifted"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+run = "ActivationEndsWhenQuiescenceIsNeverLifted"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-b-activation-ends-when-quiescence-is-never-lifted"
+spec = "owner_flows.qnt"
+main = "flows_att_b"
+run = "ActivationEndsWhenQuiescenceIsNeverLifted"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-activation-activates-when-the-session-opens-within-the-bound"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+run = "ActivationActivatesWhenTheSessionOpensWithinTheBound"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-b-activation-activates-when-the-session-opens-within-the-bound"
+spec = "owner_flows.qnt"
+main = "flows_att_b"
+run = "ActivationActivatesWhenTheSessionOpensWithinTheBound"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-activation-is-withdrawn-when-the-launch-is-superseded"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+run = "ActivationIsWithdrawnWhenTheLaunchIsSuperseded"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-b-activation-is-withdrawn-when-the-launch-is-superseded"
+spec = "owner_flows.qnt"
+main = "flows_att_b"
+run = "ActivationIsWithdrawnWhenTheLaunchIsSuperseded"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-parked-activation-ends-when-the-vmm-exits"
+spec = "owner_flows.qnt"
+main = "flows_att_a"
+run = "ParkedActivationEndsWhenTheVmmExits"
+backend = "evaluator"
+expect = "holds"
 ci = true
 
 # ==== fwd_safe: the forwarder's pair lifecycle at its lock and RCU boundaries (EVMOD-SAFE, ADR-0204), the wakeups of

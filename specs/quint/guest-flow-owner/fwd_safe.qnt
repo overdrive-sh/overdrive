@@ -566,8 +566,9 @@ module fwd_safe {
 
   // ------------------------------------------------------------------ liveness (TLC)
   // Fairness of the system: every callback step, every work-item and free step, the sweep once started, a control
-  // call once it holds a pointer, the owner's steps and record read, and the far reader (it reads what it is given).
-  // NOT the vsock peer's writes and FIN, the sweep's start, the control calls' start or the release. Every action is
+  // call once it holds a pointer, and the owner's steps and record read.
+  // NOT the vsock peer's writes and FIN, the sweep's start, the control calls' start or the release, and NOT the far
+  // reader's reads (a workload: an environment action, user ruling 2026-11-30; `canRead` is not in `sysEnabled`). Every action is
   // taken only finitely often on the liveness instances (bounded units, events, faults), so every behaviour ends in
   // stuttering and weak fairness is "eventually, always, none of them is enabled" (as in fwd_pair).
   val sysEnabled: bool = or {
@@ -576,23 +577,29 @@ module fwd_safe {
     canWRet(st), canWStep(st), canOStep(st),
     canRcuGp(st), canFreeCancel(st), canFreeFlush(st), canFreeRemoveWait(st), canFreeDone(st),
     canWsEnter(st), canWsLeave(st),
-    canSwStateCont(st), canSwErrCont(st), canSwReport(st), canSwUnlock(st), canCtlUnlock(st), canCtlQueue(st), canTakeEnd(st), canRead(st),
+    canSwStateCont(st), canSwErrCont(st), canSwReport(st), canSwUnlock(st), canCtlUnlock(st), canCtlQueue(st), canTakeEnd(st),
   }
   temporal fair = eventually(always(not(sysEnabled)))
   // the flow was cut by an abort (its queued units are discarded with it)
   val cut: bool = st.cause.in(Set("SocketError", "Unclassified", "Detached", "Release"))
   val inflight: int = st.sq + st.tq
-  // Forwarding / ADR-0183: every unit the peer wrote is eventually read by the far reader, unless the flow is cut
-  temporal EveryUnitDelivered = fair.implies(always((inflight > 0).implies(eventually(inflight == 0 or cut))))
-  // Forwarding, "Why it is bounded": a pair stalled on a full target resumes once the reader reads (sk_write_space),
-  // (its wait-queue entry), and a pair whose source received data runs (sk_data_ready) — both sides never wait for ever
-  temporal StalledPairResumes = fair.implies(always((st.sq > 0 and st.tq == W).implies(eventually(st.sq == 0 or cut))))
+  // Forwarding / ADR-0183: a unit queued at the source is eventually handed to the target, unless the flow is cut or the
+  // target was found full (a full target drains only when the far reader reads, which nothing promises). This is the
+  // pair whose source received data running (sk_data_ready)
+  temporal EveryUnitDelivered =
+    fair.implies(always((st.sq > 0 and not(st.nospace)).implies(eventually(st.sq == 0 or st.nospace or cut))))
+  // Forwarding, "Why it is bounded": once the far reader reads from a full target, the write-space wake
+  // (sk_write_space, through the pair's wait-queue entry) runs the pair and it hands the stalled unit on. Conditional on
+  // the read, which is the environment's and has no fairness
+  temporal StalledPairResumes = fair.implies(always((st.ws != "none").implies(eventually(st.sq == 0 or cut))))
   // EVMOD-REC: an end eventually produces its record (none at release), and the requested abort takes effect
   temporal EndProducesRecord = fair.implies(always((st.pst != "live").implies(eventually(st.rec != "none" or st.relReq))))
   // EVMOD-REC / EVMOD-END: an end that reaches the socket — the peer's 0x2 (sk_state_change) or the orphan sweep
-  // (sk_error_report) — eventually yields the pair's (watch's) end record, unless the context was released
+  // (sk_error_report) — eventually yields the pair's (watch's) end record, unless the context was released, or the end
+  // waits behind a unit the full target holds (`nospace`: it drains only when the far reader reads, which nothing promises)
   temporal SocketEndYieldsRecord =
-    fair.implies(always((st.peerFin or st.sw.in(Set("report", "done"))).implies(eventually(st.rec != "none" or st.relReq))))
+    fair.implies(always((st.peerFin or st.sw.in(Set("report", "done"))).implies(
+      eventually(st.rec != "none" or st.relReq or st.nospace))))
   temporal RequestedAbortEnds = fair.implies(always(st.abortReq.implies(eventually(st.pst != "live"))))
   // EVMOD-SAFE rule 3: an ended pair (watch) is eventually freed
   temporal EndedStateFreed = fair.implies(always((st.pst != "live").implies(eventually(st.pst == "freed"))))

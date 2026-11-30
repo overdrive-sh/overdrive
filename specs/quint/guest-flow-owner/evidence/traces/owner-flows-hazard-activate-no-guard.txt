@@ -30,6 +30,9 @@ State 1
   bHeldByOther = false
   act = "none"
   badAct = false
+  att = "none"
+  sup = false
+  dlExp = false
   gSess = 0
   conf_step = InitWith({ o: "g" })
 

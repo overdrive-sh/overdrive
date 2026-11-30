@@ -3,8 +3,10 @@ State 1: <Initial predicate>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 0
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -17,6 +19,7 @@ State 1: <Initial predicate>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
@@ -36,13 +39,15 @@ State 1: <Initial predicate>
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 2: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 1199, col 3 to line 1232, col 51 of module flows_bugBeaconPeerCidOnly>
+State 2: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 820, col 3 to line 859, col 61 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 0
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -55,6 +60,7 @@ State 2: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 1199, col 3 to l
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
@@ -74,13 +80,15 @@ State 2: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 1199, col 3 to l
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 3: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 757, col 3 to line 798, col 53 of module flows_bugBeaconPeerCidOnly>
+State 3: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 865, col 3 to line 906, col 53 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 1
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -93,6 +101,7 @@ State 3: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 757, col 3 to line
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
@@ -112,13 +121,15 @@ State 3: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 757, col 3 to line
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 4: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3867, col 58 of module flows_bugBeaconPeerCidOnly>
+State 4: <flows_bugBeaconPeerCidOnly_owner_flows_step line 4184, col 9 to line 4185, col 58 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 1
-/\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -131,15 +142,16 @@ State 4: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
-/\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<1>>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
 /\ flows_bugBeaconPeerCidOnly_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
   tout |-> {},
   earlyDl |-> FALSE,
   lateReply |-> FALSE ]
-/\ flows_bugBeaconPeerCidOnly_owner_flows_drvLive = TRUE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_drvLive = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostAbort = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
@@ -150,13 +162,56 @@ State 4: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 5: <flows_bugBeaconPeerCidOnly_owner_flows_VmStop line 804, col 3 to line 1001, col 53 of module flows_bugBeaconPeerCidOnly>
+State 5: <flows_bugBeaconPeerCidOnly_owner_flows_step line 4184, col 9 to line 4185, col 58 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 1
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_quiesced = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_readyCross = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_crossMsg = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_alloc = "Provisioned"
+/\ flows_bugBeaconPeerCidOnly_owner_flows_gen = 1
+/\ flows_bugBeaconPeerCidOnly_owner_flows_toGuestAbort = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = TRUE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
+/\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<1>>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dl = [ res |-> <<"none">>,
+  adm |-> {},
+  tout |-> {},
+  earlyDl |-> FALSE,
+  lateReply |-> FALSE ]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_drvLive = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_badPaired = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_hf = <<[st |-> "none", gen |-> 0]>>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_heldByOther = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_act = "none"
+/\ flows_bugBeaconPeerCidOnly_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
+   [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
+
+State 6: <flows_bugBeaconPeerCidOnly_owner_flows_VmStop line 912, col 3 to line 1109, col 53 of module flows_bugBeaconPeerCidOnly>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 1
+/\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
+/\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
+/\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -169,6 +224,7 @@ State 5: <flows_bugBeaconPeerCidOnly_owner_flows_VmStop line 804, col 3 to line 
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<1>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
@@ -188,13 +244,15 @@ State 5: <flows_bugBeaconPeerCidOnly_owner_flows_VmStop line 804, col 3 to line 
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 6: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 1199, col 3 to line 1232, col 51 of module flows_bugBeaconPeerCidOnly>
+State 7: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 820, col 3 to line 859, col 61 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 1
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -207,6 +265,7 @@ State 6: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 1199, col 3 to l
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<1>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
@@ -226,13 +285,15 @@ State 6: <flows_bugBeaconPeerCidOnly_owner_flows_Provision line 1199, col 3 to l
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 7: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 757, col 3 to line 798, col 53 of module flows_bugBeaconPeerCidOnly>
+State 8: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 865, col 3 to line 906, col 53 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 2
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -245,6 +306,7 @@ State 7: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 757, col 3 to line
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<1>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
@@ -264,13 +326,15 @@ State 7: <flows_bugBeaconPeerCidOnly_owner_flows_VmStart line 757, col 3 to line
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 8: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3867, col 58 of module flows_bugBeaconPeerCidOnly>
+State 9: <flows_bugBeaconPeerCidOnly_owner_flows_step line 4184, col 9 to line 4185, col 58 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 2
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "reading", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 0
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -283,6 +347,7 @@ State 8: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0
@@ -302,13 +367,15 @@ State 8: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_badAct = FALSE
 
-State 9: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3867, col 58 of module flows_bugBeaconPeerCidOnly>
+State 10: <flows_bugBeaconPeerCidOnly_owner_flows_step line 4184, col 9 to line 4185, col 58 of module flows_bugBeaconPeerCidOnly>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_resurrected = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmGen = 2
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bcn = <<[st |-> "live", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bclaim = 1
+/\ flows_bugBeaconPeerCidOnly_owner_flows_sup = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostPaired = {}
+/\ flows_bugBeaconPeerCidOnly_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_phantom = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_gSess = 0
@@ -321,6 +388,7 @@ State 9: <flows_bugBeaconPeerCidOnly_owner_flows_step line 3866, col 9 to line 3
 /\ flows_bugBeaconPeerCidOnly_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconPeerCidOnly_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_bugBeaconPeerCidOnly_owner_flows_att = "none"
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconPeerCidOnly_owner_flows_bq = <<>>
 /\ flows_bugBeaconPeerCidOnly_owner_flows_claim = 0

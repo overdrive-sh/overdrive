@@ -1,4 +1,4 @@
-# owner-flows-hazard-beacon-driver-stop-keeps-claim: counterexample, 15 state(s) (from the TLC trace)
+# owner-flows-hazard-beacon-driver-stop-keeps-claim: counterexample, 7 state(s) (from the TLC trace)
 
 State 1
   resurrected = FALSE
@@ -8,6 +8,7 @@ State 1
   toHostRefused = {}
   bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
   drvLive = FALSE
+  sup = FALSE
   bHeldByOther = FALSE
   badPaired = FALSE
   alloc = "Absent"
@@ -18,6 +19,7 @@ State 1
   sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
   gen = 0
   bclaim = 0
+  att = "none"
   crossMsg = FALSE
   flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE], [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
   phantom = FALSE
@@ -31,6 +33,7 @@ State 1
   dl = [ res |-> <<"none">>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE ]
   heldByOther = FALSE
   readyCross = FALSE
+  dlExp = FALSE
   gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
 
 State 2 [Provision]
@@ -58,36 +61,3 @@ State 7 [VmStop]
   bcn = <<[st |-> "closed", gen |-> 1], [st |-> "none", gen |-> 0]>>
   drvLive = FALSE
   vmUp = FALSE
-
-State 8 [Provision]
-  gen = 2
-
-State 9 [VmStart]
-  drvLive = TRUE
-  vmGen = 2
-  vmUp = TRUE
-
-State 10 [step]
-  bcn = <<[st |-> "closed", gen |-> 1], [st |-> "pending", gen |-> 2]>>
-  bq = <<2>>
-
-State 11 [step]
-  bcn = <<[st |-> "closed", gen |-> 1], [st |-> "reading", gen |-> 2]>>
-  bq = <<>>
-
-State 12 [step]
-  bcn = <<[st |-> "closed", gen |-> 1], [st |-> "closed", gen |-> 2]>>
-  bHeldByOther = TRUE
-
-State 13 [step]
-  bcn = <<[st |-> "pending", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-  bq = <<1>>
-
-State 14 [step]
-  bcn = <<[st |-> "reading", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-  bq = <<>>
-
-State 15 [step]
-  bcn = <<[st |-> "closed", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-
--> loops back to State 13

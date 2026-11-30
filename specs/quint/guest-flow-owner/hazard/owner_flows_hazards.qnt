@@ -1,7 +1,7 @@
 // -*- mode: Bluespec; -*-
 // Hazard / teeth instances of owner_flows (../owner_flows.qnt): one per design decision, the design with ONE rule
 // switched off (OFF) on the instance (CFG) that carries the rule. Expected verdicts are in ../checks.toml.
-// This file: CFG "core" (control sessions, flows, host-opened dials) and "one" (the instance of GuestHalfEnds). The
+// This file: CFG "core" (control sessions, flows, host-opened dials). The
 // admission, beacon and session hazards are in their own files (one file per group keeps the compiled IR of each within
 // the Apalache server heap).
 
@@ -23,6 +23,3 @@ module flows_bugDialNoAdmission { import owner_flows(OFF = Set("dialNoAdmission"
 // INB-1: GUEST_DIAL_PAIRING_DEADLINE not above GUEST_INBOUND_CONNECT_TIMEOUT: the owner may abandon a dial the guest can
 // still answer
 module flows_bugOwnerDeadlineShorter { import owner_flows(OFF = Set("ownerDeadlineShorter"), CFG = "core", REC = false).* from "../owner_flows" }
-// DG-5-E off, on the instance GuestHalfEnds is checked on: an accepted, unattached V_g is not watched for terminal
-// readiness (the host's close of V_h and an error on it go unnoticed until the flow is attached)
-module flows_bugNoAcceptedWatch { import owner_flows(OFF = Set("noAcceptedWatch"), CFG = "one", REC = false).* from "../owner_flows" }

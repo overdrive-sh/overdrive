@@ -1,0 +1,94 @@
+# owner-flows-hazard-att-today-spins: counterexample, 16 state(s) (from the TLC trace)
+
+State 1
+  toGuestAbort = {}
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  flows = << >>
+  gen = 0
+  bq = <<>>
+  vmGen = 0
+  dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
+  readyCross = FALSE
+  drvLive = FALSE
+  att = "none"
+  toHostRefused = {}
+  gf = << >>
+  vmUp = FALSE
+  hf = << >>
+  dlExp = FALSE
+  conf_step = [InitWith |-> [o |-> "g"]]
+  gSess = 0
+  toHostAbort = {}
+  act = "none"
+  badPaired = FALSE
+  quiesced = FALSE
+  alloc = "Absent"
+  heldByOther = FALSE
+  toHostPaired = {}
+  crossMsg = FALSE
+  resurrected = FALSE
+  badAct = FALSE
+  claim = 0
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  phantom = FALSE
+  bHeldByOther = FALSE
+  sup = FALSE
+  abortDiscarded = {}
+  bclaim = 0
+
+State 2 [Provision]
+  gen = 1
+  alloc = "Provisioned"
+
+State 3 [VmStart]
+  vmGen = 1
+  vmUp = TRUE
+
+State 4 [Teardown]
+  alloc = "Retiring"
+
+State 5 [step]
+  sess = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
+  gSess = 1
+
+State 6 [VmStop]
+  vmUp = FALSE
+  gSess = 0
+
+State 7 [Release]
+  alloc = "Absent"
+
+State 8 [step]
+  sess = <<[st |-> "closed", gen |-> 1], [st |-> "none", gen |-> 0]>>
+
+State 9 [Provision]
+  gen = 2
+  alloc = "Provisioned"
+
+State 10 [step]
+  sup = TRUE
+
+State 11 [VmStart]
+  vmGen = 2
+  vmUp = TRUE
+
+State 12 [step]
+  att = "ready"
+
+State 13 [step]
+  sess = <<[st |-> "closed", gen |-> 1], [st |-> "pending", gen |-> 2]>>
+  gSess = 2
+
+State 14 [step]
+  sess = <<[st |-> "closed", gen |-> 1], [st |-> "reading", gen |-> 2]>>
+
+State 15 [VmStop]
+  sess = <<[st |-> "closed", gen |-> 1], [st |-> "closed", gen |-> 2]>>
+  vmUp = FALSE
+  gSess = 0
+
+State 16 [ActivatePending]
+  att = "refusedP"
+  act = "ControlSessionPending"
+
+-> loops back to State 15

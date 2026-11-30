@@ -6,7 +6,7 @@
 
   1) lease_conf_ok::cid_lease::CrashIsEnabledInThe325WindowWithoutTheGuard:
        Error [QNT508]: Cannot continue to "expect"
-        at /home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/specs/quint/guest-flow-owner/cid_lease.qnt:1002:53
+        at /home/ubuntu/overdrive-worktrees/46b6a2583c45039ddf9f13c82b8b78bf44f61060e58aea68e8cccf815dbddb6e/specs/quint/guest-flow-owner/cid_lease.qnt:1002:53
         1002:   run CrashIsEnabledInThe325WindowWithoutTheGuard = init
                                                                   ^^^^
         1003:     .then(Assign(1)).then(Launch(1)).then(Stop(1)).then(Release(1)).expect(Safety and st(1) == "done")
@@ -17,9 +17,9 @@
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
         1006:     .then(Crash).expect(Safety and not(up) and st(1) == "wait")
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    Use --seed=0x94427001136cb5d7 --match=lease_conf_ok::cid_lease::CrashIsEnabledInThe325WindowWithoutTheGuard to repeat.
+    Use --seed=0x58fd1cda7f53bf64 --match=lease_conf_ok::cid_lease::CrashIsEnabledInThe325WindowWithoutTheGuard to repeat.
 
 
   Use --verbosity=3 to show executions.
-  Further debug with: quint test --verbosity=3 /home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/specs/quint/guest-flow-owner/cid_lease.qnt
+  Further debug with: quint test --verbosity=3 /home/ubuntu/overdrive-worktrees/46b6a2583c45039ddf9f13c82b8b78bf44f61060e58aea68e8cccf815dbddb6e/specs/quint/guest-flow-owner/cid_lease.qnt
 error: Tests failed

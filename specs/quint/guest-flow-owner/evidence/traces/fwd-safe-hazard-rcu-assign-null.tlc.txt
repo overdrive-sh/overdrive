@@ -274,18 +274,18 @@ safe_bugRcuAssignNull_fwd_safe_st = [ kind |-> "pair",
   unclassified |-> FALSE,
   delivered |-> 0 ]
 
-State 7: <safe_bugRcuAssignNull_fwd_safe_WStep line 1203, col 3 to line 1222, col 8 of module safe_bugRcuAssignNull>
+State 7: <safe_bugRcuAssignNull_fwd_safe_Dispatch line 1051, col 3 to line 1081, col 49 of module safe_bugRcuAssignNull>
 safe_bugRcuAssignNull_fwd_safe_st = [ kind |-> "pair",
   cb |-> [s |-> "ovr", t |-> "ovr"],
-  ud |-> [s |-> "null", t |-> "P"],
+  ud |-> [s |-> "P", t |-> "P"],
   inv |->
-      [ s |-> [ph |-> "called", ev |-> "data"],
+      [ s |-> [ph |-> "ovr", ev |-> "data"],
         t |-> [ph |-> "called", ev |-> "rx"] ],
   lk |-> "rx",
   pend |-> FALSE,
   dis |-> FALSE,
   wrun |-> "end",
-  wprog |-> <<"rs", "wt", "ut", "rt", "idrec", "free">>,
+  wprog |-> <<"us", "rs", "wt", "ut", "rt", "idrec", "free">>,
   oprog |-> <<>>,
   pst |-> "ending",
   cause |-> "Detached",
@@ -320,7 +320,7 @@ safe_bugRcuAssignNull_fwd_safe_st = [ kind |-> "pair",
   unclassified |-> FALSE,
   delivered |-> 0 ]
 
-State 8: <safe_bugRcuAssignNull_fwd_safe_Dispatch line 1051, col 3 to line 1081, col 49 of module safe_bugRcuAssignNull>
+State 8: <safe_bugRcuAssignNull_fwd_safe_WStep line 1203, col 3 to line 1222, col 8 of module safe_bugRcuAssignNull>
 safe_bugRcuAssignNull_fwd_safe_st = [ kind |-> "pair",
   cb |-> [s |-> "ovr", t |-> "ovr"],
   ud |-> [s |-> "null", t |-> "P"],

@@ -3,6 +3,7 @@ State 1: <Initial predicate>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bq = <<>>
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_sup = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_vmUp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -18,6 +19,7 @@ State 1: <Initial predicate>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_heldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gen = 0
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_att = "none"
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_quiesced = FALSE
@@ -30,17 +32,19 @@ State 1: <Initial predicate>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bclaim = 0
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toGuestAbort = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gSess = 0
 
-State 2: <flows_bugBeaconNoLiveRecheck_owner_flows_Provision line 1215, col 3 to line 1248, col 53 of module flows_bugBeaconNoLiveRecheck>
+State 2: <flows_bugBeaconNoLiveRecheck_owner_flows_Provision line 836, col 3 to line 875, col 63 of module flows_bugBeaconNoLiveRecheck>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bq = <<>>
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_sup = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_vmUp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -56,6 +60,7 @@ State 2: <flows_bugBeaconNoLiveRecheck_owner_flows_Provision line 1215, col 3 to
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_heldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gen = 1
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_att = "none"
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_quiesced = FALSE
@@ -68,17 +73,19 @@ State 2: <flows_bugBeaconNoLiveRecheck_owner_flows_Provision line 1215, col 3 to
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bclaim = 0
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toGuestAbort = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gSess = 0
 
-State 3: <flows_bugBeaconNoLiveRecheck_owner_flows_VmStart line 773, col 3 to line 814, col 55 of module flows_bugBeaconNoLiveRecheck>
+State 3: <flows_bugBeaconNoLiveRecheck_owner_flows_VmStart line 881, col 3 to line 922, col 55 of module flows_bugBeaconNoLiveRecheck>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bq = <<>>
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_sup = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -94,6 +101,7 @@ State 3: <flows_bugBeaconNoLiveRecheck_owner_flows_VmStart line 773, col 3 to li
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_heldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gen = 1
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_att = "none"
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_quiesced = FALSE
@@ -106,17 +114,19 @@ State 3: <flows_bugBeaconNoLiveRecheck_owner_flows_VmStart line 773, col 3 to li
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bclaim = 0
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toGuestAbort = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gSess = 0
 
-State 4: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line 3883, col 60 of module flows_bugBeaconNoLiveRecheck>
+State 4: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 4201, col 9 to line 4202, col 60 of module flows_bugBeaconNoLiveRecheck>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bcn = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bq = <<1>>
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_sup = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -132,6 +142,7 @@ State 4: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_heldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gen = 1
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_att = "none"
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_quiesced = FALSE
@@ -144,17 +155,19 @@ State 4: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bclaim = 0
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toGuestAbort = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gSess = 0
 
-State 5: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line 3883, col 60 of module flows_bugBeaconNoLiveRecheck>
+State 5: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 4201, col 9 to line 4202, col 60 of module flows_bugBeaconNoLiveRecheck>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bcn = <<[st |-> "reading", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bq = <<>>
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_sup = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -170,6 +183,7 @@ State 5: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_heldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gen = 1
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_att = "none"
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_quiesced = FALSE
@@ -182,17 +196,19 @@ State 5: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bclaim = 0
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toGuestAbort = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gSess = 0
 
-State 6: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line 3883, col 60 of module flows_bugBeaconNoLiveRecheck>
+State 6: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 4201, col 9 to line 4202, col 60 of module flows_bugBeaconNoLiveRecheck>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bcn = <<[st |-> "reading", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bq = <<>>
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_sup = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -208,6 +224,7 @@ State 6: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_heldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gen = 1
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_att = "none"
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_quiesced = FALSE
@@ -220,17 +237,19 @@ State 6: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bclaim = 0
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toGuestAbort = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gSess = 0
 
-State 7: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line 3883, col 60 of module flows_bugBeaconNoLiveRecheck>
+State 7: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 4201, col 9 to line 4202, col 60 of module flows_bugBeaconNoLiveRecheck>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bcn = <<[st |-> "live", gen |-> 1], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bHeldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_badPaired = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bq = <<>>
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_sup = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_vmUp = TRUE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -246,6 +265,7 @@ State 7: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_heldByOther = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_gen = 1
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_resurrected = FALSE
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_att = "none"
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
    [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_quiesced = FALSE
@@ -258,6 +278,7 @@ State 7: <flows_bugBeaconNoLiveRecheck_owner_flows_step line 3882, col 9 to line
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_abortDiscarded = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostAbort = {}
+/\ flows_bugBeaconNoLiveRecheck_owner_flows_dlExp = FALSE
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_toHostRefused = {}
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_bugBeaconNoLiveRecheck_owner_flows_bclaim = 1

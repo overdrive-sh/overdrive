@@ -1,6 +1,7 @@
 # owner-flows-hazard-no-claim-recheck-held: counterexample, 14 state(s) (from the TLC trace)
 
 State 1
+  att = "none"
   conf_step = [InitWith |-> [o |-> "g"]]
   gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
   phantom = FALSE
@@ -21,6 +22,8 @@ State 1
   drvLive = FALSE
   bHeldByOther = FALSE
   bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  dlExp = FALSE
+  sup = FALSE
   crossMsg = FALSE
   sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
   gSess = 0

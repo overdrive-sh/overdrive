@@ -1,0 +1,109 @@
+# owner-flows-hazard-att-a-without-deadline: counterexample, 21 state(s) (from the TLC trace)
+
+State 1
+  hf = << >>
+  badAct = FALSE
+  gen = 0
+  att = "none"
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  alloc = "Absent"
+  bclaim = 0
+  claim = 0
+  phantom = FALSE
+  act = "none"
+  quiesced = FALSE
+  vmUp = FALSE
+  conf_step = [InitWith |-> [o |-> "g"]]
+  toHostPaired = {}
+  toHostRefused = {}
+  toHostAbort = {}
+  flows = << >>
+  badPaired = FALSE
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+  sup = FALSE
+  vmGen = 0
+  drvLive = FALSE
+  heldByOther = FALSE
+  bq = <<>>
+  abortDiscarded = {}
+  dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
+  toGuestAbort = {}
+  crossMsg = FALSE
+  resurrected = FALSE
+  dlExp = FALSE
+  readyCross = FALSE
+  bHeldByOther = FALSE
+  gf = << >>
+  gSess = 0
+
+State 2 [Provision]
+  gen = 1
+  alloc = "Provisioned"
+
+State 3 [Teardown]
+  alloc = "Retiring"
+
+State 4 [Release]
+  alloc = "Absent"
+
+State 5 [Provision]
+  gen = 2
+  alloc = "Provisioned"
+
+State 6 [VmStart]
+  vmUp = TRUE
+  vmGen = 2
+
+State 7 [step]
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 2]>>
+  gSess = 2
+
+State 8 [step]
+  att = "ready"
+
+State 9 [step]
+  sess = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+
+State 10 [step]
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+
+State 11 [step]
+  sess = <<[st |-> "live", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+  claim = 1
+
+State 12 [step]
+  sess = <<[st |-> "closed", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+  claim = 0
+
+State 13 [step]
+  quiesced = TRUE
+
+State 14 [ActivateQuiesced]
+  att = "refusedQ"
+  act = "QuiescenceLatched"
+
+State 15 [step]
+  act = "none"
+  quiesced = FALSE
+
+State 16 [step]
+  sess = <<[st |-> "closed", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+
+State 17 [step]
+  att = "parkedQ"
+
+State 18 [step]
+  sess = <<[st |-> "closed", gen |-> 2], [st |-> "live", gen |-> 2]>>
+  claim = 2
+
+State 19 [step]
+  att = "ready"
+
+State 20 [step]
+  sess = <<[st |-> "closed", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+  claim = 0
+
+State 21 [step]
+  gSess = 0
+
+-> loops back to State 12

@@ -13,9 +13,3 @@ module slots_bugIgnoreLatePaired { import udp_slots(OFF = Set("ignoreLatePaired"
 // U-2 / EVMOD-DGRAM off: Refused / Abort / the pairing deadline leaves the datagrams in the slot socket's queue (it is
 // not discarded at an end of association)
 module slots_bugKeepFramesOnEnd { import udp_slots(OFF = Set("keepFramesOnEnd"), CFG = "ok", REC = false).* from "../udp_slots" }
-// liveness teeth: no fairness on the audit — a lost sock_release report strands the slot
-module slots_liveTeeth {
-  import udp_slots(OFF = Set(), CFG = "live", REC = false).* from "../udp_slots"
-  temporal NoAuditFairness =
-    weakFair(releaseAny, slots).implies(always(anyOrphan.implies(eventually(not(anyOrphan)))))
-}
