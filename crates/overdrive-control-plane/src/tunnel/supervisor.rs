@@ -68,6 +68,12 @@ impl TunnelSupervisor {
         }
     }
 
+    /// The cancel token `shutdown` trips: every session waits on it at each
+    /// await (the dial, the upgrade wait, the pumps) and ends cooperatively.
+    pub(crate) fn cancel_token(&self) -> CancellationToken {
+        self.shared.cancel.clone()
+    }
+
     /// Number of live sessions.
     pub fn live_count(&self) -> usize {
         self.shared.admission.borrow().live

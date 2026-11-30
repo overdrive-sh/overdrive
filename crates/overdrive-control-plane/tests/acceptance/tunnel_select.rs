@@ -186,7 +186,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn a_pin_selects_exactly_that_instance_or_is_refused(
         specs in vec(spec_strategy(), 1..10),
         pick in 0_usize..10,
@@ -251,7 +250,6 @@ fn a_workload_with_no_rows_has_no_running_instance() {
 ///
 /// Contract shape: pure-function. Tier 1.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn pinning_with_no_rows_is_an_unrunning_allocation() {
     assert_eq!(
         select_tunnel_allocation(&[], &wl("herdr-box"), &node("n1"), Some(&alloc(0))),
@@ -264,7 +262,6 @@ fn pinning_with_no_rows_is_an_unrunning_allocation() {
 ///
 /// Contract shape: pure-function. Tier 1.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn pinning_another_workloads_instance_is_refused() {
     let rows = rows_of(&[Spec {
         workload: 1,

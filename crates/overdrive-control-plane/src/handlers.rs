@@ -15,7 +15,8 @@
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
@@ -24,11 +25,13 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use overdrive_core::aggregate::{
-    AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind,
+    AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind, scan_workload_intents,
 };
 use overdrive_core::api::describe::DescribeSpecOutput;
 use overdrive_core::ca::issued_certificate_row::{IssuedCertificateRow, IssuedFor};
-use overdrive_core::id::WorkloadId;
+use overdrive_core::dataplane::Proto;
+use overdrive_core::id::{AllocationId, WorkloadId};
+use overdrive_core::net::ListenPort;
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
 use overdrive_core::traits::intent_store::{PutOutcome, TxnOp};
 use overdrive_core::traits::observation_store::AllocState;
@@ -48,6 +51,9 @@ use crate::api::{
 use crate::AppState;
 use crate::api;
 use crate::error::ControlPlaneError;
+use crate::tunnel::session::{self, Session};
+use crate::tunnel::wire::TUNNEL_UPGRADE_TOKEN;
+use crate::tunnel::{TunnelRefusal, refusal_of_dial, select_tunnel_allocation};
 use overdrive_core::eval_broker::{Evaluation, EvaluationEligibility};
 
 /// The reconciler target of a workload: `workload/<id>`.
@@ -1689,7 +1695,6 @@ pub async fn gateway_status(
 ///
 /// Instance selection: the Running instance on this node with the greatest
 /// `updated_at`, ties by the greatest `AllocationId`; `alloc` pins one.
-// SCAFFOLD: true
 #[utoipa::path(
     get,
     path = "/v1/workloads/{id}/tunnel",
@@ -1709,12 +1714,128 @@ pub async fn gateway_status(
     ),
     tag = "workloads",
 )]
-#[allow(clippy::unused_async, clippy::needless_pass_by_value)]
 pub async fn tunnel_workload(
-    State(_state): State<AppState>,
-    Path(_workload_id): Path<String>,
-    Query(_query): Query<TunnelQuery>,
-    _request: axum::extract::Request,
-) -> Result<axum::response::Response, ControlPlaneError> {
-    panic!("RED scaffold: operator tunnel route is not implemented")
+    State(state): State<AppState>,
+    Path(workload_id_str): Path<String>,
+    Query(query): Query<TunnelQuery>,
+    mut request: axum::extract::Request,
+) -> Result<Response, ControlPlaneError> {
+    // Everything that can be refused is refused before selection and before
+    // any dial (C2): the protocol, then the three request fields.
+    require_tunnel_upgrade(&request)?;
+    let workload_id = parse_workload_id_path(&workload_id_str)?;
+    let port = ListenPort::new(query.port)
+        .map_err(|e| ControlPlaneError::Validation {
+            message: e.to_string(),
+            field: Some("port".to_owned()),
+        })?;
+    let pin = query
+        .alloc
+        .as_deref()
+        .map(AllocationId::new)
+        .transpose()
+        .map_err(|e| ControlPlaneError::Validation {
+            message: e.to_string(),
+            field: Some("alloc".to_owned()),
+        })?;
+
+    let declared = declared_tunnel_ports(&state, &workload_id).await?;
+    if !declared.contains(&port) {
+        return Err(TunnelRefusal::PortNotDeclared { declared: declared.into_iter().collect() }
+            .into());
+    }
+
+    // The row read is a hint; the owner's dial below is the authority on
+    // whether the selected allocation serves.
+    let rows = state.obs.alloc_status_rows().await?;
+    let alloc = select_tunnel_allocation(&rows, &workload_id, &state.node_id, pin.as_ref())?;
+
+    // The permit is held before the dial and until the session ends; every
+    // return below releases it, so a refusal leaves nothing held.
+    let permit = state.tunnels.admit()?;
+    let cancel = state.tunnels.cancel_token();
+    let stream = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Err(TunnelRefusal::Unavailable.into()),
+        dialled = state.guest_alloc_dial.dial_allocation(&alloc, port) => {
+            dialled.map_err(refusal_of_dial)?
+        }
+    };
+
+    // The `101` exists only now that the guest paired and the session was
+    // admitted. The upgrade resolves after the response is written; the
+    // session waits for it, together with the supervisor's cancel.
+    let response = Response::builder()
+        .status(axum::http::StatusCode::SWITCHING_PROTOCOLS)
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::UPGRADE, TUNNEL_UPGRADE_TOKEN)
+        .body(Body::empty())
+        .map_err(|e| ControlPlaneError::internal("operator tunnel upgrade response", e))?;
+    let upgrade = hyper::upgrade::on(&mut request);
+    session::spawn(Session { upgrade, stream, permit, cancel, clock: Arc::clone(&state.clock) });
+    Ok(response)
+}
+
+/// Refuses a request that is not HTTP/1.1 carrying `Upgrade:
+/// overdrive-tunnel/1` (`field = "upgrade"`), before any selection or dial.
+fn require_tunnel_upgrade(request: &axum::extract::Request) -> Result<(), ControlPlaneError> {
+    let lists = |name: header::HeaderName, token: &str| {
+        request.headers().get_all(name).iter().any(|value| {
+            value.to_str().is_ok_and(|list| {
+                list.split(',').any(|item| item.trim().eq_ignore_ascii_case(token))
+            })
+        })
+    };
+    if request.version() == axum::http::Version::HTTP_11
+        && lists(header::CONNECTION, "upgrade")
+        && lists(header::UPGRADE, TUNNEL_UPGRADE_TOKEN)
+    {
+        return Ok(());
+    }
+    Err(ControlPlaneError::Validation {
+        message: format!(
+            "the tunnel route needs HTTP/1.1 with `Connection: Upgrade` and \
+             `Upgrade: {TUNNEL_UPGRADE_TOKEN}`; upgrade the CLI"
+        ),
+        field: Some("upgrade".to_owned()),
+    })
+}
+
+/// The declared TCP listen ports of the VM Service `workload_id`, ascending
+/// and deduplicated. A workload that is not a Service is `NotVmService`; an
+/// unknown one is `NotFound`, naming the declared workloads.
+async fn declared_tunnel_ports(
+    state: &AppState,
+    workload_id: &WorkloadId,
+) -> Result<BTreeSet<ListenPort>, ControlPlaneError> {
+    let key = IntentKey::for_workload(workload_id);
+    let Some(bytes) = state.store.get(key.as_bytes()).await? else {
+        let declared = scan_workload_intents(state.store.as_ref(), &state.intent_redb_path)
+            .await?
+            .into_iter()
+            .map(|(_, intent)| match intent {
+                WorkloadIntent::Job(job) => job.id.to_string(),
+                WorkloadIntent::Service(service) => service.id.to_string(),
+                WorkloadIntent::Schedule(schedule) => schedule.id.to_string(),
+            })
+            .collect::<Vec<_>>();
+        return Err(ControlPlaneError::NotFound {
+            resource: format!(
+                "{}: no such workload; declared workloads: {}",
+                key.as_str(),
+                declared.join(", ")
+            ),
+        });
+    };
+    match WorkloadIntent::from_store_bytes(&bytes, &state.intent_redb_path, Some(key.as_str()))? {
+        WorkloadIntent::Service(service) => Ok(service
+            .listeners
+            .iter()
+            .filter(|listener| listener.protocol == Proto::Tcp)
+            .filter_map(|listener| ListenPort::new(listener.port.get()).ok())
+            .collect()),
+        WorkloadIntent::Job(_) | WorkloadIntent::Schedule(_) => {
+            Err(TunnelRefusal::NotVmService.into())
+        }
+    }
 }

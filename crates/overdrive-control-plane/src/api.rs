@@ -144,7 +144,6 @@ pub struct RestartWorkloadResponse {
 /// `port` is the raw wire value; the handler parses it through `ListenPort`
 /// so a zero port answers a typed validation refusal. `alloc` pins one
 /// instance by its `AllocationId`.
-// SCAFFOLD: true
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TunnelQuery {
     pub port: u16,

@@ -1,25 +1,38 @@
 //! Pure instance selection (C5).
-// SCAFFOLD: true
-#![allow(clippy::needless_pass_by_value, clippy::doc_markdown)]
 
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 
 use super::TunnelRefusal;
 
-/// Selects the allocation a tunnel dials: the pinned one when eligible, else
-/// the eligible row with the greatest `updated_at` (ties: greatest
-/// `AllocationId`).
+/// Selects the allocation a tunnel dials: the pinned one when eligible
+/// (`AllocNotRunning` otherwise, never another instance), else the eligible
+/// row with the greatest `updated_at` (ties: greatest `AllocationId`).
+///
+/// Eligible: a row of `workload` on `node`, `Running`, with a workload
+/// address. The row read is a hint; the owner's dial is the authority.
+///
+/// # Errors
+///
+/// [`TunnelRefusal::AllocNotRunning`] when `pin` is not an eligible row;
+/// [`TunnelRefusal::NoRunningInstance`] when nothing is eligible.
 pub fn select_tunnel_allocation(
     rows: &[AllocStatusRow],
     workload: &WorkloadId,
     node: &NodeId,
     pin: Option<&AllocationId>,
 ) -> Result<AllocationId, TunnelRefusal> {
-    assert!(pin.is_none(), "RED scaffold: tunnel allocation pin selection is not implemented");
     let on_this_node = || rows.iter().filter(|r| &r.workload_id == workload && &r.node_id == node);
-    on_this_node()
-        .filter(|r| r.state == AllocState::Running && r.workload_addr.is_some())
+    let eligible = || {
+        on_this_node().filter(|r| r.state == AllocState::Running && r.workload_addr.is_some())
+    };
+    if let Some(pin) = pin {
+        return eligible()
+            .find(|r| &r.alloc_id == pin)
+            .map(|chosen| chosen.alloc_id.clone())
+            .ok_or(TunnelRefusal::AllocNotRunning);
+    }
+    eligible()
         .reduce(|best, candidate| if supersedes(candidate, best) { candidate } else { best })
         .map(|chosen| chosen.alloc_id.clone())
         .ok_or_else(|| TunnelRefusal::NoRunningInstance {

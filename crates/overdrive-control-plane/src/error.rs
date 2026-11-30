@@ -1268,7 +1268,6 @@ impl IntoResponse for ControlPlaneError {
 
 /// Maps a [`TunnelRefusal`](crate::tunnel::TunnelRefusal) to its pinned status
 /// and `error` string (operator-tcp-tunnel C2). The messages are placeholders.
-// SCAFFOLD: true
 #[allow(clippy::needless_pass_by_value)]
 fn tunnel_refusal_response(refusal: crate::tunnel::TunnelRefusal) -> (StatusCode, ErrorBody) {
     use crate::tunnel::TunnelRefusal;

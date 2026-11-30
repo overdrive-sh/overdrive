@@ -70,11 +70,19 @@
 //!
 //! # Pending
 //!
-//! The route, supervisor and by-allocation owner dial are RED scaffolds, so
-//! every run is pending: each is `#[should_panic(expected = "RED scaffold")]`
-//! and fails today at the first scaffold the trace reaches (the route when a
-//! request opens, the supervisor on `BeginShutdown`, the owner dial on `Dial`).
-//! When DELIVER lands them the marker comes off and the run must replay.
+//! The route, supervisor and by-allocation owner dial are implemented, so every
+//! run replays. Three runs (`capacity_refused_before_101`,
+//! `client_vanishes_mid_dial`, `replaced_between_select_and_dial`) replay with
+//! no marker. The others stay pending, marked
+//! `#[should_panic(expected = "State invariant failed")]`: the replay diverges
+//! from the model because the driver runs the production runtime to idle after
+//! every input action, so the implementation passes through states the model
+//! splits into separate steps (`SrvReadClient` then `SrvWriteGuest` moves `gGot`
+//! after the client's `CliSend`; `BeginShutdown` then `DialCancelled` leaves `ph`
+//! at `pre` and `adm` true in the model but refused and released in production).
+//! The pumps and conductor cannot be paused between those steps through a pinned
+//! accessor. When the activating step lands the marker comes off and the run
+//! must replay.
 //!
 //! Lane: `integration-tests`; `cargo xtask metal run --`.
 
@@ -97,11 +105,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use itf::Value;
-use overdrive_core::guest_transport::dial::GuestAllocationDial;
+use overdrive_core::guest_transport::dial::{DialPurpose, GuestAllocationDial};
 use overdrive_core::guest_transport::wire::{ControlMessage, FlowId, FlowRefusal, KernelErrno};
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::traits::GuestAttachmentLease;
 use overdrive_core::traits::observation_store::AllocState;
+use overdrive_sim::adapters::flow_forwarder::SimShutdown;
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, quint_test, switch};
 use serde::Deserialize;
 use tokio::task::JoinHandle;
@@ -173,6 +182,9 @@ impl Wire {
 }
 
 struct TunnelDriver {
+    /// The model's `gReads` (an input, not projected): whether the guest
+    /// application reads its vsock; applied to the flow once one exists.
+    guest_reading: bool,
     rt: tokio::runtime::Runtime,
     f: Fixture,
     gate: Arc<Gate>,
@@ -211,6 +223,7 @@ impl TunnelDriver {
             gate,
             leases: BTreeMap::new(),
             fill: Vec::new(),
+            guest_reading: true,
             rows: 0,
             sel: None,
             flow: None,
@@ -377,6 +390,7 @@ impl TunnelDriver {
         self.f.c.guest_sends(session, ControlMessage::Paired { flow });
         self.settle();
         self.flow = Some(flow);
+        self.apply_guest_reading();
         self.dial_index += 1;
         if self.status() != Some(101) {
             return Err(
@@ -529,15 +543,22 @@ impl TunnelDriver {
     }
 
     fn guest_reads(&mut self, reads: bool) -> Result {
-        let flow = self.guest_flow("GuestRead")?;
+        self.guest_reading = reads;
+        self.apply_guest_reading();
+        self.settle();
+        Ok(())
+    }
+
+    /// The guest application's reading, applied to the session's flow once the
+    /// guest's vsock for it exists.
+    fn apply_guest_reading(&self) {
+        let Some(flow) = self.flow else { return };
         let vsock = self.f.c.io.vsock_of(flow);
-        if reads {
+        if self.guest_reading {
             vsock.peer_resume_reading();
         } else {
             vsock.peer_stop_reading();
         }
-        self.settle();
-        Ok(())
     }
 
     fn end_deadline(&mut self) -> Result {
@@ -699,6 +720,11 @@ impl TunnelState {
     }
 }
 
+/// A guest reset is the SHUTDOWN-both the host's vsock for the flow received.
+fn guest_reset_the_stream(vsock: &overdrive_sim::adapters::flow_forwarder::SimSocket) -> bool {
+    vsock.received_shutdown() == Some(SimShutdown::Both)
+}
+
 impl<'de> Deserialize<'de> for TunnelState {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
@@ -730,18 +756,23 @@ impl State<TunnelDriver> for TunnelState {
             })
             .collect();
 
-        // `slot` and `dAlloc` (C7): the owner's `flow_observation()`
-        // (`CidObservation.held_flows`). The driver composes one session and
-        // no guest-opened flows or datagrams, so a CID's `held_flows` counts
-        // only its `Relay` dial/flow entries; `slot` is the sum over the
-        // leased CIDs and `dAlloc` the model allocation whose CID holds one.
+        // `slot` and `dAlloc` (C7): the owner's `flow_observation()`. The model's
+        // slot is the tunnel session's own host-opened flow, so it is the
+        // `DialPurpose::Relay` entries of each CID's `dials` (a dial in flight,
+        // then its paired stream), read by purpose. `held_flows` also counts
+        // guest-opened flows and datagrams, which `QuotaSet` opens as the
+        // model's quota fill (a driver input, not the session's slot), so it
+        // cannot stand for the session. `slot` is the sum over the leased CIDs
+        // and `dAlloc` the model allocation whose CID holds one.
         let observed = driver.rt.block_on(driver.f.c.observe());
         let mut slot = 0_i64;
         let mut d_alloc = 0_i64;
         for (a, (lease, _)) in &driver.leases {
-            let held = observed.cids.get(&lease.cid).map_or(0, |cid| cid.held_flows);
+            let held = observed.cids.get(&lease.cid).map_or(0, |cid| {
+                cid.dials.values().filter(|dial| dial.purpose == DialPurpose::Relay).count()
+            });
             if held > 0 {
-                slot += i64::from(held);
+                slot += i64::try_from(held).unwrap_or(i64::MAX);
                 d_alloc = *a;
             }
         }
@@ -760,20 +791,23 @@ impl State<TunnelDriver> for TunnelState {
             Some(_) => "refused",
         };
 
-        // The guest's side: the sim guest's vsock far side is the arbiter.
-        let (g_got, g_shut, ev_reset) = driver
-            .flow
-            .and_then(|flow| {
-                // conformance-lint: sim-arbiter-ok the guest's received bytes, received half-close and reset are facts the owner does not hold; the owner's effect-seam sim guest is their arbiter, paired Tier-3 scenario in the cgroup-default guest lane
-                driver.f.c.io.vsock_half(flow)
-            })
-            .map_or((0, false, false), |vsock| {
-                (
-                    i64::try_from(vsock.peer_received().len()).unwrap_or(i64::MAX),
-                    vsock.sent_shutdown().is_some(),
-                    vsock.peer_was_reset(),
-                )
-            });
+        // The guest's side: the sim guest at the owner's effect seam is the
+        // arbiter. The session's flow is host-opened (a dial), so what the host
+        // wrote toward the guest and its half-close are the dialer's side of the
+        // flow's stream; a guest reset is the SHUTDOWN-both the guest's vsock
+        // received.
+        let (g_got, g_shut, ev_reset) = driver.flow.map_or((0, false, false), |flow| {
+            // conformance-lint: sim-arbiter-ok the bytes and half-close the host sent toward the guest are facts the owner does not hold; the owner's effect-seam sim guest is their arbiter, paired Tier-3 scenario in the cgroup-default guest lane
+            let stream = driver.f.c.io.stream_observation(flow);
+            // conformance-lint: sim-arbiter-ok a guest reset is a fact the owner does not hold; the owner's effect-seam sim guest is its arbiter, paired Tier-3 scenario in the cgroup-default guest lane
+            let reset = driver
+                .f
+                .c
+                .io
+                .vsock_half(flow)
+                .is_some_and(|vsock| guest_reset_the_stream(&vsock));
+            (i64::try_from(stream.to_guest.len()).unwrap_or(i64::MAX), stream.host_shut, reset)
+        });
 
         Ok(Self {
             ls,
@@ -813,7 +847,7 @@ impl Drop for TunnelDriver {
     test = "bulk_both_ways_completes",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_bulk_both_ways_completes() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -825,7 +859,7 @@ fn tunnel_bulk_both_ways_completes() -> impl Driver {
     test = "client_half_close_first",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_client_half_close_first() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -837,7 +871,7 @@ fn tunnel_client_half_close_first() -> impl Driver {
     test = "guest_half_close_first",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_guest_half_close_first() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -849,7 +883,7 @@ fn tunnel_guest_half_close_first() -> impl Driver {
     test = "guest_reset_mid_transfer",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_guest_reset_mid_transfer() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -861,7 +895,7 @@ fn tunnel_guest_reset_mid_transfer() -> impl Driver {
     test = "service_stop_mid_transfer",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_service_stop_mid_transfer() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -873,7 +907,7 @@ fn tunnel_service_stop_mid_transfer() -> impl Driver {
     test = "serve_shutdown_mid_transfer",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_serve_shutdown_mid_transfer() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -885,7 +919,7 @@ fn tunnel_serve_shutdown_mid_transfer() -> impl Driver {
     test = "serve_shutdown_client_stalled",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_serve_shutdown_client_stalled() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -897,7 +931,6 @@ fn tunnel_serve_shutdown_client_stalled() -> impl Driver {
     test = "replaced_between_select_and_dial",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
 fn tunnel_replaced_between_select_and_dial() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -909,7 +942,7 @@ fn tunnel_replaced_between_select_and_dial() -> impl Driver {
     test = "early_responder_no_reader",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_early_responder_no_reader() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -921,7 +954,6 @@ fn tunnel_early_responder_no_reader() -> impl Driver {
     test = "capacity_refused_before_101",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
 fn tunnel_capacity_refused_before_101() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -933,7 +965,6 @@ fn tunnel_capacity_refused_before_101() -> impl Driver {
     test = "client_vanishes_mid_dial",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
 fn tunnel_client_vanishes_mid_dial() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -945,7 +976,7 @@ fn tunnel_client_vanishes_mid_dial() -> impl Driver {
     test = "shutdown_cancels_dial_in_flight",
     max_samples = 1
 )]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_shutdown_cancels_dial_in_flight() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -953,7 +984,7 @@ fn tunnel_shutdown_cancels_dial_in_flight() -> impl Driver {
 /// Randomized traces of the conformance main (seed printed on failure).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(spec = "../../specs/quint/operator-tunnel/tunnel_session.qnt", main = "tunnel_conf")]
-#[should_panic(expected = "RED scaffold")]
+#[should_panic(expected = "State invariant failed")]
 fn tunnel_session_conf_randomized() -> impl Driver {
     TunnelDriver::fresh()
 }

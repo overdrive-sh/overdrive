@@ -19,10 +19,9 @@
 //! on, so a failure names the seed to replay (`.claude/rules/testing.md`
 //! § "Seeding and reproducibility"); payload sizes derive from the seed.
 //!
-//! The route is a scaffold, so each test is pending: it keeps its full
-//! executable body, runs on every run and is marked `#[should_panic]` with the
-//! scaffold's message (a panic in the server's connection task is re-raised
-//! where the body first needs the response).
+//! Every test runs unmarked: the route, handler and supervisor are implemented.
+//! A panic in the server's connection task is re-raised where the body first
+//! needs the response.
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -134,9 +133,8 @@ fn last_end(frames: &[TunnelFrame]) -> Option<TunnelEnd> {
 /// guest's reply, then its half-close, reach the operator as `DATA` then
 /// `HALF_CLOSE`; the session ends `END(Completed)` and releases everything.
 ///
-/// Contract shape: bounded-change. Tier 1. Pending until DELIVER.
+/// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_completes() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -169,9 +167,8 @@ async fn bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_complet
 /// has sent bytes that the guest never consumed; the reply is not held behind
 /// the operator's unread direction.
 ///
-/// Contract shape: bounded-change. Tier 1. Pending until DELIVER.
+/// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_early_responder_that_never_reads_still_delivers_its_whole_reply() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -197,9 +194,8 @@ async fn an_early_responder_that_never_reads_still_delivers_its_whole_reply() {
 /// after queued reply bytes flushes the bytes, then ends `END(GuestReset)`
 /// and never `Completed`.
 ///
-/// Contract shape: bounded-change. Tier 1. Pending until DELIVER.
+/// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_cause() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -218,9 +214,8 @@ async fn a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_c
 /// stream (a Service stop or replacement) ends the session `END(AllocationEnded)`
 /// and releases the permit and the guest connection.
 ///
-/// Contract shape: bounded-change. Tier 1. Pending until DELIVER.
+/// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn the_owner_ending_the_stream_ends_the_session_with_the_allocation_ended_cause() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -239,9 +234,8 @@ async fn the_owner_ending_the_stream_ends_the_session_with_the_allocation_ended_
 /// `shutdown` returns with no session live, and a request after it is refused
 /// `Unavailable` (503) with no dial.
 ///
-/// Contract shape: bounded-change. Tier 1. Pending until DELIVER.
+/// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn serve_shutdown_ends_a_live_session_with_the_serve_shutdown_cause() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -272,9 +266,8 @@ async fn serve_shutdown_ends_a_live_session_with_the_serve_shutdown_cause() {
 /// the owner answers `NotServing`, the request is refused `InstanceNotServing`
 /// (409) before any `101`, and no permit is left.
 ///
-/// Contract shape: bounded-change. Tier 1. Pending until DELIVER.
+/// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_instance_replaced_between_selection_and_dial_is_refused_not_served() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -311,9 +304,8 @@ async fn an_instance_replaced_between_selection_and_dial_is_refused_not_served()
 /// the step that adds the stage, and the through-`serve` form is the CLI
 /// guest-lane test `shutting_down_serve_ends_an_open_tunnel_with_the_serve_shutdown_cause`.
 ///
-/// Contract shape: bounded-change. Tier 1. Pending until DELIVER.
+/// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_down() {
     for seed in SEEDS {
         eprintln!("tunnel serve-shutdown ordering seed={seed}");
@@ -371,6 +363,11 @@ async fn the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_
         assert!(f.c.pool.retire(&lease.alloc));
         f.c.owner.teardown(&lease.plan).await.expect("the owner tears the lease down");
         f.c.settle().await;
-        assert_eq!(f.c.observe().await.cids[&lease.cid].held_flows, 0);
+        // The owner's teardown removed the CID's entry: no entry means no held flows.
+        assert_eq!(
+            f.c.observe().await.cids.get(&lease.cid).map_or(0, |cid| cid.held_flows),
+            0,
+            "nothing is held once the owner has torn the lease down"
+        );
     }
 }

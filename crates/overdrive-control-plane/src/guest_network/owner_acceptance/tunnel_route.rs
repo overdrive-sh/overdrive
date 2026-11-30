@@ -222,12 +222,25 @@ pub(crate) async fn seed_running(f: &Fixture, lease: &Lease, workload: &str, cou
         .await;
 }
 
+fn percent_encode(raw: &str) -> String {
+    raw.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            other => format!("%{other:02X}"),
+        })
+        .collect()
+}
+
 /// The operator's request: HTTP/1.1 with the tunnel upgrade token.
 fn upgrade_request(workload: &str, port: u16, alloc: Option<&str>) -> axum::extract::Request {
-    let mut uri = format!("/v1/workloads/{workload}/tunnel?port={port}");
+    // Malformed workload / pin values reach the handler through the extractors;
+    // the request line carries them percent-encoded, as a client would send them.
+    let mut uri = format!("/v1/workloads/{}/tunnel?port={port}", percent_encode(workload));
     if let Some(alloc) = alloc {
         uri.push_str("&alloc=");
-        uri.push_str(alloc);
+        uri.push_str(&percent_encode(alloc));
     }
     Request::builder()
         .method("GET")
@@ -318,7 +331,6 @@ fn no_dial_was_made(f: &Fixture) {
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_request_that_is_not_the_tunnel_upgrade_is_a_validation_refusal_and_dials_nothing() {
     let f = fixture(1000).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -380,7 +392,6 @@ async fn a_request_that_is_not_the_tunnel_upgrade_is_a_validation_refusal_and_di
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_unknown_workload_is_not_found_and_lists_the_declared_workloads() {
     let f = fixture(1001).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -402,7 +413,6 @@ async fn an_unknown_workload_is_not_found_and_lists_the_declared_workloads() {
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_job_and_an_undeclared_port_are_refused_with_their_own_causes() {
     let f = fixture(1002).await;
     seed_job(&f, "nightly-batch").await;
@@ -429,7 +439,6 @@ async fn a_job_and_an_undeclared_port_are_refused_with_their_own_causes() {
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_service_with_no_running_instance_is_refused_with_the_states_seen() {
     let f = fixture(1003).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -461,7 +470,6 @@ async fn a_service_with_no_running_instance_is_refused_with_the_states_seen() {
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_stale_running_row_never_opens_a_tunnel() {
     let f = fixture(1004).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -495,7 +503,6 @@ async fn a_stale_running_row_never_opens_a_tunnel() {
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn each_guest_side_failure_is_its_own_refusal_and_leaves_nothing_held() {
     let f = fixture(1005).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -544,7 +551,6 @@ async fn each_guest_side_failure_is_its_own_refusal_and_leaves_nothing_held() {
 ///
 /// Boundary scenario: 2. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_exhausted_flow_quota_refuses_the_tunnel_before_any_101() {
     let f = fixture(1006).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -565,7 +571,6 @@ async fn an_exhausted_flow_quota_refuses_the_tunnel_before_any_101() {
 ///
 /// Boundary scenario: 4. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn quiescence_and_a_shutting_down_serve_are_unavailable() {
     let f = fixture(1007).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -592,7 +597,6 @@ async fn quiescence_and_a_shutting_down_serve_are_unavailable() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alone() {
     let f = fixture(1008).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -639,7 +643,6 @@ async fn the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alon
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitted() {
     let f = fixture(1009).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -674,7 +677,6 @@ async fn the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitte
 /// Boundary scenario: 5. Quint run: client_vanishes_mid_dial. Contract
 /// shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener() {
     let f = fixture(1010).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -716,7 +718,6 @@ async fn a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn shutdown_cancels_a_dial_in_flight_and_releases_its_place() {
     let f = fixture(1011).await;
     seed_service(&f, BOX, &[PORT]).await;
@@ -753,7 +754,6 @@ async fn shutdown_cancels_a_dial_in_flight_and_releases_its_place() {
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_client_that_vanishes_mid_dial_releases_the_permit_and_the_slot() {
     let f = fixture(1012).await;
     seed_service(&f, BOX, &[PORT]).await;

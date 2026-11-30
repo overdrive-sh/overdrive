@@ -3,19 +3,14 @@
 //!
 //! Pinned contracts: `docs/feature/operator-tcp-tunnel/feature-delta.md`
 //! § "Pinned interface contracts" C2, C3, C5.
-// SCAFFOLD: true
-#![allow(
-    clippy::missing_const_for_fn,
-    clippy::needless_pass_by_value,
-    clippy::unused_async,
-    clippy::unused_self,
-    clippy::doc_markdown
-)]
 
 pub mod select;
+pub(crate) mod session;
 pub mod supervisor;
+mod upgraded;
 pub mod wire;
 
+use overdrive_core::guest_transport::dial::GuestDialError;
 use overdrive_core::id::WorkloadId;
 use overdrive_core::net::ListenPort;
 use overdrive_core::traits::observation_store::AllocState;
@@ -26,7 +21,6 @@ pub use supervisor::{SessionPermit, TunnelSupervisor};
 /// A typed refusal of a tunnel request, before the `101` (C2). Carried by
 /// `ControlPlaneError::Tunnel`; `to_response` maps each variant to its pinned
 /// status and `error` string.
-// SCAFFOLD: true
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TunnelRefusal {
     /// The workload is not a VM Service.
@@ -70,4 +64,19 @@ pub enum TunnelRefusal {
     /// Node forwarding is quiesced, or serve is shutting down.
     #[error("tunnels are unavailable")]
     Unavailable,
+}
+
+/// The refusal a failed by-allocation dial answers (C2): each guest-side
+/// outcome is its own refusal.
+pub(crate) const fn refusal_of_dial(error: GuestDialError) -> TunnelRefusal {
+    match error {
+        GuestDialError::Refused { .. } => TunnelRefusal::GuestRefused,
+        GuestDialError::TimedOut { .. } | GuestDialError::PairingDeadline => {
+            TunnelRefusal::GuestTimedOut
+        }
+        GuestDialError::NotServing | GuestDialError::NoSession => TunnelRefusal::InstanceNotServing,
+        GuestDialError::Quiesced => TunnelRefusal::Unavailable,
+        GuestDialError::Unreachable { .. } => TunnelRefusal::GuestUnreachable,
+        GuestDialError::Capacity => TunnelRefusal::Capacity,
+    }
 }

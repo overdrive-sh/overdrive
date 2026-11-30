@@ -488,11 +488,9 @@ pub struct AppState {
     /// route dials through (operator-tcp-tunnel C5). Production passes the
     /// boot's one `OwnerDial`; `AppState::new` default-composes an unbound one
     /// (`NotServing`).
-    #[allow(dead_code, reason = "RED scaffold: read by the tunnel route once implemented")]
     pub(crate) guest_alloc_dial:
         Arc<dyn overdrive_core::guest_transport::dial::GuestAllocationDial>,
     /// Live operator-tunnel sessions (operator-tcp-tunnel C5).
-    #[allow(dead_code, reason = "RED scaffold: read by the tunnel route once implemented")]
     pub(crate) tunnels: Arc<tunnel::TunnelSupervisor>,
 }
 
