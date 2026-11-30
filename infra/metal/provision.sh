@@ -7,7 +7,14 @@
 #
 # Idempotent: safe to re-run against a live box.
 #
-# Usage:  sudo infra/metal/provision.sh [--data-disk /dev/sdb1] [--volume-partition /dev/sdb2]
+# Usage:  sudo infra/metal/provision.sh [--break-raid-disk DISK]
+#           [--second-disk DISK --pool-size SIZE]
+#           [--data-disk PARTITION] [--volume-partition PARTITION]
+#
+# --second-disk DISK --pool-size SIZE   partition the whole second disk: a SIZE
+#     (e.g. 15G) pool partition first, the rest as the XFS data partition. This
+#     is the same as naming those two partitions with --volume-partition and
+#     --data-disk, which stay available for a disk partitioned by other means.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -28,6 +35,9 @@ POOL_EXTENT_BYTES=4194304
 POOL_TYPE_GUID="E6D6D379-F507-44C2-A23C-238F2A3DF928"   # GPT "Linux LVM"
 
 BREAK_RAID_DISK=""    # empty = never touch the RAID
+SECOND_DISK=""        # empty = do not partition a disk; use --data-disk / --volume-partition as named
+POOL_SIZE=""          # size of the pool partition on SECOND_DISK (numfmt IEC, e.g. 15G)
+DATA_LABEL="overdrive-data"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -35,6 +45,8 @@ while [ $# -gt 0 ]; do
     --build-user) BUILD_USER="$2"; shift 2 ;;
     --volume-partition) VOLUME_PARTITION="$2"; shift 2 ;;
     --break-raid-disk) BREAK_RAID_DISK="$2"; shift 2 ;;
+    --second-disk) SECOND_DISK="$2"; shift 2 ;;
+    --pool-size) POOL_SIZE="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -387,6 +399,109 @@ if [ -n "${BREAK_RAID_DISK}" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Optional: partition the whole second disk (--second-disk / --pool-size).
+# ---------------------------------------------------------------------------
+# Layout, in order: partition 1 = the volume pool (fixed size, named by
+# _pool_converge, which zeroes and labels it), partition 2 = the XFS data
+# filesystem (rest of the disk, named ${DATA_LABEL}). Observe -> diff ->
+# converge: a disk that already carries exactly this layout is kept as is; a
+# blank, unmounted, signature-free disk with no partitions is partitioned; any
+# other disk (mounted, a RAID or root member, a filesystem, a different
+# layout) is refused and left untouched. The disk is NEVER auto-detected.
+_disk_fatal() { echo "FATAL: second disk: $*" >&2; exit 1; }
+
+_disk_part_numbers() {
+  local d p
+  d="$(basename "$1")"
+  for p in /sys/class/block/"${d}"/"${d}"*/partition; do
+    [ -r "${p}" ] && cat "${p}"
+  done | sort -n
+}
+
+_disk_part_dev() {
+  case "$1" in
+    *[0-9]) printf '%sp%s' "$1" "$2" ;;
+    *)      printf '%s%s' "$1" "$2" ;;
+  esac
+}
+
+_disk_part_name() {
+  sgdisk -i "$2" "$1" | sed -n "s/^Partition name: '\(.*\)'\$/\1/p"
+}
+
+if [ -n "${SECOND_DISK}" ] || [ -n "${POOL_SIZE}" ]; then
+  log "second disk ${SECOND_DISK:-?}: ${POOL_SIZE:-?} volume pool + XFS data"
+  [ -n "${SECOND_DISK}" ] && [ -n "${POOL_SIZE}" ] \
+    || _disk_fatal "--second-disk and --pool-size go together"
+  [ -z "${DATA_DISK}" ] && [ -z "${VOLUME_PARTITION}" ] \
+    || _disk_fatal "--second-disk names both partitions itself; do not combine it with --data-disk or --volume-partition"
+  [ -b "${SECOND_DISK}" ] || _disk_fatal "${SECOND_DISK} is not a block device"
+  SECOND_DISK="$(readlink -f "${SECOND_DISK}")"
+  [ "$(lsblk -dno TYPE "${SECOND_DISK}")" = "disk" ] \
+    || _disk_fatal "${SECOND_DISK} is not a whole disk — pass the disk, not a partition"
+  command -v sgdisk >/dev/null 2>&1 || \
+    apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends gdisk
+  for _tool in sgdisk numfmt blockdev partx wipefs lsblk blkid findmnt; do
+    command -v "${_tool}" >/dev/null 2>&1 || _disk_fatal "${_tool} is required"
+  done
+  POOL_BYTES="$(numfmt --from=iec "${POOL_SIZE}")" \
+    || _disk_fatal "--pool-size ${POOL_SIZE} is not a size (e.g. 15G)"
+  [ "${POOL_BYTES}" -ge 1073741824 ] && [ $((POOL_BYTES % 1048576)) -eq 0 ] \
+    || _disk_fatal "--pool-size must be a whole number of MiB and at least 1G"
+  POOL_MIB=$((POOL_BYTES / 1048576))
+
+  mapfile -t _parts < <(_disk_part_numbers "${SECOND_DISK}")
+  _layout_ok=0
+  if [ "${#_parts[@]}" -eq 2 ] && [ "${_parts[0]}" = "1" ] && [ "${_parts[1]}" = "2" ]; then
+    _p1="$(_disk_part_dev "${SECOND_DISK}" 1)"; _p2="$(_disk_part_dev "${SECOND_DISK}" 2)"
+    _n1="$(_disk_part_name "${SECOND_DISK}" 1)"; _n2="$(_disk_part_name "${SECOND_DISK}" 2)"
+    _s1="$(blockdev --getsize64 "${_p1}")"
+    _diff=$(( _s1 > POOL_BYTES ? _s1 - POOL_BYTES : POOL_BYTES - _s1 ))
+    if { [ "${_n1}" = "" ] || [ "${_n1}" = "${POOL_LABEL}" ]; } \
+       && [ "${_n2}" = "${DATA_LABEL}" ] && [ "${_diff}" -lt 1048576 ]; then
+      _layout_ok=1
+    else
+      _disk_fatal "${SECOND_DISK} has two partitions but not this layout (names '${_n1}'/'${_n2}', first is ${_s1} bytes; want ''|${POOL_LABEL} of ${POOL_BYTES} bytes, then ${DATA_LABEL}) — refusing to repartition it"
+    fi
+  fi
+
+  if [ "${_layout_ok}" -eq 1 ]; then
+    echo "${SECOND_DISK} already carries the pool + data layout — kept"
+  else
+    [ "${#_parts[@]}" -eq 0 ] \
+      || _disk_fatal "${SECOND_DISK} already has partitions (${_parts[*]}) that are not this layout — refusing to repartition it"
+    lsblk -nlo MOUNTPOINTS "${SECOND_DISK}" | grep -q . \
+      && _disk_fatal "${SECOND_DISK} is mounted — refusing to partition it"
+    lsblk -nlo TYPE "${SECOND_DISK}" | grep -qE '^(raid|md|lvm|crypt)' \
+      && _disk_fatal "${SECOND_DISK} backs a RAID/LVM/crypt device — refusing to partition it; use --break-raid-disk first"
+    grep -qw "$(basename "${SECOND_DISK}")" /proc/mdstat 2>/dev/null \
+      && _disk_fatal "${SECOND_DISK} is an active md member — refusing to partition it; use --break-raid-disk first"
+    if blkid -p "${SECOND_DISK}" >/dev/null 2>&1; then
+      _disk_fatal "${SECOND_DISK} carries a signature ($(blkid -p "${SECOND_DISK}")) — refusing to wipe it; clear it by hand if intended"
+    fi
+    echo "partitioning ${SECOND_DISK}: ${POOL_MIB} MiB pool, then ${DATA_LABEL} for the rest"
+    sgdisk --clear "${SECOND_DISK}"
+    sgdisk -n "1:0:+${POOL_MIB}M" -t "1:${POOL_TYPE_GUID}" "${SECOND_DISK}"
+    sgdisk -n "2:0:0" -t "2:8300" -c "2:${DATA_LABEL}" "${SECOND_DISK}"
+    partx --update "${SECOND_DISK}" 2>/dev/null || partx --add "${SECOND_DISK}"
+    udevadm settle 2>/dev/null || true
+    _p1="$(_disk_part_dev "${SECOND_DISK}" 1)"; _p2="$(_disk_part_dev "${SECOND_DISK}" 2)"
+    for _i in $(seq 1 20); do
+      [ -b "${_p1}" ] && [ -b "${_p2}" ] && break
+      sleep 0.5
+    done
+    [ -b "${_p1}" ] && [ -b "${_p2}" ] || _disk_fatal "the kernel did not create ${_p1} and ${_p2}"
+    # The new partitions overlay arbitrary old bytes; drop any stale signature so
+    # the pool claim and mkfs see blank devices. The pool partition is zeroed
+    # and labelled by the pool step below.
+    wipefs -a "${_p1}" "${_p2}" >/dev/null
+  fi
+  VOLUME_PARTITION="${_p1}"
+  DATA_DISK="${_p2}"
+  echo "pool partition ${VOLUME_PARTITION}, data partition ${DATA_DISK}"
+fi
+
+# ---------------------------------------------------------------------------
 log "VM data directory (reflink-capable)"
 # ---------------------------------------------------------------------------
 # P4 measures `cp --reflink=auto` of the rootfs per launch, and [D5]'s
@@ -397,6 +512,24 @@ log "VM data directory (reflink-capable)"
 #
 # Formatting a disk is destructive and irreversible, so this NEVER auto-detects
 # a device. Pass --data-disk explicitly or the step is skipped.
+# The /srv/vm fstab line must name the CURRENT filesystem. A line left by an
+# earlier filesystem (a re-format, a reinstall) would point at a UUID that no
+# longer exists, so any other line for the mount point is replaced, not kept.
+# nofail: a bad line must never block boot.
+_ensure_data_fstab() {
+  local want="UUID=${DATA_UUID} ${VM_DATA_DIR} xfs defaults,noatime,nofail 0 2"
+  local have tmp
+  have="$(awk -v mp="${VM_DATA_DIR}" '$1 !~ /^#/ && $2 == mp' /etc/fstab)"
+  [ "${have}" = "${want}" ] && return 0
+  tmp="$(mktemp)"
+  awk -v mp="${VM_DATA_DIR}" '!($1 !~ /^#/ && $2 == mp)' /etc/fstab > "${tmp}"
+  printf '%s\n' "${want}" >> "${tmp}"
+  cat "${tmp}" > /etc/fstab
+  rm -f "${tmp}"
+  systemctl daemon-reload 2>/dev/null || true
+  echo "fstab: ${VM_DATA_DIR} -> ${want}"
+}
+
 if [ -n "${DATA_DISK}" ]; then
   [ -b "${DATA_DISK}" ] || { echo "FATAL: ${DATA_DISK} is not a block device" >&2; exit 1; }
 
@@ -418,6 +551,8 @@ if [ -n "${DATA_DISK}" ]; then
   # "mounted somewhere unexpected", so the second run always died.
   if [ "$(findmnt -no TARGET -S "${DATA_DISK}" 2>/dev/null || true)" = "${VM_DATA_DIR}" ]; then
     echo "${DATA_DISK} already mounted at ${VM_DATA_DIR} ($(findmnt -no FSTYPE -T "${VM_DATA_DIR}")) — nothing to do"
+    DATA_UUID="$(blkid -s UUID -o value "${DATA_DISK}" || true)"
+    [ -z "${DATA_UUID}" ] || _ensure_data_fstab
   else
     if findmnt -S "${DATA_DISK}" >/dev/null 2>&1 || \
        lsblk -no MOUNTPOINT "${DATA_DISK}" | grep -q .; then
@@ -440,10 +575,7 @@ if [ -n "${DATA_DISK}" ]; then
       exit 1
     fi
     mkdir -p "${VM_DATA_DIR}"
-    # Anchored match: a bare substring grep is defeated by any comment that
-    # merely mentions the path.
-    grep -qE "[[:space:]]${VM_DATA_DIR}[[:space:]]" /etc/fstab || \
-      echo "UUID=${DATA_UUID} ${VM_DATA_DIR} xfs defaults,noatime 0 2" >> /etc/fstab
+    _ensure_data_fstab
     mountpoint -q "${VM_DATA_DIR}" || mount "${VM_DATA_DIR}"
   fi
   chown "${BUILD_USER}" "${VM_DATA_DIR}"

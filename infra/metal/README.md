@@ -20,27 +20,59 @@ Which runs a virtualized host may serve is in `.claude/rules/testing.md` § "Run
 | File | Runs where | What |
 |---|---|---|
 | `cloud-init.yaml` | Scaleway, at install | The bare minimum to make the box **reachable**. Nothing else. |
-| `partitions.json` | Scaleway, at install | Custom disk layout — no RAID; the second disk holds a 200 GiB data partition (`sdb1`, left raw) and the rest (`sdb2`, left raw) for the volume pool. |
+| `partitions.json` | Scaleway, at install | Optional custom disk layout (SATA/BIOS offer only) — no RAID, second disk left raw. Not used by the preferred flow. |
 | `bootstrap.sh` | Your laptop | rsync the tree up, then drive provisioning over ssh. |
-| `provision.sh` | The box, as root | Media check, confinement identity, disks, the volume pool — then calls `../provision/*.sh`. |
+| `provision.sh` | The box, as root | Media check, confinement identity, disks (the second disk's pool and data partitions), the volume pool — then calls `../provision/*.sh`. |
 | `../provision/*.sh` | The box | Provisioning, including `install-quint.sh` (pinned Node + Quint + JDK + Apalache under `/opt/quint-toolchain`, wrapper at `/usr/local/bin/quint`). Written to be reusable by Lima, but **Lima does not invoke it today** — `infra/lima/overdrive-dev.yaml` still carries its own inline blocks, so the two drift. See the scope note in `common-system.sh` for the known divergences. |
 
 ## Order of operations
 
-1. **Order the server.** Ubuntu. Paste `cloud-init.yaml` into the Cloud-init
-   box. Choose *Custom configuration* for partitions and paste
-   `partitions.json`. **Tick your SSH key** — Elastic Metal bakes in the keys
-   present at install time; a key added afterwards does not appear.
+This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
+`nvme1n1` = second disk). It needs no manual step on the box beyond the one
+`bootstrap.sh` command and staging the two guest artifacts (step 4).
+
+1. **Reinstall with Scaleway's default layout.** Ubuntu. Paste `cloud-init.yaml`
+   into the Cloud-init box. Keep the default partitioning (RAID1 over both
+   disks). **Tick your SSH key** — Elastic Metal bakes in the keys present at
+   install time; a key added afterwards does not appear.
 2. **Wait for install**, then confirm by hand:
    ```bash
    ssh-keygen -R <ip>            # host key changes on reinstall
    ssh ubuntu@<ip> 'systemctl is-active ssh'
    ```
-3. **Provision:**
+3. **Provision, with one command:**
    ```bash
-   infra/metal/bootstrap.sh ubuntu@<ip> --data-disk /dev/sdb1
+   infra/metal/bootstrap.sh ubuntu@<ip> \
+     --break-raid-disk /dev/nvme1n1 \
+     --second-disk /dev/nvme1n1 --pool-size 15G
    ```
-4. **Iterate** afterwards through `cargo xtask metal` (target from
+   `--break-raid-disk` reclaims the second mirror leg from the default RAID1
+   (the arrays continue degraded on `nvme0n1`). `--second-disk` then partitions
+   that disk: partition 1 is a 15 GiB pool partition, turned into the volume pool
+   (see "The volume pool"); partition 2, named `overdrive-data`, is the rest of
+   the disk, formatted XFS with `reflink=1` and mounted at `/srv/vm`, with an
+   fstab line (`nofail`) naming the new filesystem's UUID — a line left by an
+   earlier filesystem is replaced. Rerunning the same command changes nothing.
+4. **Stage the guest kernel and rootfs.** Every run needs
+   `OVERDRIVE_METAL_KERNEL` and `OVERDRIVE_METAL_ROOTFS` (see `.env.example`:
+   `/srv/vm/overdrive-testing/kernel` and `/srv/vm/overdrive-testing/rootfs.ext4`)
+   to exist and be readable, and a reinstall removes both with `/srv/vm`.
+   Provisioning does not create them. The kernel the guest fixture uses is the
+   host's own, `/boot/vmlinuz-$(uname -r)`
+   (`crates/overdrive-testing/src/vm_fixture.rs`, `stage_kernel`):
+   ```bash
+   ssh ubuntu@<ip> 'sudo install -d -o ubuntu /srv/vm/overdrive-testing &&
+     sudo cp /boot/vmlinuz-$(uname -r) /srv/vm/overdrive-testing/kernel &&
+     sudo chmod a+r /srv/vm/overdrive-testing/kernel'
+   ```
+   The rootfs is built by `VmFixture::provision` (`stage_rootfs`) the first time a
+   test calls it, into its staging root: under a Metal run that is
+   `/srv/vm/metal/<run-id>/rootfs.ext4`, not the path in `.env.example`. No
+   documented command builds it at `/srv/vm/overdrive-testing/rootfs.ext4`
+   beforehand, so on a fresh box that file has to be put there by hand (for
+   example by copying a `rootfs.ext4` a prior run left under `/srv/vm/metal/`).
+   Preflight only checks that both files are readable.
+5. **Iterate** afterwards through `cargo xtask metal` (target from
    `OVERDRIVE_METAL_TARGET` in the environment or `.env`):
    ```bash
    cargo xtask metal sync
@@ -284,15 +316,12 @@ BOTH disks into RAID1, leaving no free device.
 
 **Two ways to get there. Prefer the second.**
 
-1. `partitions.json` — custom layout, no RAID, second disk left raw (`sdb1` data, `sdb2` volume pool).
-   **Verified working on the EM-A116X-SSD (BIOS/SATA) only.**
-2. **Default layout + `--break-raid-disk`** — take Scaleway's default
-   untouched, then reclaim the second mirror leg after install:
-   ```bash
-   infra/metal/bootstrap.sh ubuntu@<ip> \
-     --break-raid-disk /dev/nvme1n1 --data-disk /dev/nvme1n1
-   ```
-   Same end state, and it does not depend on the installer accepting a
+1. `partitions.json` — custom layout, no RAID, second disk left raw (`sdb1`),
+   then `provision.sh --data-disk /dev/sdb1`. **Verified working on the
+   EM-A116X-SSD (BIOS/SATA) only.** It leaves no pool partition.
+2. **Default layout + `--break-raid-disk` + `--second-disk`** — take Scaleway's
+   default untouched, then reclaim and partition the second mirror leg after
+   install (step 3 above). It does not depend on the installer accepting a
    hand-written layout.
 
 ### Why (2) is safer — a trap worth knowing
@@ -314,43 +343,48 @@ SATA is `/dev/sda`, `/dev/sdb` with partitions `sda1`. NVMe is `/dev/nvme0n1`,
 `/dev/nvme1n1` with partitions suffixed `p1`, `p2` — so `/dev/nvme1n1p1`, and
 the whole disk is `/dev/nvme1n1`.
 
-## Why the second disk is left raw
+## Why the data filesystem is formatted by provisioning
 
 `[D5]` depends on the per-launch rootfs copy cost, and **ext4 has no `FICLONE`
 support** — on ext4 the measurement silently degrades to a full copy and you
 would wrongly conclude reflink does not help. Scaleway's installer only accepts
-`ext4`/`fat32`, so the partition is left unformatted and `provision.sh` runs
-`mkfs.xfs -m reflink=1` itself, then proves it with a real
-`cp --reflink=always`.
+`ext4`/`fat32`, so `provision.sh` runs `mkfs.xfs -m reflink=1` itself on the
+data partition, then proves it with a real `cp --reflink=always`.
 
-If the custom partition JSON is ever rejected, `--break-raid-disk /dev/sdb`
-reclaims the second mirror leg from Scaleway's default RAID1 after the fact.
-
-## The volume pool (`--volume-partition`)
+## The volume pool (`--second-disk` + `--pool-size`)
 
 `[vm.volume]` workloads carve their volumes from a pool the host must provide
 (ADR-0313): one GPT partition whose name is `overdrive-volumes`, an LVM physical
 volume on it, and the volume group `overdrive` with 4 MiB extents. Overdrive only
-verifies it at boot. `partitions.json` reserves `sdb2` (the rest of the second disk
-after the 200 GiB data partition) and `provision.sh` turns it into the pool:
+verifies it at boot. `--second-disk DISK --pool-size SIZE` makes `provision.sh`
+create the partition (first, `SIZE` bytes, the Linux LVM type) and the data
+partition (second, the rest of the disk), then turn the first into the pool:
 
 ```bash
-cargo xtask metal run --exclusive -- infra/metal/provision.sh --build-user <login-user> --volume-partition /dev/sdb2
+cargo xtask metal run --exclusive -- infra/metal/provision.sh --build-user <login-user> \
+  --second-disk /dev/nvme1n1 --pool-size 15G
 ```
 
-Like `--data-disk`, the partition is always named, never detected. Provisioning
-converges rather than applies once: a partition that already carries the label, a
-physical volume, or a group is kept (a group is never recreated, because its logical
-volumes are workload data), and only the missing steps run, so a rerun after an
-interruption completes the pool and a rerun on a finished pool changes nothing. An
-unlabelled partition is claimed only if it is unmounted, unheld and carries no
-signature; it is zeroed first, then typed and labelled, so the label means "wiped".
-A partition with any other signature, a group with another name, or a group with
-another extent size stops provisioning with `FATAL` and nothing is touched. The
-self-test at the end fails closed unless exactly one partition has
+Like `--data-disk`, the disk is always named, never detected. Partitioning
+converges rather than applies once: a disk that already carries exactly this
+layout is kept; a disk with no partitions, no signature and nothing mounted is
+partitioned; any other disk (mounted, a RAID/LVM member, a filesystem, a different
+layout) stops provisioning with `FATAL` and is left untouched. `--data-disk` and
+`--volume-partition` still name existing partitions directly (for a disk
+partitioned some other way) and cannot be combined with `--second-disk`.
+
+The pool step converges the same way: a partition that already carries the label,
+a physical volume, or a group is kept (a group is never recreated, because its
+logical volumes are workload data), and only the missing steps run, so a rerun
+after an interruption completes the pool and a rerun on a finished pool changes
+nothing. An unlabelled partition is claimed only if it is unmounted, unheld and
+carries no signature; it is zeroed first, then typed and labelled, so the label
+means "wiped". A partition with any other signature, a group with another name,
+or a group with another extent size stops provisioning with `FATAL` and nothing is
+touched. The self-test at the end fails closed unless exactly one partition has
 `PARTNAME=overdrive-volumes`, it is a physical volume in `overdrive` with 4 MiB
-extents, and it is the group's only member. Without the flag and without an existing
-pool the step is skipped with a warning.
+extents, and it is the group's only member. Without a named partition and without
+an existing pool the step is skipped with a warning.
 
 LVM runs with a private `LVM_SYSTEM_DIR` and a filter admitting only the pool
 partition, as Overdrive runs it, so the host's `/etc/lvm` is neither read nor written.

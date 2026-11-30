@@ -21,6 +21,7 @@
 # Usage:
 #   infra/metal/bootstrap.sh root@1.2.3.4
 #   infra/metal/bootstrap.sh root@1.2.3.4 --data-disk /dev/sdb
+#   infra/metal/bootstrap.sh ubuntu@1.2.3.4 --break-raid-disk /dev/nvme1n1 --second-disk /dev/nvme1n1 --pool-size 15G
 #   infra/metal/bootstrap.sh root@1.2.3.4 --sync-only
 #   infra/metal/bootstrap.sh root@1.2.3.4 --run -- cargo nextest run
 #   infra/metal/bootstrap.sh root@1.2.3.4 --collect <RUN_ID>
@@ -282,11 +283,13 @@ validate_remote_artifact_paths() {
   done
 }
 
-[ $# -ge 1 ] || { echo "usage: $0 <user@host> [--data-disk DEV] [--sync-only | --pull -- PATH... | --run [--exclusive] -- CMD... | --run --benchmark FAMILY [--spike NAME] | --shell | --collect ID | --cancel ID]" >&2; exit 1; }
+[ $# -ge 1 ] || { echo "usage: $0 <user@host> [--data-disk DEV] [--second-disk DEV --pool-size SIZE] [--sync-only | --pull -- PATH... | --run [--exclusive] -- CMD... | --run --benchmark FAMILY [--spike NAME] | --shell | --collect ID | --cancel ID]" >&2; exit 1; }
 TARGET="$1"; shift
 
 DATA_DISK=""
 BREAK_RAID_DISK=""
+SECOND_DISK=""
+POOL_SIZE=""
 SYNC_ONLY=0
 PULL_MODE=0
 RUN_MODE=0
@@ -308,6 +311,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --data-disk) DATA_DISK="$2"; shift 2 ;;
     --break-raid-disk) BREAK_RAID_DISK="$2"; shift 2 ;;
+    --second-disk) SECOND_DISK="$2"; shift 2 ;;
+    --pool-size) POOL_SIZE="$2"; shift 2 ;;
     --sync-only) SYNC_ONLY=1; shift ;;
     --pull) PULL_MODE=1; shift ;;
     --run) RUN_MODE=1; shift ;;
@@ -1264,6 +1269,8 @@ log "provision (root)"
 PROV_ARGS=()
 [ -n "${BREAK_RAID_DISK}" ] && PROV_ARGS+=(--break-raid-disk "${BREAK_RAID_DISK}")
 [ -n "${DATA_DISK}" ] && PROV_ARGS+=(--data-disk "${DATA_DISK}")
+[ -n "${SECOND_DISK}" ] && PROV_ARGS+=(--second-disk "${SECOND_DISK}")
+[ -n "${POOL_SIZE}" ] && PROV_ARGS+=(--pool-size "${POOL_SIZE}")
 
 # shellcheck disable=SC2029
 ssh "${SSH_OPTS[@]}" "${TARGET}" \
