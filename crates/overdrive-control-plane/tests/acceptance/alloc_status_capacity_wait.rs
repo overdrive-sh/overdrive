@@ -16,8 +16,7 @@
 //! reconciler evaluation and action shim, the real `GuestAddressPool`; sim
 //! driven ports only; no row, lease or View entry is seeded. The response is
 //! read through its wire form so the oracle names only the pinned JSON field.
-//! Evidence tier: Tier 1, in-process, deterministic. A GUARD passes today (the
-//! handler writes `None`) and must keep passing.
+//! Evidence tier: Tier 1, in-process, deterministic. A GUARD asserts the absence of a wait.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown, clippy::too_many_lines)]
 

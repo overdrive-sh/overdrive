@@ -1171,13 +1171,10 @@ fn failing_probe_renders_no_fabricated_failure_ratio() {
 //
 // Shape: example. Owner: `commands::workload::describe` (the empty-state
 // derivation) over `ApiClient`. Driving port: `describe`, against a TLS stub
-// that serves a handcrafted `AllocStatusResponse` (a real server cannot produce
-// `capacity_wait` until the handler lands; the stub is test support in this
+// that serves a handcrafted `AllocStatusResponse` (the stub exists because
+// `describe` needs a served HTTPS control plane; it is test support in this
 // file and adds no production surface). Oracle: the rendered operator text.
 // Evidence tier: Tier-1 in-process (real TLS, real reqwest client).
-//
-// PENDING: the waiting test fails today on its own assertion; the GUARD passes
-// today and must keep passing.
 // ===========================================================================
 
 mod capacity_wait_empty_state {
@@ -1201,8 +1198,6 @@ mod capacity_wait_empty_state {
 
     const WAITING_LINE: &str = "Waiting  guest-network attachment capacity is full on this node (16384 of 16384 attached); placement resumes when one frees.";
     const GENERIC_HINT: &str = "check that a node is eligible";
-    const PENDING_MESSAGE: &str =
-        "describe must show the capacity wait and suppress the eligibility hint";
 
     /// A TLS stub of `GET /v1/allocs` answering `response`; returns the operator config path
     /// whose trust triple pins the stub's CA.
@@ -1257,7 +1252,7 @@ mod capacity_wait_empty_state {
         workload_describe(&out)
     }
 
-    /// PENDING. A workload waiting for capacity with no allocation rows shows the `Waiting` line
+    /// A workload waiting for capacity with no allocation rows shows the `Waiting` line
     /// and not the generic eligibility hint.
     /// CONTRACT_SHAPE: bounded-change.
     #[overdrive_test(guest = "cgroup-default")]
@@ -1271,11 +1266,11 @@ mod capacity_wait_empty_state {
         let text = described(&response_without_rows(Some(wait))).await;
         assert!(
             text.lines().any(|line| line == WAITING_LINE),
-            "{PENDING_MESSAGE}: the Waiting line is absent; got:\n{text}"
+            "the Waiting line is absent; got:\n{text}"
         );
         assert!(
             !text.contains(GENERIC_HINT),
-            "{PENDING_MESSAGE}: the generic hint is still printed; got:\n{text}"
+            "the eligibility hint is still printed; got:\n{text}"
         );
     }
 

@@ -1504,7 +1504,7 @@ pub fn generation_replacement_pending(
 }
 
 /// Whether this workload's start is blocked only by guest-network capacity
-/// (ADR-0336, H2, H4): the one predicate `overdrive workload describe` reads.
+/// (ADR-0336): the one predicate `overdrive workload describe` reads.
 ///
 /// True iff [`start_decision`], the one decision `WorkloadLifecycle::reconcile`
 /// also maps to its actions, answers [`StartDecision::BlockedOnlyByCapacity`].

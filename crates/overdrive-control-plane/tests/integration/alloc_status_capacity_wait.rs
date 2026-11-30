@@ -12,12 +12,8 @@
 //! withheld (a Running service, a finished Job, an operator-stopped service)
 //! carry no wait.
 //!
-//! Cost. One fill of the real pool is about 56 s on a debug build, so this file
-//! holds one test with one fill (the two pool-cap fills the acceptance lane used
-//! to carry for the first placement and the full-node guards are merged here;
-//! the restart-at-cap case is covered by `capacity_wait_composition`). It lives
-//! under `integration-tests` for that reason. The cheap guards that need no fill
-//! stay in `tests/acceptance/alloc_status_capacity_wait.rs`.
+//! Cost. One fill of the real pool takes about 56 s on a debug build, so there
+//! is one test with one fill.
 //!
 //! Contract shape: bounded-change (the response over the reconciler's rows,
 //! View, the stop sentinel, the generation and the pool occupancy). Owner path:
@@ -26,9 +22,7 @@
 //! `GuestAddressPool`; the rig is `tests/acceptance/capacity_wait_composition.rs`
 //! (sim driven ports only; no row, lease or View entry is seeded). The response
 //! is read through its wire form so the oracle names only the pinned JSON field.
-//! Evidence tier: Tier 1, in-process, deterministic. The guard assertions run
-//! and pass today; the test is PENDING and fails today at the headline wait
-//! assertion, which comes after them.
+//! Evidence tier: Tier 1, in-process, deterministic.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown, clippy::too_many_lines)]
 
@@ -58,7 +52,7 @@ fn assert_not_waiting(response: &AllocStatusResponse, what: &str) {
     );
 }
 
-/// PENDING. A first placement is blocked only by capacity exactly when the pool
+/// A first placement is blocked only by capacity exactly when the pool
 /// is at its cap: one attachment below the cap the response omits the wait, at
 /// the cap it carries `held` and `cap` from the pool, and the wire shape is the
 /// pinned one (boundary: cap - 1 versus cap). On the same full node a Running

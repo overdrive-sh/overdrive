@@ -1277,7 +1277,7 @@ pub async fn alloc_status(
         .map(overdrive_core::aggregate::WorkloadKind::from_discriminator_byte)
         .unwrap_or_default();
 
-    // ADR-0336 (H2, H4): the wait is the reconciler's own start decision over
+    // ADR-0336: the wait is the reconciler's own start decision over
     // the same inputs it hydrates — the workload's rows, its View, the
     // committed generation, the stop sentinel and the pool's occupancy.
     let stop_present =
@@ -1291,9 +1291,12 @@ pub async fn alloc_status(
     );
     let lifecycle_view = state.runtime.view_for_workload_lifecycle(&workload_target(&workload_id)?);
     let row_refs: Vec<&AllocStatusRow> = workload_rows.iter().collect();
+    // The reconciler's own `run_desired`: a Schedule intent has no `job`
+    // (`read_job` yields `None`), so it never starts and never waits.
+    let run_desired = !matches!(intent, WorkloadIntent::Schedule(_)) && !stop_present;
     let capacity_wait = start_blocked_only_by_capacity(
         kind,
-        !stop_present,
+        run_desired,
         &row_refs,
         &lifecycle_view,
         generation,

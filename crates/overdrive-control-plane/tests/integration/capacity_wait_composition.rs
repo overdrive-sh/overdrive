@@ -28,9 +28,7 @@
 //!
 //! Contract shape: bounded-change over the composed production owners. Owner
 //! path (all production) and substituted driven ports: see the rig,
-//! `tests/acceptance/capacity_wait_composition.rs`. The test is PENDING: it
-//! fails today at the first headline assertion, `describe` showing the wait
-//! while the deploy is withheld; the restart half runs once that passes.
+//! `tests/acceptance/capacity_wait_composition.rs`.
 //! Evidence tier: Tier 1, in-process, deterministic.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown, clippy::too_many_lines)]
