@@ -1761,26 +1761,39 @@ run --`.
 
 ### Running tests — native x86_64 bare-metal KVM host (`kvm-tests`)
 
-The Cloud-Hypervisor microVM driver boots **real** microVMs through the native
-host's hardware-backed `/dev/kvm`. Its authoritative Tier-3 boot surface is the
+The Cloud-Hypervisor microVM driver boots **real** microVMs through
+hardware-backed `/dev/kvm`. Its authoritative Tier-3 boot surface is the
 non-virtualized x86_64 metal host provisioned through
 `infra/metal/provision.sh`: real VMX/SVM extensions, a usable `/dev/kvm`, and
 **no virtualization layer or nesting**. `kvm-tests` is only the Cargo feature
-name (on top of `integration-tests`); it does not authorize nesting. Lima,
-virtualized hosts, and nested hosts are compile-only/non-signal for this
-surface. The default lane (pure-Rust proptest, schema-evolution,
-`Sim*`-backed unit tests) still runs in Lima as usual; only real-guest scenarios
-require the native metal host.
+name (on top of `integration-tests`); it does not authorize nesting. Lima and
+other virtualized hosts are compile-only/non-signal. The default lane
+(pure-Rust proptest, schema-evolution, `Sim*`-backed unit tests) still runs in
+Lima as usual; real-guest scenarios run through `metal run`.
 
-The real-guest feature run MUST fail closed before collecting evidence unless
-all substrate probes pass: `uname -m` is `x86_64`; `/dev/kvm` is a character
-device that can be opened and passes the required KVM API/create-VM probe; CPU
-virtualization extensions are present; and `systemd-detect-virt` completes and
-reports `none`. A missing/failed probe, any non-`none` virtualization result,
-or an unusable KVM API aborts the feature run. The provisioning script defines
-this no-nesting trust boundary; its current diagnostic warning for a
-virtualized host is never permission to treat that host's test result as
-evidence.
+Every run fails closed before collecting evidence unless the substrate probes
+pass, and the preflight records which substrate the run saw:
+
+- **Every run:** `uname -m` is `x86_64`; CPU virtualization extensions are
+  present; `/dev/kvm` is a character device that can be opened and passes the
+  required KVM API/create-VM probe. A missing or failed probe aborts the run.
+- **Exclusive runs** (EDD expectation captures, benchmarks, physical
+  maintenance, provisioning) require `systemd-detect-virt` to complete and
+  report `none`, with no hypervisor flag, and are recorded `substrate=native`.
+  Any virtualization signal refuses the run.
+- **Ordinary runs** are also accepted on a virtualized host whose `/dev/kvm`
+  passes the API and create-VM probe, and are recorded
+  `substrate=virtualized`. An unrecognised or absent execution class is
+  treated as exclusive.
+
+**A nested result is iteration signal, never delivery evidence.** A run
+recorded `substrate=virtualized` helps a developer iterate on a host without
+bare metal; it never discharges an acceptance criterion, an expectation, a
+benchmark, or a claim about timing, and it is never cited as proof a feature
+works. Delivery evidence, captures, benchmarks and maintenance run
+`--exclusive` and require `substrate=native`. Provisioning
+(`infra/metal/provision.sh`) keeps demanding a native host; its warning for a
+virtualized host is never permission to treat that host's result as evidence.
 
 **The canonical runner is `cargo xtask metal run --`** — the metal sibling
 of `cargo xtask lima run --`. An ordinary Metal run binds its canonical

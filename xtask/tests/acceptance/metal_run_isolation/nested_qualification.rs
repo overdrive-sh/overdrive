@@ -365,7 +365,6 @@ fn sad_a_mismatched_source_still_refuses_an_ordinary_run_on_a_nested_guest() {
 /// are not delivery evidence.
 /// CONTRACT_SHAPE: pure-function (documentation text in, presence of the required statements out).
 #[test]
-#[should_panic(expected = "native-host section must state")]
 fn text_agreement_the_rules_text_states_which_runs_are_accepted_nested_and_that_they_are_not_delivery_evidence()
  {
     let rules = text(&workspace_file(".claude/rules/testing.md"));

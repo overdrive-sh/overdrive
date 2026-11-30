@@ -25,7 +25,8 @@ set -e
 
 # An ordinary run is admitted on a virtualized host whose KVM works (ADR-0368); the three
 # virtualization signals are classified, not refused. Every other class, including an absent or
-# unrecognised one, is treated as exclusive and demands a native host.
+# unrecognised one, is treated as exclusive and demands a native host. A virtualized result is
+# iteration signal, never delivery evidence (testing.md, native-host section).
 SUBSTRATE=native
 if [ "${OVERDRIVE_METAL_EXECUTION_CLASS:-}" = "ordinary" ]; then
   if ! { [ "${VIRT_STATUS}" -eq 1 ] && [ "${VIRT}" = "none" ]; } \
