@@ -42,7 +42,6 @@ fn admit(supervisor: &TunnelSupervisor) -> SessionPermit {
 ///
 /// Boundary scenario: 5. Contract shape: bounded-change. Tier 1.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn a_session_is_live_from_admission_until_its_permit_drops() {
     let supervisor = supervisor();
     let first = admit(&supervisor);
@@ -58,7 +57,6 @@ fn a_session_is_live_from_admission_until_its_permit_drops() {
 ///
 /// Contract shape: pure-function. Tier 1.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn a_new_supervisor_has_no_live_session() {
     assert_eq!(supervisor().live_count(), 0);
 }
@@ -73,7 +71,6 @@ proptest! {
     ///
     /// Contract shape: bounded-change. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn live_count_equals_the_permits_not_yet_dropped(
         order in vec(any::<bool>(), 1..16),
     ) {
@@ -97,7 +94,6 @@ proptest! {
 ///
 /// Quint run: shutdown_cancels_dial_in_flight. Contract shape: bounded-change.
 #[tokio::test(start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn shutdown_with_no_session_returns_and_refuses_later_admission() {
     let supervisor = supervisor();
     supervisor.shutdown().await;
@@ -110,7 +106,6 @@ async fn shutdown_with_no_session_returns_and_refuses_later_admission() {
 ///
 /// Quint run: serve_shutdown_mid_transfer. Contract shape: unbounded-preservation.
 #[tokio::test(start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn shutdown_waits_for_the_last_live_session_and_no_longer() {
     let supervisor = Arc::new(supervisor());
     let permit = admit(&supervisor);
@@ -132,7 +127,6 @@ async fn shutdown_waits_for_the_last_live_session_and_no_longer() {
 ///
 /// Quint run: shutdown_cancels_dial_in_flight. Contract shape: unbounded-preservation.
 #[tokio::test(start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn admission_is_closed_the_moment_shutdown_begins() {
     let supervisor = Arc::new(supervisor());
     let permit = admit(&supervisor);
@@ -152,7 +146,6 @@ async fn admission_is_closed_the_moment_shutdown_begins() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_repeated_shutdown_returns_too() {
     let supervisor = supervisor();
     supervisor.shutdown().await;

@@ -1,52 +1,95 @@
 //! Session admission and teardown (C5).
-// SCAFFOLD: true
-#![allow(
-    clippy::missing_const_for_fn,
-    clippy::needless_pass_by_value,
-    clippy::unused_async,
-    clippy::unused_self,
-    clippy::doc_markdown
-)]
+//!
+//! The supervisor owns one fact: how many tunnel sessions are live, and
+//! whether admission is still open. Admission and the close of admission
+//! happen under the one lock `watch::Sender` takes for a state change, so a
+//! permit can never be granted once `shutdown` has begun.
 
 use std::sync::Arc;
 
 use overdrive_core::traits::clock::Clock;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 use super::TunnelRefusal;
+
+/// What the supervisor knows: live sessions and whether admission is closed.
+#[derive(Debug, Default)]
+struct Admission {
+    live: usize,
+    closed: bool,
+}
+
+#[derive(Debug)]
+struct Shared {
+    admission: watch::Sender<Admission>,
+    cancel: CancellationToken,
+}
 
 /// Tracks live tunnel sessions and cancels them at shutdown.
 #[derive(Debug)]
 pub struct TunnelSupervisor {
-    _private: (),
+    shared: Arc<Shared>,
 }
 
 /// A live session's permit: the session is live from `admit` until this drops.
 #[must_use]
 #[derive(Debug)]
 pub struct SessionPermit {
-    _private: (),
+    shared: Arc<Shared>,
 }
 
 impl TunnelSupervisor {
-    /// A supervisor over the injected clock.
+    /// A supervisor over the injected clock. The supervisor itself reads no
+    /// time; the caller measures its drain on the same port.
     pub fn new(_clock: Arc<dyn Clock>) -> Self {
-        // Construction is real so `AppState::new` fixtures keep building;
-        // every behaviour below is RED.
-        Self { _private: () }
+        let (admission, _) = watch::channel(Admission::default());
+        Self { shared: Arc::new(Shared { admission, cancel: CancellationToken::new() }) }
     }
 
     /// Admits a session, or answers `Unavailable` once `shutdown` has begun.
+    ///
+    /// # Errors
+    ///
+    /// [`TunnelRefusal::Unavailable`] when `shutdown` has begun.
     pub fn admit(&self) -> Result<SessionPermit, TunnelRefusal> {
-        panic!("RED scaffold: tunnel session admission is not implemented")
+        let mut admitted = false;
+        self.shared.admission.send_if_modified(|admission| {
+            admitted = !admission.closed;
+            if admitted {
+                admission.live += 1;
+            }
+            admitted
+        });
+        if admitted {
+            Ok(SessionPermit { shared: Arc::clone(&self.shared) })
+        } else {
+            Err(TunnelRefusal::Unavailable)
+        }
     }
 
     /// Number of live sessions.
     pub fn live_count(&self) -> usize {
-        panic!("RED scaffold: tunnel live_count is not implemented")
+        self.shared.admission.borrow().live
     }
 
     /// Stops admitting, cancels every session, and returns when none is live.
+    /// Repeat calls return once no session is live.
     pub async fn shutdown(&self) {
-        panic!("RED scaffold: tunnel supervisor shutdown is not implemented")
+        let mut admission = self.shared.admission.subscribe();
+        self.shared.admission.send_modify(|state| state.closed = true);
+        self.shared.cancel.cancel();
+        drop(
+            admission
+                .wait_for(|state| state.live == 0)
+                .await
+                .unwrap_or_else(|_| unreachable!("the supervisor owns the admission sender")),
+        );
+    }
+}
+
+impl Drop for SessionPermit {
+    fn drop(&mut self) {
+        self.shared.admission.send_modify(|admission| admission.live -= 1);
     }
 }
