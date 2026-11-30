@@ -1,0 +1,459 @@
+{
+  "roadmap": {
+    "project_id": "operator-tcp-tunnel",
+    "created_at": "2026-11-30T00:00:00Z",
+    "total_steps": 18
+  },
+  "test_paradigm": "Rust, per .claude/rules/testing.md. Every acceptance body is PRE-AUTHORED by DISTILL (feature-delta.md DISTILL sections); crafters only remove the pending marker (#[should_panic(expected = \"RED scaffold\")], or for the DD-9 regression its own assertion-message marker), confirm the semantic RED, implement to the pinned contract (feature-delta.md C1..C7, DD-1..DD-9), and confirm GREEN. Crafters never write, replace, weaken or complete an acceptance body, and never invent public API: a missing shape is a blocker surfaced to the orchestrator (CLAUDE.md 'Implement to the design'); a needed test change routes back to the acceptance designer via the orchestrator. Pure functions get the pre-authored proptests; seeded tests print their seed; the quint-connect driver replays specs/quint/operator-tunnel in place. Every command runs on metal (cargo xtask metal run -- ...), never Lima, never --exclusive for tests; CLI guest-lane tests carry integration-tests,kvm-tests. The vertical slice closes at 01-09/01-10: steps 01-01 to 01-08 are building blocks that are not production-reachable on their own, and 01-09 (server route) together with 01-10 (CLI verb) is the first production-drivable loop through serve plus deploy plus the verb. Every step is driven through production entry points (run_server, overdrive deploy, the tunnel verb); no test-installed rule, route, map entry or listener. No mutation testing. No roadmap step id or issue number in any new identifier, filename or log message (.claude/rules/domain-naming.md). Validator length warnings are cosmetic. Each step's quality gate: cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests; clippy -D warnings on the same; nextest of the affected package(s) with the step's tests; cargo xtask metal run -- cargo xtask placement-lint.",
+  "phases": [
+    {
+      "id": "01",
+      "name": "Walking skeleton: ssh-shaped byte stream from the operator CLI to a VM Service listener (slice 01; DD-1 to DD-7, DD-9; includes DD-3 framing and DD-4 split)",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Owner by-address dial resolves, checks and admits under one lock acquisition (DD-9 precursor)",
+          "description": "GuestStreamDial::dial on the guest-flow owner performs CID resolution, the Active-phase check, the declared-port check and admission (quiescence, session, quota, node slot) in one lock acquisition, so a retire between resolution and admission can no longer admit a flow to a retired lease or answer NoSession where NotServing is correct. Signature and documented contract unchanged. Placed first: it is internal-only, independent of every other step, and dial_allocation (01-05, 01-06) shares these admission internals, so building it on the already-fixed shape avoids copying the broken two-lock shape.",
+          "criteria": [
+            "a_retire_between_resolution_and_admission_never_changes_the_dials_refusal loses its pending marker and passes: across 60 cycles of 2 to 4 racing threads, no dial against a retired lease is admitted and none answers NoSession where NotServing is the verdict (Capacity, NotServing, Quiesced and Unreachable remain legitimate)",
+            "The GuestStreamDial signature and its documented contract are unchanged; the existing owner acceptance tests and the existing owner-flows Quint driver stay GREEN",
+            "No public item is added"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs",
+          "scenario_name": "a_retire_between_resolution_and_admission_never_changes_the_dials_refusal (DD-9 regression; marker carries its own assertion message, not RED scaffold)",
+          "implementation_notes": "Bounded-change contract: declared mutation set is dial table, node slot, quota place. Fix by removing the lock drop and re-acquire in guest_network/dial.rs :52-100 (rust.md 'Check-and-act must be atomic'); do not add a recheck-after-reacquire. Run the race test repeatedly on metal before and after (it failed in cycle 0 in 6 of 6 runs on the old code).",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/guest_network/dial.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs"
+          ],
+          "depends_on": [],
+          "effort_hours": 3
+        },
+        {
+          "id": "01-02",
+          "name": "Tunnel frame encoder: pinned DATA / HALF_CLOSE / END bytes and bounds",
+          "description": "Implement the encode side of tunnel::wire exactly as C3 pins: frame kind byte, big-endian length, END cause byte, the TUNNEL_MAX_DATA bound, refusal of empty and over-bound DATA, and appending to the caller's buffer.",
+          "criteria": [
+            "each_frame_kind_encodes_to_its_pinned_bytes, encoding_appends_to_the_output_buffer, a_data_frame_of_exactly_the_bound_round_trips (encode half), encoding_a_data_frame_over_the_bound_is_refused, encoding_an_empty_data_frame_is_refused and the_data_bound_is_exactly_the_pinned_maximum (encoder-only body) lose their markers and pass",
+            "a_data_frame_of_exactly_the_bound_round_trips constructs a FrameDecoder, so it stays pending until 01-03",
+            "wire_constants_are_the_pinned_contract keeps passing",
+            "No public item beyond the pinned codec surface is added"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/tunnel_wire.rs",
+          "scenario_name": "each_frame_kind_encodes_to_its_pinned_bytes, encoding_appends_to_the_output_buffer, encoding_a_data_frame_over_the_bound_is_refused, encoding_an_empty_data_frame_is_refused, the_data_bound_is_exactly_the_pinned_maximum",
+          "implementation_notes": "Contract shape pure-function; proptest pre-authored. Pre-size the output buffer (rust.md). a_data_frame_of_exactly_the_bound_round_trips needs the decoder and is activated in 01-03; do not weaken it.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/wire.rs",
+            "crates/overdrive-control-plane/tests/acceptance/tunnel_wire.rs"
+          ],
+          "depends_on": [],
+          "effort_hours": 3
+        },
+        {
+          "id": "01-03",
+          "name": "Tunnel frame decoder: chunking-invariant incremental decode with typed refusals (@sizing-review-needed: 9 scenarios)",
+          "description": "@sizing-review-needed (9 scenarios). Implement FrameDecoder push and frame release per C3: a frame is released only by its last byte, any input chunking yields the same frames, an undefined kind byte, an unknown END cause, an empty DATA and an over-bound DATA are typed FrameError refusals, and a truncated END waits for its cause byte.",
+          "criteria": [
+            "a_data_frame_of_exactly_the_bound_round_trips (moved from 01-02: it needs the decoder) loses its marker and passes",
+            "decoding_a_data_frame_over_the_bound_is_refused, decoding_an_empty_data_frame_is_refused, decoding_an_end_with_an_unknown_cause_is_refused, a_truncated_end_waits_for_its_cause_byte, any_frame_sequence_round_trips_under_any_input_chunking, a_frame_is_released_only_by_its_last_byte, an_undefined_frame_kind_is_refused and an_end_cause_byte_is_defined_exactly_for_the_four_causes lose their markers and pass",
+            "After this step no RED scaffold panic remains in tunnel/wire.rs"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/tunnel_wire.rs",
+          "scenario_name": "a_data_frame_of_exactly_the_bound_round_trips, decoding_a_data_frame_over_the_bound_is_refused, decoding_an_empty_data_frame_is_refused, decoding_an_end_with_an_unknown_cause_is_refused, a_truncated_end_waits_for_its_cause_byte, any_frame_sequence_round_trips_under_any_input_chunking, a_frame_is_released_only_by_its_last_byte, an_undefined_frame_kind_is_refused, an_end_cause_byte_is_defined_exactly_for_the_four_causes",
+          "implementation_notes": "Contract shape pure-function; the codec is shared by server and CLI (pub within the crate as pinned). No clock, no I/O.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/wire.rs",
+            "crates/overdrive-control-plane/tests/acceptance/tunnel_wire.rs"
+          ],
+          "depends_on": [
+            "01-02"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "01-04",
+          "name": "GuestStream owned-halves split with independent directions and one shared resource state (DD-4)",
+          "description": "Implement GuestStream::into_split, GuestReadHalf and GuestWriteHalf per C4: GuestStreamIo gains the owned-halves split and its two object traits; the host vsock stream, the control-plane sim flow stream, the owner-observed stream and the overdrive-sim stream implement it. Directions progress independently; an owner abort wakes both halves with ConnectionAborted; the slot, watch and quota place are released at the owner abort or when the last half drops, whichever is first; splitting an ended stream reports that end.",
+          "criteria": [
+            "split_halves_carry_their_own_directions_independently, the_read_half_reports_the_guests_end_and_the_write_half_half_closes, an_owner_abort_wakes_both_halves_and_releases_the_slot_at_once, the_slot_is_released_when_the_last_half_drops_not_the_first and splitting_an_already_ended_stream_reports_that_end_on_both_halves lose their markers and pass",
+            "GuestReadHalf exposes no write method and GuestWriteHalf no read or end; no unsplit GuestStream behaviour changes (existing dial acceptance and Quint owner-flow driver stay GREEN)",
+            "After this step no RED scaffold panic remains in guest_transport/dial.rs for the split"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs",
+          "scenario_name": "split_halves_carry_their_own_directions_independently, the_read_half_reports_the_guests_end_and_the_write_half_half_closes, an_owner_abort_wakes_both_halves_and_releases_the_slot_at_once, the_slot_is_released_when_the_last_half_drops_not_the_first, splitting_an_already_ended_stream_reports_that_end_on_both_halves",
+          "implementation_notes": "Bounded-change: the two halves share one resource state; the shared form is the crafter's. EXPECT FALLOUT: other GuestStreamIo implementers outside the production impls (crates/overdrive-bench-families PipeIo, crates/overdrive-dataplane tests PipeIo, crates/overdrive-core tests ScriptedPipe) must still compile; production and bench impls are edited here. ROUTED EDITS (acceptance-designer-owned, via the orchestrator, not crafter edits): the test-support GuestStreamIo implementers crates/overdrive-bench-families PipeIo (if test-support), crates/overdrive-dataplane tests PipeIo and crates/overdrive-core tests ScriptedPipe. Cancel-safety and error mapping (ConnectionReset / ConnectionAborted / BrokenPipe) are unchanged per half. No new public API beyond the pinned split surface.",
+          "files_to_modify": [
+            "crates/overdrive-core/src/guest_transport/dial.rs",
+            "crates/overdrive-control-plane/src/guest_network/flow_io/host.rs",
+            "crates/overdrive-control-plane/src/guest_network/flow_io/sim.rs",
+            "crates/overdrive-control-plane/src/guest_network/dial.rs",
+            "crates/overdrive-sim/src/adapters/guest_stream_dial.rs",
+            "crates/overdrive-bench-families/src/families/mtls_path.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs"
+          ],
+          "depends_on": [
+            "01-01"
+          ],
+          "effort_hours": 8
+        },
+        {
+          "id": "01-05",
+          "name": "Owner dial by allocation: resolve the allocation's own lease, check its declared port, pair as a Relay dial (DD-6, DD-7)",
+          "description": "Implement GuestAllocationDial::dial_allocation on HostSharedGuestNetworkOwner and the OwnerDial composition adapter per C4: resolve the allocation's lease and CID, require Active phase and a declared TCP port, and pair a DialPurpose::Relay dial on that lease under the single-lock admission of 01-01. An allocation with no lease, a not-yet-Active or retired lease, an undeclared port, or a name whose address now belongs to another instance answers NotServing with no state change and never touches a sibling instance.",
+          "criteria": [
+            "a_dial_of_an_allocations_declared_port_pairs_as_a_relay_dial_on_its_own_lease, an_allocation_with_no_lease_is_not_serving_with_no_state_change, a_lease_that_is_not_yet_active_is_not_serving, a_retired_lease_is_not_serving, an_undeclared_port_is_refused_and_a_sibling_instance_is_untouched and a_retired_allocations_name_never_reaches_the_instance_that_took_its_address lose their markers and pass",
+            "The existing by-address dial behaviour is unchanged",
+            "The two dial_allocation scaffolds (owner and OwnerDial) no longer panic"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs",
+          "scenario_name": "a_dial_of_an_allocations_declared_port_pairs_as_a_relay_dial_on_its_own_lease, an_allocation_with_no_lease_is_not_serving_with_no_state_change, a_lease_that_is_not_yet_active_is_not_serving, a_retired_lease_is_not_serving, an_undeclared_port_is_refused_and_a_sibling_instance_is_untouched, a_retired_allocations_name_never_reaches_the_instance_that_took_its_address",
+          "implementation_notes": "Bounded-change; share admission internals with dial rather than duplicating quota or slot logic (Reuse Analysis). Implement the complete C4 admission order here; step 01-06 activates the admission-ordering tests and any of them that already pass are confirmed GREEN there. SimSharedGuestNetworkOwner and SimGuestStreamDial dial_allocation are already real (test support).",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/guest_network/dial.rs",
+            "crates/overdrive-control-plane/src/guest_network_composition.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs"
+          ],
+          "depends_on": [
+            "01-01",
+            "01-04"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "01-06",
+          "name": "Allocation dial admission order: quiescence, session loss, relay quota and cancellation match the by-address dial",
+          "description": "Prove and complete, in dial_allocation, the admission order C4 pins: quiescence and session loss are answered in the orders dial uses, a dial over the allocation's relay quota is Capacity, and a dial dropped before pairing aborts and releases its node slot and quota place.",
+          "criteria": [
+            "quiescence_and_session_loss_are_answered_in_the_orders_dial_uses, a_dial_over_the_allocations_quota_is_capacity_exactly_as_a_relay_dial_is and a_dial_dropped_before_pairing_releases_its_place lose their markers and pass",
+            "No RED scaffold panic remains in dial_allocation"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs",
+          "scenario_name": "quiescence_and_session_loss_are_answered_in_the_orders_dial_uses, a_dial_over_the_allocations_quota_is_capacity_exactly_as_a_relay_dial_is, a_dial_dropped_before_pairing_releases_its_place",
+          "implementation_notes": "Split from 01-05 only to keep each step at or under 8 scenarios. Uses the owner's DialCancelGuard cancellation contract (ADR-0173). If implementation in 01-05 already satisfies these, this step confirms GREEN and touches only the marker removals.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/guest_network/dial.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_dial.rs"
+          ],
+          "depends_on": [
+            "01-05"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "01-07",
+          "name": "Pure allocation selection: newest eligible Running allocation on this node, deterministic tie-break, observed states on refusal (DD-6)",
+          "description": "Implement select_tunnel_allocation for the unpinned path per C5: eligible rows are this workload, this node, Running, with a workload address; the greatest updated_at wins, ties broken by the greatest AllocationId; the result is independent of row order. With no eligible row, NoRunningInstance carries the workload and the distinct observed states of this workload's rows on this node, deduplicated, in AllocState declaration order. Only the pinned path is completed in 04-01.",
+          "criteria": [
+            "selection_never_returns_an_ineligible_row, selection_picks_the_newest_eligible_row_and_breaks_ties_by_allocation_id, selection_is_independent_of_row_order, a_workload_with_no_rows_has_no_running_instance, a_running_row_without_an_address_is_skipped, equal_timestamps_resolve_to_the_greatest_allocation_id and no_running_instance_reports_the_distinct_observed_states lose their markers and pass"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/tunnel_select.rs",
+          "scenario_name": "selection_never_returns_an_ineligible_row, selection_picks_the_newest_eligible_row_and_breaks_ties_by_allocation_id, selection_is_independent_of_row_order, a_workload_with_no_rows_has_no_running_instance, a_running_row_without_an_address_is_skipped, equal_timestamps_resolve_to_the_greatest_allocation_id, no_running_instance_reports_the_distinct_observed_states",
+          "implementation_notes": "Contract shape pure-function. AllocState gains no Ord derive (DISTILL gap 7): observed ordering is by declaration order as the test's state_rank pins. The pin branch stays a scaffold until 04-01; do not invent behaviour for it here. The handler passes no pin until 04-01 (see 01-09), so the scaffold is unreachable through serve.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/select.rs",
+            "crates/overdrive-control-plane/tests/acceptance/tunnel_select.rs"
+          ],
+          "depends_on": [],
+          "effort_hours": 3
+        },
+        {
+          "id": "01-08",
+          "name": "TunnelSupervisor: admit, live count, shutdown that closes admission and waits until no session is live (DD-8)",
+          "description": "Implement TunnelSupervisor per C5: admit returns a SessionPermit or Unavailable once shutdown has begun, live_count equals permits not yet dropped, shutdown closes admission at once, cancels every session including an in-flight dial, and returns when no session is live, with no timeout parameter and repeat calls returning too. Cancellation is cooperative, never abort().",
+          "criteria": [
+            "a_session_is_live_from_admission_until_its_permit_drops, a_new_supervisor_has_no_live_session, live_count_equals_the_permits_not_yet_dropped, shutdown_with_no_session_returns_and_refuses_later_admission, shutdown_waits_for_the_last_live_session_and_no_longer, admission_is_closed_the_moment_shutdown_begins and a_repeated_shutdown_returns_too lose their markers and pass",
+            "No RED scaffold panic remains in tunnel/supervisor.rs"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/tunnel_supervisor.rs",
+          "scenario_name": "a_session_is_live_from_admission_until_its_permit_drops, a_new_supervisor_has_no_live_session, live_count_equals_the_permits_not_yet_dropped, shutdown_with_no_session_returns_and_refuses_later_admission, shutdown_waits_for_the_last_live_session_and_no_longer, admission_is_closed_the_moment_shutdown_begins, a_repeated_shutdown_returns_too",
+          "implementation_notes": "Bounded-change. Clock port is required at construction, never defaulted (development.md). Use a cancellation token plus a live-session count; no abort(), no lock across await. The session conductor that consumes the token lands in 01-09; the shutdown stage in ServerHandle::shutdown lands in 03-02.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/supervisor.rs",
+            "crates/overdrive-control-plane/tests/acceptance/tunnel_supervisor.rs"
+          ],
+          "depends_on": [],
+          "effort_hours": 4
+        },
+        {
+          "id": "01-09",
+          "name": "Tunnel route end to end on the server: typed refusals before any dial, then 101, two cooperative pumps and a framing conductor (DD-2, DD-3, DD-4, DD-6, DD-7) (@sizing-review-needed: 14 scenarios)",
+          "description": "@sizing-review-needed (14 scenarios; the pre-101 half and the 101/pump half are one step on purpose: split at the 101 they would leave a reachable RED scaffold panic on a real tunnel request via serve, and the pin branch has no pinned refusal to stand in). The handler reads no pin until 04-01 wires the alloc query parameter, so the select pin scaffold is unreachable here. Implement the tunnel_workload handler's pre-101 half on GET /v1/workloads/{id}/tunnel per C2: reject a request that is not the HTTP/1.1 overdrive-tunnel/1 upgrade before any dial; read the workload intent and refuse an unknown workload (listing declared ones), a Job, and an undeclared port; read allocation rows and select; admit a session with the supervisor; dial by allocation through the AppState port; map every guest-side failure to its own typed TunnelRefusal and ControlPlaneError::Tunnel response, leaving nothing held. run_server passes the boot's one OwnerDial as the guest allocation dial and composes one TunnelSupervisor; OpenAPI is regenerated. Then, per C2, C3 and C5: answer 101 only after the guest dial paired and the session was admitted, wait on the hyper upgrade together with the supervisor cancel, and run two pumps on the split halves (client DATA/HALF_CLOSE frames to the guest write half; guest read half to DATA frames) plus one conductor that owns the terminal END frame. A failed upgrade or a client that vanishes mid-dial drops both halves and the permit, releasing the slot and quota place, and sends no END. Half-close from either side is relayed and END(Completed) is sent once both are done.",
+          "criteria": [
+            "a_request_that_is_not_the_tunnel_upgrade_is_a_validation_refusal_and_dials_nothing, an_unknown_workload_is_not_found_and_lists_the_declared_workloads, a_job_and_an_undeclared_port_are_refused_with_their_own_causes, a_service_with_no_running_instance_is_refused_with_the_states_seen, a_stale_running_row_never_opens_a_tunnel, each_guest_side_failure_is_its_own_refusal_and_leaves_nothing_held, an_exhausted_flow_quota_refuses_the_tunnel_before_any_101 and quiescence_and_a_shutting_down_serve_are_unavailable lose their markers and pass",
+            "tunnel_refusals.rs keeps passing; the route is registered and cargo openapi-check passes with the regenerated api/openapi.yaml",
+            "The AppState dead_code allows on the two new fields are removed once the route reads them",
+            "the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitted, the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alone, a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener, shutdown_cancels_a_dial_in_flight_and_releases_its_place and a_client_that_vanishes_mid_dial_releases_the_permit_and_the_slot lose their markers and pass",
+            "bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_completes loses its marker and passes for its three seeds",
+            "No listener is bound by the tunnel path (D4); no RED scaffold panic remains in handlers.rs"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_route.rs",
+          "scenario_name": "a_request_that_is_not_the_tunnel_upgrade_is_a_validation_refusal_and_dials_nothing, an_unknown_workload_is_not_found_and_lists_the_declared_workloads, a_job_and_an_undeclared_port_are_refused_with_their_own_causes, a_service_with_no_running_instance_is_refused_with_the_states_seen, a_stale_running_row_never_opens_a_tunnel, each_guest_side_failure_is_its_own_refusal_and_leaves_nothing_held, an_exhausted_flow_quota_refuses_the_tunnel_before_any_101, quiescence_and_a_shutting_down_serve_are_unavailable, the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitted, the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alone, a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener, shutdown_cancels_a_dial_in_flight_and_releases_its_place, a_client_that_vanishes_mid_dial_releases_the_permit_and_the_slot; tunnel_scripted.rs::bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_completes",
+          "implementation_notes": "Bounded-change: the only mutating effects are the dial and the pumps. The handler never reads guest-side state beyond the typed owner answers; the row read is a hint, the owner is the authority (a_stale_running_row). AppState::new keeps default-composing an unbound dial (NotServing) and a fresh supervisor; DESIGN open question 1 (fixture ripple) may surface call-site fallout in test fixtures: route test-file edits via the orchestrator. Do not add routes or listeners (D4). Pump task layout, buffer sizes below the C3 frame bound and module-private types are the crafter's. A pump that blocks on a full counterpart direction must never delay the other pump (early responder is proven in 02-01). The permit drops once, after the terminal flush or deadline and both halves are dropped. The END write deadline (1 s, Clock port) is implemented here; its observable effect on a stalled client is proven in 03-02. Cooperative cancellation only, never abort().",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/lib.rs",
+            "crates/overdrive-control-plane/src/error.rs",
+            "crates/overdrive-control-plane/src/api.rs",
+            "crates/overdrive-control-plane/src/tunnel/mod.rs",
+            "api/openapi.yaml",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_route.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
+          ],
+          "depends_on": [
+            "01-03",
+            "01-05",
+            "01-06",
+            "01-07",
+            "01-08"
+          ],
+          "effort_hours": 20
+        },
+        {
+          "id": "01-10",
+          "name": "overdrive tunnel verb: stdio relay over the HTTP/1.1 upgrade, three-cause refusals on stderr (walking skeleton, DD-1)",
+          "description": "Implement the CLI half per C1 and C2 so a real serve plus deploy plus the verb carries bytes: ApiClient::open_tunnel with the http1_only tunnel client (no total timeout, connect timeout kept) mapping non-101 to CliError::HttpStatus; TunnelStream read/write/flush/shutdown over the upgraded connection with the C3 codec; commands::tunnel::tunnel wiring stdin to DATA/HALF_CLOSE frames and frames to stdout, one stderr line per ending, exit status from the END cause; Command::Tunnel in cli.rs and main.rs.",
+          "criteria": [
+            "an_operator_reaches_a_vm_service_listener_and_the_node_gains_no_listener (walking skeleton) loses its marker and passes through real run_server, a deployed VM Service and tunnel() with injected stdio, with a request/response round trip against a real guest peer and the node's listening-socket set unchanged",
+            "an_unknown_service_is_refused_naming_it_and_listing_the_declared_services, a_job_is_refused_because_tunnels_need_a_vm_service, a_service_with_no_running_instance_is_refused_naming_the_restart_verb and a_request_that_is_not_an_http1_upgrade_is_refused_before_selection lose their markers and pass; stdout is empty on every refusal",
+            "tunnel_cli_surface.rs keeps passing",
+            "No RED scaffold panic remains in commands/tunnel.rs or http_client.rs"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
+          "scenario_name": "an_operator_reaches_a_vm_service_listener_and_the_node_gains_no_listener; operator_tunnel_refusals.rs::an_unknown_service_is_refused_naming_it_and_listing_the_declared_services, a_job_is_refused_because_tunnels_need_a_vm_service, a_service_with_no_running_instance_is_refused_naming_the_restart_verb, a_request_that_is_not_an_http1_upgrade_is_refused_before_selection",
+          "implementation_notes": "Production-drivable slice: the real composition, no test-installed rule or listener (D9). stdout carries only tunnel bytes (D2). The two pumps run as independent tasks from the start; slice 02 proves them under load. Guest-lane tests carry integration-tests,kvm-tests and run via cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests; the guest kit must be prepared (guest-kit-prepare) and kmod-load performed separately as standing prerequisites. If the guest peer subcommand needs a change it is acceptance-designer-owned.",
+          "files_to_modify": [
+            "crates/overdrive-cli/src/commands/tunnel.rs",
+            "crates/overdrive-cli/src/http_client.rs",
+            "crates/overdrive-cli/src/cli.rs",
+            "crates/overdrive-cli/src/main.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_refusals.rs"
+          ],
+          "depends_on": [
+            "01-09"
+          ],
+          "effort_hours": 8
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Byte-exact bulk, half-close and concurrent sessions (slice 02; DD-4 and DD-3 under load)",
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "Duplex relay is byte-exact under bulk load and an early responder never stalls either direction",
+          "description": "Prove and, where load exposes it, fix the server conductor and CLI pumps: 512 MiB-class transfers both ways at once are byte-exact, stdin end-of-input becomes a HALF_CLOSE that completes a guest-side consumer, a stdin that cannot drain does not stall stdout, a stdout that is not read does not stall stdin, and a guest that replies without reading still delivers its whole reply.",
+          "criteria": [
+            "an_early_responder_that_never_reads_still_delivers_its_whole_reply passes for its three seeds",
+            "bulk_transfers_in_both_directions_at_once_are_byte_exact, stdin_end_of_input_half_closes_and_completes_a_guest_side_consumer, a_stdin_that_cannot_drain_does_not_stall_stdout and a_stdout_that_is_not_read_does_not_stall_stdin lose their markers and pass with matching sha256 on both ends",
+            "No test is weakened and no wait is lengthened to pass"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
+          "scenario_name": "bulk_transfers_in_both_directions_at_once_are_byte_exact, stdin_end_of_input_half_closes_and_completes_a_guest_side_consumer, a_stdin_that_cannot_drain_does_not_stall_stdout, a_stdout_that_is_not_read_does_not_stall_stdin; tunnel_scripted.rs::an_early_responder_that_never_reads_still_delivers_its_whole_reply",
+          "implementation_notes": "Likely a confirmation step if 01-09 and 01-10 were built to the C3 rules (conductor flush ordering, independent pumps); a failing load test is a production defect in tunnel/mod.rs or commands/tunnel.rs, never a reason to change the test. EDD E20 (scp, ssh stdin pipe, concurrent sessions with real ssh) is a later capture, not part of this step.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/mod.rs",
+            "crates/overdrive-cli/src/commands/tunnel.rs",
+            "crates/overdrive-cli/src/http_client.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
+          ],
+          "depends_on": [
+            "01-10"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "02-02",
+          "name": "Concurrent sessions are independent and a vanished operator releases the session",
+          "description": "Two simultaneous tunnels to one Service each own a stream and do not interfere; an operator that disappears releases its permit, node slot and quota place and a new tunnel starts fresh.",
+          "criteria": [
+            "two_concurrent_sessions_to_one_service_do_not_interfere and a_vanished_operator_releases_the_session_and_a_new_tunnel_starts_fresh lose their markers and pass",
+            "After the vanished operator the supervisor live count and the owner flow count return to their pre-session values"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs",
+          "scenario_name": "two_concurrent_sessions_to_one_service_do_not_interfere, a_vanished_operator_releases_the_session_and_a_new_tunnel_starts_fresh",
+          "implementation_notes": "Sharing the 4,096 relay quota with mesh clients is the accepted DD-5 consequence, not a defect. Vanished client ends with no END (C3 rule 6).",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/mod.rs",
+            "crates/overdrive-cli/src/commands/tunnel.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_session.rs"
+          ],
+          "depends_on": [
+            "02-01"
+          ],
+          "effort_hours": 3
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "name": "Clean teardown: classified endings and the serve shutdown stage (slice 03; DD-3 END causes, DD-8)",
+      "steps": [
+        {
+          "id": "03-01",
+          "name": "Every session ending carries its classified END cause and exit status: AllocationEnded, GuestReset, guest clean close",
+          "description": "Conductor and CLI classify endings per C3 rules 4 and 5 and C6: the owner aborting the stream is END(AllocationEnded); a guest reset flushes the queued reply and ends END(GuestReset); a guest-initiated clean close is HALF_CLOSE then END(Completed) with exit 0 and no platform-fault message; a Service stop ends an open tunnel within 10 s of reaching Terminated.",
+          "criteria": [
+            "a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_cause and the_owner_ending_the_stream_ends_the_session_with_the_allocation_ended_cause pass for their three seeds",
+            "stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause_within_the_bound, a_guest_that_closes_first_is_not_reported_as_a_platform_fault and a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause lose their markers and pass, with the C1 stderr lines and non-zero exit except for Completed",
+            "DISTILL gap 8: if a guest crash races AllocationEnded, the observed order is recorded to the orchestrator, not silently asserted around"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
+          "scenario_name": "stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause_within_the_bound, a_guest_that_closes_first_is_not_reported_as_a_platform_fault, a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause; tunnel_scripted.rs::a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_cause, the_owner_ending_the_stream_ends_the_session_with_the_allocation_ended_cause",
+          "implementation_notes": "No tunnel-specific action in the stop path: the owner's existing abort is the ender (C6). ended_text is already real (CLI surface test passes); Completed is never displayed.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/mod.rs",
+            "crates/overdrive-cli/src/commands/tunnel.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
+          ],
+          "depends_on": [
+            "02-02"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "03-02",
+          "name": "ServerHandle::shutdown runs the tunnels stage first: END(ServeShutdown), the 1 s END deadline and a lost-connection report for a stalled operator (DD-8)",
+          "description": "Add the tunnels stage to ServerHandle::shutdown ahead of the gateway stage, the convergence cancel and the guest-network owner stop: await TunnelSupervisor::shutdown and subtract its elapsed time (on the Clock port) from the drain deadline. Sessions end with END(ServeShutdown) when the cancel is the terminal event; a client that misses the 1 s END deadline has its connection dropped and reports a lost connection; the stage never returns with a session live and the owner stops only after it.",
+          "criteria": [
+            "serve_shutdown_ends_a_live_session_with_the_serve_shutdown_cause and the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_down pass for their three seeds",
+            "shutting_down_serve_ends_an_open_tunnel_with_the_serve_shutdown_cause, shutting_down_serve_with_a_stalled_operator_drops_the_connection_and_reports_connection_lost and nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart lose their markers and pass",
+            "A serve shutdown with an open tunnel completes without any leftover task, listener or live session"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
+          "scenario_name": "shutting_down_serve_ends_an_open_tunnel_with_the_serve_shutdown_cause, shutting_down_serve_with_a_stalled_operator_drops_the_connection_and_reports_connection_lost, nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart; tunnel_scripted.rs::serve_shutdown_ends_a_live_session_with_the_serve_shutdown_cause, the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_down",
+          "implementation_notes": "Ordering is DESIGN-pinned (C6): tunnels stage first, with the gateway stage, before the convergence cancel. ServerHandle::shutdown itself is exercised only by the through-serve CLI test (DISTILL gap 6); a default-lane test accessor for it is the user's to add and is not added here. No abort() on the shutdown path; no timeout that leaves sessions live.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/lib.rs",
+            "crates/overdrive-control-plane/src/tunnel/supervisor.rs",
+            "crates/overdrive-control-plane/src/tunnel/mod.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
+          ],
+          "depends_on": [
+            "03-01"
+          ],
+          "effort_hours": 6
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "name": "Right instance and declared port only (slice 04; DD-6 pin and observed states, K5, K7)",
+      "steps": [
+        {
+          "id": "04-01",
+          "name": "Pinned allocation: --alloc selects a Running instance or is refused without dialling",
+          "description": "Complete select_tunnel_allocation for the pinned path: a pin selects exactly that instance when it is eligible, else AllocNotRunning (replaced, unknown, other workload's). This step first wires the alloc query parameter into the handler and the --alloc flag into the CLI (neither carries a pin before it). The route and CLI honour --alloc and an instance replaced between selection and dial is refused, never served.",
+          "criteria": [
+            "a_pin_selects_exactly_that_instance_or_is_refused, pinning_with_no_rows_is_an_unrunning_allocation and pinning_another_workloads_instance_is_refused lose their markers and pass",
+            "an_instance_replaced_between_selection_and_dial_is_refused_not_served passes for its three seeds",
+            "alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused loses its marker and passes through real serve and deploy, a refused pin dialling nothing",
+            "No RED scaffold panic remains in tunnel/select.rs"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/tunnel_select.rs",
+          "scenario_name": "a_pin_selects_exactly_that_instance_or_is_refused, pinning_with_no_rows_is_an_unrunning_allocation, pinning_another_workloads_instance_is_refused; tunnel_scripted.rs::an_instance_replaced_between_selection_and_dial_is_refused_not_served; operator_tunnel_routing.rs::alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused",
+          "implementation_notes": "Contract shape pure-function for select; the row read is a hint and the owner's dial_allocation stays the authority. LogicalTimestamp has no pinned total order (DISTILL gap 5): the selection proptests use a single writer; do not add one.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/tunnel/select.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-cli/src/commands/tunnel.rs",
+            "crates/overdrive-control-plane/tests/acceptance/tunnel_select.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
+          ],
+          "depends_on": [
+            "01-10",
+            "03-02"
+          ],
+          "effort_hours": 5
+        },
+        {
+          "id": "04-02",
+          "name": "A tunnel after replacement lands on the new instance; every refusal class prints its own message",
+          "description": "Prove through real serve and deploy that a tunnel opened after overdrive workload restart reaches the new instance, that an undeclared port, a stopped Service and a running guest that accepts nothing each produce their own refusal, and that the six failure classes print six distinct stderr messages naming cause and next step.",
+          "criteria": [
+            "a_tunnel_after_a_restart_lands_on_the_new_instance loses its marker and passes: the post-restart boot_id differs from the pre-restart one",
+            "an_undeclared_port_is_refused_naming_the_declared_ports_and_nothing_is_dialled, a_stopped_service_is_refused_naming_the_restart_verb and a_running_guest_that_accepts_nothing_is_reported_as_refused_by_the_guest lose their markers and pass",
+            "the_six_failure_classes_print_six_distinct_messages loses its marker and passes"
+          ],
+          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
+          "scenario_name": "a_tunnel_after_a_restart_lands_on_the_new_instance, an_undeclared_port_is_refused_naming_the_declared_ports_and_nothing_is_dialled, a_stopped_service_is_refused_naming_the_restart_verb, a_running_guest_that_accepts_nothing_is_reported_as_refused_by_the_guest, the_six_failure_classes_print_six_distinct_messages",
+          "implementation_notes": "Expected confirmation step: refusals exist from 01-09 and the CLI mapping from 01-10; a failure here is a production defect in the handler or CLI mapping, never a test change. Verb help states the selection rule (tunnel_cli_surface already pins it).",
+          "files_to_modify": [
+            "crates/overdrive-cli/src/commands/tunnel.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/error.rs",
+            "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs"
+          ],
+          "depends_on": [
+            "04-01"
+          ],
+          "effort_hours": 4
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "name": "Conformance and closure: the Quint driver replays the model and no scaffold remains",
+      "steps": [
+        {
+          "id": "05-01",
+          "name": "Activate the Quint conformance driver: 12 named runs and randomized traces replay against the production owner and route (@sizing-review-needed: 13 scenarios)",
+          "description": "@sizing-review-needed (13 markers). Remove the pending markers from the quint-connect driver for specs/quint/operator-tunnel: the 12 #[quint_test] runs (bulk_both_ways_completes, client_half_close_first, guest_half_close_first, guest_reset_mid_transfer, service_stop_mid_transfer, serve_shutdown_mid_transfer, serve_shutdown_client_stalled, replaced_between_select_and_dial, early_responder_no_reader, capacity_refused_before_101, shutdown_cancels_dial_in_flight, client_vanishes_mid_dial) and the #[quint_run] randomized traces, each replayed step by step against the composed production owner and the real route, with state projected through the pinned C7 accessors.",
+          "criteria": [
+            "All 12 named runs and the randomized-trace test lose #[should_panic(expected = \"RED scaffold\")] and pass, the seed printed on failure",
+            "cargo xtask conformance-lint passes and the driver still maps every spec action to a production driving-port call, with no empty handler and no _ arm",
+            "The projection reads only the C7 accessors: TunnelSupervisor::live_count, GuestAddressPool::lease_observation and flow_observation, with the sim guest read only at the marked sim-arbiter points",
+            "A model counterexample or a divergence is a design or production defect surfaced to the orchestrator; the spec is never edited to pass"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/guest_network/quint_tunnel_session.rs",
+          "scenario_name": "tunnel_bulk_both_ways_completes, tunnel_client_half_close_first, tunnel_guest_half_close_first, tunnel_guest_reset_mid_transfer, tunnel_service_stop_mid_transfer, tunnel_serve_shutdown_mid_transfer, tunnel_serve_shutdown_client_stalled, tunnel_replaced_between_select_and_dial, tunnel_early_responder_no_reader, tunnel_capacity_refused_before_101, the shutdown-cancels-dial-in-flight and client-vanishes-mid-dial runs, and the randomized quint_run test",
+          "implementation_notes": "Run under integration-tests via cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(tunnel)'. Driver and spec are acceptance-designer and architect owned: the crafter changes only production code to make the model and the composed system agree. Conformance never spawns the quint CLI. The step count is 13 markers (12 named runs plus the randomized trace), counted as 12 runs plus one trace test.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/guest_network/quint_tunnel_session.rs",
+            "crates/overdrive-control-plane/src/tunnel/supervisor.rs",
+            "crates/overdrive-control-plane/src/tunnel/mod.rs"
+          ],
+          "depends_on": [
+            "04-02"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "05-02",
+          "name": "Closure: zero RED scaffold panics and markers remain and the operator surface gates are green",
+          "description": "Verify and remove the last scaffold residue: no panic!(\"RED scaffold ...\") in production code, no #[should_panic(expected = \"RED scaffold\")] among this feature's tests, no dead_code allows left from the scaffold, regenerated OpenAPI matches the route, and the feature's lanes pass together.",
+          "criteria": [
+            "grep for 'RED scaffold' scoped to the tunnel files of overdrive-core, overdrive-control-plane, overdrive-cli and overdrive-sim and to this feature's tests (tunnel_*.rs, operator_tunnel_*.rs, owner_acceptance tunnel files, quint_tunnel_session.rs) returns no production panic and no should_panic marker; no should_panic remains in quint_tunnel_session.rs; unrelated features' RED scaffolds elsewhere in the workspace are out of scope",
+            "cargo xtask metal run -- cargo nextest run for the tunnel filter across overdrive-core, overdrive-control-plane, overdrive-cli and overdrive-sim passes with integration-tests, and the CLI tunnel tests pass with integration-tests,kvm-tests",
+            "cargo openapi-check, cargo xtask placement-lint, cargo xtask conformance-lint and cargo xtask dst-lint pass; clippy -D warnings is clean",
+            "The existing owner-flows Quint driver and existing GuestStreamDial acceptance tests are unchanged and GREEN"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/tunnel_refusals.rs",
+          "scenario_name": "all tunnel acceptance, owner_acceptance, integration and conformance tests of the feature (suite gate; tunnel_refusals keeps passing)",
+          "implementation_notes": "Mostly a verification step; it edits only residual scaffold attributes (for example leftover dead_code allows in lib.rs). EDD expectations E19-E22, documentation and the blog post are FINALIZE work (finalize.md), not roadmap steps; E21 remains conditional on an operator-supplied image with sshd and herdr.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/lib.rs",
+            "crates/overdrive-control-plane/tests/acceptance/tunnel_refusals.rs",
+            "api/openapi.yaml"
+          ],
+          "depends_on": [
+            "05-01"
+          ],
+          "effort_hours": 2
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "approved",
+    "reviewer": "nw-acceptance-designer-reviewer (revision 1 applied)",
+    "approved_at": "",
+    "notes": "Authored 2026-11-30 from feature-delta.md (DISCUSS, DESIGN DD-1..DD-9, C1..C7, DISTILL). DD-9 is step 01-01: internal-only, independent, and dial_allocation shares its admission internals.",
+    "date": "2026-11-30"
+  }
+}
