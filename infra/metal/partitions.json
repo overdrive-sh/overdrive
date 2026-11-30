@@ -12,7 +12,8 @@
     {
       "device": "/dev/sdb",
       "partitions": [
-        { "label": "data", "number": 1, "size": 0, "useAllAvailableSpace": true }
+        { "label": "data", "number": 1, "size": 214748364800, "useAllAvailableSpace": false },
+        { "label": "data", "number": 2, "size": 0,            "useAllAvailableSpace": true  }
       ]
     }
   ],

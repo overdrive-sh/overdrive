@@ -7,7 +7,7 @@
 #
 # Idempotent: safe to re-run against a live box.
 #
-# Usage:  sudo infra/metal/provision.sh [--data-disk /dev/sdb]
+# Usage:  sudo infra/metal/provision.sh [--data-disk /dev/sdb1] [--volume-partition /dev/sdb2]
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -16,12 +16,24 @@ DATA_DISK=""          # empty = skip storage setup entirely (see below)
 VM_DATA_DIR="/srv/vm"
 PROBE_USER="ovdvmm"   # the unprivileged identity the VMM runs as
 
+# The volume pool every VM volume is carved from (ADR-0313): a wiped GPT
+# partition labelled POOL_LABEL, one LVM physical volume on it, and the volume
+# group POOL_VG with 4 MiB extents. Overdrive only VERIFIES this at boot; this
+# script is what creates it. The names and the extent size are the contract
+# production reads, so they must match it exactly.
+VOLUME_PARTITION=""   # empty = create nothing; verify only if a pool already exists
+POOL_LABEL="overdrive-volumes"
+POOL_VG="overdrive"
+POOL_EXTENT_BYTES=4194304
+POOL_TYPE_GUID="E6D6D379-F507-44C2-A23C-238F2A3DF928"   # GPT "Linux LVM"
+
 BREAK_RAID_DISK=""    # empty = never touch the RAID
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --data-disk) DATA_DISK="$2"; shift 2 ;;
     --build-user) BUILD_USER="$2"; shift 2 ;;
+    --volume-partition) VOLUME_PARTITION="$2"; shift 2 ;;
     --break-raid-disk) BREAK_RAID_DISK="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
@@ -439,6 +451,201 @@ else
   echo "no --data-disk given; skipping storage setup."
   echo "P4's reflink measurement needs XFS(reflink=1) or btrfs — ext4 has no FICLONE."
   mkdir -p "${VM_DATA_DIR}"; chown "${BUILD_USER}" "${VM_DATA_DIR}"
+fi
+
+# ---------------------------------------------------------------------------
+log "volume pool (partition ${POOL_LABEL}, physical volume, volume group ${POOL_VG})"
+# ---------------------------------------------------------------------------
+# Observe -> diff -> converge (.claude/rules/reconcilers.md, Bar 1), never
+# apply-once: every sub-step looks at what exists and does only what is missing,
+# so an interrupted run is completed by the next one and a finished pool is
+# left untouched. Nothing here wipes, relabels or recreates a partition, a
+# physical volume or a volume group that already has the right shape — the
+# volumes carved from the group live there.
+#
+# Like --data-disk, the device is NEVER auto-detected: partitioning is
+# destructive, so --volume-partition names one existing, unused partition
+# (partitions.json reserves /dev/sdb2 for it at install). Without the flag and
+# without an existing pool the step is skipped, loudly.
+#
+# LVM runs the way Overdrive runs it: one-shot, with a private LVM_SYSTEM_DIR
+# and a filter that admits only the pool partition. The host's /etc/lvm
+# (including its devices file) is neither read nor written, so the host's own
+# LVM tools never register the pool, and no other device can be touched.
+_pool_fatal() { echo "FATAL: volume pool: $*" >&2; exit 1; }
+
+# Partitions whose kernel PARTNAME is exactly the pool label — the same sysfs
+# attribute production discovers the pool by (feature-delta, Port).
+_pool_partitions() {
+  local uevent
+  for uevent in /sys/class/block/*/uevent; do
+    [ -r "${uevent}" ] || continue
+    grep -qxF "PARTNAME=${POOL_LABEL}" "${uevent}" || continue
+    basename "$(dirname "${uevent}")"
+  done
+}
+
+# Prints the filesystem/LVM signature type of a device, empty when it is blank.
+# blkid -p exits 2 for "nothing found"; any other failure is not "blank".
+_pool_signature() {
+  local type
+  if type="$(blkid -p -s TYPE -o value "$1" 2>/dev/null)"; then
+    printf '%s' "${type}"
+  else
+    [ "$?" -eq 2 ] || _pool_fatal "cannot probe $1 for signatures"
+  fi
+}
+
+# lvm, admitting only ${POOL_DEVICE}. udev is off: this host's udev must not
+# race a one-shot metadata write, and the node Overdrive targets has none.
+_pool_lvm() {
+  LVM_SYSTEM_DIR="${POOL_LVM_DIR}" lvm "$@" --config \
+    "devices { filter = [ \"a|^${POOL_DEVICE}\$|\", \"r|.*|\" ] use_devicesfile = 0 } activation { udev_sync = 0 udev_rules = 0 monitoring = 0 }"
+}
+
+_pool_trim() { tr -d '[:space:]'; }
+
+# OBSERVE + CONVERGE the partition and the LVM objects on ${POOL_DEVICE}.
+_pool_converge() {
+  local name parent number current sig vg other
+  local -a claimed
+  name="$(basename "${POOL_DEVICE}")"
+  [ "$(lsblk -dno TYPE "${POOL_DEVICE}")" = "part" ] \
+    || _pool_fatal "${POOL_DEVICE} is not a partition — pass the PARTITION, e.g. /dev/sdb2"
+  parent="/dev/$(lsblk -ndo PKNAME "${POOL_DEVICE}")"
+  number="$(cat "/sys/class/block/${name}/partition")"
+  [ "$(lsblk -dno PTTYPE "${parent}")" = "gpt" ] \
+    || _pool_fatal "${parent} does not carry a GPT table — the pool partition is found by its GPT name"
+
+  # Exactly one pool partition may exist on the host. Another one carrying the
+  # label would make production's discovery ambiguous.
+  mapfile -t claimed < <(_pool_partitions)
+  for other in "${claimed[@]}"; do
+    [ "${other}" = "${name}" ] || _pool_fatal "another partition already carries the label ${POOL_LABEL}: /dev/${other}"
+  done
+
+  current="$(sed -n 's/^PARTNAME=//p' "/sys/class/block/${name}/uevent")"
+  if [ "${current}" = "${POOL_LABEL}" ]; then
+    echo "  ${POOL_DEVICE} already carries the label ${POOL_LABEL} — partition converged"
+  else
+    # CLAIM a partition that is not yet the pool's. It must be provably unused:
+    # a partition that is mounted, held, or carries any signature is somebody's
+    # data, and is refused rather than wiped.
+    findmnt -S "${POOL_DEVICE}" >/dev/null 2>&1 \
+      && _pool_fatal "${POOL_DEVICE} is mounted — refusing to claim it"
+    [ -z "$(ls -A "/sys/class/block/${name}/holders")" ] \
+      || _pool_fatal "${POOL_DEVICE} is held by another device — refusing to claim it"
+    [ -z "$(_pool_signature "${POOL_DEVICE}")" ] \
+      || _pool_fatal "${POOL_DEVICE} carries a signature ($(blkid -p "${POOL_DEVICE}")) — refusing to wipe it; clear it by hand if intended"
+
+    # Wipe BEFORE labelling. LVM zeroes at most the first 4 KiB of a new volume,
+    # so a volume's contents are those of its extents and the partition must be
+    # zero (ADR-0313). The label is the "wiped" mark: a crash before it re-wipes
+    # on the next run, a crash after it never wipes again.
+    echo "  zeroing ${POOL_DEVICE} (kernel zeroout; takes as long as the disk needs)"
+    blkdiscard --zeroout "${POOL_DEVICE}"
+    sfdisk --part-type "${parent}" "${number}" "${POOL_TYPE_GUID}"
+    sfdisk --part-label "${parent}" "${number}" "${POOL_LABEL}"
+    # The kernel exports PARTNAME from the table it last read; make it re-read
+    # this one partition (other partitions of the disk may be mounted).
+    partx --update --nr "${number}" "${parent}"
+    current="$(sed -n 's/^PARTNAME=//p' "/sys/class/block/${name}/uevent")"
+    [ "${current}" = "${POOL_LABEL}" ] \
+      || _pool_fatal "the kernel does not export PARTNAME=${POOL_LABEL} for ${POOL_DEVICE} after labelling it"
+    echo "  ${POOL_DEVICE} labelled ${POOL_LABEL}"
+  fi
+
+  sig="$(_pool_signature "${POOL_DEVICE}")"
+  case "${sig}" in
+    "")
+      echo "  creating the physical volume on ${POOL_DEVICE}"
+      _pool_lvm pvcreate --yes "${POOL_DEVICE}"
+      vg=""
+      ;;
+    LVM2_member)
+      echo "  ${POOL_DEVICE} is already a physical volume — kept"
+      vg="$(_pool_lvm pvs --noheadings -o vg_name "${POOL_DEVICE}" | _pool_trim)"
+      ;;
+    *)
+      _pool_fatal "${POOL_DEVICE} carries a ${sig} signature, not an LVM physical volume — refusing to wipe it"
+      ;;
+  esac
+
+  if [ -z "${vg}" ]; then
+    # No group yet: a fresh PV, or a run interrupted between pvcreate and vgcreate.
+    echo "  creating the volume group ${POOL_VG} (${POOL_EXTENT_BYTES}-byte extents)"
+    _pool_lvm vgcreate --physicalextentsize "${POOL_EXTENT_BYTES}b" "${POOL_VG}" "${POOL_DEVICE}"
+  elif [ "${vg}" = "${POOL_VG}" ]; then
+    # An existing group is never recreated: its logical volumes are workload
+    # data. A wrong extent size is reported by the self-test below, not "fixed".
+    echo "  volume group ${POOL_VG} already exists — kept"
+  else
+    _pool_fatal "${POOL_DEVICE} belongs to the volume group '${vg}', not ${POOL_VG} — refusing to touch it"
+  fi
+}
+
+# SELF-TEST. Fails closed: anything it cannot positively confirm is fatal.
+# Checks what production relies on — one partition by PARTNAME, a physical
+# volume on it, and the group with the right extent size and no other member.
+_pool_verify() {
+  local -a claimed
+  local name uevent extent pv_lines
+  mapfile -t claimed < <(_pool_partitions)
+  [ "${#claimed[@]}" -eq 1 ] \
+    || _pool_fatal "self-test: expected exactly one partition with PARTNAME=${POOL_LABEL}, found ${#claimed[@]}"
+  name="${claimed[0]}"
+  [ "/dev/${name}" = "${POOL_DEVICE}" ] \
+    || _pool_fatal "self-test: PARTNAME=${POOL_LABEL} is /dev/${name}, expected ${POOL_DEVICE}"
+  uevent="/sys/class/block/${name}/uevent"
+  grep -qxF "DEVTYPE=partition" "${uevent}" \
+    || _pool_fatal "self-test: ${POOL_DEVICE} is not a partition"
+  [ "$(lsblk -dno PTTYPE "/dev/$(lsblk -ndo PKNAME "${POOL_DEVICE}")")" = "gpt" ] \
+    || _pool_fatal "self-test: the table holding ${POOL_DEVICE} is not GPT"
+
+  [ "$(_pool_signature "${POOL_DEVICE}")" = "LVM2_member" ] \
+    || _pool_fatal "self-test: ${POOL_DEVICE} is not an LVM physical volume"
+  [ "$(_pool_lvm pvs --noheadings -o vg_name "${POOL_DEVICE}" | _pool_trim)" = "${POOL_VG}" ] \
+    || _pool_fatal "self-test: the physical volume ${POOL_DEVICE} is not in the volume group ${POOL_VG}"
+
+  extent="$(_pool_lvm vgs --noheadings --nosuffix --units b -o vg_extent_size "${POOL_VG}" | _pool_trim)"
+  extent="${extent%%.*}"
+  [ "${extent}" = "${POOL_EXTENT_BYTES}" ] \
+    || _pool_fatal "self-test: ${POOL_VG} has ${extent:-unknown}-byte extents, expected ${POOL_EXTENT_BYTES}; refusing to recreate a group that may hold volumes"
+
+  # Unfiltered: no other device may belong to a group of the same name, and the
+  # pool partition must be the group's only member.
+  pv_lines="$(LVM_SYSTEM_DIR="${POOL_LVM_DIR}" lvm pvs --noheadings -o pv_name,vg_name \
+                --config 'devices { use_devicesfile = 0 }' | awk -v vg="${POOL_VG}" '$2 == vg {print $1}')"
+  [ "$(printf '%s\n' "${pv_lines}" | grep -c .)" -eq 1 ] && [ "$(readlink -f "${pv_lines}")" = "${POOL_DEVICE}" ] \
+    || _pool_fatal "self-test: ${POOL_VG} must have exactly the physical volume ${POOL_DEVICE}; found: ${pv_lines:-none}"
+
+  echo "+++ volume pool verified: ${POOL_DEVICE} PARTNAME=${POOL_LABEL}, PV, VG ${POOL_VG} with ${extent}-byte extents"
+}
+
+POOL_DEVICE=""
+if [ -n "${VOLUME_PARTITION}" ]; then
+  [ -b "${VOLUME_PARTITION}" ] || _pool_fatal "${VOLUME_PARTITION} is not a block device"
+  POOL_DEVICE="$(readlink -f "${VOLUME_PARTITION}")"
+else
+  mapfile -t _existing < <(_pool_partitions)
+  [ "${#_existing[@]}" -le 1 ] \
+    || _pool_fatal "${#_existing[@]} partitions carry the label ${POOL_LABEL}: ${_existing[*]}"
+  [ "${#_existing[@]}" -eq 0 ] || POOL_DEVICE="/dev/${_existing[0]}"
+fi
+
+if [ -z "${POOL_DEVICE}" ]; then
+  echo "no --volume-partition given and no partition is labelled ${POOL_LABEL}; skipping."
+  echo "WARNING: this host has NO volume pool — a [vm.volume] workload cannot start here."
+else
+  for _tool in sfdisk blkdiscard partx lsblk blkid findmnt; do
+    command -v "${_tool}" >/dev/null 2>&1 || _pool_fatal "${_tool} (util-linux) is required"
+  done
+  command -v lvm >/dev/null 2>&1 || \
+    apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends lvm2
+  POOL_LVM_DIR="$(mktemp -d /run/overdrive-pool-lvm.XXXXXX)"
+  trap 'rm -rf "${POOL_LVM_DIR}"' EXIT
+  [ -z "${VOLUME_PARTITION}" ] || _pool_converge
+  _pool_verify
 fi
 
 # Prove reflink actually works where the probes will run.

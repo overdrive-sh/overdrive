@@ -20,9 +20,9 @@ Which runs a virtualized host may serve is in `.claude/rules/testing.md` § "Run
 | File | Runs where | What |
 |---|---|---|
 | `cloud-init.yaml` | Scaleway, at install | The bare minimum to make the box **reachable**. Nothing else. |
-| `partitions.json` | Scaleway, at install | Custom disk layout — no RAID, second disk left raw. |
+| `partitions.json` | Scaleway, at install | Custom disk layout — no RAID; the second disk holds a 200 GiB data partition (`sdb1`, left raw) and the rest (`sdb2`, left raw) for the volume pool. |
 | `bootstrap.sh` | Your laptop | rsync the tree up, then drive provisioning over ssh. |
-| `provision.sh` | The box, as root | Media check, confinement identity, disks — then calls `../provision/*.sh`. |
+| `provision.sh` | The box, as root | Media check, confinement identity, disks, the volume pool — then calls `../provision/*.sh`. |
 | `../provision/*.sh` | The box | Provisioning, including `install-quint.sh` (pinned Node + Quint + JDK + Apalache under `/opt/quint-toolchain`, wrapper at `/usr/local/bin/quint`). Written to be reusable by Lima, but **Lima does not invoke it today** — `infra/lima/overdrive-dev.yaml` still carries its own inline blocks, so the two drift. See the scope note in `common-system.sh` for the known divergences. |
 
 ## Order of operations
@@ -284,7 +284,7 @@ BOTH disks into RAID1, leaving no free device.
 
 **Two ways to get there. Prefer the second.**
 
-1. `partitions.json` — custom layout, no RAID, second disk left raw.
+1. `partitions.json` — custom layout, no RAID, second disk left raw (`sdb1` data, `sdb2` volume pool).
    **Verified working on the EM-A116X-SSD (BIOS/SATA) only.**
 2. **Default layout + `--break-raid-disk`** — take Scaleway's default
    untouched, then reclaim the second mirror leg after install:
@@ -325,3 +325,32 @@ would wrongly conclude reflink does not help. Scaleway's installer only accepts
 
 If the custom partition JSON is ever rejected, `--break-raid-disk /dev/sdb`
 reclaims the second mirror leg from Scaleway's default RAID1 after the fact.
+
+## The volume pool (`--volume-partition`)
+
+`[vm.volume]` workloads carve their volumes from a pool the host must provide
+(ADR-0313): one GPT partition whose name is `overdrive-volumes`, an LVM physical
+volume on it, and the volume group `overdrive` with 4 MiB extents. Overdrive only
+verifies it at boot. `partitions.json` reserves `sdb2` (the rest of the second disk
+after the 200 GiB data partition) and `provision.sh` turns it into the pool:
+
+```bash
+cargo xtask metal run --exclusive -- infra/metal/provision.sh --build-user <login-user> --volume-partition /dev/sdb2
+```
+
+Like `--data-disk`, the partition is always named, never detected. Provisioning
+converges rather than applies once: a partition that already carries the label, a
+physical volume, or a group is kept (a group is never recreated, because its logical
+volumes are workload data), and only the missing steps run, so a rerun after an
+interruption completes the pool and a rerun on a finished pool changes nothing. An
+unlabelled partition is claimed only if it is unmounted, unheld and carries no
+signature; it is zeroed first, then typed and labelled, so the label means "wiped".
+A partition with any other signature, a group with another name, or a group with
+another extent size stops provisioning with `FATAL` and nothing is touched. The
+self-test at the end fails closed unless exactly one partition has
+`PARTNAME=overdrive-volumes`, it is a physical volume in `overdrive` with 4 MiB
+extents, and it is the group's only member. Without the flag and without an existing
+pool the step is skipped with a warning.
+
+LVM runs with a private `LVM_SYSTEM_DIR` and a filter admitting only the pool
+partition, as Overdrive runs it, so the host's `/etc/lvm` is neither read nor written.
