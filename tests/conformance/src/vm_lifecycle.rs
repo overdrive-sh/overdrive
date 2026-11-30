@@ -364,7 +364,7 @@ impl Launcher {
             "kind": if profile == Profile::CooperativeService { "service" } else { "job" },
             "id": id,
             "replicas": 1,
-            "resources": { "cpu_milli": 500, "memory_bytes": 134_217_728_u64 },
+            "resources": { "cpu": "500m", "memory": "128MiB" },
             "vm": {
                 "command": GUEST_COMMAND,
                 "args": [profile.guest_mode()],
@@ -424,7 +424,9 @@ impl Launcher {
                 self.submitted.lock().expect("submitted ids lock").push(id.clone());
             }
             Ok(response) => {
-                launch.failures.push(format!("submit answered {}", response.status()));
+                let status = response.status();
+                let body = response.text().await.unwrap_or_else(|error| format!("<{error}>"));
+                launch.failures.push(format!("submit answered {status}: {body}"));
                 return launch;
             }
             Err(error) => {

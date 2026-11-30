@@ -19,7 +19,8 @@
 #![allow(
     clippy::doc_markdown,
     clippy::expect_used,
-    reason = "conformance bodies carry CONTRACT_SHAPE markers and the whole Given/When/Then narrative"
+    clippy::print_stderr,
+    reason = "conformance bodies carry CONTRACT_SHAPE markers and the whole Given/When/Then narrative, and print the launch departures before any count assertion"
 )]
 
 use overdrive_system_conformance::TraceHistory;
@@ -65,6 +66,18 @@ async fn native_metal_kvm_every_vm_launch_completes_its_lifecycle_cleanly_sequen
         );
     }
 
+    let mut departures = launches
+        .iter()
+        .flat_map(|launch| {
+            launch.failures.iter().map(|failure| format!("{}: {failure}", launch.workload_id))
+        })
+        .collect::<Vec<_>>();
+    departures.extend(world.audit_events(&launches));
+
+    // Printed before any count assertion: a launch that never produced an
+    // allocation row must show why, not only that the counts are short.
+    eprintln!("launch departures ({}):\n{departures:#?}", departures.len());
+
     let per_profile = SEQUENTIAL_LAUNCHES + CONCURRENT_LAUNCHES;
     assert_eq!(
         launches.len(),
@@ -88,14 +101,6 @@ async fn native_metal_kvm_every_vm_launch_completes_its_lifecycle_cleanly_sequen
         .filter_map(|launch| launch.alloc.as_deref())
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(allocations.len(), launches.len(), "every launch ran in its own allocation");
-
-    let mut departures = launches
-        .iter()
-        .flat_map(|launch| {
-            launch.failures.iter().map(|failure| format!("{}: {failure}", launch.workload_id))
-        })
-        .collect::<Vec<_>>();
-    departures.extend(world.audit_events(&launches));
 
     let torn_down = world.tear_down().await;
     assert!(
