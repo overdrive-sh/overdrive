@@ -439,9 +439,6 @@ fn remote_preflight_commands(controller: &NativeController) -> Vec<String> {
 /// records the remote command; the preflight itself is not under test here (it is above).
 /// CONTRACT_SHAPE: bounded-change (the one remote preflight command each run sends).
 #[test]
-#[should_panic(
-    expected = "the remote preflight of an ordinary run must carry OVERDRIVE_METAL_EXECUTION_CLASS=ordinary"
-)]
 fn the_runner_forwards_the_execution_class_to_the_remote_preflight_for_ordinary_and_exclusive_runs()
 {
     let controller = NativeController::new();
