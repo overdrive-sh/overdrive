@@ -273,6 +273,7 @@ impl Rig {
             board,
             volumes,
             std::sync::Arc::new(crate::SimVmHostState::new()),
+            false,
         ))
     }
 

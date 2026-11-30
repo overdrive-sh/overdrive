@@ -1208,6 +1208,9 @@ pub struct VmDriver {
     exit_tx: mpsc::Sender<ExitEvent>,
     exit_rx: Arc<Mutex<Option<mpsc::Receiver<ExitEvent>>>>,
     guest_console_reader: Arc<dyn GuestConsoleTailReader>,
+    /// The node's `[node] nested_virtualization` declaration (ADR-0365); read only by the
+    /// launch gate (ADR-0371).
+    nested_virtualization: bool,
 }
 
 impl VmDriver {
@@ -1235,6 +1238,7 @@ impl VmDriver {
         guest_listener_board: Arc<crate::GuestListenerBoard>,
         volumes: Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
         host_state: Arc<dyn overdrive_core::traits::vm_host_state::VmHostState>,
+        nested_virtualization: bool,
     ) -> Self {
         let (exit_tx, exit_rx) = mpsc::channel(EXIT_CHANNEL_CAPACITY);
         let cgroup_manager = CgroupManager::new(layout.cgroup_root.clone(), fs);
@@ -1256,6 +1260,7 @@ impl VmDriver {
             exit_tx,
             exit_rx: Arc::new(Mutex::new(Some(exit_rx))),
             guest_console_reader: Arc::new(FsGuestConsoleTailReader),
+            nested_virtualization,
         }
     }
 
@@ -1470,6 +1475,16 @@ impl VmDriver {
             return Err(DriverError::GuestTransportMissing { alloc: spec.alloc.clone() });
         };
         let cmdline = compose_vm_transport(self.layout.arch, transport, self.beacon.bound_port())?;
+
+        // Gate G-2 (ADR-0371): an opted-in launch on a node whose configuration does not declare
+        // nested virtualization is refused before any claim, run directory or process.
+        if payload.nested_virtualization && !self.nested_virtualization {
+            return Err(start_rejected(
+                VmStartFailure::NestedNotOffered,
+                "VM requested nested virtualization, but this node's configuration does not \
+                 declare it ([node] nested_virtualization)",
+            ));
+        }
 
         // Observation point 1: a launch superseded before it began creates
         // nothing, and never touches the volume pool.
@@ -3031,6 +3046,7 @@ mod tests {
             guest_listener_board,
             None,
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+            false,
         )
         .with_guest_console_reader(reader.clone());
         (driver, spec, reader, terminate_calls, rootfs, run_dir)
@@ -3126,6 +3142,7 @@ mod tests {
             guest_listener_board,
             None,
             host_state,
+            false,
         );
         let alloc = AllocationId::new("alloc-cleanup-partitions").expect("valid allocation");
         driver.live.lock().insert(alloc.clone(), VmSupervision::Starting);

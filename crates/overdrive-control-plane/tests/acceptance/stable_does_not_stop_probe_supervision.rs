@@ -220,6 +220,7 @@ async fn harness() -> Harness {
         Arc::new(overdrive_worker::GuestListenerBoard::new()),
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     ));
     let mut ports = VmDispatchPorts::sim(Arc::clone(&driver));
     ports.obs = Arc::clone(&obs);

@@ -138,6 +138,7 @@ async fn driver_over_vmm(
         guest_listener_board,
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     );
     (driver, beacon_port)
 }

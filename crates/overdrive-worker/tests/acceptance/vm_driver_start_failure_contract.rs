@@ -174,6 +174,7 @@ async fn build_driver(
         guest_listener_board,
         None,
         std::sync::Arc::new(host_state.clone()),
+        false,
     );
     (driver, clock, cgroup_fs, host_state, beacon)
 }
@@ -1115,4 +1116,88 @@ async fn a_permission_error_is_never_reported_as_a_missing_artifact() {
         "the real cause must survive in the diagnostic: {}",
         failure.detail,
     );
+}
+
+/// Counts `Vmm::create` calls; everything else is the inner `SimVmm`.
+struct CreateCountingVmm {
+    inner: SimVmm,
+    create_calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl Vmm for CreateCountingVmm {
+    fn kind(&self) -> &'static str {
+        "create-counting-sim"
+    }
+
+    async fn probe(&self) -> std::result::Result<(), VmmProbeError> {
+        Ok(())
+    }
+
+    async fn create(&self, config: &VmConfig, cid: GuestCid) -> VmmResult<VmProcess> {
+        self.create_calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.create(config, cid).await
+    }
+
+    async fn terminate(&self, control: &VmControl, grace: Duration) -> VmmResult<VmTermination> {
+        self.inner.terminate(control, grace).await
+    }
+}
+
+/// Gate G-2 (ADR-0371): an opted-in launch on a driver whose node does not declare nested
+/// virtualization is rejected with the named cause, before any claim, run directory, scope or
+/// `Vmm::create`; the check follows the transport check.
+/// CONTRACT_SHAPE: bounded-change.
+#[allow(
+    clippy::doc_markdown,
+    reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
+)]
+#[tokio::test]
+async fn opted_in_start_on_a_node_without_the_declaration_is_refused_before_any_effect() {
+    let tmp = TempDir::new().expect("tempdir");
+    let layout = build_layout(&tmp);
+    let run_dir_root = layout.run_dir_root.clone();
+    let sim = SimVmm::new(std::sync::Arc::new(overdrive_sim::adapters::clock::SimClock::new()));
+    let create_calls = Arc::new(AtomicUsize::new(0));
+    let vmm = CreateCountingVmm { inner: sim.clone(), create_calls: Arc::clone(&create_calls) };
+    let (driver, _clock, _fs, host_state, _beacon) =
+        build_driver(&sim, Arc::new(vmm), layout).await;
+    let alloc = AllocationId::new("alloc-nested-refused").expect("valid alloc id");
+    seed_scope(&host_state, &alloc);
+
+    let opted_in = |mut spec: AllocationSpec| {
+        let DriverPayload::Vm(payload) = &mut spec.driver;
+        payload.nested_virtualization = true;
+        spec
+    };
+
+    // The transport check comes first: an opted-in spec with no transport is the transport defect.
+    let mut no_transport = opted_in(build_spec(&alloc, &tmp, 0));
+    no_transport.transport = None;
+    let err = driver
+        .start(&no_transport, &overdrive_sim::adapters::SimLaunchSupersession::new())
+        .await
+        .expect_err("a spec with no transport is rejected");
+    assert!(
+        matches!(err, DriverError::GuestTransportMissing { .. }),
+        "the transport check precedes the nested gate: {err:?}",
+    );
+
+    let err = driver
+        .start(
+            &opted_in(build_spec(&alloc, &tmp, 0)),
+            &overdrive_sim::adapters::SimLaunchSupersession::new(),
+        )
+        .await
+        .expect_err("an opted-in launch on an undeclared node is refused");
+    let (class, _detail) = expect_vm_class(err);
+
+    assert_eq!(class, VmStartFailure::NestedNotOffered);
+    assert_eq!(create_calls.load(Ordering::SeqCst), 0, "no guest was created");
+    assert_eq!(driver.live_allocations(), Some(Vec::new()), "nothing was claimed");
+    assert!(
+        !VmRunDir::for_alloc(&run_dir_root, &alloc).path().exists(),
+        "no run directory was created",
+    );
+    assert!(host_state.has_scope(&alloc), "the refused launch touched no cgroup scope");
 }

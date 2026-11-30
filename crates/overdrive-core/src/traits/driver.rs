@@ -194,6 +194,10 @@ pub enum VmStartFailure {
     GuestCommandDispatchFailed { detail: String },
     /// The workload's volume could not be attached (ADR-0317, ADR-0318).
     VolumeUnavailable { cause: crate::volume::VolumeUnavailableCause },
+    /// The workload opted into nested virtualization, but this node's
+    /// configuration does not declare `[node] nested_virtualization`
+    /// (ADR-0371). Refused before any claim, run directory or process.
+    NestedNotOffered,
 }
 
 /// The confinement control a host failed to supply (ADR-0083 §D5 row 6).

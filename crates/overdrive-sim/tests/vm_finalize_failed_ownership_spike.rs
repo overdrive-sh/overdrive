@@ -268,6 +268,7 @@ async fn drive(seed: u64) {
         guest_listener_board,
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     ));
     let pool = Arc::new(GuestAddressPool::new(
         "100.95.0.0/16".parse().expect("static guest prefix"),

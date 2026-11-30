@@ -72,6 +72,7 @@ use crate::volume::VolumeUnavailableCause;
 /// | `VmVolumeUnavailable { cause }` | cause | `TransitionReason::from(&DriverStartFailure)` maps a `VmStartFailure::VolumeUnavailable` start failure | NO — no driver constructs that failure yet |
 /// | `LaunchSuperseded` | progress | action shim — a launch superseded by a stop, a restart or node shutdown (ADR-0355) | NO — emit site is a later step |
 /// | `LaunchLostWithControlPlane` | progress | boot reclamation — a `Pending` row left by a lost control plane (ADR-0355) | NO — emit site is a later step |
+/// | `VmNestedNotOffered` | cause | `VmDriver` — an opted-in launch on a node whose configuration does not declare nested virtualization (ADR-0371) | yes |
 ///
 /// **Phase 2 emit-deferred variants**: `NoCapacity` is deferred until
 /// capacity accounting exists, and until 2026-08-11
@@ -273,6 +274,10 @@ pub enum TransitionReason {
     /// A launch ended before it ran because the control plane that began it
     /// was lost (ADR-0355). Not a start failure.
     LaunchLostWithControlPlane,
+    /// The workload opted into nested virtualization but the node's
+    /// configuration does not declare `[node] nested_virtualization`
+    /// (ADR-0371).
+    VmNestedNotOffered,
 }
 
 /// The total, pure driver-start conversion (ADR-0032 §4, ADR-0083 §D5).
@@ -335,6 +340,7 @@ impl From<&DriverStartFailure> for TransitionReason {
                 VmStartFailure::VolumeUnavailable { cause } => {
                     Self::VmVolumeUnavailable { cause: cause.clone() }
                 }
+                VmStartFailure::NestedNotOffered => Self::VmNestedNotOffered,
             },
             // The ONLY unknown fallback, for both an unmapped driver and
             // an unmapped VMM failure. Carries the diagnostic verbatim.
@@ -1019,6 +1025,10 @@ impl TransitionReason {
             Self::LaunchLostWithControlPlane => {
                 "launch abandoned: lost with the control plane".to_owned()
             }
+            Self::VmNestedNotOffered => "VM requested nested virtualization, but this node's \
+                 configuration does not declare it ([node] nested_virtualization); declare it and \
+                 restart the node, or redeploy without nested_virtualization"
+                .to_owned(),
         }
     }
 
@@ -1061,7 +1071,8 @@ impl TransitionReason {
             | Self::VmConfinementUnavailable { .. }
             | Self::VmGuestExitUnreported { .. }
             | Self::VmGuestCommandDispatchFailed { .. }
-            | Self::VmVolumeUnavailable { .. } => true,
+            | Self::VmVolumeUnavailable { .. }
+            | Self::VmNestedNotOffered => true,
         }
     }
 }

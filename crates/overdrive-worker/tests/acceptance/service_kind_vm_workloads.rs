@@ -171,6 +171,7 @@ async fn shared_vm_driver() -> (VmDriver, Arc<ProbeRunner>) {
         guest_listener_board,
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     );
     (driver, probe_runner)
 }

@@ -205,6 +205,7 @@ async fn build_driver(
         guest_listener_board,
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     );
     (driver, clock, beacon)
 }
@@ -245,6 +246,7 @@ async fn build_driver_with_host_state(
         guest_listener_board,
         None,
         std::sync::Arc::new(host_state.clone()),
+        false,
     );
     (driver, clock, host_state, beacon)
 }
@@ -1788,6 +1790,7 @@ async fn exit_event_is_gated_until_running_confirmed_release() {
         guest_listener_board,
         None,
         std::sync::Arc::new(held_cleanup.clone()),
+        false,
     );
 
     // Drain the driver's `ExitEvent` channel — the exit observer's role.

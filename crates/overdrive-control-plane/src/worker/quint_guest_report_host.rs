@@ -359,6 +359,7 @@ fn build_world() -> std::result::Result<World, DriverError> {
             Arc::clone(&board),
             None,
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+            false,
         );
         let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(&root)
             .expect("the reconciler runtime over the node's view store");

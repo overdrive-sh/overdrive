@@ -3408,6 +3408,7 @@ pub async fn run_server(
         volumes,
         Arc::clone(&boot.vm_host_state),
         config.vsock_ports.beacon(),
+        config.node.nested_virtualization,
     )
     .await
     {
@@ -3654,6 +3655,7 @@ async fn compose_vm_driver(
     volumes: Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
     vm_host_state: Arc<dyn overdrive_core::traits::vm_host_state::VmHostState>,
     beacon_port: overdrive_core::guest_transport::VsockListenPort,
+    nested_virtualization: bool,
 ) -> std::result::Result<
     (overdrive_worker::vm_driver::VmDriver, overdrive_core::vm::config::VsockPort),
     VmComposeError,
@@ -3805,6 +3807,7 @@ async fn compose_vm_driver(
             guest_listener_board,
             volumes,
             vm_host_state,
+            nested_virtualization,
         ),
         bound,
     ))
@@ -5913,6 +5916,7 @@ mod tests {
                 None,
                 Arc::new(overdrive_sim::SimVmHostState::new()),
                 VsockListenPort::KernelAssigned,
+                false,
             )
             .await
             .err();
@@ -5990,6 +5994,7 @@ mod tests {
                 None,
                 Arc::new(overdrive_sim::SimVmHostState::new()),
                 VsockListenPort::KernelAssigned,
+                false,
             )
             .await
             .err();
@@ -6044,6 +6049,7 @@ mod tests {
                 None,
                 Arc::new(overdrive_sim::SimVmHostState::new()),
                 VsockListenPort::KernelAssigned,
+                false,
             )
             .await
             .err();

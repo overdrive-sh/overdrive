@@ -132,6 +132,7 @@ async fn process() -> Process {
         guest_listener_board,
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     );
     Process { driver, runner, clock, obs, tcp }
 }

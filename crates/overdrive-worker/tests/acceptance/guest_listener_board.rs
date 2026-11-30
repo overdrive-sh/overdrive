@@ -183,6 +183,7 @@ impl Harness {
             Arc::clone(&board),
             None,
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+            false,
         );
         let exits = driver.take_exit_receiver().expect("the exit receiver is taken once");
         Self { _tmp: tmp, root, vmm, io, driver, board, exits, next: 0 }

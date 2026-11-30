@@ -240,6 +240,7 @@ impl Node {
             board,
             volumes,
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+            false,
         )
     }
 

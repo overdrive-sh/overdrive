@@ -3875,6 +3875,18 @@ components:
             type: string
             enum:
             - launch_lost_with_control_plane
+      - type: object
+        description: |-
+          The workload opted into nested virtualization but the node's
+          configuration does not declare `[node] nested_virtualization`
+          (ADR-0371).
+        required:
+        - kind
+        properties:
+          kind:
+            type: string
+            enum:
+            - vm_nested_not_offered
       description: |-
         Structured reason for a lifecycle transition.
 
@@ -3911,6 +3923,7 @@ components:
         | `VmVolumeUnavailable { cause }` | cause | `TransitionReason::from(&DriverStartFailure)` maps a `VmStartFailure::VolumeUnavailable` start failure | NO — no driver constructs that failure yet |
         | `LaunchSuperseded` | progress | action shim — a launch superseded by a stop, a restart or node shutdown (ADR-0355) | NO — emit site is a later step |
         | `LaunchLostWithControlPlane` | progress | boot reclamation — a `Pending` row left by a lost control plane (ADR-0355) | NO — emit site is a later step |
+        | `VmNestedNotOffered` | cause | `VmDriver` — an opted-in launch on a node whose configuration does not declare nested virtualization (ADR-0371) | yes |
 
         **Phase 2 emit-deferred variants**: `NoCapacity` is deferred until
         capacity accounting exists, and until 2026-08-11

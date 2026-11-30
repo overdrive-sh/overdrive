@@ -224,6 +224,7 @@ impl Node {
             board,
             volumes,
             Arc::new(host.clone()),
+            false,
         );
         let exit_rx = driver.take_exit_receiver().expect("the exit receiver is taken once");
         Self {

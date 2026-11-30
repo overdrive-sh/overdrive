@@ -322,6 +322,7 @@ async fn vm_driver(
         guest_listener_board,
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     );
     (driver, beacon_port)
 }

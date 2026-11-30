@@ -137,6 +137,7 @@ async fn one_server_boot_shares_exactly_one_trusted_probe_runner_with_vm_driver(
         Arc::new(overdrive_worker::GuestListenerBoard::new()),
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     );
     let vm = allocation_spec(
         "svm-22-vm",

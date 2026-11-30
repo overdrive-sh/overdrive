@@ -259,6 +259,7 @@ async fn failed_vm_cleanup_hands_only_stranded_vm_artifacts_to_disposal() {
         guest_listener_board,
         None,
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+        false,
     ));
     let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
     let owner = Arc::new(SimSharedGuestNetworkOwner::default());

@@ -1128,6 +1128,7 @@ pub(crate) mod sim_vm_host {
             guest_listener_board,
             None,
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+            false,
         );
         let pool =
             Arc::new(GuestAddressPool::new(prefix, GATEWAY, Arc::new(SimEntropy::new(seed))));
@@ -1818,6 +1819,7 @@ mod mid_boot_volume_reclamation {
                 guest_listener_board,
                 Some(probed),
                 std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+                false,
             );
             let driver = Arc::new(StartRecordingDriver {
                 inner: vm_driver,

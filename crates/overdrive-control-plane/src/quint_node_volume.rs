@@ -512,6 +512,7 @@ pub fn boot_serve(node: &Node, boot: u32) -> (Serve, Arc<ReconcilerRuntime>) {
             guest_listener_board,
             volumes,
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+            false,
         );
         // Every composition reopens the node's stores from disk.
         let config = crate::ServerConfig { data_dir: root.clone(), ..crate::ServerConfig::new() };

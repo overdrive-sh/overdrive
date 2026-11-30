@@ -203,3 +203,27 @@ fn unclassified_start_failure_maps_only_to_driver_internal_error_with_verbatim_d
         assert_eq!(preserved, detail, "the diagnostic must be preserved verbatim");
     }
 }
+
+/// Gate G-2 (ADR-0371): the unit start cause selects the named transition reason, which is a
+/// failure and tells the operator which declaration is missing.
+/// CONTRACT_SHAPE: pure-function.
+#[allow(
+    clippy::doc_markdown,
+    reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
+)]
+#[test]
+fn nested_not_offered_start_failure_maps_to_a_named_failure_reason() {
+    let (reason, _) = convert(DriverStartFailure {
+        class: DriverStartClass::Vm(VmStartFailure::NestedNotOffered),
+        detail: "any diagnostic".to_owned(),
+    });
+
+    assert_eq!(reason, TransitionReason::VmNestedNotOffered);
+    assert!(reason.is_failure());
+    assert_eq!(
+        reason.human_readable(),
+        "VM requested nested virtualization, but this node's configuration does not declare it \
+         ([node] nested_virtualization); declare it and restart the node, or redeploy without \
+         nested_virtualization",
+    );
+}

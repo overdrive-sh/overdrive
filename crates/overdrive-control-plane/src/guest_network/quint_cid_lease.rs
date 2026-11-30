@@ -598,6 +598,7 @@ fn compose(node: &Node, boot: u32) -> Composed {
             guest_listener_board,
             None,
             std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
+            false,
         );
         // D-21: every composition reopens the node's stores from disk
         // through the composition root's open (`StoreAdapters::open` over
