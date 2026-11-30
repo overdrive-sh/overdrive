@@ -360,6 +360,7 @@ proptest! {
         runtime.block_on(async {
             let rig = Rig::start(declared.clone()).await;
             let mut elapsed = 0_u64;
+            let mut queued_failures = 0_u64;
             let mut prev: Option<ProbeResultRow> = None;
             for step in &steps {
                 match *step {
@@ -371,9 +372,12 @@ proptest! {
                         elapsed += secs;
                         rig.tick(secs).await;
                     }
-                    Step::FailNextWrite => rig.obs.inject_write_failure(ObservationStoreError::Io(
-                        std::io::Error::other("injected probe-row write failure"),
-                    )),
+                    Step::FailNextWrite => {
+                        queued_failures += 1;
+                        rig.obs.inject_write_failure(ObservationStoreError::Io(
+                            std::io::Error::other("injected probe-row write failure"),
+                        ));
+                    }
                 }
                 let now = rig.startup_row().await;
                 match (&prev, &now) {
@@ -413,8 +417,13 @@ proptest! {
             for l in &declared {
                 rig.insert(l.protocol, l.port.get()).await;
             }
-            for _ in 0..8 {
+            // Each queued failure costs one write attempt, and a failed write
+            // is retried once per interval, so keep ticking until the row
+            // lands, bounded by the failures that can still be queued.
+            let mut ticks = 0_u64;
+            while rig.startup_row().await.is_none() && ticks < queued_failures + 8 {
                 rig.tick(INTERVAL_SECS).await;
+                ticks += 1;
             }
             prop_assert!(rig.startup_row().await.is_some(), "the task wrote a row");
             rig.runner.stop_alloc(&rig.alloc);
