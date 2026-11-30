@@ -1,0 +1,36 @@
+diff --git a/spike-scratch/nbp-v10-guest-boot/Cargo.lock b/spike-scratch/nbp-v10-guest-boot/Cargo.lock
+index 103f11ecf..1afab5028 100644
+--- a/spike-scratch/nbp-v10-guest-boot/Cargo.lock
++++ b/spike-scratch/nbp-v10-guest-boot/Cargo.lock
+@@ -1854,6 +1854,7 @@ dependencies = [
+  "color-eyre",
+  "eyre",
+  "futures",
++ "nix",
+  "overdrive-control-plane",
+  "overdrive-core",
+  "overdrive-gateway",
+@@ -2068,6 +2069,7 @@ dependencies = [
+  "color-eyre",
+  "eyre",
+  "futures",
++ "hex",
+  "libc",
+  "overdrive-control-plane",
+  "overdrive-core",
+@@ -2082,6 +2084,7 @@ dependencies = [
+  "rustls",
+  "serde",
+  "serde_json",
++ "sha2",
+  "tempfile",
+  "thiserror 2.0.21",
+  "tokio",
+@@ -2115,6 +2118,7 @@ dependencies = [
+  "overdrive-fwd",
+  "overdrive-host",
+  "overdrive-testing-macros",
++ "sha2",
+  "thiserror 2.0.21",
+  "tokio",
+ ]

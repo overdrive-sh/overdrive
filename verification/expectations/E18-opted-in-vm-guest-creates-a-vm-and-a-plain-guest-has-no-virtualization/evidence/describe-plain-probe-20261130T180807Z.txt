@@ -1,0 +1,12 @@
+Job 'plain-probe' (kind: Job)
+Spec digest: 314560f277f1e434f3b9ce9bcb80d4e4ac2f334f9478e51f3c5cabe3ecd3eacb
+Verdict: Failed (backoff exhausted)
+
+Attempt  State        Exit   Started              Duration  
+1        Failed       70     (c=18,w=local)       —         
+
+    reason: crashed (exit Some(70), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-plain-probe-0: 100.95.0.3

@@ -1,0 +1,16 @@
+expectation_id: "E18"
+date_utc: "2026-11-30T18:08:07Z"
+overdrive_sha: "815cb678737c627a7025a33bb4655971b2cad0fc"
+working_tree_dirty: true
+dst_seed: 1
+harness_sha: "da5bb2583ad0eee9ad23883c2da32fee6795f7c8"
+harness_invocation: "verification/harness/run-expectation.sh E18"
+runner_invoked: true
+execution_status: "succeeded"
+execution_substrate: "native-metal"
+executed_in_lima: false
+runner_exit_code: "0"
+anchors: ["docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md AC-4, AC-5 (DISCUSS US-NV-1)","docs/feature/nested-virtualization-for-vm-workloads/feature-delta.md P-5 (user ruling: one EDD expectation)","docs/product/architecture/adr-0364-a-vm-workload-opts-in-to-nested-virtualization-per-workload-default-off.md","docs/product/journeys/run-a-vm-workload.yaml step 8"]
+anchor_status: "present"
+# NOTE: 'satisfied' is a HUMAN/auditor verdict written into README.md after
+# adversarial review of the captured evidence below — never auto-stamped here.

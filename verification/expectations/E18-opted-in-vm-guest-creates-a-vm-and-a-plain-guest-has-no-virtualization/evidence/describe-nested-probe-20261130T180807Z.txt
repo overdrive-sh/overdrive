@@ -1,0 +1,10 @@
+Job 'nested-probe' (kind: Job)
+Spec digest: 255c4bb25fbc3bad8807e9d20e6cf2268d579efef3476021f95e2d94b228ca05
+Verdict: Succeeded
+
+Attempt  State        Exit   Started              Duration  
+1        Terminated   0      (c=9,w=local)        —         
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-nested-probe-0: 100.95.0.2

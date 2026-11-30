@@ -1,0 +1,7 @@
+ M spike-scratch/nbp-v10-guest-boot/Cargo.lock
+?? verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/evidence/
+?? verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/nested-probe.toml
+?? verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/node.toml
+?? verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/plain-probe.toml
+?? verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/prepare.sh
+?? verification/expectations/E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/runner.sh

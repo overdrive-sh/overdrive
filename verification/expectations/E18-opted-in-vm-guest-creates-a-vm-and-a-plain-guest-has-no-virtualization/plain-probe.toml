@@ -1,0 +1,13 @@
+# E18: the plain guest, same node
+[job]
+id = "plain-probe"
+
+[vm]
+command = "/opt/overdrive/examples/svm/overdrive-guest-peer"
+args = ["kvm-probe"]
+kernel = "/srv/vm/overdrive-testing/svm-e08/kernel"
+rootfs = "/srv/vm/overdrive-testing/svm-e08/rootfs.ext4"
+
+[resources]
+cpu = "500m"
+memory = "128MiB"

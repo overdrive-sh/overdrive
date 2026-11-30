@@ -1,6 +1,6 @@
 # E18 — an opted-in VM's guest creates a VM, and a plain VM's guest on the same node has no hardware virtualization
 
-**Surface:** E (end-to-end through a real deployment) · **KPI:** none (AC-4 is the north star of the feature's outcome KPIs; AC-5 its guardrail) · **Status:** `pending` (authored 2026-11-29 in DISTILL; uncaptured, capture is a DELIVER obligation)
+**Surface:** E (end-to-end through a real deployment) · **KPI:** none (AC-4 is the north star of the feature's outcome KPIs; AC-5 its guardrail) · **Status:** `satisfied` (authored 2026-11-29 in DISTILL; captured 2026-11-30 at SHA 815cb678; independent review 2026-11-30: SATISFIED)
 
 <!-- Status rationale: authored before any implementation evidence exists. Do not set `satisfied` from the authoring or implementing agent; a different reviewer judges the captured evidence. -->
 
@@ -61,4 +61,13 @@ protection; this expectation is the `why`.
 
 ## Evidence
 
-None yet. Captured at DELIVER.
+Capture 2026-11-30T18:08:07Z, metal run `8301b41a739a6f0caf5ea14c` (`cargo xtask metal run --exclusive -- env verification/harness/run-expectation.sh E18`),
+SHA `815cb678737c627a7025a33bb4655971b2cad0fc`, tree dirty (only `spike-scratch/nbp-v10-guest-boot/Cargo.lock` plus the new E18 files; see `evidence/dirty-status.txt`),
+Linux 7.0.0-38-generic, `systemd-detect-virt` `none`, `/sys/module/kvm_amd/parameters/nested` = `1` (read, not set).
+Binary sha256 `36f5b290...571f5`; guest-peer sha256 `39cf1309...0651`. Files are in `evidence/`: `capture.log`, `run.log`, `serve-*.log`,
+`describe-nested-probe-*.txt`, `describe-plain-probe-*.txt`, `console-snapshots-20261130T180807Z/`.
+Inputs: `node.toml`, `nested-probe.toml`, `plain-probe.toml`; `prepare.sh` stages the four host-shipped `.ko` files into the workload image (the same staging the in-process test does); `runner.sh` drives `serve --node-config`, two `deploy --detach`, `workload describe`.
+
+- nested-probe: console `cpu-flags=svm`, `kvm_amd: Nested Virtualization enabled`, `kvm-probe: ok`; describe: `Terminated`, exit 0, verdict Succeeded.
+- plain-probe: console `cpu-flags=none`, `kvm_amd: SVM not supported by CPU 0`, `kvm-probe: loading .../kvm-amd.ko: Not supported (os error 95)`, `kvm-probe: /dev/kvm cannot be opened`; describe: `Failed`, exit 70, verdict Failed (backoff exhausted).
+- The console prints no explicit API-version line; `kvm-probe: ok` is printed only after API version 12 and a successful `KVM_CREATE_VM` (`crates/overdrive-testing/bin/guest_peer.rs`, `kvm_probe`).

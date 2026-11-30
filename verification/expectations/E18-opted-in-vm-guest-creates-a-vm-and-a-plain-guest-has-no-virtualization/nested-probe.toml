@@ -1,0 +1,14 @@
+# E18: the opted-in guest
+[job]
+id = "nested-probe"
+
+[vm]
+command = "/opt/overdrive/examples/svm/overdrive-guest-peer"
+args = ["kvm-probe"]
+kernel = "/srv/vm/overdrive-testing/svm-e08/kernel"
+rootfs = "/srv/vm/overdrive-testing/svm-e08/rootfs.ext4"
+nested_virtualization = true
+
+[resources]
+cpu = "500m"
+memory = "128MiB"
