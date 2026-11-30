@@ -104,7 +104,6 @@ fn wire_constants_are_the_pinned_contract() {
 /// Boundary scenario: none. Quint run: none. Tier 1.
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn each_frame_kind_encodes_to_its_pinned_bytes() {
     let mut out = Vec::new();
     encode_frame(&TunnelFrame::Data(Bytes::from_static(b"abc")), &mut out).expect("data");
@@ -126,7 +125,6 @@ fn each_frame_kind_encodes_to_its_pinned_bytes() {
 ///
 /// Contract shape: bounded-change.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn encoding_appends_to_the_output_buffer() {
     let mut out = vec![0xEE, 0xEF];
     encode_frame(&TunnelFrame::HalfClose, &mut out).expect("half close");
@@ -157,7 +155,6 @@ fn a_data_frame_of_exactly_the_bound_round_trips() {
 ///
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn encoding_a_data_frame_over_the_bound_is_refused() {
     let mut out = Vec::new();
     let result =
@@ -171,7 +168,6 @@ fn encoding_a_data_frame_over_the_bound_is_refused() {
 ///
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn encoding_an_empty_data_frame_is_refused() {
     let mut out = Vec::new();
     assert_eq!(
@@ -322,7 +318,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn the_data_bound_is_exactly_the_pinned_maximum(len in 0_usize..(TUNNEL_MAX_DATA + 64)) {
         let mut out = Vec::new();
         let result = encode_frame(&TunnelFrame::Data(Bytes::from(vec![7_u8; len])), &mut out);

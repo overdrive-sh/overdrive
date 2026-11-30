@@ -41,6 +41,15 @@ pub enum TunnelEnd {
 }
 
 impl TunnelEnd {
+    const fn cause_byte(self) -> u8 {
+        match self {
+            Self::Completed => 0x00,
+            Self::GuestReset => 0x01,
+            Self::AllocationEnded => 0x02,
+            Self::ServeShutdown => 0x03,
+        }
+    }
+
     /// The cause's canonical label.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -51,6 +60,12 @@ impl TunnelEnd {
         }
     }
 }
+
+const KIND_DATA: u8 = 0x01;
+const KIND_HALF_CLOSE: u8 = 0x02;
+const KIND_END: u8 = 0x03;
+const DATA_HEADER_LEN: usize = 1 + 4;
+const END_FRAME_LEN: usize = 2;
 
 /// A frame the codec refuses.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -79,8 +94,32 @@ pub enum FrameError {
 }
 
 /// Appends the encoding of `frame` to `out`.
-pub fn encode_frame(_frame: &TunnelFrame, _out: &mut Vec<u8>) -> Result<(), FrameError> {
-    panic!("RED scaffold: tunnel frame encoding is not implemented")
+///
+/// A refused frame (empty or over-bound `DATA`) appends nothing.
+pub fn encode_frame(frame: &TunnelFrame, out: &mut Vec<u8>) -> Result<(), FrameError> {
+    match frame {
+        TunnelFrame::Data(payload) => {
+            if payload.is_empty() {
+                return Err(FrameError::EmptyData);
+            }
+            if payload.len() > TUNNEL_MAX_DATA {
+                return Err(FrameError::DataTooLarge { len: payload.len() });
+            }
+            let len = u32::try_from(payload.len())
+                .unwrap_or_else(|_| unreachable!("TUNNEL_MAX_DATA fits a u32"));
+            out.reserve(DATA_HEADER_LEN + payload.len());
+            out.push(KIND_DATA);
+            out.extend_from_slice(&len.to_be_bytes());
+            out.extend_from_slice(payload);
+        }
+        TunnelFrame::HalfClose => out.push(KIND_HALF_CLOSE),
+        TunnelFrame::End(end) => {
+            out.reserve(END_FRAME_LEN);
+            out.push(KIND_END);
+            out.push(end.cause_byte());
+        }
+    }
+    Ok(())
 }
 
 /// Incremental frame decoder: byte-exact for any input chunking.
