@@ -1,6 +1,6 @@
 # Slice 03: clean teardown on Service stop, serve restart and VM exit
 
-Story: US-OTT-3. Job: J-OPS-006. Persona: Ana Moreno.
+Story: US-OTT-3. Job: J-OPS-007. Persona: Ana Moreno.
 
 ## Learning hypothesis
 

@@ -1,4 +1,4 @@
-# V1 findings — duplex relay over a guest vsock stream (DD-4, ADR-0367)
+# V1 findings — duplex relay over a guest vsock stream (DD-4, ADR-0375)
 
 **Verdict: the serial leg-S-shaped relay STALLS.** Early-responder case: 0 of 64 MiB of the reply delivered in 20 s (biased, leg-S's exact `select!`), 64 KiB of 64 MiB with a fair select. Two independent pumps deliver the full 64 MiB in 1.0 s (first sample) while the client is still sending. Under both-way 512 MiB bulk the serial relay does not stall and is sha256-equal; its throughput cost is small and only visible in the biased (leg-S) form. **DD-4 stands; the hypothesis is confirmed for the stall and only weakly for throughput.**
 
@@ -80,4 +80,4 @@ The serial single-task relay couples the directions and cannot deliver a reply w
 
 ## Gate recommendation
 
-PASS: DD-4 contract-shaping validation held (stall confirmed, split fixes it on the 7.0 metal kernel); proceed with ADR-0367, noting the reduced shape (no serve/deploy/sshd) in the decision request.
+PASS: DD-4 contract-shaping validation held (stall confirmed, split fixes it on the 7.0 metal kernel); proceed with ADR-0375, noting the reduced shape (no serve/deploy/sshd) in the decision request.

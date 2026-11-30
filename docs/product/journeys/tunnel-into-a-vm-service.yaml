@@ -15,7 +15,7 @@ journey:
   persona: >
     Ana Moreno, Overdrive platform engineer
     (`docs/product/personas/ana-platform-engineer.yaml`), operator lens.
-  job: J-OPS-006
+  job: J-OPS-007
   emotional_arc:
     start: "Wary: there is no way in, and the obvious way (a public sshd port) is one she refuses to open."
     middle: "Cautiously relieved: the first ssh prompt appears, then she watches a large scp come out byte-identical."

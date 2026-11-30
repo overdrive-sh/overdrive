@@ -1,4 +1,4 @@
-# ADR-0371 — A tunnel supervisor owns every live tunnel session and serve shutdown cancels it first
+# ADR-0379 — A tunnel supervisor owns every live tunnel session and serve shutdown cancels it first
 
 ## Status
 

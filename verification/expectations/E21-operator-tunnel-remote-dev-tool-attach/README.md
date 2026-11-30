@@ -14,7 +14,7 @@ What would refute it: herdr failing to attach, hanging or reporting a transport 
 
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md US-OTT-2 acceptance criteria ("`herdr --remote` attach is captured as an EDD expectation on a real image (D10); not a CI test")
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md K6; D10 (locked decisions)
-- Anchor: docs/product/architecture/adr-0364-the-operator-tunnel-is-a-stdio-only-verb-one-connection-per-process.md
+- Anchor: docs/product/architecture/adr-0372-the-operator-tunnel-is-a-stdio-only-verb-one-connection-per-process.md
 - Anchor: docs/product/journeys/tunnel-into-a-vm-service.yaml step 4
 
 ## Verification

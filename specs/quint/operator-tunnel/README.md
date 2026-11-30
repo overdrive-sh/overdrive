@@ -1,7 +1,7 @@
 # Quint specification: the operator TCP tunnel session (operator-tcp-tunnel)
 
-Model-checked specification of one tunnel session, per decisions DD-3 (ADR-0366, frames and the end cause), DD-4 (ADR-0367,
-independent pumps over a split guest stream), DD-6 (ADR-0369, dial an allocation, not an address) and DD-8 (ADR-0371, the
+Model-checked specification of one tunnel session, per decisions DD-3 (ADR-0374, frames and the end cause), DD-4 (ADR-0375,
+independent pumps over a split guest stream), DD-6 (ADR-0377, dial an allocation, not an address) and DD-8 (ADR-0379, the
 supervisor owns sessions and serve shutdown cancels them first). Design: `docs/feature/operator-tcp-tunnel/feature-delta.md`
 § "Wave: DESIGN / Formal protocol model" and the pinned contracts C2 to C7.
 `.claude/rules/design.md` § "Concurrent protocols carry a model-checked Quint specification"; oracle for DISTILL

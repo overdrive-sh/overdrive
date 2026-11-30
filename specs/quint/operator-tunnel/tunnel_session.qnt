@@ -1,8 +1,8 @@
 // -*- mode: Bluespec; -*-
 /**
- * One operator TCP tunnel session (feature operator-tcp-tunnel, DESIGN 2026-11-29): decisions DD-3 (ADR-0366: length-framed
- * DATA / HALF_CLOSE / END{cause} after the 101), DD-4 (ADR-0367: independent read and write pumps over a split GuestStream),
- * DD-6 (ADR-0369: dial an allocation, not an address; one dial attempt; the row is a hint) and DD-8 (ADR-0371: the
+ * One operator TCP tunnel session (feature operator-tcp-tunnel, DESIGN 2026-11-29): decisions DD-3 (ADR-0374: length-framed
+ * DATA / HALF_CLOSE / END{cause} after the 101), DD-4 (ADR-0375: independent read and write pumps over a split GuestStream),
+ * DD-6 (ADR-0377: dial an allocation, not an address; one dial attempt; the row is a hint) and DD-8 (ADR-0379: the
  * TunnelSupervisor owns every session; serve shutdown cancels sessions first and each ends with END(ServeShutdown) within the
  * END write deadline). Interface contracts: feature-delta C2 to C7.
  *

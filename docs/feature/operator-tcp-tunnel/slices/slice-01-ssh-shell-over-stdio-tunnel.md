@@ -1,6 +1,6 @@
 # Slice 01: ssh shell over a stdio tunnel (walking skeleton)
 
-Story: US-OTT-1. Job: J-OPS-006. Persona: Ana Moreno.
+Story: US-OTT-1. Job: J-OPS-007. Persona: Ana Moreno.
 
 ## Goal
 

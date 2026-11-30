@@ -18,8 +18,8 @@ What would refute it: any sha256 mismatch or size difference; a stalled or hung 
 
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md US-OTT-2 acceptance criteria (512 MiB each way concurrently; stdin EOF is a half-close; two simultaneous sessions)
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md K2; DD-3 (length-framed DATA/HALF_CLOSE), DD-4 (owned-halves split), C3 (frame contract)
-- Anchor: docs/product/architecture/adr-0366-after-the-upgrade-the-tunnel-carries-length-framed-data-half-close-and-end-with-a-cause.md
-- Anchor: docs/product/architecture/adr-0367-guest-stream-can-be-split-into-independent-read-and-write-halves.md
+- Anchor: docs/product/architecture/adr-0374-after-the-upgrade-the-tunnel-carries-length-framed-data-half-close-and-end-with-a-cause.md
+- Anchor: docs/product/architecture/adr-0375-guest-stream-can-be-split-into-independent-read-and-write-halves.md
 - Anchor: docs/product/journeys/tunnel-into-a-vm-service.yaml step 4
 
 ## Verification

@@ -1,4 +1,4 @@
-# ADR-0364 — The operator tunnel is a stdio-only verb: one connection per process
+# ADR-0372 — The operator tunnel is a stdio-only verb: one connection per process
 
 ## Status
 
@@ -21,4 +21,4 @@ An operator needs a private byte stream from their machine to a declared TCP lis
 
 - Positive: no local state; nothing left behind when the process exits; smallest surface.
 - Negative: a client that cannot spawn a `ProxyCommand` cannot use the tunnel until a listener mode exists.
-- The `--alloc` pin is part of this decision; dropping it leaves deterministic selection only (ADR-0369).
+- The `--alloc` pin is part of this decision; dropping it leaves deterministic selection only (ADR-0377).

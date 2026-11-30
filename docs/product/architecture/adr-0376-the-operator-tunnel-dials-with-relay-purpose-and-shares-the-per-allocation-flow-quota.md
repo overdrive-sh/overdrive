@@ -1,4 +1,4 @@
-# ADR-0368 — The operator tunnel dials with the relay purpose and shares the per-allocation flow quota
+# ADR-0376 — The operator tunnel dials with the relay purpose and shares the per-allocation flow quota
 
 ## Status
 

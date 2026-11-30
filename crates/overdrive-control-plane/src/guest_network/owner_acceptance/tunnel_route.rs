@@ -130,6 +130,7 @@ pub(crate) async fn fixture(seed: u64) -> Fixture {
         guest_owner,
         wiring.gate(),
         crate::shared_network_test_ports::guest_pool(),
+        false,
     );
     state.guest_alloc_dial = Arc::clone(&c.owner) as Arc<dyn GuestAllocationDial>;
     Fixture { c, state, node, _tmp: tmp }
@@ -142,6 +143,7 @@ fn vm_input() -> VmInput {
         args: vec![],
         kernel: "/kernel".to_owned(),
         rootfs: "/rootfs".to_owned(),
+        nested_virtualization: false,
     }
 }
 

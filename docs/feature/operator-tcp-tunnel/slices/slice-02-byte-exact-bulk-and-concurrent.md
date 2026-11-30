@@ -1,6 +1,6 @@
 # Slice 02: proof under load: byte-exact bulk transfer, half-close, concurrent sessions, herdr attach
 
-Story: US-OTT-2. Job: J-OPS-006. Persona: Ana Moreno.
+Story: US-OTT-2. Job: J-OPS-007. Persona: Ana Moreno.
 
 ## Goal
 

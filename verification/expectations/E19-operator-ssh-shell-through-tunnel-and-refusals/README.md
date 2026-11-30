@@ -32,9 +32,9 @@ What would refute it: any new entry in the `ss -ltn` delta; a banner or prompt t
 
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md US-OTT-1 acceptance criteria (shell over ProxyCommand; stdout only tunnel bytes; listening set unchanged; three distinguishable refusal causes), US-OTT-4 (undeclared port, non-VM refusal)
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md K1, K4, K5 (outcome KPIs); DD-1, DD-2, DD-7; C1 (CLI surface) and C2 (refusal table)
-- Anchor: docs/product/architecture/adr-0364-the-operator-tunnel-is-a-stdio-only-verb-one-connection-per-process.md
-- Anchor: docs/product/architecture/adr-0365-the-tunnel-is-one-http1-upgrade-answered-101-only-after-the-guest-dial-paired.md
-- Anchor: docs/product/architecture/adr-0370-any-declared-tcp-listener-of-a-vm-service-is-tunnelable-and-the-spec-gains-no-field.md
+- Anchor: docs/product/architecture/adr-0372-the-operator-tunnel-is-a-stdio-only-verb-one-connection-per-process.md
+- Anchor: docs/product/architecture/adr-0373-the-tunnel-is-one-http1-upgrade-answered-101-only-after-the-guest-dial-paired.md
+- Anchor: docs/product/architecture/adr-0378-any-declared-tcp-listener-of-a-vm-service-is-tunnelable-and-the-spec-gains-no-field.md
 - Anchor: docs/product/journeys/tunnel-into-a-vm-service.yaml steps 1-3
 
 ## Verification

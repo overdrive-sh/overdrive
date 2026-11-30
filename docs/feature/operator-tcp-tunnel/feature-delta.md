@@ -19,11 +19,11 @@
 
 ## `[REF]` Persona
 
-**Ana Moreno** (`docs/product/personas/ana-platform-engineer.yaml`), Overdrive platform engineer, now through a third lens: **operator who needs a shell inside a VM she deployed**. She runs a VM dev box (`herdr-box`, sshd + herdr + toolchain) as a Service. Today there is no `exec`/`attach`/`console` verb, the guest has no NIC, and public ingress is HTTPS-only. She will not open a public sshd port. She uses OpenSSH daily and edits `~/.ssh/config` once, then wants to forget the platform is between her and the box. Persona file extended with this entry point, trigger and related job (J-OPS-006).
+**Ana Moreno** (`docs/product/personas/ana-platform-engineer.yaml`), Overdrive platform engineer, now through a third lens: **operator who needs a shell inside a VM she deployed**. She runs a VM dev box (`herdr-box`, sshd + herdr + toolchain) as a Service. Today there is no `exec`/`attach`/`console` verb, the guest has no NIC, and public ingress is HTTPS-only. She will not open a public sshd port. She uses OpenSSH daily and edits `~/.ssh/config` once, then wants to forget the platform is between her and the box. Persona file extended with this entry point, trigger and related job (J-OPS-007).
 
 ## `[REF]` JTBD one-liner
 
-New job **J-OPS-006** (minted; added to `docs/product/jobs.yaml`): *When I need to get into a VM Service I deployed (a shell, a file copy, a remote dev tool) and nothing is bound publicly and the guest has no NIC, I want a private byte stream (no public listener; not authenticated beyond today's posture, #81) from my machine to a TCP listener the Service declares, carried over my existing operator connection and usable as an OpenSSH `ProxyCommand`, so I can work in the box with the tools I already use, without exposing a public port and without leaving state behind when it ends.*
+New job **J-OPS-007** (minted; added to `docs/product/jobs.yaml`): *When I need to get into a VM Service I deployed (a shell, a file copy, a remote dev tool) and nothing is bound publicly and the guest has no NIC, I want a private byte stream (no public listener; not authenticated beyond today's posture, #81) from my machine to a TCP listener the Service declares, carried over my existing operator connection and usable as an OpenSSH `ProxyCommand`, so I can work in the box with the tools I already use, without exposing a public port and without leaving state behind when it ends.*
 
 Why minted, not elevated: the progress (a human reaches inside a running guest) and failure mode (no path in, or a public port as the only path) differ from J-OPS-003 (lifecycle honesty), J-OPS-004 (probe honesty), J-OPS-005 (guest reaches out by name) and J-MESH-001 (workload-to-workload by name). It `relates_to` J-OPS-003 and J-OPS-005 (the same dev-box arc: herdr research gaps 3-5 and 7).
 
@@ -33,7 +33,7 @@ Forces: **Push** no way into a guest; the only alternative today is a public raw
 
 | ID | Decision | Source |
 |---|---|---|
-| D1 | Persona is Ana Moreno (extended), job is J-OPS-006 (minted). | Config + this wave |
+| D1 | Persona is Ana Moreno (extended), job is J-OPS-007 (minted). | Config + this wave |
 | D2 | **Stdio mode is required**: one process invocation carries one connection on stdin/stdout, so it works as an OpenSSH `ProxyCommand`. stdout carries only tunnel bytes; diagnostics go to stderr; failure exits non-zero. A local-listener mode is not required by the job; it is tracked as #391 (DESIGN DD-1 chose stdio only). | Job (ProxyCommand) |
 | D3 | The stream is **byte-exact in both directions, concurrently**, and preserves half-close (stdin EOF reaches the guest as a half-close, the guest's close reaches stdout EOF). `scp` of a file is byte-exact. | Issue acceptance |
 | D4 | **No public listener** and no new listening socket on the node is created by the tunnel. The tunnel rides the existing operator connection to `overdrive serve`. | Issue acceptance |
@@ -92,11 +92,11 @@ Priority: 01 first (walking skeleton, validates the riskiest assumption: operato
 
 ## `[REF]` User stories
 
-All trace to **J-OPS-006**. Persona Ana Moreno. Provisional verb `overdrive tunnel <service> <port>`; `ssh herdr-box` uses `ProxyCommand overdrive tunnel herdr-box 22`.
+All trace to **J-OPS-007**. Persona Ana Moreno. Provisional verb `overdrive tunnel <service> <port>`; `ssh herdr-box` uses `ProxyCommand overdrive tunnel herdr-box 22`.
 
 ### US-OTT-1: Get an interactive shell in a VM Service without exposing a port
 
-**Job:** J-OPS-006
+**Job:** J-OPS-007
 
 **Elevator Pitch:**
 - **Before:** Ana has deployed `herdr-box` (sshd on 22) and has no way in: no exec/attach/console, no guest NIC, and the only path would be a public SSH port.
@@ -164,7 +164,7 @@ Scenario: Session ends when ssh ends
 
 ### US-OTT-2: Copy files and attach remote tools byte-exactly, several at once
 
-**Job:** J-OPS-006
+**Job:** J-OPS-007
 
 **Elevator Pitch:**
 - **Before:** Even with a shell, Ana distrusts an unproven relay for real work: a corrupted `scp` or a stalled transfer would cost her the box's state.
@@ -210,7 +210,7 @@ Scenario: Remote dev tool attaches (conditional, EDD E21)
 
 ### US-OTT-3: See a clear end when the Service or the node goes away
 
-**Job:** J-OPS-006
+**Job:** J-OPS-007
 
 **Elevator Pitch:**
 - **Before:** If the box stops or `serve` restarts under an open ssh session, Ana fears a hung session, a stuck local process, or a half-open tunnel on the node.
@@ -274,7 +274,7 @@ Scenario: Nothing is left behind
 
 ### US-OTT-4: Always land on the live instance, and only on a declared port
 
-**Job:** J-OPS-006
+**Job:** J-OPS-007
 
 **Elevator Pitch:**
 - **Before:** After rolling the box, Ana fears `ssh` lands on a dead address or someone else's VM, and that the tunnel could be pointed at any guest port.
@@ -368,14 +368,14 @@ Public exposure (#338); private network access (#296, #77); per-project authoriz
 | 7 Technical notes/constraints | PASS | PASS | PASS | PASS |
 | 8 Dependencies resolved/tracked | PASS (none) | PASS (US-1) | PASS (US-1) | PASS (US-1; ADR-0073 live) |
 | 9 Outcome KPIs measurable | PASS | PASS | PASS | PASS |
-| JTBD `job_id` = J-OPS-006 in jobs.yaml | PASS | PASS | PASS | PASS |
+| JTBD `job_id` = J-OPS-007 in jobs.yaml | PASS | PASS | PASS | PASS |
 | Elevator Pitch names real CLI | PASS | PASS | PASS | PASS |
 
 **DoR: PASSED.** Caveats (resolved by DESIGN: the 10 s / 1 s bounds are C6/C3; #269 and #317 verified open): peer-review dispatch was not run in this DISCUSS invocation (orchestrator to dispatch `nw-product-owner-reviewer` if wanted).
 
 ## `[REF]` Wave-decisions summary
 
-Minted J-OPS-006 (not elevated); persona Ana extended; walking skeleton = slice 01; auth limitation recorded on #81 per user ruling; #348 not landed and not blocking; stdio mode, byte-exactness, no public listener, clean teardown and right-instance locked as requirements (D2-D8); all five DESIGN questions left open with research recommendations recorded as inputs; no code touched, no issue created.
+Minted J-OPS-007 (not elevated); persona Ana extended; walking skeleton = slice 01; auth limitation recorded on #81 per user ruling; #348 not landed and not blocking; stdio mode, byte-exactness, no public listener, clean teardown and right-instance locked as requirements (D2-D8); all five DESIGN questions left open with research recommendations recorded as inputs; no code touched, no issue created.
 
 ---
 
@@ -400,14 +400,14 @@ Minted J-OPS-006 (not elevated); persona Ana extended; walking skeleton = slice 
 
 | ID | Decision (one sentence) | Source question | ADR | Status |
 |---|---|---|---|---|
-| DD-1 | `overdrive tunnel <WORKLOAD> <PORT> [--alloc <ALLOC_ID>]` is a stdio-only verb; one connection per process; no local-listener mode (limitation tracked on #391). | Q1 | ADR-0364 | APPROVED (2026-11-29) |
-| DD-2 | The tunnel is one HTTP/1.1 Upgrade (`overdrive-tunnel/1`) on `GET /v1/workloads/{id}/tunnel?port=&alloc=`, sent by an `http1_only` client, answered `101` only after the guest dial paired; the handler refuses a request that is not HTTP/1.1 with the upgrade token before it dials; every refusal before `101` is an ordinary typed `ErrorBody` status. | Q2 | ADR-0365 | APPROVED (2026-11-29) |
-| DD-3 | After `101` the stream carries length-framed `DATA` / `HALF_CLOSE` / `END{cause}` frames, not raw bytes, so the CLI learns the classified end from the server instead of inferring it from TLS close behaviour. | Q6 (error reporting) | ADR-0366 | APPROVED (2026-11-29) |
-| DD-4 | `GuestStream` gains an owned-halves split so the two directions of a tunnel are pumped by independent tasks. | Q6 (duplex), V1 | ADR-0367 | APPROVED (2026-11-29) |
-| DD-5 | The tunnel dials with `DialPurpose::Relay` and shares the existing 4,096 per-allocation relay quota; no new variant, no new quota. | Q3 | ADR-0368 | APPROVED (2026-11-29) |
-| DD-6 | The tunnel dials **by allocation** through a new narrow port `GuestAllocationDial` that the guest-flow owner implements, closing the stale-`workload_addr` hazard in the owner's serialized admission (defence-in-depth severity, measured by V4); the handler selects the newest Running allocation deterministically from observation rows, `--alloc` overrides the selection, and the dial is one attempt. | Q5, V4 | ADR-0369 | APPROVED (2026-11-29) |
-| DD-7 | Any declared TCP listener of a VM Service is tunnelable; no spec field is added; the owner and the handler both refuse an undeclared port. | Q4 | ADR-0370 | APPROVED (2026-11-29) |
-| DD-8 | A `TunnelSupervisor` owned by the server admits each session for its selected allocation before the dial and tracks it under a cooperative cancellation token; `ServerHandle::shutdown` cancels it and waits until no session is live as its first stage (no timeout that leaves sessions live); a Service stop ends sessions through the owner's existing abort. Each session has a 1 s `END` deadline. | Q6 (teardown) | ADR-0371 | APPROVED (2026-11-29) |
+| DD-1 | `overdrive tunnel <WORKLOAD> <PORT> [--alloc <ALLOC_ID>]` is a stdio-only verb; one connection per process; no local-listener mode (limitation tracked on #391). | Q1 | ADR-0372 | APPROVED (2026-11-29) |
+| DD-2 | The tunnel is one HTTP/1.1 Upgrade (`overdrive-tunnel/1`) on `GET /v1/workloads/{id}/tunnel?port=&alloc=`, sent by an `http1_only` client, answered `101` only after the guest dial paired; the handler refuses a request that is not HTTP/1.1 with the upgrade token before it dials; every refusal before `101` is an ordinary typed `ErrorBody` status. | Q2 | ADR-0373 | APPROVED (2026-11-29) |
+| DD-3 | After `101` the stream carries length-framed `DATA` / `HALF_CLOSE` / `END{cause}` frames, not raw bytes, so the CLI learns the classified end from the server instead of inferring it from TLS close behaviour. | Q6 (error reporting) | ADR-0374 | APPROVED (2026-11-29) |
+| DD-4 | `GuestStream` gains an owned-halves split so the two directions of a tunnel are pumped by independent tasks. | Q6 (duplex), V1 | ADR-0375 | APPROVED (2026-11-29) |
+| DD-5 | The tunnel dials with `DialPurpose::Relay` and shares the existing 4,096 per-allocation relay quota; no new variant, no new quota. | Q3 | ADR-0376 | APPROVED (2026-11-29) |
+| DD-6 | The tunnel dials **by allocation** through a new narrow port `GuestAllocationDial` that the guest-flow owner implements, closing the stale-`workload_addr` hazard in the owner's serialized admission (defence-in-depth severity, measured by V4); the handler selects the newest Running allocation deterministically from observation rows, `--alloc` overrides the selection, and the dial is one attempt. | Q5, V4 | ADR-0377 | APPROVED (2026-11-29) |
+| DD-7 | Any declared TCP listener of a VM Service is tunnelable; no spec field is added; the owner and the handler both refuse an undeclared port. | Q4 | ADR-0378 | APPROVED (2026-11-29) |
+| DD-8 | A `TunnelSupervisor` owned by the server admits each session for its selected allocation before the dial and tracks it under a cooperative cancellation token; `ServerHandle::shutdown` cancels it and waits until no session is live as its first stage (no timeout that leaves sessions live); a Service stop ends sessions through the owner's existing abort. Each session has a 1 s `END` deadline. | Q6 (teardown) | ADR-0379 | APPROVED (2026-11-29) |
 | DD-9 | `GuestStreamDial::dial` performs resolution, the Active and declared-port checks and admission in one lock acquisition, the same atomicity C4 pins for `dial_allocation`; no public API change (the `GuestStreamDial` signature and documented contract are unchanged; the contract's "serialized admission" now holds in the implementation). User scope ruling folding the fix into this feature's DELIVER work. | user ruling | none (internal structure) | APPROVED (2026-11-29) |
 
 The user approved DD-1 to DD-9 on 2026-11-29; this table is the stable ID list.
@@ -747,7 +747,7 @@ Permit contract: a session is live from `admit` until its `SessionPermit` drops,
 | `bytes::Bytes` in the frame type | MIT | already in the workspace graph (store traits use it) |
 | tokio, `tokio_util::sync::CancellationToken`, `TaskTracker` | MIT | existing conventions (rust.md) |
 | `hyper-util` as a **dev-dependency** of `overdrive-control-plane` only (user ruling 2026-11-29) | MIT | in-memory HTTP/1.1 upgrade connection for the scripted-guest tests and the conformance driver; not in any production dependency graph |
-| No WebSocket, no h2 extended CONNECT | n/a | rejected in ADR-0365 |
+| No WebSocket, no h2 extended CONNECT | n/a | rejected in ADR-0373 |
 
 ## Wave: DESIGN / [REF] Lifecycle Gate Ownership
 
@@ -800,10 +800,10 @@ Classification per design.md. **No contract-shaping item is Open: V1-V4 are prov
 
 | ID | Status | Proven fact (findings, run id, numbers) | Contract it settles |
 |---|---|---|---|
-| V1 | **PROVEN** | `spike/findings-duplex.md`, runs `ef391f19767c4855690ded90` (`evidence/full2`) and `bulk3`, repo `1983e5d4d`. Early-responder, 64 MiB reply, 20 s: serial leg-S relay delivered 0 bytes (biased) / 64 KiB (fair select), constant while the client sent; two independent pumps delivered 64 MiB by the first 1 s sample (guest wrote it in 136 ms). Bulk 512 MiB each way, sha256 equal both ways in every candidate (biased serial 2.05-2.13 s, fair serial 1.30 s, two pumps 1.09-1.27 s; n=2). Reduced shape: no `serve`/`deploy`/sshd, loopback TCP client, host-accepted vsock stream (state in decision request) | DD-4 split is necessary (ADR-0367) |
-| V2a | **PROVEN** | `spike/findings-upgrade.md`, run `002f546bbe6e963f29995c6c`. A 90 s idle-then-active upgraded stream survives a 30 s reqwest total timeout and no timeout alike; default ALPN negotiates h2 and the upgrade fails `PROTOCOL_ERROR` | client is `http1_only`; server guards HTTP/1.1 + upgrade before dialling (DD-2, ADR-0365) |
-| V2b | **PROVEN** | same run. Raw bytes: server `shutdown()` is clean `Ok(0)`; task drop, SIGKILL and process exit are `UnexpectedEof` without `close_notify`; a drop with unread client bytes is `ConnectionReset`. Client half-close works raw | framed `END{cause}` is required; the raw alternative misclassifies (DD-3, ADR-0366) |
-| V3 | **PROVEN** | same run. The tracker token drops at the upgrade hand-off (`conn_count` falls), `connections.wait()` returns with a tunnel live; `graceful_shutdown(Some(5s))` did not end the tunnel (alive 25 s, 18 s past the deadline) | supervisor must cancel and wait first (DD-8, ADR-0371) |
+| V1 | **PROVEN** | `spike/findings-duplex.md`, runs `ef391f19767c4855690ded90` (`evidence/full2`) and `bulk3`, repo `1983e5d4d`. Early-responder, 64 MiB reply, 20 s: serial leg-S relay delivered 0 bytes (biased) / 64 KiB (fair select), constant while the client sent; two independent pumps delivered 64 MiB by the first 1 s sample (guest wrote it in 136 ms). Bulk 512 MiB each way, sha256 equal both ways in every candidate (biased serial 2.05-2.13 s, fair serial 1.30 s, two pumps 1.09-1.27 s; n=2). Reduced shape: no `serve`/`deploy`/sshd, loopback TCP client, host-accepted vsock stream (state in decision request) | DD-4 split is necessary (ADR-0375) |
+| V2a | **PROVEN** | `spike/findings-upgrade.md`, run `002f546bbe6e963f29995c6c`. A 90 s idle-then-active upgraded stream survives a 30 s reqwest total timeout and no timeout alike; default ALPN negotiates h2 and the upgrade fails `PROTOCOL_ERROR` | client is `http1_only`; server guards HTTP/1.1 + upgrade before dialling (DD-2, ADR-0373) |
+| V2b | **PROVEN** | same run. Raw bytes: server `shutdown()` is clean `Ok(0)`; task drop, SIGKILL and process exit are `UnexpectedEof` without `close_notify`; a drop with unread client bytes is `ConnectionReset`. Client half-close works raw | framed `END{cause}` is required; the raw alternative misclassifies (DD-3, ADR-0374) |
+| V3 | **PROVEN** | same run. The tracker token drops at the upgrade hand-off (`conn_count` falls), `connections.wait()` returns with a tunnel live; `graceful_shutdown(Some(5s))` did not end the tunnel (alive 25 s, 18 s past the deadline) | supervisor must cancel and wait first (DD-8, ADR-0379) |
 | V4 | **Re-lease floor measured; consequence read from source (`guest_network/dial.rs:63`)** | `spike/findings-release.md`, run `52f9d0c1642f12c553526f9d`, HEAD `1983e5d4d`. Re-lease of a released address reachable only after 49,151 further assignments with 16,382 long-lived leases parked (analytic floor 49,149; 65,533 with none parked); a restart takes a new offset. That a by-address dial then reaches the new allocation is read from the owner's lookup, not run | DD-6 severity (defence-in-depth) |
 
 Open (not contract-shaping):

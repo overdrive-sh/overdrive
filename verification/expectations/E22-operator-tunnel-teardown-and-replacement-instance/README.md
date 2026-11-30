@@ -19,9 +19,9 @@ What would refute it: any ending that hangs past the bound or exits 0 after a Se
 
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md US-OTT-3 acceptance criteria (stop and serve shutdown end a tunnel within the bound with a classified stderr line and non-zero exit; guest close is not a platform error; no state remains)
 - Anchor: docs/feature/operator-tcp-tunnel/feature-delta.md US-OTT-4 acceptance criteria (a tunnel never reaches a non-current instance); K3, K5, K7; DD-6, DD-8; C1 stderr table, C6 teardown contract (10 s bound)
-- Anchor: docs/product/architecture/adr-0371-a-tunnel-supervisor-owns-every-live-tunnel-session-and-serve-shutdown-cancels-it-first.md
-- Anchor: docs/product/architecture/adr-0369-the-tunnel-dials-an-allocation-not-an-address-and-selects-a-running-instance-deterministically.md
-- Anchor: docs/product/architecture/adr-0366-after-the-upgrade-the-tunnel-carries-length-framed-data-half-close-and-end-with-a-cause.md
+- Anchor: docs/product/architecture/adr-0379-a-tunnel-supervisor-owns-every-live-tunnel-session-and-serve-shutdown-cancels-it-first.md
+- Anchor: docs/product/architecture/adr-0377-the-tunnel-dials-an-allocation-not-an-address-and-selects-a-running-instance-deterministically.md
+- Anchor: docs/product/architecture/adr-0374-after-the-upgrade-the-tunnel-carries-length-framed-data-half-close-and-end-with-a-cause.md
 - Anchor: docs/product/journeys/tunnel-into-a-vm-service.yaml step 5
 
 ## Verification

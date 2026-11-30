@@ -1,4 +1,4 @@
-# ADR-0367 — A guest stream can be split into independent read and write halves
+# ADR-0375 — A guest stream can be split into independent read and write halves
 
 ## Status
 

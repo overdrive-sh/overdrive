@@ -1,4 +1,4 @@
-# ADR-0370 — Any declared TCP listener of a VM Service is tunnelable and the spec gains no field
+# ADR-0378 — Any declared TCP listener of a VM Service is tunnelable and the spec gains no field
 
 ## Status
 

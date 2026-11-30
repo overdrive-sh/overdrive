@@ -1,4 +1,4 @@
-# ADR-0365 — The tunnel is one HTTP/1.1 Upgrade, answered 101 only after the guest dial paired
+# ADR-0373 — The tunnel is one HTTP/1.1 Upgrade, answered 101 only after the guest dial paired
 
 ## Status
 
@@ -15,12 +15,12 @@ One tunnel is one `GET /v1/workloads/{id}/tunnel?port=&alloc=` request with `Con
 ## Alternatives considered
 
 - **HTTP/2 extended CONNECT (RFC 8441).** Would multiplex many tunnels over one TLS connection. Needs server `enable_connect_protocol`, and reqwest exposes no extended-CONNECT API, so a raw hyper h2 client is needed. The benefit only matters for a listener mode that is not in scope. Rejected.
-- **WebSocket.** axum's `ws` feature is not enabled and the workspace has no client crate; it adds a framing layer neither end needs (ADR-0366 adds only the framing the tunnel needs). Rejected.
+- **WebSocket.** axum's `ws` feature is not enabled and the workspace has no client crate; it adds a framing layer neither end needs (ADR-0374 adds only the framing the tunnel needs). Rejected.
 - **A second ALPN or raw TLS service on the same port.** `axum-server` owns the accept path; a second protocol bypasses the Router and its error mapping. Rejected.
 - **`101` first, dial second** (simpler handler). Every dial failure becomes an in-stream condition the CLI must interpret, and the existing typed status mapping is lost. Rejected.
 
 ## Consequences
 
 - Positive: no new dependency and no new listener; refusals reuse the typed error path; the OpenAPI document gains one route.
-- Negative: one TLS connection per tunnel; the upgraded connection is outside hyper's request lifecycle, so its shutdown must be handled explicitly (ADR-0371): the connection tracker token drops at the upgrade hand-off and `graceful_shutdown` does not end the session (measured).
+- Negative: one TLS connection per tunnel; the upgraded connection is outside hyper's request lifecycle, so its shutdown must be handled explicitly (ADR-0379): the connection tracker token drops at the upgrade hand-off and `graceful_shutdown` does not end the session (measured).
 - The unauthenticated posture of the operator API is unchanged (user ruling, #81); the tunnel inherits it.

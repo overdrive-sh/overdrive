@@ -1,4 +1,4 @@
-# ADR-0369 — The tunnel dials an allocation, not an address, and selects a running instance deterministically
+# ADR-0377 — The tunnel dials an allocation, not an address, and selects a running instance deterministically
 
 ## Status
 

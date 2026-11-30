@@ -7,7 +7,7 @@ remain for traceability.
 
 ## Operator TCP tunnel (GH #381, design approved)
 
-**Accepted by the user 2026-11-29** (ADR-0364 to ADR-0371; [feature delta](../../feature/operator-tcp-tunnel/feature-delta.md)). Level 1 and level 2 only.
+**Accepted by the user 2026-11-29** (ADR-0372 to ADR-0379; [feature delta](../../feature/operator-tcp-tunnel/feature-delta.md)). Level 1 and level 2 only.
 
 ```mermaid
 C4Context

@@ -1,6 +1,6 @@
 # Slice 04: always the live instance, only declared ports
 
-Story: US-OTT-4. Job: J-OPS-006. Persona: Ana Moreno.
+Story: US-OTT-4. Job: J-OPS-007. Persona: Ana Moreno.
 
 ## Learning hypothesis
 

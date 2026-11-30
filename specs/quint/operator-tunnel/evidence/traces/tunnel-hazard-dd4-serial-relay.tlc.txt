@@ -82,11 +82,53 @@ State 2: <tunnel_bugSerialRelay_tunnel_session_Retire line 245, col 3 to line 27
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 3: <tunnel_bugSerialRelay_tunnel_session_Release line 287, col 3 to line 299, col 78 of module tunnel_bugSerialRelay>
+State 3: <tunnel_bugSerialRelay_tunnel_session_RowClear line 345, col 3 to line 360, col 79 of module tunnel_bugSerialRelay>
+/\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"retiring", "none">>,
+  la |-> <<1, 0>>,
+  rowRun |-> <<FALSE, FALSE>>,
+  rowAddr |-> <<1, 0>>,
+  quotaFull |-> FALSE,
+  ph |-> "idle",
+  sel |-> 0,
+  selAddr |-> 0,
+  dAlloc |-> 0,
+  slot |-> 0,
+  adm |-> FALSE,
+  aborted |-> FALSE,
+  cSent |-> 0,
+  cHC |-> FALSE,
+  srvRecv |-> 0,
+  pend |-> 0,
+  gGot |-> 0,
+  gRead |-> 0,
+  gReads |-> TRUE,
+  gShut |-> FALSE,
+  gProd |-> 0,
+  gEOF |-> FALSE,
+  evReset |-> FALSE,
+  sRead |-> 0,
+  sq |-> 0,
+  wireS |-> 0,
+  cGot |-> 0,
+  sHC |-> FALSE,
+  term |-> "none",
+  endSent |-> FALSE,
+  cOut |-> "",
+  cliStall |-> FALSE,
+  gone |-> FALSE,
+  sd |-> "run",
+  cancelled |-> FALSE,
+  stageDone |-> FALSE,
+  ownerUp |-> TRUE,
+  ends |-> 0,
+  dataAfterHC |-> FALSE ]
+
+State 4: <tunnel_bugSerialRelay_tunnel_session_Release line 287, col 3 to line 299, col 78 of module tunnel_bugSerialRelay>
 /\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "none">>,
   la |-> <<1, 0>>,
-  rowRun |-> <<TRUE, FALSE>>,
+  rowRun |-> <<FALSE, FALSE>>,
   rowAddr |-> <<1, 0>>,
   quotaFull |-> FALSE,
   ph |-> "idle",
@@ -124,49 +166,7 @@ State 3: <tunnel_bugSerialRelay_tunnel_session_Release line 287, col 3 to line 2
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 4: <tunnel_bugSerialRelay_tunnel_session_Lease line 199, col 3 to line 224, col 63 of module tunnel_bugSerialRelay>
-/\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
-  la |-> <<1, 1>>,
-  rowRun |-> <<TRUE, FALSE>>,
-  rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
-  ph |-> "idle",
-  sel |-> 0,
-  selAddr |-> 0,
-  dAlloc |-> 0,
-  slot |-> 0,
-  adm |-> FALSE,
-  aborted |-> FALSE,
-  cSent |-> 0,
-  cHC |-> FALSE,
-  srvRecv |-> 0,
-  pend |-> 0,
-  gGot |-> 0,
-  gRead |-> 0,
-  gReads |-> TRUE,
-  gShut |-> FALSE,
-  gProd |-> 0,
-  gEOF |-> FALSE,
-  evReset |-> FALSE,
-  sRead |-> 0,
-  sq |-> 0,
-  wireS |-> 0,
-  cGot |-> 0,
-  sHC |-> FALSE,
-  term |-> "none",
-  endSent |-> FALSE,
-  cOut |-> "",
-  cliStall |-> FALSE,
-  gone |-> FALSE,
-  sd |-> "run",
-  cancelled |-> FALSE,
-  stageDone |-> FALSE,
-  ownerUp |-> TRUE,
-  ends |-> 0,
-  dataAfterHC |-> FALSE ]
-
-State 5: <tunnel_bugSerialRelay_tunnel_session_RowClear line 345, col 3 to line 360, col 79 of module tunnel_bugSerialRelay>
+State 5: <tunnel_bugSerialRelay_tunnel_session_Lease line 199, col 3 to line 224, col 63 of module tunnel_bugSerialRelay>
 /\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
@@ -208,7 +208,49 @@ State 5: <tunnel_bugSerialRelay_tunnel_session_RowClear line 345, col 3 to line 
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 6: <tunnel_bugSerialRelay_tunnel_session_RowWrite line 311, col 3 to line 333, col 79 of module tunnel_bugSerialRelay>
+State 6: <tunnel_bugSerialRelay_tunnel_session_GuestStopReading line 690, col 3 to line 694, col 53 of module tunnel_bugSerialRelay>
+/\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
+  la |-> <<1, 1>>,
+  rowRun |-> <<FALSE, FALSE>>,
+  rowAddr |-> <<1, 0>>,
+  quotaFull |-> FALSE,
+  ph |-> "idle",
+  sel |-> 0,
+  selAddr |-> 0,
+  dAlloc |-> 0,
+  slot |-> 0,
+  adm |-> FALSE,
+  aborted |-> FALSE,
+  cSent |-> 0,
+  cHC |-> FALSE,
+  srvRecv |-> 0,
+  pend |-> 0,
+  gGot |-> 0,
+  gRead |-> 0,
+  gReads |-> FALSE,
+  gShut |-> FALSE,
+  gProd |-> 0,
+  gEOF |-> FALSE,
+  evReset |-> FALSE,
+  sRead |-> 0,
+  sq |-> 0,
+  wireS |-> 0,
+  cGot |-> 0,
+  sHC |-> FALSE,
+  term |-> "none",
+  endSent |-> FALSE,
+  cOut |-> "",
+  cliStall |-> FALSE,
+  gone |-> FALSE,
+  sd |-> "run",
+  cancelled |-> FALSE,
+  stageDone |-> FALSE,
+  ownerUp |-> TRUE,
+  ends |-> 0,
+  dataAfterHC |-> FALSE ]
+
+State 7: <tunnel_bugSerialRelay_tunnel_session_RowWrite line 311, col 3 to line 333, col 79 of module tunnel_bugSerialRelay>
 /\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
@@ -228,7 +270,7 @@ State 6: <tunnel_bugSerialRelay_tunnel_session_RowWrite line 311, col 3 to line 
   pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -250,7 +292,7 @@ State 6: <tunnel_bugSerialRelay_tunnel_session_RowWrite line 311, col 3 to line 
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 7: <tunnel_bugSerialRelay_tunnel_session_Select line 391, col 3 to line 405, col 77 of module tunnel_bugSerialRelay>
+State 8: <tunnel_bugSerialRelay_tunnel_session_Select line 391, col 3 to line 405, col 77 of module tunnel_bugSerialRelay>
 /\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
@@ -270,7 +312,7 @@ State 7: <tunnel_bugSerialRelay_tunnel_session_Select line 391, col 3 to line 40
   pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -292,7 +334,7 @@ State 7: <tunnel_bugSerialRelay_tunnel_session_Select line 391, col 3 to line 40
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 8: <tunnel_bugSerialRelay_tunnel_session_Admit line 437, col 3 to line 442, col 42 of module tunnel_bugSerialRelay>
+State 9: <tunnel_bugSerialRelay_tunnel_session_Admit line 437, col 3 to line 442, col 42 of module tunnel_bugSerialRelay>
 /\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
@@ -312,7 +354,7 @@ State 8: <tunnel_bugSerialRelay_tunnel_session_Admit line 437, col 3 to line 442
   pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -334,7 +376,7 @@ State 8: <tunnel_bugSerialRelay_tunnel_session_Admit line 437, col 3 to line 442
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 9: <tunnel_bugSerialRelay_tunnel_session_Dial line 1022, col 3 to line 1033, col 41 of module tunnel_bugSerialRelay>
+State 10: <tunnel_bugSerialRelay_tunnel_session_Dial line 1022, col 3 to line 1033, col 41 of module tunnel_bugSerialRelay>
 /\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
@@ -354,51 +396,9 @@ State 9: <tunnel_bugSerialRelay_tunnel_session_Dial line 1022, col 3 to line 103
   pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
-  gEOF |-> FALSE,
-  evReset |-> FALSE,
-  sRead |-> 0,
-  sq |-> 0,
-  wireS |-> 0,
-  cGot |-> 0,
-  sHC |-> FALSE,
-  term |-> "none",
-  endSent |-> FALSE,
-  cOut |-> "",
-  cliStall |-> FALSE,
-  gone |-> FALSE,
-  sd |-> "run",
-  cancelled |-> FALSE,
-  stageDone |-> FALSE,
-  ownerUp |-> TRUE,
-  ends |-> 0,
-  dataAfterHC |-> FALSE ]
-
-State 10: <tunnel_bugSerialRelay_tunnel_session_GuestWrite line 631, col 3 to line 639, col 47 of module tunnel_bugSerialRelay>
-/\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
-/\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
-  la |-> <<1, 1>>,
-  rowRun |-> <<FALSE, TRUE>>,
-  rowAddr |-> <<1, 1>>,
-  quotaFull |-> FALSE,
-  ph |-> "est",
-  sel |-> 2,
-  selAddr |-> 1,
-  dAlloc |-> 2,
-  slot |-> 1,
-  adm |-> TRUE,
-  aborted |-> FALSE,
-  cSent |-> 0,
-  cHC |-> FALSE,
-  srvRecv |-> 0,
-  pend |-> 0,
-  gGot |-> 0,
-  gRead |-> 0,
-  gReads |-> TRUE,
-  gShut |-> FALSE,
-  gProd |-> 1,
   gEOF |-> FALSE,
   evReset |-> FALSE,
   sRead |-> 0,
@@ -438,7 +438,49 @@ State 11: <tunnel_bugSerialRelay_tunnel_session_CliSend line 517, col 3 to line 
   pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
+  gShut |-> FALSE,
+  gProd |-> 0,
+  gEOF |-> FALSE,
+  evReset |-> FALSE,
+  sRead |-> 0,
+  sq |-> 0,
+  wireS |-> 0,
+  cGot |-> 0,
+  sHC |-> FALSE,
+  term |-> "none",
+  endSent |-> FALSE,
+  cOut |-> "",
+  cliStall |-> FALSE,
+  gone |-> FALSE,
+  sd |-> "run",
+  cancelled |-> FALSE,
+  stageDone |-> FALSE,
+  ownerUp |-> TRUE,
+  ends |-> 0,
+  dataAfterHC |-> FALSE ]
+
+State 12: <tunnel_bugSerialRelay_tunnel_session_GuestWrite line 631, col 3 to line 639, col 47 of module tunnel_bugSerialRelay>
+/\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
+  la |-> <<1, 1>>,
+  rowRun |-> <<FALSE, TRUE>>,
+  rowAddr |-> <<1, 1>>,
+  quotaFull |-> FALSE,
+  ph |-> "est",
+  sel |-> 2,
+  selAddr |-> 1,
+  dAlloc |-> 2,
+  slot |-> 1,
+  adm |-> TRUE,
+  aborted |-> FALSE,
+  cSent |-> 1,
+  cHC |-> FALSE,
+  srvRecv |-> 0,
+  pend |-> 0,
+  gGot |-> 0,
+  gRead |-> 0,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 1,
   gEOF |-> FALSE,
@@ -460,7 +502,7 @@ State 11: <tunnel_bugSerialRelay_tunnel_session_CliSend line 517, col 3 to line 
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 12: <tunnel_bugSerialRelay_tunnel_session_SrvReadClient line 559, col 3 to line 567, col 50 of module tunnel_bugSerialRelay>
+State 13: <tunnel_bugSerialRelay_tunnel_session_SrvReadClient line 559, col 3 to line 567, col 50 of module tunnel_bugSerialRelay>
 /\ tunnel_bugSerialRelay_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugSerialRelay_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
@@ -480,7 +522,7 @@ State 12: <tunnel_bugSerialRelay_tunnel_session_SrvReadClient line 559, col 3 to
   pend |-> 1,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 1,
   gEOF |-> FALSE,
@@ -502,4 +544,4 @@ State 12: <tunnel_bugSerialRelay_tunnel_session_SrvReadClient line 559, col 3 to
   ends |-> 0,
   dataAfterHC |-> FALSE ]
 
-State 13: Stuttering
+State 14: Stuttering
