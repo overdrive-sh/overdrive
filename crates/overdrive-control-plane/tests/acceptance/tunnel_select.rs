@@ -122,7 +122,6 @@ proptest! {
     /// Boundary scenario: 3 (an unrelated sibling is untouched). Tier 1.
     /// Contract shape: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn selection_never_returns_an_ineligible_row(specs in vec(spec_strategy(), 0..10)) {
         let rows = rows_of(&specs);
         if let Ok(chosen) = select_tunnel_allocation(&rows, &wl("herdr-box"), &node("n1"), None) {
@@ -137,7 +136,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn selection_picks_the_newest_eligible_row_and_breaks_ties_by_allocation_id(
         specs in vec(spec_strategy(), 0..10),
     ) {
@@ -162,7 +160,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn selection_is_independent_of_row_order(
         specs in vec(spec_strategy(), 0..10),
         seed in any::<u64>(),
@@ -210,7 +207,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn no_running_instance_reports_the_distinct_observed_states(
         specs in vec(spec_strategy(), 0..10),
     ) {
@@ -242,7 +238,6 @@ proptest! {
 ///
 /// Contract shape: pure-function. Tier 1.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn a_workload_with_no_rows_has_no_running_instance() {
     assert_eq!(
         select_tunnel_allocation(&[], &wl("herdr-box"), &node("n1"), None),
@@ -289,7 +284,6 @@ fn pinning_another_workloads_instance_is_refused() {
 ///
 /// Contract shape: pure-function. Tier 1.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn a_running_row_without_an_address_is_skipped() {
     let rows = rows_of(&[
         Spec { workload: 0, node: 0, state: AllocState::Running, counter: 1, has_addr: true },
@@ -303,7 +297,6 @@ fn a_running_row_without_an_address_is_skipped() {
 ///
 /// Contract shape: pure-function. Tier 1.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn equal_timestamps_resolve_to_the_greatest_allocation_id() {
     let rows = rows_of(&[
         Spec { workload: 0, node: 0, state: AllocState::Running, counter: 5, has_addr: true },
