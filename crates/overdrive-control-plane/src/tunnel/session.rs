@@ -83,8 +83,12 @@ async fn run(session: Session) {
 
 /// Why the upstream pump stopped.
 enum UpstreamEnd {
-    /// The operator's connection ended or broke the protocol: no `END`.
+    /// The operator's connection ended before its `HALF_CLOSE`, failed, or
+    /// broke the protocol: no `END`.
     ClientGone,
+    /// The operator's connection reached EOF after its `HALF_CLOSE`: only the
+    /// operator-to-guest direction is over; the guest may still be replying.
+    OperatorDirectionDone,
     /// The guest connection ended while the pump relayed to it.
     GuestEnded(TunnelEnd),
 }
@@ -116,6 +120,11 @@ where
 
     let mut client_half_closed = false;
     let mut guest_half_closed = false;
+    let mut upstream_done = false;
+    // A guest-side failure seen by the upstream pump leaves the downstream
+    // pump to read the guest to its own end, so the reply bytes already queued
+    // are flushed before `END` (C3 rules 4, 5).
+    let mut downstream_runs_to_its_end = false;
     let mut writer = None;
     let end = loop {
         tokio::select! {
@@ -127,9 +136,13 @@ where
                     break TunnelEnd::Completed;
                 }
             }
-            ended = &mut upstream => match ended {
+            ended = &mut upstream, if !upstream_done => match ended {
                 UpstreamEnd::ClientGone => return,
-                UpstreamEnd::GuestEnded(end) => break end,
+                UpstreamEnd::OperatorDirectionDone => upstream_done = true,
+                UpstreamEnd::GuestEnded(end) => {
+                    downstream_runs_to_its_end = true;
+                    break end;
+                }
             },
             ended = &mut downstream, if writer.is_none() => match ended {
                 DownstreamEnd::ClientGone => return,
@@ -151,7 +164,9 @@ where
         }
     };
 
-    drain.cancel();
+    if !downstream_runs_to_its_end {
+        drain.cancel();
+    }
     let deadline = clock.sleep(TUNNEL_END_WRITE_DEADLINE);
     tokio::pin!(deadline);
     tokio::select! {
@@ -206,6 +221,7 @@ where
     loop {
         let read = match client.read(&mut buf).await {
             Ok(read) if read > 0 => read,
+            Ok(_) if open.is_none() => return UpstreamEnd::OperatorDirectionDone,
             Ok(_) | Err(_) => return UpstreamEnd::ClientGone,
         };
         decoder.push(buf.get(..read).unwrap_or_default());
@@ -273,9 +289,7 @@ where
             }
             Ok(read) => {
                 let payload = Bytes::copy_from_slice(buf.get(..read).unwrap_or_default());
-                if write_frame(&mut client, &TunnelFrame::Data(payload), &mut frame)
-                    .await
-                    .is_err()
+                if write_frame(&mut client, &TunnelFrame::Data(payload), &mut frame).await.is_err()
                 {
                     return DownstreamEnd::ClientGone;
                 }
@@ -285,7 +299,11 @@ where
 }
 
 /// Encodes `frame` into the scratch buffer and writes and flushes it.
-async fn write_frame<W>(client: &mut W, frame: &TunnelFrame, scratch: &mut Vec<u8>) -> io::Result<()>
+async fn write_frame<W>(
+    client: &mut W,
+    frame: &TunnelFrame,
+    scratch: &mut Vec<u8>,
+) -> io::Result<()>
 where
     W: AsyncWrite + Unpin,
 {

@@ -210,6 +210,51 @@ async fn a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_c
     }
 }
 
+/// C3 rules 4, 5: a guest failure seen while relaying the operator's bytes
+/// still lets the reply queued in the guest's read half reach the operator
+/// before `END(GuestReset)`.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_guest_write_failure_still_flushes_the_queued_reply_before_the_end() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        let tail = payload(seed, 3_000);
+        assert!(guest.guest_send(&tail));
+        assert!(guest.guest_end(GuestStreamEnd::Abort));
+        client.send_data(&payload(seed, 500)).await;
+        let frames = w.frames(&mut client).await;
+        assert_eq!(data_of(&frames), tail, "the queued reply is flushed before END");
+        assert_eq!(last_end(&frames), Some(TunnelEnd::GuestReset));
+        assert_eq!(w.f.state.tunnels.live_count(), 0);
+    }
+}
+
+/// C3 rules 3, 4: EOF on the operator's connection after its `HALF_CLOSE` ends
+/// only the operator-to-guest direction; the guest's reply still arrives and
+/// the session completes.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn operator_eof_after_half_close_leaves_the_guest_reply_flowing() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        client.send(&TunnelFrame::HalfClose).await;
+        client.finish_sending().await;
+        w.f.c.settle().await;
+        assert_eq!(w.f.state.tunnels.live_count(), 1, "the session outlives the operator's EOF");
+        let down = payload(seed, 2_000);
+        assert!(guest.guest_send(&down));
+        assert!(guest.guest_end(GuestStreamEnd::HalfClose));
+        let frames = w.frames(&mut client).await;
+        assert_eq!(data_of(&frames), down);
+        assert_eq!(last_end(&frames), Some(TunnelEnd::Completed));
+        assert_eq!(w.f.state.tunnels.live_count(), 0);
+    }
+}
+
 /// US-OTT-3 / C6 / Quint `service_stop_mid_transfer`: the owner ending the
 /// stream (a Service stop or replacement) ends the session `END(AllocationEnded)`
 /// and releases the permit and the guest connection.

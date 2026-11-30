@@ -46,6 +46,12 @@ pub(super) const RUNNING_BOUND: Duration = Duration::from_secs(120);
 /// One stdio operation of a session completes within this.
 pub(super) const IO_BOUND: Duration = Duration::from_secs(60);
 
+/// The failure a Service stop that leaves the open tunnel not ended with
+/// `AllocationEnded` reports, whichever way it goes wrong (hang, other cause,
+/// clean close).
+pub(super) const STOP_NOT_ENDED: &str =
+    "a Service stop did not end the open tunnel with AllocationEnded";
+
 /// The operator-observable bound on a teardown (feature-delta C6): an open
 /// tunnel ends within ten seconds of the Service stop reaching Terminated.
 pub(super) const END_BOUND: Duration = Duration::from_secs(10);
@@ -156,11 +162,23 @@ impl TunnelRun {
 
     /// Waits for the tunnel's result within `bound`, then drains what stdout
     /// still holds. A panic of the task is propagated as the failure.
-    pub(super) async fn outcome(mut self, bound: Duration) -> (Result<(), CliError>, Vec<u8>) {
+    pub(super) async fn outcome(self, bound: Duration) -> (Result<(), CliError>, Vec<u8>) {
+        self.outcome_named(bound, "the tunnel did not end").await
+    }
+
+    /// [`Self::outcome`] whose bound-expiry failure reads `{failure} (within
+    /// {bound})`: `failure` names the semantic fact the caller expected (for
+    /// instance the Service stop not ending the tunnel), so a stall elsewhere
+    /// never reads as that fact.
+    pub(super) async fn outcome_named(
+        mut self,
+        bound: Duration,
+        failure: &str,
+    ) -> (Result<(), CliError>, Vec<u8>) {
         let join = self.join.take().expect("the tunnel task has not been awaited");
         let joined = tokio::time::timeout(bound, join)
             .await
-            .unwrap_or_else(|_| panic!("the tunnel did not end within {bound:?}"));
+            .unwrap_or_else(|_| panic!("{failure} (within {bound:?})"));
         let result = propagate(joined);
         let mut rest = Vec::new();
         tokio::time::timeout(IO_BOUND, self.from_guest.read_to_end(&mut rest))
@@ -206,6 +224,25 @@ pub(super) fn expect_ended(
         Err(CliError::Tunnel { source: TunnelCliError::Ended { cause } }) => cause,
         other => panic!("expected a session ended with a cause, got {other:?}"),
     }
+}
+
+/// Asserts the session ended with exactly `want`. Every other outcome (a
+/// different cause, a clean `Ok`, another error) fails with the one stable
+/// message `failure`, followed by the observed outcome.
+///
+/// # Panics
+///
+/// When the result is not an `Ended` session carrying `want`.
+pub(super) fn assert_ended_with(
+    result: &Result<(), CliError>,
+    want: overdrive_control_plane::tunnel::wire::TunnelEnd,
+    failure: &str,
+) {
+    let got = match result {
+        Err(CliError::Tunnel { source: TunnelCliError::Ended { cause } }) => Some(*cause),
+        _ => None,
+    };
+    assert!(got == Some(want), "{failure}: observed {result:?}");
 }
 
 /// Every listening TCP socket the node has (IPv4 and IPv6), as `file:local`.

@@ -67,7 +67,6 @@ pub trait GuestStreamDial: Send + Sync {
 ///
 /// Contract: identical to [`GuestStreamDial::dial`] except that step 1
 /// resolves the allocation's own lease (feature delta C4, operator-tcp-tunnel).
-// SCAFFOLD: true
 #[async_trait::async_trait]
 pub trait GuestAllocationDial: Send + Sync {
     /// Dials a declared TCP listen port of the allocation `alloc` (Relay

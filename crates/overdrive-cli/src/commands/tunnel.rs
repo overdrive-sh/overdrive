@@ -131,7 +131,9 @@ where
             }
         }
     };
-    upstream.abort();
+    // Dropping the handle detaches the stdin pump; it may be parked in a stdin
+    // read that cannot be interrupted, and process exit ends it.
+    drop(upstream);
     outcome.map_err(CliError::from)
 }
 

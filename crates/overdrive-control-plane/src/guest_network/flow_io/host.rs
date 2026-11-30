@@ -976,44 +976,29 @@ struct HostStreamInner {
 }
 
 /// An unsplit host stream.
+#[derive(Debug)]
 struct HostGuestStream {
     inner: Arc<HostStreamInner>,
     host_shut: bool,
 }
 
 /// The read half of a split host stream.
+#[derive(Debug)]
 struct HostReadHalf {
     inner: Arc<HostStreamInner>,
 }
 
 /// The write half of a split host stream.
+#[derive(Debug)]
 struct HostWriteHalf {
     inner: Arc<HostStreamInner>,
     host_shut: bool,
 }
 
-impl std::fmt::Debug for HostGuestStream {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.inner.fmt(formatter)
-    }
-}
-
-impl std::fmt::Debug for HostReadHalf {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.inner.fmt(formatter)
-    }
-}
-
-impl std::fmt::Debug for HostWriteHalf {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.inner.fmt(formatter)
-    }
-}
-
 impl std::fmt::Debug for HostStreamInner {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("HostGuestStream")
+            .debug_struct("HostStreamInner")
             .field("flow", &self.flow)
             .field("watch", &self.watch)
             .finish_non_exhaustive()
@@ -1205,7 +1190,6 @@ impl HostStreamInner {
         }
     }
 }
-
 
 #[async_trait::async_trait]
 impl GuestStreamIo for HostGuestStream {

@@ -533,10 +533,6 @@ fn spawn_hammer(
 /// as retired leases accumulated). The failure count excludes the legitimate
 /// outcomes: `Capacity`, `NotServing`, `Quiesced`. With resolution and admission in one step the
 /// third outcome is unreachable, so the scenario passes on the fixed owner.
-///
-/// Reproduction rate on the two-lock owner: 6 of 6 metal runs failed within the
-/// first three cycles with 1 to 2 `NoSession` outcomes (a race, not a
-/// deterministic seam).
 /// Boundary scenario: 4. Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_retire_between_resolution_and_admission_never_changes_the_dials_refusal() {

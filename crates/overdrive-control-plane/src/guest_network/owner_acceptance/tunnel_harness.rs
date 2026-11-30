@@ -275,6 +275,11 @@ impl WireClient {
         }
     }
 
+    /// The operator stops sending (EOF on its write direction) and keeps reading.
+    pub(crate) async fn finish_sending(&mut self) {
+        self.io.shutdown().await.expect("the pipe accepts a write shutdown");
+    }
+
     /// The operator's connection closes (the process was killed, the network
     /// dropped). The server's connection task ends on its own.
     pub(crate) fn vanish(self) {

@@ -461,16 +461,19 @@ struct OwnerDialHold {
     alloc: overdrive_core::id::AllocationId,
 }
 
+#[derive(Debug)]
 struct OwnerObservedStream {
     hold: Arc<OwnerDialHold>,
     stream: GuestStream,
 }
 
+#[derive(Debug)]
 struct OwnerObservedReadHalf {
     hold: Arc<OwnerDialHold>,
     half: GuestReadHalf,
 }
 
+#[derive(Debug)]
 struct OwnerObservedWriteHalf {
     hold: Arc<OwnerDialHold>,
     half: GuestWriteHalf,
@@ -478,28 +481,7 @@ struct OwnerObservedWriteHalf {
 
 impl std::fmt::Debug for OwnerDialHold {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("OwnerObservedStream")
-            .field("flow", &self.flow)
-            .finish_non_exhaustive()
-    }
-}
-
-impl std::fmt::Debug for OwnerObservedStream {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.hold.fmt(formatter)
-    }
-}
-
-impl std::fmt::Debug for OwnerObservedReadHalf {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.hold.fmt(formatter)
-    }
-}
-
-impl std::fmt::Debug for OwnerObservedWriteHalf {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.hold.fmt(formatter)
+        formatter.debug_struct("OwnerDialHold").field("flow", &self.flow).finish_non_exhaustive()
     }
 }
 

@@ -30,8 +30,9 @@ use overdrive_testing::overdrive_test;
 use serial_test::serial;
 
 use super::operator_tunnel_support::{
-    END_BOUND, RUNNING_BOUND, SMALL_PIPE, TUNNEL_PORT, TunnelRun, cfg_of, conn_lines, deploy_peer,
-    deploy_service, expect_ended, expect_refused, wait_listening,
+    END_BOUND, RUNNING_BOUND, SMALL_PIPE, STOP_NOT_ENDED, TUNNEL_PORT, TunnelRun,
+    assert_ended_with, cfg_of, conn_lines, deploy_peer, deploy_service, expect_ended,
+    expect_refused, wait_listening,
 };
 use super::vm_walking_skeleton::{TeardownBound, write_toml};
 use super::vsock_support::{LANE_VM_MEMORY_BYTES, Lane, alloc_of};
@@ -245,7 +246,7 @@ async fn a_running_guest_that_accepts_nothing_is_reported_as_refused_by_the_gues
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "the tunnel did not end within 10s")]
+#[should_panic(expected = "a Service stop did not end the open tunnel with AllocationEnded")]
 async fn the_six_failure_classes_print_six_distinct_messages() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-six").await;
@@ -300,9 +301,9 @@ async fn the_six_failure_classes_print_six_distinct_messages() {
         rows.iter().any(|r| alloc_of(r) == alloc && r.state == AllocStateWire::Terminated)
     })
     .await;
-    let (result, _) = live.outcome(END_BOUND).await;
+    let (result, _) = live.outcome_named(END_BOUND, STOP_NOT_ENDED).await;
+    assert_ended_with(&result, TunnelEnd::AllocationEnded, STOP_NOT_ENDED);
     let cause = expect_ended(result);
-    assert_eq!(cause, TunnelEnd::AllocationEnded);
     texts.insert(overdrive_cli::commands::tunnel::TunnelCliError::Ended { cause }.to_string());
 
     assert_eq!(texts.len(), 6, "six failure classes, six distinct messages: {texts:#?}");

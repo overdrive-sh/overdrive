@@ -28,8 +28,8 @@ use overdrive_testing::overdrive_test;
 use serial_test::serial;
 
 use super::operator_tunnel_support::{
-    END_BOUND, SMALL_PIPE, TUNNEL_PORT, TunnelRun, cfg_of, deploy_peer, expect_ended,
-    listening_sockets, serve_port, wait_listening, wait_no_established,
+    END_BOUND, SMALL_PIPE, STOP_NOT_ENDED, TUNNEL_PORT, TunnelRun, assert_ended_with, cfg_of,
+    deploy_peer, expect_ended, listening_sockets, serve_port, wait_listening, wait_no_established,
 };
 use super::vm_walking_skeleton::TeardownBound;
 use super::vsock_support::{Lane, alloc_of, hypervisor_of};
@@ -46,7 +46,7 @@ const STREAM_BYTES: u64 = 1 << 30;
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "left: GuestReset\n right: AllocationEnded")]
+#[should_panic(expected = "a Service stop did not end the open tunnel with AllocationEnded")]
 async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause_within_the_bound()
 {
     let _bound = TeardownBound::arm();
@@ -85,15 +85,15 @@ async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_caus
     });
     let joined = tokio::time::timeout(END_BOUND, join)
         .await
-        .expect("the tunnel ends within the bound of the stop reaching Terminated");
+        .unwrap_or_else(|_| panic!("{STOP_NOT_ENDED} (within {END_BOUND:?} of Terminated)"));
     let result = super::operator_tunnel_support::propagate(joined);
     assert!(
         terminated_at.elapsed() <= END_BOUND,
         "ended {:?} after Terminated",
         terminated_at.elapsed()
     );
+    assert_ended_with(&result, TunnelEnd::AllocationEnded, STOP_NOT_ENDED);
     let cause = expect_ended(result);
-    assert_eq!(cause, TunnelEnd::AllocationEnded);
     assert_eq!(
         CliError::from(overdrive_cli::commands::tunnel::TunnelCliError::Ended { cause })
             .to_string(),
@@ -263,7 +263,7 @@ async fn a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "the tunnel did not end within 60s")]
+#[should_panic(expected = "a Service stop did not end the open tunnel with AllocationEnded")]
 async fn nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-again").await;
@@ -277,8 +277,8 @@ async fn nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart() 
     run.write_all(&tunnel_peer::request("tunnel-again")).await;
     let _ = run.read_exactly(tunnel_peer::response("tunnel-again").len()).await;
     lane.stop("tunnel-again").await;
-    let (result, _) = run.outcome(Duration::from_secs(60)).await;
-    assert_eq!(expect_ended(result), TunnelEnd::AllocationEnded);
+    let (result, _) = run.outcome_named(Duration::from_secs(60), STOP_NOT_ENDED).await;
+    assert_ended_with(&result, TunnelEnd::AllocationEnded, STOP_NOT_ENDED);
     assert_eq!(listening_sockets(), listening_before);
     assert_eq!(wait_no_established(port, Duration::from_secs(10)).await, established_before);
 

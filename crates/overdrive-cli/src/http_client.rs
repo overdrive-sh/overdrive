@@ -604,6 +604,9 @@ async fn http_status_error(resp: reqwest::Response) -> CliError {
     CliError::HttpStatus { status: status.as_u16(), body }
 }
 
+/// Connect deadline shared by every client the CLI builds.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Build the reqwest client from a loaded trust triple, returning a
 /// stripped cause string on failure so callers can wrap it as
 /// [`CliError::ConfigLoad`].
@@ -614,7 +617,7 @@ fn build_reqwest_client(triple: &TrustTriple) -> Result<reqwest::Client, String>
     // operator sees a typed `CliError::Transport` with a "request
     // timed out" cause instead of a process that never returns.
     trusted_client_builder(triple)?
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(CONNECT_TIMEOUT)
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("failed to build HTTPS client: {e}"))
@@ -628,7 +631,7 @@ fn build_reqwest_client(triple: &TrustTriple) -> Result<reqwest::Client, String>
 fn build_tunnel_client(triple: &TrustTriple) -> Result<reqwest::Client, String> {
     trusted_client_builder(triple)?
         .http1_only()
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .map_err(|e| format!("failed to build HTTPS tunnel client: {e}"))
 }

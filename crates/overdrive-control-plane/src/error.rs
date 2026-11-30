@@ -916,7 +916,7 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
         ControlPlaneError::Validation { message, field } => {
             (StatusCode::BAD_REQUEST, ErrorBody { error: "validation".into(), message, field })
         }
-        ControlPlaneError::Tunnel(refusal) => tunnel_refusal_response(refusal),
+        ControlPlaneError::Tunnel(refusal) => tunnel_refusal_response(&refusal),
         ControlPlaneError::NotFound { resource } => (
             StatusCode::NOT_FOUND,
             ErrorBody { error: "not_found".into(), message: resource, field: None },
@@ -1267,12 +1267,11 @@ impl IntoResponse for ControlPlaneError {
 }
 
 /// Maps a [`TunnelRefusal`](crate::tunnel::TunnelRefusal) to its pinned status
-/// and `error` string (operator-tcp-tunnel C2). The messages are placeholders.
-#[allow(clippy::needless_pass_by_value)]
-fn tunnel_refusal_response(refusal: crate::tunnel::TunnelRefusal) -> (StatusCode, ErrorBody) {
+/// and `error` string (operator-tcp-tunnel C2).
+fn tunnel_refusal_response(refusal: &crate::tunnel::TunnelRefusal) -> (StatusCode, ErrorBody) {
     use crate::tunnel::TunnelRefusal;
     let message = refusal.to_string();
-    let (status, error) = match refusal {
+    let (status, error) = match *refusal {
         TunnelRefusal::NotVmService => (StatusCode::CONFLICT, "tunnel_not_vm_service"),
         TunnelRefusal::PortNotDeclared { .. } => (StatusCode::CONFLICT, "tunnel_port_not_declared"),
         TunnelRefusal::NoRunningInstance { .. } => {
