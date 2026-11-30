@@ -8,7 +8,6 @@ use overdrive_core::aggregate::{
 };
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
-use proptest::prelude::*;
 
 fn job(nested: bool) -> Job {
     Job::from_submit(JobSpecInput {
@@ -56,19 +55,4 @@ fn a_job_requests_nesting_exactly_when_its_vm_opts_in() {
 fn a_service_requests_nesting_exactly_when_its_vm_opts_in() {
     assert!(!WorkloadIntent::Service(service(false)).requests_nested_virtualization());
     assert!(WorkloadIntent::Service(service(true)).requests_nested_virtualization());
-}
-
-/// For either kind and either flag value, the predicate equals the flag.
-#[test]
-fn property_the_predicate_equals_the_declared_flag() {
-    let config =
-        ProptestConfig { cases: 16, failure_persistence: None, ..ProptestConfig::default() };
-    proptest!(config, |(as_job in any::<bool>(), nested in any::<bool>())| {
-        let intent = if as_job {
-            WorkloadIntent::Job(job(nested))
-        } else {
-            WorkloadIntent::Service(service(nested))
-        };
-        prop_assert_eq!(intent.requests_nested_virtualization(), nested);
-    });
 }

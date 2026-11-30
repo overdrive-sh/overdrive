@@ -42,9 +42,6 @@ const CONTRACT: &str =
 const NESTED_ADMITTED: &str =
     "the opted-in workload must be admitted while the node declares nested virtualization";
 
-/// The guest-side source vsock port of every simulated beacon connection.
-const GUEST_BEACON_SOURCE_PORT: u32 = 49_152;
-
 /// A `Vmm` over `SimVmm` that records the allocation of every `create`. When `guest_dials` it also
 /// plays the guest's READY on the coupled `SimBeaconIo` once the driver has registered the launch
 /// (the token is the one the driver put on the kernel command line), so the launch reaches Running
@@ -85,16 +82,32 @@ impl Vmm for CreateRecordingVmm {
             .find_map(|token| token.strip_prefix("launch="))
             .expect("the platform command line carries the launch token");
         let ready = format!("READY pid=1 port=1234 launch={launch}");
-        let key =
-            BeaconConnKey { peer_cid: cid, peer_port: VsockPort::new(GUEST_BEACON_SOURCE_PORT) };
-        // The driver registers the launch once `create` returns; the guest dials after that.
+        // The guest-side source vsock port of the simulated beacon connection.
+        let key = BeaconConnKey { peer_cid: cid, peer_port: VsockPort::new(49_152) };
+        // The driver registers the launch only after `create` returns, and that registration is
+        // not observable through any test-support surface. The guest therefore dials until the
+        // driver keeps its connection: the intake closes a READY that arrives before the launch
+        // is registered (`NoLiveLaunch`), and the sim records that close
+        // (`guest_lines_unread_at_close`), so the guest redials on that explicit signal, within
+        // one overall deadline. No fixed pre-dial delay decides the outcome.
         let beacon = Arc::clone(&self.beacon);
         let pid = process.control.pid;
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            beacon
-                .queue_connection(key, pid, &[ready.as_str()])
-                .expect("the node beacon listener is bound before the first launch");
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            'dial: while tokio::time::Instant::now() < deadline {
+                if beacon.queue_connection(key, pid, &[ready.as_str()]).is_err() {
+                    // Listener not bound yet, or the previous connection is still open.
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
+                for _ in 0..50 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    if beacon.guest_lines_unread_at_close(key).is_some() {
+                        continue 'dial;
+                    }
+                }
+                return;
+            }
         });
         Ok(process)
     }
@@ -104,14 +117,11 @@ impl Vmm for CreateRecordingVmm {
         control: &overdrive_core::traits::vmm::VmControl,
         grace: Duration,
     ) -> overdrive_core::traits::vmm::Result<overdrive_core::traits::vmm::VmTermination> {
-        let termination = self.inner.terminate(control, grace).await;
-        // A `SimVmm` does not tell its coupled beacon that a process ended; wake the parked
-        // reads so the driver's wait for the guest's EXIT sees the exit.
-        self.beacon.observe_vm_exits();
-        termination
+        self.inner.terminate(control, grace).await
     }
 }
 
+// Kept as an alias: the inlined tuple trips `clippy::type_complexity` under `-D warnings`.
 type RecordingPorts = (Arc<dyn Vmm>, Arc<dyn BeaconIo>, Arc<Mutex<Vec<String>>>);
 
 fn recording_vmm(guest_dials: bool) -> RecordingPorts {
@@ -317,8 +327,9 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
         nested_ids.iter().all(|id| !created.contains(id)),
         "the restarted node created no guest for nested-probe ({nested_ids:?}); created: {created:?}"
     );
-    // A simulated guest never opens the guest-network control session, so the launch of
-    // `plain-probe` stays in its activation wait and the node's drain has nothing to finish it
-    // with: bound the shutdown instead of requiring it to complete. No assertion rests on it.
+    // Known cause of a shutdown that does not complete: a simulated guest never opens the
+    // guest-network control session, so `activate_guest_network` (action_shim/mod.rs) keeps
+    // retrying for `plain-probe` and the node's drain waits on it. The bound is kept; the result
+    // is dropped because that hang is the known cause, and no assertion rests on shutdown.
     let _ = tokio::time::timeout(Duration::from_secs(5), second.shutdown()).await;
 }

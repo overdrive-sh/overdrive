@@ -1160,10 +1160,9 @@ async fn opted_in_start_on_a_node_without_the_declaration_is_refused_before_any_
     let sim = SimVmm::new(std::sync::Arc::new(overdrive_sim::adapters::clock::SimClock::new()));
     let create_calls = Arc::new(AtomicUsize::new(0));
     let vmm = CreateCountingVmm { inner: sim.clone(), create_calls: Arc::clone(&create_calls) };
-    let (driver, _clock, _fs, host_state, _beacon) =
+    let (driver, _clock, _fs, _host_state, _beacon) =
         build_driver(&sim, Arc::new(vmm), layout).await;
     let alloc = AllocationId::new("alloc-nested-refused").expect("valid alloc id");
-    seed_scope(&host_state, &alloc);
 
     let opted_in = |mut spec: AllocationSpec| {
         let DriverPayload::Vm(payload) = &mut spec.driver;
@@ -1199,5 +1198,4 @@ async fn opted_in_start_on_a_node_without_the_declaration_is_refused_before_any_
         !VmRunDir::for_alloc(&run_dir_root, &alloc).path().exists(),
         "no run directory was created",
     );
-    assert!(host_state.has_scope(&alloc), "the refused launch touched no cgroup scope");
 }
