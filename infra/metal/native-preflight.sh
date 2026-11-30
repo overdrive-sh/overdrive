@@ -82,4 +82,10 @@ workspace=${OVERDRIVE_EXPECTED_WORKSPACE}
 source_digest=${OVERDRIVE_EXPECTED_SOURCE}"
 [ "${MARKER}" = "${EXPECTED}" ] || fatal source
 
-printf 'OVERDRIVE_METAL_SUBSTRATE substrate=%s\n' "${SUBSTRATE}"
+SUBSTRATE_LINE="$(printf 'OVERDRIVE_METAL_SUBSTRATE substrate=%s' "${SUBSTRATE}")"
+printf '%s\n' "${SUBSTRATE_LINE}"
+# The run's retained record carries the same line: the lease holder seeds the combined log from
+# this file when the command starts.
+if [ -n "${OVERDRIVE_METAL_SUBSTRATE_RECORD:-}" ]; then
+  printf '%s\n' "${SUBSTRATE_LINE}" >"${OVERDRIVE_METAL_SUBSTRATE_RECORD}"
+fi

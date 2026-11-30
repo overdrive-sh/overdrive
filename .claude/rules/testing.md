@@ -1778,7 +1778,7 @@ pass, and the preflight records which substrate the run saw:
   present; `/dev/kvm` is a character device that can be opened and passes the
   required KVM API/create-VM probe. A missing or failed probe aborts the run.
 - **Exclusive runs** (EDD expectation captures, benchmarks, physical
-  maintenance, provisioning) require `systemd-detect-virt` to complete and
+  maintenance) require `systemd-detect-virt` to complete and
   report `none`, with no hypervisor flag, and are recorded `substrate=native`.
   Any virtualization signal refuses the run.
 - **Ordinary runs** are also accepted on a virtualized host whose `/dev/kvm`
@@ -1790,10 +1790,9 @@ pass, and the preflight records which substrate the run saw:
 recorded `substrate=virtualized` helps a developer iterate on a host without
 bare metal; it never discharges an acceptance criterion, an expectation, a
 benchmark, or a claim about timing, and it is never cited as proof a feature
-works. Delivery evidence, captures, benchmarks and maintenance run
-`--exclusive` and require `substrate=native`. Provisioning
-(`infra/metal/provision.sh`) keeps demanding a native host; its warning for a
-virtualized host is never permission to treat that host's result as evidence.
+works. Delivery evidence requires `substrate=native`; captures, benchmarks
+and maintenance run `--exclusive`, which requires a native host. Provisioning
+(`infra/metal/provision.sh`) refuses a virtualized host.
 
 **The canonical runner is `cargo xtask metal run --`** — the metal sibling
 of `cargo xtask lima run --`. An ordinary Metal run binds its canonical

@@ -44,8 +44,6 @@ free -h | head -2
 lsblk -dno NAME,SIZE,ROTA,MODEL || true
 
 # Bare metal must be literal x86_64 with real virtualization extensions and NO nesting.
-# Provisioning always demands a native host (substrate=native); only ordinary test runs are
-# admitted on a virtualized host, as iteration signal (see native-preflight.sh, testing.md).
 # x86 exposes vmx/svm in /proc/cpuinfo flags; aarch64 has no `flags` line at
 # all, so this check must not run there or it fails on hardware that runs KVM
 # fine. /dev/kvm presence is the portable signal.

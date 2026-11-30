@@ -4,14 +4,14 @@
 //!
 //! Driving port: `infra/metal/native-preflight.sh`, the script every Metal run executes on the box,
 //! with its documented external-probe inputs (`OVERDRIVE_PREFLIGHT_*`) and the run's execution
-//! class in `OVERDRIVE_METAL_EXECUTION_CLASS` (DISTILL decision on the open item: the class arrives
-//! as that environment variable, which the runner already names; an absent class is treated as
-//! `exclusive`, so a runner that does not forward it fails closed). Fixture inputs model the probes'
-//! external adapters only (`systemd-detect-virt`, `/proc/cpuinfo`, `/sys/hypervisor/type`, `/dev/kvm`);
-//! they grant no native or nested evidence (the file's own rule, `qualification.rs`).
+//! class in `OVERDRIVE_METAL_EXECUTION_CLASS`. The class arrives as that environment variable; an
+//! absent or unknown class is treated as `exclusive`, so a runner that does not forward it fails
+//! closed. Fixture inputs model the probes' external adapters only (`systemd-detect-virt`,
+//! `/proc/cpuinfo`, `/sys/hypervisor/type`, `/dev/kvm`); they grant no native or nested evidence
+//! (the file's own rule, `qualification.rs`).
 //!
 //! Evidence tier: layer 3 (real script, real subprocess), example-only; every refusal is its own
-//! named test (Mandate 11), each independently proven RED or guarded. Ordinary classification needs no kernel, so the file is host-pure.
+//! named test (Mandate 11). Ordinary classification needs no kernel, so the file is host-pure.
 
 use super::native_controller::NativeController;
 use super::qualification::preflight;
@@ -221,8 +221,7 @@ fn sad_an_ordinary_run_without_the_detection_tool_is_refused_as_virtualization()
 }
 
 /// AC-14 (Sad, US-NV-4 scenario 3): an exclusive run (expectation capture, benchmark, maintenance)
-/// still demands a native host: each virtualization signal alone refuses with today's probe name.
-/// GUARD: holds today and must keep holding.
+/// still demands a native host: each virtualization signal alone refuses with its probe name.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
 fn sad_an_exclusive_run_on_a_virtualized_host_is_refused_for_each_signal() {
@@ -249,7 +248,6 @@ fn sad_an_exclusive_run_on_a_virtualized_host_is_refused_for_each_signal() {
 
 /// AC-14 (Sad, fail-closed default): with no execution class at all the preflight behaves as
 /// exclusive, so a runner that forgets to forward the class cannot admit a virtualized host.
-/// GUARD: holds today and must keep holding.
 /// CONTRACT_SHAPE: bounded-change (typed refusal or the provisioning script text).
 #[test]
 fn sad_an_absent_execution_class_fails_closed_as_exclusive() {
@@ -310,7 +308,6 @@ fn assert_nested_ordinary_run_refused_for(probe: &str) {
 
 /// AC-11 (orthogonality): admitting a virtualized host relaxes only the three virtualization
 /// signals; the architecture check, which runs before them, still refuses an ordinary run.
-/// GUARD: holds today and must keep holding.
 /// CONTRACT_SHAPE: bounded-change (typed refusal).
 #[test]
 fn sad_the_architecture_check_still_refuses_an_ordinary_run_on_a_nested_guest() {
@@ -376,7 +373,7 @@ fn text_agreement_the_rules_text_states_which_runs_are_accepted_nested_and_that_
     }
 }
 
-/// AC-14, AC-15 (GUARD): provisioning the metal box still demands a native host: `provision.sh`
+/// AC-14, AC-15: provisioning the metal box still demands a native host: `provision.sh`
 /// keeps its fail-closed virtualization check.
 /// CONTRACT_SHAPE: bounded-change (typed refusal or the provisioning script text).
 #[test]
@@ -427,5 +424,47 @@ fn the_runner_forwards_the_execution_class_to_the_remote_preflight_for_ordinary_
         exclusive[0].contains("OVERDRIVE_METAL_EXECUTION_CLASS=exclusive"),
         "the remote preflight of an exclusive run must carry OVERDRIVE_METAL_EXECUTION_CLASS=exclusive: {}",
         exclusive[0]
+    );
+
+    fs::remove_file(&log).expect("reset the transport log between runs");
+    success(
+        &controller
+            .command_with_args(&[
+                "--run",
+                "--no-sync",
+                "--no-sudo",
+                "--benchmark",
+                "cgroup-connect-hook",
+            ])
+            .output()
+            .expect("benchmark run"),
+    );
+    let benchmark = remote_preflight_commands(&controller);
+    assert_eq!(benchmark.len(), 1, "a benchmark run sends one remote preflight: {benchmark:?}");
+    assert!(
+        benchmark[0].contains("OVERDRIVE_METAL_EXECUTION_CLASS=exclusive"),
+        "the remote preflight of a benchmark run must carry OVERDRIVE_METAL_EXECUTION_CLASS=exclusive: {}",
+        benchmark[0]
+    );
+}
+
+/// AC-13: the substrate line the preflight prints is part of the run's retained record, so
+/// `collect` shows it after the run. Driving port: the full `bootstrap.sh --run` over the fixture
+/// transport, then `lease-holder.sh --collect` on the run it produced.
+/// CONTRACT_SHAPE: bounded-change (the retained record of one run gains one substrate line).
+#[test]
+fn the_substrate_line_is_part_of_the_retained_run_record() {
+    let controller = NativeController::new();
+    success(&controller.fixture.sync(&controller.fixture.source));
+    let output = controller.command(true).output().expect("ordinary run");
+    success(&output);
+    let id = NativeController::run_id(&output);
+    let collected = controller.fixture.collect(&id).output().expect("collect the run");
+    let retained = fs::read_to_string(controller.fixture.runs.join(&id).join("output.log"))
+        .unwrap_or_default();
+    let record = format!("{}{}", both_streams(&collected), retained);
+    assert!(
+        record.contains("OVERDRIVE_METAL_SUBSTRATE substrate="),
+        "the collected run record must carry the substrate line:\n{record}"
     );
 }

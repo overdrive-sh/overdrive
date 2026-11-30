@@ -9,14 +9,11 @@ boots at all. See `docs/feature/microvm-driver-cloud-hypervisor/spike/findings.m
 
 Bare metal removes the nesting. That is the whole reason this exists.
 
-The preflight classifies the host it runs on. An ordinary run is accepted on a virtualized
-host whose `/dev/kvm` passes the KVM API and create-VM probe and is recorded
-`substrate=virtualized`; that result is iteration signal, never delivery evidence. Exclusive
-runs (captures, benchmarks, maintenance) and provisioning require a native host
-(`substrate=native`). Several
-worktrees use the box at once, each in its own checkout directory; day-to-day
+Several worktrees use the box at once, each in its own checkout directory; day-to-day
 use goes through `cargo xtask metal` (see "Durable runs and collection"), and
 `bootstrap.sh` is invoked directly only to provision the box.
+
+Which runs a virtualized host may serve is in `.claude/rules/testing.md` § "Running tests — native x86_64 bare-metal KVM host".
 
 ## Files
 

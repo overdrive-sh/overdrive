@@ -1265,7 +1265,13 @@ execution_class=${execution_class}
     terminal_written=1
     return 75
   fi
-  cat "$output_fifo" >"$partial_log" &
+  # The preflight's substrate line opens the combined log, so collection retains it.
+  if [ -f "${run_directory}/substrate.v1" ]; then
+    cat "${run_directory}/substrate.v1" >"$partial_log" || true
+    cat "$output_fifo" >>"$partial_log" &
+  else
+    cat "$output_fifo" >"$partial_log" &
+  fi
   logger_pid=$!
   if ! kill -0 "$logger_pid" 2>/dev/null; then
     write_terminal_runner "$run_directory" "$token" command_launch_failed || true
