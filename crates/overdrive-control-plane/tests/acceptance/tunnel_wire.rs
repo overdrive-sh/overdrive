@@ -137,7 +137,6 @@ fn encoding_appends_to_the_output_buffer() {
 ///
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn a_data_frame_of_exactly_the_bound_round_trips() {
     let payload = Bytes::from(vec![0xAB_u8; TUNNEL_MAX_DATA]);
     let mut wire = Vec::new();
@@ -184,7 +183,6 @@ fn encoding_an_empty_data_frame_is_refused() {
 ///
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn decoding_a_data_frame_over_the_bound_is_refused() {
     let len = TUNNEL_MAX_DATA + 1;
     let mut wire = vec![0x01];
@@ -199,7 +197,6 @@ fn decoding_a_data_frame_over_the_bound_is_refused() {
 ///
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn decoding_an_empty_data_frame_is_refused() {
     let mut decoder = FrameDecoder::new();
     decoder.push(&[0x01, 0, 0, 0, 0]);
@@ -211,7 +208,6 @@ fn decoding_an_empty_data_frame_is_refused() {
 ///
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn decoding_an_end_with_an_unknown_cause_is_refused() {
     for cause in [0x04_u8, 0x7F, 0xFF] {
         let mut decoder = FrameDecoder::new();
@@ -225,7 +221,6 @@ fn decoding_an_end_with_an_unknown_cause_is_refused() {
 ///
 /// Contract shape: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold")]
 fn a_truncated_end_waits_for_its_cause_byte() {
     let mut decoder = FrameDecoder::new();
     decoder.push(&[0x03]);
@@ -243,7 +238,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn any_frame_sequence_round_trips_under_any_input_chunking(
         frames in vec(frame_strategy(), 0..12),
         chunks in vec(1_usize..300, 1..8),
@@ -259,7 +253,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn a_frame_is_released_only_by_its_last_byte(frame in frame_strategy()) {
         let wire = encode_all(std::slice::from_ref(&frame));
         for cut in 0..wire.len() {
@@ -278,7 +271,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn an_undefined_frame_kind_is_refused(
         kind in prop_oneof![Just(0x00_u8), 4_u8..=255],
         tail in vec(any::<u8>(), 0..16),
@@ -295,7 +287,6 @@ proptest! {
     ///
     /// Contract shape: pure-function. Tier 1.
     #[test]
-    #[should_panic(expected = "RED scaffold")]
     fn an_end_cause_byte_is_defined_exactly_for_the_four_causes(cause in any::<u8>()) {
         let mut decoder = FrameDecoder::new();
         decoder.push(&[0x03, cause]);

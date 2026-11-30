@@ -1,12 +1,4 @@
 //! Frame wire contract (C3): the pure codec shared by the server and the CLI.
-// SCAFFOLD: true
-#![allow(
-    clippy::missing_const_for_fn,
-    clippy::needless_pass_by_value,
-    clippy::needless_pass_by_ref_mut,
-    clippy::unused_self,
-    clippy::doc_markdown
-)]
 
 use bytes::Bytes;
 
@@ -47,6 +39,16 @@ impl TunnelEnd {
             Self::GuestReset => 0x01,
             Self::AllocationEnded => 0x02,
             Self::ServeShutdown => 0x03,
+        }
+    }
+
+    const fn from_cause_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0x00 => Some(Self::Completed),
+            0x01 => Some(Self::GuestReset),
+            0x02 => Some(Self::AllocationEnded),
+            0x03 => Some(Self::ServeShutdown),
+            _ => None,
         }
     }
 
@@ -123,24 +125,71 @@ pub fn encode_frame(frame: &TunnelFrame, out: &mut Vec<u8>) -> Result<(), FrameE
 }
 
 /// Incremental frame decoder: byte-exact for any input chunking.
+///
+/// A frame is released only once its last byte has been pushed. A refusal is
+/// raised as soon as the bytes that prove it have arrived, before any body is
+/// awaited, so the buffer never grows past one in-bound frame.
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
-    _private: (),
+    buffer: Vec<u8>,
 }
 
 impl FrameDecoder {
     /// A decoder with no buffered input.
     pub fn new() -> Self {
-        Self { _private: () }
+        Self { buffer: Vec::new() }
     }
 
     /// Buffers `input`.
-    pub fn push(&mut self, _input: &[u8]) {
-        panic!("RED scaffold: tunnel frame decoder push is not implemented")
+    pub fn push(&mut self, input: &[u8]) {
+        self.buffer.extend_from_slice(input);
     }
 
     /// The next complete frame; `Ok(None)` when more input is needed.
     pub fn next_frame(&mut self) -> Result<Option<TunnelFrame>, FrameError> {
-        panic!("RED scaffold: tunnel frame decoding is not implemented")
+        let Some(kind) = self.buffer.first().copied() else {
+            return Ok(None);
+        };
+        match kind {
+            KIND_DATA => self.next_data_frame(),
+            KIND_HALF_CLOSE => {
+                self.buffer.drain(..1);
+                Ok(Some(TunnelFrame::HalfClose))
+            }
+            KIND_END => self.next_end_frame(),
+            kind => Err(FrameError::UnknownKind { kind }),
+        }
+    }
+
+    fn next_data_frame(&mut self) -> Result<Option<TunnelFrame>, FrameError> {
+        let Some(header) = self.buffer.get(1..DATA_HEADER_LEN) else {
+            return Ok(None);
+        };
+        let announced = u32::from_be_bytes(
+            header.try_into().unwrap_or_else(|_| unreachable!("the header slice is 4 bytes")),
+        );
+        let len = usize::try_from(announced).unwrap_or(usize::MAX);
+        if len == 0 {
+            return Err(FrameError::EmptyData);
+        }
+        if len > TUNNEL_MAX_DATA {
+            return Err(FrameError::DataTooLarge { len });
+        }
+        let frame_len = DATA_HEADER_LEN + len;
+        if self.buffer.len() < frame_len {
+            return Ok(None);
+        }
+        let payload = Bytes::copy_from_slice(&self.buffer[DATA_HEADER_LEN..frame_len]);
+        self.buffer.drain(..frame_len);
+        Ok(Some(TunnelFrame::Data(payload)))
+    }
+
+    fn next_end_frame(&mut self) -> Result<Option<TunnelFrame>, FrameError> {
+        let Some(cause) = self.buffer.get(1).copied() else {
+            return Ok(None);
+        };
+        let end = TunnelEnd::from_cause_byte(cause).ok_or(FrameError::UnknownEndCause { cause })?;
+        self.buffer.drain(..END_FRAME_LEN);
+        Ok(Some(TunnelFrame::End(end)))
     }
 }
