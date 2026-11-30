@@ -436,35 +436,6 @@ fn take_lock(path: &Path) -> Result<fs::File, GuestKitError> {
     Ok(file)
 }
 
-/// Writes a launch shim into `dir` that execs `real` with `,nested=on`
-/// appended to the value of `--cpus`, and returns its path. `dir` is the
-/// guest's staging directory (traversable by the confined VMM identity and,
-/// unlike the `/run` runtime root, not mounted `noexec`); `runtime` names the
-/// shim uniquely per launch.
-fn write_nested_virt_shim(
-    dir: &Path,
-    runtime: &Path,
-    real: &Path,
-) -> Result<PathBuf, GuestKitError> {
-    let unique = runtime.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let shim = dir.join(format!("cloud-hypervisor-nested-{unique}"));
-    let script = format!(
-        "#!/bin/sh\n\
-         prev=\n\
-         for a in \"$@\"; do\n\
-         \x20 shift\n\
-         \x20 if [ \"$prev\" = --cpus ]; then set -- \"$@\" \"$a,nested=on\"; else set -- \"$@\" \"$a\"; fi\n\
-         \x20 prev=$a\n\
-         done\n\
-         exec '{}' \"$@\"\n",
-        real.display().to_string().replace('\'', "'\\''")
-    );
-    fs::write(&shim, script).map_err(staging(format!("writing {}", shim.display())))?;
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))
-        .map_err(staging(format!("making {} executable", shim.display())))?;
-    Ok(shim)
-}
-
 fn staging(detail: impl Into<String>) -> impl FnOnce(io::Error) -> GuestKitError {
     let detail = detail.into();
     move |source| GuestKitError::Staging { detail, source }
@@ -742,19 +713,14 @@ impl GuestKit {
             run_dir: VmRunDir::for_alloc(runtime.path(), &alloc),
             confinement: VmConfinement::confined(confined_identity()?, 1024),
             cgroup_scope: CgroupPath::for_alloc(&alloc),
+            // The kit's outer guests run `serve`, which launches workload VMs
+            // inside them, so they opt in through the production flag.
+            nested_virtualization: true,
         };
         fs::create_dir_all(config.run_dir.path())
             .map_err(staging(format!("creating {}", config.run_dir.path().display())))?;
         let console = config.run_dir.console_log();
-        // The kit's outer guests run `serve`, which launches workload VMs
-        // inside them, so the outer guest needs nested virtualization. Cloud
-        // Hypervisor leaves it off unless `--cpus` carries `nested=on`, and
-        // the production launcher (correctly) passes none. The kit therefore
-        // launches through a shim that adds it to the outer guest only; the
-        // production launcher and the workload VMs it launches are untouched.
-        let nested_ch =
-            write_nested_virt_shim(boot.run_dir, runtime.path(), &self.cloud_hypervisor_bin)?;
-        let vmm = CloudHypervisorVmm::new().with_binary(nested_ch);
+        let vmm = CloudHypervisorVmm::new().with_binary(self.cloud_hypervisor_bin.clone());
         let launcher = vmm.clone();
         // `Vmm::create` creates the VMM inside its scope, which the caller makes
         // first (the production driver does the same).
@@ -1244,6 +1210,24 @@ pub fn host_module_file(
         });
     };
     Ok(GuestFile { host, guest: guest.to_path_buf(), with_shared_libraries: false })
+}
+
+/// The image files a workload guest needs for its own kernel's KVM.
+///
+/// These are [`crate::guest_app::KVM_MODULES`], copied from where a `cgroup-default` test guest
+/// already carries them (the guest suite stages them at the same paths for the guest's own
+/// `/dev/kvm`; that guest has no `/lib/modules`). The workload loads them itself (`kvm-probe`);
+/// the platform does not (ADR-0364). Call it from inside such a guest.
+#[must_use]
+pub fn kvm_module_files() -> Vec<GuestFile> {
+    crate::guest_app::KVM_MODULES
+        .iter()
+        .map(|&(_, guest)| GuestFile {
+            host: PathBuf::from(guest),
+            guest: PathBuf::from(guest),
+            with_shared_libraries: false,
+        })
+        .collect()
 }
 
 fn stage_loopback_module(stage: &Path, release: &str) -> Result<(), GuestKitError> {

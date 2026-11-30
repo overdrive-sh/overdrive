@@ -66,10 +66,10 @@ use overdrive_core::vm::config::VmRunDir;
 use overdrive_core::{SpiffeId, wall_clock::UnixInstant};
 use overdrive_sim::adapters::SimKek;
 use overdrive_testing::guest_app::{
-    GUEST_PEER_GUEST_PATH, V6_APP_PORT, V6_CLIENT_ADMISSION_PORT, V6_HTTP_PROBE_PORT,
+    GUEST_PEER_GUEST_PATH, subcommand, V6_APP_PORT, V6_CLIENT_ADMISSION_PORT, V6_HTTP_PROBE_PORT,
     V6_POPULATION_BASE_PORT, V6_TCP_PROBE_PORT,
 };
-use overdrive_testing::guest_kit::{GuestImage, GuestImageSpec, GuestKit};
+use overdrive_testing::guest_kit::{GuestImage, GuestImageSpec, GuestKit, kvm_module_files};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::verify_server_cert_signed_by_trust_anchor;
 use rustls::crypto::CryptoProvider;
@@ -323,13 +323,31 @@ impl Lane {
              kernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\ncpu = \"500m\"\n\
              memory = \"{LANE_VM_MEMORY_BYTES}B\"\n",
             self.kit.kernel_path.display(),
-            self.image.rootfs.display(),
+            self.rootfs_for(id, args).display(),
         );
         let spec = write_toml(self.server_tmp.path(), &format!("{id}.toml"), &body);
         deploy(DeployArgs { spec, config_path: self.cfg() })
             .await
             .unwrap_or_else(|e| panic!("deploy {id}: {e}"))
             .workload_id
+    }
+
+    /// The root filesystem for a workload running `args`: the lane's workload image, or, for the
+    /// `kvm-probe` program, one that also carries the KVM modules the workload loads itself
+    /// (ADR-0364 / ND-6: the workload owns its guest kernel's KVM, the platform adds nothing).
+    fn rootfs_for(&self, id: &str, args: &[&str]) -> PathBuf {
+        if args.first() != Some(&subcommand::KVM_PROBE) {
+            return self.image.rootfs.clone();
+        }
+        let dir = self.server_tmp.path();
+        let spec = GuestImageSpec {
+            extra: kvm_module_files(),
+            ..GuestImageSpec::workload()
+        };
+        self.kit
+            .image(dir, &format!("{id}-kvm"), &spec)
+            .expect("the kvm-probe workload image")
+            .rootfs
     }
 
     /// [`Self::deploy_job`] with `nested_virtualization = true` in `[vm]`; the error is returned.
@@ -344,7 +362,7 @@ impl Lane {
              kernel = \"{}\"\nrootfs = \"{}\"\nnested_virtualization = true\n\n[resources]\ncpu = \"500m\"\n\
              memory = \"{LANE_VM_MEMORY_BYTES}B\"\n",
             self.kit.kernel_path.display(),
-            self.image.rootfs.display(),
+            self.rootfs_for(id, args).display(),
         );
         let spec = write_toml(self.server_tmp.path(), &format!("{id}.toml"), &body);
         deploy(DeployArgs { spec, config_path: self.cfg() }).await.map(|out| out.workload_id)

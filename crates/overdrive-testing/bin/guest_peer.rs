@@ -135,6 +135,14 @@ mod linux {
                 .unwrap_or_default();
             let flag = ["vmx", "svm"].into_iter().find(|f| flags.contains(f)).unwrap_or("none");
             println!("{}{flag}", overdrive_testing::guest_app::CPU_FLAGS_LINE_PREFIX);
+            // The workload owns its guest kernel's KVM (ADR-0364 / ND-6): load it here, in
+            // dependency order. A refusal (`kvm-amd`: SVM not supported on a plain guest) is not
+            // fatal; no `/dev/kvm` then follows and the probe ends with its own result below.
+            for (_, module) in overdrive_testing::guest_app::KVM_MODULES {
+                if let Err(e) = super::load_module(module) {
+                    eprintln!("kvm-probe: loading {module}: {e}");
+                }
+            }
             let Ok(device) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/kvm")
             else {
                 eprintln!("kvm-probe: /dev/kvm cannot be opened");

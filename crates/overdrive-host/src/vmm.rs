@@ -275,7 +275,7 @@ impl CloudHypervisorVmm {
         cmd.args(&wrapper[1..]);
         cmd.arg(&self.binary)
             .arg("--cpus")
-            .arg(format!("boot={}", config.vcpus))
+            .arg(cpus_arg(config))
             .arg("--memory")
             .arg(format!("size={}", config.memory.guest_bytes()))
             // §(c-fix.1): CH loads THIS allocation's own kernel copy in the
@@ -315,6 +315,14 @@ impl CloudHypervisorVmm {
         }
         cmd
     }
+}
+
+/// The `--cpus` value of a launch: `boot=N`, plus `,nested=on` only when the
+/// workload opted in to nested virtualization (ADR-0364). Without `nested=on`
+/// Cloud Hypervisor clears VMX/SVM in the guest's CPUID.
+fn cpus_arg(config: &VmConfig) -> String {
+    let boot = format!("boot={}", config.vcpus);
+    if config.nested_virtualization { format!("{boot},nested=on") } else { boot }
 }
 
 /// The one `--vsock` device argument of a launch (CID-NOCLAIM, § *VMM backend
@@ -1116,6 +1124,7 @@ mod tests {
         let mut header = vec![0; KERNEL_MAGIC_WINDOW];
         header[..4].copy_from_slice(b"\x7fELF");
         VmConfig {
+            nested_virtualization: false,
             volume: None,
             alloc: alloc.clone(),
             kernel: KernelImage::validate(
@@ -1308,6 +1317,36 @@ mod tests {
         assert_eq!(devices, vec![format!("cid={GUEST_CID_BASE},backend=vhost-kernel")]);
     }
 
+    /// A plain launch renders `--cpus boot=N` exactly as before; an opted-in launch renders
+    /// `--cpus boot=N,nested=on` and no other launch argument differs.
+    /// CONTRACT_SHAPE: pure-function.
+    #[allow(
+        clippy::doc_markdown,
+        reason = "the repository-mandated CONTRACT_SHAPE declaration is an exact machine-read line"
+    )]
+    #[test]
+    fn an_opted_in_launch_renders_nested_on_in_the_cpus_argument_and_changes_no_other_argument() {
+        let wrapper = vec!["prlimit".to_owned(), "--fsize=1073741824".to_owned()];
+        let vmm = CloudHypervisorVmm::new().with_binary(PathBuf::from("/usr/bin/cloud-hypervisor"));
+        let render = |config: &VmConfig| -> Vec<String> {
+            vmm.build_confined_command(config, &wrapper, "cid=1,backend=vhost-kernel")
+                .as_std()
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let plain = render(&sample_config());
+        let opted_in = render(&VmConfig { nested_virtualization: true, ..sample_config() });
+
+        let cpus_at = plain.iter().position(|arg| arg == "--cpus").expect("a --cpus flag");
+        assert_eq!(plain[cpus_at + 1], "boot=1");
+        assert_eq!(opted_in[cpus_at + 1], "boot=1,nested=on");
+        assert_eq!(plain.len(), opted_in.len());
+        let differing: Vec<usize> =
+            (0..plain.len()).filter(|&index| plain[index] != opted_in[index]).collect();
+        assert_eq!(differing, vec![cpus_at + 1], "only the --cpus value differs");
+    }
+
     /// S-VOL-26e — A launch with a volume attaches the rootfs disk first and
     /// the volume disk second; a launch without one attaches the rootfs only.
     /// The volume argument is the one `DiskAttachment::volume(..)` renders.
@@ -1348,6 +1387,7 @@ mod tests {
 
         let device = PathBuf::from("/dev/mapper/overdrive-ovd--0123456789abcdef0123456789abcdef");
         let with_volume = VmConfig {
+            nested_virtualization: false,
             volume: Some(VolumeAttachment { device: device.clone() }),
             ..sample_config()
         };
@@ -1572,6 +1612,7 @@ mod launch_seccomp_kernel {
                 .expect("make the stand-in binary executable");
 
             let config = VmConfig {
+                nested_virtualization: false,
                 volume: None,
                 alloc: alloc.clone(),
                 kernel: KernelImage::validate(kernel, HostArch::X86_64, &header)

@@ -72,7 +72,10 @@ pub mod subcommand {
     pub const UDP_CHURN: &str = "udp-churn";
     /// `kvm-probe`: prints [`super::CPU_FLAGS_LINE_PREFIX`] with the guest's
     /// hardware-virtualization CPU flag (`vmx`, `svm` or `none`), then opens
-    /// `/dev/kvm`, reads `KVM_GET_API_VERSION` and creates a VM. Prints
+    /// `/dev/kvm`, reads `KVM_GET_API_VERSION` and creates a VM. Before opening
+    /// `/dev/kvm` it loads [`super::KVM_MODULES`] itself; a module that refuses to load (`kvm-amd`
+    /// without `svm`) is reported on stderr and the probe goes on to its own non-zero result.
+    /// Prints
     /// [`super::KVM_PROBE_OK_LINE`] and exits [`super::exit::OK`] when all
     /// three pass; exits [`super::exit::KVM_ABSENT`], [`super::exit::KVM_API`]
     /// or [`super::exit::KVM_CREATE_VM`] at the first that fails. It never
@@ -191,6 +194,19 @@ pub mod exit {
 
 /// Prefix of the line `kvm-probe` prints first: `cpu-flags=<vmx|svm|none>`.
 pub const CPU_FLAGS_LINE_PREFIX: &str = "cpu-flags=";
+
+/// The KVM modules the workload's own guest kernel needs for `/dev/kvm` (ADR-0364 / ND-6: the
+/// workload owns its guest kernel's KVM; the platform loads nothing), in dependency order, as
+/// `(path under /lib/modules/<release>/kernel without the .ko suffix, path in the guest image)`.
+/// The test image stages them ([`crate::guest_kit::kvm_module_files`]) and `kvm-probe` loads them
+/// itself before opening `/dev/kvm`. The same four the guest kit's nested outer guests load
+/// (spike V-1: `kvm`, `kvm-amd`, `irqbypass`, `ccp`).
+pub const KVM_MODULES: &[(&str, &str)] = &[
+    ("drivers/crypto/ccp/ccp", "/lib/overdrive-testing/modules/ccp.ko"),
+    ("virt/lib/irqbypass", "/lib/overdrive-testing/modules/irqbypass.ko"),
+    ("arch/x86/kvm/kvm", "/lib/overdrive-testing/modules/kvm.ko"),
+    ("arch/x86/kvm/kvm-amd", "/lib/overdrive-testing/modules/kvm-amd.ko"),
+];
 
 /// The line `kvm-probe` prints when `/dev/kvm` passed the API and create-VM probe.
 pub const KVM_PROBE_OK_LINE: &str = "kvm-probe: ok";

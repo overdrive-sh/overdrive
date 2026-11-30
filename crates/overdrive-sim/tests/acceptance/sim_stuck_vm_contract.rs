@@ -57,6 +57,7 @@ fn config(root: &Path, name: &str) -> VmConfig {
     let kernel = KernelImage::validate(root.join("vmlinux"), HostArch::X86_64, b"\x7fELF")
         .expect("an ELF header validates");
     VmConfig {
+        nested_virtualization: false,
         volume: None,
         alloc: alloc.clone(),
         kernel,

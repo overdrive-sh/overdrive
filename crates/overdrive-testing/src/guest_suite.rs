@@ -191,11 +191,9 @@ const NFT_CHAIN_NAT_MODULE_GUEST_PATH: &str = "/lib/overdrive-testing/modules/nf
 const NFT_MASQ_MODULE_GUEST_PATH: &str = "/lib/overdrive-testing/modules/nft_masq.ko";
 const PYTHON_STDLIB_ARCHIVE_GUEST_PATH: &str = "/opt/overdrive-testing/python-stdlib.tar";
 const DATAPLANE_LIB_TESTS_PATH: &str = "/opt/overdrive-testing/dataplane-lib-tests";
-const NESTED_DEVICE_MODULES: &[(&str, &str)] = &[
-    ("drivers/crypto/ccp/ccp", "/lib/overdrive-testing/modules/ccp.ko"),
-    ("virt/lib/irqbypass", "/lib/overdrive-testing/modules/irqbypass.ko"),
-    ("arch/x86/kvm/kvm", "/lib/overdrive-testing/modules/kvm.ko"),
-    ("arch/x86/kvm/kvm-amd", "/lib/overdrive-testing/modules/kvm-amd.ko"),
+/// The vhost modules a nested guest loads after the KVM ones
+/// ([`crate::guest_app::KVM_MODULES`], loaded first: the workload image copies them from here).
+const NESTED_VHOST_MODULES: &[(&str, &str)] = &[
     ("drivers/vhost/vhost_iotlb", "/lib/overdrive-testing/modules/vhost_iotlb.ko"),
     ("drivers/vhost/vhost", "/lib/overdrive-testing/modules/vhost.ko"),
     ("drivers/vhost/vhost_vsock", "/lib/overdrive-testing/modules/vhost_vsock.ko"),
@@ -248,7 +246,8 @@ const NETNS_VAR_RUN_COMPAT: &str = "set -eu; mkdir -p /var /run/netns; test ! -e
 /// so nothing autoloads: this is the single definition every attempt stages,
 /// unconditionally for the group.
 fn cgroup_default_module_specs() -> Vec<(&'static str, &'static str)> {
-    let mut specs = NESTED_DEVICE_MODULES.to_vec();
+    let mut specs = crate::guest_app::KVM_MODULES.to_vec();
+    specs.extend_from_slice(NESTED_VHOST_MODULES);
     specs.extend([
         ("net/netfilter/nfnetlink", NFNETLINK_MODULE_GUEST_PATH),
         ("net/netfilter/nf_tables", NF_TABLES_MODULE_GUEST_PATH),

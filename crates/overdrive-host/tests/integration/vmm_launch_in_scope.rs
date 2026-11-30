@@ -72,6 +72,7 @@ fn config(fixture: &VmFixture, run_root: &Path, name: &str) -> VmConfig {
     let index_dir = run_root.join("clone-index");
     let master_bytes = std::fs::metadata(&fixture.rootfs_path).expect("stat the rootfs").len();
     VmConfig {
+        nested_virtualization: false,
         volume: None,
         alloc: alloc.clone(),
         kernel: validated_kernel(fixture),

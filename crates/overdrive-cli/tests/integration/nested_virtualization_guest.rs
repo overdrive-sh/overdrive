@@ -29,8 +29,7 @@ use super::vsock_support::{Lane, alloc_of, console_of};
 
 const DECLARED: &str = "[node]\nnested_virtualization = true\n";
 
-/// Every failure of the opted-in half starts with this text, so the pending `should_panic` holds
-/// both while the spec is still refused and once it is admitted but launched without nesting.
+/// Every failure of the opted-in half starts with this text.
 const CONTRACT: &str =
     "an opted-in guest on a node that declares nested virtualization must create a VM";
 
@@ -54,9 +53,6 @@ async fn end_of(lane: &Lane, workload: &str) -> (AllocStateWire, String) {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(
-    expected = "an opted-in guest on a node that declares nested virtualization must create a VM"
-)]
 async fn an_opted_in_guest_creates_a_vm_and_a_plain_guest_on_the_same_node_cannot() {
     let lane = Lane::boot_with_node_file("nv-ws", Some(DECLARED)).await;
 

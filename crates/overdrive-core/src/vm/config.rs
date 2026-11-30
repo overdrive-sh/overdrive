@@ -902,6 +902,9 @@ pub struct VmConfig {
     /// The workload's volume disk, attached as the second `--disk` after the
     /// rootfs (GH #348, ADR-0315). `None` states no volume.
     pub volume: Option<VolumeAttachment>,
+    /// The workload opted in to nested virtualization: the launcher renders
+    /// `--cpus boot=N,nested=on` and nothing else changes (ADR-0364).
+    pub nested_virtualization: bool,
 }
 
 impl VmConfig {
@@ -1168,6 +1171,7 @@ mod tests {
             KernelImage::validate(PathBuf::from("/boot/vmlinuz"), HostArch::X86_64, &header)
                 .unwrap();
         VmConfig {
+            nested_virtualization: false,
             volume: None,
             alloc: alloc.clone(),
             kernel,

@@ -46,9 +46,14 @@ Evidence is captured at DELIVER against the built `overdrive` binary on the nati
 `overdrive serve --node-config`, the two `overdrive deploy` commands and the two `describe` reads,
 recording verbatim console lines, each attempt's state as `describe` renders it, the host's
 `/sys/module/kvm_amd/parameters/nested`, `uname -r`, the SHA and the dirty state. The guest program
-is the guest kit's `kvm-probe` subcommand (`overdrive-guest-peer kvm-probe`). The guest kernel needs
-`CONFIG_KVM` and `CONFIG_KVM_AMD` (ADR-0364: the guest kernel's KVM is the workload's); if the kit's
-kernel lacks them the capture records that and the claim is not satisfied. A reviewer who did not
+is the guest kit's `kvm-probe` subcommand (`overdrive-guest-peer kvm-probe`). The workload owns its guest
+kernel's KVM (ADR-0364, ND-6): the kit's workload kernel ships KVM as modules and nothing loads them
+for the guest, so `kvm-probe` loads `ccp`, `irqbypass`, `kvm` and `kvm-amd` itself from the workload
+image before it opens `/dev/kvm`. The capture stages the same four `.ko` files into the guest image
+and records the probe's module-load lines: on the opted-in guest they load, and on the plain guest
+`kvm-amd` refuses (`SVM not supported by CPU 0`), no `/dev/kvm` appears and the probe exits non-zero.
+The platform loads no module and creates no device node. If the kit's kernel ships none of these
+modules the capture records that and the claim is not satisfied. A reviewer who did not
 write the implementation judges the claims from the captured text and sets the status. The in-process
 and guest-placed tests
 (`crates/overdrive-cli/tests/integration/nested_virtualization_guest.rs`) hold the regression

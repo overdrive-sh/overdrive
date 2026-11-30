@@ -1630,6 +1630,7 @@ impl VmDriver {
             run_dir: run_dir.clone(),
             confinement: self.layout.confinement.clone(),
             cgroup_scope: scope.clone(),
+            nested_virtualization: payload.nested_virtualization,
         };
 
         // ADR-0083 §D3f: record the clone's location in the platform-owned
