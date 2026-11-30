@@ -184,7 +184,8 @@
             "The AppState dead_code allows on the two new fields are removed once the route reads them",
             "the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitted, the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alone, a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener, shutdown_cancels_a_dial_in_flight_and_releases_its_place and a_client_that_vanishes_mid_dial_releases_the_permit_and_the_slot lose their markers and pass",
             "bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_completes loses its marker and passes for its three seeds",
-            "No listener is bound by the tunnel path (D4); no RED scaffold panic remains in handlers.rs"
+            "No listener is bound by the tunnel path (D4); no RED scaffold panic remains in handlers.rs",
+            "Server-side pin (moved from 04-01, orchestrator ruling 2026-11-30: three 01-09 route tests exercise the alloc query): the handler parses the alloc query parameter and select_tunnel_allocation completes its pinned path; a_pin_selects_exactly_that_instance_or_is_refused, pinning_with_no_rows_is_an_unrunning_allocation and pinning_another_workloads_instance_is_refused (tunnel_select.rs) lose their markers and pass; no RED scaffold panic remains in tunnel/select.rs"
           ],
           "test_file": "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_route.rs",
           "scenario_name": "a_request_that_is_not_the_tunnel_upgrade_is_a_validation_refusal_and_dials_nothing, an_unknown_workload_is_not_found_and_lists_the_declared_workloads, a_job_and_an_undeclared_port_are_refused_with_their_own_causes, a_service_with_no_running_instance_is_refused_with_the_states_seen, a_stale_running_row_never_opens_a_tunnel, each_guest_side_failure_is_its_own_refusal_and_leaves_nothing_held, an_exhausted_flow_quota_refuses_the_tunnel_before_any_101, quiescence_and_a_shutting_down_serve_are_unavailable, the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitted, the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alone, a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener, shutdown_cancels_a_dial_in_flight_and_releases_its_place, a_client_that_vanishes_mid_dial_releases_the_permit_and_the_slot; tunnel_scripted.rs::bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_completes",
@@ -197,7 +198,9 @@
             "crates/overdrive-control-plane/src/tunnel/mod.rs",
             "api/openapi.yaml",
             "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_route.rs",
-            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs",
+            "crates/overdrive-control-plane/src/tunnel/select.rs",
+            "crates/overdrive-control-plane/tests/acceptance/tunnel_select.rs"
           ],
           "depends_on": [
             "01-03",
@@ -346,22 +349,18 @@
       "steps": [
         {
           "id": "04-01",
-          "name": "Pinned allocation: --alloc selects a Running instance or is refused without dialling",
-          "description": "Complete select_tunnel_allocation for the pinned path: a pin selects exactly that instance when it is eligible, else AllocNotRunning (replaced, unknown, other workload's). This step first wires the alloc query parameter into the handler and the --alloc flag into the CLI (neither carries a pin before it). The route and CLI honour --alloc and an instance replaced between selection and dial is refused, never served.",
+          "name": "CLI --alloc pin and the replaced-between-selection-and-dial refusal through serve",
+          "description": "The server-side pin (alloc query parameter and select_tunnel_allocation's pinned path) landed in 01-09. This step wires the --alloc flag into the CLI and proves through real serve and deploy that a pin selects exactly that instance or is refused without dialling, and that an instance replaced between selection and dial is refused, never served.",
           "criteria": [
-            "a_pin_selects_exactly_that_instance_or_is_refused, pinning_with_no_rows_is_an_unrunning_allocation and pinning_another_workloads_instance_is_refused lose their markers and pass",
             "an_instance_replaced_between_selection_and_dial_is_refused_not_served passes for its three seeds",
-            "alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused loses its marker and passes through real serve and deploy, a refused pin dialling nothing",
-            "No RED scaffold panic remains in tunnel/select.rs"
+            "alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused loses its marker and passes through real serve and deploy, a refused pin dialling nothing"
           ],
-          "test_file": "crates/overdrive-control-plane/tests/acceptance/tunnel_select.rs",
-          "scenario_name": "a_pin_selects_exactly_that_instance_or_is_refused, pinning_with_no_rows_is_an_unrunning_allocation, pinning_another_workloads_instance_is_refused; tunnel_scripted.rs::an_instance_replaced_between_selection_and_dial_is_refused_not_served; operator_tunnel_routing.rs::alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused",
+          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
+          "scenario_name": "tunnel_scripted.rs::an_instance_replaced_between_selection_and_dial_is_refused_not_served; operator_tunnel_routing.rs::alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused",
           "implementation_notes": "Contract shape pure-function for select; the row read is a hint and the owner's dial_allocation stays the authority. LogicalTimestamp has no pinned total order (DISTILL gap 5): the selection proptests use a single writer; do not add one.",
           "files_to_modify": [
-            "crates/overdrive-control-plane/src/tunnel/select.rs",
             "crates/overdrive-control-plane/src/handlers.rs",
             "crates/overdrive-cli/src/commands/tunnel.rs",
-            "crates/overdrive-control-plane/tests/acceptance/tunnel_select.rs",
             "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs",
             "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
           ],

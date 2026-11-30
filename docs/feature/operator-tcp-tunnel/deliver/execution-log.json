@@ -141,6 +141,104 @@
       "s": "SKIPPED",
       "d": "APPROVED_SKIP: no change; behaviour committed in 7027bea2c",
       "t": "2026-11-30T13:57:53Z"
+    },
+    {
+      "sid": "01-07",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T14:15:44Z"
+    },
+    {
+      "sid": "01-07",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T14:16:18Z"
+    },
+    {
+      "sid": "01-07",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "APPROVED_SKIP: orchestrator-approved; crafter implemented before running the activated tests; RED for these tests was proven at DISTILL (each passed only via its RED scaffold should_panic marker before b4150b4e0)",
+      "t": "2026-11-30T14:16:38Z"
+    },
+    {
+      "sid": "01-08",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T14:19:13Z"
+    },
+    {
+      "sid": "01-08",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T14:28:15Z"
+    },
+    {
+      "sid": "01-08",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T14:28:49Z"
+    },
+    {
+      "sid": "01-09",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T14:37:57Z"
+    },
+    {
+      "sid": "01-09",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-11-30T15:02:32Z"
+    },
+    {
+      "sid": "01-09",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: acceptance-test defects (tunnel_route InvalidUri helper, tunnel_scripted:373, quint driver projection) and 5 un-removed scripted markers need orchestrator/acceptance-designer decision; suite red, nothing committed",
+      "t": "2026-11-30T15:02:32Z"
+    },
+    {
+      "sid": "01-09",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T16:15:17Z"
+    },
+    {
+      "sid": "01-09",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T16:15:56Z"
+    },
+    {
+      "sid": "01-10",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T16:28:17Z"
+    },
+    {
+      "sid": "01-10",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T16:57:11Z"
+    },
+    {
+      "sid": "01-10",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-11-30T16:57:49Z"
     }
   ]
 }
