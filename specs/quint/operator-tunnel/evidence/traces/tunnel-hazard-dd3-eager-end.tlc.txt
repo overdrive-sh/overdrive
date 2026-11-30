@@ -15,7 +15,6 @@ State 1: <Initial predicate>
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -38,9 +37,10 @@ State 1: <Initial predicate>
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 2: <tunnel_bugEagerEnd_tunnel_session_Select line 390, col 3 to line 403, col 74 of module tunnel_bugEagerEnd>
+State 2: <tunnel_bugEagerEnd_tunnel_session_Select line 406, col 3 to line 419, col 75 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -57,7 +57,6 @@ State 2: <tunnel_bugEagerEnd_tunnel_session_Select line 390, col 3 to line 403, 
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -80,9 +79,10 @@ State 2: <tunnel_bugEagerEnd_tunnel_session_Select line 390, col 3 to line 403, 
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 3: <tunnel_bugEagerEnd_tunnel_session_Admit line 433, col 3 to line 438, col 42 of module tunnel_bugEagerEnd>
+State 3: <tunnel_bugEagerEnd_tunnel_session_Admit line 449, col 3 to line 454, col 42 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -99,7 +99,6 @@ State 3: <tunnel_bugEagerEnd_tunnel_session_Admit line 433, col 3 to line 438, c
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -122,9 +121,10 @@ State 3: <tunnel_bugEagerEnd_tunnel_session_Admit line 433, col 3 to line 438, c
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 4: <tunnel_bugEagerEnd_tunnel_session_Dial line 995, col 3 to line 1006, col 41 of module tunnel_bugEagerEnd>
+State 4: <tunnel_bugEagerEnd_tunnel_session_Dial line 1073, col 3 to line 1084, col 41 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -141,7 +141,6 @@ State 4: <tunnel_bugEagerEnd_tunnel_session_Dial line 995, col 3 to line 1006, c
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -164,9 +163,10 @@ State 4: <tunnel_bugEagerEnd_tunnel_session_Dial line 995, col 3 to line 1006, c
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 5: <tunnel_bugEagerEnd_tunnel_session_GuestWrite line 619, col 3 to line 627, col 47 of module tunnel_bugEagerEnd>
+State 5: <tunnel_bugEagerEnd_tunnel_session_GuestWrite line 603, col 3 to line 612, col 47 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -183,7 +183,6 @@ State 5: <tunnel_bugEagerEnd_tunnel_session_GuestWrite line 619, col 3 to line 6
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -206,9 +205,10 @@ State 5: <tunnel_bugEagerEnd_tunnel_session_GuestWrite line 619, col 3 to line 6
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 6: <tunnel_bugEagerEnd_tunnel_session_GuestClose line 638, col 3 to line 647, col 47 of module tunnel_bugEagerEnd>
+State 6: <tunnel_bugEagerEnd_tunnel_session_GuestClose line 623, col 3 to line 633, col 47 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -225,7 +225,6 @@ State 6: <tunnel_bugEagerEnd_tunnel_session_GuestClose line 638, col 3 to line 6
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -248,9 +247,10 @@ State 6: <tunnel_bugEagerEnd_tunnel_session_GuestClose line 638, col 3 to line 6
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 7: <tunnel_bugEagerEnd_tunnel_session_SrvReadGuest line 1054, col 3 to line 1067, col 49 of module tunnel_bugEagerEnd>
+State 7: <tunnel_bugEagerEnd_tunnel_session_SrvReadGuest line 1132, col 3 to line 1145, col 49 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -267,7 +267,6 @@ State 7: <tunnel_bugEagerEnd_tunnel_session_SrvReadGuest line 1054, col 3 to lin
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -290,9 +289,10 @@ State 7: <tunnel_bugEagerEnd_tunnel_session_SrvReadGuest line 1054, col 3 to lin
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 8: <tunnel_bugEagerEnd_tunnel_session_ObserveTerm line 751, col 3 to line 761, col 55 of module tunnel_bugEagerEnd>
+State 8: <tunnel_bugEagerEnd_tunnel_session_ObserveTerm line 791, col 3 to line 802, col 55 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -309,7 +309,6 @@ State 8: <tunnel_bugEagerEnd_tunnel_session_ObserveTerm line 751, col 3 to line 
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -332,9 +331,10 @@ State 8: <tunnel_bugEagerEnd_tunnel_session_ObserveTerm line 751, col 3 to line 
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 0,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
 
-State 9: <tunnel_bugEagerEnd_tunnel_session_SendEnd line 772, col 3 to line 796, col 44 of module tunnel_bugEagerEnd>
+State 9: <tunnel_bugEagerEnd_tunnel_session_SendEnd line 831, col 3 to line 855, col 44 of module tunnel_bugEagerEnd>
 /\ tunnel_bugEagerEnd_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 /\ tunnel_bugEagerEnd_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
@@ -351,7 +351,6 @@ State 9: <tunnel_bugEagerEnd_tunnel_session_SendEnd line 772, col 3 to line 796,
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
-  pend |-> 0,
   gGot |-> 0,
   gRead |-> 0,
   gReads |-> TRUE,
@@ -374,4 +373,5 @@ State 9: <tunnel_bugEagerEnd_tunnel_session_SendEnd line 772, col 3 to line 796,
   stageDone |-> FALSE,
   ownerUp |-> TRUE,
   ends |-> 1,
-  dataAfterHC |-> FALSE ]
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]

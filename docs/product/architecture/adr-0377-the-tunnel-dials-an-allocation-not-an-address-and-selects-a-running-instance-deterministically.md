@@ -12,6 +12,8 @@ The existing by-address `dial` locks the owner state to find the CID by `workloa
 
 A new narrow driving port, implemented by the guest-flow owner, dials a declared TCP port of an **allocation**: the owner resolves that allocation's own lease and address inside its serialized admission. The handler selects the allocation from observation rows with a pure, deterministic rule (feature-delta C5); an optional operator pin names one. A row is a hint; the owner decides whether the allocation serves. One dial attempt per request, no retry or re-selection.
 
+The same port exposes, keyed by allocation, the owner's fact that the allocation's lease is no longer Active, as a readable and awaitable watch (`watch_lease`, feature-delta C4). It is a projection of the existing lease phase with a change wake, monotone per allocation, reads ended at once for an already non-Active, absent or unbound case, and wakes with no stream call pending. The tunnel's end cause for an allocation ending comes from it (ADR-0374). Approved by the user 2026-11-30 (DD-10).
+
 Severity: defence-in-depth. The by-allocation dial makes the wrong-instance dial unrepresentable at the cost of one narrow port, two implementations plus `OwnerDial`, and shared admission code.
 
 ## Alternatives considered
@@ -20,6 +22,7 @@ Severity: defence-in-depth. The by-allocation dial makes the wrong-instance dial
 - **Dial by the row's address, re-check afterwards.** The re-check needs an owner accessor that does not exist, is still two steps, and a guard after the effect is a repair loop. Rejected.
 - **Rely on the next-fit cursor so reuse is practically impossible.** This is the by-address alternative above stated as a guarantee: the cursor distance is a measured floor, not an ownership check. Rejected as a guarantee.
 - **Add the by-allocation method to `GuestStreamDial`.** Forces every implementer and test double (owner, sim, dataplane doubles) to implement a method their callers never use. Rejected in favour of a separate port.
+- **Put the allocation-ended signal on `GuestStream` only (a stream-scoped `ended()`).** A stream is a handle on one connection; the fact is about the allocation and must outlive and precede the stream, including a handler's refusal path and the watch taken before the dial. Rejected in favour of the port keyed by allocation.
 - **Wait and retry inside the verb until an instance is Running.** ProxyCommand has no UI; a clear exit is better than a hang. Rejected.
 
 ## Consequences

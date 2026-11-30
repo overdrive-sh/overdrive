@@ -20,6 +20,13 @@
  * "completed" | "reset" (GuestReset) | "alloc" (AllocationEnded) | "shutdown" (ServeShutdown); the first one the conductor
  * observes wins (C3 rule 4).
  *
+ * DD-10 (ADR-0374 cause, ADR-0377 surface): the END cause for an allocation ending comes from the owner's lease fact (the
+ * lease of the selected allocation is no longer Active; AllocationLeaseWatch), which the conductor selects on even with no
+ * stream call pending and samples at its first observation of a terminal event: non-Active gives AllocationEnded whatever the
+ * guest event was. DD-11 (ADR-0379): the stop path retires the lease first, then the guest closes or resets (caused by the
+ * stop's SHUTDOWN), then the owner aborts any pending call. DD-12 (model only): the model's steps are production's atomic
+ * steps: the client-DATA relay is one action, and the supervisor's cancel also drops a dial in flight.
+ *
  * OFF names the rules switched off (hazards, one per decision):
  *   eagerEnd  DD-3  END(Completed) is declared as soon as the server read the guest's EOF (one direction only) and END is sent
  *                   without flushing the queued DATA
@@ -27,13 +34,18 @@
  *                   write the server reads nothing from the guest and flushes nothing to the client
  *   byAddr    DD-6  the owner resolves the dial target by the row's address, not by the allocation's own lease
  *   noCancel  DD-8  shutdown closes admission and waits for sessions to end by themselves; it cancels none
+ *   firstEvent DD-10 the END cause is taken from the first guest event the conductor observes, not from the owner's lease
+ *                   fact; and the conductor does not wake on the lease fact with no guest event
  * REC: true only on the conformance main, where `conf_step` records the action that produced each state (D-UP-1, as the
  * other subsystems do), so `#[quint_test]` and `#[quint_run]` can read the action and its picks from the trace.
  *
  * ASSUMPTIONS (each mapped in README.md to the item that discharges it):
  *   A-HALFCLOSE  the vsock shutdown_write half-close reaches the guest as EOF, and a VMM exit resets the host vsock
- *   A-ABORT      an owner abort wakes a pending read and write on BOTH halves of a stream with ConnectionAborted, and
- *                releases the node slot and quota place at once; dropping the last half releases them otherwise
+ *   A-ABORT      an owner abort wakes a PENDING read and write on BOTH halves of a stream with ConnectionAborted, and
+ *                releases the node slot and quota place at once; dropping the last half releases them otherwise. It wakes
+ *                nothing when no call is pending (the lease fact, ObserveLeaseEnded, covers that case)
+ *   A-LEASEWATCH the lease watch is a projection of the owner's lease phase with a change wake: it becomes ended when the
+ *                lease leaves Active, it is monotone (an AllocationId is never re-leased), and it wakes with no call pending
  *   (A-BOUND is discharged by construction, not assumed: shutdown takes no bound and the stage completes only when no session
  *                is live, there is no expiry action; each session's end is bounded by ONE 1 s deadline from its terminal event
  *                covering the DATA flush and the END write, EndDeadline, and the cancel is observed at every await.)
@@ -47,6 +59,7 @@ module tunnel_session_conf {
     | init
     | Lease({ a: int, addr: int })
     | Retire({ a: int })
+    | OwnerAbort({ a: int })
     | Release({ a: int })
     | RowWrite({ a: int })
     | RowClear({ a: int })
@@ -58,22 +71,23 @@ module tunnel_session_conf {
     | Dial
     | DialRefused
     | DialFail
-    | DialCancelled
     | CliSend
     | CliHalfClose
-    | SrvReadClient
-    | SrvWriteGuest
+    | SrvRelayClientData
     | SrvHalfCloseGuest
     | GuestWrite
     | GuestRead
     | GuestStopReading
     | GuestClose
     | GuestReset
+    | GuestStopClose
+    | GuestStopReset
     | SrvReadGuest
     | SrvFlush
     | SrvSendHalfClose
     | CliRecv
     | ObserveTerm({ cause: str })
+    | ObserveLeaseEnded
     | SendEnd
     | EndDeadline
     | ClientSeesEnd
@@ -100,6 +114,7 @@ module tunnel_session {
   val SERIAL: bool = OFF.contains("serial")
   val BYADDR: bool = OFF.contains("byAddr")
   val NOCANCEL: bool = OFF.contains("noCancel")
+  val FIRSTEVENT: bool = OFF.contains("firstEvent")
 
   type St = {
     // guest-flow owner: lease table and the observation rows the handler reads (a hint that lags the lease)
@@ -107,7 +122,7 @@ module tunnel_session {
     // the request
     ph: str, sel: int, selAddr: int, dAlloc: int, slot: int, adm: bool, aborted: bool,
     // client -> guest
-    cSent: int, cHC: bool, srvRecv: int, pend: int, gGot: int, gRead: int, gReads: bool, gShut: bool,
+    cSent: int, cHC: bool, srvRecv: int, gGot: int, gRead: int, gReads: bool, gShut: bool,
     // guest -> client
     gProd: int, gEOF: bool, evReset: bool, sRead: int, sq: int, wireS: int, cGot: int, sHC: bool,
     // conductor and client outcome
@@ -115,7 +130,7 @@ module tunnel_session {
     // serve shutdown
     sd: str, cancelled: bool, stageDone: bool, ownerUp: bool,
     // ghosts
-    ends: int, dataAfterHC: bool,
+    ends: int, dataAfterHC: bool, obsEnded: bool,
   }
 
   var st: St
@@ -126,11 +141,11 @@ module tunnel_session {
       ls: Map(1 -> "active", 2 -> "none"), la: Map(1 -> 1, 2 -> 0),
       rowRun: Map(1 -> true, 2 -> false), rowAddr: Map(1 -> 1, 2 -> 0), quotaFull: false,
       ph: "idle", sel: 0, selAddr: 0, dAlloc: 0, slot: 0, adm: false, aborted: false,
-      cSent: 0, cHC: false, srvRecv: 0, pend: 0, gGot: 0, gRead: 0, gReads: true, gShut: false,
+      cSent: 0, cHC: false, srvRecv: 0, gGot: 0, gRead: 0, gReads: true, gShut: false,
       gProd: 0, gEOF: false, evReset: false, sRead: 0, sq: 0, wireS: 0, cGot: 0, sHC: false,
       term: "none", endSent: false, cOut: "", cliStall: false, gone: false,
       sd: "run", cancelled: false, stageDone: false, ownerUp: true,
-      ends: 0, dataAfterHC: false,
+      ends: 0, dataAfterHC: false, obsEnded: false,
     },
     conf_step' = variant("init", ()),
   }
@@ -143,8 +158,10 @@ module tunnel_session {
   def dialTarget(s: St): Set[int] =
     if (BYADDR) ALLOCS.filter(a => s.la.get(a) == s.selAddr and s.ls.get(a) == "active")
     else ALLOCS.filter(a => a == s.sel and s.ls.get(a) == "active")
-  // the serial relay's task is busy while it awaits the guest write
-  def pumpFree(s: St): bool = not(SERIAL) or s.pend == 0
+  // the allocation's lease is no longer Active (DD-10: AllocationLeaseWatch::is_ended on the selected allocation)
+  def leaseEnded(s: St): bool = if (s.sel == 0) false else s.ls.get(s.sel) != "active"
+  // the serial relay's task is busy while it awaits the guest write: it took a client frame the full window cannot accept
+  def pumpFree(s: St): bool = not(SERIAL) or not(s.srvRecv < s.cSent and s.gGot - s.gRead >= GCAP)
   def live(s: St): bool = s.ph == "est" and not(s.endSent)
   // the lease table and the quota only matter to a request until its dial resolves; after that only an abort (Retire,
   // OwnerStop) reaches the stream, so the table's other moves are frozen then (a sound reduction of the state space)
@@ -156,13 +173,19 @@ module tunnel_session {
     all { preDial(s), s.ls.get(a) == "none", addr != 0, held(s, addr).size() == 0,
           commit({ ...s, ls: s.ls.set(a, "active"), la: s.la.set(a, addr) }, variant("Lease", { a: a, addr: addr })) }
   }
-  // a Service stop or replacement: the lease retires and the owner aborts the allocation's streams, releasing the slot
+  // a Service stop or replacement, step 1 (C6, DD-11): the lease retires first; new dials answer NotServing and every lease
+  // watch for the allocation ends
   action Retire(a: int): bool = {
     val s = st
-    val hit = s.ph == "est" and s.dAlloc == a and s.slot == 1
     all { s.ls.get(a) == "active", s.ph != "ended", s.ph != "refused",
-          commit({ ...s, ls: s.ls.set(a, "retiring"),
-                   aborted: s.aborted or hit, slot: if (hit) 0 else s.slot, dAlloc: if (hit) 0 else s.dAlloc }, variant("Retire", { a: a })) }
+          commit({ ...s, ls: s.ls.set(a, "retiring") }, variant("Retire", { a: a })) }
+  }
+  // step 3 (C6): teardown after the guest events the stop caused: the owner aborts the allocation's stream, releasing the slot
+  // and quota place at once; only a lease already retired is aborted (DD-11)
+  action OwnerAbort(a: int): bool = {
+    val s = st
+    all { s.ls.get(a) == "retiring", s.ph == "est", s.dAlloc == a, s.slot == 1,
+          commit({ ...s, aborted: true, slot: 0, dAlloc: 0 }, variant("OwnerAbort", { a: a })) }
   }
   action Release(a: int): bool = {
     val s = st
@@ -224,12 +247,6 @@ module tunnel_session {
     all { s.ph == "admitted", not(s.cancelled), not(s.quotaFull), dialTarget(s).size() == 1,
           commit({ ...s, ph: "refused", adm: false }, variant("DialFail", ())) }
   }
-  // supervisor cancelled the session while its dial was in flight: the dial future is dropped, no session results
-  action DialCancelled = {
-    val s = st
-    all { s.ph == "admitted", s.cancelled, commit({ ...s, ph: "refused", adm: false }, variant("DialCancelled", ())) }
-  }
-
   // ------------------------------------------------------------ client -> guest (pump 1 on the server)
   action CliSend = {
     val s = st
@@ -241,32 +258,37 @@ module tunnel_session {
     all { s.ph == "est", not(s.endSent), not(s.gone), not(s.cHC), s.cSent == NB,
           commit({ ...s, cHC: true }, variant("CliHalfClose", ())) }
   }
-  action SrvReadClient = {
+  // DD-12: one atomic production step: read one client DATA frame and write it to the guest write half to completion. It
+  // completes only when the guest's window has room and the stream is alive; a write abandoned by a cancel or a terminal event
+  // is a write that never completed, so no in-between state exists
+  action SrvRelayClientData = {
     val s = st
-    all { live(s), s.term == "none", s.pend == 0, s.srvRecv < s.cSent,
-          commit({ ...s, pend: 1, srvRecv: s.srvRecv + 1 }, variant("SrvReadClient", ())) }
-  }
-  // the write to the guest: completes only when the guest's window has room and the stream is alive
-  action SrvWriteGuest = {
-    val s = st
-    all { live(s), s.term == "none", s.pend == 1, not(s.aborted), not(s.evReset), s.gGot - s.gRead < GCAP,
-          commit({ ...s, pend: 0, gGot: s.gGot + 1, dataAfterHC: s.dataAfterHC or s.gShut }, variant("SrvWriteGuest", ())) }
+    all { live(s), s.term == "none", s.srvRecv < s.cSent, not(s.aborted), not(s.evReset), s.gGot - s.gRead < GCAP,
+          commit({ ...s, srvRecv: s.srvRecv + 1, gGot: s.gGot + 1, dataAfterHC: s.dataAfterHC or s.gShut }, variant("SrvRelayClientData", ())) }
   }
   // the client's HALF_CLOSE, read after every DATA before it, is answered with shutdown_write on the guest write half
   action SrvHalfCloseGuest = {
     val s = st
-    all { live(s), s.term == "none", s.pend == 0, s.cHC, s.srvRecv == s.cSent, not(s.gShut), not(s.aborted), not(s.evReset),
+    all { live(s), s.term == "none", s.cHC, s.srvRecv == s.cSent, not(s.gShut), not(s.aborted), not(s.evReset),
           commit({ ...s, gShut: true }, variant("SrvHalfCloseGuest", ())) }
   }
 
   // ------------------------------------------------------------ the guest
   action GuestWrite = {
     val s = st
-    all { s.ph == "est", not(s.endSent), not(s.evReset), s.gProd < RB, commit({ ...s, gProd: s.gProd + 1 }, variant("GuestWrite", ())) }
+    all { s.ph == "est", not(s.endSent), not(s.evReset), not(s.gEOF), s.gProd < RB, commit({ ...s, gProd: s.gProd + 1 }, variant("GuestWrite", ())) }
   }
   action GuestClose = {
     val s = st
-    all { s.ph == "est", not(s.endSent), not(s.evReset), s.gProd == RB, not(s.gEOF), commit({ ...s, gEOF: true }, variant("GuestClose", ())) }
+    all { s.ph == "est", not(s.endSent), not(s.evReset), not(leaseEnded(s)), s.gProd == RB, not(s.gEOF),
+          commit({ ...s, gEOF: true }, variant("GuestClose", ())) }
+  }
+  // the guest's reaction to the stop's SHUTDOWN (DD-11): it half-closes, enabled only after the lease retire; no stream call
+  // need be pending, the owner has not aborted yet
+  action GuestStopClose = {
+    val s = st
+    all { s.ph == "est", not(s.endSent), not(s.evReset), leaseEnded(s), not(s.gEOF),
+          commit({ ...s, gEOF: true }, variant("GuestStopClose", ())) }
   }
   action GuestRead = {
     val s = st
@@ -280,7 +302,12 @@ module tunnel_session {
   // the guest aborts the connection or its VMM exits: the host vsock is reset
   action GuestReset = {
     val s = st
-    all { s.ph == "est", not(s.endSent), not(s.evReset), commit({ ...s, evReset: true }, variant("GuestReset", ())) }
+    all { s.ph == "est", not(s.endSent), not(s.evReset), not(leaseEnded(s)), commit({ ...s, evReset: true }, variant("GuestReset", ())) }
+  }
+  // the VMM exit that follows the stop's SHUTDOWN resets the host vsock: enabled only after the lease retire (DD-11)
+  action GuestStopReset = {
+    val s = st
+    all { s.ph == "est", not(s.endSent), not(s.evReset), leaseEnded(s), commit({ ...s, evReset: true }, variant("GuestStopReset", ())) }
   }
 
   // ------------------------------------------------------------ guest -> client (pump 2 on the server)
@@ -307,18 +334,27 @@ module tunnel_session {
   }
 
   // ------------------------------------------------------------ the conductor: the first terminal event wins, END once
+  // DD-10 (C3 rule 4): a guest terminal event (or the owner abort a pending call sees) is observed; the lease is sampled at that
+  // observation and a non-Active lease gives AllocationEnded whatever the guest event was. `obsEnded` ghosts the sample.
   action ObserveTerm(cause: str): bool = {
     val s = st
     val ok =
       if (cause == "completed") (if (EAGER) (s.gEOF and s.sRead == s.gProd) else (s.gShut and s.sHC))
       else if (cause == "reset") s.evReset
-      else if (cause == "alloc") s.aborted
+      else if (cause == "alloc") (s.aborted and leaseEnded(s))
       else if (cause == "shutdown") s.cancelled
       else false
+    val fixed = if ((cause == "completed" or cause == "reset") and leaseEnded(s) and not(FIRSTEVENT)) "alloc" else cause
     all { live(s), s.term == "none", ok,
-          commit({ ...s, term: cause, pend: 0,
-                 }, variant("ObserveTerm", { cause: cause })) }
+          commit({ ...s, term: fixed, obsEnded: leaseEnded(s) }, variant("ObserveTerm", { cause: cause })) }
   }
+  // DD-10: the conductor wakes on the lease watch with no stream call pending (idle or half-closed session)
+  action ObserveLeaseEnded = {
+    val s = st
+    all { not(FIRSTEVENT), live(s), s.term == "none", leaseEnded(s),
+          commit({ ...s, term: "alloc", obsEnded: true }, variant("ObserveLeaseEnded", ())) }
+  }
+
   // END is the last frame; the halves drop with it (slot and quota place released); sent only after the queued DATA, unless
   // the client is not reading and the write deadline expires first (EndDeadline)
   action SendEnd = {
@@ -357,7 +393,11 @@ module tunnel_session {
   // ------------------------------------------------------------ serve shutdown: TunnelSupervisor::shutdown, then owner stop
   action BeginShutdown = {
     val s = st
-    all { s.sd == "run", commit({ ...s, sd: "begun", cancelled: not(NOCANCEL) }, variant("BeginShutdown", ())) }
+    // DD-12: the supervisor's one cancel step also drops a dial in flight (the future is dropped, the permit released)
+    val drop = not(NOCANCEL) and s.ph == "admitted"
+    all { s.sd == "run",
+          commit({ ...s, sd: "begun", cancelled: not(NOCANCEL), ph: if (drop) "refused" else s.ph, adm: if (drop) false else s.adm },
+                 variant("BeginShutdown", ())) }
   }
   action StageDone = {
     val s = st
@@ -378,12 +418,12 @@ module tunnel_session {
     nondet full = Set(true, false).oneOf()
     nondet cause = Set("completed", "reset", "alloc", "shutdown").oneOf()
     any {
-      Lease(a, addr), Retire(a), Release(a), RowWrite(a), RowClear(a), QuotaSet(full),
-      Select(a), SelectRefused, Admit, AdmitClosed, Dial, DialRefused, DialFail, DialCancelled,
-      CliSend, CliHalfClose, SrvReadClient, SrvWriteGuest, SrvHalfCloseGuest,
-      GuestWrite, GuestClose, GuestRead, GuestStopReading, GuestReset,
+      Lease(a, addr), Retire(a), OwnerAbort(a), Release(a), RowWrite(a), RowClear(a), QuotaSet(full),
+      Select(a), SelectRefused, Admit, AdmitClosed, Dial, DialRefused, DialFail,
+      CliSend, CliHalfClose, SrvRelayClientData, SrvHalfCloseGuest,
+      GuestWrite, GuestClose, GuestRead, GuestStopReading, GuestReset, GuestStopClose, GuestStopReset,
       SrvReadGuest, SrvFlush, SrvSendHalfClose, CliRecv,
-      ObserveTerm(cause), SendEnd, EndDeadline, ClientSeesEnd, ClientSeesLost, CliStall, ClientGone,
+      ObserveTerm(cause), ObserveLeaseEnded, SendEnd, EndDeadline, ClientSeesEnd, ClientSeesLost, CliStall, ClientGone,
       BeginShutdown, StageDone, OwnerStop, Idle,
     }
   }
@@ -405,7 +445,10 @@ module tunnel_session {
   val EndOnceAndTruthful: bool = and {
     st.ends <= 1,
     (st.endSent and st.term == "reset") implies st.evReset,
-    (st.endSent and st.term == "alloc") implies st.aborted,
+    // DD-10: AllocationEnded iff the lease was non-Active at the first terminal observation (cancel excepted); GuestReset and
+    // Completed only with the lease Active then. An Active lease at observation that later retires keeps its guest cause.
+    (st.endSent and st.term == "alloc") implies leaseEnded(st),
+    (st.endSent and st.term != "shutdown") implies ((st.term == "alloc") == st.obsEnded),
     (st.endSent and st.term == "shutdown") implies st.cancelled,
     (st.cOut != "" and st.cOut != "lost") implies (st.endSent and st.cOut == st.term),
     st.cOut == "lost" implies not(st.endSent),
@@ -438,7 +481,6 @@ module tunnel_session {
   action fObserveTerm = { nondet cause = Set("completed", "reset", "alloc", "shutdown").oneOf() ObserveTerm(cause) }
   action fSendEnd = SendEnd
   action fEndDeadline = EndDeadline
-  action fDialCancelled = DialCancelled
   action fStageDone = StageDone
   temporal FairG2c = and {
     weakFair(fSrvReadGuest, (st, conf_step)), weakFair(fSrvFlush, (st, conf_step)),
@@ -451,7 +493,7 @@ module tunnel_session {
       eventually(or { st.cGot == RB, st.term != "none", st.ph != "est" }))))
   temporal FairDrain = and {
     weakFair(fObserveTerm, (st, conf_step)), weakFair(fSendEnd, (st, conf_step)), weakFair(fEndDeadline, (st, conf_step)),
-    weakFair(fSrvFlush, (st, conf_step)), weakFair(fDialCancelled, (st, conf_step)), weakFair(fStageDone, (st, conf_step)),
+    weakFair(fSrvFlush, (st, conf_step)), weakFair(fStageDone, (st, conf_step)),
   }
   // DD-8: once shutdown begins every live session ends and the stage completes
   temporal DrainProgress = FairDrain.implies(always((st.sd == "begun").implies(eventually(st.stageDone))))
@@ -463,8 +505,8 @@ module tunnel_session {
   // happy path: 2 bytes up and 1 byte down, the client half-closes, the guest closes, END(Completed) after both directions
   run bulk_both_ways_completes = establish
     .expect(st.ph == "est" and st.slot == 1 and st.dAlloc == 1 and st.adm)
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest).then(GuestRead)
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest).then(GuestRead)
+    .then(CliSend).then(SrvRelayClientData).then(GuestRead)
+    .then(CliSend).then(SrvRelayClientData).then(GuestRead)
     .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv)
     .expect(st.gGot == 2 and st.cGot == 1 and Safety)
     .then(CliHalfClose).then(SrvHalfCloseGuest).then(GuestClose).then(SrvSendHalfClose)
@@ -474,8 +516,8 @@ module tunnel_session {
 
   // the client half-closes first; the guest keeps replying; END(Completed) only after the guest also closed
   run client_half_close_first = establish
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest).then(GuestRead)
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest).then(GuestRead)
+    .then(CliSend).then(SrvRelayClientData).then(GuestRead)
+    .then(CliSend).then(SrvRelayClientData).then(GuestRead)
     .then(CliHalfClose).then(SrvHalfCloseGuest)
     .expect(st.gShut and not(st.sHC) and st.term == "none" and st.ph == "est" and Safety)
     .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv).then(GuestClose).then(SrvSendHalfClose)
@@ -486,34 +528,51 @@ module tunnel_session {
   run guest_half_close_first = establish
     .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv).then(GuestClose).then(SrvSendHalfClose)
     .expect(st.sHC and not(st.gShut) and st.term == "none" and st.ph == "est" and st.cGot == RB and Safety)
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest).then(GuestRead)
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest).then(GuestRead)
+    .then(CliSend).then(SrvRelayClientData).then(GuestRead)
+    .then(CliSend).then(SrvRelayClientData).then(GuestRead)
     .then(CliHalfClose).then(SrvHalfCloseGuest)
     .then(ObserveTerm("completed")).then(SendEnd).then(ClientSeesEnd)
     .expect(st.cOut == "completed" and Safety)
 
   // the guest resets with data already queued: the queued DATA is flushed, then END(GuestReset)
   run guest_reset_mid_transfer = establish
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest)
+    .then(CliSend).then(SrvRelayClientData)
     .then(GuestWrite).then(SrvReadGuest).then(GuestReset).then(ObserveTerm("reset"))
     .expect(st.term == "reset" and st.sq == 1 and not(st.endSent) and Safety)
     .then(SrvFlush).then(SendEnd).then(CliRecv).then(ClientSeesEnd)
     .expect(st.cOut == "reset" and st.cGot == 1 and st.slot == 0 and not(st.adm) and Safety)
 
-  // a Service stop: the owner aborts the stream and releases the slot at once; END(AllocationEnded) follows. A shutdown begun
-  // meanwhile leaves the abort observable: any ready terminal event may be the one observed (C3 rule 4)
+  // a Service stop (C6, DD-10, DD-11) mid-transfer: the lease retires first, then the guest the stop's SHUTDOWN reaches resets,
+  // then the owner aborts and releases the slot. The conductor observes the reset with the lease already non-Active, so the cause
+  // is AllocationEnded, not GuestReset. A shutdown begun meanwhile leaves the session's cause observable either way (C3 rule 4)
   run service_stop_mid_transfer = establish
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest)
+    .then(CliSend).then(SrvRelayClientData)
     .then(Retire(1))
-    .expect(st.aborted and st.slot == 0 and st.adm and st.ph == "est" and Safety)
+    .expect(st.ls.get(1) == "retiring" and not(st.aborted) and st.slot == 1 and st.dAlloc == 1 and st.adm and Safety)
+    .then(GuestStopReset).then(OwnerAbort(1))
+    .expect(st.aborted and st.evReset and st.slot == 0 and st.dAlloc == 0 and st.adm and st.ph == "est" and Safety)
     .then(BeginShutdown)
     .expect(st.cancelled and st.aborted and st.ph == "est" and Safety)
-    .then(ObserveTerm("alloc")).then(SendEnd).then(ClientSeesEnd)
+    .then(ObserveTerm("reset"))
+    .expect(st.term == "alloc" and st.obsEnded and Safety)
+    .then(SendEnd).then(ClientSeesEnd)
     .expect(st.cOut == "alloc" and st.ph == "ended" and not(st.adm) and Safety)
+
+  // a Service stop with an idle session (DD-10, DD-11): the guest half-closes on the stop's SHUTDOWN and no stream call is pending
+  // (the owner abort would wake nothing), yet the session ends AllocationEnded on the lease fact alone, never Completed
+  run service_stop_idle_session = establish
+    .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv)
+    .then(Retire(1))
+    .then(GuestStopClose)
+    .expect(st.gEOF and st.term == "none" and not(st.aborted) and st.slot == 1 and st.ph == "est" and Safety)
+    .then(ObserveLeaseEnded)
+    .expect(st.term == "alloc" and st.obsEnded and Safety)
+    .then(SendEnd).then(ClientSeesEnd)
+    .expect(st.cOut == "alloc" and st.cGot == RB and st.ph == "ended" and not(st.adm) and Safety)
 
   // serve shutdown with the client reading: the supervisor cancels, END(ServeShutdown), stage done, then the owner stops
   run serve_shutdown_mid_transfer = establish
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest).then(GuestWrite).then(SrvReadGuest)
+    .then(CliSend).then(SrvRelayClientData).then(GuestWrite).then(SrvReadGuest)
     .then(BeginShutdown)
     .expect(st.sd == "begun" and st.cancelled and st.adm and not(st.stageDone) and Safety)
     .then(ObserveTerm("shutdown")).then(SrvFlush).then(SendEnd).then(CliRecv).then(ClientSeesEnd)
@@ -541,11 +600,11 @@ module tunnel_session {
   // the guest answers early and never reads again while the client keeps sending: the reply still reaches the client
   run early_responder_no_reader = establish
     .then(GuestStopReading).then(GuestWrite)
-    .then(CliSend).then(SrvReadClient).then(SrvWriteGuest)
-    .then(CliSend).then(SrvReadClient)
-    .expect(st.pend == 1 and st.gGot == 1 and st.gRead == 0)
+    .then(CliSend).then(SrvRelayClientData)
+    .then(CliSend)
+    .expect(st.srvRecv == 1 and st.cSent == 2 and st.gGot == 1 and st.gRead == 0)
     .then(SrvReadGuest).then(SrvFlush).then(CliRecv)
-    .expect(st.cGot == RB and st.pend == 1 and Safety)
+    .expect(st.cGot == RB and st.srvRecv == 1 and Safety)
 
   // the shared relay quota is full: a typed refusal before the 101, no slot, the permit released
   run capacity_refused_before_101 = init.then(Select(1)).then(QuotaSet(true)).then(Admit).then(DialRefused)
@@ -555,12 +614,10 @@ module tunnel_session {
   run client_vanishes_mid_dial = init.then(Select(1)).then(Admit).then(ClientGone)
     .expect(st.ph == "ended" and st.slot == 0 and not(st.adm) and st.gone and Safety)
 
-  // shutdown while the dial is in flight: the dial is cancelled and no session results; a request arriving after shutdown began
-  // is refused (Unavailable) and never admitted; the stage then completes
+  // shutdown while the dial is in flight (DD-12): the one cancel step drops the dial and no session results; a request arriving
+  // after shutdown began is refused (Unavailable) and never admitted; the stage then completes
   run shutdown_cancels_dial_in_flight = init.then(Select(1)).then(Admit).then(BeginShutdown)
-    .expect(st.cancelled and st.adm and st.ph == "admitted")
-    .then(DialCancelled)
-    .expect(st.ph == "refused" and st.dAlloc == 0 and st.slot == 0 and not(st.adm) and Safety)
+    .expect(st.cancelled and st.ph == "refused" and st.dAlloc == 0 and st.slot == 0 and not(st.adm) and Safety)
     .then(AdmitClosed)
     .expect(st.ph == "refused" and not(st.adm) and Safety)
     .then(StageDone)

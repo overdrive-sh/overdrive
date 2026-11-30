@@ -10,7 +10,7 @@
 
 ## Decision
 
-`GuestStream` gains an owned-halves split: a read half and a write half that progress independently, with the guest-stream contract (error mapping, cancel-safety, owner-abort wakeup of both halves, close on last drop) carried unchanged. The tunnel pumps each direction in its own task.
+`GuestStream` gains an owned-halves split: a read half and a write half that progress independently, with the guest-stream contract (error mapping, cancel-safety, owner-abort wakeup of the calls pending on either half, close on last drop) carried unchanged. The tunnel pumps each direction in its own task.
 
 ## Alternatives considered
 
@@ -23,3 +23,4 @@
 - Positive: independent directions, as a TCP socket gives; the split carries the existing contract, so the owner's quota and watch semantics are unchanged; leg-S and the probe runner stay as they are (not migrated by this decision).
 - Negative: a pinned public type changes: `GuestStreamIo` gains a method and three implementations (host, sim, owner wrapper) plus the sim dial must implement it.
 - Leg-S carries the same latent coupling; it is not changed by this decision.
+- The owner abort wakes only calls pending on the stream. It does not signal an idle or half-closed stream; that signal is the owner's lease fact (ADR-0377), consumed by the tunnel conductor, so the split contract adds no wake of its own (user-approved 2026-11-30, DD-10).
