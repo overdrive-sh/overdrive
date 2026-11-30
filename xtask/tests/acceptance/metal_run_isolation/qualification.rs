@@ -32,6 +32,7 @@ pub(super) fn preflight(fixture: &Fixture) -> Command {
     let mut command = Command::new("bash");
     command
         .arg(workspace_file("infra/metal/native-preflight.sh"))
+        .env_remove("OVERDRIVE_METAL_EXECUTION_CLASS")
         .env("OVERDRIVE_PREFLIGHT_ARCH", "x86_64")
         .env("OVERDRIVE_PREFLIGHT_CPUINFO", root.join("cpuinfo"))
         .env("OVERDRIVE_PREFLIGHT_HYPERVISOR_TYPE", root.join("hypervisor-type"))

@@ -70,9 +70,6 @@ const ALL_SIGNALS: [Signal; 3] =
 /// preflight and the retained log states the substrate is virtualized.
 /// CONTRACT_SHAPE: bounded-change (the exit status and one substrate line).
 #[test]
-#[should_panic(
-    expected = "an ordinary run on a nested guest with a working KVM must pass the preflight"
-)]
 fn an_ordinary_run_on_a_nested_guest_with_a_working_kvm_runs_and_says_it_is_virtualized() {
     let fixture = Fixture::new();
     let mut command = preflight(&fixture);
@@ -114,9 +111,6 @@ fn assert_one_signal_is_admitted_as_virtualized(name: &str, signal: Signal) {
 /// virtualized (no signal is ignored).
 /// CONTRACT_SHAPE: bounded-change (the exit status and one substrate line).
 #[test]
-#[should_panic(
-    expected = "an ordinary run must be admitted when only one signal trips (systemd-detect-virt reports a hypervisor)"
-)]
 fn an_ordinary_run_is_admitted_as_virtualized_when_only_the_detection_tool_reports_a_hypervisor() {
     assert_one_signal_is_admitted_as_virtualized(
         "systemd-detect-virt reports a hypervisor",
@@ -127,9 +121,6 @@ fn an_ordinary_run_is_admitted_as_virtualized_when_only_the_detection_tool_repor
 /// AC-11, AC-13: the CPU's `hypervisor` flag alone classifies an ordinary run as virtualized.
 /// CONTRACT_SHAPE: bounded-change (the exit status and one substrate line).
 #[test]
-#[should_panic(
-    expected = "an ordinary run must be admitted when only one signal trips (cpuinfo carries the hypervisor flag)"
-)]
 fn an_ordinary_run_is_admitted_as_virtualized_when_only_the_cpu_hypervisor_flag_is_set() {
     assert_one_signal_is_admitted_as_virtualized(
         "cpuinfo carries the hypervisor flag",
@@ -140,9 +131,6 @@ fn an_ordinary_run_is_admitted_as_virtualized_when_only_the_cpu_hypervisor_flag_
 /// AC-11, AC-13: `/sys/hypervisor/type` alone classifies an ordinary run as virtualized.
 /// CONTRACT_SHAPE: bounded-change (the exit status and one substrate line).
 #[test]
-#[should_panic(
-    expected = "an ordinary run must be admitted when only one signal trips (/sys/hypervisor/type is set)"
-)]
 fn an_ordinary_run_is_admitted_as_virtualized_when_only_the_hypervisor_type_is_set() {
     assert_one_signal_is_admitted_as_virtualized(
         "/sys/hypervisor/type is set",
@@ -154,7 +142,6 @@ fn an_ordinary_run_is_admitted_as_virtualized_when_only_the_hypervisor_type_is_s
 /// record distinguishes the two substrates.
 /// CONTRACT_SHAPE: bounded-change (the exit status and one substrate line).
 #[test]
-#[should_panic(expected = "an ordinary run on a native host must say it is native")]
 fn an_ordinary_run_on_a_native_host_says_it_is_native() {
     let fixture = Fixture::new();
     let output = preflight(&fixture)
@@ -199,7 +186,6 @@ fn assert_virtualized_host_refused_naming(probe: &str, name: &str) {
 /// refused naming the probe.
 /// CONTRACT_SHAPE: bounded-change (typed refusal; no substrate line).
 #[test]
-#[should_panic(expected = "the CPU has no vmx or svm: refusal names probe=cpu")]
 fn sad_a_virtualized_ordinary_host_whose_cpu_has_no_virtualization_extension_is_refused() {
     assert_virtualized_host_refused_naming("cpu", "the CPU has no vmx or svm");
 }
@@ -208,7 +194,6 @@ fn sad_a_virtualized_ordinary_host_whose_cpu_has_no_virtualization_extension_is_
 /// the probe.
 /// CONTRACT_SHAPE: bounded-change (typed refusal; no substrate line).
 #[test]
-#[should_panic(expected = "there is no /dev/kvm character device: refusal names probe=kvm_device")]
 fn sad_a_virtualized_ordinary_host_without_a_kvm_device_is_refused() {
     assert_virtualized_host_refused_naming("kvm_device", "there is no /dev/kvm character device");
 }
@@ -217,7 +202,6 @@ fn sad_a_virtualized_ordinary_host_without_a_kvm_device_is_refused() {
 /// naming the probe.
 /// CONTRACT_SHAPE: bounded-change (typed refusal; no substrate line).
 #[test]
-#[should_panic(expected = "the KVM API or create-VM probe fails: refusal names probe=kvm_api")]
 fn sad_a_virtualized_ordinary_host_whose_kvm_probe_fails_is_refused() {
     assert_virtualized_host_refused_naming("kvm_api", "the KVM API or create-VM probe fails");
 }
@@ -336,9 +320,6 @@ fn sad_the_architecture_check_still_refuses_an_ordinary_run_on_a_nested_guest() 
 /// AC-11 (orthogonality): a missing cgroup v2 still refuses an ordinary run on a nested guest.
 /// CONTRACT_SHAPE: bounded-change (typed refusal).
 #[test]
-#[should_panic(
-    expected = "an ordinary run on a nested guest must be refused for the probe at fault (cgroup_v2)"
-)]
 fn sad_a_missing_cgroup_v2_still_refuses_an_ordinary_run_on_a_nested_guest() {
     assert_nested_ordinary_run_refused_for("cgroup_v2");
 }
@@ -346,9 +327,6 @@ fn sad_a_missing_cgroup_v2_still_refuses_an_ordinary_run_on_a_nested_guest() {
 /// AC-11 (orthogonality): a missing VMM still refuses an ordinary run on a nested guest.
 /// CONTRACT_SHAPE: bounded-change (typed refusal).
 #[test]
-#[should_panic(
-    expected = "an ordinary run on a nested guest must be refused for the probe at fault (vmm)"
-)]
 fn sad_a_missing_vmm_still_refuses_an_ordinary_run_on_a_nested_guest() {
     assert_nested_ordinary_run_refused_for("vmm");
 }
@@ -356,9 +334,6 @@ fn sad_a_missing_vmm_still_refuses_an_ordinary_run_on_a_nested_guest() {
 /// AC-11 (orthogonality): a missing guest kernel still refuses an ordinary run on a nested guest.
 /// CONTRACT_SHAPE: bounded-change (typed refusal).
 #[test]
-#[should_panic(
-    expected = "an ordinary run on a nested guest must be refused for the probe at fault (guest_kernel)"
-)]
 fn sad_a_missing_guest_kernel_still_refuses_an_ordinary_run_on_a_nested_guest() {
     assert_nested_ordinary_run_refused_for("guest_kernel");
 }
@@ -366,9 +341,6 @@ fn sad_a_missing_guest_kernel_still_refuses_an_ordinary_run_on_a_nested_guest() 
 /// AC-11 (orthogonality): a missing guest rootfs still refuses an ordinary run on a nested guest.
 /// CONTRACT_SHAPE: bounded-change (typed refusal).
 #[test]
-#[should_panic(
-    expected = "an ordinary run on a nested guest must be refused for the probe at fault (guest_rootfs)"
-)]
 fn sad_a_missing_guest_rootfs_still_refuses_an_ordinary_run_on_a_nested_guest() {
     assert_nested_ordinary_run_refused_for("guest_rootfs");
 }
@@ -376,9 +348,6 @@ fn sad_a_missing_guest_rootfs_still_refuses_an_ordinary_run_on_a_nested_guest() 
 /// AC-11 (orthogonality): a foreign run owner still refuses an ordinary run on a nested guest.
 /// CONTRACT_SHAPE: bounded-change (typed refusal).
 #[test]
-#[should_panic(
-    expected = "an ordinary run on a nested guest must be refused for the probe at fault (owner)"
-)]
 fn sad_a_foreign_run_owner_still_refuses_an_ordinary_run_on_a_nested_guest() {
     assert_nested_ordinary_run_refused_for("owner");
 }
@@ -387,9 +356,6 @@ fn sad_a_foreign_run_owner_still_refuses_an_ordinary_run_on_a_nested_guest() {
 /// a nested guest.
 /// CONTRACT_SHAPE: bounded-change (typed refusal).
 #[test]
-#[should_panic(
-    expected = "an ordinary run on a nested guest must be refused for the probe at fault (source)"
-)]
 fn sad_a_mismatched_source_still_refuses_an_ordinary_run_on_a_nested_guest() {
     assert_nested_ordinary_run_refused_for("source");
 }

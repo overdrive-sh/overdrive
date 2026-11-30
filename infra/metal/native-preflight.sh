@@ -22,10 +22,23 @@ set +e
 VIRT="$(${DETECT_VIRT} 2>/dev/null)"
 VIRT_STATUS=$?
 set -e
-[ "${VIRT_STATUS}" -eq 1 ] && [ "${VIRT}" = "none" ] \
-  || fatal virtualization
-! grep -qw hypervisor "${CPUINFO}" || fatal cpu
-[ ! -s "${HYPERVISOR_TYPE}" ] || fatal virtualization
+
+# An ordinary run is admitted on a virtualized host whose KVM works (ADR-0368); the three
+# virtualization signals are classified, not refused. Every other class, including an absent or
+# unrecognised one, is treated as exclusive and demands a native host.
+SUBSTRATE=native
+if [ "${OVERDRIVE_METAL_EXECUTION_CLASS:-}" = "ordinary" ]; then
+  if ! { [ "${VIRT_STATUS}" -eq 1 ] && [ "${VIRT}" = "none" ]; } \
+    || grep -qw hypervisor "${CPUINFO}" \
+    || [ -s "${HYPERVISOR_TYPE}" ]; then
+    SUBSTRATE=virtualized
+  fi
+else
+  [ "${VIRT_STATUS}" -eq 1 ] && [ "${VIRT}" = "none" ] \
+    || fatal virtualization
+  ! grep -qw hypervisor "${CPUINFO}" || fatal cpu
+  [ ! -s "${HYPERVISOR_TYPE}" ] || fatal virtualization
+fi
 grep -qE '^flags.*\b(vmx|svm)\b' "${CPUINFO}" || fatal cpu
 if [ "${OVERDRIVE_PREFLIGHT_KVM_CHARACTER:-}" != "yes" ]; then
   [ -c "${KVM_DEVICE}" ] || fatal kvm_device
@@ -67,3 +80,5 @@ EXPECTED="commit=${OVERDRIVE_EXPECTED_COMMIT}
 workspace=${OVERDRIVE_EXPECTED_WORKSPACE}
 source_digest=${OVERDRIVE_EXPECTED_SOURCE}"
 [ "${MARKER}" = "${EXPECTED}" ] || fatal source
+
+printf 'OVERDRIVE_METAL_SUBSTRATE substrate=%s\n' "${SUBSTRATE}"
