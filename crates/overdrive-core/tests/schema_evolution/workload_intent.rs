@@ -4,7 +4,7 @@
 //!
 //! The V1 and V2 bytes are the explicit `Envelope::V1(<frozen V1 payload>)` and
 //! `Envelope::V2(<frozen V2 payload>)` archives: built directly, never through
-//! `latest()` or the aliases, which now produce V3.
+//! `latest()` or the aliases, which produce V3.
 
 #![allow(
     clippy::doc_markdown,
@@ -223,11 +223,8 @@ fn schedule_v3() -> Schedule {
 // ---------------------------------------------------------------------------
 // Pinned archives.
 //
-// The V1 and V2 literals are the explicit frozen `Envelope::V1` / `Envelope::V2`
-// encodings. They were re-encoded for the V3 bump: appending the larger V3
-// variant grew the archived root, so the trailing padding grew while the frozen
-// payload bytes and the discriminant (0 for V1, 1 for V2) are unchanged
-// (ADR-0048 precedent).
+// The V1 and V2 literals are the explicit frozen `Envelope::V1` / `Envelope::V2` encodings
+// (discriminants 0 and 1); the larger V3 variant sets the archived root size (ADR-0048).
 // ---------------------------------------------------------------------------
 
 const FIXTURE_V1: &str = "7376632d76312d6a6f622f7362696e2f696e69742d2d7175696574ff2f7661722f6c69622f6f76657264726976652f766d6c696e75782f7661722f6c69622f6f76657264726976652f726f6f7466732e696d670000000000000000000000000000000000000000008a00000098ffffff010000000000000064000000000000000000000400000000000000008a0000007effffff80ffffff010000009a00000080ffffff9d00000092ffffff000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
@@ -246,7 +243,6 @@ fn archive_hex(envelope: &WorkloadIntentEnvelope) -> String {
 
 fn v1_hex(intent: WorkloadIntentV1) -> String {
     let envelope = WorkloadIntentEnvelope::V1(intent);
-    assert!(matches!(envelope, WorkloadIntentEnvelope::V1(_)), "the frozen archive is V1");
     archive_hex(&envelope)
 }
 
@@ -300,7 +296,6 @@ fn v1_archives_decode_and_up_convert_with_no_volume() {
 
 fn v2_hex(intent: WorkloadIntentV2) -> String {
     let envelope = WorkloadIntentEnvelope::V2(intent);
-    assert!(matches!(envelope, WorkloadIntentEnvelope::V2(_)), "the frozen archive is V2");
     archive_hex(&envelope)
 }
 

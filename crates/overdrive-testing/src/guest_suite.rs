@@ -191,8 +191,7 @@ const NFT_CHAIN_NAT_MODULE_GUEST_PATH: &str = "/lib/overdrive-testing/modules/nf
 const NFT_MASQ_MODULE_GUEST_PATH: &str = "/lib/overdrive-testing/modules/nft_masq.ko";
 const PYTHON_STDLIB_ARCHIVE_GUEST_PATH: &str = "/opt/overdrive-testing/python-stdlib.tar";
 const DATAPLANE_LIB_TESTS_PATH: &str = "/opt/overdrive-testing/dataplane-lib-tests";
-/// The vhost modules a nested guest loads after the KVM ones
-/// ([`crate::guest_app::KVM_MODULES`], loaded first: the workload image copies them from here).
+/// The vhost modules a nested guest loads after [`crate::guest_app::KVM_MODULES`].
 const NESTED_VHOST_MODULES: &[(&str, &str)] = &[
     ("drivers/vhost/vhost_iotlb", "/lib/overdrive-testing/modules/vhost_iotlb.ko"),
     ("drivers/vhost/vhost", "/lib/overdrive-testing/modules/vhost.ko"),

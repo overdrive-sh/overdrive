@@ -66,7 +66,7 @@ use overdrive_core::vm::config::VmRunDir;
 use overdrive_core::{SpiffeId, wall_clock::UnixInstant};
 use overdrive_sim::adapters::SimKek;
 use overdrive_testing::guest_app::{
-    GUEST_PEER_GUEST_PATH, subcommand, V6_APP_PORT, V6_CLIENT_ADMISSION_PORT, V6_HTTP_PROBE_PORT,
+    GUEST_PEER_GUEST_PATH, V6_APP_PORT, V6_CLIENT_ADMISSION_PORT, V6_HTTP_PROBE_PORT,
     V6_POPULATION_BASE_PORT, V6_TCP_PROBE_PORT,
 };
 use overdrive_testing::guest_kit::{GuestImage, GuestImageSpec, GuestKit, kvm_module_files};
@@ -296,7 +296,11 @@ impl Lane {
             .await
             .expect("serve must start (host dataplane)");
         let image = kit
-            .image(server_tmp.path(), name, &GuestImageSpec::workload())
+            .image(
+                server_tmp.path(),
+                name,
+                &GuestImageSpec { extra: kvm_module_files(), ..GuestImageSpec::workload() },
+            )
             .expect("the workload image");
         let console_capture = ConsoleCapture::start();
         Self {
@@ -317,37 +321,7 @@ impl Lane {
     /// Deploys a VM Job whose operator command is the guest application
     /// with `args`; returns the workload id.
     pub(super) async fn deploy_job(&self, id: &str, args: &[&str]) -> String {
-        let args_toml = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
-        let body = format!(
-            "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"{GUEST_PEER_GUEST_PATH}\"\nargs = [{args_toml}]\n\
-             kernel = \"{}\"\nrootfs = \"{}\"\n\n[resources]\ncpu = \"500m\"\n\
-             memory = \"{LANE_VM_MEMORY_BYTES}B\"\n",
-            self.kit.kernel_path.display(),
-            self.rootfs_for(id, args).display(),
-        );
-        let spec = write_toml(self.server_tmp.path(), &format!("{id}.toml"), &body);
-        deploy(DeployArgs { spec, config_path: self.cfg() })
-            .await
-            .unwrap_or_else(|e| panic!("deploy {id}: {e}"))
-            .workload_id
-    }
-
-    /// The root filesystem for a workload running `args`: the lane's workload image, or, for the
-    /// `kvm-probe` program, one that also carries the KVM modules the workload loads itself
-    /// (ADR-0364 / ND-6: the workload owns its guest kernel's KVM, the platform adds nothing).
-    fn rootfs_for(&self, id: &str, args: &[&str]) -> PathBuf {
-        if args.first() != Some(&subcommand::KVM_PROBE) {
-            return self.image.rootfs.clone();
-        }
-        let dir = self.server_tmp.path();
-        let spec = GuestImageSpec {
-            extra: kvm_module_files(),
-            ..GuestImageSpec::workload()
-        };
-        self.kit
-            .image(dir, &format!("{id}-kvm"), &spec)
-            .expect("the kvm-probe workload image")
-            .rootfs
+        self.submit_job(id, args, "").await.unwrap_or_else(|e| panic!("deploy {id}: {e}"))
     }
 
     /// [`Self::deploy_job`] with `nested_virtualization = true` in `[vm]`; the error is returned.
@@ -356,13 +330,23 @@ impl Lane {
         id: &str,
         args: &[&str],
     ) -> Result<String, overdrive_cli::http_client::CliError> {
+        self.submit_job(id, args, "nested_virtualization = true\n").await
+    }
+
+    /// Submits a VM Job running the guest application with `args`; `vm_extra` is appended to `[vm]`.
+    async fn submit_job(
+        &self,
+        id: &str,
+        args: &[&str],
+        vm_extra: &str,
+    ) -> Result<String, overdrive_cli::http_client::CliError> {
         let args_toml = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", ");
         let body = format!(
             "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"{GUEST_PEER_GUEST_PATH}\"\nargs = [{args_toml}]\n\
-             kernel = \"{}\"\nrootfs = \"{}\"\nnested_virtualization = true\n\n[resources]\ncpu = \"500m\"\n\
+             kernel = \"{}\"\nrootfs = \"{}\"\n{vm_extra}\n[resources]\ncpu = \"500m\"\n\
              memory = \"{LANE_VM_MEMORY_BYTES}B\"\n",
             self.kit.kernel_path.display(),
-            self.rootfs_for(id, args).display(),
+            self.image.rootfs.display(),
         );
         let spec = write_toml(self.server_tmp.path(), &format!("{id}.toml"), &body);
         deploy(DeployArgs { spec, config_path: self.cfg() }).await.map(|out| out.workload_id)

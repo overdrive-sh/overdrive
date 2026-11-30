@@ -4057,6 +4057,11 @@ components:
         kernel:
           type: string
           description: Operator-supplied kernel artifact path (BYO).
+        nested_virtualization:
+          type: boolean
+          description: |-
+            The workload opts in to nested virtualization (ADR-0364). Omitted
+            from the wire when `false`, so a plain spec is unchanged.
         rootfs:
           type: string
           description: Operator-supplied rootfs artifact path (BYO).

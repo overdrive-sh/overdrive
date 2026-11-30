@@ -713,8 +713,7 @@ impl GuestKit {
             run_dir: VmRunDir::for_alloc(runtime.path(), &alloc),
             confinement: VmConfinement::confined(confined_identity()?, 1024),
             cgroup_scope: CgroupPath::for_alloc(&alloc),
-            // The kit's outer guests run `serve`, which launches workload VMs
-            // inside them, so they opt in through the production flag.
+            // The kit's outer guests run `serve`, which launches workload VMs inside them.
             nested_virtualization: true,
         };
         fs::create_dir_all(config.run_dir.path())
@@ -1212,12 +1211,7 @@ pub fn host_module_file(
     Ok(GuestFile { host, guest: guest.to_path_buf(), with_shared_libraries: false })
 }
 
-/// The image files a workload guest needs for its own kernel's KVM.
-///
-/// These are [`crate::guest_app::KVM_MODULES`], copied from where a `cgroup-default` test guest
-/// already carries them (the guest suite stages them at the same paths for the guest's own
-/// `/dev/kvm`; that guest has no `/lib/modules`). The workload loads them itself (`kvm-probe`);
-/// the platform does not (ADR-0364). Call it from inside such a guest.
+/// The [`crate::guest_app::KVM_MODULES`] image files, taken from the paths a `cgroup-default` test guest stages them at.
 #[must_use]
 pub fn kvm_module_files() -> Vec<GuestFile> {
     crate::guest_app::KVM_MODULES

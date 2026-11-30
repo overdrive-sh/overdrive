@@ -411,8 +411,8 @@ pub struct VmPayload {
     /// (GH #348, ADR-0310). `None` states no volume: the launch makes no
     /// `ensure`, no claim wait and no second `--disk`.
     pub volume: Option<VolumePayload>,
-    /// The workload opts in to nested virtualization (ADR-0364); the launch
-    /// consumes it in the nested-launch step.
+    /// The workload opts in to nested virtualization (ADR-0364); the driver
+    /// copies it into `VmConfig`, and the launch renders `--cpus boot=N,nested=on`.
     pub nested_virtualization: bool,
 }
 
