@@ -7,6 +7,12 @@
 //! `libc::`, `nix::`, and `rustix::` paths that create an inheritable
 //! descriptor.
 //!
+//! One sanctioned inheritable creation: `dup2` (or `dup3`) whose target is a
+//! standard descriptor (`0`/`1`/`2` or `STDIN_FILENO`/`STDOUT_FILENO`/
+//! `STDERR_FILENO`) is not reported, because stdio is meant to be inherited
+//! across `exec` (a `clone3` child installs it before `execve`). Any other or
+//! computed target is still reported.
+//!
 //! Shaped like [`crate::dst_lint`]: pure functions over already-read source,
 //! with file and metadata access only in [`scan_workspace`] and [`run`]. The
 //! scanner is purely syntactic and imports no `overdrive-*` crate.
@@ -476,6 +482,14 @@ fn call_violation(
     arguments: &[&Expr],
     imports: &ImportMap,
 ) -> Option<CloexecRule> {
+    // Stdio is meant to cross `exec`: a `dup2`/`dup3` onto descriptor 0, 1 or 2
+    // is the sanctioned inheritable creation, so it is not reported.
+    if matches!(name, "dup2" | "dup3")
+        && arguments.get(1).is_some_and(|target| is_standard_descriptor(target))
+    {
+        return None;
+    }
+
     if matches!(name, "accept" | "pipe" | "dup" | "dup2" | "inotify_init" | "epoll_create") {
         return Some(CloexecRule::AlwaysInheritable);
     }
@@ -513,6 +527,28 @@ fn call_violation(
             Some(CloexecRule::MissingFlag)
         }
         Some(_) => None,
+    }
+}
+
+/// Whether `expression` names stdin, stdout or stderr: the literal `0`, `1` or
+/// `2`, or a path ending in `STDIN_FILENO`, `STDOUT_FILENO` or `STDERR_FILENO`.
+/// Purely syntactic; a computed target is not a standard descriptor.
+fn is_standard_descriptor(expression: &Expr) -> bool {
+    match expression {
+        Expr::Lit(literal) => matches!(
+            &literal.lit,
+            syn::Lit::Int(value) if matches!(value.base10_digits(), "0" | "1" | "2")
+        ),
+        Expr::Path(path) => path.path.segments.last().is_some_and(|segment| {
+            matches!(
+                segment.ident.to_string().as_str(),
+                "STDIN_FILENO" | "STDOUT_FILENO" | "STDERR_FILENO"
+            )
+        }),
+        Expr::Paren(paren) => is_standard_descriptor(&paren.expr),
+        Expr::Group(group) => is_standard_descriptor(&group.expr),
+        Expr::Cast(cast) => is_standard_descriptor(&cast.expr),
+        _ => false,
     }
 }
 
@@ -833,6 +869,34 @@ fn planted(fd: i32, fds: &mut [i32; 2]) {
         ],
     };
 
+    /// `dup2`/`dup3` onto a standard descriptor is the sanctioned inheritable
+    /// creation (stdio crosses `exec`); any other or computed target is still
+    /// reported.
+    const STANDARD_DESCRIPTOR_TARGETS: Planted = Planted {
+        file: "crates/overdrive-planted/src/standard_descriptor_targets.rs",
+        source: "\
+fn planted(fd: i32, n: i32) {
+    libc::dup2(fd, 0);
+    libc::dup2(fd, 1);
+    libc::dup2(fd, 2);
+    libc::dup2(fd, libc::STDIN_FILENO);
+    libc::dup2(fd, libc::STDOUT_FILENO);
+    libc::dup2(fd, libc::STDERR_FILENO);
+    libc::dup3(fd, 2, 0);
+    libc::dup2(fd, 3);
+    libc::dup2(fd, n);
+    libc::dup2(fd, libc::STDIN_FILENO + 3);
+    libc::dup3(fd, 5, 0);
+}
+",
+        expected: &[
+            (9, 5, "libc::dup2", AlwaysInheritable),
+            (10, 5, "libc::dup2", AlwaysInheritable),
+            (11, 5, "libc::dup2", AlwaysInheritable),
+            (12, 5, "libc::dup3", MissingFlag),
+        ],
+    };
+
     /// Calls inside expressions, in the shape of the `nft.rs` and `splice.rs`
     /// sites: the column is the call path's first character, not the start
     /// of the statement. Line 4's `libc` starts at column 23
@@ -1133,6 +1197,11 @@ fn cfg_attr_test(fd: i32) {
     /// Outcome anchor: OUT-ND295-BORN-CAPTURED.
     /// S-ND295-46 — renamed imports and `nix`/`rustix` wrappers resolve to their call
     /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn dup2_onto_a_standard_descriptor_is_accepted_and_any_other_target_is_reported() {
+        assert_scans(&[STANDARD_DESCRIPTOR_TARGETS]);
+    }
+
     #[test]
     fn renamed_imports_and_nix_or_rustix_wrappers_are_resolved_to_their_call() {
         assert_scans(&[RENAMED_LIBC, NIX_WRAPPERS, RUSTIX_WRAPPERS]);
