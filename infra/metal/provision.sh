@@ -501,90 +501,12 @@ if [ -n "${SECOND_DISK}" ] || [ -n "${POOL_SIZE}" ]; then
   echo "pool partition ${VOLUME_PARTITION}, data partition ${DATA_DISK}"
 fi
 
-# ---------------------------------------------------------------------------
-log "VM data directory (reflink-capable)"
-# ---------------------------------------------------------------------------
-# P4 measures `cp --reflink=auto` of the rootfs per launch, and [D5]'s
-# per-launch-copy design rests on the result. ext4 has NO FICLONE support, so
-# on ext4 the measurement silently degrades to a full copy and you would
-# wrongly conclude reflink does not help. XFS (reflink=1 is the mkfs default
-# now) or btrfs is required for that number to mean anything.
-#
-# Formatting a disk is destructive and irreversible, so this NEVER auto-detects
-# a device. Pass --data-disk explicitly or the step is skipped.
-# The /srv/vm fstab line must name the CURRENT filesystem. A line left by an
-# earlier filesystem (a re-format, a reinstall) would point at a UUID that no
-# longer exists, so any other line for the mount point is replaced, not kept.
-# nofail: a bad line must never block boot.
-_ensure_data_fstab() {
-  local want="UUID=${DATA_UUID} ${VM_DATA_DIR} xfs defaults,noatime,nofail 0 2"
-  local have tmp
-  have="$(awk -v mp="${VM_DATA_DIR}" '$1 !~ /^#/ && $2 == mp' /etc/fstab)"
-  [ "${have}" = "${want}" ] && return 0
-  tmp="$(mktemp)"
-  awk -v mp="${VM_DATA_DIR}" '!($1 !~ /^#/ && $2 == mp)' /etc/fstab > "${tmp}"
-  printf '%s\n' "${want}" >> "${tmp}"
-  cat "${tmp}" > /etc/fstab
-  rm -f "${tmp}"
-  systemctl daemon-reload 2>/dev/null || true
-  echo "fstab: ${VM_DATA_DIR} -> ${want}"
-}
-
-if [ -n "${DATA_DISK}" ]; then
-  [ -b "${DATA_DISK}" ] || { echo "FATAL: ${DATA_DISK} is not a block device" >&2; exit 1; }
-
-  # Reject a WHOLE DISK that has partitions. Passing /dev/sdb (rather than
-  # /dev/sdb1) used to produce a silent disaster: `blkid /dev/sdb` exits 0 for
-  # a bare partition TABLE, so the "already formatted" branch fired and mkfs
-  # was skipped; then `blkid -s UUID` returned EMPTY, appending a malformed
-  # fstab line with no device field, whose failed mount killed the script AND
-  # persisted — so every later run died at the same place. Fail early instead.
-  if [ "$(lsblk -no TYPE "${DATA_DISK}" | head -1)" = "disk" ] \
-     && lsblk -no TYPE "${DATA_DISK}" | grep -q '^part$'; then
-    echo "FATAL: ${DATA_DISK} is a whole disk with partitions." >&2
-    echo "       Pass the PARTITION instead, e.g. ${DATA_DISK}1." >&2
-    exit 1
-  fi
-
-  # Already converged? Re-running with the same args must be a no-op, not a
-  # FATAL. The old mounted-check could not tell "mounted where I want it" from
-  # "mounted somewhere unexpected", so the second run always died.
-  if [ "$(findmnt -no TARGET -S "${DATA_DISK}" 2>/dev/null || true)" = "${VM_DATA_DIR}" ]; then
-    echo "${DATA_DISK} already mounted at ${VM_DATA_DIR} ($(findmnt -no FSTYPE -T "${VM_DATA_DIR}")) — nothing to do"
-    DATA_UUID="$(blkid -s UUID -o value "${DATA_DISK}" || true)"
-    [ -z "${DATA_UUID}" ] || _ensure_data_fstab
-  else
-    if findmnt -S "${DATA_DISK}" >/dev/null 2>&1 || \
-       lsblk -no MOUNTPOINT "${DATA_DISK}" | grep -q .; then
-      echo "FATAL: ${DATA_DISK} (or a partition of it) is mounted elsewhere — refusing to format" >&2
-      exit 1
-    fi
-    if blkid -p -u filesystem "${DATA_DISK}" >/dev/null 2>&1; then
-      echo "NOTE: ${DATA_DISK} already carries a filesystem:"
-      blkid "${DATA_DISK}"
-      echo "      Re-formatting would destroy it. Skipping — wipe it by hand if intended."
-    else
-      echo "formatting ${DATA_DISK} as XFS with reflink=1"
-      mkfs.xfs -m reflink=1 "${DATA_DISK}"
-    fi
-
-    DATA_UUID="$(blkid -s UUID -o value "${DATA_DISK}" || true)"
-    if [ -z "${DATA_UUID}" ]; then
-      echo "FATAL: ${DATA_DISK} has no filesystem UUID after mkfs — refusing to" >&2
-      echo "       write an fstab entry with an empty device field." >&2
-      exit 1
-    fi
-    mkdir -p "${VM_DATA_DIR}"
-    _ensure_data_fstab
-    mountpoint -q "${VM_DATA_DIR}" || mount "${VM_DATA_DIR}"
-  fi
-  chown "${BUILD_USER}" "${VM_DATA_DIR}"
-else
-  echo "no --data-disk given; skipping storage setup."
-  echo "P4's reflink measurement needs XFS(reflink=1) or btrfs — ext4 has no FICLONE."
-  mkdir -p "${VM_DATA_DIR}"; chown "${BUILD_USER}" "${VM_DATA_DIR}"
-fi
-
+# The pool runs BEFORE the data filesystem is mounted. The kernel exports a
+# partition's PARTNAME only from a whole-table re-read (BLKRRPART); the
+# per-partition BLKPG add/resize carries no name (block/ioctl.c:56-63 @ v7.0),
+# and a whole-table re-read is refused while any partition of the disk is in
+# use. With --second-disk both partitions live on one disk, so the label must
+# land while /srv/vm is still unmounted.
 # ---------------------------------------------------------------------------
 log "volume pool (partition ${POOL_LABEL}, physical volume, volume group ${POOL_VG})"
 # ---------------------------------------------------------------------------
@@ -678,9 +600,13 @@ _pool_converge() {
     blkdiscard --zeroout "${POOL_DEVICE}"
     sfdisk --part-type "${parent}" "${number}" "${POOL_TYPE_GUID}"
     sfdisk --part-label "${parent}" "${number}" "${POOL_LABEL}"
-    # The kernel exports PARTNAME from the table it last read; make it re-read
-    # this one partition (other partitions of the disk may be mounted).
-    partx --update --nr "${number}" "${parent}"
+    # The kernel exports PARTNAME from the table it last read, and only a
+    # whole-table re-read refreshes it (BLKPG carries no name). The re-read is
+    # refused while another partition of the disk is in use; then the label is
+    # on disk and takes effect at the next boot, and this run stops.
+    blockdev --rereadpt "${parent}" \
+      || _pool_fatal "${POOL_DEVICE} is labelled on disk, but ${parent} is in use so the kernel cannot re-read its table — reboot and rerun"
+    udevadm settle 2>/dev/null || true
     current="$(sed -n 's/^PARTNAME=//p' "/sys/class/block/${name}/uevent")"
     [ "${current}" = "${POOL_LABEL}" ] \
       || _pool_fatal "the kernel does not export PARTNAME=${POOL_LABEL} for ${POOL_DEVICE} after labelling it"
@@ -769,7 +695,7 @@ if [ -z "${POOL_DEVICE}" ]; then
   echo "no --volume-partition given and no partition is labelled ${POOL_LABEL}; skipping."
   echo "WARNING: this host has NO volume pool — a [vm.volume] workload cannot start here."
 else
-  for _tool in sfdisk blkdiscard partx lsblk blkid findmnt; do
+  for _tool in sfdisk blkdiscard blockdev udevadm lsblk blkid findmnt; do
     command -v "${_tool}" >/dev/null 2>&1 || _pool_fatal "${_tool} (util-linux) is required"
   done
   command -v lvm >/dev/null 2>&1 || \
@@ -778,6 +704,93 @@ else
   trap 'rm -rf "${POOL_LVM_DIR}"' EXIT
   [ -z "${VOLUME_PARTITION}" ] || _pool_converge
   _pool_verify
+fi
+
+# ---------------------------------------------------------------------------
+log "VM data directory (reflink-capable)"
+# ---------------------------------------------------------------------------
+# P4 measures `cp --reflink=auto` of the rootfs per launch, and [D5]'s
+# per-launch-copy design rests on the result. ext4 has NO FICLONE support, so
+# on ext4 the measurement silently degrades to a full copy and you would
+# wrongly conclude reflink does not help. XFS (reflink=1 is the mkfs default
+# now) or btrfs is required for that number to mean anything.
+#
+# Formatting a disk is destructive and irreversible, so this NEVER auto-detects
+# a device. Pass --data-disk explicitly or the step is skipped.
+# The /srv/vm fstab line must name the CURRENT filesystem. A line left by an
+# earlier filesystem (a re-format, a reinstall) would point at a UUID that no
+# longer exists, so any other line for the mount point is replaced, not kept.
+# nofail: a bad line must never block boot.
+_ensure_data_fstab() {
+  local want="UUID=${DATA_UUID} ${VM_DATA_DIR} xfs defaults,noatime,nofail 0 2"
+  local have tmp
+  have="$(awk -v mp="${VM_DATA_DIR}" '$1 !~ /^#/ && $2 == mp' /etc/fstab)"
+  [ "${have}" = "${want}" ] && return 0
+  tmp="$(mktemp)"
+  awk -v mp="${VM_DATA_DIR}" '!($1 !~ /^#/ && $2 == mp)' /etc/fstab > "${tmp}"
+  printf '%s\n' "${want}" >> "${tmp}"
+  cat "${tmp}" > /etc/fstab
+  rm -f "${tmp}"
+  systemctl daemon-reload 2>/dev/null || true
+  echo "fstab: ${VM_DATA_DIR} -> ${want}"
+}
+
+if [ -n "${DATA_DISK}" ]; then
+  [ -b "${DATA_DISK}" ] || { echo "FATAL: ${DATA_DISK} is not a block device" >&2; exit 1; }
+
+  # Reject a WHOLE DISK that has partitions. Passing /dev/sdb (rather than
+  # /dev/sdb1) used to produce a silent disaster: `blkid /dev/sdb` exits 0 for
+  # a bare partition TABLE, so the "already formatted" branch fired and mkfs
+  # was skipped; then `blkid -s UUID` returned EMPTY, appending a malformed
+  # fstab line with no device field, whose failed mount killed the script AND
+  # persisted — so every later run died at the same place. Fail early instead.
+  if [ "$(lsblk -no TYPE "${DATA_DISK}" | head -1)" = "disk" ] \
+     && lsblk -no TYPE "${DATA_DISK}" | grep -q '^part$'; then
+    echo "FATAL: ${DATA_DISK} is a whole disk with partitions." >&2
+    echo "       Pass the PARTITION instead, e.g. ${DATA_DISK}1." >&2
+    exit 1
+  fi
+
+  # Already converged? Re-running with the same args must be a no-op, not a
+  # FATAL. The old mounted-check could not tell "mounted where I want it" from
+  # "mounted somewhere unexpected", so the second run always died.
+  if [ "$(findmnt -no TARGET -S "${DATA_DISK}" 2>/dev/null || true)" = "${VM_DATA_DIR}" ]; then
+    echo "${DATA_DISK} already mounted at ${VM_DATA_DIR} ($(findmnt -no FSTYPE -T "${VM_DATA_DIR}")) — nothing to do"
+    DATA_UUID="$(blkid -s UUID -o value "${DATA_DISK}" || true)"
+    [ -z "${DATA_UUID}" ] || _ensure_data_fstab
+  else
+    if findmnt -S "${DATA_DISK}" >/dev/null 2>&1 || \
+       lsblk -no MOUNTPOINT "${DATA_DISK}" | grep -q .; then
+      echo "FATAL: ${DATA_DISK} (or a partition of it) is mounted elsewhere — refusing to format" >&2
+      exit 1
+    fi
+    # Test for a filesystem TYPE, not blkid's exit status: on a GPT partition
+    # `blkid -p` succeeds on the partition-table entry alone, so a blank
+    # partition would read as formatted and never get its mkfs.
+    if [ -n "$(blkid -p -u filesystem -s TYPE -o value "${DATA_DISK}" 2>/dev/null)" ]; then
+      echo "NOTE: ${DATA_DISK} already carries a filesystem:"
+      blkid "${DATA_DISK}"
+      echo "      Re-formatting would destroy it. Skipping — wipe it by hand if intended."
+    else
+      echo "formatting ${DATA_DISK} as XFS with reflink=1"
+      mkfs.xfs -m reflink=1 "${DATA_DISK}"
+    fi
+
+    DATA_UUID="$(blkid -s UUID -o value "${DATA_DISK}" || true)"
+    if [ -z "${DATA_UUID}" ]; then
+      echo "FATAL: ${DATA_DISK} has no filesystem UUID after mkfs — refusing to" >&2
+      echo "       write an fstab entry with an empty device field." >&2
+      exit 1
+    fi
+    mkdir -p "${VM_DATA_DIR}"
+    _ensure_data_fstab
+    mountpoint -q "${VM_DATA_DIR}" || mount "${VM_DATA_DIR}"
+  fi
+  chown "${BUILD_USER}" "${VM_DATA_DIR}"
+else
+  echo "no --data-disk given; skipping storage setup."
+  echo "P4's reflink measurement needs XFS(reflink=1) or btrfs — ext4 has no FICLONE."
+  mkdir -p "${VM_DATA_DIR}"; chown "${BUILD_USER}" "${VM_DATA_DIR}"
 fi
 
 # Prove reflink actually works where the probes will run.

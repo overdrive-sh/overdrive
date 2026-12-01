@@ -1094,9 +1094,10 @@ GIT_WT="$(cd "${REPO}" && cd "${GIT_WT}" && pwd)"
 
 log "materialising standalone .git (common dir $(du -sh "${GIT_COMMON}" | cut -f1))"
 # Exclude worktrees/ — it describes OTHER checkouts on the laptop and is
-# meaningless (and misleading) on the remote.
+# meaningless (and misleading) on the remote — and lost-found/, which only
+# `git fsck --lost-found` writes and git itself never reads.
 "${RSYNC_BIN}" -az --delete "${STATS_FLAG[@]}" \
-  --exclude='/worktrees/' \
+  --exclude='/worktrees/' --exclude='/lost-found/' \
   -e "ssh ${SSH_OPTS[*]}" \
   "${GIT_COMMON}/" "${TARGET}:${REMOTE_DIR}/.git/"
 
