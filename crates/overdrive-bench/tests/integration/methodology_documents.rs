@@ -157,8 +157,8 @@ fn the_catalogue_has_a_row_for_the_guest_family_with_its_workload_clock_owner_an
 }
 
 /// The catalogue states the rule that a family that launches VMs is not a guest benchmark and
-/// stays native until nested virtualization for VM workloads exists, so `vm-lifecycle` is a
-/// native benchmark. US-GBS-01 AC (e); D9.
+/// stays native, and that running one in a nested guest is not offered yet (tracked by #392), so
+/// `vm-lifecycle` is a native benchmark. US-GBS-01 AC (e); D9.
 /// CONTRACT_SHAPE: pure-function (document text in, verdict out).
 #[test]
 fn the_catalogue_states_that_a_family_that_launches_vms_is_not_a_guest_benchmark() {
@@ -167,5 +167,8 @@ fn the_catalogue_states_that_a_family_that_launches_vms_is_not_a_guest_benchmark
         text.contains("not a guest benchmark"),
         "the catalogue must state that a family that launches VMs is not a guest benchmark"
     );
-    assert!(text.contains("#347"), "the rule cites the issue that lifts it");
+    assert!(
+        text.contains("#392"),
+        "the rule cites the issue that tracks running it in a nested guest"
+    );
 }

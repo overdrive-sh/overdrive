@@ -24,6 +24,8 @@ A `guest` benchmark declares no `bpf_stats`: the runner's `BPF_ENABLE_STATS` des
 
 ADR-0299's "scope limitation tracked by #362" paragraph no longer applies to the substrate registry. Records of different substrates are never compared (no command takes two records). VM-lifecycle families stay `native` (a guest that launches VMs measures nested virtualization; [#347](https://github.com/overdrive-sh/overdrive/issues/347)). The compile-fail fixture `guest_substrate` is replaced by one asserting the acceptance; `unknown_substrate` asserts the refusal with the new list in its message.
 
+Note (2026-12-01): [#347](https://github.com/overdrive-sh/overdrive/issues/347) has landed. VM-launching families still stay `native`, because a result measured in a nested guest reflects nested virtualization, not the native launch path. Running them in a nested guest is tracked by [#392](https://github.com/overdrive-sh/overdrive/issues/392).
+
 ## Links
 
 - Interface contract: [feature delta, DDD-1](../../feature/guest-benchmark-substrate/feature-delta.md)

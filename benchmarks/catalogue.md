@@ -14,8 +14,9 @@ record's header; methodology version 1 applies to every row (see `methodology.md
 ## Guest benchmarks
 
 A family that launches VMs is not a guest benchmark: a guest benchmark runs in one guest the benchmark
-process launches, so a family that itself boots VMs stays native until nested virtualization for VM
-workloads exists (#347). `vm-lifecycle` is therefore a native benchmark.
+process launches, and a guest that launches VMs measures nested virtualization, not the native launch
+path. A family that itself boots VMs therefore stays native; running one in a nested guest is not
+offered yet (#392). `vm-lifecycle` is therefore a native benchmark.
 
 Measured on commit `36618cba7` (working tree dirty), kernel `7.0.0-38-generic`, host AMD EPYC 8024P,
 run `605495babcbab0f445b702c3`: `forwarded_round_trip_ns` p50 50,548 ns, p90 57,240, p95 62,338 and
