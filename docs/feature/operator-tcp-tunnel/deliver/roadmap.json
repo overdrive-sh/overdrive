@@ -296,21 +296,33 @@
       "steps": [
         {
           "id": "03-01",
-          "name": "Every session ending carries its classified END cause and exit status: AllocationEnded, GuestReset, guest clean close",
-          "description": "Conductor and CLI classify endings per C3 rules 4 and 5 and C6: the owner aborting the stream is END(AllocationEnded); a guest reset flushes the queued reply and ends END(GuestReset); a guest-initiated clean close is HALF_CLOSE then END(Completed) with exit 0 and no platform-fault message; a Service stop ends an open tunnel within 10 s of reaching Terminated.",
+          "name": "Allocation endings come from the owner's lease fact and every stop retires the lease first (DD-10, DD-11)",
+          "description": "Implement DD-10 and DD-11 (approved 2026-11-30): AllocationLeaseWatch and its constructors in core; GuestAllocationDial::watch_lease on the owner and OwnerDial; the handler takes the watch before the dial; the conductor selects on the watch even with no stream call pending and takes AllocationEnded whenever the lease is non-Active at the first terminal observation, keeping the guest's own cause otherwise; every stop arm in the action shim retires the guest-network lease before driver.stop. A Service stop then ends an open tunnel AllocationEnded within the bound, idle or mid-transfer.",
           "criteria": [
-            "a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_cause and the_owner_ending_the_stream_ends_the_session_with_the_allocation_ended_cause pass for their three seeds",
-            "stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause_within_the_bound, a_guest_that_closes_first_is_not_reported_as_a_platform_fault and a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause lose their markers and pass, with the C1 stderr lines and non-zero exit except for Completed",
-            "DISTILL gap 8: if a guest crash races AllocationEnded, the observed order is recorded to the orchestrator, not silently asserted around"
+            "tunnel_lease_watch.rs: all six watch_lease tests lose their markers and pass",
+            "guest_activation_acceptance.rs: the five 'retire the lease before driver.stop' stop-arm tests lose their markers and pass; stop_allocation_keeps_the_teardown_release_and_terminal_row_order keeps passing",
+            "tunnel_scripted.rs: the four DD-10 session tests (idle session, retired lease with no guest event, reset after retire, both halves closed after retire) lose their markers and pass; the existing reset/owner-ending tests keep passing",
+            "quint_tunnel_session.rs: service_stop_idle_session and service_stop_mid_transfer lose their markers and replay; the randomized #[quint_run] loses its #[ignore] and replays",
+            "Guest lane: operator_tunnel_teardown.rs::stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause, ::nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart and operator_tunnel_routing.rs::the_six_failure_classes_print_six_distinct_messages lose their markers and pass on 3 consecutive runs",
+            "No RED scaffold panic remains for watch_lease or AllocationLeaseWatch"
           ],
-          "test_file": "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
-          "scenario_name": "stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause_within_the_bound, a_guest_that_closes_first_is_not_reported_as_a_platform_fault, a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause; tunnel_scripted.rs::a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_cause, the_owner_ending_the_stream_ends_the_session_with_the_allocation_ended_cause",
-          "implementation_notes": "No tunnel-specific action in the stop path: the owner's existing abort is the ender (C6). ended_text is already real (CLI surface test passes); Completed is never displayed.",
+          "test_file": "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_lease_watch.rs",
+          "scenario_name": "tunnel_lease_watch.rs (6); guest_activation_acceptance.rs stop-arm tests (5); tunnel_scripted.rs DD-10 tests (4); quint_tunnel_session.rs service_stop_* (2) + randomized; operator_tunnel_teardown.rs / operator_tunnel_routing.rs stop tests (3)",
+          "implementation_notes": "How the owner learns of GuestAddressPool::retire is internal structure (crafter's choice; may change the owner's internal constructor). Audit every driver.stop site in action_shim. No sleeps/retries/heuristics. Sim watch_lease impls are built on the core constructors (test support).",
           "files_to_modify": [
-            "crates/overdrive-control-plane/src/tunnel/mod.rs",
-            "crates/overdrive-cli/src/commands/tunnel.rs",
+            "crates/overdrive-core/src/guest_transport/dial.rs",
+            "crates/overdrive-control-plane/src/guest_network/dial.rs",
+            "crates/overdrive-control-plane/src/guest_network.rs",
+            "crates/overdrive-control-plane/src/guest_network_composition.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/tunnel/session.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_lease_watch.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance.rs",
+            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs",
+            "crates/overdrive-control-plane/src/guest_network/quint_tunnel_session.rs",
             "crates/overdrive-cli/tests/integration/operator_tunnel_teardown.rs",
-            "crates/overdrive-control-plane/src/guest_network/owner_acceptance/tunnel_scripted.rs"
+            "crates/overdrive-cli/tests/integration/operator_tunnel_routing.rs"
           ],
           "depends_on": [
             "02-02"
