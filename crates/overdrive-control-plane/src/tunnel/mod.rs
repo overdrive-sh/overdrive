@@ -44,7 +44,10 @@ pub enum TunnelRefusal {
         observed: Vec<AllocState>,
     },
     /// `--alloc` names a row that is not a Running instance of this workload.
-    #[error("the named allocation is not a Running instance of this workload")]
+    #[error(
+        "the named allocation is not a Running instance of this workload; \
+         run `overdrive workload describe` to list its allocations"
+    )]
     AllocNotRunning,
     /// The owner answered `NotServing` or `NoSession`.
     #[error("the instance is not serving")]

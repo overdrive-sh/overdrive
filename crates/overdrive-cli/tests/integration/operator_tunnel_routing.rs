@@ -110,7 +110,6 @@ async fn a_tunnel_after_a_restart_lands_on_the_new_instance() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "the named allocation is not a Running instance of this workload")]
 async fn alloc_pins_one_instance_and_a_replaced_or_unknown_pin_is_refused() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-pin").await;
