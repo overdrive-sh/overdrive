@@ -153,8 +153,15 @@ module liveness_gate {
   // committed Stable is eventually committed (or stops being Running or supervised). Fairness: a Stable write that can
   // land lands.
   def pendingStable: bool = lv.rw and lv.sup and not(lv.committed)
+  // Fairness policy (design.md "Fairness only on Overdrive's own actions"): StableCommit is ServiceLifecycle's emission (re-issued on
+  // every evaluation while no Stable is committed, which is the retrying caller of the write, B1) plus the shim's observation write.
+  // The write lands or fails: that outcome is the store's. The premise `StoreLandsAWrite` is the explicit environment assumption
+  // A-STORE (README): a write retried for ever does land at some point (the store is Overdrive's own local observation store; a store
+  // that fails every write for ever is a broken node, no protocol rule helps, and the property is not claimed for it). The property
+  // is conditional on that premise by construction.
+  temporal StoreLandsAWrite = weakFair(StableCommit("landed"), (lv, conf_step))
   temporal StableEventuallyCommitted =
-    weakFair(StableCommit("landed"), (lv, conf_step)).implies(always(pendingStable.implies(eventually(not(pendingStable)))))
+    StoreLandsAWrite.implies(always(pendingStable.implies(eventually(not(pendingStable)))))
   val Safety: bool = and { LivenessOnlyAfterStable, NoLivenessStopBeforeStable, NoLivenessForEndedId, LivenessStreakStartsAtStable }
 
   // ------------------------------------------------------------------ named runs (critical scenarios)

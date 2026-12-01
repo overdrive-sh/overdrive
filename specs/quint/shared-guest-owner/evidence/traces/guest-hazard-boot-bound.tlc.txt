@@ -1,0 +1,151 @@
+State 1: <Initial predicate>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<>>
+/\ guest_bugNoBootBound_shared_guest_guest = 0
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<0, 0, 0>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 0
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 0
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 2: <guest_bugNoBootBound_shared_guest_Arrive line 447, col 3 to line 454, col 71 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<>>
+/\ guest_bugNoBootBound_shared_guest_guest = 0
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<0, 1, 0>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 0
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 0
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 3: <guest_bugNoBootBound_shared_guest_Arrive line 447, col 3 to line 454, col 71 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<>>
+/\ guest_bugNoBootBound_shared_guest_guest = 0
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<1, 1, 0>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 0
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 0
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 4: <guest_bugNoBootBound_shared_guest_Arrive line 447, col 3 to line 454, col 71 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<>>
+/\ guest_bugNoBootBound_shared_guest_guest = 0
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<1, 1, 1>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 0
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 0
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 5: <guest_bugNoBootBound_shared_guest_ElectBegin line 545, col 3 to line 554, col 78 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<>>
+/\ guest_bugNoBootBound_shared_guest_guest = 0
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 3
+/\ guest_bugNoBootBound_shared_guest_phase = <<1, 1, 2>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 0
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 0
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 6: <guest_bugNoBootBound_shared_guest_ElectTimeout line 497, col 3 to line 512, col 80 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<>>
+/\ guest_bugNoBootBound_shared_guest_guest = 0
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<1, 1, 15>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 0
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 0
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 7: <guest_bugNoBootBound_shared_guest_ElectBegin line 545, col 3 to line 554, col 78 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<>>
+/\ guest_bugNoBootBound_shared_guest_guest = 0
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 1
+/\ guest_bugNoBootBound_shared_guest_phase = <<2, 1, 15>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 0
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 0
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 8: <guest_bugNoBootBound_shared_guest_OwnerStarted line 560, col 3 to line 576, col 50 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<1>>
+/\ guest_bugNoBootBound_shared_guest_guest = 1
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<3, 1, 15>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 1
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 1
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 9: <guest_bugNoBootBound_shared_guest_Attached line 582, col 3 to line 594, col 50 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<1, 2>>
+/\ guest_bugNoBootBound_shared_guest_guest = 1
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<3, 3, 15>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 1
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 1
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 10: <guest_bugNoBootBound_shared_guest_ClientGone line 600, col 3 to line 647, col 82 of module guest_bugNoBootBound>
+/\ guest_bugNoBootBound_shared_guest_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ guest_bugNoBootBound_shared_guest_queue = <<2>>
+/\ guest_bugNoBootBound_shared_guest_guest = 1
+/\ guest_bugNoBootBound_shared_guest_execgen = 0
+/\ guest_bugNoBootBound_shared_guest_lock = 0
+/\ guest_bugNoBootBound_shared_guest_phase = <<6, 3, 15>>
+/\ guest_bugNoBootBound_shared_guest_inflight = 0
+/\ guest_bugNoBootBound_shared_guest_owners = 1
+/\ guest_bugNoBootBound_shared_guest_execs = 0
+/\ guest_bugNoBootBound_shared_guest_gen = 1
+/\ guest_bugNoBootBound_shared_guest_bad = {}
+/\ guest_bugNoBootBound_shared_guest_faults = 2
+/\ guest_bugNoBootBound_shared_guest_idleLoss = FALSE
+
+State 11: Stuttering

@@ -174,3 +174,21 @@ run = "owner_crash_then_new_owner_elected"
 backend = "evaluator"
 expect = "holds"
 ci = true
+
+[[check]]
+name = "guest-hazard-boot-bound"
+spec = "hazard/guest_hazards.qnt"
+main = "guest_bugNoBootBound"
+temporal = "EveryClientTerminates"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "guest-hazard-elect-bound"
+spec = "hazard/guest_hazards.qnt"
+main = "guest_bugNoElectBound"
+temporal = "EveryClientTerminates"
+backend = "tlc"
+expect = "violation"
+ci = true

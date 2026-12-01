@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "restart-generation",
-  "run_id": "1402664-1795912425.015",
-  "started": "2026-11-29T00:33:45.014833408Z",
-  "finished": "2026-11-29T00:35:20.936344064Z",
+  "run_id": "729296-1796125354.540",
+  "started": "2026-12-01T11:42:34.539515648Z",
+  "finished": "2026-12-01T11:44:25.111858432Z",
   "jobs": 16,
   "tools": {
     "quint": "0.32.0",
@@ -12,14 +12,14 @@
     "kernel": "7.0.0-38-generic"
   },
   "git": {
-    "head": "9f3c692c7cfcded6bc4dae1a61553e87ff6106d7",
+    "head": "82b5bcafe95e2812a361cc288e159b6787bbf421",
     "dirty": true
   },
   "inputs": {
     "checks.toml": "ad6cfcf76c63d7afe1ee7a0f565f5d07329608a6a98f9a06ac9c52da02c3a119",
     "hazard/restart_generation_hazards.qnt": "3eca02f4a2597fcc1e66ac2b65344770223aeb4e2792efd161106727abdb7a94",
     "restart_budget.qnt": "1dd686c4e07b3c3509848f98be20023aca4d66eb684fe53a654cf58199302f07",
-    "restart_generation.qnt": "6663c9ccaf584820621440515fc60b9bdfb8496f9c55387dea576451705eed69"
+    "restart_generation.qnt": "f3b7cfbd5f88d5e9c8c6bc2bf1ba264703a5128c55846922aba90488ec33d88e"
   },
   "checks": [
     {
@@ -34,16 +34,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 95.589,
+      "seconds": 108.707,
       "retry_seconds": 0.0,
-      "wall_seconds": 95.589,
+      "wall_seconds": 108.707,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "1fd591997026bae2a5c9298e031094d62e34cb363786f3851c6c1eddae1f1406",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "b05872ab225cd847bbfbe3a9af275411fcf8f00853090d5cba0e4897c445b641",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-live-replacement",
@@ -57,16 +57,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 49.589,
+      "seconds": 58.024,
       "retry_seconds": 0.0,
-      "wall_seconds": 49.59,
+      "wall_seconds": 58.024,
       "timeout_secs": 600,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "c17d3218e3ab4a030e5f8a07297517c2111573c101b77d4a6992218f81982f6d",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "1f919169dc37a5a3914bf2eb8497f4cee0f5957ca891bfe69e1ff9bedb051b24",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-live-prefail",
@@ -80,16 +80,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 10.359,
+      "seconds": 10.891,
       "retry_seconds": 0.0,
-      "wall_seconds": 10.359,
+      "wall_seconds": 10.891,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "f26a964941f62e3a85b347d297178c206b0bf01c31c3f4a5028654b3f2733f37",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "5c5661e92bef41020a1ddcc83d9fd11131335ed0a664df32c258637b228ea8f6",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-hazard-stamp-on-emit",
@@ -103,16 +103,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 13.662,
+      "seconds": 13.679,
       "retry_seconds": 0.0,
-      "wall_seconds": 13.663,
+      "wall_seconds": 13.68,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/rg-hazard-stamp-on-emit.tlc.txt",
       "condensed": "traces/rg-hazard-stamp-on-emit.txt",
       "failure_log": null,
-      "input_key": "c70a25ea837dffd7bc4576c2046c63cd7244b41398709355b60314a5b1f4c1da",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "64d8d8b75658183d0bdcc6cca233a7e343cd1c393426757303784cea25bcd211",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-hazard-prefail-no-row",
@@ -126,16 +126,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 14.407,
+      "seconds": 15.748,
       "retry_seconds": 0.0,
-      "wall_seconds": 14.407,
+      "wall_seconds": 15.748,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/rg-hazard-prefail-no-row.tlc.txt",
       "condensed": "traces/rg-hazard-prefail-no-row.txt",
       "failure_log": null,
-      "input_key": "0b6f717332d72f680a87f5a462b83a63b6ef7467fdd77996d401995c15d2a8fb",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "935c4fe506fd7ca76dadcac65c56469c48049c3937b65601a0ac9a7b18a61cff",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-hazard-refusal-charged",
@@ -149,16 +149,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 13.891,
+      "seconds": 17.3,
       "retry_seconds": 0.0,
-      "wall_seconds": 13.892,
+      "wall_seconds": 17.301,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/rg-hazard-refusal-charged.tlc.txt",
       "condensed": "traces/rg-hazard-refusal-charged.txt",
       "failure_log": null,
-      "input_key": "0c767fee586ecbd3c9fcbd17566490a303788275d17133068c2cd75ac12e3a6a",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "afc561d25d943eedcddc41705fa722d9d881e43ad8ff40855cae828346e08660",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-hazard-abandon-writes-no-row",
@@ -172,16 +172,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 13.642,
+      "seconds": 16.505,
       "retry_seconds": 0.0,
-      "wall_seconds": 13.642,
+      "wall_seconds": 16.505,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/rg-hazard-abandon-writes-no-row.tlc.txt",
       "condensed": "traces/rg-hazard-abandon-writes-no-row.txt",
       "failure_log": null,
-      "input_key": "8babc16a6ef583afc49852f6f620ef031534a3b88450a4e18835543458f985e0",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "5d5f1a660e55e78a251d437f6aee51fa99d585e1ab302429ccb14ed3b7ad0b29",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-hazard-abandoned-row-counts",
@@ -195,16 +195,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 13.134,
+      "seconds": 15.238,
       "retry_seconds": 0.0,
-      "wall_seconds": 13.134,
+      "wall_seconds": 15.239,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/rg-hazard-abandoned-row-counts.tlc.txt",
       "condensed": "traces/rg-hazard-abandoned-row-counts.txt",
       "failure_log": null,
-      "input_key": "d0754db03b7e44c70844b74589a04b00a7d4631fa87a7dc4ef6ab11b6007c5b3",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "b85d2feb75518c1fb0cdecbd3536cfd063cabe80af47d8086950ab03adbcfcf7",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-control-plane-crash-during-restart-launch-relaunches-once",
@@ -218,16 +218,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 24.553,
+      "seconds": 27.566,
       "retry_seconds": 0.0,
-      "wall_seconds": 24.553,
+      "wall_seconds": 27.566,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "119c0177c17b4fad95119c74d43eedc86b2818b133caa7cd4b0bc3e737ae0d11",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "b31f4c73ab991d82d7711e8ae2b0bc01d06d11753c052eb171de6cb0de19aed5",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-second-restart-loses-launch-then-one-placement",
@@ -241,16 +241,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 22.529,
+      "seconds": 25.787,
       "retry_seconds": 0.0,
-      "wall_seconds": 22.529,
+      "wall_seconds": 25.787,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "5cf7404113024e4d848126597065f4884feb2731add326b44481a05236ae00b0",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "8b292d2c82f10204a9fe32ae173860683886164cf7c9494cd4ac74e3979e370a",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-resume-while-running-stops-and-replaces",
@@ -264,16 +264,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.528,
+      "seconds": 3.598,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.528,
+      "wall_seconds": 3.598,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "5c91ec25d0e4445e87971f9c15fbb8e4ab827ba0ea758ed24033dd034d53c15c",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "1dfd41b65d41ab596917dc60dabd80cf214b50d59c723a3d6418c187939f7e90",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-restart-of-exhausted-workload-relaunches-uncharged",
@@ -287,16 +287,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 55.908,
+      "seconds": 62.246,
       "retry_seconds": 0.0,
-      "wall_seconds": 55.908,
+      "wall_seconds": 62.247,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "c17c82e3640372df07cb4f40652f131301a64034ef3144cec9fe6c0480d9ea9c",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "f6946dda9acd1512fb1d68100a27858f6d12c8a8847e3a7a348f61c106d28ef0",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-generation-replacement-forgives-predecessor-failure",
@@ -310,16 +310,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 61.969,
+      "seconds": 63.999,
       "retry_seconds": 0.0,
-      "wall_seconds": 61.969,
+      "wall_seconds": 63.999,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "99cdf82a38a47cbd02530afaa9f908b1cd6c43751667176ab057a3d14d5bf565",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "ff0220b09acfc3cdc3327853a433e37fe56a0803d0bc57e4cac09cb15e580055",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-persistent-prelaunch-failure-ends-in-backoff-exhausted",
@@ -333,16 +333,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.56,
+      "seconds": 4.13,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.56,
+      "wall_seconds": 4.13,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "cfcb700a764a879ac85025e88f265e43f662e78002c43a63c5d63ca7003f0cbd",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "3d883c13487fb0747a53ba24874f3c21411e9ffdaf7e9f7ded87c83102514e22",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-transient-prelaunch-failure-recovers",
@@ -356,16 +356,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.56,
+      "seconds": 4.13,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.56,
+      "wall_seconds": 4.13,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "a9dd779d5bedcbf8acca495d49a754df46cee81b19b59a8893dded34ba1b781b",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "a7005db3a20311d2d0e0649a7afa719e8bad2f0bd18adc0fc23c65b730b0b9b6",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-admission-refusal-leaves-no-row-and-waits-for-capacity",
@@ -379,16 +379,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.534,
+      "seconds": 3.87,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.535,
+      "wall_seconds": 3.87,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "29fd417dc017e3668fe9db2f1c2ca0a099668a3e22825b54679a0f434e96df30",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "fe226dda0fc68879ca5c0828dc96fe633f285bfd8945a970616d94d7cabafc66",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-restart-of-completed-job-does-nothing-and-issues-no-id",
@@ -402,16 +402,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 32.903,
+      "seconds": 34.62,
       "retry_seconds": 0.0,
-      "wall_seconds": 32.903,
+      "wall_seconds": 34.62,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "3f709a2bbf3116316c1b40782c2ae09805a844062a4f90b8862db34e202fa406",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "a2f3b022fb248aba58f4d0d60674b9324e0be1215b51325d705d888005f8bef3",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-resume-of-stopped-job-does-nothing-and-issues-no-id",
@@ -425,16 +425,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.779,
+      "seconds": 3.578,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.779,
+      "wall_seconds": 3.578,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "48b6f1a510dfac2ebde63a15cf845082868b6e21a5d1344185cc845b08f8e1aa",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "db26270bcb4155946373035af45784b8f5c98b1ca8c2cbaa603c93f65602f630",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-crash-restart-abandoned-by-operator-restart-forgives-the-crash",
@@ -448,16 +448,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 22.779,
+      "seconds": 24.414,
       "retry_seconds": 0.0,
-      "wall_seconds": 22.779,
+      "wall_seconds": 24.414,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e3767e3a66f0c1825d1fc20d5e12ecfa1e7da77a9d0399eeff7cc03c3ea16487",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "226c51f3f923398f43a3c2bdc4c5fb4378f0ecc58041f2288a7b1671605b019c",
+      "run_id": "729296-1796125354.540"
     },
     {
       "name": "rg-run-consecutive-abandoned-launches-charge-the-crash-once",
@@ -471,16 +471,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.787,
+      "seconds": 4.852,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.787,
+      "wall_seconds": 4.852,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "f3186405f878b7683cf21ee2a088f2bb47a2a247883bedacbecb0b92446a5d03",
-      "run_id": "1402664-1795912425.015"
+      "input_key": "3a8175ac849423b49ecc2f86ae465a185ba1bb79aed9695aa37e3b6a71890939",
+      "run_id": "729296-1796125354.540"
     }
   ]
 }

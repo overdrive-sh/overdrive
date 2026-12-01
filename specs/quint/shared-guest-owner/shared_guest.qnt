@@ -39,8 +39,20 @@
  *       and IdleElapsed; hazard `orphan` removes it.
  *   A-2 the exec/boot/lost outcomes are environment choices; a test exec that fails is a nonzero exit.
  *   A-3 a nextest retry is a NEW client (a fresh client id), not a re-run of a finished one.
- *   A-4 Fault budget: OwnerCrash and GuestLost together occur at most FAULTS times (finite faults are the
- *       fairness precondition of the progress property).
+ *   A-4 Fault budget: OwnerCrash and GuestLost together occur at most FAULTS times. Environment assumption,
+ *       justified: the progress property claims that every client ends once faults stop. A persistent crash of
+ *       the owner or guest defeats any progress claim by a client that is repeatedly elected out (the code gives
+ *       a client ATTACH_ATTEMPTS = 2 connection attempts, shared.rs:221, and an exec in flight when the owner or
+ *       guest is lost ends with a typed outcome, so a client attached to a faulting owner still terminates; only
+ *       a client that never reaches an owner can be starved, and that needs the node itself to be broken).
+ *
+ *   FAIRNESS (design.md "Fairness only on Overdrive's own actions"): weak fairness is given only to the owner's
+ *   accept of a client (Attached), the client's own election step (ElectBegin, a flock taken when free) and the
+ *   three Overdrive deadlines: ElectTimeout (the elector's wait for the owner's socket, SCRIPTED_BOOT_BOUND =
+ *   60 s, shared.rs:389), BootBound (the guest's READY wait, READY_BOUND = 60 s, guest_lane.rs:133, :564-578)
+ *   and ExecBound. The guest's boot result (BootFinished), an exec's end (ExecFinished), the owner process
+ *   becoming connectable (OwnerStarted) and a client's arrival (Arrive) get none: the guest and the spawned owner
+ *   may never act, and each wait on them ends at a deadline above.
  *   A-5 election, owner start and attach are atomic w.r.t. the owner's own state (OwnerStarted registers the
  *       owner and enqueues the electing client in one step).
  *   A-6 a client connecting at the instant the owner exits idle sees the connection fail and re-arrives once
@@ -61,14 +73,14 @@ module shared_guest_conf {
   type ConfStep =
     | Init
     | Arrive({ c: int }) | ElectBegin({ c: int }) | OwnerStarted({ c: int })
-    | OwnerCrash
+    | OwnerCrash | ElectTimeout({ c: int }) | BootBound
     | Attached({ c: int }) | ClientGone({ c: int }) | BootFinished({ ok: bool })
     | ExecFinished({ pass: bool }) | GuestLost | ExecBound | IdleElapsed
 }
 
 module shared_guest {
   import shared_guest_conf.ConfStep from "./shared_guest"
-  const OFF: Set[str]   // rules off: "noLock" "noSerial" "noTaint" "orphan" "cancelOnDisconnect" "noBound" "idleAnyTime"
+  const OFF: Set[str]   // rules off: "noLock" "noSerial" "noTaint" "orphan" "cancelOnDisconnect" "noBound" "idleAnyTime" "noBootBound" "noElectBound"
   const REC: bool       // true on the runs' mains: conf_step records the action taken
   const ENV: bool       // true: environment actions enabled; false: the conformance instance (owner already started)
 
@@ -86,6 +98,7 @@ module shared_guest {
   val FAIL = 11
   val LOST = 12      // GuestLost
   val BOOTFAIL = 13
+  val ELECTFAIL = 15 // the elector's wait for the owner's socket ended at its bound
   val OWNERLOST = 14
   val BOUND = 16     // the exec bound ended the exec
 
@@ -191,6 +204,12 @@ module shared_guest {
     commit({ ...ph(cur, c, STARTING), lock: if (OFF.contains("noLock")) cur.lock else c },
       variant("ElectBegin", { c: c })),
   }
+  // ELECT-BOUND: the elector waited SCRIPTED_BOOT_BOUND for the owner's socket and gives up with an error (shared.rs:389); its
+  // election lock closes with it. Switched off by the hazard `noElectBound` (the elector then waits for ever).
+  action ElectTimeout(c: int): bool = all {
+    ENV, not(OFF.contains("noElectBound")), cur.phase.get(c) == STARTING,
+    commit({ ...ph(cur, c, ELECTFAIL), lock: if (cur.lock == c) 0 else cur.lock }, variant("ElectTimeout", { c: c })),
+  }
   // the elected client has started the detached owner, releases the lock and connects: the owner handles the
   // elector's attach (enqueue) and drives
   action OwnerStarted(c: int): bool = all {
@@ -226,6 +245,15 @@ module shared_guest {
       commit(drive({ ...ph(cur, cur.queue.head(), BOOTFAIL), guest: 0, queue: cur.queue.tail() }),
         variant("BootFinished", { ok: ok }))
     else commit({ ...cur, guest: 0 }, variant("BootFinished", { ok: ok })),
+  }
+  // BOOT-BOUND: the guest sent no READY within READY_BOUND (guest_lane.rs:564-578): an Overdrive deadline, the same effect as a
+  // failed boot (the head client gets BootFailed, the owner stays with no guest). Switched off by the hazard `noBootBound`.
+  action BootBound = all {
+    not(OFF.contains("noBootBound")),
+    cur.owners > 0, cur.guest == 1,
+    if (cur.queue.length() > 0)
+      commit(drive({ ...ph(cur, cur.queue.head(), BOOTFAIL), guest: 0, queue: cur.queue.tail() }), variant("BootBound", ()))
+    else commit({ ...cur, guest: 0 }, variant("BootBound", ())),
   }
   // the in-flight exec finished (pass or nonzero exit); a failed or detached exec taints the generation
   // (D-TAINT): the guest is discarded; hazard noTaint keeps it Ready
@@ -268,17 +296,18 @@ module shared_guest {
     commit({ ...ownerDown(cur, not(OFF.contains("orphan"))), faults: cur.faults - 1 }, variant("OwnerCrash", ())),
   }
 
-  // fairness set: no ExecFinished (a hung exec may never finish); ExecBound ends it
+  // fairness set (Overdrive's own actions only): no Arrive, OwnerStarted, BootFinished or ExecFinished (the guest, the spawned
+  // owner and the exec may never act); BootBound, ElectTimeout and ExecBound end those waits
   action Progress = {
     nondet c = CL.oneOf()
     nondet b = Set(true, false).oneOf()
-    any { Arrive(c), ElectBegin(c), OwnerStarted(c), Attached(c), BootFinished(b), ExecBound }
+    any { ElectBegin(c), ElectTimeout(c), Attached(c), BootBound, ExecBound }
   }
   action step = {
     nondet c = CL.oneOf()
     nondet b = Set(true, false).oneOf()
     any { Arrive(c), ElectBegin(c), OwnerStarted(c), Attached(c),
-          ClientGone(c), BootFinished(b), ExecFinished(b), GuestLost, ExecBound, IdleElapsed,
+          ClientGone(c), BootFinished(b), ExecFinished(b), GuestLost, ExecBound, BootBound, ElectTimeout(c), IdleElapsed,
           OwnerCrash }
   }
 

@@ -242,7 +242,7 @@ was read in full — an attached socket's bytes are payload), `NoAdmitWhenClosed
 `GuestSessionOfCurrentLaunch` (D-UP-8: the session the guest holds belongs to the running launch).
 Temporal, under the fairness policy below: `SessionConnectionsResolve` (D18a, ATTR-LIVE-CLAIM; every control connection that reaches the host is resolved, and a dead session's loss is processed; checked on instance `sess`: two control connections and two launches, no guest-opened flows and no dial slots, because the property mentions sessions only and the full `core` instance exceeded 900 s in TLC liveness checking; the instance takes its steps from `sessStep`), `BeaconConnectionsResolve` (ADR-0157; the same for beacon connections) and `ActivationAttemptEnds` (ACT-1, below).
 
-**Fairness policy (user ruling 2026-11-30).** A liveness property may assume weak fairness only of actions Overdrive controls: the host's accept / read / loss-processing steps, the shim's own steps, Overdrive's timers and deadlines, the delivery of its own supersession signal. The guest's actions, the VMM's exit, quiescence's start and end, a workload's or an operator's act have no fairness and may never happen. Three properties held only under guest fairness and are retired: `SessionBecomesLive` and `ReadyReleased` (a guest that never connects never gets a session or a READY released) and `GuestHalfEnds` (the guest's teardown of V_g on the host's close is assumption K-A4 plus guest software). The first two are replaced by the host-resolution properties above; their teeth are `owner-flows-hazard-dead-loss-unprocessed` and `owner-flows-hazard-beacon-read-stalls`; the beacon claim hazard (ADR-0157, D-UP-9) now fails `BeaconCurrentLaunch`. The same ruling retired `udp_slots`' `ReleasedSlotBecomesFree` (it needed the guest owner's audit tick and release report), removed `OrphanExit` fairness from `cid_lease`'s `EventuallyPlaced`, and removed the far reader's reads from `fwd_safe`'s fairness (`EveryUnitDelivered` and `StalledPairResumes` are restated on the forwarder's side; `SocketEndYieldsRecord` excepts an end that waits behind a unit a full target holds). `fwd_pair`'s liveness properties still carry reader, guest-Abort and writer fairness; see the findings.
+**Fairness policy (user ruling 2026-11-30).** A liveness property may assume weak fairness only of actions Overdrive controls: the host's accept / read / loss-processing steps, the shim's own steps, Overdrive's timers and deadlines, the delivery of its own supersession signal. The guest's actions, the VMM's exit, quiescence's start and end, a workload's or an operator's act have no fairness and may never happen. Three properties held only under guest fairness and are retired: `SessionBecomesLive` and `ReadyReleased` (a guest that never connects never gets a session or a READY released) and `GuestHalfEnds` (the guest's teardown of V_g on the host's close is assumption K-A4 plus guest software). The first two are replaced by the host-resolution properties above; their teeth are `owner-flows-hazard-dead-loss-unprocessed` and `owner-flows-hazard-beacon-read-stalls`; the beacon claim hazard (ADR-0157, D-UP-9) now fails `BeaconCurrentLaunch`. The same ruling retired `udp_slots`' `ReleasedSlotBecomesFree` (it needed the guest owner's audit tick and release report), removed `OrphanExit` fairness from `cid_lease`'s `EventuallyPlaced`, and removed the far reader's reads from `fwd_safe`'s fairness (`EveryUnitDelivered` and `StalledPairResumes` are restated on the forwarder's side; `SocketEndYieldsRecord` excepts an end that waits behind a unit a full target holds). `fwd_pair` drops the same fairness (2026-12-01): the far reader, the dialer holder's end read, the writers and the guest owner's handling of `Abort { flow }` (`canGuestAbort`) are out of `sysEnabled`. `EveryUnitDelivered` and `CleanHalfCloseCompletes` are restated to the forwarder's hand-off to the TCP target (`dstEnd == "clean"` for the FIN), with the stall at a full target (`heldAtFullTarget`) as the exception; `EveryEndResolves` and `EndedHalfFlowResolves` except the guest side while `Abort { flow }` is written and unhandled (`guestAbortSent`); `GuestPairEndsAfterOwnerAbort` becomes the safety invariant `OwnerAbortWritesGuestAbort`; `StalledSenderIsBlocked` becomes the safety invariant `StalledSenderBounded`. The hazards keep their properties (`fwd-pair-hazard-shutdown-on-callback-delivery` still violates `EveryUnitDelivered`: the stranded unit is in the vsock with an empty target). Findings: the first checks of `EveryEndResolves` and `EndedHalfFlowResolves` without the exception FAILED: a host half refused `HalfEnded` leaves the guest half unattached with `Abort { flow }` written, and only the guest owner's handling of it ends the guest half. The host never waits for that handling (`dial.rs` `run_dial` returns after `sender.send(ControlMessage::Abort { flow })`, `crates/overdrive-control-plane/src/guest_network/dial.rs:379`, under the 3 s `GUEST_DIAL_PAIRING_DEADLINE`, `:291`), and the guest owner bounds its own unattached flows with `accepted.deadline` / `datagrams.deadline` (`crates/overdrive-init/src/guest_flow/owner.rs:209-210`, set at `:508`, `:802`) and the VM's end. No unbounded wait on the Overdrive side was found; the guest owner's deadline is the guest's timer, so it has no fairness here and `CloseUnattached` stays a fault action under `FMAX`.
 
 ### ACT-1: the shim's activation attempt (instance `att`)
 
@@ -418,16 +418,28 @@ release, or the far receiver's when it is full, as for any UDP socket — never 
 (EV-DGRAM D1: a live pair whose vsock peer ended its direction with the head frame incomplete is aborted
 `FrameInvalid` by its next run, or by `FwdErr` when an error is pending; it is the rule's state form, and its teeth
 in time are `EveryEndResolves` on `dlive`). Temporal (instance
-`live`; `StalledSenderIsBlocked` on `stall`; `EveryEndResolves` also on `dlive`, where a datagram pair whose peer
-ended its direction is due to end): `EveryUnitDelivered`, `EveryEndResolves` (every pair ends after both
-clean ends or at an abort and its owner reads the record, unless a reader stalls), `CleanHalfCloseCompletes`,
-`StalledSenderIsBlocked` (while a reader stopped, its writer — writing as fast as it can — is eventually unable to
-send; its bound is `QueuesWithinBounds`), `EndedHalfFlowResolves` (T-4, on `live`: a refused flow is closed at both
-owners) and, on the watch liveness instance `wlive` (1 unit `gh`, none `hg`), `GuestPairEndsAfterOwnerAbort` (T-5) and
-`GuestPairEndsAfterHolderDrop` (T-6).
+`live`; `StalledSenderBounded` on `stall`; `EveryEndResolves` also on `dlive`, where a datagram pair whose peer
+ended its direction is due to end), with fairness only of the forwarder's and the owners' own steps (below):
+`EveryUnitDelivered` (a unit written is handed to its TCP target by the forwarder, unless the flow is cut or stalled or
+the unit waits at the vsock behind a full target, which drains only when the far reader reads: `heldAtFullTarget`),
+`EveryEndResolves` (every pair ends after both clean ends or at an abort and its owner reads the record, unless a reader
+stalls, a unit waits behind a full target, or, for the guest side, the host's `Abort { flow }` is written and the guest
+owner has yet to handle it), `CleanHalfCloseCompletes` (a writer's FIN is forwarded to its target as a FIN: `dstEnd`),
+`EndedHalfFlowResolves` (T-4, on `live`: a refused flow is closed at the host owner and the guest owner is told),
+and, on the watch liveness instance `wlive` (1 unit `gh`, none `hg`), `GuestPairEndsAfterHolderDrop` (T-6). Two
+properties are safety invariants: `StalledSenderBounded` (a writer ahead of its stopped reader by more than the pipeline
+holds, `2W + C`, is blocked: the bounded-buffer form of the retired `StalledSenderIsBlocked`, whose `fairWrite` premise
+made the writer fair) and `OwnerAbortWritesGuestAbort` (T-5, on `wlive`: the owner's abort of a held stream writes
+`Abort { flow }` in its own step while the session is live; replaces `GuestPairEndsAfterOwnerAbort`, which needed the
+guest owner's handling of that message).
 
 Fairness is stated as the state formula `eventually(always(not(sysEnabled)))`, where `sysEnabled` is the disjunction
-of the guard predicates the system actions are built on (`canAttach`, `canHop0S`, …). Every action of these
+of the guard predicates the system actions are built on (`canAttach`, `canHop0S`, …). It covers the owners' attach and
+record reads and every forwarder run and callback; it does NOT cover the far reader's reads, the dialer holder's end
+read, the writers, a reader's choice to stop, or the guest owner's handling of `Abort { flow }` (user ruling 2026-11-30,
+`.claude/rules/design.md` § "Fairness only on Overdrive's own actions"). The guest forwarder's callbacks stay in the
+fairness: they run whenever the guest kernel runs, and the VM's end (`VmmExit`, an environment fault) bounds them.
+The guest owner's attach and record read are also still counted as the owner's own steps (open point in the findings). Every action of these
 instances can occur only finitely often, so every behaviour ends in stuttering, and weak fairness of each system
 action is then equivalent to that formula; stated through `weakFair`, TLC's liveness mode evaluated the enabledness of
 every action in every state at about 1,000 states a minute.
@@ -846,7 +858,7 @@ Each point below is a rule the design pins and the model encodes.
     the VMM exited) is the `VmStop` path (`VmExitDuringDialReturnsUnreachableReset`, no message); any other
     `HalfEnded` end of V_h before the request is `HostAbortAccept(h)` (`Unreachable { errno }`, `Abort { flow }` while
     the session is live).
-21. T-5 (`GuestPairEndsAfterOwnerAbort`): `fwd_pair`'s only session-down state is the VM's end (`VmmExit`), after which
+21. T-5 (`OwnerAbortWritesGuestAbort`): `fwd_pair`'s only session-down state is the VM's end (`VmmExit`), after which
     the guest side is gone; a lost session aborts every flow on both sides, which `owner_flows` checks
     (`SessionLossAbortsDialOnBothSides`, `GuestFlowsDoNotOutliveSession`).
 22. F-S1 (EVMOD-SWEEP, ADR-0180; `fwd_safe`): the orphan sweep stores `peer_shutdown = SHUTDOWN_MASK` before
@@ -876,7 +888,7 @@ Each point below is a rule the design pins and the model encodes.
 
 - Instances: besides `pair_ok`, `pair_dgram` and `pair_conf`, `fwd_pair` has `pair_watch` (the dial), `pair_live`
   (liveness), `pair_wlive` (the watch's liveness), `pair_dlive` (the datagram liveness) and `pair_stall`
-  (`StalledSenderIsBlocked`), because the stream instance with every fault exceeds TLC's budget and TLC's liveness mode
+  (`StalledSenderBounded`), because the stream instance with every fault exceeds TLC's budget and TLC's liveness mode
   is far slower per state (§ *Modules*, coverage note). Windows and credits are one unit; the datagram credit is three
   items, the largest frame.
 - Hazard files: every `fwd_pair` hazard wrapper imports one instance when the imported model's compiled size would
@@ -982,8 +994,7 @@ and `lease_conf_three` (D-18), which carry one run each and no invariant that se
 | `fwd-safe-hazard-ctl-abort-no-queue` | `safe_liveCtlAbortNoQueue` | rule 4 / EVMOD-REC off: OVD_FWD_ABORT does not queue the work item | `RequestedAbortEnds` |
 | `fwd-safe-hazard-end-split-no-requeue` | `safe_liveEndSplitNoRequeue` | § Order of a pair's end off: the end stops after the unhook and does not requeue for its record and free | `EndProducesRecord` |
 
-Properties with no hazard of their own: `StalledSenderIsBlocked` (a writer of a bounded stream always ends unable to
-write, whatever the forwarder does; the bound it stands for is `QueuesWithinBounds`) and `CleanHalfCloseCompletes`.
+Properties with no hazard of their own: `StalledSenderBounded` (the pipeline's capacity is the model's kernel-buffer assumption, `QueuesWithinBounds`; nothing Overdrive does lifts it), `OwnerAbortWritesGuestAbort` and `CleanHalfCloseCompletes`.
 The ordering invariants over several units or datagrams (`DeliveredIsInOrderPrefix`, `DatagramsOnceInOrder`,
 `FrameNeverSplitAcrossDatagrams`) are vacuous on the one-unit and one-datagram instances; they are checked exhaustively
 on the middle-sized instance `pair_mid` (2 units and 2 datagrams in one direction, one fault) and along the named runs

@@ -108,7 +108,8 @@
  *   - Watch record before wake (EVMOD-STREAM-END; EV-END change 3): the watch's callbacks (VCtl, FwdErr) queue the record and then call
  *     the original callback (the holder's wakeup) in the same step (`gh.woken`).
  *   - Writers (Write, Fin), readers (Read, ReadEof, ShutRd) and resets (TcpRst, HolderDrop, VmmExit, UdpErr,
- *     UdpBlock) are the environment. Readers are NOT fair: a reader may stop for ever or shut only its read side.
+ *     UdpBlock) are the environment. Readers and writers are NOT fair (no fairness on any environment action, and none on
+ *     the guest owner's handling of Abort { flow }): a reader may stop for ever or shut only its read side, a writer may never write.
  *   - Instances (CFG): "ok" (stream; one unit each way), "watch" (a dial; one unit each way),
  *     "live" (stream; one unit each way: the liveness instance), "stall" (stream; gh 4 units — more than the pipeline
  *     holds, so a stopped reader blocks its writer — hg none, no fault), "dgram" (one datagram each way), "dlive" (gh 1
@@ -1295,31 +1296,33 @@ module fwd_pair {
   val MidSafety: bool = if (mode == "dgram") DgramSafety else Safety
 
   // ------------------------------------------------------------------ liveness (TLC, instance "live")
-  // Weak fairness of the system: the owners' attach and record reads, every forwarder run and callback, and the
-  // readers' reads — NOT a reader's choice to stop (a reader that shut its read side is a stall the design allows).
-  // Every action of the model can be taken only finitely often on these instances (bounded units, packets, faults
-  // and records; the datagram send-buffer toggles are not on them), so every behaviour ends in stuttering, and weak
-  // fairness of the system actions is then equivalent to the state formula "eventually, always, none of them is
-  // enabled". `sysEnabled` is the disjunction of the guards the actions themselves are built on. (Stated through
-  // `weakFair`, TLC evaluates the enabledness of every action per state in its liveness mode, about 1,000 states a
-  // minute here.)
+  // Weak fairness of Overdrive's own steps only (user ruling 2026-11-30, `.claude/rules/design.md` § "Fairness only on
+  // Overdrive's own actions"): the owners' attach and record reads, every forwarder run and callback. NOT the far
+  // reader's reads (`canReadAny`, `canReadEof`: a workload), NOT the dialer holder's end read (`canHolderEnd`), NOT the
+  // writers' writes, NOT a reader's choice to stop, and NOT the guest owner's handling of Abort { flow } (`canGuestAbort`:
+  // a guest that never reads its control session never acts). Every action of the model can be taken only finitely often
+  // on these instances (bounded units, packets, faults and records; the datagram send-buffer toggles are not on them), so
+  // every behaviour ends in stuttering, and weak fairness of the system actions is then equivalent to the state formula
+  // "eventually, always, none of them is enabled". `sysEnabled` is the disjunction of the guards the actions themselves
+  // are built on. (Stated through `weakFair`, TLC evaluates the enabledness of every action per state in its liveness
+  // mode, about 1,000 states a minute here.)
   val sysEnabled: bool = or {
     SIDES.exists(s => canAttach(cur, s) or canAttachHook(cur, s) or canTakeEnd(cur, s) or canFwdErr(cur, s)),
-    canGuestAbort(cur),
     DIRS.exists(d => or {
       canHop0S(cur, d), canHop0D(cur, d), canHop1S(cur, d), canHop1D(cur, d), canHopEnd0(cur, d), canHopEnd1(cur, d),
-      canUnclassifiedEof(cur, d),
-      canVCtl(cur, d), canReadAny(cur, d), canReadEof(cur, d), canHolderEnd(cur),
+      canUnclassifiedEof(cur, d), canVCtl(cur, d),
     }),
   }
   temporal fair = eventually(always(not(sysEnabled)))
-  // ... and the writers writing as fast as they can
-  temporal fairWrite = eventually(always(not(sysEnabled or DIRS.exists(d => canWriteS(cur, d)))))
   val stalled: bool = DIRS.exists(d => dir.get(d).shutRd)
   def cutOff(d: str): bool = or {
     stalled, dir.get(d).rst, dir.get(d).loss, ep.get(dstOf(d)) != "alive", not(vmUp),
     SIDES.exists(s => pr.get(s).out == "aborted"),
   }
+  // a unit waits at the vsock for room in a full TCP target: it moves on only when the far reader reads, which nothing
+  // promises (the reader is the workload's, with no fairness). Every stall of the forwarder's pipeline ends here:
+  // the source queue is blocked behind a full vsock, which is blocked behind this
+  def heldAtFullTarget(d: str): bool = dir.get(d).q1.length() > 0 and dir.get(d).q2.length() >= W
   def resolved(s: str): bool = or {
     pr.get(s).rec == "read", pr.get(s).byRel, pr.get(s).ph.in(Set("gone", "refused")), ctx.get(s) != "open",
     pr.get(s).cgen != gen.get(s),
@@ -1329,41 +1332,55 @@ module fwd_pair {
     DIRS.forall(d => dir.get(d).wfin), errPending(cur, s), pr.get(s).ph == "ended", DIRS.exists(d => dir.get(d).loss),
     mode == "dgram" and vs.get(s).ps.contains("S"),
   }
-  // every unit written is eventually delivered, unless the flow is cut or stalled
+  // every unit written is eventually handed to its TCP target by the forwarder, unless the flow is cut or stalled, or the
+  // unit waits behind a full target (the far reader's read is the environment's: not part of the promise)
   temporal EveryUnitDelivered = fair.implies(and {
-    always((inflight("gh") > 0).implies(eventually(inflight("gh") == 0 or cutOff("gh")))),
-    always((inflight("hg") > 0).implies(eventually(inflight("hg") == 0 or cutOff("hg")))),
+    always((dir.get("gh").q0.length() + dir.get("gh").q1.length() > 0).implies(
+      eventually(dir.get("gh").q0.length() + dir.get("gh").q1.length() == 0 or cutOff("gh") or heldAtFullTarget("gh")))),
+    always((dir.get("hg").q0.length() + dir.get("hg").q1.length() > 0).implies(
+      eventually(dir.get("hg").q0.length() + dir.get("hg").q1.length() == 0 or cutOff("hg") or heldAtFullTarget("hg")))),
   })
   // every pair ends — after both clean ends or at an abort — and its owner reads its record (or the context is
-  // released), unless a reader stalls
+  // released), unless a reader stalls or a unit waits behind a full target. The guest side also ends when the guest owner
+  // handles the host's Abort { flow } (`guestAbortSent`, written by the host's refusal or abort): that handling is the
+  // guest's and has no fairness, so for the guest side the promise is that the host wrote it, in the same step
   temporal EveryEndResolves = fair.implies(and {
-    always(endDue("g").implies(eventually(resolved("g") or stalled))),
-    always(endDue("h").implies(eventually(resolved("h") or stalled))),
+    always(endDue("g").implies(eventually(resolved("g") or stalled or DIRS.exists(d => heldAtFullTarget(d)) or guestAbortSent))),
+    always(endDue("h").implies(eventually(resolved("h") or stalled or DIRS.exists(d => heldAtFullTarget(d))))),
   })
-  // a writer's FIN reaches its reader as end-of-stream, unless the flow is cut or stalled
+  // a writer's FIN is forwarded to its target as a FIN (the forwarder's half; the reader's read of it is the
+  // environment's), unless the flow is cut or stalled or a unit waits ahead of it behind a full target
   temporal CleanHalfCloseCompletes = fair.implies(and {
-    always(dir.get("gh").wfin.implies(eventually(dir.get("gh").eof or cutOff("gh")))),
-    always(dir.get("hg").wfin.implies(eventually(dir.get("hg").eof or cutOff("hg")))),
+    always(dir.get("gh").wfin.implies(eventually(dir.get("gh").dstEnd == "clean" or cutOff("gh") or heldAtFullTarget("gh")))),
+    always(dir.get("hg").wfin.implies(eventually(dir.get("hg").dstEnd == "clean" or cutOff("hg") or heldAtFullTarget("hg")))),
   })
-  // T-4: a flow whose attach was refused HalfEnded is closed at both owners
+  // T-4: a flow whose attach was refused HalfEnded is closed at the host owner, and the guest owner is told: Abort { flow }
+  // is written (`guestAbortSent`), the guest owner's handling of which has no fairness (its own deadlines bound the guest's
+  // flow: owner.rs `accepted.deadline`)
   temporal EndedHalfFlowResolves = fair.implies(
-    always(SIDES.exists(s => attRes.get(s) == "halfEnded").implies(eventually(resolved("g") and resolved("h")))))
+    always(SIDES.exists(s => attRes.get(s) == "halfEnded").implies(eventually(resolved("h") and (resolved("g") or guestAbortSent)))))
   // the guest pair has ended (or the VM is gone, or its attach was refused)
   val guestEnded: bool = pr.get("g").ph.in(Set("ended", "refused", "gone"))
-  // T-5: after the owner's abort of a watched stream the guest pair ends (by Abort { flow } while the session is
-  // live, else by the holder's close)
-  temporal GuestPairEndsAfterOwnerAbort = fair.implies(always(strmAbort.implies(eventually(guestEnded))))
-  // T-6: after the holder's drop the guest pair ends
+  // T-5 (WATCH-ABORT, EVMOD-STREAM-ABORT), restated on Overdrive's side: the owner's abort of a held stream ends the guest
+  // pair only through Abort { flow } and the guest owner's handling of it (the owner leaves V_h to its holder), and
+  // nothing promises that handling. What the host owes is the write, in the abort's own step, while the session is live: no
+  // host wait follows it. A VMM exit or the context's release ends the guest pair by itself.
+  val OwnerAbortWritesGuestAbort: bool =
+    strmAbort.implies(guestAbortSent or guestEnded or not(vmUp) or ctx.get("g") != "open")
+  // T-6: after the holder's drop the guest pair ends (V_h's close reaches the guest forwarder as 0x3, and a dial future's
+  // drop also writes Abort { flow }); the property rests on the forwarder's steps
   temporal GuestPairEndsAfterHolderDrop = fair.implies(always(gh.dropped.implies(eventually(guestEnded))))
-  // while a reader has stopped, its writer — writing as fast as it can — is eventually unable to send
-  def canWrite(d: str): bool = canWriteS(cur, d)
-  temporal StalledSenderIsBlocked = fairWrite.implies(and {
-    always(dir.get("gh").shutRd.implies(eventually(not(canWrite("gh"))))),
-    always(dir.get("hg").shutRd.implies(eventually(not(canWrite("hg"))))),
+  // while a reader has stopped, its writer — writing as fast as it can — is bounded by the pipeline's capacity (the
+  // writer's own next write is not promised): at most `W` units wait in the source queue, `C` in the vsock, `W` in the
+  // target, so a writer ahead of its stopped reader by that many is blocked
+  val StalledSenderBounded: bool = DIRS.forall(d => and {
+    dir.get(d).wr - dir.get(d).got.length() <= 2 * W + C,
+    (dir.get(d).shutRd and dir.get(d).q0.length() >= W) implies not(canWriteS(cur, d)),
   })
 
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // an action's guard, for a run to assert that the action is disabled in the current state
+  def canWrite(d: str): bool = canWriteS(cur, d)
   def enHop0(d: str): bool = canHop0S(cur, d) or canHop0D(cur, d)
   def enHop1(d: str): bool = canHop1S(cur, d) or canHop1D(cur, d)
   def canRead(d: str): bool = canReadS(cur, d)

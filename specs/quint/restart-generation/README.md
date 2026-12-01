@@ -67,3 +67,23 @@ Not modelled, each with its reason:
 ## Results
 
 Per-check verdicts, times and memory are in `evidence/summary.md`, which `cargo xtask quint verify-evidence` keeps current.
+
+## Fairness policy (design.md "Fairness only on Overdrive's own actions", user ruling 2026-11-30)
+
+`FairProgress` gives weak fairness only to Overdrive's actions: placement (`WlStart`), stop (`StopAlloc`), admission
+(`LaunchRefused`, `LaunchPending`), the identity step (`LaunchPreFail`) and `LaunchStartFail`. The launch abstraction fuses the
+driver start with the guest's READY; the guest may never send READY, so `LaunchRunning` has **no** fairness any more. What ends
+an in-flight launch is Overdrive's deadline: `VM_BOOT_DEADLINE` (30 s, `crates/overdrive-worker/src/vm_driver.rs:67`), whose expiry
+is a typed `BootDeadlineExceeded` start failure and writes a charged `Failed` row, i.e. `LaunchStartFail`. That action is the
+fair one and stands for the deadline (it also stands for the other typed start failures, volume causes included, which the
+node-local-volume spec models one by one). `RunIntentProgress` and `PreFailExhausts` keep their statements: neither concludes
+that a launch reaches Running (the first says a stranded workload is placed again, the second that a persistent identity fault
+ends in `BackoffExhausted`), so they hold through the bound unchanged. Environment events (`LaunchLost`, the flags, every fault)
+carry none, as before.
+
+**Fault budget `FB`** (`VmmCrash`, `CpCrash`, `NodeReboot` together; 1 in `rg_live_replacement`, 0 in `rg_live_prefail`) is kept as an
+explicit environment assumption: `RunIntentProgress` claims that a stranded workload is placed once faults stop. A VMM that dies
+for ever ends in `BackoffExhausted`, which is not stranded (`mayRestart` is false); a control plane that crashes before every
+launch settles is a crash loop of Overdrive's own process, and no protocol rule can place anything while it loops, so persistent
+crash is not modelled. The new `LaunchStartFail`-as-deadline reading needs no new hazard: the bound is not a rule of ADR-0335 and
+no property concludes through it.

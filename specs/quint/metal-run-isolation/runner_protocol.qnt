@@ -136,6 +136,17 @@ module runner_protocol {
     source_revision' = source_revision,
     conf_step' = if (REC) { tag: "Maintain", value: { actor: 0, value: op } } else conf_step,
   }
+  // The maintainer's deadline (lease-holder.sh: `wait_for_prestart_lock -x` and
+  // `wait_for_admitted_ordinary_units`, both bounded by the lease deadline, ending in
+  // `maintenance_timeout`, status 75): an Overdrive timer, fair. It ends the wait at 0
+  // (barrier) or 1 (barrier held, admitted owners draining) without mutating.
+  action MaintenanceTimeout = all {
+    Set(0, 1).contains(maintenance), not(OFF.contains("noMaintDeadline")),
+    maintenance' = 3,
+    runs' = runs, second_tree' = second_tree, observed' = observed,
+    source_revision' = source_revision,
+    conf_step' = if (REC) { tag: "MaintenanceTimeout", value: { actor: 0, value: 0 } } else conf_step,
+  }
   action Idle = all {
     runs' = runs, second_tree' = second_tree, maintenance' = maintenance,
     source_revision' = source_revision, observed' = observed,
@@ -147,7 +158,7 @@ module runner_protocol {
     any { Register(r), Barrier(r), Checkout(r), Prepare(r), Start(r), LoseController(r),
       AdmissionTimeout(r), AbortPreparation(r, 75), AbortPreparation(r, 78), MainExit(r, 0), MainExit(r, 255),
       SupervisorLost(r), StopOwner(r, outcome), Collect(r), Sync(r), NoSyncRefusal(r),
-      Maintain(0), Maintain(1), Maintain(2), Maintain(3), Idle }
+      Maintain(0), Maintain(1), Maintain(2), Maintain(3), MaintenanceTimeout, Idle }
   }
   val LockOrder = IDS.forall(r => shared(r).implies(checkout(r)))
   val CheckoutExclusive = not(and { checkout(1), checkout(2), tree(1) == tree(2) })
@@ -163,22 +174,38 @@ module runner_protocol {
   val NoFabricatedResult = IDS.forall(r => (runs.get(r).term == -1).implies(not(Set(0, 255).contains(observed.get(r)))))
   val Safety = and { LockOrder, CheckoutExclusive, OrdinaryDoesNotBlockOrdinary, MaintenanceExcludesOwners,
     SourceStableDuringCommand, AtMostOneStart, NoPrematureCommandCompletion, NoFabricatedResult }
+  // Fairness only on Overdrive's own actions (design.md "Fairness only on Overdrive's own
+  // actions"): the runner's admission, preparation, start and owner-stop steps, and its
+  // deadlines (the admission deadline, the maintainer's lease deadline). The selected command's
+  // exit (MainExit) and the operator's maintenance steps (Maintain) get none.
   temporal FairOwners = IDS.forall(r => and {
     weakFair(AdmissionTimeout(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
     weakFair(Barrier(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
     weakFair(Checkout(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
     weakFair(Prepare(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
     weakFair(Start(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
-    weakFair(MainExit(r, 0), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
     weakFair(Finish(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
   })
-  temporal FairMaintenance = and {
-    weakFair(Maintain(1), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
-    weakFair(Maintain(2), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
-    weakFair(Maintain(3), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
-  }
-  temporal OwnersEventuallyEnd = FairOwners.implies(IDS.forall(r => always((runs.get(r).p > 0).implies(eventually(runs.get(r).p == 6)))))
-  temporal MaintenanceEventuallyResolves = (FairOwners and FairMaintenance).implies(eventually(maintenance == 3))
+  temporal FairMaintenanceDeadline =
+    weakFair(MaintenanceTimeout, (runs, second_tree, maintenance, source_revision, observed, conf_step))
+  // Premises about the environment, used only as the antecedent of a conditional property.
+  temporal CommandEnds = IDS.forall(r =>
+    weakFair(MainExit(r, 0), (runs, second_tree, maintenance, source_revision, observed, conf_step)))
+  temporal OperatorFinishesMutation =
+    weakFair(Maintain(3), (runs, second_tree, maintenance, source_revision, observed, conf_step))
+  // Unconditional: with no assumption about the command, an admitted owner either reaches
+  // its command or ends; a waiting one ends at its admission deadline.
+  temporal OwnersReachCommandOrEnd = FairOwners.implies(IDS.forall(r =>
+    always((runs.get(r).p > 0).implies(eventually(Set(4, 6).contains(runs.get(r).p))))))
+  // Conditional on the command ending: if the selected command ends, the owner ends.
+  temporal OwnersEventuallyEnd = (FairOwners and CommandEnds).implies(IDS.forall(r =>
+    always((runs.get(r).p > 0).implies(eventually(runs.get(r).p == 6)))))
+  // Unconditional: the maintainer's wait ends, entering the mutation or timing out.
+  temporal MaintenanceWaitEnds = (FairOwners and FairMaintenanceDeadline).implies(
+    eventually(maintenance >= 2))
+  // Conditional on the operator finishing a started mutation (Maintain(3)).
+  temporal MaintenanceEventuallyResolves = (FairOwners and FairMaintenanceDeadline and OperatorFinishesMutation).implies(
+    eventually(maintenance == 3))
 
   run independent_worktrees = initFor(2).then(Register(1)).then(Register(2))
     .then(Checkout(1)).then(Checkout(2)).then(Barrier(1)).then(Barrier(2))

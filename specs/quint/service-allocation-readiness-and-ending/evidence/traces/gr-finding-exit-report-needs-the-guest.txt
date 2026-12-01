@@ -1,0 +1,35 @@
+# gr-finding-exit-report-needs-the-guest: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  junk = 0
+  ring = <<>>
+  eof = FALSE
+  produced = <<>>
+  wire = <<>>
+  rd = 0
+  rset = {}
+  wait = "waiting"
+  wl = "running"
+  conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 2 [HostGarbage]
+  junk = 1
+
+State 3 [WorkloadListen]
+  ring = <<"other">>
+  produced = <<[p |-> "other", dropped |-> FALSE]>>
+
+State 4 [HostGarbage]
+  junk = 2
+
+State 5 [WorkloadExit]
+  wl = "exited"
+
+State 6 [WriterForward]
+  ring = <<>>
+  wire = <<"other">>
+
+State 7 [HostRead]
+  rd = 1
+
+-> stutters forever in State 7

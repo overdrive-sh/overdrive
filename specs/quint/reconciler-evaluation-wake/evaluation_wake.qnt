@@ -604,7 +604,7 @@ module evaluation_wake {
   // Weak fairness stated as state-level []<> conjuncts. Each is implied by WF of the named action,
   // WF(A) = <>[]ENABLED A => []<>taken A:
   //   Tick               []<>due (Tick is enabled iff not due and sets due)
-  //   Finish(k, "ok")    []<>(k not in flight) (enabled iff k is in flight; taking it ends the flight)
+  //   Finish(k, "ok")    NOT fair (a premise, DispatchEnds below)
   //   WindowEnds(k)      []<>(k not in its window) (enabled iff k is in its window; taking it ends the window); only k2 and
   //                      k4 ever enter a window
   //   PassStep(true)     for every pass position c, []<>not(enabled and passPos == c) (a step always changes passPos)
@@ -617,12 +617,21 @@ module evaluation_wake {
     always(eventually(not(passEnabled and passPos == 2))), always(eventually(not(passEnabled and passPos == 3))),
     always(eventually(not(inP(drainSel, "k1")))), always(eventually(not(inP(drainSel, "k2")))),
     always(eventually(not(inP(drainSel, "k3")))), always(eventually(not(inP(drainSel, "k4")))),
-    always(eventually(not(active.contains("k1")))), always(eventually(not(active.contains("k2")))),
-    always(eventually(not(active.contains("k3")))), always(eventually(not(active.contains("k4")))),
     always(eventually(not(inWin.contains("k2")))), always(eventually(not(inWin.contains("k4")))),
   }
-  // D-1: every needy key is eventually evaluated to convergence, from every error outcome, dropped wake and crash
-  temporal ProgressByPass = Fair.implies(KEYSET.forall(k => always(need.contains(k).implies(eventually(not(need.contains(k)))))))
+  // Premise, NOT fairness of an Overdrive action (design.md "Fairness only on Overdrive's own actions"): an evaluation in flight
+  // eventually finishes, i.e. the action shim's dispatch awaits (driver start, CA call, dataplane update, observation write)
+  // return. The code bounds none of them: run_convergence_tick is awaited with no timeout (lib.rs:5298 into
+  // reconciler_runtime.rs:1728; `deadline` only fills TickContext). A dispatch that never returns keeps its key active, so the
+  // keys sharing its target are never admitted (per-target exclusion) and it holds one of the CAP slots for ever.
+  temporal DispatchEnds = and {
+    always(eventually(not(active.contains("k1")))), always(eventually(not(active.contains("k2")))),
+    always(eventually(not(active.contains("k3")))), always(eventually(not(active.contains("k4")))),
+  }
+  // D-1: every needy key is eventually evaluated to convergence, from every error outcome, dropped wake and crash; CONDITIONAL on
+  // dispatch awaits returning (DispatchEnds). Without that premise it fails: ProgressByPassUnbounded, expected violation (finding).
+  temporal ProgressByPass = (Fair and DispatchEnds).implies(KEYSET.forall(k => always(need.contains(k).implies(eventually(not(need.contains(k)))))))
+  temporal ProgressByPassUnbounded = Fair.implies(KEYSET.forall(k => always(need.contains(k).implies(eventually(not(need.contains(k)))))))
 
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // One shared workload (a Service with a listener): k1 workload-lifecycle, k3 service-lifecycle, k4 svid-lifecycle (all on
@@ -773,6 +782,10 @@ module evaluation_wake {
 // Main: every decision on, every fault kind, dropped wakes. Safety and progress hold.
 module wake_full {
   import evaluation_wake(OFF = Set(), FAULTS = Set("hydrateErr", "persistErr", "dispatchErr", "dpFail", "enumFail", "crash"), DROPS = true, REC = false).* from "./evaluation_wake"
+}
+// Instance for the unconditional progress finding: no faults, no dropped wakes; a dispatch that never returns blocks progress.
+module wake_hang {
+  import evaluation_wake(OFF = Set(), FAULTS = Set(), DROPS = false, REC = false).* from "./evaluation_wake"
 }
 // D-3 instance: the only faults are the dataplane failing (the hydrator's window) and a dispatch failing (svid-lifecycle's window,
 // D11); the pass is not needed for the backoff schedule.

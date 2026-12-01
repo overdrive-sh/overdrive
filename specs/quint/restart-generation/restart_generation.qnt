@@ -57,6 +57,8 @@
  * Instances: rg_ok (exhaustive safety), rg_conf (named runs, REC = true), rg_conf_job (the two finished-Job runs),
  * rg_live_replacement and rg_live_prefail (liveness); the hazards under hazard/.
  *
+ * Fault budget FB (VmmCrash, CpCrash, NodeReboot together): an explicit environment assumption, README "Fairness policy".
+ *
  * Assumptions RA1, RA2, RA4..RA11: README.md.
  */
 module restart_generation_conf {
@@ -316,6 +318,7 @@ module restart_generation {
     cur.as.get(a) == PENDING, not(dead(cur, a)), not(cur.idFault),
     commit({ ...cur, as: cur.as.set(a, RUNNING) }, variant("LaunchRunning", { a: a })),
   }
+  // any typed start failure, volume causes included, and the boot deadline (VM_BOOT_DEADLINE, vm_driver.rs:67; fair, see FairProgress)
   action LaunchStartFail(a: int): bool = all {
     cur.as.get(a) == PENDING, not(dead(cur, a)), not(cur.idFault),
     commit({ ...cur, as: cur.as.set(a, FAILED), why: cur.why.set(a, W_STARTFAIL) }, variant("LaunchStartFail", { a: a })),
@@ -392,12 +395,16 @@ module restart_generation {
   action fRefused = { nondet a = AL.oneOf() LaunchRefused(a) }
   action fPending = { nondet a = AL.oneOf() LaunchPending(a) }
   action fPreFail = { nondet a = AL.oneOf() LaunchPreFail(a) }
-  action fRunning = { nondet a = AL.oneOf() LaunchRunning(a) }
   action fStartFail = { nondet a = AL.oneOf() LaunchStartFail(a) }
-  // every progress action of the spec, the five launch resolutions among them; environment events (`LaunchLost` included) carry none
+  // Fairness only on Overdrive's own actions (design.md "Fairness only on Overdrive's own actions"): the reconciler's placement and
+  // stop, admission (`LaunchRefused`, `LaunchPending`), the identity step (`LaunchPreFail`) and `LaunchStartFail`. `LaunchStartFail`
+  // stands for the driver's bounded start: a launch's driver start and the guest's READY are fused here (header), the guest may never
+  // send READY, and the code ends that wait with an Overdrive deadline (VM_BOOT_DEADLINE, 30 s, `crates/overdrive-worker/src/vm_driver.rs:67`;
+  // BootDeadlineExceeded, a typed start failure, which is a `Failed` row). The deadline is the fair action, so an in-flight launch
+  // always resolves; `LaunchRunning` (the guest's READY) carries no fairness, nor do environment events (`LaunchLost`, faults, flags).
   temporal FairProgress = and {
     weakFair(fWlStart, (st, conf_step)), weakFair(fStopAlloc, (st, conf_step)), weakFair(fRefused, (st, conf_step)),
-    weakFair(fPending, (st, conf_step)), weakFair(fPreFail, (st, conf_step)), weakFair(fRunning, (st, conf_step)), weakFair(fStartFail, (st, conf_step)),
+    weakFair(fPending, (st, conf_step)), weakFair(fPreFail, (st, conf_step)), weakFair(fStartFail, (st, conf_step)),
   }
   // intent says run, the node is up and nothing blocks it, and no launch is in flight: a launch for the current generation
   // must eventually be issued

@@ -1,0 +1,55 @@
+# guest-hazard-boot-bound: counterexample, 10 state(s) (from the TLC trace)
+
+State 1
+  conf_step = [Init |-> [tag |-> "UNIT"]]
+  queue = <<>>
+  guest = 0
+  execgen = 0
+  lock = 0
+  phase = <<0, 0, 0>>
+  inflight = 0
+  owners = 0
+  execs = 0
+  gen = 0
+  bad = {}
+  faults = 2
+  idleLoss = FALSE
+
+State 2 [Arrive]
+  phase = <<0, 1, 0>>
+
+State 3 [Arrive]
+  phase = <<1, 1, 0>>
+
+State 4 [Arrive]
+  phase = <<1, 1, 1>>
+
+State 5 [ElectBegin]
+  lock = 3
+  phase = <<1, 1, 2>>
+
+State 6 [ElectTimeout]
+  lock = 0
+  phase = <<1, 1, 15>>
+
+State 7 [ElectBegin]
+  lock = 1
+  phase = <<2, 1, 15>>
+
+State 8 [OwnerStarted]
+  queue = <<1>>
+  guest = 1
+  lock = 0
+  phase = <<3, 1, 15>>
+  owners = 1
+  gen = 1
+
+State 9 [Attached]
+  queue = <<1, 2>>
+  phase = <<3, 3, 15>>
+
+State 10 [ClientGone]
+  queue = <<2>>
+  phase = <<6, 3, 15>>
+
+-> stutters forever in State 10

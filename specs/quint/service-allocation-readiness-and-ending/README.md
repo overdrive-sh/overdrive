@@ -67,7 +67,7 @@ in the step that emits it.
 | | `FailedStartupStopIsRetried` (temporal) | D8 | an id that stays `running` with the gates holding, whose stop failed and that has a newer row, is stopped again |
 | | `LatePassUnstrandsTheInstance` (temporal) | D8 | an announced `running` id whose latest startup row is `pass` reaches Stable |
 | liveness_gate | `LivenessOnlyAfterStable` | D9, B1 | the liveness role is live only for an id whose row carries Stable (`committed`) |
-| | `StableEventuallyCommitted` (temporal, weak fairness) | B1 (ADR-0265) | a `Running`, supervised allocation with no committed Stable is eventually committed: a failed Stable write is emitted again |
+| | `StableEventuallyCommitted` (temporal, conditional on A-STORE: a write retried for ever lands) | B1 (ADR-0265) | a `Running`, supervised allocation with no committed Stable is eventually committed: a failed Stable write is emitted again |
 | | `NoLivenessStopBeforeStable` | D9 | a liveness stop is never enabled or emitted for an id whose row does not carry Stable |
 | | `NoLivenessForEndedId` | D9 | the liveness role is never live for an id whose supervisor was removed |
 | | `LivenessStreakStartsAtStable` | D9 | the streak is at most the liveness rows written since Stable |
@@ -78,7 +78,7 @@ in the step that emits it.
 | | `StreamEndsOnceHonestly` | D11 | the stream yields at most one verdict line, never `stable` unless a Stable was committed |
 | guest_report | `ListenBeforeExit` | D13 item 1 | in the wire, every listen precedes `exit` |
 | | `DeliveredBeforeExit` | D13 item 1 | when `exit` is on the wire, every produced, non-dropped event is on the wire before it |
-| | `ExitEventuallyReported` (temporal, weak fairness) | D13 item 3 | a workload that exits with the beacon open ends the guest-report wait |
+| | `ExitEventuallyReported` (temporal; fair only on the host's read, conditional on init's writer steps) | D13 item 3 | if the guest's init keeps writing, a workload that exits with the beacon open ends the guest-report wait. Unconditionally it fails: finding `gr-finding-exit-report-needs-the-guest` |
 
 Invariants that hold by construction were dropped from the checks, each after a guard-deletion trial (the action guard that
 makes it hold removed in a scratch copy; a kept invariant, hazard or named run then failed, so the dropped invariant was
@@ -267,3 +267,22 @@ No hazard for the gate threshold: under "the gate uses `MAXA` for `gl`" every re
 still holds (checked by a scratch trial), because every property is stated relative to the gate itself; only the named run
 `first_fail_at_deadline_with_no_earlier_row_stops` fails. The run is the evidence; a property that a `gl` workload whose first
 `Fail` at the deadline is eventually stopped would be new scope and is not added.
+
+## Fairness policy (design.md "Fairness only on Overdrive's own actions", user ruling 2026-11-30)
+
+- **guest_report.** `ExitEventuallyReported` was fair on init's writer steps (`WriterForward`, `WriterDrain`, `WriterExit`) and the
+  host read. Init runs in the guest, so only `HostRead` keeps fairness; the writer steps are a named premise (`GuestInitRuns`) and the
+  property says what it can: if init keeps writing, the wait ends. `BeaconClose` (the VMM exiting closes the beacon, which also ends
+  the wait) is an environment event with no fairness. **Finding, no bound in the code:** the host's guest-report wait
+  (`drain_guest_report`, `crates/overdrive-worker/src/vm_driver.rs:2514-2540`) races the beacon line against the VMM's exit and has no
+  deadline (the startup deadline `VM_BOOT_DEADLINE`, `vm_driver.rs:67`, ends only the boot wait, before READY, and the exit watch
+  `:978-1000` ends the beacon writer only after the VMM exits). A workload that exited under an init that never writes EXIT and never
+  powers the VM off holds the wait, and the allocation's exit row, until the VMM is ended from outside (an operator stop).
+  `ExitReportedWithoutTheGuest` (fair on `HostRead` only) fails: check `gr-finding-exit-report-needs-the-guest`, `expect = "violation"`.
+  Fixing it needs a bound on the post-exit wait (a design decision, not made here).
+- **liveness_gate.** `StableEventuallyCommitted` was already conditional on `weakFair(StableCommit("landed"))`; the premise is now
+  named `StoreLandsAWrite` and justified: assumption **A-STORE**, a Stable write that `ServiceLifecycle` re-emits on every evaluation
+  (B1, the retrying caller is in the model) lands at some point. The store is Overdrive's own local observation store; a store that
+  fails every write for ever is a broken node, no protocol rule helps, and the property is not claimed for it (persistent store
+  failure is not modelled). Discharged by: the existing re-announce run `lost_stable_write_is_reannounced` and the conformance
+  replay with an injected failing write that then succeeds.

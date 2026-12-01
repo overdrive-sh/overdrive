@@ -186,6 +186,26 @@ never in place), so it makes `rowNE` true and `k2` needy only when `published`. 
 change; a crash keeps it (the row lives in the observation store). The driver's `State` projects only `pending`, `dispatched` and
 `cancelled`, so `published` is not projected.
 
+## Fairness policy (design.md "Fairness only on Overdrive's own actions", user ruling 2026-11-30)
+
+`Fair` keeps weak fairness only for the period timer (`Tick`), the resync pass steps, the loop's `Drain` admission and the backoff
+`WindowEnds` (the injected clock). The completion of an in-flight evaluation (`Finish(k, "ok")`) was fair; it is not any more,
+because the dispatch it awaits runs the action shim against drivers, the CA, the dataplane and the observation store, and the code
+bounds none of it: `run_convergence_tick` is awaited with no timeout (`crates/overdrive-control-plane/src/lib.rs:5298`,
+`reconciler_runtime.rs:1728`; `deadline` only fills `TickContext`). Consequences:
+
+- `ProgressByPass` is now conditional: `(Fair and DispatchEnds) => ...`, where `DispatchEnds` is the explicit premise that an
+  in-flight evaluation finishes (a state-level `[]<>not(active)` per key, stated as a premise rather than as fairness). It holds
+  on `wake_full`; the no-pass hazard still fails it, so its teeth are unchanged.
+- FINDING (`evaluation-wake-finding-dispatch-never-returns`, `expect = "violation"`, instance `wake_hang`): without the premise,
+  `ProgressByPassUnbounded` fails. A dispatch that never returns keeps its key active; the keys sharing its target (k1, k3, k4
+  share `workload/<id>`) are never admitted (per-target exclusion) and the evaluation holds one of the `CAP` slots for ever; the
+  resync pass cannot help, since it only submits. Fixing it needs a bound on the dispatch await (a design decision, not made here).
+- Fault budget `faults < MAXF` (`MAXF = 2`) is kept as an explicit environment assumption: progress is claimed for faults that
+  stop. A fault that never stops (the store failing every hydrate, the dataplane failing every update) leaves its key needy by
+  definition, and the pass keeps retrying it every period; there is nothing further to prove, and the budget keeps the state
+  space finite. Persistent failure is not modelled.
+
 ## Assumptions
 
 WK-1 to WK-8 are the `ASSUMPTIONS` block of `evaluation_wake.qnt`, each with its discharging item; the feature-delta

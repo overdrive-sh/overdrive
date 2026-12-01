@@ -1,0 +1,74 @@
+# evaluation-wake-finding-dispatch-never-returns: counterexample, 13 state(s) (from the TLC trace)
+
+State 1
+  need = {}
+  prog = FALSE
+  r4 = FALSE
+  inWin = {}
+  published = FALSE
+  due = TRUE
+  passPos = 0
+  v3 = FALSE
+  active = {}
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  rowD = FALSE
+  vip = FALSE
+  rowNE = FALSE
+  cancelled = 0
+  drifts = 0
+  faults = 0
+  elig = [k1 |-> "imm", k2 |-> "imm", k3 |-> "imm", k4 |-> "imm"]
+  has = {}
+  held = FALSE
+  pending = <<>>
+  stU = FALSE
+  dispatched = 0
+
+State 2 [DivergeWake]
+  need = {"k1"}
+  drifts = 1
+  has = {"k1"}
+  pending = <<"k1">>
+
+State 3 [DivergeWake]
+  need = {"k1", "k3"}
+  rowD = TRUE
+  vip = TRUE
+  drifts = 2
+  has = {"k1", "k2", "k3"}
+  pending = <<"k1", "k3">>
+
+State 4 [Drain]
+  active = {"k1"}
+  pending = <<"k3">>
+
+State 5 [EdgeWake]
+  pending = <<"k3", "k4">>
+
+State 6 [EdgeWake]
+  pending = <<"k3", "k4", "k1">>
+
+State 7 [EdgeWake]
+  pending = <<"k3", "k4", "k1", "k2">>
+
+State 8 [PassStep]
+  due = FALSE
+  passPos = 1
+
+State 9 [PassStep]
+  passPos = 2
+
+State 10 [Drain]
+  active = {"k1", "k2"}
+  pending = <<"k3", "k4", "k1">>
+
+State 11 [Finish]
+  active = {"k1"}
+
+State 12 [PassStep]
+  passPos = 3
+
+State 13 [PassStep]
+  passPos = 0
+
+-> loops back to State 6

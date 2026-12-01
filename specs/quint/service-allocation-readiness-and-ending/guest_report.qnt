@@ -175,14 +175,25 @@ module guest_report {
   val DeliveredBeforeExit: bool = exitOnWire implies (wire.length() - 1 == nonDropped)
   val Safety: bool = and { ListenBeforeExit, DeliveredBeforeExit }
 
-  // D13 item 3 ExitEventuallyReported: a workload that exits with the beacon open ends the guest-report wait
+  // D13 item 3 ExitEventuallyReported: a workload that exits with the beacon open ends the guest-report wait.
+  // Fairness policy (design.md "Fairness only on Overdrive's own actions"): the only fair action is the host's read (HostRead). Init's
+  // writer steps (WriterForward / WriterDrain / WriterExit) are the guest's and carry none; nor does BeaconClose (the VMM exiting
+  // closes the beacon, an environment event). The property is therefore CONDITIONAL on the guest: if init keeps writing, the wait ends.
+  temporal HostReads = weakFair(HostRead, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step))
+  temporal GuestInitRuns = and {
+    weakFair(WriterForward, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step)),
+    weakFair(WriterDrain, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step)),
+    weakFair(WriterExit, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step)),
+  }
   temporal ExitEventuallyReported =
-    and {
-      weakFair(WriterForward, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step)),
-      weakFair(WriterDrain, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step)),
-      weakFair(WriterExit, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step)),
-      weakFair(HostRead, (wl, ring, wire, rd, rset, wait, produced, eof, junk, conf_step)),
-    }.implies(always((wl == "exited" and not(eof)).implies(eventually(wait == "ended"))))
+    and { HostReads, GuestInitRuns }.implies(always((wl == "exited" and not(eof)).implies(eventually(wait == "ended"))))
+  // FINDING (no bound in the code): without the guest's cooperation the wait never ends. The host's wait for the guest's report
+  // (`drain_guest_report`, crates/overdrive-worker/src/vm_driver.rs:2514-2540) races the beacon line against the VMM's exit and has no
+  // deadline; the startup deadline (VM_BOOT_DEADLINE) ends only the boot wait, before READY. A workload that exited under an init
+  // that never writes EXIT and never powers the VM off holds the report wait, and the allocation's exit row, until the VMM is killed
+  // from outside (an operator stop). Expected violation: `gr-finding-exit-report-needs-the-guest`.
+  temporal ExitReportedWithoutTheGuest =
+    HostReads.implies(always((wl == "exited" and not(eof)).implies(eventually(wait == "ended"))))
 
   // ------------------------------------------------------------------ named runs (critical scenarios)
   // happy path and the 185-of-300 race: a LISTEN produced just before exit is on the wire before exit

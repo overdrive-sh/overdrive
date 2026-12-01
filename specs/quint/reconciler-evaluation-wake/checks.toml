@@ -28,6 +28,17 @@ timeout_secs = 900
 heap_mb = 4096
 workers = 8
 
+# FINDING (no timeout around dispatch awaits: lib.rs:5298 -> reconciler_runtime.rs:1728): without the premise that an in-flight
+# evaluation finishes, progress fails. A hung dispatch keeps its key active, blocks the keys of its target, and holds a slot.
+[[check]]
+name = "evaluation-wake-finding-dispatch-never-returns"
+spec = "evaluation_wake.qnt"
+main = "wake_hang"
+temporal = "ProgressByPassUnbounded"
+backend = "tlc"
+expect = "violation"
+ci = true
+
 # ---- hazards (one per decision)
 
 [[check]]

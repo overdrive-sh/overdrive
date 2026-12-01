@@ -16,7 +16,7 @@ Assumptions and validation boundaries:
 | systemd `KillMode=mixed` drains the unit descendants before the finalizer and stop returns | [Retained O actual-nextest-timeout construction](../../../docs/feature/metal-run-isolation/spike/native-increment-o.log), plus [B stop-order capture](../../../docs/feature/metal-run-isolation/spike/native-increment-b-retry.log), with VMM PIDs gone and scoped roots removed; native `StopOwner` conformance observes the same existing manager boundary |
 | Correct full checkout binding, exact source marker and syntactically validated atomically published records | P1/P2/P5 exact schemas and owner paths in the feature; schema/conformance tests exercise refusal and no-sync mismatch. No hash collision or corrupt record is silently modeled as valid |
 | Namespace/CID/listener isolation and correct test placement | [Exact pinned v7.0 sources](../../../docs/feature/metal-run-isolation/design/kernel-source-provenance.json), [paired real GuestKit G proof](../../../docs/feature/metal-run-isolation/spike/g-paired-result.json), [direct-native N fixture proof](../../../docs/feature/metal-run-isolation/spike/native-increment-n.log) and [F1 exact-test collision/placement correction](../../../docs/feature/metal-run-isolation/design/f1-disposition.md); these kernel facts are not established by Quint |
-| Scheduler/storage/service operations eventually finish or return their specified failure, admission deadline eventually expires, and selected command eventually ends | Explicit weak fairness of enabled admission/prepare/start/main-exit/stop actions. There is no promise that an infinitely running command, hung kernel/storage or unfair scheduler terminates |
+| Scheduler/storage/service operations eventually finish or return their specified failure, and the admission and maintenance deadlines expire | Explicit weak fairness of enabled admission, prepare, start, owner-stop actions and of the two Overdrive deadlines (`AdmissionTimeout`, `MaintenanceTimeout`). The selected command's exit (`MainExit`) and the operator's maintenance steps carry **no** fairness (see § Fairness policy); there is no promise that an infinitely running command, hung kernel/storage or unfair scheduler terminates |
 | No externally authorised physical maintenance or hostile record mutation bypasses canonical barrier/source locks | Existing administrative boundary, not an adversarial-host security model. Malformed record refusal is specified separately; no reboot/scavenger/recovery protocol is invented |
 
 `runs.ctl`, `runs.checked`, `runs.ever`, `runs.starts`, `runs.desc`, `runs.roots`, `observed` and `conf_step` are explicitly model-only control-flow/history/resource-obligation facts. The driver must **not** project them from its own history or invent production accessors. `runs.roots` conservatively marks an obligation from barrier acquisition (admission), not a claim that directories already exist before preparation; native conformance directly checks all three actual roots after stop. All actual projected fields and actions have exact external owner accessors/driving ports in the feature contract. In particular, stopped-unit process/root complements are directly inspected at the native owner boundary; no driver-owned ledger is accepted as evidence of cleanup.
@@ -57,3 +57,25 @@ cargo xtask quint verify-evidence --subsystem metal-run-isolation
 ```
 
 `checks.toml` owns the exhaustive safety, weak-fair progress, two expected hazard violations and one evaluator entry per named scenario. Tool-written `evidence/summary.md` and `summary.json` give actual versions, bounds, hashes and outcomes; do not hand-edit them. All native construction captures predate the future v2 implementation and are not conformance-pass claims for it. DISTILL authors the actual conformance driver against the pinned shell/systemd/kernel owner boundary; no product Rust public API or Sim seam is required.
+
+## Fairness policy (design.md "Fairness only on Overdrive's own actions", user ruling 2026-11-30)
+
+Fairness (`FairOwners`, `FairMaintenanceDeadline`) is stated only on the runner's own steps: admission, checkout, barrier, prepare,
+start, the owner stop (`Finish`, the blocking systemd stop boundary), the admission deadline (`AdmissionTimeout`) and the
+maintainer's deadline. Two actions that were fair no longer are, because the runner does not perform them:
+
+- `MainExit(r, 0)`, the selected command ending. It is the test command's or the operator's, and the runner puts no bound on it
+  (a command may run for ever; `cargo xtask metal cancel` is an operator act). Statements that need it are conditional:
+  `OwnersEventuallyEnd` = `(FairOwners and CommandEnds) => every admitted run reaches the stopped phase`, i.e. **if the command ends,
+  the owner ends**. Unconditionally the runner promises less, and says so in `OwnersReachCommandOrEnd`: every registered run reaches
+  its command or ends (an admission that waits ends at `AdmissionTimeout`).
+- `Maintain(1..3)`, the operator's maintenance steps. The maintainer's wait for the barrier and for admitted ordinary runs to stop
+  is bounded in code (`wait_for_prestart_lock -x` and `wait_for_admitted_ordinary_units`, both on the lease deadline, ending in
+  `maintenance_timeout`, status 75: `infra/metal/lease-holder.sh:1088-1125`). That deadline is the new action `MaintenanceTimeout`
+  (fair; maintenance 0 or 1 to 3, no mutation). `MaintenanceWaitEnds` (unconditional): the wait ends, entering the mutation or timing
+  out. `MaintenanceEventuallyResolves` is conditional on the operator finishing a started mutation (`Maintain(3)`).
+  Hazard `runner_bugNoMaintDeadline` (`runner-hazard-no-maintenance-deadline`): without the deadline a command that never ends holds
+  the shared barrier and the maintainer waits for ever (`MaintenanceWaitEnds` violated).
+
+The new action `MaintenanceTimeout` (conformance tag `MaintenanceTimeout`) needs a mapping in the conformance driver.
+No finite fault budget exists in this model.

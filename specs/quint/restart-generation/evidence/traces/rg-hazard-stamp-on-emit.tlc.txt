@@ -26,7 +26,7 @@ State 2: <rg_bugStampOnEmit_restart_generation_Declare line 299, col 3 to line 3
   idFault |-> FALSE,
   capFull |-> FALSE ]
 
-State 3: <rg_bugStampOnEmit_restart_generation_WlStart line 1063, col 3 to line 1095, col 79 of module rg_bugStampOnEmit>
+State 3: <rg_bugStampOnEmit_restart_generation_WlStart line 1056, col 3 to line 1088, col 79 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -82,7 +82,7 @@ State 6: <rg_bugStampOnEmit_restart_generation_WorkloadRestart line 731, col 3 t
   idFault |-> FALSE,
   capFull |-> FALSE ]
 
-State 7: <rg_bugStampOnEmit_restart_generation_WlStart line 1063, col 3 to line 1095, col 79 of module rg_bugStampOnEmit>
+State 7: <rg_bugStampOnEmit_restart_generation_WlStart line 1056, col 3 to line 1088, col 79 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,

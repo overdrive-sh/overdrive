@@ -30,16 +30,16 @@ State 4 [OwnerStarted]
   queue = <<1>>
   guest = 1
 
-State 5 [Arrive]
-  phase = <<3, 1, 0>>
-
-State 6 [BootFinished]
-  phase = <<4, 1, 0>>
+State 5 [BootFinished]
+  phase = <<4, 0, 0>>
   execs = 1
   execgen = 1
   queue = <<>>
   guest = 2
   inflight = 1
+
+State 6 [Arrive]
+  phase = <<4, 1, 0>>
 
 State 7 [Attached]
   phase = <<4, 4, 0>>

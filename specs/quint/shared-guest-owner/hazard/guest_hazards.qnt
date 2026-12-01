@@ -6,3 +6,7 @@ module guest_bugOrphan { import shared_guest(OFF = Set("orphan"), REC = false, E
 module guest_bugCancelOnDisconnect { import shared_guest(OFF = Set("cancelOnDisconnect"), REC = false, ENV = true).* from "../shared_guest" }
 module guest_bugNoBound { import shared_guest(OFF = Set("noBound"), REC = false, ENV = true).* from "../shared_guest" }
 module guest_bugIdleAnyTime { import shared_guest(OFF = Set("idleAnyTime"), REC = false, ENV = true).* from "../shared_guest" }
+// BOOT-BOUND off: no READY deadline, so a guest that never boots holds the queued clients for ever.
+module guest_bugNoBootBound { import shared_guest(OFF = Set("noBootBound"), REC = false, ENV = true).* from "../shared_guest" }
+// ELECT-BOUND off: the elector waits for ever for an owner that never becomes connectable, holding the election lock.
+module guest_bugNoElectBound { import shared_guest(OFF = Set("noElectBound"), REC = false, ENV = true).* from "../shared_guest" }

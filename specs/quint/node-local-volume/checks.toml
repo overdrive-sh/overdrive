@@ -38,6 +38,24 @@ expect = "violation"
 ci = true
 
 [[check]]
+name = "vol-hazard-boot-deadline"
+spec = "hazard/volume_hazards.qnt"
+main = "vol_bugNoBootDeadline"
+temporal = "StartLiveness"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "vol-hazard-claim-bound"
+spec = "hazard/volume_hazards.qnt"
+main = "vol_bugNoClaimBound"
+temporal = "ReplacementLiveness"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
 name = "vol-hazard-ensure"
 spec = "hazard/volume_hazards.qnt"
 main = "vol_bugRecreate"

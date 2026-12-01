@@ -16,12 +16,12 @@ State 1
   owners = 0
 
 State 2 [Arrive]
-  phase = <<0, 1, 0>>
+  phase = <<1, 0, 0>>
 
-State 3 [Arrive]
-  phase = <<1, 1, 0>>
+State 3 [ElectBegin]
+  phase = <<2, 0, 0>>
 
-State 4 [ElectBegin]
+State 4 [Arrive]
   phase = <<2, 1, 0>>
 
 State 5 [ElectBegin]

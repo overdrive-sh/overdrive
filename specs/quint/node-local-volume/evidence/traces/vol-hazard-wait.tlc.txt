@@ -31,7 +31,7 @@ State 1: <Initial predicate>
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 2: <vol_bugNoWait_node_volume_Declare line 873, col 3 to line 877, col 44 of module vol_bugNoWait>
+State 2: <vol_bugNoWait_node_volume_Declare line 889, col 3 to line 893, col 44 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -64,7 +64,7 @@ State 2: <vol_bugNoWait_node_volume_Declare line 873, col 3 to line 877, col 44 
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 3: <vol_bugNoWait_node_volume_WlStart line 1248, col 3 to line 1277, col 69 of module vol_bugNoWait>
+State 3: <vol_bugNoWait_node_volume_WlStart line 1264, col 3 to line 1293, col 69 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -97,7 +97,7 @@ State 3: <vol_bugNoWait_node_volume_WlStart line 1248, col 3 to line 1277, col 6
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 4: <vol_bugNoWait_node_volume_LaunchEnsureCreate line 1341, col 3 to line 1386, col 80 of module vol_bugNoWait>
+State 4: <vol_bugNoWait_node_volume_LaunchEnsureCreate line 1357, col 3 to line 1402, col 80 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -130,7 +130,7 @@ State 4: <vol_bugNoWait_node_volume_LaunchEnsureCreate line 1341, col 3 to line 
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 5: <vol_bugNoWait_node_volume_LaunchEnsureActivate line 1392, col 3 to line 1415, col 44 of module vol_bugNoWait>
+State 5: <vol_bugNoWait_node_volume_LaunchEnsureActivate line 1408, col 3 to line 1431, col 44 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -163,7 +163,7 @@ State 5: <vol_bugNoWait_node_volume_LaunchEnsureActivate line 1392, col 3 to lin
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 6: <vol_bugNoWait_node_volume_LaunchCheck line 1438, col 3 to line 1452, col 72 of module vol_bugNoWait>
+State 6: <vol_bugNoWait_node_volume_LaunchCheck line 1454, col 3 to line 1468, col 72 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -196,7 +196,7 @@ State 6: <vol_bugNoWait_node_volume_LaunchCheck line 1438, col 3 to line 1452, c
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 7: <vol_bugNoWait_node_volume_VmmSpawn line 1506, col 3 to line 1536, col 69 of module vol_bugNoWait>
+State 7: <vol_bugNoWait_node_volume_VmmSpawn line 1523, col 3 to line 1553, col 69 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -229,7 +229,7 @@ State 7: <vol_bugNoWait_node_volume_VmmSpawn line 1506, col 3 to line 1536, col 
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 8: <vol_bugNoWait_node_volume_CpCrash line 1110, col 3 to line 1129, col 44 of module vol_bugNoWait>
+State 8: <vol_bugNoWait_node_volume_CpCrash line 1126, col 3 to line 1145, col 44 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -262,7 +262,7 @@ State 8: <vol_bugNoWait_node_volume_CpCrash line 1110, col 3 to line 1129, col 4
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 9: <vol_bugNoWait_node_volume_Reclaim line 1595, col 3 to line 1661, col 74 of module vol_bugNoWait>
+State 9: <vol_bugNoWait_node_volume_Reclaim line 1641, col 3 to line 1707, col 74 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -295,7 +295,7 @@ State 9: <vol_bugNoWait_node_volume_Reclaim line 1595, col 3 to line 1661, col 7
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 10: <vol_bugNoWait_node_volume_WlStart line 1248, col 3 to line 1277, col 69 of module vol_bugNoWait>
+State 10: <vol_bugNoWait_node_volume_WlStart line 1264, col 3 to line 1293, col 69 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -328,7 +328,7 @@ State 10: <vol_bugNoWait_node_volume_WlStart line 1248, col 3 to line 1277, col 
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 11: <vol_bugNoWait_node_volume_LaunchEnsureCreate line 1341, col 3 to line 1386, col 80 of module vol_bugNoWait>
+State 11: <vol_bugNoWait_node_volume_LaunchEnsureCreate line 1357, col 3 to line 1402, col 80 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -361,7 +361,7 @@ State 11: <vol_bugNoWait_node_volume_LaunchEnsureCreate line 1341, col 3 to line
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 12: <vol_bugNoWait_node_volume_LaunchEnsureActivate line 1392, col 3 to line 1415, col 44 of module vol_bugNoWait>
+State 12: <vol_bugNoWait_node_volume_LaunchEnsureActivate line 1408, col 3 to line 1431, col 44 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -394,7 +394,7 @@ State 12: <vol_bugNoWait_node_volume_LaunchEnsureActivate line 1392, col 3 to li
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 13: <vol_bugNoWait_node_volume_LaunchCheck line 1438, col 3 to line 1452, col 72 of module vol_bugNoWait>
+State 13: <vol_bugNoWait_node_volume_LaunchCheck line 1454, col 3 to line 1468, col 72 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,
@@ -427,7 +427,7 @@ State 13: <vol_bugNoWait_node_volume_LaunchCheck line 1438, col 3 to line 1452, 
   dstart |-> 0 ]
 /\ vol_bugNoWait_node_volume_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 14: <vol_bugNoWait_node_volume_VmmSpawnFail line 1576, col 3 to line 1589, col 73 of module vol_bugNoWait>
+State 14: <vol_bugNoWait_node_volume_VmmSpawnFail line 1593, col 3 to line 1606, col 73 of module vol_bugNoWait>
 /\ vol_bugNoWait_node_volume_st = [ declared |-> TRUE,
   stopped |-> FALSE,
   storeUp |-> TRUE,

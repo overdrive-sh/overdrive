@@ -10,6 +10,15 @@ expect = "holds"
 ci = true
 
 [[check]]
+name = "runner-owners-reach-command-or-end"
+spec = "runner_protocol.qnt"
+main = "runner_ok"
+temporal = "OwnersReachCommandOrEnd"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
 name = "runner-owners-progress"
 spec = "runner_protocol.qnt"
 main = "runner_ok"
@@ -19,12 +28,30 @@ expect = "holds"
 ci = false
 
 [[check]]
+name = "runner-maintenance-wait-ends"
+spec = "runner_protocol.qnt"
+main = "runner_ok"
+temporal = "MaintenanceWaitEnds"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
 name = "runner-maintenance-progress"
 spec = "runner_protocol.qnt"
 main = "runner_ok"
 temporal = "MaintenanceEventuallyResolves"
 backend = "tlc"
 expect = "holds"
+ci = true
+
+[[check]]
+name = "runner-hazard-no-maintenance-deadline"
+spec = "hazard/runner_hazards.qnt"
+main = "runner_bugNoMaintDeadline"
+temporal = "MaintenanceWaitEnds"
+backend = "tlc"
+expect = "violation"
 ci = true
 
 [[check]]

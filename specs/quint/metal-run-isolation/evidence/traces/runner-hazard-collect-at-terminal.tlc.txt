@@ -1,8 +1,8 @@
 State 1: <Initial predicate>
 /\ runner_bugCollectAtTerminal_runner_protocol_observed = <<-2, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 0,
      ctl |-> TRUE,
@@ -23,11 +23,11 @@ State 1: <Initial predicate>
      roots |-> FALSE,
      receipt |-> 0 ] >>
 
-State 2: <runner_bugCollectAtTerminal_runner_protocol_Register line 263, col 3 to line 271, col 6 of module runner_bugCollectAtTerminal>
+State 2: <runner_bugCollectAtTerminal_runner_protocol_Register line 283, col 3 to line 291, col 6 of module runner_bugCollectAtTerminal>
 /\ runner_bugCollectAtTerminal_runner_protocol_observed = <<-2, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 1,
      ctl |-> TRUE,
@@ -48,11 +48,11 @@ State 2: <runner_bugCollectAtTerminal_runner_protocol_Register line 263, col 3 t
      roots |-> FALSE,
      receipt |-> 0 ] >>
 
-State 3: <runner_bugCollectAtTerminal_runner_protocol_Checkout line 696, col 3 to line 703, col 21 of module runner_bugCollectAtTerminal>
+State 3: <runner_bugCollectAtTerminal_runner_protocol_Checkout line 716, col 3 to line 723, col 21 of module runner_bugCollectAtTerminal>
 /\ runner_bugCollectAtTerminal_runner_protocol_observed = <<-2, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 2,
      ctl |-> TRUE,
@@ -73,11 +73,11 @@ State 3: <runner_bugCollectAtTerminal_runner_protocol_Checkout line 696, col 3 t
      roots |-> FALSE,
      receipt |-> 0 ] >>
 
-State 4: <runner_bugCollectAtTerminal_runner_protocol_Barrier line 677, col 3 to line 690, col 20 of module runner_bugCollectAtTerminal>
+State 4: <runner_bugCollectAtTerminal_runner_protocol_Barrier line 697, col 3 to line 710, col 20 of module runner_bugCollectAtTerminal>
 /\ runner_bugCollectAtTerminal_runner_protocol_observed = <<-2, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 3,
      ctl |-> TRUE,
@@ -98,11 +98,11 @@ State 4: <runner_bugCollectAtTerminal_runner_protocol_Barrier line 677, col 3 to
      roots |-> FALSE,
      receipt |-> 0 ] >>
 
-State 5: <runner_bugCollectAtTerminal_runner_protocol_Prepare line 310, col 3 to line 350, col 65 of module runner_bugCollectAtTerminal>
+State 5: <runner_bugCollectAtTerminal_runner_protocol_Prepare line 330, col 3 to line 370, col 65 of module runner_bugCollectAtTerminal>
 /\ runner_bugCollectAtTerminal_runner_protocol_observed = <<-2, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 3,
      ctl |-> TRUE,
@@ -123,11 +123,11 @@ State 5: <runner_bugCollectAtTerminal_runner_protocol_Prepare line 310, col 3 to
      roots |-> FALSE,
      receipt |-> 0 ] >>
 
-State 6: <runner_bugCollectAtTerminal_runner_protocol_Start line 356, col 3 to line 390, col 18 of module runner_bugCollectAtTerminal>
+State 6: <runner_bugCollectAtTerminal_runner_protocol_Start line 376, col 3 to line 410, col 18 of module runner_bugCollectAtTerminal>
 /\ runner_bugCollectAtTerminal_runner_protocol_observed = <<-2, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 4,
      ctl |-> TRUE,
@@ -148,18 +148,18 @@ State 6: <runner_bugCollectAtTerminal_runner_protocol_Start line 356, col 3 to l
      roots |-> FALSE,
      receipt |-> 0 ] >>
 
-State 7: <runner_bugCollectAtTerminal_runner_protocol_MainExit line 482, col 3 to line 498, col 72 of module runner_bugCollectAtTerminal>
+State 7: <runner_bugCollectAtTerminal_runner_protocol_MainExit line 502, col 3 to line 518, col 72 of module runner_bugCollectAtTerminal>
 /\ runner_bugCollectAtTerminal_runner_protocol_observed = <<-2, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 5,
      ctl |-> TRUE,
      checked |-> TRUE,
      ever |-> TRUE,
      starts |-> 1,
-     term |-> 0,
+     term |-> 255,
      desc |-> TRUE,
      roots |-> TRUE,
      receipt |-> 0 ],
@@ -173,18 +173,18 @@ State 7: <runner_bugCollectAtTerminal_runner_protocol_MainExit line 482, col 3 t
      roots |-> FALSE,
      receipt |-> 0 ] >>
 
-State 8: <runner_bugCollectAtTerminal_runner_protocol_Collect line 583, col 3 to line 616, col 65 of module runner_bugCollectAtTerminal>
-/\ runner_bugCollectAtTerminal_runner_protocol_observed = <<0, -2>>
+State 8: <runner_bugCollectAtTerminal_runner_protocol_Collect line 603, col 3 to line 636, col 65 of module runner_bugCollectAtTerminal>
+/\ runner_bugCollectAtTerminal_runner_protocol_observed = <<255, -2>>
 /\ runner_bugCollectAtTerminal_runner_protocol_source_revision = <<0, 0>>
-/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 2
-/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 2, actor |-> 0]]
+/\ runner_bugCollectAtTerminal_runner_protocol_second_tree = 1
+/\ runner_bugCollectAtTerminal_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugCollectAtTerminal_runner_protocol_maintenance = 0
 /\ runner_bugCollectAtTerminal_runner_protocol_runs = << [ p |-> 5,
      ctl |-> TRUE,
      checked |-> TRUE,
      ever |-> TRUE,
      starts |-> 1,
-     term |-> 0,
+     term |-> 255,
      desc |-> TRUE,
      roots |-> TRUE,
      receipt |-> 0 ],

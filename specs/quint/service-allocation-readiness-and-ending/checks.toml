@@ -667,6 +667,15 @@ expect = "holds"
 ci = true
 
 [[check]]
+name = "gr-finding-exit-report-needs-the-guest"
+spec = "guest_report.qnt"
+main = "gr_ok"
+temporal = "ExitReportedWithoutTheGuest"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
 name = "gr-hazard-no-drain-before-exit"
 spec = "hazard/guest_report_hazards.qnt"
 main = "gr_bugNoDrainBeforeExit"

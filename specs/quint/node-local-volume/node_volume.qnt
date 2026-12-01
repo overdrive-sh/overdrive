@@ -61,19 +61,21 @@ module node_volume_conf {
     | LaunchEnsureCreate({ a: int }) | LaunchEnsureActivate({ a: int }) | LaunchUnavailable({ a: int })
     | LaunchCmdFail({ a: int }) | LaunchCheck({ a: int }) | LaunchPoll({ a: int }) | LaunchHeldFail({ a: int })
     | GuestReady({ a: int }) | VmmSpawn({ a: int }) | VmmSpawnFail({ a: int })
-    | GuestWrite | VmmSigkill({ a: int }) | DeviceSlow | Drain | Reclaim({ a: int }) | CpCrash | NodeReboot
+    | BootDeadline({ a: int }) | GuestWrite | VmmSigkill({ a: int }) | DeviceSlow | Drain | Reclaim({ a: int }) | CpCrash | NodeReboot
 }
 
 module node_volume {
   import node_volume_conf.ConfStep from "./node_volume"
   import restart_budget.* from "../restart-generation/restart_budget"   // the restart budget rule, owned by specs/quint/restart-generation/
-  const OFF: Set[str]   // rules off: "noWait" (VD-8) "recreate" (VD-9) "stopDeletes" (VD-2) "noInterrupt" (SD-1..SD-5)
+  const OFF: Set[str]   // rules off: "noWait" (VD-8) "recreate" (VD-9) "stopDeletes" (VD-2) "noInterrupt" (SD-1..SD-5) "noBootDeadline" "noClaimBound" (the two deadlines, liveness hazards)
   const REC: bool       // true on the runs' main: conf_step records the action taken
   const OPS: Set[str]   // enabled operator / boot-time actions: "stop" "restart" "shutdown" "storeAbsent" "poolFull"
   const NA: int         // allocation ids 1..NA (an id is minted once)
   const FB: int         // fault budget (VmmSigkill, DeviceSlow, LaunchCmdFail, CpCrash, NodeReboot together)
   const LIMIT: int      // restart budget: failed attempts before BackoffExhausted (design: 5; abstracted)
   const DVMAX: int      // bound on guest writes (data_version)
+  const BOOTBOUND: bool // liveness instances only: the boot deadline action is enabled (the safety and conformance instances leave a booting launch to GuestReady, as before: the deadline's effect is a start failure with the VMM terminated, a path VmmSpawnFail, VmmSigkill and abandonment already cover for safety)
+  const TIMEFREE: bool  // liveness instances: poll time passes whether or not the dead holder has drained (no timing promise on the device); safety and conformance instances keep M3 (a healthy drain finishes within the bound)
 
   val AL = 1.to(NA)
   val BOUND = 2         // polls of the launch wait before VolumeHeld (time abstracted: 30 s)
@@ -93,6 +95,7 @@ module node_volume {
   val W_STOP = 5
   val W_RESTART = 6
   val W_LOST = 7        // launch lost with the control plane: a TERMINATED row (LaunchLostWithControlPlane), no charge
+  val W_BOOT = 9        // the guest sent no READY within VM_BOOT_DEADLINE: a start failure (BootDeadlineExceeded), charged
   val W_SUPERSEDED = 8  // the launch observed the lane signal and abandoned: a TERMINATED row (LaunchSuperseded), no charge
   // launch phase (control-plane memory)
   val LP_NONE = 0
@@ -362,8 +365,13 @@ module node_volume {
   }
   // the claim is held: poll. Time passes only when the holder is not a draining dead VMM (a healthy drain finishes
   // within the bound, M3), or after DeviceSlow
+  // Fairness policy (design.md "Fairness only on Overdrive's own actions"): the poll is Overdrive's own timer-driven loop
+  // (`attach_volume`, vm_driver.rs:1416-1445, bounded by VOLUME_CLAIM_BOUND). The kernel's Drain has no fairness. In the liveness
+  // instances (TIMEFREE) time passes whether or not the dead holder has drained: a claim that never drains ends the launch at the
+  // bound, VolumeHeld, charged. The safety and conformance instances keep M3 (time passes only after DeviceSlow, or with no draining
+  // dead holder) so their state space and the pinned runs are unchanged.
   def canPoll(s: S, a: int): bool = and {
-    s.ph.get(a) == LP_ENSURED, s.lv, s.claim != 0, s.waited.get(a) < BOUND, s.slow or not(deadHolder(s)),
+    s.ph.get(a) == LP_ENSURED, s.lv, s.claim != 0, s.waited.get(a) < BOUND, TIMEFREE or s.slow or not(deadHolder(s)),
   }
   action LaunchPoll(a: int): bool = all {
     canPoll(cur, a), sg(cur, a), not(OFF.contains("noWait")),
@@ -371,6 +379,7 @@ module node_volume {
   }
   // VolumeHeld: the bound passed. M4: a launch that waited the whole bound ends the stuck-drain condition.
   action LaunchHeldFail(a: int): bool = all {
+    not(OFF.contains("noClaimBound")),
     cur.ph.get(a) == LP_ENSURED, cur.lv, cur.claim != 0, cur.waited.get(a) >= BOUND, sg(cur, a),
     commit({ ...failLaunch(cur, a, W_HELD, earlyDrain(cur, a)), slow: false, afterSup: bump(cur, a) }, variant("LaunchHeldFail", { a: a })),
   }
@@ -391,6 +400,14 @@ module node_volume {
   }
   // the guest reported ready (accept_ready selected the boot race before the signal was observed): the Running row is
   // written. Superseded wins at the poll, so a signalled launch never gets here.
+  // BOOT-DEADLINE: the guest sent no READY within VM_BOOT_DEADLINE (30 s, vm_driver.rs:67, the boot race's deadline arm
+  // :1918, :2005-2070, BootDeadlineExceeded): an Overdrive deadline. The launch fails typed (a start failure, charged), the VMM is
+  // terminated and its claim lingers until Drain. A signalled launch abandons instead (superseded wins at this observation point).
+  action BootDeadline(a: int): bool = all {
+    BOOTBOUND, not(OFF.contains("noBootDeadline")), canGuestReady(cur, a),
+    commit({ ...failLaunch(cur, a, W_BOOT, false), alive: cur.alive.set(a, false), orphan: cur.orphan.set(a, false),
+             afterSup: bump(cur, a) }, variant("BootDeadline", { a: a })),
+  }
   action GuestReady(a: int): bool = all {
     canGuestReady(cur, a),
     commit({ ...cur, as: cur.as.set(a, RUNNING), delivered: cur.delivered.set(a, true), ph: cur.ph.set(a, LP_NONE),
@@ -469,12 +486,12 @@ module node_volume {
   }
 
   // ---------------------------------------------------------------- composition
-  // everything the system does on its own (not the operator's actions, not the guest, not faults)
+  // everything that happens on its own (the step relation; fairness is stated separately, FairProgress, on Overdrive's actions only)
   action Progress = {
     nondet a = AL.oneOf()
     any { WlStart(a), StopAlloc(a), LaunchEnsureCreate(a), LaunchEnsureActivate(a), LaunchUnavailable(a),
           LaunchCheck(a), LaunchPoll(a), LaunchHeldFail(a), VmmSpawn(a), GuestReady(a),
-          VmmSpawnFail(a), Reclaim(a), Drain, Boot }
+          VmmSpawnFail(a), BootDeadline(a), Reclaim(a), Drain, Boot }
   }
   action step = {
     nondet a = AL.oneOf()
@@ -528,28 +545,34 @@ module node_volume {
   action fCheck = { nondet a = AL.oneOf() LaunchCheck(a) }
   action fPoll = { nondet a = AL.oneOf() LaunchPoll(a) }
   action fHeldFail = { nondet a = AL.oneOf() LaunchHeldFail(a) }
-  action fGuestReady = { nondet a = AL.oneOf() GuestReady(a) }
+  action fBootDeadline = { nondet a = AL.oneOf() BootDeadline(a) }
   action fSpawn = { nondet a = AL.oneOf() VmmSpawn(a) }
   action fSpawnFail = { nondet a = AL.oneOf() VmmSpawnFail(a) }
   action fReclaim = { nondet a = AL.oneOf() Reclaim(a) }
+  // Weak fairness only on Overdrive's own actions (design.md "Fairness only on Overdrive's own actions"): the reconciler's
+  // placement and stop, the launch's ensure / check / poll / failure / spawn steps, its two deadlines (the claim wait bound,
+  // folded into the polls and `LaunchHeldFail`, and the boot deadline `BootDeadline`) and the boot reclamation sweep. NOT fair:
+  // `GuestReady` (the guest may never boot), `Drain` (the device may never release the claim), `Boot` (the node's next boot
+  // after a graceful shutdown; vacuous here, `Shutdown` is off in this instance) and every fault.
   temporal FairProgress = and {
     weakFair(fWlStart, (st, conf_step)), weakFair(fStopAlloc, (st, conf_step)),
     weakFair(fEnsureCreate, (st, conf_step)), weakFair(fEnsureActivate, (st, conf_step)),
     weakFair(fUnavailable, (st, conf_step)), weakFair(fCheck, (st, conf_step)), weakFair(fPoll, (st, conf_step)),
-    weakFair(fHeldFail, (st, conf_step)), weakFair(fGuestReady, (st, conf_step)),
+    weakFair(fHeldFail, (st, conf_step)), weakFair(fBootDeadline, (st, conf_step)),
     weakFair(fSpawn, (st, conf_step)),
-    weakFair(fSpawnFail, (st, conf_step)), weakFair(fReclaim, (st, conf_step)), weakFair(Drain, (st, conf_step)),
-    weakFair(Boot, (st, conf_step)),
+    weakFair(fSpawnFail, (st, conf_step)), weakFair(fReclaim, (st, conf_step)),
   }
   val hasRunning = AL.exists(a => st.as.get(a) == RUNNING)
   // a declared volume with a composed store and free space eventually has a Running allocation
+  // Restated through the bounds: a Running allocation eventually exists, or the restart budget is exhausted (BackoffExhausted, the
+  // typed terminal a guest that never boots, or a claim that never drains, reaches after LIMIT bounded failures).
   temporal StartLiveness = FairProgress.implies(always(and { st.declared, st.storeUp, st.spaceFree }.implies(
-    eventually(hasRunning))))
+    eventually(hasRunning or st.exh))))
   // a replacement attaches after the predecessor's claim drains: whenever an allocation of the declared, unstopped
   // workload has ended, a Running allocation eventually exists again
   temporal ReplacementLiveness = FairProgress.implies(always(and {
     st.declared, not(st.stopped), AL.exists(a => st.as.get(a) == FAILED or st.as.get(a) == TERMINATED)
-  }.implies(eventually(hasRunning))))
+  }.implies(eventually(hasRunning or st.exh))))
   temporal EveryStartLiveness = StartLiveness and ReplacementLiveness
 
   // ---------------------------------------------------------------- named runs (one per critical scenario)
@@ -737,7 +760,7 @@ module node_volume {
 module vol_ok {
   import node_volume(OFF = Set(), REC = false,
     OPS = Set("stop", "restart", "shutdown", "storeAbsent", "poolFull"), NA = 4, FB = 2,
-    LIMIT = 3, DVMAX = 2).* from "./node_volume"
+    LIMIT = 3, DVMAX = 2, BOOTBOUND = false, TIMEFREE = false).* from "./node_volume"
 }
 // the named runs; the #[quint_test] pins. LIMIT = 6 is production's restart ceiling (RESTART_BACKOFF_CEILING = 5) + 1, as in restart-generation: production
 // restarts a failed row iff its count is below the ceiling, so a chain fails ceiling + 1 times before BackoffExhausted; the
@@ -745,9 +768,9 @@ module vol_ok {
 module vol_conf {
   import node_volume(OFF = Set(), REC = true,
     OPS = Set("stop", "restart", "shutdown", "storeAbsent", "poolFull"), NA = 6, FB = 2,
-    LIMIT = 6, DVMAX = 2).* from "./node_volume"
+    LIMIT = 6, DVMAX = 2, BOOTBOUND = false, TIMEFREE = false).* from "./node_volume"
 }
 // liveness: never stopped or restarted, faults finite (FB < LIMIT)
 module vol_live_start {
-  import node_volume(OFF = Set(), REC = false, OPS = Set(), NA = 4, FB = 2, LIMIT = 3, DVMAX = 1).* from "./node_volume"
+  import node_volume(OFF = Set(), REC = false, OPS = Set(), NA = 4, FB = 2, LIMIT = 2, DVMAX = 1, BOOTBOUND = true, TIMEFREE = true).* from "./node_volume"
 }

@@ -815,10 +815,10 @@ ci = false
 timeout_secs = 1800
 
 [[check]]
-name = "fwd-pair-stalled-sender-is-blocked"
+name = "fwd-pair-stalled-sender-bounded"
 spec = "fwd_pair.qnt"
 main = "pair_stall"
-temporal = "StalledSenderIsBlocked"
+invariant = "StalledSenderBounded"
 backend = "tlc"
 expect = "holds"
 ci = false
@@ -1181,12 +1181,13 @@ expect = "holds"
 ci = false
 timeout_secs = 1800
 
-# T-5: after the owner's abort of a watched stream the guest pair ends (Abort { flow })
+# T-5: the owner's abort of a held watched stream writes Abort { flow } in its own step (the guest owner's handling of it is the
+# guest's and has no fairness)
 [[check]]
-name = "fwd-pair-wlive-guest-pair-ends-after-owner-abort"
+name = "fwd-pair-wlive-owner-abort-writes-guest-abort"
 spec = "fwd_pair.qnt"
 main = "pair_wlive"
-temporal = "GuestPairEndsAfterOwnerAbort"
+invariant = "OwnerAbortWritesGuestAbort"
 backend = "tlc"
 expect = "holds"
 ci = false
