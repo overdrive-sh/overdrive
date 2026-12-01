@@ -7,9 +7,7 @@
 //! (admission closed), `serve_shutdown_mid_transfer` (drain). Tier 1, default
 //! lane.
 //!
-//! The supervisor is a scaffold, so every scenario is pending via
-//! `#[should_panic]` with the scaffold message of the first supervisor call it
-//! makes. The cancel signal a session observes is internal to the handler
+//! The cancel signal a session observes is internal to the handler
 //! composition (no pinned accessor on `SessionPermit`), so cancellation of an
 //! in-flight dial and of pumps is asserted with the handler in the owner
 //! acceptance module, not here.

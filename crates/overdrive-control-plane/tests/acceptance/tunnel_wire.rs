@@ -5,11 +5,7 @@
 //! a transport symptom). Tier 1, default lane, in-process pure codec.
 //!
 //! Every scenario drives the codec only through its pinned surface
-//! (`encode_frame`, `FrameDecoder::{new, push, next_frame}`). The codec is a
-//! scaffold today, so every scenario that calls it is pending: it keeps its
-//! full executable body and is marked `#[should_panic]` with the scaffold's
-//! message, so it is proven RED on every run and flags its own marker for
-//! removal the moment the codec exists.
+//! (`encode_frame`, `FrameDecoder::{new, push, next_frame}`).
 //!
 //! Sequencing rules of C3 (one `END`, `DATA` after `HALF_CLOSE`, `END` only
 //! after both directions half-closed) are session invariants, not codec
@@ -36,8 +32,8 @@ const ENDS: [TunnelEnd; 4] = [
     TunnelEnd::ServeShutdown,
 ];
 
-/// Proptest settings for pending scenarios: few cases, no shrinking, and no
-/// regression file written (the scaffold panics on the first case).
+/// Proptest settings for the codec scenarios: few cases, no shrinking, and no
+/// regression file written.
 fn pending_cfg() -> ProptestConfig {
     ProptestConfig {
         cases: 8,

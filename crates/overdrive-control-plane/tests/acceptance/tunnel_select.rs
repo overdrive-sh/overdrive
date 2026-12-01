@@ -4,8 +4,6 @@
 //! the choice is deterministic). Boundary scenario 4 in its row-hint half: a
 //! stale or foreign row is never selected. Tier 1, default lane.
 //!
-//! `select_tunnel_allocation` is a scaffold today, so each scenario keeps its
-//! full body and is pending via `#[should_panic]` with the scaffold message.
 //! `updated_at` orderings are generated with one writer, so only the pinned
 //! counter ordering is exercised (the contract does not pin a cross-writer
 //! order).

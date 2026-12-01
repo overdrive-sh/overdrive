@@ -400,6 +400,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-01T11:22:47Z"
+    },
+    {
+      "sid": "05-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-01T11:23:20Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: closure step verifies residue and suite gates; no new behaviour",
+      "t": "2026-12-01T11:24:21Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-01T12:01:45Z"
     }
   ]
 }

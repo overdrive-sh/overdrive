@@ -4,8 +4,7 @@
 //! messages), US-OTT-4 (undeclared port, non-VM workload, not-Running pin
 //! each have their own refusal). KPI K5. Tier 1, default lane.
 //!
-//! The mapping exists in the scaffold, so these scenarios hold today; they
-//! pin the status and `error` string of every `TunnelRefusal` variant through
+//! These scenarios pin the status and `error` string of every `TunnelRefusal` variant through
 //! `ControlPlaneError::to_response`, and the distinctness of the messages.
 //! Message wording beyond what C2 pins (cause named, declared ports named,
 //! observed states named) is not asserted.
