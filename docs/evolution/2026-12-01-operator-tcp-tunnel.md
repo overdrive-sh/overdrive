@@ -141,7 +141,7 @@ Retained only in delivery history (not copied): `deliver/execution-log.json`, `d
 
 ## Finalization
 
-- **Issues closed:** none yet. #381 is pending the user's decision (see "Issues to close").
+- **Issues closed:** #381, closed 2026-12-01 with a comment linking this record and naming #81 for the undelivered operator-identity refusal (user ruling).
 - **Metal cleanup:** done 2026-12-01. The E19–E22 evidence and the Quint evidence were pulled and committed first. The workspace's remote checkout on the metal box (`overdrive-worktrees/bf530aa8…`, bound to this worktree, 182 GB incl. its `target/` build cache and scratch) was removed with no process of it running. Box root disk: 677 GB used / 127 GB free before, 496 GB used / 308 GB free after.
 - **Website validation and documentation review:** as under "Documentation and blog" and "Reviews".
 - **Session files removed:** none to remove. `deliver/.develop-progress.json` and `.nwave/des/deliver-session.json` were already absent; `.nwave/des/commit.lock` and `.nwave/des/logs` are shared DES state, not this feature's session, and stay.
