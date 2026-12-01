@@ -27,8 +27,9 @@ use std::sync::atomic::Ordering;
 
 use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestAllocationDial, GuestDialError, GuestReadHalf, GuestStream, GuestStreamDial,
-    GuestStreamEnd, GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo, GuestWriteHalf,
+    AllocationLeaseWatch, DialPurpose, GuestAllocationDial, GuestDialError, GuestReadHalf,
+    GuestStream, GuestStreamDial, GuestStreamEnd, GuestStreamIo, GuestStreamReadIo,
+    GuestStreamWriteIo, GuestWriteHalf,
 };
 use overdrive_core::guest_transport::forwarder::ForwarderError;
 use overdrive_core::guest_transport::wire::{
@@ -71,6 +72,10 @@ impl GuestAllocationDial for HostSharedGuestNetworkOwner {
         port: ListenPort,
     ) -> Result<GuestStream, GuestDialError> {
         self.dial_selected(DialSelector::Allocation { alloc, port }, DialPurpose::Relay).await
+    }
+
+    fn watch_lease(&self, _alloc: &AllocationId) -> AllocationLeaseWatch {
+        panic!("RED scaffold: HostSharedGuestNetworkOwner::watch_lease is not implemented")
     }
 }
 

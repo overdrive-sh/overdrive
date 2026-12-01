@@ -40,7 +40,49 @@ State 1: <Initial predicate>
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 2: <tunnel_bugNoCancel_tunnel_session_Retire line 249, col 3 to line 262, col 74 of module tunnel_bugNoCancel>
+State 2: <tunnel_bugNoCancel_tunnel_session_GuestStopReading line 871, col 3 to line 875, col 53 of module tunnel_bugNoCancel>
+/\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"active", "none">>,
+  la |-> <<1, 0>>,
+  rowRun |-> <<TRUE, FALSE>>,
+  rowAddr |-> <<1, 0>>,
+  quotaFull |-> FALSE,
+  ph |-> "idle",
+  sel |-> 0,
+  selAddr |-> 0,
+  dAlloc |-> 0,
+  slot |-> 0,
+  adm |-> FALSE,
+  aborted |-> FALSE,
+  cSent |-> 0,
+  cHC |-> FALSE,
+  srvRecv |-> 0,
+  gGot |-> 0,
+  gRead |-> 0,
+  gReads |-> FALSE,
+  gShut |-> FALSE,
+  gProd |-> 0,
+  gEOF |-> FALSE,
+  evReset |-> FALSE,
+  sRead |-> 0,
+  sq |-> 0,
+  wireS |-> 0,
+  cGot |-> 0,
+  sHC |-> FALSE,
+  term |-> "none",
+  endSent |-> FALSE,
+  cOut |-> "",
+  cliStall |-> FALSE,
+  gone |-> FALSE,
+  sd |-> "run",
+  cancelled |-> FALSE,
+  stageDone |-> FALSE,
+  ownerUp |-> TRUE,
+  ends |-> 0,
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
+/\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 3: <tunnel_bugNoCancel_tunnel_session_Retire line 425, col 3 to line 438, col 74 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"retiring", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -58,7 +100,7 @@ State 2: <tunnel_bugNoCancel_tunnel_session_Retire line 249, col 3 to line 262, 
   srvRecv |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -82,7 +124,7 @@ State 2: <tunnel_bugNoCancel_tunnel_session_Retire line 249, col 3 to line 262, 
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 3: <tunnel_bugNoCancel_tunnel_session_Release line 298, col 3 to line 310, col 75 of module tunnel_bugNoCancel>
+State 4: <tunnel_bugNoCancel_tunnel_session_Release line 474, col 3 to line 486, col 76 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -100,7 +142,7 @@ State 3: <tunnel_bugNoCancel_tunnel_session_Release line 298, col 3 to line 310,
   srvRecv |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -124,12 +166,12 @@ State 3: <tunnel_bugNoCancel_tunnel_session_Release line 298, col 3 to line 310,
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <tunnel_bugNoCancel_tunnel_session_CliStall line 917, col 3 to line 921, col 45 of module tunnel_bugNoCancel>
+State 5: <tunnel_bugNoCancel_tunnel_session_QuotaSet line 556, col 3 to line 562, col 83 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
   rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
+  quotaFull |-> TRUE,
   ph |-> "idle",
   sel |-> 0,
   selAddr |-> 0,
@@ -142,7 +184,7 @@ State 4: <tunnel_bugNoCancel_tunnel_session_CliStall line 917, col 3 to line 921
   srvRecv |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -155,7 +197,7 @@ State 4: <tunnel_bugNoCancel_tunnel_session_CliStall line 917, col 3 to line 921
   term |-> "none",
   endSent |-> FALSE,
   cOut |-> "",
-  cliStall |-> TRUE,
+  cliStall |-> FALSE,
   gone |-> FALSE,
   sd |-> "run",
   cancelled |-> FALSE,
@@ -166,12 +208,12 @@ State 4: <tunnel_bugNoCancel_tunnel_session_CliStall line 917, col 3 to line 921
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <tunnel_bugNoCancel_tunnel_session_Lease line 213, col 3 to line 238, col 60 of module tunnel_bugNoCancel>
+State 6: <tunnel_bugNoCancel_tunnel_session_Lease line 389, col 3 to line 414, col 60 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
   rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
+  quotaFull |-> TRUE,
   ph |-> "idle",
   sel |-> 0,
   selAddr |-> 0,
@@ -184,7 +226,49 @@ State 5: <tunnel_bugNoCancel_tunnel_session_Lease line 213, col 3 to line 238, c
   srvRecv |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
+  gShut |-> FALSE,
+  gProd |-> 0,
+  gEOF |-> FALSE,
+  evReset |-> FALSE,
+  sRead |-> 0,
+  sq |-> 0,
+  wireS |-> 0,
+  cGot |-> 0,
+  sHC |-> FALSE,
+  term |-> "none",
+  endSent |-> FALSE,
+  cOut |-> "",
+  cliStall |-> FALSE,
+  gone |-> FALSE,
+  sd |-> "run",
+  cancelled |-> FALSE,
+  stageDone |-> FALSE,
+  ownerUp |-> TRUE,
+  ends |-> 0,
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
+/\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 7: <tunnel_bugNoCancel_tunnel_session_CliStall line 1109, col 3 to line 1113, col 45 of module tunnel_bugNoCancel>
+/\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "active">>,
+  la |-> <<1, 1>>,
+  rowRun |-> <<TRUE, FALSE>>,
+  rowAddr |-> <<1, 0>>,
+  quotaFull |-> TRUE,
+  ph |-> "idle",
+  sel |-> 0,
+  selAddr |-> 0,
+  dAlloc |-> 0,
+  slot |-> 0,
+  adm |-> FALSE,
+  aborted |-> FALSE,
+  cSent |-> 0,
+  cHC |-> FALSE,
+  srvRecv |-> 0,
+  gGot |-> 0,
+  gRead |-> 0,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -208,54 +292,12 @@ State 5: <tunnel_bugNoCancel_tunnel_session_Lease line 213, col 3 to line 238, c
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 6: <tunnel_bugNoCancel_tunnel_session_Retire line 249, col 3 to line 262, col 74 of module tunnel_bugNoCancel>
-/\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "retiring">>,
+State 8: <tunnel_bugNoCancel_tunnel_session_Select line 573, col 3 to line 586, col 75 of module tunnel_bugNoCancel>
+/\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
   rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
-  ph |-> "idle",
-  sel |-> 0,
-  selAddr |-> 0,
-  dAlloc |-> 0,
-  slot |-> 0,
-  adm |-> FALSE,
-  aborted |-> FALSE,
-  cSent |-> 0,
-  cHC |-> FALSE,
-  srvRecv |-> 0,
-  gGot |-> 0,
-  gRead |-> 0,
-  gReads |-> TRUE,
-  gShut |-> FALSE,
-  gProd |-> 0,
-  gEOF |-> FALSE,
-  evReset |-> FALSE,
-  sRead |-> 0,
-  sq |-> 0,
-  wireS |-> 0,
-  cGot |-> 0,
-  sHC |-> FALSE,
-  term |-> "none",
-  endSent |-> FALSE,
-  cOut |-> "",
-  cliStall |-> TRUE,
-  gone |-> FALSE,
-  sd |-> "run",
-  cancelled |-> FALSE,
-  stageDone |-> FALSE,
-  ownerUp |-> TRUE,
-  ends |-> 0,
-  dataAfterHC |-> FALSE,
-  obsEnded |-> FALSE ]
-/\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
-
-State 7: <tunnel_bugNoCancel_tunnel_session_Select line 397, col 3 to line 410, col 75 of module tunnel_bugNoCancel>
-/\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "retiring">>,
-  la |-> <<1, 1>>,
-  rowRun |-> <<TRUE, FALSE>>,
-  rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
+  quotaFull |-> TRUE,
   ph |-> "selected",
   sel |-> 1,
   selAddr |-> 1,
@@ -268,7 +310,7 @@ State 7: <tunnel_bugNoCancel_tunnel_session_Select line 397, col 3 to line 410, 
   srvRecv |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -292,25 +334,25 @@ State 7: <tunnel_bugNoCancel_tunnel_session_Select line 397, col 3 to line 410, 
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 8: <tunnel_bugNoCancel_tunnel_session_Admit line 440, col 3 to line 445, col 42 of module tunnel_bugNoCancel>
+State 9: <tunnel_bugNoCancel_tunnel_session_Retire line 425, col 3 to line 438, col 74 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "retiring">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
   rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
-  ph |-> "admitted",
+  quotaFull |-> TRUE,
+  ph |-> "selected",
   sel |-> 1,
   selAddr |-> 1,
   dAlloc |-> 0,
   slot |-> 0,
-  adm |-> TRUE,
+  adm |-> FALSE,
   aborted |-> FALSE,
   cSent |-> 0,
   cHC |-> FALSE,
   srvRecv |-> 0,
   gGot |-> 0,
   gRead |-> 0,
-  gReads |-> TRUE,
+  gReads |-> FALSE,
   gShut |-> FALSE,
   gProd |-> 0,
   gEOF |-> FALSE,
@@ -334,12 +376,12 @@ State 8: <tunnel_bugNoCancel_tunnel_session_Admit line 440, col 3 to line 445, c
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 9: <tunnel_bugNoCancel_tunnel_session_GuestStopReading line 652, col 3 to line 656, col 53 of module tunnel_bugNoCancel>
+State 10: <tunnel_bugNoCancel_tunnel_session_Admit line 616, col 3 to line 621, col 42 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "retiring">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
   rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
+  quotaFull |-> TRUE,
   ph |-> "admitted",
   sel |-> 1,
   selAddr |-> 1,
@@ -376,12 +418,12 @@ State 9: <tunnel_bugNoCancel_tunnel_session_GuestStopReading line 652, col 3 to 
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 10: <tunnel_bugNoCancel_tunnel_session_BeginShutdown line 966, col 3 to line 982, col 50 of module tunnel_bugNoCancel>
+State 11: <tunnel_bugNoCancel_tunnel_session_BeginShutdown line 1158, col 3 to line 1174, col 50 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "retiring">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
   rowAddr |-> <<1, 0>>,
-  quotaFull |-> FALSE,
+  quotaFull |-> TRUE,
   ph |-> "admitted",
   sel |-> 1,
   selAddr |-> 1,
@@ -418,7 +460,49 @@ State 10: <tunnel_bugNoCancel_tunnel_session_BeginShutdown line 966, col 3 to li
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 11: <tunnel_bugNoCancel_tunnel_session_Release line 298, col 3 to line 310, col 75 of module tunnel_bugNoCancel>
+State 12: <tunnel_bugNoCancel_tunnel_session_Release line 474, col 3 to line 486, col 76 of module tunnel_bugNoCancel>
+/\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "released">>,
+  la |-> <<1, 1>>,
+  rowRun |-> <<TRUE, FALSE>>,
+  rowAddr |-> <<1, 0>>,
+  quotaFull |-> TRUE,
+  ph |-> "admitted",
+  sel |-> 1,
+  selAddr |-> 1,
+  dAlloc |-> 0,
+  slot |-> 0,
+  adm |-> TRUE,
+  aborted |-> FALSE,
+  cSent |-> 0,
+  cHC |-> FALSE,
+  srvRecv |-> 0,
+  gGot |-> 0,
+  gRead |-> 0,
+  gReads |-> FALSE,
+  gShut |-> FALSE,
+  gProd |-> 0,
+  gEOF |-> FALSE,
+  evReset |-> FALSE,
+  sRead |-> 0,
+  sq |-> 0,
+  wireS |-> 0,
+  cGot |-> 0,
+  sHC |-> FALSE,
+  term |-> "none",
+  endSent |-> FALSE,
+  cOut |-> "",
+  cliStall |-> TRUE,
+  gone |-> FALSE,
+  sd |-> "begun",
+  cancelled |-> FALSE,
+  stageDone |-> FALSE,
+  ownerUp |-> TRUE,
+  ends |-> 0,
+  dataAfterHC |-> FALSE,
+  obsEnded |-> FALSE ]
+/\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 13: <tunnel_bugNoCancel_tunnel_session_QuotaSet line 556, col 3 to line 562, col 83 of module tunnel_bugNoCancel>
 /\ tunnel_bugNoCancel_tunnel_session_st = [ ls |-> <<"released", "released">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -460,4 +544,4 @@ State 11: <tunnel_bugNoCancel_tunnel_session_Release line 298, col 3 to line 310
   obsEnded |-> FALSE ]
 /\ tunnel_bugNoCancel_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 12: Stuttering
+Back to state 12: <tunnel_bugNoCancel_tunnel_session_QuotaSet line 556, col 3 to line 562, col 83 of module tunnel_bugNoCancel>

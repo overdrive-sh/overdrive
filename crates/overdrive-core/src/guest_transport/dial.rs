@@ -76,6 +76,72 @@ pub trait GuestAllocationDial: Send + Sync {
         alloc: &AllocationId,
         port: ListenPort,
     ) -> Result<GuestStream, GuestDialError>;
+
+    /// The owner's fact "this allocation's lease is no longer Active", keyed
+    /// by allocation (feature delta C4, DD-10). Synchronous and infallible.
+    ///
+    /// The fact is a projection of the owner's existing lease phase with a
+    /// change wake. It is monotone per allocation, an allocation that is
+    /// already non-Active, absent or never granted reads ended at once, and an
+    /// unbound or dropped owner reads ended.
+    fn watch_lease(&self, alloc: &AllocationId) -> AllocationLeaseWatch;
+}
+
+/// Cloneable handle on the owner's lease-phase fact for one allocation
+/// (feature delta C4, DD-10).
+#[derive(Debug, Clone)]
+pub struct AllocationLeaseWatch {
+    _scaffold: (),
+}
+
+impl AllocationLeaseWatch {
+    /// A watch that reads ended at once (an allocation that is absent, never
+    /// granted or already non-Active, an unbound or dropped owner).
+    #[must_use]
+    pub fn ended_now() -> Self {
+        panic!("RED scaffold: AllocationLeaseWatch::ended_now is not implemented")
+    }
+
+    /// A paired end and watch: the watch reads Active until
+    /// [`AllocationLeaseEnd::end`] is called or the end is dropped.
+    #[must_use]
+    pub fn channel() -> (AllocationLeaseEnd, Self) {
+        panic!("RED scaffold: AllocationLeaseWatch::channel is not implemented")
+    }
+
+    /// True iff the lease is not Active now: absent, Retiring, released, or
+    /// the owner is dropped or unbound.
+    #[must_use]
+    #[allow(clippy::unused_self, reason = "RED scaffold: the body arrives with the implementation")]
+    pub fn is_ended(&self) -> bool {
+        panic!("RED scaffold: AllocationLeaseWatch::is_ended is not implemented")
+    }
+
+    /// Resolves when [`Self::is_ended`] is true; resolves at once if it
+    /// already is. Cancel-safe.
+    #[allow(
+        clippy::unused_async,
+        clippy::unused_self,
+        reason = "RED scaffold: the body arrives with the implementation"
+    )]
+    pub async fn ended(&self) {
+        panic!("RED scaffold: AllocationLeaseWatch::ended is not implemented")
+    }
+}
+
+/// The ending side of an [`AllocationLeaseWatch::channel`] (feature delta C4,
+/// DD-10). Dropping it ends the watch too.
+#[derive(Debug)]
+pub struct AllocationLeaseEnd {
+    _scaffold: (),
+}
+
+impl AllocationLeaseEnd {
+    /// Ends the paired watch. Idempotent and synchronous.
+    #[allow(clippy::unused_self, reason = "RED scaffold: the body arrives with the implementation")]
+    pub fn end(&self) {
+        panic!("RED scaffold: AllocationLeaseEnd::end is not implemented")
+    }
 }
 
 /// PROBE-NOSAMPLE (ADR-0187): what a dial is for. It decides only whether the

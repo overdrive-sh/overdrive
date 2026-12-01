@@ -1724,25 +1724,19 @@ pub async fn tunnel_workload(
     // any dial (C2): the protocol, then the three request fields.
     require_tunnel_upgrade(&request)?;
     let workload_id = parse_workload_id_path(&workload_id_str)?;
-    let port = ListenPort::new(query.port)
-        .map_err(|e| ControlPlaneError::Validation {
-            message: e.to_string(),
-            field: Some("port".to_owned()),
-        })?;
-    let pin = query
-        .alloc
-        .as_deref()
-        .map(AllocationId::new)
-        .transpose()
-        .map_err(|e| ControlPlaneError::Validation {
-            message: e.to_string(),
-            field: Some("alloc".to_owned()),
-        })?;
+    let port = ListenPort::new(query.port).map_err(|e| ControlPlaneError::Validation {
+        message: e.to_string(),
+        field: Some("port".to_owned()),
+    })?;
+    let pin = query.alloc.as_deref().map(AllocationId::new).transpose().map_err(|e| {
+        ControlPlaneError::Validation { message: e.to_string(), field: Some("alloc".to_owned()) }
+    })?;
 
     let declared = declared_tunnel_ports(&state, &workload_id).await?;
     if !declared.contains(&port) {
-        return Err(TunnelRefusal::PortNotDeclared { declared: declared.into_iter().collect() }
-            .into());
+        return Err(
+            TunnelRefusal::PortNotDeclared { declared: declared.into_iter().collect() }.into()
+        );
     }
 
     // The row read is a hint; the owner's dial below is the authority on

@@ -53,5 +53,6 @@ mod policy;
 mod quota;
 mod tunnel_dial;
 pub(crate) mod tunnel_harness;
+mod tunnel_lease_watch;
 pub(crate) mod tunnel_route;
 mod tunnel_scripted;

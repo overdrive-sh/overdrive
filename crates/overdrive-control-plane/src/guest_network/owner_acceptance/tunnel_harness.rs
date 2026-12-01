@@ -24,7 +24,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
-use overdrive_core::guest_transport::dial::{GuestAllocationDial, GuestDialError, GuestStream};
+use overdrive_core::guest_transport::dial::{
+    AllocationLeaseWatch, GuestAllocationDial, GuestDialError, GuestStream,
+};
 use overdrive_core::id::AllocationId;
 use overdrive_core::net::ListenPort;
 use parking_lot::Mutex;
@@ -42,9 +44,21 @@ use crate::tunnel::wire::{FrameDecoder, TunnelFrame, encode_frame};
 pub(crate) struct Stall {
     stalled: AtomicBool,
     waker: Mutex<Option<Waker>>,
+    /// The first bytes the server tried to write while the stall held (the
+    /// response head of a client that stopped reading): what the server sent
+    /// that the client has not yet been able to read.
+    held: Mutex<Vec<u8>>,
 }
 
 impl Stall {
+    /// Keeps the first bytes the server tried to write under the stall.
+    fn hold_head(&self, buf: &[u8]) {
+        let mut held = self.held.lock();
+        if held.is_empty() {
+            held.extend_from_slice(&buf[..buf.len().min(64)]);
+        }
+    }
+
     /// Starts or ends the stall.
     pub(crate) fn set(&self, on: bool) {
         self.stalled.store(on, Ordering::SeqCst);
@@ -82,6 +96,7 @@ impl AsyncWrite for Stallable {
         if self.stall.stalled.load(Ordering::SeqCst) {
             *self.stall.waker.lock() = Some(cx.waker().clone());
             if self.stall.stalled.load(Ordering::SeqCst) {
+                self.stall.hold_head(buf);
                 return Poll::Pending;
             }
         }
@@ -174,6 +189,15 @@ impl WireClient {
     /// The server stops being able to write to this client (it stopped reading).
     pub(crate) fn stall(&self, on: bool) {
         self.stall.set(on);
+    }
+
+    /// The status of a response head the server wrote that a stalled client
+    /// has not read: the server's decision, held on the wire.
+    pub(crate) fn held_status(&self) -> Option<u16> {
+        let prefix = String::from_utf8_lossy(&self.stall.held.lock()).into_owned();
+        let mut words = prefix.split_whitespace();
+        (words.next()?.starts_with("HTTP/")).then_some(())?;
+        words.next()?.parse::<u16>().ok()
     }
 
     /// One non-blocking read of the connection into the head, body or decoder.
@@ -347,5 +371,9 @@ impl GuestAllocationDial for GatedDial {
             changed.await;
         }
         self.inner.dial_allocation(alloc, port).await
+    }
+
+    fn watch_lease(&self, alloc: &AllocationId) -> AllocationLeaseWatch {
+        self.inner.watch_lease(alloc)
     }
 }

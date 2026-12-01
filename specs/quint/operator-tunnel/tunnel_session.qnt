@@ -25,7 +25,13 @@
  * stream call pending and samples at its first observation of a terminal event: non-Active gives AllocationEnded whatever the
  * guest event was. DD-11 (ADR-0379): the stop path retires the lease first, then the guest closes or resets (caused by the
  * stop's SHUTDOWN), then the owner aborts any pending call. DD-12 (model only): the model's steps are production's atomic
- * steps: the client-DATA relay is one action, and the supervisor's cancel also drops a dial in flight.
+ * steps: the client-DATA relay is one action, the supervisor's cancel also drops a dial in flight, and the conductor's end is
+ * part of the step that makes a terminal event observable. Production runs the conductor to quiescence in the same runtime
+ * turn as the event (observe the terminal event, drain the downstream pump so the queued DATA is flushed, write END, drop
+ * both halves), so the model has no separate observe, flush and END steps: `commit` settles every state (`settle`): when the
+ * client is reading and a terminal cause is observable the session is ended, END written, in the SAME step. A client that
+ * stopped reading (cliStall) blocks the END write, so the end waits for the one 1 s deadline: `ConductorDeadline`, the one
+ * action that observes the cause and expires the deadline with no END.
  *
  * OFF names the rules switched off (hazards, one per decision):
  *   eagerEnd  DD-3  END(Completed) is declared as soon as the server read the guest's EOF (one direction only) and END is sent
@@ -86,10 +92,7 @@ module tunnel_session_conf {
     | SrvFlush
     | SrvSendHalfClose
     | CliRecv
-    | ObserveTerm({ cause: str })
-    | ObserveLeaseEnded
-    | SendEnd
-    | EndDeadline
+    | ConductorDeadline
     | ClientSeesEnd
     | ClientSeesLost
     | CliStall
@@ -150,7 +153,38 @@ module tunnel_session {
     conf_step' = variant("init", ()),
   }
 
-  action commit(n: St, c: ConfStep): bool = all { st' = n, conf_step' = if (REC) c else conf_step }
+  // the terminal cause the conductor observes now, "" when none. Priority is production's biased select: the cancel first, then
+  // the owner's lease fact (DD-10, a non-Active lease gives AllocationEnded whatever the guest event was), then a guest reset,
+  // then both directions half-closed. The lease fact is dropped by the firstEvent hazard.
+  def completedReady(s: St): bool =
+    if (EAGER) (s.gEOF and s.sRead == s.gProd)
+    else (s.gEOF and s.gShut and not(s.aborted) and pumpFree(s))
+  def obsCause(s: St): str =
+    if (not(live(s)) or s.term != "none") ""
+    else if (s.cancelled) "shutdown"
+    else if (not(FIRSTEVENT) and leaseEnded(s)) "alloc"
+    else if (s.evReset) "reset"
+    else if (s.aborted and leaseEnded(s)) "alloc"
+    else if (completedReady(s)) "completed"
+    else ""
+  // DD-12: production's one runtime turn. With the client reading, a terminal event observed is followed in the same turn by
+  // the drain of the downstream pump (the queued DATA, and for a completed session the rest of the guest's reply and its
+  // HALF_CLOSE) and the END write that drops both halves (slot, quota place and permit released). The eagerEnd hazard
+  // declares Completed on the guest's EOF alone and writes END with no flush.
+  def settle(s: St): St = {
+    val c = obsCause(s)
+    if (s.cliStall or c == "") s
+    else {
+      val completed = c == "completed"
+      val keep = EAGER and completed
+      val more = if (completed and not(EAGER)) s.gProd - s.sRead else 0
+      val flushed = if (keep) 0 else s.sq + more
+      { ...s, term: c, obsEnded: leaseEnded(s), endSent: true, ends: s.ends + 1, ph: "ended", adm: false, dAlloc: 0, slot: 0,
+        sRead: s.sRead + (if (keep) 0 else more), sq: if (keep) s.sq else 0, wireS: s.wireS + flushed,
+        sHC: s.sHC or (completed and not(EAGER)), dataAfterHC: s.dataAfterHC or (flushed > 0 and s.sHC) }
+    }
+  }
+  action commit(n: St, c: ConfStep): bool = all { st' = settle(n), conf_step' = if (REC) c else conf_step }
 
   def held(s: St, addr: int): Set[int] =
     ALLOCS.filter(a => s.la.get(a) == addr and (s.ls.get(a) == "active" or s.ls.get(a) == "retiring"))
@@ -334,40 +368,14 @@ module tunnel_session {
   }
 
   // ------------------------------------------------------------ the conductor: the first terminal event wins, END once
-  // DD-10 (C3 rule 4): a guest terminal event (or the owner abort a pending call sees) is observed; the lease is sampled at that
-  // observation and a non-Active lease gives AllocationEnded whatever the guest event was. `obsEnded` ghosts the sample.
-  action ObserveTerm(cause: str): bool = {
+  // With the client reading the conductor's whole turn is the `settle` in `commit` (DD-12; DD-10: the lease is sampled at the
+  // observation, `obsEnded` ghosts the sample). A client that stopped reading blocks the flush and the END write: the one 1 s
+  // deadline from the terminal event expires (a stalled client is the case that forces it) and the connection drops with no END.
+  action ConductorDeadline = {
     val s = st
-    val ok =
-      if (cause == "completed") (if (EAGER) (s.gEOF and s.sRead == s.gProd) else (s.gShut and s.sHC))
-      else if (cause == "reset") s.evReset
-      else if (cause == "alloc") (s.aborted and leaseEnded(s))
-      else if (cause == "shutdown") s.cancelled
-      else false
-    val fixed = if ((cause == "completed" or cause == "reset") and leaseEnded(s) and not(FIRSTEVENT)) "alloc" else cause
-    all { live(s), s.term == "none", ok,
-          commit({ ...s, term: fixed, obsEnded: leaseEnded(s) }, variant("ObserveTerm", { cause: cause })) }
-  }
-  // DD-10: the conductor wakes on the lease watch with no stream call pending (idle or half-closed session)
-  action ObserveLeaseEnded = {
-    val s = st
-    all { not(FIRSTEVENT), live(s), s.term == "none", leaseEnded(s),
-          commit({ ...s, term: "alloc", obsEnded: true }, variant("ObserveLeaseEnded", ())) }
-  }
-
-  // END is the last frame; the halves drop with it (slot and quota place released); sent only after the queued DATA, unless
-  // the client is not reading and the write deadline expires first (EndDeadline)
-  action SendEnd = {
-    val s = st
-    all { s.ph == "est", s.term != "none", not(s.endSent), not(s.cliStall), or { s.sq == 0, EAGER },
-          commit({ ...s, endSent: true, ends: s.ends + 1, ph: "ended", adm: false, dAlloc: 0, slot: 0 }, variant("SendEnd", ())) }
-  }
-  // the one 1 s deadline from the terminal event (flush of the queued DATA plus the END write) may expire at any time after it
-  // (a stalled client is the case that forces it); on expiry the connection drops with no END
-  action EndDeadline = {
-    val s = st
-    all { s.ph == "est", s.term != "none", not(s.endSent),
-          commit({ ...s, ph: "ended", adm: false, dAlloc: 0, slot: 0 }, variant("EndDeadline", ())) }
+    val c = obsCause(s)
+    all { c != "",
+          commit({ ...s, term: c, obsEnded: leaseEnded(s), ph: "ended", adm: false, dAlloc: 0, slot: 0 }, variant("ConductorDeadline", ())) }
   }
   action ClientSeesEnd = {
     val s = st
@@ -416,14 +424,13 @@ module tunnel_session {
     nondet a = ALLOCS.oneOf()
     nondet addr = ADDRS.oneOf()
     nondet full = Set(true, false).oneOf()
-    nondet cause = Set("completed", "reset", "alloc", "shutdown").oneOf()
     any {
       Lease(a, addr), Retire(a), OwnerAbort(a), Release(a), RowWrite(a), RowClear(a), QuotaSet(full),
       Select(a), SelectRefused, Admit, AdmitClosed, Dial, DialRefused, DialFail,
       CliSend, CliHalfClose, SrvRelayClientData, SrvHalfCloseGuest,
       GuestWrite, GuestClose, GuestRead, GuestStopReading, GuestReset, GuestStopClose, GuestStopReset,
       SrvReadGuest, SrvFlush, SrvSendHalfClose, CliRecv,
-      ObserveTerm(cause), ObserveLeaseEnded, SendEnd, EndDeadline, ClientSeesEnd, ClientSeesLost, CliStall, ClientGone,
+      ConductorDeadline, ClientSeesEnd, ClientSeesLost, CliStall, ClientGone,
       BeginShutdown, StageDone, OwnerStop, Idle,
     }
   }
@@ -478,13 +485,11 @@ module tunnel_session {
   action fSrvReadGuest = SrvReadGuest
   action fSrvFlush = SrvFlush
   action fCliRecv = CliRecv
-  action fObserveTerm = { nondet cause = Set("completed", "reset", "alloc", "shutdown").oneOf() ObserveTerm(cause) }
-  action fSendEnd = SendEnd
-  action fEndDeadline = EndDeadline
+  action fConductorDeadline = ConductorDeadline
   action fStageDone = StageDone
   temporal FairG2c = and {
     weakFair(fSrvReadGuest, (st, conf_step)), weakFair(fSrvFlush, (st, conf_step)),
-    weakFair(fCliRecv, (st, conf_step)), weakFair(fObserveTerm, (st, conf_step)),
+    weakFair(fCliRecv, (st, conf_step)),
   }
   // DD-4: when the guest has its reply ready and the client keeps reading, the reply reaches the client (or the session
   // ends) even while the client->guest direction is blocked on a guest that no longer reads
@@ -492,8 +497,7 @@ module tunnel_session {
     always(and { st.ph == "est", st.gProd == RB, st.term == "none" }.implies(
       eventually(or { st.cGot == RB, st.term != "none", st.ph != "est" }))))
   temporal FairDrain = and {
-    weakFair(fObserveTerm, (st, conf_step)), weakFair(fSendEnd, (st, conf_step)), weakFair(fEndDeadline, (st, conf_step)),
-    weakFair(fSrvFlush, (st, conf_step)), weakFair(fStageDone, (st, conf_step)),
+    weakFair(fConductorDeadline, (st, conf_step)), weakFair(fStageDone, (st, conf_step)),
   }
   // DD-8: once shutdown begins every live session ends and the stage completes
   temporal DrainProgress = FairDrain.implies(always((st.sd == "begun").implies(eventually(st.stageDone))))
@@ -502,16 +506,19 @@ module tunnel_session {
   // select the live allocation 1, admit, dial: the 101 is sent and the slot is held
   action establish = init.then(Select(1)).then(Admit).then(Dial)
 
-  // happy path: 2 bytes up and 1 byte down, the client half-closes, the guest closes, END(Completed) after both directions
+  // happy path: 2 bytes up and 1 byte down, the client half-closes, the guest closes: in that one step (DD-12) the conductor
+  // sends the guest's HALF_CLOSE, observes both directions closed and writes END(Completed)
   run bulk_both_ways_completes = establish
     .expect(st.ph == "est" and st.slot == 1 and st.dAlloc == 1 and st.adm)
     .then(CliSend).then(SrvRelayClientData).then(GuestRead)
     .then(CliSend).then(SrvRelayClientData).then(GuestRead)
     .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv)
     .expect(st.gGot == 2 and st.cGot == 1 and Safety)
-    .then(CliHalfClose).then(SrvHalfCloseGuest).then(GuestClose).then(SrvSendHalfClose)
-    .expect(st.gShut and st.sHC and st.term == "none" and Safety)
-    .then(ObserveTerm("completed")).then(SendEnd).then(ClientSeesEnd)
+    .then(CliHalfClose).then(SrvHalfCloseGuest)
+    .expect(st.gShut and not(st.sHC) and st.term == "none" and st.ph == "est" and Safety)
+    .then(GuestClose)
+    .expect(st.sHC and st.term == "completed" and st.endSent and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
+    .then(ClientSeesEnd)
     .expect(st.cOut == "completed" and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
 
   // the client half-closes first; the guest keeps replying; END(Completed) only after the guest also closed
@@ -520,71 +527,75 @@ module tunnel_session {
     .then(CliSend).then(SrvRelayClientData).then(GuestRead)
     .then(CliHalfClose).then(SrvHalfCloseGuest)
     .expect(st.gShut and not(st.sHC) and st.term == "none" and st.ph == "est" and Safety)
-    .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv).then(GuestClose).then(SrvSendHalfClose)
-    .then(ObserveTerm("completed")).then(SendEnd).then(ClientSeesEnd)
+    .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv)
+    .expect(st.term == "none" and st.ph == "est" and Safety)
+    .then(GuestClose).then(ClientSeesEnd)
     .expect(st.cOut == "completed" and st.cGot == RB and Safety)
 
-  // the guest replies and closes first; the session stays open until the client half-closes too
+  // the guest replies and closes first; the session stays open until the client half-closes too, then ends in the same step
   run guest_half_close_first = establish
     .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv).then(GuestClose).then(SrvSendHalfClose)
     .expect(st.sHC and not(st.gShut) and st.term == "none" and st.ph == "est" and st.cGot == RB and Safety)
     .then(CliSend).then(SrvRelayClientData).then(GuestRead)
     .then(CliSend).then(SrvRelayClientData).then(GuestRead)
-    .then(CliHalfClose).then(SrvHalfCloseGuest)
-    .then(ObserveTerm("completed")).then(SendEnd).then(ClientSeesEnd)
+    .then(CliHalfClose)
+    .expect(st.term == "none" and st.ph == "est" and Safety)
+    .then(SrvHalfCloseGuest)
+    .expect(st.term == "completed" and st.endSent and st.ph == "ended" and Safety)
+    .then(ClientSeesEnd)
     .expect(st.cOut == "completed" and Safety)
 
-  // the guest resets with data already queued: the queued DATA is flushed, then END(GuestReset)
+  // the guest resets with data already queued: in the one step the queued DATA is flushed, then END(GuestReset)
   run guest_reset_mid_transfer = establish
     .then(CliSend).then(SrvRelayClientData)
-    .then(GuestWrite).then(SrvReadGuest).then(GuestReset).then(ObserveTerm("reset"))
-    .expect(st.term == "reset" and st.sq == 1 and not(st.endSent) and Safety)
-    .then(SrvFlush).then(SendEnd).then(CliRecv).then(ClientSeesEnd)
+    .then(GuestWrite).then(SrvReadGuest)
+    .expect(st.sq == 1 and st.term == "none" and Safety)
+    .then(GuestReset)
+    .expect(st.term == "reset" and st.sq == 0 and st.wireS == 1 and st.endSent and st.ph == "ended" and Safety)
+    .then(CliRecv).then(ClientSeesEnd)
     .expect(st.cOut == "reset" and st.cGot == 1 and st.slot == 0 and not(st.adm) and Safety)
 
-  // a Service stop (C6, DD-10, DD-11) mid-transfer: the lease retires first, then the guest the stop's SHUTDOWN reaches resets,
-  // then the owner aborts and releases the slot. The conductor observes the reset with the lease already non-Active, so the cause
-  // is AllocationEnded, not GuestReset. A shutdown begun meanwhile leaves the session's cause observable either way (C3 rule 4)
+  // a Service stop (C6, DD-10, DD-11) mid-transfer: the lease retires first, and the conductor, woken by the owner's lease fact,
+  // ends the session AllocationEnded in the same step with no guest event at all (DD-12); the stop's later guest events and the
+  // owner abort find the session gone. A shutdown begun afterwards changes nothing
   run service_stop_mid_transfer = establish
     .then(CliSend).then(SrvRelayClientData)
+    .expect(st.ls.get(1) == "active" and st.slot == 1 and st.dAlloc == 1 and st.adm and Safety)
     .then(Retire(1))
-    .expect(st.ls.get(1) == "retiring" and not(st.aborted) and st.slot == 1 and st.dAlloc == 1 and st.adm and Safety)
-    .then(GuestStopReset).then(OwnerAbort(1))
-    .expect(st.aborted and st.evReset and st.slot == 0 and st.dAlloc == 0 and st.adm and st.ph == "est" and Safety)
-    .then(BeginShutdown)
-    .expect(st.cancelled and st.aborted and st.ph == "est" and Safety)
-    .then(ObserveTerm("reset"))
-    .expect(st.term == "alloc" and st.obsEnded and Safety)
-    .then(SendEnd).then(ClientSeesEnd)
+    .expect(st.ls.get(1) == "retiring" and st.term == "alloc" and st.obsEnded and st.endSent and st.ph == "ended" and st.slot == 0 and st.dAlloc == 0 and not(st.adm) and Safety)
+    .then(ClientSeesEnd)
     .expect(st.cOut == "alloc" and st.ph == "ended" and not(st.adm) and Safety)
+    .then(BeginShutdown).then(StageDone)
+    .expect(st.stageDone and st.cOut == "alloc" and Safety)
 
-  // a Service stop with an idle session (DD-10, DD-11): the guest half-closes on the stop's SHUTDOWN and no stream call is pending
-  // (the owner abort would wake nothing), yet the session ends AllocationEnded on the lease fact alone, never Completed
+  // a Service stop with an idle session (DD-10, DD-11): no stream call is pending and the guest has not reacted, yet the session
+  // ends AllocationEnded on the lease fact alone, never Completed
   run service_stop_idle_session = establish
     .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv)
+    .expect(st.term == "none" and not(st.aborted) and st.slot == 1 and st.ph == "est" and Safety)
     .then(Retire(1))
-    .then(GuestStopClose)
-    .expect(st.gEOF and st.term == "none" and not(st.aborted) and st.slot == 1 and st.ph == "est" and Safety)
-    .then(ObserveLeaseEnded)
-    .expect(st.term == "alloc" and st.obsEnded and Safety)
-    .then(SendEnd).then(ClientSeesEnd)
+    .expect(st.term == "alloc" and st.obsEnded and st.endSent and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
+    .then(ClientSeesEnd)
     .expect(st.cOut == "alloc" and st.cGot == RB and st.ph == "ended" and not(st.adm) and Safety)
 
-  // serve shutdown with the client reading: the supervisor cancels, END(ServeShutdown), stage done, then the owner stops
+  // serve shutdown with the client reading: the supervisor cancels and in the same step the session flushes and ends
+  // END(ServeShutdown); then the stage completes and the owner stops
   run serve_shutdown_mid_transfer = establish
     .then(CliSend).then(SrvRelayClientData).then(GuestWrite).then(SrvReadGuest)
     .then(BeginShutdown)
-    .expect(st.sd == "begun" and st.cancelled and st.adm and not(st.stageDone) and Safety)
-    .then(ObserveTerm("shutdown")).then(SrvFlush).then(SendEnd).then(CliRecv).then(ClientSeesEnd)
+    .expect(st.sd == "begun" and st.cancelled and st.term == "shutdown" and st.sq == 0 and st.endSent and st.ph == "ended" and st.slot == 0 and not(st.adm) and not(st.stageDone) and Safety)
+    .then(CliRecv).then(ClientSeesEnd)
     .expect(st.cOut == "shutdown" and st.cGot == RB and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
     .then(StageDone).then(OwnerStop)
     .expect(st.stageDone and not(st.ownerUp) and not(st.adm) and Safety)
 
-  // serve shutdown with a client that stopped reading: the END write deadline ends the session; the client sees a lost connection
+  // serve shutdown with a client that stopped reading: the END write cannot complete, the session waits for the 1 s deadline
+  // (ConductorDeadline) and the connection drops with no END; the client sees a lost connection
   run serve_shutdown_client_stalled = establish
     .then(GuestWrite).then(SrvReadGuest).then(CliStall).then(BeginShutdown)
-    .then(ObserveTerm("shutdown")).then(EndDeadline).then(ClientSeesLost)
-    .expect(st.cOut == "lost" and not(st.endSent) and not(st.gone) and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
+    .expect(st.cancelled and st.ph == "est" and st.term == "none" and st.slot == 1 and st.adm and not(st.endSent) and Safety)
+    .then(ConductorDeadline).then(ClientSeesLost)
+    .expect(st.cOut == "lost" and st.term == "shutdown" and not(st.endSent) and not(st.gone) and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
     .then(StageDone).then(OwnerStop)
     .expect(st.stageDone and not(st.ownerUp) and Safety)
 

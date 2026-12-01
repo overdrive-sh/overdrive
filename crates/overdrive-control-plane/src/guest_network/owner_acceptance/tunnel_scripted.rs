@@ -25,6 +25,7 @@
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use overdrive_core::guest_transport::dial::{GuestAllocationDial, GuestDialError, GuestStreamEnd};
 use overdrive_core::guest_transport::wire::ControlMessage;
@@ -38,6 +39,7 @@ use overdrive_sim::adapters::guest_stream_dial::{SimDial, SimDialScript};
 use super::tunnel_harness::{Seen, WireClient};
 use super::tunnel_route::{BOX, Fixture, PORT, fixture, seed_row, seed_running, seed_service};
 use crate::guest_network::GuestNetworkProvisioner as _;
+use crate::tunnel::session::TUNNEL_END_WRITE_DEADLINE;
 use crate::tunnel::wire::{TunnelEnd, TunnelFrame};
 
 use overdrive_testing::placement;
@@ -414,5 +416,175 @@ async fn the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_
             0,
             "nothing is held once the owner has torn the lease down"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DD-10 / DD-11: the end cause comes from the owner's lease fact
+// ---------------------------------------------------------------------------
+//
+// A Service stop retires the allocation's lease first (C6 step 1), then the
+// guest reacts to the stop (half-close, reset), then the owner aborts what is
+// still pending. These tests play that order through the sim guest's handle
+// (`SimGuestStreamDial::retire_allocation_lease`, then the guest events, then
+// `SimDial::owner_abort` where the stop path issues it). The conductor must
+// select on the lease watch even when no stream call is pending, and sample
+// it on any guest terminal event (C3 rule 4).
+//
+// The three tests that need the conductor to read the lease are pending on
+// their own assertion message: today the conductor reads no lease, so the
+// session ends with the guest's own cause, or does not end at all.
+
+/// The operator-observable bound of an ending (C6): the conductor's one `END`
+/// deadline from its first observation of the terminal event.
+const WITHIN_THE_BOUND: Duration = TUNNEL_END_WRITE_DEADLINE;
+
+/// US-OTT-3 / C3 rule 4 / C6 / DD-10, DD-11 / Quint `service_stop_idle_session`:
+/// an idle session, the guest having half-closed on the stop's SHUTDOWN and no
+/// stream call pending, ends `END(AllocationEnded)` on the lease fact alone,
+/// within the bound; it is never `Completed` and never left open.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "an idle session ends AllocationEnded on the lease fact alone")]
+async fn an_idle_session_ends_allocation_ended_when_its_lease_is_retired() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        let reply = payload(seed, 1_000);
+        assert!(guest.guest_send(&reply));
+        let before = w.frames(&mut client).await;
+        assert_eq!(data_of(&before), reply, "the reply reached the operator before the stop");
+        assert_eq!(last_end(&before), None, "the session is live and idle");
+
+        w.sim.allocation_dial().retire_allocation_lease(&w.alloc);
+        assert!(guest.guest_end(GuestStreamEnd::HalfClose), "the guest half-closes on SHUTDOWN");
+        w.f.c.advance(WITHIN_THE_BOUND).await;
+        let after = w.frames(&mut client).await;
+        assert_eq!(
+            last_end(&after),
+            Some(TunnelEnd::AllocationEnded),
+            "an idle session ends AllocationEnded on the lease fact alone (got {after:?})"
+        );
+        assert_eq!(w.f.state.tunnels.live_count(), 0, "the permit is released");
+        assert!(guest.host_closed(), "both halves are dropped");
+    }
+}
+
+/// US-OTT-3 / C3 rule 4 / DD-10 / Quint `service_stop_idle_session`: a session
+/// with no guest event at all (the guest has not reacted to the stop yet) ends
+/// `END(AllocationEnded)` as soon as the lease is retired, within the bound.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "a retired lease ends the session with no guest event")]
+async fn a_retired_lease_ends_the_session_with_no_guest_event_at_all() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        w.sim.allocation_dial().retire_allocation_lease(&w.alloc);
+        w.f.c.advance(WITHIN_THE_BOUND).await;
+        let frames = w.frames(&mut client).await;
+        assert_eq!(
+            last_end(&frames),
+            Some(TunnelEnd::AllocationEnded),
+            "a retired lease ends the session with no guest event (got {frames:?})"
+        );
+        assert_eq!(w.f.state.tunnels.live_count(), 0);
+        assert!(guest.host_closed());
+    }
+}
+
+/// US-OTT-3 / C3 rule 4 / C6 / DD-10, DD-11 / Quint `service_stop_mid_transfer`:
+/// a guest reset the stop causes arrives with the lease already retired; the
+/// queued reply is flushed, then the cause is `AllocationEnded`, never
+/// `GuestReset`.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "a reset after the retire is AllocationEnded, not GuestReset")]
+async fn a_guest_reset_after_the_lease_retired_ends_allocation_ended_not_guest_reset() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        client.send_data(&payload(seed, 500)).await;
+        let tail = payload(seed, 3_000);
+        assert!(guest.guest_send(&tail));
+        w.sim.allocation_dial().retire_allocation_lease(&w.alloc);
+        assert!(guest.guest_end(GuestStreamEnd::Abort));
+        let frames = w.frames(&mut client).await;
+        assert_eq!(data_of(&frames), tail, "the queued reply is flushed before END");
+        assert_eq!(
+            last_end(&frames),
+            Some(TunnelEnd::AllocationEnded),
+            "a reset after the retire is AllocationEnded, not GuestReset (got {:?})",
+            last_end(&frames)
+        );
+        assert_eq!(w.f.state.tunnels.live_count(), 0);
+    }
+}
+
+/// C3 rule 4 / DD-10: both directions half-closed would be `Completed`, but the
+/// lease was non-Active at the conductor's first observation, so the cause is
+/// `AllocationEnded`: `Completed` is sent only with the lease Active.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "both halves closed after the retire is AllocationEnded, not Completed")]
+async fn both_directions_closed_after_the_lease_retired_is_not_completed() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        w.sim.allocation_dial().retire_allocation_lease(&w.alloc);
+        client.send(&TunnelFrame::HalfClose).await;
+        assert!(guest.guest_end(GuestStreamEnd::HalfClose));
+        let frames = w.frames(&mut client).await;
+        assert_eq!(
+            last_end(&frames),
+            Some(TunnelEnd::AllocationEnded),
+            "both halves closed after the retire is AllocationEnded, not Completed (got {:?})",
+            last_end(&frames)
+        );
+        assert_eq!(w.f.state.tunnels.live_count(), 0);
+    }
+}
+
+/// C3 rule 4 / DD-10, the lease fact is keyed by allocation: with the lease
+/// still Active (a sibling allocation retired, not this one) a guest reset
+/// stays `END(GuestReset)`: a guest crash is a platform fault, not a stop.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_guest_reset_with_the_lease_still_active_stays_guest_reset() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        let sibling = AllocationId::new("scripted-sibling").expect("allocation id");
+        w.sim.allocation_dial().retire_allocation_lease(&sibling);
+        let tail = payload(seed, 2_000);
+        assert!(guest.guest_send(&tail));
+        assert!(guest.guest_end(GuestStreamEnd::Abort));
+        let frames = w.frames(&mut client).await;
+        assert_eq!(data_of(&frames), tail);
+        assert_eq!(last_end(&frames), Some(TunnelEnd::GuestReset));
+    }
+}
+
+/// C3 rule 4 / DD-10: with the lease still Active (a sibling retired) a clean
+/// guest close, after the operator's own half-close, is `END(Completed)`.
+///
+/// Contract shape: bounded-change. Tier 1.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_clean_guest_close_with_the_lease_still_active_stays_completed() {
+    for seed in SEEDS {
+        let w = World::new(seed).await;
+        let (mut client, guest) = w.established().await;
+        let sibling = AllocationId::new("scripted-sibling").expect("allocation id");
+        w.sim.allocation_dial().retire_allocation_lease(&sibling);
+        client.send(&TunnelFrame::HalfClose).await;
+        assert!(guest.guest_end(GuestStreamEnd::HalfClose));
+        let frames = w.frames(&mut client).await;
+        assert_eq!(last_end(&frames), Some(TunnelEnd::Completed));
+        assert_eq!(w.f.state.tunnels.live_count(), 0);
     }
 }

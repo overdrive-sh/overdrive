@@ -65,8 +65,9 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial, GuestStreamEnd,
-    GuestStreamIo, GuestStreamReadIo, GuestStreamWriteIo,
+    AllocationLeaseEnd, AllocationLeaseWatch, DialPurpose, GuestAllocationDial, GuestDialError,
+    GuestStream, GuestStreamDial, GuestStreamEnd, GuestStreamIo, GuestStreamReadIo,
+    GuestStreamWriteIo,
 };
 use overdrive_core::id::AllocationId;
 use overdrive_core::net::ListenPort;
@@ -293,6 +294,14 @@ pub struct SimGuestStreamDial {
     by_target: Mutex<BTreeMap<SocketAddrV4, SimDialScript>>,
     default: Mutex<SimDialScript>,
     dials: Mutex<Vec<SimDial>>,
+    /// Allocations whose lease a test retired ([`Self::retire_allocation_lease`]).
+    retired: Mutex<std::collections::BTreeSet<AllocationId>>,
+    /// The lease watches handed out for allocations not yet retired.
+    #[allow(
+        clippy::zero_sized_map_values,
+        reason = "the core lease types are fieldless RED scaffolds until the crafter implements them"
+    )]
+    lease_watches: Mutex<BTreeMap<AllocationId, (AllocationLeaseEnd, AllocationLeaseWatch)>>,
 }
 
 impl Default for SimGuestStreamDial {
@@ -312,6 +321,27 @@ impl SimGuestStreamDial {
             by_target: Mutex::new(BTreeMap::new()),
             default: Mutex::new(SimDialScript::Refuse(GuestDialError::NotServing)),
             dials: Mutex::new(Vec::new()),
+            retired: Mutex::new(std::collections::BTreeSet::new()),
+            #[allow(clippy::zero_sized_map_values, reason = "fieldless RED scaffold types")]
+            lease_watches: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Test support: the owner retires `alloc`'s lease (a Service stop,
+    /// replacement or quiescence reaching the lease phase). From here
+    /// `GuestAllocationDial::watch_lease(alloc)` reads ended (feature delta
+    /// C4, DD-10). It ends no stream by itself: the owner's abort of a call
+    /// pending inside the stream stays [`SimDial::owner_abort`], so a test
+    /// plays the stop path's order (retire first, then guest events, then
+    /// abort) explicitly.
+    pub fn retire_allocation_lease(&self, alloc: &AllocationId) {
+        let handed_out = {
+            let mut watches = self.lease_watches.lock();
+            self.retired.lock().insert(alloc.clone());
+            watches.remove(alloc)
+        };
+        if let Some((end, _)) = handed_out {
+            end.end();
         }
     }
 
@@ -510,6 +540,14 @@ impl GuestAllocationDial for SimGuestStreamDial {
         let target = SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, port.get());
         self.run_dial(target, DialPurpose::Relay, Some((alloc.clone(), port)), script).await
     }
+
+    fn watch_lease(&self, alloc: &AllocationId) -> AllocationLeaseWatch {
+        let mut watches = self.lease_watches.lock();
+        if self.retired.lock().contains(alloc) {
+            return AllocationLeaseWatch::ended_now();
+        }
+        watches.entry(alloc.clone()).or_insert_with(AllocationLeaseWatch::channel).1.clone()
+    }
 }
 
 /// The `BTreeMap` key of a purpose (`DialPurpose` is not `Ord`).
@@ -540,10 +578,7 @@ fn resolve_pending(
         state.unread = unread;
         state.guest_end = guest_end;
     }
-    Ok(GuestStream::new(
-        target,
-        Box::new(SimGuestStreamIo::new(Arc::clone(shared))),
-    ))
+    Ok(GuestStream::new(target, Box::new(SimGuestStreamIo::new(Arc::clone(shared)))))
 }
 
 /// The recorded dial and, for an accepting script, the stream's I/O.

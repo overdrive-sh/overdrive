@@ -39,18 +39,21 @@ use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::WorkloadKind;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
+use overdrive_core::guest_transport::dial::{GuestAllocationDial, GuestDialError};
 use overdrive_core::guest_transport::wire::{ControlOpen, FlowId, FlowOrigin, FlowRequest};
 use overdrive_core::guest_transport::{
     GUEST_NODE_GATEWAY, GUEST_NODE_PREFIX, GuestCid, GuestFlowPorts, LaunchToken, VsockListenPort,
 };
 use overdrive_core::id::{AllocationId, NodeId, SpiffeId, WorkloadId};
+use overdrive_core::net::ListenPort;
 use overdrive_core::reconcilers::{Action, TickContext};
+use overdrive_core::traits::GuestAttachmentLease;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverPayload,
     DriverStartClass, DriverStartFailure, DriverType, LaunchSupersession, Resources, VmPayload,
@@ -58,7 +61,9 @@ use overdrive_core::traits::driver::{
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::mtls_resolve::{MtlsResolution, MtlsResolve};
-use overdrive_core::traits::observation_store::{AllocState, ObservationStore};
+use overdrive_core::traits::observation_store::{
+    AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore, ObservationStoreError,
+};
 use overdrive_core::vm::config::VsockPort;
 use overdrive_dataplane::allocators::VipRange;
 use overdrive_netlink::FibRouteType;
@@ -72,7 +77,11 @@ use overdrive_store_local::LocalIntentStore;
 use parking_lot::Mutex;
 use tempfile::TempDir;
 
-use super::{ShimError, dispatch_with_guest_network_provisioner_for_test};
+use super::{
+    AllocStateWire, MtlsInterceptLifecycle, ShimError, TransitionReason, TransitionSource,
+    cleanup_restart_successor, dispatch_with_guest_network_provisioner_for_test,
+    fail_closed_on_guest_network_activation, fail_closed_on_mtls_install_with_guest,
+};
 use crate::guest_network::flow_io::FlowListener;
 use crate::guest_network::flow_io::sim::{SimEffectKind, SimGuestFlowIo};
 use crate::guest_network::{
@@ -104,11 +113,36 @@ enum StartScript {
     ExitBeforeReady,
 }
 
+/// What the driver observes through the production ports at the moment its
+/// `stop` runs (feature `operator-tcp-tunnel`, G-2): the allocation's lease
+/// phase in the pool, the outcome of a tunnel dial of its declared port, and
+/// its allocation row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StopSample {
+    alloc: AllocationId,
+    lease: Option<GuestAttachmentLease>,
+    /// `None`: the dial was still waiting for the guest when the probe gave up.
+    dial: Option<Result<(), GuestDialError>>,
+    row: Option<AllocState>,
+}
+
+/// The production ports the recording driver reads while it stops a VM.
+struct StopProbe {
+    pool: Arc<GuestAddressPool>,
+    owner: Arc<HostSharedGuestNetworkOwner>,
+    obs: Arc<dyn ObservationStore>,
+}
+
 struct RecordingVmDriver {
     script: Mutex<StartScript>,
     started: Mutex<Vec<AllocationSpec>>,
     exec_released: Mutex<Vec<AllocationId>>,
     stopped: Mutex<Vec<AllocationId>>,
+    probe: OnceLock<StopProbe>,
+    samples: Mutex<Vec<StopSample>>,
+    /// Armed by a test: the next `start` makes the observation store refuse the
+    /// next write (the allocation's `Running` row, which follows `start`).
+    refuse_next_write: Mutex<Option<Arc<SimObservationStore>>>,
 }
 
 impl RecordingVmDriver {
@@ -118,7 +152,23 @@ impl RecordingVmDriver {
             started: Mutex::new(Vec::new()),
             exec_released: Mutex::new(Vec::new()),
             stopped: Mutex::new(Vec::new()),
+            probe: OnceLock::new(),
+            samples: Mutex::new(Vec::new()),
+            refuse_next_write: Mutex::new(None),
         }
+    }
+
+    fn samples(&self) -> Vec<StopSample> {
+        self.samples.lock().clone()
+    }
+
+    /// The `StopSample` of the one stop of `alloc`, which must have happened.
+    fn sample_of(&self, alloc: &AllocationId) -> StopSample {
+        let samples = self.samples();
+        let mut of_alloc = samples.iter().filter(|sample| &sample.alloc == alloc);
+        let first = of_alloc.next().unwrap_or_else(|| panic!("the driver never stopped {alloc}"));
+        assert!(of_alloc.next().is_none(), "the driver stopped {alloc} more than once");
+        first.clone()
     }
 
     fn script(&self, script: StartScript) {
@@ -146,6 +196,11 @@ impl Driver for RecordingVmDriver {
         _supersession: &dyn LaunchSupersession,
     ) -> Result<AllocationHandle, DriverError> {
         self.started.lock().push(spec.clone());
+        if let Some(store) = self.refuse_next_write.lock().take() {
+            store.inject_write_failure(ObservationStoreError::Unreachable {
+                peer: "nd295-stop-order-peer".to_owned(),
+            });
+        }
         match *self.script.lock() {
             StartScript::Ready => {
                 Ok(AllocationHandle { alloc: spec.alloc.clone(), pid: Some(4242) })
@@ -168,6 +223,32 @@ impl Driver for RecordingVmDriver {
 
     async fn stop(&self, handle: &AllocationHandle) -> Result<(), DriverError> {
         self.stopped.lock().push(handle.alloc.clone());
+        if let Some(probe) = self.probe.get() {
+            let lease = probe
+                .pool
+                .lease_observation()
+                .leases
+                .get(&handle.alloc)
+                .map(crate::guest_network::GuestLeaseView::state);
+            let port = ListenPort::new(LISTEN_PORT).expect("non-zero listener port");
+            // A dial held by a Retiring lease is refused at once; a dial of a
+            // lease that is still Active parks on the guest's reply, so it is
+            // bounded and dropped (the dial's cancellation contract).
+            let dial = tokio::time::timeout(
+                Duration::from_millis(1),
+                probe.owner.dial_allocation(&handle.alloc, port),
+            )
+            .await
+            .ok()
+            .map(|outcome| outcome.map(|_| ()));
+            let row = probe
+                .obs
+                .alloc_status_row(&handle.alloc)
+                .await
+                .expect("row readable")
+                .map(|row| row.state);
+            self.samples.lock().push(StopSample { alloc: handle.alloc.clone(), lease, dial, row });
+        }
         Ok(())
     }
 
@@ -194,6 +275,7 @@ struct ShimFixture {
     owner: Arc<HostSharedGuestNetworkOwner>,
     io: Arc<SimGuestFlowIo>,
     pool: Arc<GuestAddressPool>,
+    obs: Arc<SimObservationStore>,
     _wiring: GuestNetworkExecWiring,
     _tmp: TempDir,
 }
@@ -245,8 +327,8 @@ impl ShimFixture {
         runtime.register(crate::noop_heartbeat()).await.expect("register reconciler");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
-        let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(node_id(), 0));
+        let obs_sim = Arc::new(SimObservationStore::single_peer(node_id(), 0));
+        let obs: Arc<dyn ObservationStore> = Arc::clone(&obs_sim) as Arc<dyn ObservationStore>;
         let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
         let state = crate::AppState::new(
             store,
@@ -268,7 +350,18 @@ impl ShimFixture {
             Arc::clone(&pool),
             false,
         );
-        Self { state, driver, owner, io, pool, _wiring: wiring, _tmp: tmp }
+        Self { state, driver, owner, io, pool, obs: obs_sim, _wiring: wiring, _tmp: tmp }
+    }
+
+    /// From here the driver samples the production ports each time it stops a
+    /// VM ([`StopSample`]); the other tests leave it off.
+    fn sample_stops(&self) {
+        let probe = StopProbe {
+            pool: Arc::clone(&self.pool),
+            owner: Arc::clone(&self.owner),
+            obs: Arc::clone(&self.state.obs),
+        };
+        assert!(self.driver.probe.set(probe).is_ok(), "the probe is set once");
     }
 
     fn tick() -> TickContext {
@@ -614,4 +707,272 @@ async fn a_vmm_death_aborts_its_flows_and_a_stale_launch_flow_is_closed_unattrib
         fixture.io.socket_observation().closed_by_owner.contains(&stale),
         "the stale launch's connection is closed by the owner"
     );
+}
+
+// ---------------------------------------------------------------------------
+// G-2 / DD-11 — the lease retires before `driver.stop` in every stop arm
+// ---------------------------------------------------------------------------
+//
+// Feature `operator-tcp-tunnel`, C6 step order: (1) retire the guest-network
+// lease, (2) `driver.stop`, (3) teardown (owner abort, release), (4) the
+// terminal row. The recording driver samples the production ports at the
+// moment `stop` runs: the allocation's lease phase in the pool, the outcome
+// of a tunnel dial of its declared port through the owner's
+// `GuestAllocationDial`, and its allocation row. The arms are every
+// `driver.stop` call site of the shim that holds a guest-network lease:
+//
+// | Arm | Driven through |
+// |---|---|
+// | `StopAllocation` | the shim's dispatch |
+// | Running row write refused after `start` | the shim's dispatch, the observation store refusing the write |
+// | `fail_closed_on_mtls_install_with_guest` | the arm itself, over the production owner and pool |
+// | `fail_closed_on_guest_network_activation` | the arm itself |
+// | `cleanup_restart_successor` | the arm itself |
+// | `reclaim_guest_network`, `cleanup_restart_predecessor` | already retire first; the unchanged order is held by the last test of this section |
+//
+// Each RED test is pending on its own assertion message: today the lease is
+// still Admitted when the driver stops the VM.
+
+const RETIRE_BEFORE_STOP: &str = "retire the lease before driver.stop";
+
+fn running_row(name: &str) -> AllocStatusRow {
+    AllocStatusRow {
+        alloc_id: alloc_id(name),
+        workload_id: workload_id(),
+        node_id: node_id(),
+        state: AllocState::Running,
+        updated_at: LogicalTimestamp { counter: 2, writer: node_id() },
+        reason: Some(TransitionReason::Started),
+        detail: None,
+        terminal: None,
+        stderr_tail: None,
+        kind: WorkloadKind::Service,
+        listeners: Vec::new(),
+        started_at: Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
+        workload_addr: Some(Ipv4Addr::new(10, 42, 0, 2)),
+        last_terminated: None,
+        restart_count: 0,
+    }
+}
+
+impl ShimFixture {
+    /// Dispatches the start of `name` and opens its control session, so the
+    /// allocation is Active with a Running row.
+    async fn started(&self, name: &str) {
+        let (dispatched, ()) = tokio::join!(self.dispatch(start(name)), async {
+            let (cid, launch) = self.activation_pending(&alloc_id(name)).await;
+            self.open_control_session(cid, launch).await;
+        });
+        dispatched.expect("the start completes");
+    }
+
+    /// An Admitted, provisioned lease for `name` declaring the tunnel port, and
+    /// its Running row in the observation store: the state a fail-closed arm
+    /// or a restart's unwind starts from.
+    async fn leased_and_running(&self, name: &str) -> (AllocStatusRow, AllocationHandle) {
+        let port = ListenPort::new(LISTEN_PORT).expect("non-zero listener port");
+        let plan = self
+            .pool
+            .assign(alloc_id(name), &[port], self.flow_ports())
+            .expect("the pool admits the lease");
+        crate::guest_network::GuestNetworkProvisioner::provision(self.owner.as_ref(), &plan)
+            .await
+            .expect("provision registers the CID");
+        let row = running_row(name);
+        self.state
+            .obs
+            .write_alloc_lifecycle(row.clone(), TransitionSource::Reconciler)
+            .await
+            .expect("the Running row is written");
+        (row, AllocationHandle { alloc: alloc_id(name), pid: Some(4242) })
+    }
+
+    fn guest_network(
+        &self,
+    ) -> (
+        &dyn crate::guest_network::GuestNetworkProvisioner,
+        &GuestAddressPool,
+        Option<overdrive_core::guest_transport::GuestFlowPorts>,
+    ) {
+        (self.owner.as_ref(), self.pool.as_ref(), self.state.guest_flow_ports.get().copied())
+    }
+
+    /// The oracle of G-2: what the driver saw at the moment it stopped `name`.
+    fn assert_lease_retired_before_the_vm_was_stopped(&self, name: &str, arm: &str) {
+        let sample = self.driver.sample_of(&alloc_id(name));
+        assert_eq!(
+            sample.lease,
+            Some(GuestAttachmentLease::Retiring),
+            "{arm}: {RETIRE_BEFORE_STOP}: the lease was {:?} when the driver stopped the VM",
+            sample.lease
+        );
+        assert_eq!(
+            sample.dial,
+            Some(Err(GuestDialError::NotServing)),
+            "{arm}: a tunnel dial while the instance stops is NotServing, not {:?}",
+            sample.dial
+        );
+    }
+}
+
+/// G-2 / DD-11 / C6 step 1: `StopAllocation` retires the allocation's lease
+/// before `driver.stop` runs, so a tunnel dial during the stop is `NotServing`.
+/// CONTRACT_SHAPE: bounded-change.
+///
+/// Given an Active allocation with a live control session and a Running row.
+/// When it is stopped through the shim, then at the moment the driver stops
+/// the VM its lease is Retiring and a dial of its declared port is answered
+/// `NotServing`.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "retire the lease before driver.stop")]
+async fn stop_allocation_retires_the_lease_before_the_driver_stops_the_vm() {
+    let fixture = ShimFixture::build().await;
+    fixture.sample_stops();
+    let name = "nd295-g2-stop";
+    fixture.started(name).await;
+
+    fixture
+        .dispatch(Action::StopAllocation { alloc_id: alloc_id(name), terminal: None })
+        .await
+        .expect("the stop completes");
+
+    fixture.assert_lease_retired_before_the_vm_was_stopped(name, "StopAllocation");
+}
+
+/// G-2 / C6 steps 2 to 4 are unchanged: the driver stops the VM while the
+/// allocation's row is still Running, and only after it do teardown, release
+/// and the terminal row follow: the lease is released, the owner holds no CID
+/// for it, and the row is Terminated.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn stop_allocation_keeps_the_teardown_release_and_terminal_row_order() {
+    let fixture = ShimFixture::build().await;
+    fixture.sample_stops();
+    let name = "nd295-g2-order";
+    fixture.started(name).await;
+    let (cid, _) = fixture.lease(&alloc_id(name)).expect("leased");
+
+    fixture
+        .dispatch(Action::StopAllocation { alloc_id: alloc_id(name), terminal: None })
+        .await
+        .expect("the stop completes");
+
+    let sample = fixture.driver.sample_of(&alloc_id(name));
+    assert_eq!(sample.row, Some(AllocState::Running), "the terminal row follows the VM stop");
+    assert_eq!(fixture.driver.stopped.lock().clone(), vec![alloc_id(name)], "one stop");
+    assert!(fixture.lease(&alloc_id(name)).is_none(), "the lease is released");
+    assert_eq!(fixture.cid_phase(cid).await, None, "the owner holds no CID for it");
+    let row = fixture.state.obs.alloc_status_row(&alloc_id(name)).await.expect("row readable");
+    assert_eq!(row.map(|row| row.state), Some(AllocState::Terminated));
+}
+
+/// G-2 / DD-11: the arm that stops the VM when the `Running` row write is
+/// refused (the VM was started, so it is torn down) also retires the lease
+/// first.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "retire the lease before driver.stop")]
+async fn a_refused_running_row_write_retires_the_lease_before_the_vm_is_stopped() {
+    let fixture = ShimFixture::build().await;
+    fixture.sample_stops();
+    *fixture.driver.refuse_next_write.lock() = Some(Arc::clone(&fixture.obs));
+    let name = "nd295-g2-running-write";
+
+    let outcome = fixture.dispatch(start(name)).await;
+
+    assert!(outcome.is_err(), "the refused write is the dispatch's outcome: {outcome:?}");
+    fixture.assert_lease_retired_before_the_vm_was_stopped(name, "refused Running write");
+}
+
+/// G-2 / DD-11: the fail-closed arm of a refused mTLS install stops the VM
+/// only after the lease is retired.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "retire the lease before driver.stop")]
+async fn a_failed_mtls_install_retires_the_lease_before_the_vm_is_stopped() {
+    let fixture = ShimFixture::build().await;
+    fixture.sample_stops();
+    let name = "nd295-g2-mtls";
+    let (row, handle) = fixture.leased_and_running(name).await;
+    let (bus, _events) = tokio::sync::broadcast::channel(16);
+    let cause =
+        overdrive_worker::mtls_intercept_worker::MtlsInterceptInstallError::GenerationExhausted {
+            next: u64::MAX,
+        };
+
+    fail_closed_on_mtls_install_with_guest(
+        fixture.driver.as_ref(),
+        &fixture.state.mtls_worker as &dyn MtlsInterceptLifecycle,
+        Some(fixture.guest_network()),
+        fixture.state.vm_host_state.as_ref(),
+        fixture.state.obs.as_ref(),
+        &bus,
+        &ShimFixture::tick(),
+        &row,
+        AllocStateWire::Running,
+        Some(&handle),
+        &cause,
+    )
+    .await
+    .expect("the fail-closed arm completes");
+
+    fixture.assert_lease_retired_before_the_vm_was_stopped(name, "fail-closed mTLS install");
+}
+
+/// G-2 / DD-11: the fail-closed arm of a refused guest-network activation
+/// stops the VM only after the lease is retired.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "retire the lease before driver.stop")]
+async fn a_refused_activation_retires_the_lease_before_the_vm_is_stopped() {
+    let fixture = ShimFixture::build().await;
+    fixture.sample_stops();
+    let name = "nd295-g2-activation";
+    let (row, handle) = fixture.leased_and_running(name).await;
+    let (bus, _events) = tokio::sync::broadcast::channel(16);
+    let cause = ShimError::GuestNetwork(GuestNetworkError::Io {
+        operation: GuestNetworkOperation::ForwardingActivate,
+        source: std::io::Error::other("scripted: the activation was refused"),
+    });
+
+    fail_closed_on_guest_network_activation(
+        fixture.driver.as_ref(),
+        &fixture.state.mtls_worker as &dyn MtlsInterceptLifecycle,
+        fixture.guest_network(),
+        fixture.state.vm_host_state.as_ref(),
+        fixture.state.obs.as_ref(),
+        &bus,
+        &ShimFixture::tick(),
+        &row,
+        Some(&handle),
+        &cause,
+    )
+    .await
+    .expect("the fail-closed arm completes");
+
+    fixture.assert_lease_retired_before_the_vm_was_stopped(name, "fail-closed activation");
+}
+
+/// G-2 / DD-11: unwinding a restart's successor that did not reach Running
+/// stops its VM only after its lease is retired.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[should_panic(expected = "retire the lease before driver.stop")]
+async fn a_restart_successors_unwind_retires_the_lease_before_the_vm_is_stopped() {
+    let fixture = ShimFixture::build().await;
+    fixture.sample_stops();
+    let name = "nd295-g2-successor";
+    let (_row, handle) = fixture.leased_and_running(name).await;
+
+    cleanup_restart_successor(
+        Some((fixture.driver.as_ref(), &handle)),
+        &fixture.state.mtls_worker as &dyn MtlsInterceptLifecycle,
+        &alloc_id(name),
+        Some(fixture.guest_network()),
+        fixture.state.vm_host_state.as_ref(),
+    )
+    .await
+    .expect("the unwind completes");
+
+    fixture.assert_lease_retired_before_the_vm_was_stopped(name, "restart successor unwind");
 }

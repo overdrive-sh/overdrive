@@ -34,7 +34,8 @@ use overdrive_control_plane::guest_network::{
 };
 use overdrive_core::guest_network::{GuestNetworkExecWiring, SharedGuestNetworkComponent};
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial,
+    AllocationLeaseWatch, DialPurpose, GuestAllocationDial, GuestDialError, GuestStream,
+    GuestStreamDial,
 };
 use overdrive_core::guest_transport::{
     GUEST_FLOW_CONTROL_PORT, GUEST_FLOW_STREAM_PORT, GuestFlowPorts,
@@ -344,6 +345,10 @@ impl GuestAllocationDial for SimSharedGuestNetworkOwner {
         port: ListenPort,
     ) -> std::result::Result<GuestStream, GuestDialError> {
         self.allocation_dial.dial_allocation(alloc, port).await
+    }
+
+    fn watch_lease(&self, alloc: &AllocationId) -> AllocationLeaseWatch {
+        self.allocation_dial.watch_lease(alloc)
     }
 }
 

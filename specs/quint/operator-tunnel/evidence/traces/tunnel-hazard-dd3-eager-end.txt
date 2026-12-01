@@ -1,4 +1,4 @@
-# tunnel-hazard-dd3-eager-end: counterexample, 9 state(s) (from the TLC trace)
+# tunnel-hazard-dd3-eager-end: counterexample, 7 state(s) (from the TLC trace)
 
 State 1
   conf_step = [init |-> [tag |-> "UNIT"]]
@@ -20,10 +20,4 @@ State 6 [GuestClose]
   st = [ ls |-> <<"active", "none">>, la |-> <<1, 0>>, rowRun |-> <<TRUE, FALSE>>, rowAddr |-> <<1, 0>>, quotaFull |-> FALSE, ph |-> "est", sel |-> 1, selAddr |-> 1, dAlloc |-> 1, slot |-> 1, adm |-> TRUE, aborted |-> FALSE, cSent |-> 0, cHC |-> FALSE, srvRecv |-> 0, gGot |-> 0, gRead |-> 0, gReads |-> TRUE, gShut |-> FALSE, gProd |-> 1, gEOF |-> TRUE, evReset |-> FALSE, sRead |-> 0, sq |-> 0, wireS |-> 0, cGot |-> 0, sHC |-> FALSE, term |-> "none", endSent |-> FALSE, cOut |-> "", cliStall |-> FALSE, gone |-> FALSE, sd |-> "run", cancelled |-> FALSE, stageDone |-> FALSE, ownerUp |-> TRUE, ends |-> 0, dataAfterHC |-> FALSE, obsEnded |-> FALSE ]
 
 State 7 [SrvReadGuest]
-  st = [ ls |-> <<"active", "none">>, la |-> <<1, 0>>, rowRun |-> <<TRUE, FALSE>>, rowAddr |-> <<1, 0>>, quotaFull |-> FALSE, ph |-> "est", sel |-> 1, selAddr |-> 1, dAlloc |-> 1, slot |-> 1, adm |-> TRUE, aborted |-> FALSE, cSent |-> 0, cHC |-> FALSE, srvRecv |-> 0, gGot |-> 0, gRead |-> 0, gReads |-> TRUE, gShut |-> FALSE, gProd |-> 1, gEOF |-> TRUE, evReset |-> FALSE, sRead |-> 1, sq |-> 1, wireS |-> 0, cGot |-> 0, sHC |-> FALSE, term |-> "none", endSent |-> FALSE, cOut |-> "", cliStall |-> FALSE, gone |-> FALSE, sd |-> "run", cancelled |-> FALSE, stageDone |-> FALSE, ownerUp |-> TRUE, ends |-> 0, dataAfterHC |-> FALSE, obsEnded |-> FALSE ]
-
-State 8 [ObserveTerm]
-  st = [ ls |-> <<"active", "none">>, la |-> <<1, 0>>, rowRun |-> <<TRUE, FALSE>>, rowAddr |-> <<1, 0>>, quotaFull |-> FALSE, ph |-> "est", sel |-> 1, selAddr |-> 1, dAlloc |-> 1, slot |-> 1, adm |-> TRUE, aborted |-> FALSE, cSent |-> 0, cHC |-> FALSE, srvRecv |-> 0, gGot |-> 0, gRead |-> 0, gReads |-> TRUE, gShut |-> FALSE, gProd |-> 1, gEOF |-> TRUE, evReset |-> FALSE, sRead |-> 1, sq |-> 1, wireS |-> 0, cGot |-> 0, sHC |-> FALSE, term |-> "completed", endSent |-> FALSE, cOut |-> "", cliStall |-> FALSE, gone |-> FALSE, sd |-> "run", cancelled |-> FALSE, stageDone |-> FALSE, ownerUp |-> TRUE, ends |-> 0, dataAfterHC |-> FALSE, obsEnded |-> FALSE ]
-
-State 9 [SendEnd]
   st = [ ls |-> <<"active", "none">>, la |-> <<1, 0>>, rowRun |-> <<TRUE, FALSE>>, rowAddr |-> <<1, 0>>, quotaFull |-> FALSE, ph |-> "ended", sel |-> 1, selAddr |-> 1, dAlloc |-> 0, slot |-> 0, adm |-> FALSE, aborted |-> FALSE, cSent |-> 0, cHC |-> FALSE, srvRecv |-> 0, gGot |-> 0, gRead |-> 0, gReads |-> TRUE, gShut |-> FALSE, gProd |-> 1, gEOF |-> TRUE, evReset |-> FALSE, sRead |-> 1, sq |-> 1, wireS |-> 0, cGot |-> 0, sHC |-> FALSE, term |-> "completed", endSent |-> TRUE, cOut |-> "", cliStall |-> FALSE, gone |-> FALSE, sd |-> "run", cancelled |-> FALSE, stageDone |-> FALSE, ownerUp |-> TRUE, ends |-> 1, dataAfterHC |-> FALSE, obsEnded |-> FALSE ]

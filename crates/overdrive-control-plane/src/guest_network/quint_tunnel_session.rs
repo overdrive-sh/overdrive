@@ -25,22 +25,26 @@
 //! | Action | Driver |
 //! |---|---|
 //! | `Lease(a, addr)` | `Composition::active_lease`: `GuestAddressPool::assign`, owner `provision`, the guest's control session, owner `activate` |
-//! | `Retire(a)` / `Release(a)` | `GuestAddressPool::retire` + owner `teardown` (the owner aborts the allocation's streams) / `GuestAddressPool::release` |
+//! | `Retire(a)` | `GuestAddressPool::retire`: the stop path's step 1 (C6, DD-11); the lease phase moves, nothing is aborted |
+//! | `OwnerAbort(a)` | the owner's `teardown` of the retired lease (C6 step 3): the stream is aborted, slot and quota place released |
+//! | `Release(a)` | the owner's `teardown`, then `GuestAddressPool::release` (C6 steps 3, 4) |
 //! | `RowWrite(a)` / `RowClear(a)` | the observation store's `write_alloc_lifecycle` (a Running row with the lease's address / a Terminated row) |
 //! | `QuotaSet(full)` | the guest opens (or closes) the allocation's maximum of flows through the owner's flow listener |
 //! | `Select(a)` / `SelectRefused` | the production `select_tunnel_allocation` over the store's rows, pinned to `a` / unpinned |
 //! | `Admit` | the operator opens the tunnel request (pinned to the selected allocation); the production handler admits the session and parks at the gated dial |
 //! | `AdmitClosed` | the operator opens a tunnel request after serve began shutting down: refused `Unavailable` |
 //! | `Dial` | the gate opens; the owner takes the quota place and slot; the guest's `Paired` on its control session; the handler answers `101` |
-//! | `DialRefused` / `DialFail` / `DialCancelled` | the gate opens and the owner refuses (`NotServing`, `Capacity`) / the guest's `Refused` / the supervisor's shutdown cancel; the handler answers a typed refusal |
-//! | `CliSend` / `CliHalfClose` | the wire client writes a `DATA` / `HALF_CLOSE` frame |
+//! | `DialRefused` / `DialFail` | the gate opens and the owner refuses (`NotServing`, `Capacity`) / the guest's `Refused`; the handler answers a typed refusal |
+//! | `CliSend` / `CliHalfClose` | the wire client sends a `DATA` / `HALF_CLOSE` frame: it is on the client-to-server wire (the spec's `cSent` minus `srvRecv`) until the server's read of it |
+//! | `SrvRelayClientData` / `SrvHalfCloseGuest` | the next frame on that wire reaches the production session, which the runtime runs to idle: it relays the `DATA` to the guest write half to completion / answers the `HALF_CLOSE` with `shutdown_write` |
 //! | `CliRecv` / `ClientSeesEnd` / `ClientSeesLost` | the wire client reads a `DATA` frame / the `END` frame / the close of the connection with no `END` |
 //! | `CliStall` / `ClientGone` | the operator stops reading (the connection's writes stall) / the connection closes |
-//! | `GuestWrite` / `GuestClose` / `GuestReset` | the guest writes / half-closes / resets on the flow's vsock |
+//! | `GuestWrite` / `GuestClose` / `GuestStopClose` / `GuestReset` / `GuestStopReset` | the guest writes / half-closes / resets on the flow's vsock |
 //! | `GuestRead` / `GuestStopReading` | the guest resumes / stops reading its vsock |
-//! | `SrvReadClient`, `SrvWriteGuest`, `SrvHalfCloseGuest`, `SrvReadGuest`, `SrvFlush`, `SrvSendHalfClose`, `ObserveTerm`, `SendEnd`, `Idle` | the session's two pumps and its conductor are the production code under test: the driver lets the runtime run them to idle (`Composition::settle`); the effect is compared through the projection |
-//! | `EndDeadline` | the injected clock advances past the conductor's one write deadline (1 s, C3 rule 5) |
-//! | `BeginShutdown` / `StageDone` / `OwnerStop` | `TunnelSupervisor::shutdown` is started / its return is awaited / the owner tears every lease down |
+//! | `SrvReadGuest`, `SrvFlush`, `SrvSendHalfClose`, `Idle` | the session's two pumps are the production code under test; these actions move only model-only variables (DD-12), so the driver lets the runtime run to idle (`Composition::settle`) and the effect is compared through the projection |
+//! | (conductor end) | no action: the session ends in the same runtime turn as its trigger (`GuestClose`, `GuestReset`, `BeginShutdown`, `Retire`, `SrvHalfCloseGuest`, `CliHalfClose`) when the client is reading; the trigger's handler lets the runtime run |
+//! | `ConductorDeadline` | with the client stalled, the injected clock advances past the conductor's one write deadline (1 s, C3 rule 5) and the runtime runs; no `END` is written |
+//! | `BeginShutdown` / `StageDone` / `OwnerStop` | `TunnelSupervisor::shutdown` is started (its cancel also drops a dial in flight, DD-12) / its return is awaited / the owner tears every lease down (the pool's lease phases are not the owner's to move) |
 //!
 //! # Projection (`State::from_driver`), C7
 //!
@@ -68,21 +72,37 @@
 //! against a real guest process over a real vsock in the `cgroup-default`
 //! group (CLI guest-lane tests `operator_tunnel_session`/`operator_tunnel_teardown`).
 //!
-//! # Pending
+//! # Replay status (measured on metal, Linux 7.0 host, after DD-10 to DD-12 and the
+//! # conductor merge of the spec)
 //!
-//! The route, supervisor and by-allocation owner dial are implemented, so every
-//! run replays. Three runs (`capacity_refused_before_101`,
-//! `client_vanishes_mid_dial`, `replaced_between_select_and_dial`) replay with
-//! no marker. The others stay pending, marked
-//! `#[should_panic(expected = "State invariant failed")]`: the replay diverges
-//! from the model because the driver runs the production runtime to idle after
-//! every input action, so the implementation passes through states the model
-//! splits into separate steps (`SrvReadClient` then `SrvWriteGuest` moves `gGot`
-//! after the client's `CliSend`; `BeginShutdown` then `DialCancelled` leaves `ph`
-//! at `pre` and `adm` true in the model but refused and released in production).
-//! The pumps and conductor cannot be paused between those steps through a pinned
-//! accessor. When the activating step lands the marker comes off and the run
-//! must replay.
+//! Eleven of the thirteen named runs replay with no marker: `bulk_both_ways_completes`,
+//! `client_half_close_first`, `guest_half_close_first`, `guest_reset_mid_transfer`,
+//! `serve_shutdown_mid_transfer`, `serve_shutdown_client_stalled`, `replaced_between_select_and_dial`,
+//! `early_responder_no_reader`, `capacity_refused_before_101`, `client_vanishes_mid_dial` and
+//! `shutdown_cancels_dial_in_flight`. With the conductor's end merged into its trigger's runtime
+//! turn (the spec's DD-12), production and model agree at every compared step.
+//!
+//! Two named runs are pending, marked `#[should_panic(expected = "State invariant failed")]`
+//! (the only text the replay's failure carries; the diff prints with `QUINT_VERBOSE=1`):
+//! `service_stop_idle_session` and `service_stop_mid_transfer`. Both diverge at `Retire`: the model
+//! ends the session in the same step (`ph: ended`, `slot: 0`, `adm: false`); production still holds
+//! it (`ph: est`, `slot: 1`, `adm: true`) because the conductor does not yet select on the owner's
+//! lease fact. Semantic RED: DD-10 and DD-11. Activated by roadmap step 03-01.
+//!
+//! `tunnel_session_conf_randomized` (`#[quint_run]`) is `#[ignore]`d. Its traces replay until one
+//! reaches `Retire`: a trace with an established session diverges as above, and a trace that
+//! retires a lease and then dials it diverges because production's `dial_allocation` refuses only
+//! after the owner's teardown (feature delta G-2: after the retire returns, a dial answers
+//! `NotServing`). Both are 03-01's. A run is not a deterministic RED: `quint-connect` reads
+//! `QUINT_SEED` at compile time, so the seed (hence whether a trace reaches `Retire`) varies per
+//! build, and a `should_panic` marker would pass or fail by seed. DESIGN gap, see the feature delta.
+//!
+//! Driver fidelity notes. `init` rebuilds the composition when a trace begins on a used driver
+//! (a randomized run replays many traces through one driver). `CliStall` is the operator's
+//! property: a connection opened afterwards starts stalled, and the response head the server wrote
+//! to a stalled client (held on the wire, `WireClient::held_status`) is what the model's
+//! `refused` and `est` mean. The guest's forwarded half-close frame precedes `END` and moves no
+//! compared variable.
 //!
 //! Lane: `integration-tests`; `cargo xtask metal run --`.
 
@@ -104,6 +124,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use itf::Value;
 use overdrive_core::guest_transport::dial::{DialPurpose, GuestAllocationDial};
 use overdrive_core::guest_transport::wire::{ControlMessage, FlowId, FlowRefusal, KernelErrno};
@@ -156,12 +177,19 @@ fn alloc_id(a: i64) -> AllocationId {
 #[derive(Default)]
 struct Wire {
     client: Option<WireClient>,
+    /// Frames the client has sent that the server has not yet read: the
+    /// spec's client-to-server wire (`cSent` minus `srvRecv`). The driver
+    /// delivers one at a time, at the step that models the server reading it
+    /// (`SrvRelayClientData`, `SrvHalfCloseGuest`).
+    outbox: VecDeque<TunnelFrame>,
     inbox: VecDeque<TunnelFrame>,
     eof: bool,
     c_sent: i64,
     c_got: i64,
     c_out: String,
     gone: bool,
+    /// The operator stopped reading (`CliStall`): the END write blocks.
+    stalled: bool,
 }
 
 impl Wire {
@@ -197,6 +225,8 @@ struct TunnelDriver {
     dial_index: usize,
     wire: RefCell<Wire>,
     shutdown: Option<JoinHandle<()>>,
+    /// Whether a trace has begun on this composition (`init` ran).
+    started: bool,
 }
 
 fn process_runtime() -> tokio::runtime::Runtime {
@@ -230,6 +260,7 @@ impl TunnelDriver {
             dial_index: 0,
             wire: RefCell::new(Wire::default()),
             shutdown: None,
+            started: false,
         };
         driver.lease(1);
         driver.row_write(1);
@@ -265,19 +296,40 @@ impl TunnelDriver {
         self.rt.block_on(seed_row(&self.f, &alloc, BOX, AllocState::Terminated, self.rows, None));
     }
 
+    /// C6 step 1 (DD-11): the stop path's lease retire. Only the lease phase
+    /// moves (`GuestAddressPool::retire`, what the action shim's
+    /// `retire_guest_network_lease` calls); nothing is aborted yet, and no
+    /// production code runs until a later step lets it.
     fn retire(&mut self, a: i64) -> Result {
         let lease = self.lease_of(a, "Retire")?;
-        let (alloc, plan) = (lease.alloc.clone(), lease.plan.clone());
+        let alloc = lease.alloc.clone();
         if !self.f.c.pool.retire(&alloc) {
             return Err(not_enabled("Retire", format!("{alloc} holds no admitted lease")).into());
+        }
+        Ok(())
+    }
+
+    /// C6 step 3: the owner's teardown of a retired lease aborts the
+    /// allocation's stream and releases its slot and quota place.
+    fn owner_abort(&mut self, a: i64) -> Result {
+        let lease = self.lease_of(a, "OwnerAbort")?;
+        let (alloc, plan) = (lease.alloc.clone(), lease.plan.clone());
+        let leases = self.f.c.pool.lease_observation().leases;
+        if leases.get(&alloc).map(crate::guest_network::GuestLeaseView::state)
+            != Some(GuestAttachmentLease::Retiring)
+        {
+            return Err(not_enabled("OwnerAbort", format!("{alloc} is not retiring")).into());
         }
         self.rt.block_on(self.f.c.owner.teardown(&plan)).expect("the owner tears the lease down");
         self.settle();
         Ok(())
     }
 
+    /// The shim's teardown then release of a retired lease (C6 steps 3, 4).
     fn release(&mut self, a: i64) -> Result {
-        let alloc = self.lease_of(a, "Release")?.alloc.clone();
+        let lease = self.lease_of(a, "Release")?;
+        let (alloc, plan) = (lease.alloc.clone(), lease.plan.clone());
+        self.rt.block_on(self.f.c.owner.teardown(&plan)).expect("the owner tears the lease down");
         self.f.c.pool.release(&alloc);
         self.leases.remove(&a);
         self.settle();
@@ -325,6 +377,10 @@ impl TunnelDriver {
         let alloc = pin.map(|a| alloc_id(a).to_string());
         let client =
             self.rt.block_on(WireClient::request(&self.f.state, BOX, PORT, alloc.as_deref()));
+        // The operator's stall is a property of the operator, not of one
+        // connection: a client that stopped reading before it connected is
+        // stalled from its first byte.
+        client.stall(self.wire.borrow().stalled);
         self.wire.borrow_mut().client = Some(client);
         self.settle();
         // A panic of the server's connection task (a scaffold the request
@@ -338,7 +394,11 @@ impl TunnelDriver {
     }
 
     fn status(&self) -> Option<u16> {
-        self.wire.borrow_mut().client.as_mut().and_then(WireClient::status)
+        self.wire
+            .borrow_mut()
+            .client
+            .as_mut()
+            .and_then(|client| client.status().or_else(|| client.held_status()))
     }
 
     fn require_refused(&self, action: &'static str) -> Result {
@@ -425,28 +485,50 @@ impl TunnelDriver {
         self.require_refused("DialFail")
     }
 
-    fn dial_cancelled(&mut self) -> Result {
-        self.settle();
-        self.require_refused("DialCancelled")
-    }
-
+    /// The client sends a `DATA` frame: it is on the wire until the server's
+    /// read of it (`SrvRelayClientData`).
     fn cli_send(&mut self) -> Result {
         let mut wire = self.wire.borrow_mut();
-        let client = wire.client.as_mut().ok_or_else(|| not_enabled("CliSend", "no connection"))?;
-        self.rt.block_on(client.send_data(b"x"));
+        if wire.client.is_none() {
+            return Err(not_enabled("CliSend", "no connection").into());
+        }
+        wire.outbox.push_back(TunnelFrame::Data(Bytes::from_static(b"x")));
         // `cSent` counts the frame the client wrote; the real check that the
         // bytes arrived is the guest-side `gGot` (the sim guest's far side).
         wire.c_sent += 1;
-        drop(wire);
-        self.settle();
         Ok(())
     }
 
+    /// The client's `HALF_CLOSE` is on the wire behind its `DATA`.
     fn cli_half_close(&mut self) -> Result {
         let mut wire = self.wire.borrow_mut();
-        let client =
-            wire.client.as_mut().ok_or_else(|| not_enabled("CliHalfClose", "no connection"))?;
-        self.rt.block_on(client.send(&TunnelFrame::HalfClose));
+        if wire.client.is_none() {
+            return Err(not_enabled("CliHalfClose", "no connection").into());
+        }
+        wire.outbox.push_back(TunnelFrame::HalfClose);
+        Ok(())
+    }
+
+    /// The server reads the next frame on the wire (`SrvRelayClientData`: a
+    /// `DATA` frame it writes to the guest to completion; `SrvHalfCloseGuest`:
+    /// the `HALF_CLOSE` it answers with `shutdown_write`): the frame reaches
+    /// the production session, which the runtime then runs to idle.
+    fn srv_reads_client(&mut self, action: &'static str, half_close: bool) -> Result {
+        let mut wire = self.wire.borrow_mut();
+        let next_is_expected = matches!(
+            (wire.outbox.front(), half_close),
+            (Some(TunnelFrame::Data(_)), false) | (Some(TunnelFrame::HalfClose), true)
+        );
+        if !next_is_expected {
+            return Err(not_enabled(
+                action,
+                format!("the next frame on the client wire is {:?}", wire.outbox.front()),
+            )
+            .into());
+        }
+        let frame = wire.outbox.pop_front().expect("the front frame was just matched");
+        let client = wire.client.as_mut().ok_or_else(|| not_enabled(action, "no connection"))?;
+        self.rt.block_on(client.send(&frame));
         drop(wire);
         self.settle();
         Ok(())
@@ -472,6 +554,11 @@ impl TunnelDriver {
     fn client_sees_end(&mut self) -> Result {
         let mut wire = self.wire.borrow_mut();
         wire.fill();
+        // The guest's forwarded half-close (`SrvSendHalfClose`) precedes the
+        // `END` and moves no compared variable (model-only).
+        while matches!(wire.inbox.front(), Some(TunnelFrame::HalfClose)) {
+            wire.inbox.pop_front();
+        }
         match wire.inbox.pop_front() {
             // `cOut` is the `END` cause decoded from the frame (or `lost`
             // below, when the connection closed with no `END`).
@@ -502,10 +589,11 @@ impl TunnelDriver {
     }
 
     fn cli_stall(&mut self) -> Result {
-        let wire = self.wire.borrow();
+        let mut wire = self.wire.borrow_mut();
         if let Some(client) = wire.client.as_ref() {
             client.stall(true);
         }
+        wire.stalled = true;
         Ok(())
     }
 
@@ -527,7 +615,6 @@ impl TunnelDriver {
     fn guest_write(&mut self) -> Result {
         let flow = self.guest_flow("GuestWrite")?;
         self.f.c.io.stream_guest_write(flow, b"r");
-        self.settle();
         Ok(())
     }
 
@@ -538,14 +625,12 @@ impl TunnelDriver {
     ) -> Result {
         let flow = self.guest_flow(action)?;
         self.f.c.io.guest_ends_stream(flow, end);
-        self.settle();
         Ok(())
     }
 
     fn guest_reads(&mut self, reads: bool) -> Result {
         self.guest_reading = reads;
         self.apply_guest_reading();
-        self.settle();
         Ok(())
     }
 
@@ -561,8 +646,12 @@ impl TunnelDriver {
         }
     }
 
-    fn end_deadline(&mut self) -> Result {
+    fn conductor_deadline(&mut self) -> Result {
+        if !self.wire.borrow().stalled {
+            return Err(not_enabled("ConductorDeadline", "the client is reading").into());
+        }
         self.rt.block_on(self.f.c.advance(END_WRITE_DEADLINE));
+        self.settle();
         Ok(())
     }
 
@@ -591,11 +680,11 @@ impl TunnelDriver {
         Ok(())
     }
 
+    /// `serve` shutdown's last stage: the guest-flow owner stops and tears
+    /// every lease down; the pool's lease phases are not the owner's to move.
     fn owner_stop(&mut self) -> Result {
-        let plans: Vec<_> =
-            self.leases.values().map(|(l, _)| (l.alloc.clone(), l.plan.clone())).collect();
-        for (alloc, plan) in plans {
-            let _admitted = self.f.c.pool.retire(&alloc);
+        let plans: Vec<_> = self.leases.values().map(|(l, _)| l.plan.clone()).collect();
+        for plan in plans {
             self.rt
                 .block_on(self.f.c.owner.teardown(&plan))
                 .expect("the owner tears the lease down");
@@ -617,9 +706,18 @@ impl Driver for TunnelDriver {
         switch!(step {
             // `init`: the composition `fresh()` booted (allocation 1 leased and
             // Running); the production runtime is run to idle before the first compare.
-            init => self.settle(),
+            init => {
+                // A randomized run replays many traces through one driver:
+                // each `init` starts from a freshly booted composition.
+                if self.started {
+                    *self = Self::fresh();
+                }
+                self.started = true;
+                self.settle();
+            },
             Lease(a: i64, addr: i64) => { let _ = addr; self.lease(a) },
             Retire(a: i64) => self.retire(a)?,
+            OwnerAbort(a: i64) => self.owner_abort(a)?,
             Release(a: i64) => self.release(a)?,
             RowWrite(a: i64) => self.row_write(a),
             RowClear(a: i64) => self.row_clear(a),
@@ -631,24 +729,22 @@ impl Driver for TunnelDriver {
             Dial => self.dial()?,
             DialRefused => self.dial_refused()?,
             DialFail => self.dial_fail()?,
-            DialCancelled => self.dial_cancelled()?,
             CliSend => self.cli_send()?,
             CliHalfClose => self.cli_half_close()?,
-            SrvReadClient => self.settle(),
-            SrvWriteGuest => self.settle(),
-            SrvHalfCloseGuest => self.settle(),
+            SrvRelayClientData => self.srv_reads_client("SrvRelayClientData", false)?,
+            SrvHalfCloseGuest => self.srv_reads_client("SrvHalfCloseGuest", true)?,
             GuestWrite => self.guest_write()?,
             GuestRead => self.guest_reads(true)?,
             GuestStopReading => self.guest_reads(false)?,
             GuestClose => self.guest_end("GuestClose", SimGuestStreamEnd::HalfClose)?,
+            GuestStopClose => self.guest_end("GuestStopClose", SimGuestStreamEnd::HalfClose)?,
             GuestReset => self.guest_end("GuestReset", SimGuestStreamEnd::Reset)?,
+            GuestStopReset => self.guest_end("GuestStopReset", SimGuestStreamEnd::Reset)?,
             SrvReadGuest => self.settle(),
             SrvFlush => self.settle(),
             SrvSendHalfClose => self.settle(),
             CliRecv => self.cli_recv()?,
-            ObserveTerm(cause: String) => { let _ = cause; self.settle() },
-            SendEnd => self.settle(),
-            EndDeadline => self.end_deadline()?,
+            ConductorDeadline => self.conductor_deadline()?,
             ClientSeesEnd => self.client_sees_end()?,
             ClientSeesLost => self.client_sees_lost()?,
             CliStall => self.cli_stall()?,
@@ -780,7 +876,13 @@ impl State<TunnelDriver> for TunnelState {
         // The operator's side: what the wire client sent and received.
         let mut wire = driver.wire.borrow_mut();
         wire.fill();
-        let status = wire.client.as_mut().and_then(WireClient::status);
+        // A client that stopped reading cannot read the response head the
+        // server wrote; the head held on the stalled wire is the server's
+        // decision.
+        let status = wire
+            .client
+            .as_mut()
+            .and_then(|client| client.status().or_else(|| client.held_status()));
         let ended =
             wire.gone || wire.eof || wire.inbox.iter().any(|f| matches!(f, TunnelFrame::End(_)));
         let ph = match status {
@@ -800,12 +902,8 @@ impl State<TunnelDriver> for TunnelState {
             // conformance-lint: sim-arbiter-ok the bytes and half-close the host sent toward the guest are facts the owner does not hold; the owner's effect-seam sim guest is their arbiter, paired Tier-3 scenario in the cgroup-default guest lane
             let stream = driver.f.c.io.stream_observation(flow);
             // conformance-lint: sim-arbiter-ok a guest reset is a fact the owner does not hold; the owner's effect-seam sim guest is its arbiter, paired Tier-3 scenario in the cgroup-default guest lane
-            let reset = driver
-                .f
-                .c
-                .io
-                .vsock_half(flow)
-                .is_some_and(|vsock| guest_reset_the_stream(&vsock));
+            let reset =
+                driver.f.c.io.vsock_half(flow).is_some_and(|vsock| guest_reset_the_stream(&vsock));
             (i64::try_from(stream.to_guest.len()).unwrap_or(i64::MAX), stream.host_shut, reset)
         });
 
@@ -847,7 +945,6 @@ impl Drop for TunnelDriver {
     test = "bulk_both_ways_completes",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_bulk_both_ways_completes() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -859,7 +956,6 @@ fn tunnel_bulk_both_ways_completes() -> impl Driver {
     test = "client_half_close_first",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_client_half_close_first() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -871,7 +967,6 @@ fn tunnel_client_half_close_first() -> impl Driver {
     test = "guest_half_close_first",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_guest_half_close_first() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -883,7 +978,6 @@ fn tunnel_guest_half_close_first() -> impl Driver {
     test = "guest_reset_mid_transfer",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_guest_reset_mid_transfer() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -904,10 +998,21 @@ fn tunnel_service_stop_mid_transfer() -> impl Driver {
 #[quint_test(
     spec = "../../specs/quint/operator-tunnel/tunnel_session.qnt",
     main = "tunnel_conf",
-    test = "serve_shutdown_mid_transfer",
+    test = "service_stop_idle_session",
     max_samples = 1
 )]
 #[should_panic(expected = "State invariant failed")]
+fn tunnel_service_stop_idle_session() -> impl Driver {
+    TunnelDriver::fresh()
+}
+
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/operator-tunnel/tunnel_session.qnt",
+    main = "tunnel_conf",
+    test = "serve_shutdown_mid_transfer",
+    max_samples = 1
+)]
 fn tunnel_serve_shutdown_mid_transfer() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -919,7 +1024,6 @@ fn tunnel_serve_shutdown_mid_transfer() -> impl Driver {
     test = "serve_shutdown_client_stalled",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_serve_shutdown_client_stalled() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -942,7 +1046,6 @@ fn tunnel_replaced_between_select_and_dial() -> impl Driver {
     test = "early_responder_no_reader",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_early_responder_no_reader() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -976,7 +1079,6 @@ fn tunnel_client_vanishes_mid_dial() -> impl Driver {
     test = "shutdown_cancels_dial_in_flight",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_shutdown_cancels_dial_in_flight() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -984,7 +1086,7 @@ fn tunnel_shutdown_cancels_dial_in_flight() -> impl Driver {
 /// Randomized traces of the conformance main (seed printed on failure).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(spec = "../../specs/quint/operator-tunnel/tunnel_session.qnt", main = "tunnel_conf")]
-#[should_panic(expected = "State invariant failed")]
+#[ignore = "pending roadmap step 03-01 (DD-10, DD-11, G-2): a seed-dependent RED, see the module doc"]
 fn tunnel_session_conf_randomized() -> impl Driver {
     TunnelDriver::fresh()
 }

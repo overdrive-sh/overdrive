@@ -29,7 +29,8 @@ use std::sync::{Arc, OnceLock, Weak};
 use ipnet::Ipv4Net;
 use overdrive_core::guest_transport::VsockListenPort;
 use overdrive_core::guest_transport::dial::{
-    DialPurpose, GuestAllocationDial, GuestDialError, GuestStream, GuestStreamDial,
+    AllocationLeaseWatch, DialPurpose, GuestAllocationDial, GuestDialError, GuestStream,
+    GuestStreamDial,
 };
 use overdrive_core::id::AllocationId;
 use overdrive_core::net::ListenPort;
@@ -179,6 +180,10 @@ impl GuestAllocationDial for OwnerDial {
     ) -> std::result::Result<GuestStream, GuestDialError> {
         let owner = self.owner().ok_or(GuestDialError::NotServing)?;
         owner.dial_allocation(alloc, port).await
+    }
+
+    fn watch_lease(&self, _alloc: &AllocationId) -> AllocationLeaseWatch {
+        panic!("RED scaffold: OwnerDial::watch_lease is not implemented")
     }
 }
 

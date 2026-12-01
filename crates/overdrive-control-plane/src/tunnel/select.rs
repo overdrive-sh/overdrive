@@ -23,9 +23,8 @@ pub fn select_tunnel_allocation(
     pin: Option<&AllocationId>,
 ) -> Result<AllocationId, TunnelRefusal> {
     let on_this_node = || rows.iter().filter(|r| &r.workload_id == workload && &r.node_id == node);
-    let eligible = || {
-        on_this_node().filter(|r| r.state == AllocState::Running && r.workload_addr.is_some())
-    };
+    let eligible =
+        || on_this_node().filter(|r| r.state == AllocState::Running && r.workload_addr.is_some());
     if let Some(pin) = pin {
         return eligible()
             .find(|r| &r.alloc_id == pin)

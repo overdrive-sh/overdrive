@@ -12,7 +12,7 @@ production's atomic steps). Design: `docs/feature/operator-tcp-tunnel/feature-de
 Run: `cargo xtask metal run -- cargo xtask quint typecheck`, then
 `cargo xtask metal run -- cargo xtask quint check --subsystem operator-tunnel [--name <check>]`.
 Evidence: `evidence/summary.md` (written only by `--record`; `cargo xtask quint verify-evidence --subsystem operator-tunnel`).
-All 21 checks finish in about 200 s on the metal box (TLC, 4 workers); `tunnel-safety` takes about 140 s and is not `ci`.
+All 21 checks finish in about 35 s on the metal box (TLC, 4 workers).
 
 ## Abstraction
 
@@ -50,20 +50,35 @@ only the named runs use it), and five hazard instances in `hazard/tunnel_hazards
   `GuestStopReset`, enabled only after the retire), then `OwnerAbort` (only a retired lease; it releases the slot and
   quota place). Spontaneous guest events (`GuestClose`, `GuestReset`: a clean close, a crash) are enabled only while the
   lease is Active.
-- **Conductor**: the first terminal event it observes sets `term` (`completed`, `reset` = GuestReset, `alloc` =
+- **Conductor** (DD-12, one atomic runtime turn): production observes a terminal event, drains the downstream pump (the
+  queued DATA is flushed, and for a completed session the rest of the guest's reply and its HALF_CLOSE), writes END and drops
+  both halves in ONE runtime turn, so the model has no separate observe, flush and END steps. `commit` applies `settle` to
+  every state: when the client is reading (`not cliStall`) and a terminal cause is observable (`obsCause`), the session ends in
+  the SAME step as the event that made it observable (`GuestClose`, `GuestReset`, `BeginShutdown`, `Retire`,
+  `SrvHalfCloseGuest`, `CliHalfClose`, ...): `term` set, queued DATA flushed, END written once, slot, quota place and permit
+  released. `obsCause` follows production's biased select (cancel, then the owner's lease fact (DD-10), then a guest reset,
+  then both directions half-closed), so when several terminal events are ready together the choice is deterministic, not
+  nondeterministic as before. A client that stopped reading blocks the END write: nothing settles and the session waits for the
+  one 1 s deadline, `ConductorDeadline` (observe the cause, expire the deadline, no END). `ObserveTerm`, `ObserveLeaseEnded`,
+  `SendEnd` and `EndDeadline` are removed. The first terminal event the conductor observes sets `term` (`completed`, `reset` = GuestReset, `alloc` =
   AllocationEnded, `shutdown` = ServeShutdown); END carries it once and is last; the halves drop with END (slot and permit
-  released). `ObserveLeaseEnded` wakes the conductor on the lease fact with no stream call pending (an idle or half-closed
-  session ends with no guest event). `ObserveTerm` samples the lease at the observation (ghost `obsEnded`): a non-Active
-  lease gives `alloc` whatever the guest event was; an Active lease gives the guest's own cause. When several terminal events
-  are ready together any of them may be the one observed (C3 rule 4); `EndOnceAndTruthful` still requires the observed cause
-  to be a real terminal event. `EndDeadline` is the one 1 s deadline from the terminal event (DATA flush plus END): it may
-  expire at any time after the terminal event and drops the connection with no END (a stalled client forces it). A vanished
+  released). The conductor wakes on the lease fact with no stream call pending (`Retire` itself ends an idle or half-closed
+  session with no guest event). The settle samples the lease at the observation (ghost `obsEnded`): a non-Active
+  lease gives `alloc` whatever the guest event was; an Active lease gives the guest's own cause. `EndOnceAndTruthful` requires
+  the observed cause to be a real terminal event. `ConductorDeadline` is the one 1 s deadline from the terminal event (DATA
+  flush plus END), reachable only with a stalled client (cliStall); it drops the connection with no END. A vanished
   client (`ClientGone`) ends the session with no END, so Completed is never sent for it.
 - **Serve shutdown**: `BeginShutdown` closes admission and cancels every session in one step (`TunnelSupervisor::shutdown`),
   dropping a dial in flight in the same step (DD-12; no separate cancelled-dial action);
   the stage completes only when no session is live (`StageDone`; shutdown takes no bound, there is no expiry action); the owner
   stops only after it (`OwnerStop`). Each session's end is bounded by construction (the deadline above, the cancel observed
   at every await).
+- **Coverage cost of DD-12 (stated)**: with a reading client the conductor wins every race against the stop's later guest events,
+  so `GuestStopClose`, `GuestStopReset` and `OwnerAbort` are reachable in the main model only with a stalled client (and in the
+  `firstEvent` hazard, where the conductor does not wake on the lease fact). The window in which a guest reset and the lease
+  retire are both ready before the conductor is polled is not explored; the DD-10 rule (a non-Active lease gives AllocationEnded
+  whatever the guest event was) is exercised by the hazard and by the eager-wake step itself, and the race is the seeded
+  `overdrive-sim` invariant's.
 - **Environment faults**: guest reset, Service stop or replacement (`Retire`, the guest's stop-caused events, `OwnerAbort`), client vanish (also mid-dial),
   client stall, shared-quota fill, guest stops reading, lease churn between select and dial.
 - **Reduction** (sound, and the reason the checks take a minute and not hours): the lease table, observation rows and quota
@@ -103,14 +118,14 @@ structural in the actions and are checked as part of `Safety`.
 
 | Scenario | Run |
 |---|---|
-| happy path: bulk both ways, half-close both ways, END(Completed) | `bulk_both_ways_completes` |
+| happy path: bulk both ways, half-close both ways; the guest's close step ends END(Completed) | `bulk_both_ways_completes` |
 | client half-closes first | `client_half_close_first` |
 | guest half-closes first | `guest_half_close_first` |
-| guest reset with DATA queued: flushed, then END(GuestReset) | `guest_reset_mid_transfer` |
-| Service stop mid-transfer: lease retire, the guest's stop-caused reset, owner abort; END(AllocationEnded), not GuestReset | `service_stop_mid_transfer` |
-| Service stop with an idle session: the guest half-closes on the stop, no call pending; END(AllocationEnded) on the lease fact alone | `service_stop_idle_session` |
-| serve shutdown, client reading: END(ServeShutdown), stage done, owner stops | `serve_shutdown_mid_transfer` |
-| serve shutdown, client stalled: the END write deadline, client sees a lost connection (C6) | `serve_shutdown_client_stalled` |
+| guest reset with DATA queued: the reset step flushes it and writes END(GuestReset) | `guest_reset_mid_transfer` |
+| Service stop mid-transfer: the lease retire ends the session in the same step, END(AllocationEnded) with queued state released | `service_stop_mid_transfer` |
+| Service stop with an idle session: no call pending, no guest event; END(AllocationEnded) on the lease fact alone | `service_stop_idle_session` |
+| serve shutdown, client reading: the cancel step flushes and ends END(ServeShutdown) in one step, then stage done, owner stops | `serve_shutdown_mid_transfer` |
+| serve shutdown, client stalled: the cancel leaves the session open, `ConductorDeadline` drops it with no END, client sees a lost connection (C6) | `serve_shutdown_client_stalled` |
 | allocation replaced and its address re-leased between select and dial: `NotServing`, nothing opened | `replaced_between_select_and_dial` |
 | guest answers early and stops reading: the reply still reaches the client | `early_responder_no_reader` |
 | shared quota full: typed refusal before the 101 | `capacity_refused_before_101` |
@@ -151,6 +166,8 @@ modelled: the model has one session and no sibling, and an unused feature is the
 | `gRead`, `gProd`, `gEOF`, `gReads` | none | model-only (guest application internals) |
 | `rowRun`, `rowAddr`, `quotaFull`, `sd`, `cancelled`, `ownerUp`, `cliStall`, `gone`, `stageDone` | none | model-only: rows, quota fill, client stall and vanish are driver INPUTS (sim store, sim client); `stageDone` is the return of `TunnelSupervisor::shutdown` plus the owner starting only after it (seeded-sim invariant) |
 | `obsEnded` (lease sample at the first terminal observation) | none | model-only ghost; its effect is `cOut` |
+
+Action mapping change (DD-12): the driver maps no `ObserveTerm`, `ObserveLeaseEnded`, `SendEnd` or `EndDeadline`. The conductor's end is part of the trigger action's runtime turn (the driver's runtime run after the trigger already ended the session), and the one new action `ConductorDeadline` is the clock advance past `TUNNEL_END_WRITE_DEADLINE` while the stalled client blocks the END write.
 | `srvRecv`, `sq`, `wireS`, `cHC`, `sHC`, `term`, `endSent`, `aborted`, `ends`, `dataAfterHC`, `sel`, `selAddr` | none | model-only (buffer fill, byte counters, abort ordering, ghosts); `term` and `endSent` are seen through `cOut` |
 
 ## Not modelled
