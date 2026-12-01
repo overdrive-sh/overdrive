@@ -153,6 +153,33 @@ flags, a Route deploy is refused with `gateway_disabled`. See
 [the public ingress gateway](/docs/concepts/public-ingress-gateway) for what a
 Route does.
 
+## `overdrive tunnel`
+
+Open a private byte stream to a TCP listener of a VM Service.
+
+```bash
+overdrive tunnel <WORKLOAD> <PORT> [--alloc <ALLOC_ID>]
+```
+
+`WORKLOAD` is a VM Service id and `PORT` is a non-zero port the Service declares
+as a TCP `[[listener]]`. The command reads stdin and writes the guest's bytes to
+stdout, one connection per process. stdout carries only tunnel bytes. Every
+diagnostic is one line on stderr that begins `overdrive tunnel: `.
+
+Without `--alloc`, the command connects to the `Running` instance on this node
+with the most recent update, and the greatest allocation ID breaks a tie.
+`--alloc` pins one instance and refuses if it is not a `Running` instance of the
+Service. The command reads the endpoint and trust from `~/.overdrive/config` and
+has no endpoint flag.
+
+Exit status is 0 only when the session ends cleanly. A refusal, a reset, a stop,
+a lost connection, and a protocol or local I/O error exit 1. Any other error,
+such as a missing operator config or an unreachable `serve`, prints
+`overdrive tunnel: <error>` and also exits 1. A malformed
+argument is rejected by the argument parser with status 2. The
+[tunnel guide](/docs/how-to/tunnel-into-a-vm-service) lists every refusal and
+ending message and shows the ssh `ProxyCommand` setup.
+
 ## `overdrive job`
 
 Workload lifecycle.

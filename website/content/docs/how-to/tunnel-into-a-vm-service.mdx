@@ -1,0 +1,217 @@
+---
+title: Tunnel into a VM Service
+description: Reach sshd or any other declared TCP listener inside a VM Service with overdrive tunnel, use it as an OpenSSH ProxyCommand for ssh, scp, and remote dev tools, and read what each refusal and ending message means.
+---
+
+`overdrive tunnel` opens a private byte stream from your terminal to a TCP
+listener that a VM Service declares. The stream travels over the same operator
+connection every other `overdrive` command uses. The node binds no new port,
+and the guest needs no network interface of its own. OpenSSH can use the command
+as a `ProxyCommand`, so `ssh`, `scp`, `rsync`, and tools built on ssh reach the
+guest through your normal ssh config.
+
+The tunnel carries bytes and nothing else. It does not manage keys or start a
+shell. The guest runs its own sshd, and ssh authenticates against it as it would
+against any host.
+
+<Callout title="Prerequisites">
+	A running `overdrive serve`, a trust triple in `~/.overdrive/config`, and a
+	VM Service whose guest image runs a TCP server such as sshd. You supply the
+	image. Overdrive does not build one.
+</Callout>
+
+## Declare the port
+
+A tunnel connects to a TCP listener the Service declares with `[[listener]]`.
+No other spec field is involved. To make sshd reachable, declare port 22 in the
+Service spec:
+
+```toml title="herdr-box.toml"
+[service]
+id       = "herdr-box"
+replicas = 1
+
+[vm]
+command = "/bin/sh"
+args    = ["/opt/overdrive/ssh-box-start.sh"] # starts sshd in the foreground
+kernel  = "/srv/vm/kernel"
+rootfs  = "/srv/vm/herdr-box.ext4"
+
+[resources]
+cpu    = "500m"
+memory = "4096MiB"
+
+[[listener]]
+port     = 22
+protocol = "tcp"
+```
+
+A declared listener is also a Service listener. It gets the same frontend, probe
+gate, and mesh backend treatment as any other, so declaring port 22 makes sshd a
+mesh backend too. Deploy the spec as in [Deploy a workload](/docs/how-to/deploy-a-workload):
+
+```bash
+overdrive deploy herdr-box.toml
+```
+
+A Service reaches `Running` when its VM has booted. That does not mean sshd is
+listening yet. A tunnel opened too early ends with
+`the guest refused the connection`. Try again once sshd is up.
+
+## Use the tunnel as an ssh ProxyCommand
+
+<Steps>
+	<Step>
+		**Add one stanza to `~/.ssh/config`.** The host name is the name ssh shows
+		in `known_hosts`, so use the Service id:
+
+		```text title="~/.ssh/config"
+		Host herdr-box
+		  ProxyCommand overdrive tunnel herdr-box 22
+		```
+	</Step>
+	<Step>
+		**Connect.** ssh starts `overdrive tunnel` and speaks the ssh protocol over
+		its stdin and stdout:
+
+		```bash
+		ssh herdr-box
+		```
+	</Step>
+	<Step>
+		**Copy files and attach tools.** The same stanza serves every tool that
+		uses your ssh config:
+
+		```bash
+		scp repo-snapshot.tar herdr-box:/work/
+		scp herdr-box:/work/out.tar .
+		herdr --remote herdr-box
+		```
+	</Step>
+</Steps>
+
+Each process carries one connection. ssh starts one `overdrive tunnel` per ssh
+session, and every `scp` or `rsync` run starts its own. Concurrent sessions are supported. We observed two sessions overlap once.
+
+stdout carries only the bytes the guest sent. Every diagnostic is one line on
+stderr that begins `overdrive tunnel: `. You can also run the command by hand to
+pipe bytes:
+
+```bash
+overdrive tunnel herdr-box 22 < request.bin > reply.bin
+```
+
+End of input on stdin does not end the tunnel. The command half-closes the
+connection toward the guest and keeps reading until the guest finishes. That is
+why `ssh herdr-box 'cat > /work/notes.txt' < notes.txt` returns once the guest
+has written the whole file.
+
+## Choose an instance
+
+`overdrive tunnel` picks the instance of the Service to connect to:
+
+- It considers instances on this node that are `Running` and have a workload
+  address.
+- It chooses the one with the most recent update. If two share the same update
+  time, it chooses the greatest allocation ID.
+- `--alloc <ALLOC_ID>` pins one instance. If that allocation is not a `Running`
+  instance of the Service, the tunnel refuses instead of choosing another.
+
+To list a Service's allocations, run `overdrive workload describe <ID>`.
+
+```bash
+overdrive tunnel herdr-box 22 --alloc alloc-herdr-box-1
+```
+
+After `overdrive workload restart herdr-box`, a new tunnel lands on the
+replacement instance. An open tunnel to the old instance ends with
+`the instance was stopped, replaced, or its guest network was paused by the
+node; connection closed`.
+
+## Refusals
+
+A refusal happens before the connection starts. The command prints one line,
+writes nothing to stdout, and exits with status 1.
+
+| Message | Meaning | What to do |
+| --- | --- | --- |
+| `<id>: no such workload; declared workloads: …` | No workload has that id. | Check the id, or run `overdrive deploy`. |
+| `tunnels need a VM Service` | The workload is a job, a schedule, or not a VM Service. | Tunnel to a VM Service. |
+| `port is not a declared TCP listener; declared ports: …` | The port is not a `[[listener]]` with `protocol = "tcp"`. | Use a listed port, or declare the port and redeploy. |
+| ``no Running instance of `<id>` on this node; states observed: […]; run `overdrive workload restart <id>` `` | No instance is `Running` here. The message lists the states it saw. | Restart the workload, or wait for it to reach `Running`. |
+| ``the named allocation is not a Running instance of this workload; run `overdrive workload describe` to list its allocations`` | `--alloc` names an allocation that is not a `Running` instance of the Service. | List allocations and pick a running one. |
+| `the instance is not serving` | The instance was replaced after it was selected, has not become active yet, or its control session is down. | Try again. |
+| `the guest refused the connection` | The VM runs, but nothing listens on that port. | Start the guest service, then retry. |
+| `the guest did not answer in time` | The guest did not accept the connection before the deadline. | Retry. |
+| `the guest is unreachable` | The VM monitor is gone. | Run `overdrive workload describe <id>`. |
+| `guest flow capacity exhausted` | The instance's flow quota or the node's flow slots are full. Tunnels share the quota with mesh traffic to the guest. | Retry later. |
+| `tunnels are unavailable` | Node forwarding is paused, or `serve` is shutting down. | Retry. |
+
+A request that is not HTTP/1.1 with the tunnel upgrade is refused with a
+`validation` error naming the field `upgrade`. This means the CLI is out of date
+with `serve`. The tunnel does one dial attempt per run. It does not retry or
+re-select an instance.
+
+## Endings
+
+After the connection starts, the session ends in one of these ways.
+
+| Ending | stderr line after the prefix | Exit status |
+| --- | --- | --- |
+| The guest and your side both closed cleanly | none | 0 |
+| The guest reset the connection, such as a VM power-off or a crash | `the guest reset the connection` | 1 |
+| The instance was stopped, replaced, or paused by the node | `the instance was stopped, replaced, or its guest network was paused by the node; connection closed` | 1 |
+| `overdrive serve` is shutting down | `overdrive serve is shutting down; the connection to serve was lost` | 1 |
+| The connection to `serve` ended with no reason | `lost the connection to overdrive serve` | 1 |
+| The server sent a sequence the protocol forbids | `protocol error: <detail>` | 1 |
+| Reading stdin or writing stdout failed | `local I/O error: <error>` | 1 |
+| Any other error, such as a missing operator config or an unreachable `serve` | `<error>` | 1 |
+
+A stop, a replacement, and a node pause all report the same line. The node
+reports them as one fact: the instance's guest network lease is no longer
+active. The message cannot say which of the three happened.
+
+ssh ends its `ProxyCommand` with a hangup signal when the ssh session closes. In
+that case the tunnel process exits with the signal status (129), not 0. Run
+standalone, a tunnel that ends cleanly exits 0. ssh reports its own status for
+the session.
+
+## Teardown
+
+A tunnel leaves nothing behind. It binds no local port, creates no file, and
+keeps no record on the node. When the process exits, the connection closes and
+the node releases the session.
+
+When you stop a Service with `overdrive job stop`, open tunnels to it end with
+the instance-ended line. When `serve` shuts down, it ends every open tunnel
+first, with the serve-shutting-down line, and waits for all of them to finish
+before it exits. Each session has a one-second deadline to deliver its ending
+message to a client that has stopped reading, so a stalled client cannot hold
+shutdown open.
+
+## Limitations
+
+- **No client-certificate verification.** The operator endpoint accepts any
+  client that can reach it, so the tunnel is no more private than your other
+  operator commands. Issue [#81](https://github.com/overdrive-sh/overdrive/issues/81) covers operator certificate issuance and revocation, the work that brings enforced operator identity.
+- **No per-Service authorization.** Any operator who can reach the endpoint can
+  tunnel to any declared TCP listener of any VM Service. Issue
+  [#269](https://github.com/overdrive-sh/overdrive/issues/269) covers
+  multi-tenancy primitives: the project, environment, and workspace hierarchy
+  and dial-by-name scoping.
+- **Same-node only.** The tunnel reaches a VM on the node your `overdrive`
+  connects to. Issue [#317](https://github.com/overdrive-sh/overdrive/issues/317)
+  covers pinning cross-node VM addressing before multi-node, because the guest
+  prefix is identical on every node.
+- **No local-listener mode.** The command reads stdin and writes stdout. It
+  cannot bind a local port for clients that cannot use a `ProxyCommand`, such as
+  a database GUI. Issue [#391](https://github.com/overdrive-sh/overdrive/issues/391) covers
+  an operator tunnel local-listener mode (`overdrive tunnel --listen`).
+- **One port declaration serves two roles.** A tunnelable port is a declared
+  listener, so it is also a Service listener.
+
+## See also
+
+- [`overdrive tunnel` in the CLI reference](/docs/reference/cli#overdrive-tunnel)
+- [microVMs](/docs/concepts/microvms)
+- [Guest networking](/docs/concepts/guest-networking)
