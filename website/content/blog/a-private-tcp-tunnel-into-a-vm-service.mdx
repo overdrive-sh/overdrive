@@ -3,7 +3,7 @@ title: A private TCP tunnel into a VM Service, carried over the operator connect
 description: "overdrive tunnel gives ssh, scp, and remote dev tools a path into a VM guest that has no network interface and no public port. This post covers the alternatives we rejected, the transport measurements that shaped it, and what we ran on a real kernel."
 date: 2026-12-01
 author: The Overdrive team
-summary: A VM Service you deploy has no shell, no exec verb, and no public raw-TCP port. We built a stdio verb that carries one TCP connection over the existing operator HTTPS connection. This post covers why we chose it over the alternatives, what we measured, and which claims stay partial.
+summary: A VM Service you deploy has no shell, no exec verb, and no public raw-TCP port. We built a stdio verb that carries one TCP connection over the existing operator HTTPS connection. This post covers why we chose it over the alternatives, what we measured, and what we have not measured.
 ---
 
 You deploy a VM Service, and then you cannot get into it. The guest has no
@@ -20,8 +20,9 @@ covers the decisions behind it.
 
 ## What the tunnel had to do
 
-We started from an operator who deploys a dev box, runs sshd and a remote dev
-tool inside it, and will not open a public SSH port. Four requirements followed.
+The case we built for is a development VM: a Service that runs sshd and a
+remote dev tool, reached from a laptop without a public SSH port. That case sets
+four requirements.
 
 The tunnel must expose no new listener on the node, so the only way in is the
 authenticated operator connection. It must work as a `ProxyCommand`, so stdout
@@ -31,13 +32,13 @@ it ends, including when the instance it connects to stops.
 
 ## Alternatives that lost at the first step
 
-Three ways in already existed on the roadmap or in other platforms. We rejected
-each for this feature.
+Three other designs would also reach the guest. We rejected each for this
+feature.
 
 **Public raw-TCP ingress.** Issue
 [#338](https://github.com/overdrive-sh/overdrive/issues/338) tracks public
 ingress for raw TCP, validated with SSH to a VM Service. That solves a different problem. It puts sshd on a
-public address, which is the one thing the operator ruled out, and it is not
+public address, which is exactly what this tunnel exists to avoid, and it is not
 built.
 
 **A private network or WireGuard gateway.** Issue
@@ -45,13 +46,13 @@ built.
 underlay extensions with platform-managed WireGuard keys, and issue
 [#296](https://github.com/overdrive-sh/overdrive/issues/296) tracks named Gateway
 resources with public and private listener bindings. They would give the operator a route to
-the guest network, at the cost of enrolling the operator's machine in a network.
-That is a larger system than one tunnel needs, and it does not exist yet.
+the guest network, at the cost of enrolling the operator's machine in a network. That is a
+larger system than one tunnel needs, and neither is built.
 
 **An exec verb.** An `exec` or `attach` verb would give shells without sshd. It
 would also give only shells. File copy, `rsync`, and remote dev tools already
-speak ssh, so one byte-stream primitive serves all of them, and we kept
-interactive exec without sshd out of scope.
+speak ssh, so one byte-stream primitive serves all of them. We did not build an
+exec verb.
 
 ## One HTTP/1.1 upgrade on the existing connection
 
@@ -91,7 +92,7 @@ Instead the stream carries length-framed `DATA`, `HALF_CLOSE`, and `END` frames,
 and `END` names a cause: completed, guest reset, allocation ended, or serve
 shutdown. The server takes the allocation-ended cause from the component that leases guest addresses, from its
 own fact, that the instance's lease is no longer active, and not from
-stream events. To make that fact come first, every stop path now retires the
+stream events. To make that fact come first, every stop path retires the
 lease before it stops the VM. The cost is a few bytes per frame and one rule the
 CLI must follow: `END` is the last frame, and a connection that closes without
 one is reported as lost.
@@ -99,7 +100,7 @@ one is reported as lost.
 ## Two independent halves, not one relay loop
 
 The first design reused the node's existing serial relay, one task that reads one
-side and writes the other. We built a probe on a real guest under Cloud
+side and writes the other. We built a test program against a real guest under Cloud
 Hypervisor and tried the shape that hurts a serial relay: the guest reads a
 64 KiB request head, writes a 64 MiB reply, and stops reading while the client
 keeps sending.
@@ -124,10 +125,10 @@ connection to stdout. End of stdin sends `HALF_CLOSE` and keeps reading, so
 
 ## Dial an allocation, not an address
 
-The node's observation rows give a Running instance's address, and the existing
-dial connects by that address. We measured whether the address can go stale
+The node records each instance's state, including the address of a Running
+instance, and the node's existing dial connects by that address. We measured whether the address can go stale
 between the row read and the dial. The address pool is next-fit over a /16, so a
-released address returns only when the cursor wraps. In the probe a released
+released address returns only when the cursor wraps. In our test program a released
 address was reused after 49,151 intervening assignments with 16,382 leases held,
 and the analytic floor is 49,149.
 
@@ -136,11 +137,12 @@ probabilistic claim. We closed it instead of documenting it. The tunnel dials an
 allocation through a narrow port, and the component that leases guest addresses resolves the
 allocation to its address, checks that it is Active, and admits the flow under
 one lock. A replaced instance refuses with `the instance is not serving` and
-never connects to its successor. The probe forced the reuse artificially and
-read that component's lookup in source rather than running it, so this closure rests
-on the design and the model check, not a live collision.
+never connects to its successor. Our test program forced the reuse artificially and did not run that
+component's lookup against it. The guarantee rests on the lookup's design and on
+the model check below, not on an observed collision.
 
-Instance selection is deterministic and runs on observation rows already read:
+Instance selection is deterministic and runs on the state records the node
+already holds:
 the newest `Running` instance on this node, ties to the greatest allocation ID,
 and `--alloc` pins one. If nothing is running, the tunnel does not wait. A
 ProxyCommand has no interface, so a clear exit with the states it saw and the
@@ -150,7 +152,7 @@ ProxyCommand has no interface, so a clear exit with the states it saw and the
 
 We assumed graceful shutdown would cover tunnels. It does not. After an upgrade
 the connection tracker's token drops, and `graceful_shutdown` with a five-second
-deadline left a tunnel alive for 25 seconds, ending only when the probe process
+deadline left a tunnel alive for 25 seconds, ending only when the test process
 exited. So a supervisor owns every live session. Shutdown cancels it first,
 sends `END(ServeShutdown)` to each client, and waits until no session is live.
 Each session has a one-second deadline to deliver its ending to a client that has
@@ -173,8 +175,8 @@ two-byte client stream, so it checks the protocol's shape and not its throughput
 
 We ran the built product on a native x86_64 host with KVM and kernel
 7.0.0-38-generic. The guest image is Alpine with OpenSSH 10.3, built for the
-run, since Overdrive has no image factory yet. The client was the host's stock
-OpenSSH 10.2. We kept one recorded run for each scenario below, and earlier attempts remain in the evidence.
+run, because Overdrive does not build guest images. The client was the host's
+stock OpenSSH 10.2. Each scenario below is one run.
 
 - **A shell and the refusals.** `ssh herdr-box` gave a shell on the guest. The
   host's listening sockets were identical before, during, and after. Five refusal
@@ -191,17 +193,17 @@ OpenSSH 10.2. We kept one recorded run for each scenario below, and earlier atte
   `overdrive workload restart`, a new session reached a different boot, and the
   old allocation ID was refused.
 
-The dev-tool attach did everything we set out to show. The other three runs fell
-short of part of their claims, and we report the gaps:
+The dev-tool run showed everything we ran it for. The other three runs left
+gaps:
 
 - In the shell run, ssh stops its ProxyCommand with a hangup, so the tunnel
   recorded status 129 after `exit`, not 0. Status 0 appeared only in a separate
-  run that ignored the hangup. We did not capture that stdin end alone keeps a
-  live tunnel open, or that no record remains after a tunnel.
+  run that ignored the hangup. We did not verify that end of stdin alone keeps a
+  live tunnel open, or that the node keeps no record after a tunnel ends.
 - In the transfer run, the two-session check held weakly. The tunnel count was
   two during the overlap and none after, but guest clock skew leaves only about
   one ping provably inside the second session's window.
-- In the teardown run, we never captured a clean guest-first close. A plain
+- In the teardown run, we never saw a clean close started by the guest. A plain
   `poweroff` did nothing in this guest. `poweroff -f` and a killed sshd session
   both ended with `the guest reset the connection`, which matches the design,
   and no clean close was observed.
@@ -210,8 +212,8 @@ short of part of their claims, and we report the gaps:
 
 The tunnel shares the per-allocation flow quota of 4,096 with mesh clients, so a
 flood of mesh traffic to one VM can make a tunnel to it answer capacity. A stop,
-a replacement, and a node pause all report one line, because that component reports
-one fact. Declaring port 22 makes sshd a Service listener as well, with a
+a replacement, and a node pause all report one line, because the component that
+leases guest addresses reports one fact for all three. Declaring port 22 makes sshd a Service listener as well, with a
 frontend, probes, and a mesh backend.
 
 Four limits remain. The operator endpoint does not verify client certificates

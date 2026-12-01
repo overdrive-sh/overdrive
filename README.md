@@ -170,10 +170,6 @@ In progress:
 
 Next:
 
-- [#381: an `overdrive tunnel` to a VM Service listener](https://github.com/overdrive-sh/overdrive/issues/381).
-  An authenticated byte stream over the operator's existing mTLS connection, so
-  `ssh` and `herdr --remote` reach the box through a `ProxyCommand` without a
-  public port.
 - [#347: nested virtualization for VM workloads](https://github.com/overdrive-sh/overdrive/issues/347).
   Expose VMX or SVM to the guest so `/dev/kvm` works inside the box and the
   tests that boot microVMs run there.

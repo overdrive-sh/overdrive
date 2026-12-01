@@ -190,7 +190,17 @@ expectation", "satisfied", "review round", "slice", "lane", "wave"). The people
 and roles of the workflow that produced the work are internal too: never write
 "the user", "the agent", "the reviewer", "the architect" or "the crafter", or a
 phase name such as DISCUSS, DESIGN, DISTILL or DELIVER. The person who approved a
-decision is part of the team, so the decision is "ours". Abstract
+decision is part of the team, so the decision is "ours".
+
+The same goes for the personas and requirements in the feature's planning
+documents. A job story's persona is a planning device, not a reader. Never
+attribute a requirement or a decision to it: not "the operator ruled out X", not
+"we started from an operator who …", not "the operator wanted Y". State the use
+case and the constraint as facts: "The case we built for is a development VM
+reached without a public SSH port." "The operator" as the person who runs
+Overdrive is fine when the sentence describes what they do or get ("they would
+give the operator a route to the guest network"), as are the product terms (the
+operator API, operator commands, the operator connection). Abstract
 nouns that stand in for a concrete fact belong in the same bin: "configuration
 surface", "envelope", "posture", "story". Name the concrete thing instead: the
 flag, the file, the command, the number.
@@ -357,6 +367,7 @@ Before submitting any technical prose, run through this list:
 - [ ] Is the filler cut?
 - [ ] Is authored prose free of semicolons, including metadata and examples?
 - [ ] Are limitations stated as facts rather than performed as humility?
+- [ ] Is no requirement or decision attributed to a planning persona ("the operator ruled out", "an operator who")?
 - [ ] Is every internal ID, codename, process name and abstract stand-in noun ("surface", "capture", "satisfied", `R-17`) replaced by the concrete thing or defined at first use?
 - [ ] Is every private name for our own machines and environments ("Metal", "the Metal box", "Lima") replaced by a description of what the machine is, outside code formatting?
 - [ ] Does every measurement or verification claim say what ran, on what, how many times and what was not measured, with no process labels in its place?

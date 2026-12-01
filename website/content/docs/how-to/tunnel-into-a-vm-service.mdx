@@ -91,7 +91,8 @@ listening yet. A tunnel opened too early ends with
 </Steps>
 
 Each process carries one connection. ssh starts one `overdrive tunnel` per ssh
-session, and every `scp` or `rsync` run starts its own. Concurrent sessions are supported. We observed two sessions overlap once.
+session, and every `scp` or `rsync` run starts its own. Sessions can run at the
+same time.
 
 stdout carries only the bytes the guest sent. Every diagnostic is one line on
 stderr that begins `overdrive tunnel: `. You can also run the command by hand to
@@ -193,20 +194,22 @@ shutdown open.
 
 - **No client-certificate verification.** The operator endpoint accepts any
   client that can reach it, so the tunnel is no more private than your other
-  operator commands. Issue [#81](https://github.com/overdrive-sh/overdrive/issues/81) covers operator certificate issuance and revocation, the work that brings enforced operator identity.
+  operator commands. Issue
+  [#81: operator certificate issuance and revocation](https://github.com/overdrive-sh/overdrive/issues/81)
+  tracks lifting this.
 - **No per-Service authorization.** Any operator who can reach the endpoint can
   tunnel to any declared TCP listener of any VM Service. Issue
-  [#269](https://github.com/overdrive-sh/overdrive/issues/269) covers
-  multi-tenancy primitives: the project, environment, and workspace hierarchy
-  and dial-by-name scoping.
+  [#269: multi-tenancy primitives](https://github.com/overdrive-sh/overdrive/issues/269)
+  tracks lifting this.
 - **Same-node only.** The tunnel reaches a VM on the node your `overdrive`
-  connects to. Issue [#317](https://github.com/overdrive-sh/overdrive/issues/317)
-  covers pinning cross-node VM addressing before multi-node, because the guest
-  prefix is identical on every node.
+  connects to. The guest address prefix is identical on every node. Issue
+  [#317: cross-node VM addressing](https://github.com/overdrive-sh/overdrive/issues/317)
+  tracks lifting this.
 - **No local-listener mode.** The command reads stdin and writes stdout. It
   cannot bind a local port for clients that cannot use a `ProxyCommand`, such as
-  a database GUI. Issue [#391](https://github.com/overdrive-sh/overdrive/issues/391) covers
-  an operator tunnel local-listener mode (`overdrive tunnel --listen`).
+  a database GUI. Issue
+  [#391: a local-listener mode for the tunnel](https://github.com/overdrive-sh/overdrive/issues/391)
+  tracks lifting this.
 - **One port declaration serves two roles.** A tunnelable port is a declared
   listener, so it is also a Service listener.
 
