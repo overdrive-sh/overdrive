@@ -19,7 +19,7 @@ All keys are optional. Unknown keys are refused.
 | `memory_bytes` | `0` | Declared memory capacity in bytes. Same as `cpu_milli`. |
 | `nested_virtualization` | `false` | Whether the node offers [nested virtualization](/docs/concepts/nested-virtualization) to workloads that ask. |
 
-The node-health row carries the node's id, region and last heartbeat, and no capacity. The scheduler places workloads against a fixed single-node capacity of 4000 millicores and 8 GiB, whatever these keys say. Setting them does not raise or lower what the node admits. Issue [#393](https://github.com/overdrive-sh/overdrive/issues/393) tracks detecting the node's capacity at boot and reading these keys.
+The node-health row carries the node's id, region and last heartbeat, and no capacity. The scheduler places workloads against a fixed single-node capacity of 4000 millicores and 8 GiB, whatever these keys say. Setting them does not raise or lower what the node admits. Issue [#393: detect node capacity at boot](https://github.com/overdrive-sh/overdrive/issues/393) tracks detecting the node's capacity at boot and reading these keys.
 
 An invalid `id` or `region` is refused when `serve` loads the file.
 

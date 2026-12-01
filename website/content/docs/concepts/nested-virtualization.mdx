@@ -22,7 +22,7 @@ The platform does not give the guest a working KVM. The guest kernel and image p
 
 The node configuration is the one source for whether the node offers nesting. The control plane reads it at boot and holds it until the process exits. It does not ask KVM or read the kernel's module parameter.
 
-On an Overdrive node the declaration and the kernel cannot disagree. The node image must run KVM with `nested` on and ship the node configuration file with the declaration set. With both in place, an operator can still withhold the offer on such a node, and an Overdrive node cannot offer what its kernel lacks.
+On an Overdrive node the declaration and the kernel cannot disagree. The node image must run KVM with `nested` on and ship the node configuration file with the declaration set. With both in place, an operator can still withhold the offer on such a node. The image sets both the kernel's `nested` parameter and the declaration, so on an Overdrive node they agree.
 
 On a development host that is not an Overdrive node, you can declare the offer while the host kernel has `nested` off. An opted-in guest then boots without `svm` or `vmx` and fails on its own KVM error. Cloud Hypervisor does not report this, because it accepts `nested=on` without complaint when the host cannot nest. Overdrive does not defend against it at runtime.
 
