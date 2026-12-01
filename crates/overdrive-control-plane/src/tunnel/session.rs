@@ -25,7 +25,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use hyper::upgrade::OnUpgrade;
 use overdrive_core::guest_transport::dial::{
-    GuestReadHalf, GuestStream, GuestStreamEnd, GuestWriteHalf,
+    AllocationLeaseWatch, GuestReadHalf, GuestStream, GuestStreamEnd, GuestWriteHalf,
 };
 use overdrive_core::traits::clock::Clock;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -53,6 +53,9 @@ pub struct Session {
     pub(crate) stream: GuestStream,
     /// The session is live until this drops.
     pub(crate) permit: SessionPermit,
+    /// The owner's fact that the allocation's lease is no longer Active,
+    /// taken before the dial (DD-10).
+    pub(crate) lease: AllocationLeaseWatch,
     /// The supervisor's cancel.
     pub(crate) cancel: CancellationToken,
     /// The clock the terminal deadline is measured on.
@@ -66,7 +69,7 @@ pub fn spawn(session: Session) {
 }
 
 async fn run(session: Session) {
-    let Session { upgrade, stream, permit, cancel, clock } = session;
+    let Session { upgrade, stream, permit, lease, cancel, clock } = session;
     // Between the `101` and the upgrade resolving there is no connection to
     // write an `END` to: a cancel or an upgrade error just drops everything.
     let upgraded = tokio::select! {
@@ -74,11 +77,12 @@ async fn run(session: Session) {
         () = cancel.cancelled() => None,
         upgraded = upgrade => upgraded.ok(),
     };
-    match upgraded {
-        Some(upgraded) => conduct(UpgradedIo::new(upgraded), stream, &cancel, clock.as_ref()).await,
-        None => drop(stream),
+    if let Some(upgraded) = upgraded {
+        conduct(UpgradedIo::new(upgraded), stream, permit, &lease, &cancel, clock.as_ref()).await;
+    } else {
+        drop(stream);
+        drop(permit);
     }
-    drop(permit);
 }
 
 /// Why the upstream pump stopped.
@@ -106,17 +110,33 @@ enum DownstreamEnd<W> {
     Stopped(W),
 }
 
-async fn conduct<Io>(io: Io, stream: GuestStream, cancel: &CancellationToken, clock: &dyn Clock)
-where
+/// The cause of a guest terminal event: the allocation ending whenever the
+/// lease is not Active at the conductor's observation, else the guest's own
+/// cause (C3 rule 4).
+fn cause_of(guest: TunnelEnd, lease: &AllocationLeaseWatch) -> TunnelEnd {
+    if lease.is_ended() { TunnelEnd::AllocationEnded } else { guest }
+}
+
+async fn conduct<Io>(
+    io: Io,
+    stream: GuestStream,
+    permit: SessionPermit,
+    lease: &AllocationLeaseWatch,
+    cancel: &CancellationToken,
+    clock: &dyn Clock,
+) where
     Io: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
-    let (client_read, client_write) = tokio::io::split(io);
-    let (guest_read, guest_write) = stream.into_split();
+    let (mut client_read, client_write) = tokio::io::split(io);
+    let (guest_read, mut guest_write) = stream.into_split();
     let (client_half_closed_tx, mut client_half_closed_rx) = oneshot::channel();
     let drain = CancellationToken::new();
-    let upstream = pump_upstream(client_read, guest_write, client_half_closed_tx);
-    let downstream = pump_downstream(guest_read, client_write, &drain);
-    tokio::pin!(upstream, downstream);
+    let settle = CancellationToken::new();
+    // Boxed so the conductor can drop the pump at the terminal event and take
+    // the operator's read half back for the lingering close.
+    let mut upstream =
+        Box::pin(pump_upstream(&mut client_read, &mut guest_write, client_half_closed_tx));
+    let mut downstream = Box::pin(pump_downstream(guest_read, client_write, &drain, &settle));
 
     let mut client_half_closed = false;
     let mut guest_half_closed = false;
@@ -125,15 +145,22 @@ where
     // pump to read the guest to its own end, so the reply bytes already queued
     // are flushed before `END` (C3 rules 4, 5).
     let mut downstream_runs_to_its_end = false;
+    // The allocation ending stops the downstream pump once the guest has
+    // nothing more ready, so a reply already queued is flushed before `END`.
+    let mut downstream_settles = false;
     let mut writer = None;
     let end = loop {
         tokio::select! {
             biased;
             () = cancel.cancelled() => break TunnelEnd::ServeShutdown,
+            () = lease.ended() => {
+                downstream_settles = true;
+                break TunnelEnd::AllocationEnded;
+            }
             Ok(()) = &mut client_half_closed_rx, if !client_half_closed => {
                 client_half_closed = true;
                 if guest_half_closed {
-                    break TunnelEnd::Completed;
+                    break cause_of(TunnelEnd::Completed, lease);
                 }
             }
             ended = &mut upstream, if !upstream_done => match ended {
@@ -141,7 +168,7 @@ where
                 UpstreamEnd::OperatorDirectionDone => upstream_done = true,
                 UpstreamEnd::GuestEnded(end) => {
                     downstream_runs_to_its_end = true;
-                    break end;
+                    break cause_of(end, lease);
                 }
             },
             ended = &mut downstream, if writer.is_none() => match ended {
@@ -150,12 +177,12 @@ where
                     guest_half_closed = true;
                     writer = Some(half);
                     if client_half_closed {
-                        break TunnelEnd::Completed;
+                        break cause_of(TunnelEnd::Completed, lease);
                     }
                 }
                 DownstreamEnd::GuestEnded(end, half) => {
                     writer = Some(half);
-                    break end;
+                    break cause_of(end, lease);
                 }
                 DownstreamEnd::Stopped(_) => {
                     unreachable!("the downstream pump is only drained after the terminal event")
@@ -164,22 +191,41 @@ where
         }
     };
 
-    if !downstream_runs_to_its_end {
+    if downstream_settles {
+        settle.cancel();
+    } else if !downstream_runs_to_its_end {
         drain.cancel();
     }
+    drop(upstream);
     let deadline = clock.sleep(TUNNEL_END_WRITE_DEADLINE);
     tokio::pin!(deadline);
+    let mut permit = Some(permit);
+    let terminal = async {
+        if write_end(end, writer, downstream.as_mut()).await {
+            // The `END` is out and both guest halves are gone: the session is
+            // over; only the operator's unread input is left to discard.
+            drop(guest_write);
+            drop(permit.take());
+            linger(&mut client_read).await;
+        }
+    };
     tokio::select! {
         biased;
         () = &mut deadline => {}
-        () = write_end(end, writer, downstream.as_mut()) => {}
+        () = terminal => {}
     }
+    drop(downstream);
+    drop(permit);
 }
 
 /// Writes the terminal `END` after every frame the downstream pump had begun:
 /// the pump finishes its in-flight frame, hands the writer back, and `END` is
 /// the last frame. A failed write drops the connection with no `END`.
-async fn write_end<W, F>(end: TunnelEnd, writer: Option<W>, downstream: Pin<&mut F>)
+///
+/// Returns whether the `END` was written and the write side shut down (FIN);
+/// the caller then lingers on the operator's input within its one terminal
+/// deadline.
+async fn write_end<W, F>(end: TunnelEnd, writer: Option<W>, downstream: Pin<&mut F>) -> bool
 where
     W: AsyncWrite + Unpin,
     F: Future<Output = DownstreamEnd<W>>,
@@ -190,7 +236,7 @@ where
             DownstreamEnd::Stopped(writer)
             | DownstreamEnd::GuestHalfClosed(writer)
             | DownstreamEnd::GuestEnded(_, writer) => writer,
-            DownstreamEnd::ClientGone => return,
+            DownstreamEnd::ClientGone => return false,
         },
     };
     let mut frame = Vec::with_capacity(2);
@@ -198,17 +244,30 @@ where
         unreachable!("an END frame always encodes");
     }
     if writer.write_all(&frame).await.is_err() || writer.flush().await.is_err() {
-        return;
+        return false;
     }
     // The `END` is out; closing the connection politely is best effort.
     if let Err(error) = writer.shutdown().await {
         tracing::debug!(name: "tunnel.session.close_failed", error = %error);
+        return false;
+    }
+    true
+}
+
+/// Reads and discards the operator's input until its EOF, so closing the
+/// connection never answers unread upload bytes with an RST.
+async fn linger<R>(client_read: &mut R)
+where
+    R: AsyncRead + Unpin,
+{
+    if let Err(error) = tokio::io::copy(client_read, &mut tokio::io::sink()).await {
+        tracing::debug!(name: "tunnel.session.linger_failed", error = %error);
     }
 }
 
 async fn pump_upstream<R>(
-    mut client: R,
-    mut guest: GuestWriteHalf,
+    client: &mut R,
+    guest: &mut GuestWriteHalf,
     client_half_closed: oneshot::Sender<()>,
 ) -> UpstreamEnd
 where
@@ -236,7 +295,7 @@ where
                     if open.is_none() {
                         return UpstreamEnd::ClientGone;
                     }
-                    if let Err(error) = write_all(&mut guest, &bytes).await {
+                    if let Err(error) = write_all(guest, &bytes).await {
                         return UpstreamEnd::GuestEnded(end_of(&error));
                     }
                 }
@@ -260,6 +319,7 @@ async fn pump_downstream<W>(
     mut guest: GuestReadHalf,
     mut client: W,
     drain: &CancellationToken,
+    settle: &CancellationToken,
 ) -> DownstreamEnd<W>
 where
     W: AsyncWrite + Unpin,
@@ -271,6 +331,9 @@ where
             biased;
             () = drain.cancelled() => return DownstreamEnd::Stopped(client),
             read = guest.read(&mut buf) => read,
+            // Last, so a read that is ready is taken first: `settle` stops the
+            // pump only when the guest has nothing more to deliver now.
+            () = settle.cancelled() => return DownstreamEnd::Stopped(client),
         };
         match read {
             Err(error) => return DownstreamEnd::GuestEnded(end_of(&error), client),

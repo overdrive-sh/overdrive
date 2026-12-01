@@ -75,6 +75,7 @@ module tunnel_session_conf {
     | Admit
     | AdmitClosed
     | Dial
+    | Upgrade
     | DialRefused
     | DialFail
     | CliSend
@@ -123,7 +124,7 @@ module tunnel_session {
     // guest-flow owner: lease table and the observation rows the handler reads (a hint that lags the lease)
     ls: int -> str, la: int -> int, rowRun: int -> bool, rowAddr: int -> int, quotaFull: bool,
     // the request
-    ph: str, sel: int, selAddr: int, dAlloc: int, slot: int, adm: bool, aborted: bool,
+    ph: str, sel: int, selAddr: int, dAlloc: int, slot: int, adm: bool, aborted: bool, up: bool,
     // client -> guest
     cSent: int, cHC: bool, srvRecv: int, gGot: int, gRead: int, gReads: bool, gShut: bool,
     // guest -> client
@@ -143,7 +144,7 @@ module tunnel_session {
     st' = {
       ls: Map(1 -> "active", 2 -> "none"), la: Map(1 -> 1, 2 -> 0),
       rowRun: Map(1 -> true, 2 -> false), rowAddr: Map(1 -> 1, 2 -> 0), quotaFull: false,
-      ph: "idle", sel: 0, selAddr: 0, dAlloc: 0, slot: 0, adm: false, aborted: false,
+      ph: "idle", sel: 0, selAddr: 0, dAlloc: 0, slot: 0, adm: false, aborted: false, up: false,
       cSent: 0, cHC: false, srvRecv: 0, gGot: 0, gRead: 0, gReads: true, gShut: false,
       gProd: 0, gEOF: false, evReset: false, sRead: 0, sq: 0, wireS: 0, cGot: 0, sHC: false,
       term: "none", endSent: false, cOut: "", cliStall: false, gone: false,
@@ -196,7 +197,9 @@ module tunnel_session {
   def leaseEnded(s: St): bool = if (s.sel == 0) false else s.ls.get(s.sel) != "active"
   // the serial relay's task is busy while it awaits the guest write: it took a client frame the full window cannot accept
   def pumpFree(s: St): bool = not(SERIAL) or not(s.srvRecv < s.cSent and s.gGot - s.gRead >= GCAP)
-  def live(s: St): bool = s.ph == "est" and not(s.endSent)
+  // the conductor runs only on the upgraded connection (C5): between the 101 and `hyper::upgrade::on` resolving the session task
+  // waits on the upgrade future and the cancel, so no pump, no observation and no END exist before `up`
+  def live(s: St): bool = s.ph == "est" and s.up and not(s.endSent)
   // the lease table and the quota only matter to a request until its dial resolves; after that only an abort (Retire,
   // OwnerStop) reaches the stream, so the table's other moves are frozen then (a sound reduction of the state space)
   def preDial(s: St): bool = s.ph == "idle" or s.ph == "selected" or s.ph == "admitted"
@@ -269,6 +272,11 @@ module tunnel_session {
     all { s.ph == "admitted", not(s.cancelled), not(s.quotaFull), dialTarget(s).size() == 1,
           commit({ ...s, ph: "est", dAlloc: t, slot: 1 }, variant("Dial", ())) }
   }
+  // hyper::upgrade::on resolves: the session task now owns the upgraded connection and runs the conductor (C5)
+  action Upgrade = {
+    val s = st
+    all { s.ph == "est", not(s.up), not(s.endSent), not(s.gone), commit({ ...s, up: true }, variant("Upgrade", ())) }
+  }
   // NotServing / NoSession / Capacity: no 101, the permit is released
   action DialRefused = {
     val s = st
@@ -284,12 +292,12 @@ module tunnel_session {
   // ------------------------------------------------------------ client -> guest (pump 1 on the server)
   action CliSend = {
     val s = st
-    all { s.ph == "est", not(s.endSent), not(s.gone), not(s.cHC), s.cSent < NB,
+    all { s.ph == "est", s.up, not(s.endSent), not(s.gone), not(s.cHC), s.cSent < NB,
           commit({ ...s, cSent: s.cSent + 1 }, variant("CliSend", ())) }
   }
   action CliHalfClose = {
     val s = st
-    all { s.ph == "est", not(s.endSent), not(s.gone), not(s.cHC), s.cSent == NB,
+    all { s.ph == "est", s.up, not(s.endSent), not(s.gone), not(s.cHC), s.cSent == NB,
           commit({ ...s, cHC: true }, variant("CliHalfClose", ())) }
   }
   // DD-12: one atomic production step: read one client DATA frame and write it to the guest write half to completion. It
@@ -353,7 +361,7 @@ module tunnel_session {
   // the queued DATA is written to the client; it is flushed even after a terminal event (C3 rule 5)
   action SrvFlush = {
     val s = st
-    all { s.ph == "est", not(s.endSent), not(s.cliStall), s.sq > 0, pumpFree(s),
+    all { live(s), not(s.cliStall), s.sq > 0, pumpFree(s),
           commit({ ...s, sq: s.sq - 1, wireS: s.wireS + 1, dataAfterHC: s.dataAfterHC or s.sHC }, variant("SrvFlush", ())) }
   }
   // guest EOF (Ok(0) with end() == Some(HalfClose)) after all of its data was flushed: HALF_CLOSE to the client
@@ -403,8 +411,14 @@ module tunnel_session {
     val s = st
     // DD-12: the supervisor's one cancel step also drops a dial in flight (the future is dropped, the permit released)
     val drop = not(NOCANCEL) and s.ph == "admitted"
+    // C5: a cancel between the 101 and the upgrade resolving drops both guest halves and the permit (slot and quota place
+    // released) and sends no END, with no deadline wait: there is no upgraded connection to write it to
+    val dropEst = not(NOCANCEL) and s.ph == "est" and not(s.up) and not(s.endSent)
     all { s.sd == "run",
-          commit({ ...s, sd: "begun", cancelled: not(NOCANCEL), ph: if (drop) "refused" else s.ph, adm: if (drop) false else s.adm },
+          commit({ ...s, sd: "begun", cancelled: not(NOCANCEL),
+                   ph: if (drop) "refused" else if (dropEst) "ended" else s.ph,
+                   adm: if (drop or dropEst) false else s.adm,
+                   slot: if (dropEst) 0 else s.slot, dAlloc: if (dropEst) 0 else s.dAlloc },
                  variant("BeginShutdown", ())) }
   }
   action StageDone = {
@@ -426,7 +440,7 @@ module tunnel_session {
     nondet full = Set(true, false).oneOf()
     any {
       Lease(a, addr), Retire(a), OwnerAbort(a), Release(a), RowWrite(a), RowClear(a), QuotaSet(full),
-      Select(a), SelectRefused, Admit, AdmitClosed, Dial, DialRefused, DialFail,
+      Select(a), SelectRefused, Admit, AdmitClosed, Dial, Upgrade, DialRefused, DialFail,
       CliSend, CliHalfClose, SrvRelayClientData, SrvHalfCloseGuest,
       GuestWrite, GuestClose, GuestRead, GuestStopReading, GuestReset, GuestStopClose, GuestStopReset,
       SrvReadGuest, SrvFlush, SrvSendHalfClose, CliRecv,
@@ -485,11 +499,12 @@ module tunnel_session {
   action fSrvReadGuest = SrvReadGuest
   action fSrvFlush = SrvFlush
   action fCliRecv = CliRecv
+  action fUpgrade = Upgrade
   action fConductorDeadline = ConductorDeadline
   action fStageDone = StageDone
   temporal FairG2c = and {
     weakFair(fSrvReadGuest, (st, conf_step)), weakFair(fSrvFlush, (st, conf_step)),
-    weakFair(fCliRecv, (st, conf_step)),
+    weakFair(fCliRecv, (st, conf_step)), weakFair(fUpgrade, (st, conf_step)),
   }
   // DD-4: when the guest has its reply ready and the client keeps reading, the reply reaches the client (or the session
   // ends) even while the client->guest direction is blocked on a guest that no longer reads
@@ -504,7 +519,7 @@ module tunnel_session {
 
   // ------------------------------------------------------------ named runs (one per critical scenario)
   // select the live allocation 1, admit, dial: the 101 is sent and the slot is held
-  action establish = init.then(Select(1)).then(Admit).then(Dial)
+  action establish = init.then(Select(1)).then(Admit).then(Dial).then(Upgrade)
 
   // happy path: 2 bytes up and 1 byte down, the client half-closes, the guest closes: in that one step (DD-12) the conductor
   // sends the guest's HALF_CLOSE, observes both directions closed and writes END(Completed)

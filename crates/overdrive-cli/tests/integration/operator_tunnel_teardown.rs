@@ -46,7 +46,6 @@ const STREAM_BYTES: u64 = 1 << 30;
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "a Service stop did not end the open tunnel with AllocationEnded")]
 async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_cause_within_the_bound()
 {
     let _bound = TeardownBound::arm();
@@ -100,9 +99,10 @@ async fn stopping_the_service_ends_an_open_tunnel_with_the_allocation_ended_caus
         "the instance was stopped, replaced, or its guest network was paused by the node; connection closed"
     );
     let tail = drain.await.expect("drain stdout");
+    let received = [first.as_slice(), tail.as_slice()].concat();
     assert_eq!(
-        tail,
-        tunnel_peer::guest_stream("tunnel-stop", tail.len()),
+        received,
+        tunnel_peer::guest_stream("tunnel-stop", received.len()),
         "everything stdout carried before the end is an exact prefix of the guest's stream"
     );
 
@@ -263,7 +263,6 @@ async fn a_guest_kernel_crash_ends_the_tunnel_with_the_guest_reset_cause() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "a Service stop did not end the open tunnel with AllocationEnded")]
 async fn nothing_is_left_after_an_ending_and_a_new_tunnel_works_after_restart() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-again").await;

@@ -246,7 +246,6 @@ async fn a_running_guest_that_accepts_nothing_is_reported_as_refused_by_the_gues
 #[overdrive_test(guest = "cgroup-default", profile = "nested")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "a Service stop did not end the open tunnel with AllocationEnded")]
 async fn the_six_failure_classes_print_six_distinct_messages() {
     let _bound = TeardownBound::arm();
     let lane = Lane::boot("tunnel-six").await;

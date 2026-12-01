@@ -33,7 +33,8 @@
 //! | `Select(a)` / `SelectRefused` | the production `select_tunnel_allocation` over the store's rows, pinned to `a` / unpinned |
 //! | `Admit` | the operator opens the tunnel request (pinned to the selected allocation); the production handler admits the session and parks at the gated dial |
 //! | `AdmitClosed` | the operator opens a tunnel request after serve began shutting down: refused `Unavailable` |
-//! | `Dial` | the gate opens; the owner takes the quota place and slot; the guest's `Paired` on its control session; the handler answers `101` |
+//! | `Dial` | the gate opens; the owner takes the quota place and slot; the guest's `Paired` on its control session; the handler answers `101`, whose head the wire holds (the upgrade has not resolved) |
+//! | `Upgrade` | the held `101` is released: the client reads it, hyper's `upgrade::on` resolves, and the runtime runs the session's conductor |
 //! | `DialRefused` / `DialFail` | the gate opens and the owner refuses (`NotServing`, `Capacity`) / the guest's `Refused`; the handler answers a typed refusal |
 //! | `CliSend` / `CliHalfClose` | the wire client sends a `DATA` / `HALF_CLOSE` frame: it is on the client-to-server wire (the spec's `cSent` minus `srvRecv`) until the server's read of it |
 //! | `SrvRelayClientData` / `SrvHalfCloseGuest` | the next frame on that wire reaches the production session, which the runtime runs to idle: it relays the `DATA` to the guest write half to completion / answers the `HALF_CLOSE` with `shutdown_write` |
@@ -72,30 +73,16 @@
 //! against a real guest process over a real vsock in the `cgroup-default`
 //! group (CLI guest-lane tests `operator_tunnel_session`/`operator_tunnel_teardown`).
 //!
-//! # Replay status (measured on metal, Linux 7.0 host, after DD-10 to DD-12 and the
-//! # conductor merge of the spec)
+//! # Replay status
 //!
-//! Eleven of the thirteen named runs replay with no marker: `bulk_both_ways_completes`,
+//! All thirteen named runs replay with no marker: `bulk_both_ways_completes`,
 //! `client_half_close_first`, `guest_half_close_first`, `guest_reset_mid_transfer`,
-//! `serve_shutdown_mid_transfer`, `serve_shutdown_client_stalled`, `replaced_between_select_and_dial`,
-//! `early_responder_no_reader`, `capacity_refused_before_101`, `client_vanishes_mid_dial` and
-//! `shutdown_cancels_dial_in_flight`. With the conductor's end merged into its trigger's runtime
-//! turn (the spec's DD-12), production and model agree at every compared step.
-//!
-//! Two named runs are pending, marked `#[should_panic(expected = "State invariant failed")]`
-//! (the only text the replay's failure carries; the diff prints with `QUINT_VERBOSE=1`):
-//! `service_stop_idle_session` and `service_stop_mid_transfer`. Both diverge at `Retire`: the model
-//! ends the session in the same step (`ph: ended`, `slot: 0`, `adm: false`); production still holds
-//! it (`ph: est`, `slot: 1`, `adm: true`) because the conductor does not yet select on the owner's
-//! lease fact. Semantic RED: DD-10 and DD-11. Activated by roadmap step 03-01.
-//!
-//! `tunnel_session_conf_randomized` (`#[quint_run]`) is `#[ignore]`d. Its traces replay until one
-//! reaches `Retire`: a trace with an established session diverges as above, and a trace that
-//! retires a lease and then dials it diverges because production's `dial_allocation` refuses only
-//! after the owner's teardown (feature delta G-2: after the retire returns, a dial answers
-//! `NotServing`). Both are 03-01's. A run is not a deterministic RED: `quint-connect` reads
-//! `QUINT_SEED` at compile time, so the seed (hence whether a trace reaches `Retire`) varies per
-//! build, and a `should_panic` marker would pass or fail by seed. DESIGN gap, see the feature delta.
+//! `serve_shutdown_mid_transfer`, `serve_shutdown_client_stalled`, `service_stop_idle_session`,
+//! `service_stop_mid_transfer`, `replaced_between_select_and_dial`, `early_responder_no_reader`,
+//! `capacity_refused_before_101`, `client_vanishes_mid_dial` and `shutdown_cancels_dial_in_flight`.
+//! With the conductor's end merged into its trigger's runtime turn (the spec's DD-12) and the
+//! conductor selecting on the owner's lease fact (DD-10), production and model agree at every
+//! compared step. `tunnel_session_conf_randomized` (`#[quint_run]`) replays under several seeds.
 //!
 //! Driver fidelity notes. `init` rebuilds the composition when a trace begins on a used driver
 //! (a randomized run replays many traces through one driver). `CliStall` is the operator's
@@ -119,7 +106,7 @@
               handler signatures follow the action map"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -224,6 +211,10 @@ struct TunnelDriver {
     flow: Option<FlowId>,
     dial_index: usize,
     wire: RefCell<Wire>,
+    /// The 101 head is held on the wire between `Dial` and `Upgrade`: the
+    /// connection task cannot flush it, so hyper's upgrade has not resolved
+    /// (the model's `ph: est, up: false` window, C5).
+    upgrade_held: Cell<bool>,
     shutdown: Option<JoinHandle<()>>,
     /// Whether a trace has begun on this composition (`init` ran).
     started: bool,
@@ -259,6 +250,7 @@ impl TunnelDriver {
             flow: None,
             dial_index: 0,
             wire: RefCell::new(Wire::default()),
+            upgrade_held: Cell::new(false),
             shutdown: None,
             started: false,
         };
@@ -269,6 +261,24 @@ impl TunnelDriver {
 
     fn settle(&self) {
         self.rt.block_on(self.f.c.settle());
+        // A session that ended before its upgrade resolved (C5 pre-upgrade
+        // cancel) leaves no `Upgrade` step: the network then delivers the held
+        // head, and the connection closes with no `END`.
+        if self.upgrade_held.get() && self.f.state.tunnels.live_count() == 0 {
+            self.release_upgrade_hold();
+            self.rt.block_on(self.f.c.settle());
+        }
+    }
+
+    /// Ends the hold on the 101 head; the operator's own stall (`CliStall`)
+    /// still applies.
+    fn release_upgrade_hold(&self) {
+        self.upgrade_held.set(false);
+        let mut wire = self.wire.borrow_mut();
+        let stalled = wire.stalled;
+        if let Some(client) = wire.client.as_mut() {
+            client.stall(stalled);
+        }
     }
 
     fn lease(&mut self, a: i64) {
@@ -441,6 +451,13 @@ impl TunnelDriver {
     }
 
     fn dial(&mut self) -> Result {
+        // The handler answers `101`, but the head stays unflushed (the
+        // connection task cannot write it) until `Upgrade`: the pre-upgrade
+        // window the model's `ph: est, up: false` names.
+        if let Some(client) = self.wire.borrow().client.as_ref() {
+            client.stall(true);
+        }
+        self.upgrade_held.set(true);
         self.gate.open();
         self.settle();
         let Some((a, flow)) = self.dialled() else {
@@ -456,6 +473,40 @@ impl TunnelDriver {
             return Err(
                 not_enabled("Dial", format!("the handler answered {:?}", self.status())).into()
             );
+        }
+        Ok(())
+    }
+
+    /// `hyper::upgrade::on` resolves: the client completes the upgrade (the
+    /// held `101` reaches it) and the runtime runs the session's conductor.
+    /// A stalled operator's full pipe does not block the small head, so the
+    /// head is let through whatever the operator's stall; the stall then
+    /// applies again to every later write.
+    fn upgrade(&mut self) -> Result {
+        if !self.upgrade_held.get() {
+            return Err(not_enabled("Upgrade", "no 101 is awaiting its upgrade").into());
+        }
+        self.upgrade_held.set(false);
+        {
+            let wire = self.wire.borrow();
+            if let Some(client) = wire.client.as_ref() {
+                // Only the held 101 head passes a stalled operator's stall; a
+                // later write (the conductor's `END`) stays held, so the
+                // session waits for `ConductorDeadline` as the model says.
+                if wire.stalled {
+                    client.pass_one_write();
+                } else {
+                    client.stall(false);
+                }
+            }
+        }
+        self.settle();
+        let mut wire = self.wire.borrow_mut();
+        let stalled = wire.stalled;
+        let client = wire.client.as_mut().ok_or_else(|| not_enabled("Upgrade", "no connection"))?;
+        client.stall(stalled);
+        if client.status() != Some(101) {
+            return Err(not_enabled("Upgrade", "the client did not read the 101").into());
         }
         Ok(())
     }
@@ -578,6 +629,15 @@ impl TunnelDriver {
     }
 
     fn client_sees_lost(&mut self) -> Result {
+        // A stalled operator sees a session's loss by reading again: its
+        // connection's pending head write (a session cancelled before its
+        // upgrade resolved) then completes and the connection closes.
+        if self.f.state.tunnels.live_count() == 0 {
+            if let Some(client) = self.wire.borrow().client.as_ref() {
+                client.stall(false);
+            }
+            self.settle();
+        }
         let mut wire = self.wire.borrow_mut();
         wire.fill();
         if wire.eof && wire.inbox.iter().all(|f| !matches!(f, TunnelFrame::End(_))) {
@@ -601,6 +661,10 @@ impl TunnelDriver {
         let mut wire = self.wire.borrow_mut();
         let client =
             wire.client.take().ok_or_else(|| not_enabled("ClientGone", "no connection"))?;
+        // A closed connection fails the server's write whether or not the
+        // operator had stopped reading: the stall is lifted so the writer the
+        // stall holds meets the closed pipe.
+        client.stall(false);
         client.vanish();
         wire.gone = true;
         drop(wire);
@@ -727,6 +791,7 @@ impl Driver for TunnelDriver {
             Admit => self.admit()?,
             AdmitClosed => self.admit_closed()?,
             Dial => self.dial()?,
+            Upgrade => self.upgrade()?,
             DialRefused => self.dial_refused()?,
             DialFail => self.dial_fail()?,
             CliSend => self.cli_send()?,
@@ -885,10 +950,14 @@ impl State<TunnelDriver> for TunnelState {
             .and_then(|client| client.status().or_else(|| client.held_status()));
         let ended =
             wire.gone || wire.eof || wire.inbox.iter().any(|f| matches!(f, TunnelFrame::End(_)));
+        // A session cancelled between the 101 and the upgrade resolving writes
+        // no `END`, and a stalled operator's connection (hyper's head write)
+        // stays open: the session's end is the supervisor holding no permit.
+        let live = driver.f.state.tunnels.live_count();
         let ph = match status {
             None if wire.gone => "ended",
             None => "pre",
-            Some(101) if ended => "ended",
+            Some(101) if ended || live == 0 => "ended",
             Some(101) => "est",
             Some(_) => "refused",
         };
@@ -912,7 +981,7 @@ impl State<TunnelDriver> for TunnelState {
             ph: ph.to_owned(),
             d_alloc,
             slot,
-            adm: driver.f.state.tunnels.live_count() > 0,
+            adm: live > 0,
             c_sent: wire.c_sent,
             c_got: wire.c_got,
             c_out: wire.c_out.clone(),
@@ -935,8 +1004,8 @@ impl Drop for TunnelDriver {
 //
 // One `#[quint_test]` per named run of `checks.toml` on the conformance main
 // `tunnel_conf` (`max_samples = 1`), plus `#[quint_run]` randomized traces
-// with the seed printed on failure. All are pending until DELIVER implements
-// the scaffolds the traces reach (module doc § Pending).
+// with the seed printed on failure. All replay against the production
+// composition (module doc § Replay status).
 
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
@@ -989,7 +1058,6 @@ fn tunnel_guest_reset_mid_transfer() -> impl Driver {
     test = "service_stop_mid_transfer",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_service_stop_mid_transfer() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -1001,7 +1069,6 @@ fn tunnel_service_stop_mid_transfer() -> impl Driver {
     test = "service_stop_idle_session",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn tunnel_service_stop_idle_session() -> impl Driver {
     TunnelDriver::fresh()
 }
@@ -1086,7 +1153,6 @@ fn tunnel_shutdown_cancels_dial_in_flight() -> impl Driver {
 /// Randomized traces of the conformance main (seed printed on failure).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(spec = "../../specs/quint/operator-tunnel/tunnel_session.qnt", main = "tunnel_conf")]
-#[ignore = "pending roadmap step 03-01 (DD-10, DD-11, G-2): a seed-dependent RED, see the module doc"]
 fn tunnel_session_conf_randomized() -> impl Driver {
     TunnelDriver::fresh()
 }

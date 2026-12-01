@@ -1017,7 +1017,7 @@ async fn teardown_failure_holds_the_lease_until_retry_completes_then_next_fit_co
         .expect("predecessor starts with one grouped network assignment");
     let predecessor = fixture.started_assignment(0);
 
-    // The first stop: the VMM is confirmed gone, the lease retired, the
+    // The first stop: the lease is retired, the VMM is confirmed gone, the
     // protection removed, and the owner's teardown refused, so the lease is
     // never released.
     fixture.sim_owner.script_teardown_failure(true);
@@ -1039,8 +1039,8 @@ async fn teardown_failure_holds_the_lease_until_retry_completes_then_next_fit_co
     assert_eq!(
         fixture.trace.since(&failed_stop),
         vec![
-            Step::DriverStop { alloc: PREDECESSOR.to_owned(), outcome: StopOutcome::Stopped },
             Step::LeaseRetired { alloc: PREDECESSOR.to_owned() },
+            Step::DriverStop { alloc: PREDECESSOR.to_owned(), outcome: StopOutcome::Stopped },
             Step::ElementRemoval {
                 source: predecessor.workload_addr(),
                 destinations: destinations(predecessor.workload_addr()),
@@ -1048,7 +1048,7 @@ async fn teardown_failure_holds_the_lease_until_retry_completes_then_next_fit_co
             },
             Step::Owner(GuestNetworkOperation::PairAbort),
         ],
-        "driver.stop → lease_retired → element removal → teardown, and no lease_released"
+        "lease_retired → driver.stop → element removal → teardown, and no lease_released"
     );
 
     // While the predecessor's lease is held, an unrelated start receives a

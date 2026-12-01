@@ -854,6 +854,8 @@ async fn fail_closed_on_mtls_install_with_guest(
     handle: Option<&AllocationHandle>,
     cause: &MtlsInterceptInstallError,
 ) -> Result<(), ShimError> {
+    // C6 step 1: the lease retires before the driver stops (DD-11).
+    retire_guest_network_lease(&running_row.alloc_id, guest_network);
     if let Some(handle) = handle {
         match driver.stop(handle).await {
             Ok(()) | Err(DriverError::NotFound { .. }) => {}
@@ -869,7 +871,6 @@ async fn fail_closed_on_mtls_install_with_guest(
             }
         }
     }
-    retire_guest_network_lease(&running_row.alloc_id, guest_network);
     let mtls_cleanup = mtls_lifecycle.stop_alloc(&running_row.alloc_id).await.err();
     let network_cleanup =
         teardown_for_dispatch(&running_row.alloc_id, guest_network, host).await.err();
@@ -942,13 +943,14 @@ async fn fail_closed_on_guest_network_activation(
     handle: Option<&AllocationHandle>,
     cause: &ShimError,
 ) -> Result<(), ShimError> {
+    // C6 step 1: the lease retires before the driver stops (DD-11).
+    retire_guest_network_lease(&running_row.alloc_id, Some(guest_network));
     if let Some(handle) = handle {
         match driver.stop(handle).await {
             Ok(()) | Err(DriverError::NotFound { .. }) => {}
             Err(error) => return Err(error.into()),
         }
     }
-    retire_guest_network_lease(&running_row.alloc_id, Some(guest_network));
     let mtls_cleanup = mtls_lifecycle.stop_alloc(&running_row.alloc_id).await.err();
     let network_cleanup =
         teardown_for_dispatch(&running_row.alloc_id, Some(guest_network), host).await.err();
@@ -1545,6 +1547,8 @@ async fn cleanup_restart_successor(
     guest_network: GuestNetworkProvisionerAndPool<'_>,
     host: &dyn VmHostState,
 ) -> Result<(), ShimError> {
+    // C6 step 1: the lease retires before the driver stops (DD-11).
+    retire_guest_network_lease(alloc_id, guest_network);
     if let Some((driver, handle)) = driver {
         match driver.stop(handle).await {
             Ok(()) | Err(DriverError::NotFound { .. }) => {}
@@ -1552,7 +1556,6 @@ async fn cleanup_restart_successor(
         }
         driver.release_supervision(&handle.alloc);
     }
-    retire_guest_network_lease(alloc_id, guest_network);
     // Both effects are attempted; the first error is the outcome, so a failed
     // mTLS stop never leaves the structural teardown undone.
     let stopped = mtls_lifecycle.stop_alloc(alloc_id).await.map_err(ShimError::from);
@@ -2408,6 +2411,7 @@ async fn dispatch_single(
                         && let Some(handle) = &handle_opt
                         && let Some(driver) = drivers.get(driver_kind)
                     {
+                        retire_guest_network_lease(&row.alloc_id, guest_network);
                         let _ = driver.stop(handle).await;
                         // `stop` alone does NOT clear a phased driver's claim:
                         // `VmDriver::stop` leaves the entry `EndingInFlight`
@@ -3195,6 +3199,9 @@ async fn dispatch_single(
             // written at Start/Restart. The best-effort `Driver::stop` call
             // falls back to every composed driver on an index miss (see
             // `resolve_drivers_for_alloc`).
+            // C6 step 1: the lease retires before any driver stops (DD-11), so
+            // every guest event the stop causes arrives on a non-Active lease.
+            retire_guest_network_lease(&alloc_id, guest_network);
             for driver in resolve_drivers_for_alloc(drivers, alloc_drivers, &alloc_id) {
                 if let Err(error) = driver.stop(&handle).await
                     && !matches!(error, DriverError::NotFound { .. })
@@ -3206,7 +3213,6 @@ async fn dispatch_single(
             // guarded by its real ownership token and network teardown is
             // guarded by the retained slot. The durable terminal row is
             // written only after all of them have converged.
-            retire_guest_network_lease(&alloc_id, guest_network);
             mtls_lifecycle.stop_alloc(&alloc_id).await?;
             teardown_for_dispatch(&alloc_id, guest_network, host).await?;
             let terminal_driver =

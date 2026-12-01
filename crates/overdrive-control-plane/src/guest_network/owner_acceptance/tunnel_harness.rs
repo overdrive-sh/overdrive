@@ -48,6 +48,9 @@ pub(crate) struct Stall {
     /// response head of a client that stopped reading): what the server sent
     /// that the client has not yet been able to read.
     held: Mutex<Vec<u8>>,
+    /// One write may pass the stall (the held response head), after which
+    /// the stall applies again with no window for a later write.
+    pass_one: AtomicBool,
 }
 
 impl Stall {
@@ -56,6 +59,17 @@ impl Stall {
         let mut held = self.held.lock();
         if held.is_empty() {
             held.extend_from_slice(&buf[..buf.len().min(64)]);
+        }
+    }
+
+    /// Lets exactly the next write through the stall and keeps the stall
+    /// otherwise: the held response head reaches a stalled client, and
+    /// nothing the server writes after it does.
+    fn pass_one_write(&self) {
+        self.pass_one.store(true, Ordering::SeqCst);
+        let waker = self.waker.lock().take();
+        if let Some(waker) = waker {
+            waker.wake();
         }
     }
 
@@ -93,7 +107,9 @@ impl AsyncWrite for Stallable {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        if self.stall.stalled.load(Ordering::SeqCst) {
+        if self.stall.stalled.load(Ordering::SeqCst)
+            && !self.stall.pass_one.swap(false, Ordering::SeqCst)
+        {
             *self.stall.waker.lock() = Some(cx.waker().clone());
             if self.stall.stalled.load(Ordering::SeqCst) {
                 self.stall.hold_head(buf);
@@ -189,6 +205,12 @@ impl WireClient {
     /// The server stops being able to write to this client (it stopped reading).
     pub(crate) fn stall(&self, on: bool) {
         self.stall.set(on);
+    }
+
+    /// A stalled client receives the one write the server holds (its response
+    /// head); the stall applies again to every write after it.
+    pub(crate) fn pass_one_write(&self) {
+        self.stall.pass_one_write();
     }
 
     /// The status of a response head the server wrote that a stalled client

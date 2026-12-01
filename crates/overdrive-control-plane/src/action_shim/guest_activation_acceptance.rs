@@ -824,7 +824,6 @@ impl ShimFixture {
 /// the VM its lease is Retiring and a dial of its declared port is answered
 /// `NotServing`.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "retire the lease before driver.stop")]
 async fn stop_allocation_retires_the_lease_before_the_driver_stops_the_vm() {
     let fixture = ShimFixture::build().await;
     fixture.sample_stops();
@@ -871,7 +870,6 @@ async fn stop_allocation_keeps_the_teardown_release_and_terminal_row_order() {
 /// first.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "retire the lease before driver.stop")]
 async fn a_refused_running_row_write_retires_the_lease_before_the_vm_is_stopped() {
     let fixture = ShimFixture::build().await;
     fixture.sample_stops();
@@ -888,7 +886,6 @@ async fn a_refused_running_row_write_retires_the_lease_before_the_vm_is_stopped(
 /// only after the lease is retired.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "retire the lease before driver.stop")]
 async fn a_failed_mtls_install_retires_the_lease_before_the_vm_is_stopped() {
     let fixture = ShimFixture::build().await;
     fixture.sample_stops();
@@ -923,7 +920,6 @@ async fn a_failed_mtls_install_retires_the_lease_before_the_vm_is_stopped() {
 /// stops the VM only after the lease is retired.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "retire the lease before driver.stop")]
 async fn a_refused_activation_retires_the_lease_before_the_vm_is_stopped() {
     let fixture = ShimFixture::build().await;
     fixture.sample_stops();
@@ -957,7 +953,6 @@ async fn a_refused_activation_retires_the_lease_before_the_vm_is_stopped() {
 /// stops its VM only after its lease is retired.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "retire the lease before driver.stop")]
 async fn a_restart_successors_unwind_retires_the_lease_before_the_vm_is_stopped() {
     let fixture = ShimFixture::build().await;
     fixture.sample_stops();

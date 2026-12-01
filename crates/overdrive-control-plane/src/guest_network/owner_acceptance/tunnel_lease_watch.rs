@@ -64,7 +64,6 @@ async fn resolves(watch: &AllocationLeaseWatch) -> bool {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn retiring_the_lease_wakes_the_watch_with_no_stream_call_pending() {
     let (c, lease, session) = serving(1_000, "watch-idle").await;
     let watch = watch_of(&c, &lease.alloc);
@@ -100,7 +99,6 @@ async fn retiring_the_lease_wakes_the_watch_with_no_stream_call_pending() {
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn the_watch_stays_ended_through_teardown_and_release() {
     let (c, lease, _session) = serving(1_001, "watch-monotone").await;
     let watch = watch_of(&c, &lease.alloc);
@@ -125,7 +123,6 @@ async fn the_watch_stays_ended_through_teardown_and_release() {
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_lease_already_retired_released_or_never_granted_reads_ended_at_once() {
     let (c, retiring, _s1) = serving(1_002, "watch-retiring").await;
     let (released, _s2) = c.active_lease("watch-released", &[PORT]).await;
@@ -150,7 +147,6 @@ async fn a_lease_already_retired_released_or_never_granted_reads_ended_at_once()
 ///
 /// Contract shape: unbounded-preservation. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn an_unbound_or_dropped_owner_dial_reads_ended() {
     let alloc = AllocationId::new("watch-unbound").expect("allocation id");
 
@@ -175,7 +171,6 @@ async fn an_unbound_or_dropped_owner_dial_reads_ended() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_sibling_allocations_retire_does_not_end_the_watch() {
     let (c, mine, _s1) = serving(1_004, "watch-mine").await;
     let (sibling, _s2) = c.active_lease("watch-sibling", &[PORT]).await;
@@ -200,7 +195,6 @@ async fn a_sibling_allocations_retire_does_not_end_the_watch() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "RED scaffold")]
 async fn a_watch_outlives_the_stream_that_was_dialled_after_it() {
     let (c, lease, session) = serving(1_005, "watch-outlives").await;
     let watch = watch_of(&c, &lease.alloc);

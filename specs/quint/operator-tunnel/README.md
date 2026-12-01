@@ -108,7 +108,7 @@ Each is a conjunct of `Safety` (check `tunnel-safety`, holds, exhaustive TLC) un
 | `CompletedNeedsBoth` | DD-3 | END(Completed) only after both directions half-closed |
 | `NoSlotLeak` | DD-3, DD-4, DD-8 | a held slot belongs to a live, non-aborted stream; ended and refused requests hold nothing and no permit; a flow is held exactly when `dAlloc != 0`; an admitted request holds the permit |
 | `ShutdownDrains` | DD-8 | the stage completes only with no live session (no expiry) and admission closed; the owner stops only after it |
-| `DecoupledProgress` (temporal, `tunnel-decoupled-progress`) | DD-4 | with fair pumps and a reading client: once the guest's reply is ready, the client gets it or a terminal event occurs, even while client-to-guest is blocked |
+| `DecoupledProgress` (temporal, `tunnel-decoupled-progress`) | DD-4 | with fair pumps and a fair `Upgrade` (hyper's upgrade resolves) and a reading client: once the guest's reply is ready, the client gets it or a terminal event occurs, even while client-to-guest is blocked |
 | `DrainProgress` (temporal, `tunnel-drain-progress`) | DD-8 | with fair conductor actions: once shutdown begins, the stage completes (every session ended); also the hazard's property |
 
 `NoSlotLeak`, `NoDataAfterHalfClose`, `ByteConservation` and `ShutdownDrains` have no hazard of their own (the design has five hazards, one per decision); they are

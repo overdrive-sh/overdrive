@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use ipnet::Ipv4Net;
 use overdrive_core::guest_network::SharedGuestNetworkComponent;
-use overdrive_core::guest_transport::dial::GuestStreamDial;
+use overdrive_core::guest_transport::dial::{
+    AllocationLeaseEnd, AllocationLeaseWatch, GuestStreamDial,
+};
 use overdrive_core::guest_transport::wire::{FlowWireError, GUEST_FLOW_MAX_PAIRS};
 use overdrive_core::guest_transport::{GuestCid, GuestFlowPorts, GuestTransportAssignment};
 use overdrive_core::id::AllocationId;
@@ -86,7 +88,23 @@ pub struct GuestNetworkPlan {
     node_prefix: Ipv4Net,
     assignment: GuestTransportAssignment,
     listen_ports: Vec<ListenPort>,
+    /// The pool's fact "this lease is no longer Admitted" (DD-10). The owner
+    /// keeps it beside the provisioned CID and hands it out from `watch_lease`.
+    lease: PlanLeaseWatch,
 }
+
+/// The plan's handle on its lease's end. A watch is a handle, not part of the
+/// plan's identity, so two plans of one assignment compare equal.
+#[derive(Debug, Clone)]
+struct PlanLeaseWatch(AllocationLeaseWatch);
+
+impl PartialEq for PlanLeaseWatch {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PlanLeaseWatch {}
 
 impl GuestNetworkPlan {
     /// Allocation owning this plan.
@@ -111,6 +129,10 @@ impl GuestNetworkPlan {
     #[must_use]
     pub fn listen_ports(&self) -> &[ListenPort] {
         &self.listen_ports
+    }
+    /// The lease's end fact, handed to the owner at `provision`.
+    fn lease_watch(&self) -> AllocationLeaseWatch {
+        self.lease.0.clone()
     }
 }
 
@@ -459,6 +481,9 @@ struct PoolLease {
     /// a stuck VMM's lease carries no network or flow ports.
     plan: Option<GuestNetworkPlan>,
     state: GuestAttachmentLease,
+    /// Ends the lease's watch when the lease leaves Admitted; dropping it with
+    /// the lease at release ends the watch too. `None` for a reservation.
+    end: Option<AllocationLeaseEnd>,
 }
 
 impl GuestAddressPoolState {
@@ -610,6 +635,7 @@ impl GuestAddressPool {
         let mut listen_ports = listen_ports.to_vec();
         listen_ports.sort_unstable();
         listen_ports.dedup();
+        let (end, watch) = AllocationLeaseWatch::channel();
         let plan = GuestNetworkPlan {
             alloc: alloc.clone(),
             node_prefix: self.node_prefix,
@@ -621,12 +647,18 @@ impl GuestAddressPool {
                 flow_ports,
             ),
             listen_ports,
+            lease: PlanLeaseWatch(watch),
         };
         state.next_fit = self.cursor_after(offset);
         state.hold_offset(offset);
         state.leases.insert(
             alloc,
-            PoolLease { offset, plan: Some(plan.clone()), state: GuestAttachmentLease::Admitted },
+            PoolLease {
+                offset,
+                plan: Some(plan.clone()),
+                state: GuestAttachmentLease::Admitted,
+                end: Some(end),
+            },
         );
         drop(state);
         Ok(plan)
@@ -715,7 +747,7 @@ impl GuestAddressPool {
         state.retiring += 1;
         state.leases.insert(
             alloc.clone(),
-            PoolLease { offset, plan: None, state: GuestAttachmentLease::Retiring },
+            PoolLease { offset, plan: None, state: GuestAttachmentLease::Retiring, end: None },
         );
         drop(state);
         Ok(())
@@ -743,6 +775,9 @@ impl GuestAddressPool {
             match state.leases.get_mut(alloc) {
                 Some(lease) if lease.state == GuestAttachmentLease::Admitted => {
                     lease.state = GuestAttachmentLease::Retiring;
+                    if let Some(end) = &lease.end {
+                        end.end();
+                    }
                     state.retiring += 1;
                     true
                 }
@@ -1073,6 +1108,7 @@ impl GuestNetworkProvisioner for HostSharedGuestNetworkOwner {
             assignment.launch(),
             assignment.workload_addr(),
             plan.listen_ports().iter().copied(),
+            plan.lease_watch(),
         );
         if replace_retiring {
             let mut retired = state

@@ -15,6 +15,8 @@
 //!
 use std::net::SocketAddrV4;
 
+use tokio::sync::watch;
+
 use super::wire::KernelErrno;
 use crate::id::AllocationId;
 use crate::net::ListenPort;
@@ -91,41 +93,58 @@ pub trait GuestAllocationDial: Send + Sync {
 /// (feature delta C4, DD-10).
 #[derive(Debug, Clone)]
 pub struct AllocationLeaseWatch {
-    _scaffold: (),
+    source: LeaseSource,
+}
+
+#[derive(Debug, Clone)]
+enum LeaseSource {
+    /// Reads ended at once and shares no handle.
+    EndedNow,
+    /// Reads ended once the paired end flips the flag or is dropped.
+    Paired(watch::Receiver<bool>),
 }
 
 impl AllocationLeaseWatch {
     /// A watch that reads ended at once (an allocation that is absent, never
     /// granted or already non-Active, an unbound or dropped owner).
     #[must_use]
-    pub fn ended_now() -> Self {
-        panic!("RED scaffold: AllocationLeaseWatch::ended_now is not implemented")
+    pub const fn ended_now() -> Self {
+        Self { source: LeaseSource::EndedNow }
     }
 
     /// A paired end and watch: the watch reads Active until
     /// [`AllocationLeaseEnd::end`] is called or the end is dropped.
     #[must_use]
     pub fn channel() -> (AllocationLeaseEnd, Self) {
-        panic!("RED scaffold: AllocationLeaseWatch::channel is not implemented")
+        let (sender, receiver) = watch::channel(false);
+        (AllocationLeaseEnd { sender }, Self { source: LeaseSource::Paired(receiver) })
     }
 
     /// True iff the lease is not Active now: absent, Retiring, released, or
     /// the owner is dropped or unbound.
     #[must_use]
-    #[allow(clippy::unused_self, reason = "RED scaffold: the body arrives with the implementation")]
     pub fn is_ended(&self) -> bool {
-        panic!("RED scaffold: AllocationLeaseWatch::is_ended is not implemented")
+        match &self.source {
+            LeaseSource::EndedNow => true,
+            LeaseSource::Paired(receiver) => {
+                let flagged = *receiver.borrow();
+                flagged || receiver.has_changed().is_err()
+            }
+        }
     }
 
     /// Resolves when [`Self::is_ended`] is true; resolves at once if it
     /// already is. Cancel-safe.
-    #[allow(
-        clippy::unused_async,
-        clippy::unused_self,
-        reason = "RED scaffold: the body arrives with the implementation"
-    )]
     pub async fn ended(&self) {
-        panic!("RED scaffold: AllocationLeaseWatch::ended is not implemented")
+        match &self.source {
+            LeaseSource::EndedNow => {}
+            LeaseSource::Paired(receiver) => {
+                // `Err` means the paired end was dropped, which also ends the
+                // watch, so either outcome is the ended fact.
+                let mut receiver = receiver.clone();
+                let _ended_or_dropped = receiver.wait_for(|ended| *ended).await.is_ok();
+            }
+        }
     }
 }
 
@@ -133,14 +152,13 @@ impl AllocationLeaseWatch {
 /// DD-10). Dropping it ends the watch too.
 #[derive(Debug)]
 pub struct AllocationLeaseEnd {
-    _scaffold: (),
+    sender: watch::Sender<bool>,
 }
 
 impl AllocationLeaseEnd {
     /// Ends the paired watch. Idempotent and synchronous.
-    #[allow(clippy::unused_self, reason = "RED scaffold: the body arrives with the implementation")]
     pub fn end(&self) {
-        panic!("RED scaffold: AllocationLeaseEnd::end is not implemented")
+        self.sender.send_replace(true);
     }
 }
 

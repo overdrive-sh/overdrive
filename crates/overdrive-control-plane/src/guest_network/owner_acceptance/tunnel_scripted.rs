@@ -446,7 +446,6 @@ const WITHIN_THE_BOUND: Duration = TUNNEL_END_WRITE_DEADLINE;
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "an idle session ends AllocationEnded on the lease fact alone")]
 async fn an_idle_session_ends_allocation_ended_when_its_lease_is_retired() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -477,7 +476,6 @@ async fn an_idle_session_ends_allocation_ended_when_its_lease_is_retired() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "a retired lease ends the session with no guest event")]
 async fn a_retired_lease_ends_the_session_with_no_guest_event_at_all() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -502,7 +500,6 @@ async fn a_retired_lease_ends_the_session_with_no_guest_event_at_all() {
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "a reset after the retire is AllocationEnded, not GuestReset")]
 async fn a_guest_reset_after_the_lease_retired_ends_allocation_ended_not_guest_reset() {
     for seed in SEEDS {
         let w = World::new(seed).await;
@@ -530,7 +527,6 @@ async fn a_guest_reset_after_the_lease_retired_ends_allocation_ended_not_guest_r
 ///
 /// Contract shape: bounded-change. Tier 1.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "both halves closed after the retire is AllocationEnded, not Completed")]
 async fn both_directions_closed_after_the_lease_retired_is_not_completed() {
     for seed in SEEDS {
         let w = World::new(seed).await;

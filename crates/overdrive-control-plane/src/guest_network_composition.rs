@@ -182,8 +182,9 @@ impl GuestAllocationDial for OwnerDial {
         owner.dial_allocation(alloc, port).await
     }
 
-    fn watch_lease(&self, _alloc: &AllocationId) -> AllocationLeaseWatch {
-        panic!("RED scaffold: OwnerDial::watch_lease is not implemented")
+    /// Delegates to the owner; an unbound or dropped owner reads ended.
+    fn watch_lease(&self, alloc: &AllocationId) -> AllocationLeaseWatch {
+        self.owner().map_or_else(AllocationLeaseWatch::ended_now, |owner| owner.watch_lease(alloc))
     }
 }
 

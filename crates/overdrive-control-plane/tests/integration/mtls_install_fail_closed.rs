@@ -1066,8 +1066,8 @@ fn assert_running_write_rejection_retires_then_releases(
     let teardown = position(steps, Step::Teardown);
     let released = position(steps, Step::LeaseReleased);
     assert!(
-        driver_stop < teardown && retired < teardown && teardown < released,
-        "{scenario}: the lease is Retiring before the attachment's teardown, which precedes its \
+        retired < driver_stop && driver_stop < teardown && teardown < released,
+        "{scenario}: the lease is Retiring before the driver stops and the attachment's teardown, which precedes its \
          release; journal {steps:?}"
     );
     assert_eq!(
@@ -1102,7 +1102,7 @@ async fn restart_running_write_rejection_retires_the_lease_before_teardown_and_r
 }
 
 /// The accepted failure projection of an activation `Err` (FD § "[REF] Driven port — TAP activation gate (D-295-R5) — ACCEPTED 2026-09-24" (the activation failure projection)):
-/// `driver.stop`, lease retired, `stop_alloc`, teardown, lease released last;
+/// lease retired, `driver.stop`, `stop_alloc`, teardown, lease released last;
 /// a dominating Failed row; zero EXEC release.
 async fn assert_activation_failure_projection(
     scenario: &str,
@@ -1118,13 +1118,13 @@ async fn assert_activation_failure_projection(
             Step::DriverStart,
             Step::InstallSuccessEvent,
             Step::Activate,
-            Step::DriverStop,
             Step::LeaseRetired,
+            Step::DriverStop,
             Step::ElementRelease,
             Step::Teardown,
             Step::LeaseReleased,
         ],
-        "{scenario}: an activation failure stops the VMM, retires the lease, stops protection, \
+        "{scenario}: an activation failure retires the lease, stops the VMM, stops protection, \
          tears down, and releases the lease last, never releasing EXEC"
     );
     assert_eq!(fixture.worker.stop_alloc_calls_for_test(), 1, "{scenario}: one protection stop");
@@ -1557,7 +1557,7 @@ async fn tap_activation_failure_stops_vmm_cleans_mtls_and_network_and_dominates_
 /// CONTRACT_SHAPE: bounded-change.
 ///
 /// A genuine activation failure takes the full failure projection with its
-/// lease events: `driver.stop`, the lease retired, protection stopped, the
+/// lease events: the lease retired, `driver.stop`, protection stopped, the
 /// teardown, and the lease released last, then a dominating Failed row
 /// carrying the typed refusal the owner port returned.
 #[overdrive_test(guest = "cgroup-default")]

@@ -1748,6 +1748,9 @@ pub async fn tunnel_workload(
     // return below releases it, so a refusal leaves nothing held.
     let permit = state.tunnels.admit()?;
     let cancel = state.tunnels.cancel_token();
+    // The lease fact is taken before the dial, so an end that follows the dial
+    // is never missed (C4).
+    let lease = state.guest_alloc_dial.watch_lease(&alloc);
     let stream = tokio::select! {
         biased;
         () = cancel.cancelled() => return Err(TunnelRefusal::Unavailable.into()),
@@ -1766,7 +1769,14 @@ pub async fn tunnel_workload(
         .body(Body::empty())
         .map_err(|e| ControlPlaneError::internal("operator tunnel upgrade response", e))?;
     let upgrade = hyper::upgrade::on(&mut request);
-    session::spawn(Session { upgrade, stream, permit, cancel, clock: Arc::clone(&state.clock) });
+    session::spawn(Session {
+        upgrade,
+        stream,
+        permit,
+        lease,
+        cancel,
+        clock: Arc::clone(&state.clock),
+    });
     Ok(response)
 }
 

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use ipnet::Ipv4Net;
-use overdrive_core::guest_transport::dial::GuestDialError;
+use overdrive_core::guest_transport::dial::{AllocationLeaseWatch, GuestDialError};
 use overdrive_core::guest_transport::dial::{DialPurpose, GuestStreamEnd};
 use overdrive_core::guest_transport::forwarder::{
     ForwardEnd, ForwardId, ForwarderGeneration, ForwarderInventory,
@@ -206,6 +206,8 @@ pub(super) struct CidState {
     pub(super) workload_addr: Ipv4Addr,
     pub(super) listen_ports: BTreeSet<ListenPort>,
     pub(super) phase: CidPhase,
+    /// The pool's fact that this allocation's lease left Admitted (DD-10).
+    pub(super) lease_watch: AllocationLeaseWatch,
     pub(super) session: Option<GuestConnKey>,
     pub(super) session_sender: Option<mpsc::UnboundedSender<ControlMessage>>,
     pub(super) session_cancel: Option<CancellationToken>,
@@ -304,6 +306,7 @@ impl CidState {
         launch: LaunchToken,
         workload_addr: Ipv4Addr,
         listen_ports: impl IntoIterator<Item = ListenPort>,
+        lease_watch: AllocationLeaseWatch,
     ) -> Self {
         Self {
             alloc,
@@ -311,6 +314,7 @@ impl CidState {
             workload_addr,
             listen_ports: listen_ports.into_iter().collect(),
             phase: CidPhase::Provisioned,
+            lease_watch,
             session: None,
             session_sender: None,
             session_cancel: None,

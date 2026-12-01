@@ -74,8 +74,16 @@ impl GuestAllocationDial for HostSharedGuestNetworkOwner {
         self.dial_selected(DialSelector::Allocation { alloc, port }, DialPurpose::Relay).await
     }
 
-    fn watch_lease(&self, _alloc: &AllocationId) -> AllocationLeaseWatch {
-        panic!("RED scaffold: HostSharedGuestNetworkOwner::watch_lease is not implemented")
+    /// The pool's lease fact for `alloc`, kept with its provisioned CID. An
+    /// allocation with no provisioned CID, or whose CID is Retiring, reads
+    /// ended at once.
+    fn watch_lease(&self, alloc: &AllocationId) -> AllocationLeaseWatch {
+        let state = self.runtime.state.lock();
+        state
+            .cids
+            .values()
+            .find(|entry| entry.alloc == *alloc && entry.phase != CidPhase::Retiring)
+            .map_or_else(AllocationLeaseWatch::ended_now, |entry| entry.lease_watch.clone())
     }
 }
 
@@ -104,7 +112,9 @@ impl HostSharedGuestNetworkOwner {
                     else {
                         return Err(GuestDialError::NotServing);
                     };
-                    if entry.phase != CidPhase::Active || !entry.listen_ports.contains(&listen_port)
+                    if entry.phase != CidPhase::Active
+                        || entry.lease_watch.is_ended()
+                        || !entry.listen_ports.contains(&listen_port)
                     {
                         return Err(GuestDialError::NotServing);
                     }
@@ -112,7 +122,9 @@ impl HostSharedGuestNetworkOwner {
                 }
                 DialSelector::Allocation { alloc, port } => {
                     let Some((cid, entry)) = state.cids.iter().find(|(_, entry)| {
-                        entry.alloc == **alloc && entry.phase == CidPhase::Active
+                        entry.alloc == **alloc
+                            && entry.phase == CidPhase::Active
+                            && !entry.lease_watch.is_ended()
                     }) else {
                         return Err(GuestDialError::NotServing);
                     };
