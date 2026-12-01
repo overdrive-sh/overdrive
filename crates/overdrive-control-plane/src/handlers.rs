@@ -1825,8 +1825,7 @@ async fn declared_tunnel_ports(
             .collect::<Vec<_>>();
         return Err(ControlPlaneError::NotFound {
             resource: format!(
-                "{}: no such workload; declared workloads: {}",
-                key.as_str(),
+                "{workload_id}: no such workload; declared workloads: {}",
                 declared.join(", ")
             ),
         });

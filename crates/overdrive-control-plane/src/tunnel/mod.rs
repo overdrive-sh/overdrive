@@ -18,6 +18,11 @@ use overdrive_core::traits::observation_store::AllocState;
 pub use select::select_tunnel_allocation;
 pub use supervisor::{SessionPermit, TunnelSupervisor};
 
+/// The ports as plain decimal numbers in the order given, comma-separated.
+fn join_ports(ports: &[ListenPort]) -> String {
+    ports.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+}
+
 /// A typed refusal of a tunnel request, before the `101` (C2). Carried by
 /// `ControlPlaneError::Tunnel`; `to_response` maps each variant to its pinned
 /// status and `error` string.
@@ -27,7 +32,7 @@ pub enum TunnelRefusal {
     #[error("tunnels need a VM Service")]
     NotVmService,
     /// The port is not a declared TCP listener of the Service.
-    #[error("port is not a declared TCP listener; declared ports: {declared:?}")]
+    #[error("port is not a declared TCP listener; declared ports: {}", join_ports(declared))]
     PortNotDeclared {
         /// The ports the Service declares.
         declared: Vec<ListenPort>,
