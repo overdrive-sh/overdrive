@@ -344,6 +344,48 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-01T07:09:29Z"
+    },
+    {
+      "sid": "04-01",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-01T10:13:48Z"
+    },
+    {
+      "sid": "04-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-01T10:34:02Z"
+    },
+    {
+      "sid": "04-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-01T10:34:37Z"
+    },
+    {
+      "sid": "04-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "APPROVED_SKIP: tests activated and GREEN in earlier steps (walking skeleton, 03-01); orchestrator-approved confirmation step",
+      "t": "2026-12-01T10:35:11Z"
+    },
+    {
+      "sid": "04-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-01T10:51:44Z"
+    },
+    {
+      "sid": "04-02",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-01T10:51:49Z"
     }
   ]
 }
