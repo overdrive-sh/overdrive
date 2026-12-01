@@ -1,0 +1,162 @@
+=== E20 capture 20261201T150106Z ===
+source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+[host-uname] $ uname -a
+Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+[host-uname] exit=0
+[host-kernel-release] $ uname -r
+7.0.0-38-generic
+[host-kernel-release] exit=0
+[host-virt] $ systemd-detect-virt
+none
+[host-virt] exit=1
+[ssh-client-version] $ ssh -V
+OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+[ssh-client-version] exit=0
+[product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+[product-build] exit=0
+[binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+[binary-sha256] exit=0
+[image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+(1/9) Installing openssh-keygen (10.3_p1-r2)
+(2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+(3/9) Installing libncursesw (6.6_p20260516-r0)
+(4/9) Installing libedit (20260508.3.1-r1)
+(5/9) Installing openssh-client-common (10.3_p1-r2)
+(6/9) Installing openssh-client-default (10.3_p1-r2)
+(7/9) Installing openssh-server-common (10.3_p1-r2)
+(8/9) Installing openssh-server (10.3_p1-r2)
+(9/9) Installing openssh-sftp-server (10.3_p1-r2)
+Executing busybox-1.37.0-r31.trigger
+OK: 13.8 MiB in 25 packages
+ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+e2fsck 1.47.2 (1-Jan-2025)
+resize2fs 1.47.2 (1-Jan-2025)
+prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+[image-prepare] exit=0
+[guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+[guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+[guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+[host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+[host-herdr-sha256] exit=0
+[ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/ssh_config
+[host-ss-ltn-baseline] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+LISTEN 0      4096            [::]:22           [::]:*   
+[host-ss-ltn-baseline] exit=0
+serve #1 started pid=2188199 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/serve-20261201T150106Z-1.log
+serve #1 answering
+[deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/spec-herdr-box.toml
+Accepted.
+Workload ID:   herdr-box
+Intent key:    workloads/herdr-box
+Spec digest:   253f5dea9f00a8508c2e04d8714cedee1f957f328b6de98bcd7576fa18d6568a
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-box
+[deploy-herdr-box] exit=0
+service herdr-box Running/Stable alloc=alloc-herdr-box-0
+[describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/describe-herdr-box-150112.txt
+[ssh-guest-kernel] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box uname -r; df -h /work | tail -1
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+7.0.0-38-generic
+/dev/root                 2.9G     55.8M      2.7G   2% /
+[ssh-guest-kernel] exit=0
+upload source up.bin bytes=536870912 sha256=b43a2871029e482847cf307d23abaa85c13ea20d17905a313492a21bc3d870cb
+[guest-make-down] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box head -c 536870912 /dev/urandom >/work/down.bin && sha256sum /work/down.bin && stat -c "%s bytes" /work/down.bin
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+33ec5bf75d22da2fad9db70a31cec2fe49be4d357fb68cffbf37f451e0f9c018  /work/down.bin
+536870912 bytes
+[guest-make-down] exit=0
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+download source /work/down.bin sha256=33ec5bf75d22da2fad9db70a31cec2fe49be4d357fb68cffbf37f451e0f9c018
+[tunnel-procs-before] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-before] exit=0
+[tunnel-procs-during-transfer] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+2189137 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/shim/overdrive tunnel herdr-box 22
+2189140 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+2189144 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/shim/overdrive tunnel herdr-box 22
+2189158 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+[tunnel-procs-during-transfer] exit=0
+[ss-ltn-during-transfer] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+LISTEN 0      16         127.0.0.1:36873      0.0.0.0:*   
+LISTEN 0      16         127.0.0.1:39915      0.0.0.0:*   
+LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+LISTEN 0      4096            [::]:22            [::]:*   
+[ss-ltn-during-transfer] exit=0
+scp upload   start=1796137288.299655965 end=1796137296.221643338 rc=0
+scp download start=1796137288.304904709 end=1796137295.979485593 rc=0
+RESULT overlap seconds (both active)=7.67 up_duration=7.92s down_duration=7.67s
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+upload   source sha256=b43a2871029e482847cf307d23abaa85c13ea20d17905a313492a21bc3d870cb
+upload   guest  sha256=b43a2871029e482847cf307d23abaa85c13ea20d17905a313492a21bc3d870cb  MATCH
+download guest  sha256=33ec5bf75d22da2fad9db70a31cec2fe49be4d357fb68cffbf37f451e0f9c018
+download host   sha256=33ec5bf75d22da2fad9db70a31cec2fe49be4d357fb68cffbf37f451e0f9c018  MATCH size=536870912
+[tunnel-procs-after-transfer] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-after-transfer] exit=0
+notes.txt bytes=1048577 sha256=99be4f18d93ab7e9ede1e7e31b80d50178d554722b584a03fed972131c853f3b
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+ssh 'cat > /work/notes.txt' < notes.txt returned rc=0 after 0.21s
+[guest-notes] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box sha256sum /work/notes.txt; wc -c < /work/notes.txt
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+99be4f18d93ab7e9ede1e7e31b80d50178d554722b584a03fed972131c853f3b  /work/notes.txt
+1048577
+[guest-notes] exit=0
+session A started host=herdr-box at 1796137300.253068934 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/session-A.typescript
+[tunnel-procs-A-only] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+2189907 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/shim/overdrive tunnel herdr-box 22
+2189909 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+[tunnel-procs-A-only] exit=0
+[tunnel-procs-A-and-B] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+2189907 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/shim/overdrive tunnel herdr-box 22
+2189909 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+2190120 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/shim/overdrive tunnel herdr-box 22
+2190121 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+[tunnel-procs-A-and-B] exit=0
+session B scp start=1796137303.343575063 end=1796137309.281592818 rc=0
+session A ssh exit status=0
+[guest-up-b] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box sha256sum /work/up-b.bin
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+b43a2871029e482847cf307d23abaa85c13ea20d17905a313492a21bc3d870cb  /work/up-b.bin
+[guest-up-b] exit=0
+[session-A-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/session-A.typescript
+RESULT session A answered 4 pings; after-B marker present: 1
+[tunnel-procs-end] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-end] exit=0
+[tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/tunnel-exits.log
+=== E20 capture ends ===
+cleanup begins (rc=0)
+serve shutdown requested pid=2188199 at 1796137326.448068592
+serve stopped at 1796137326.771263848
+[leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[leftover-tunnel-procs] exit=0
+[leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+none
+[leftover-cloud-hypervisor] exit=0
+[leftover-ss-ltn] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+LISTEN 0      4096            [::]:22           [::]:*   
+[leftover-ss-ltn] exit=0
+removed SVM E08-owned materialization from /srv/vm/overdrive-testing/svm-e08
+image cleanup done failed=0

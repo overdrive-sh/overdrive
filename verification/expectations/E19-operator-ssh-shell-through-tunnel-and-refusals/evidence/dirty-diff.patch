@@ -1,0 +1,199 @@
+diff --git a/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/README.md b/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/README.md
+index f21069afc..2d0f4f76e 100644
+--- a/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/README.md
++++ b/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/README.md
+@@ -1,8 +1,8 @@
+ # E19 — OpenSSH reaches a shell in a VM Service through `ProxyCommand overdrive tunnel`, creating nothing public, and every refusal says why
+ 
+-**Surface:** E (end-to-end through a real deployment), with O (operator CLI stderr and exit status) and D (kernel-observable listener set) · **KPI:** K1, K4, K5 (feature delta) · **Status:** `pending` · **Different-fox review:** not yet
++**Surface:** E (end-to-end through a real deployment), with O (operator CLI stderr and exit status) and D (kernel-observable listener set) · **KPI:** K1, K4, K5 (feature delta) · **Status:** `captured, awaiting different-fox review` · **Different-fox review:** not yet
+ 
+-<!-- Status rationale: authored at DISTILL, before any implementation evidence exists. No evidence is captured. Neither the authoring nor the implementing agent may set `satisfied`; a different reviewer judges the captured text. -->
++<!-- Status rationale: evidence captured 2026-12-01 by the implementing session; neither it nor the authoring agent may set `satisfied`. A different reviewer judges the captured text. -->
+ 
+ ## Expectation
+ 
+@@ -43,4 +43,38 @@ Substrate: native bare-metal KVM host, Linux 7.0, run with `cargo xtask metal ru
+ 
+ ## Evidence
+ 
+-Not captured. This README is the authored expectation only; no runner, no execution-substrate file and no evidence exist yet.
++Evidence for the claims below is under `evidence/` (authoritative run `run-20261201T153147Z/`, capture log `capture.log`, which is append-only and also holds an earlier valid run `run-20261201T145742Z/`; raw per-run files are in the run directories). Captured 2026-12-01 on the native-metal host (`uname -r` 7.0.0-38-generic, `systemd-detect-virt` = `none`, substrate `native`), source SHA `22d9a8f52f8259ff73a34faa9cb372c720972d49`. The tracked tree was clean; the only working-tree changes were the untracked capture files themselves (`runner.sh`, `execution-substrate`, `evidence/`, `verification/harness/ssh-guest-image/`, `verification/harness/tunnel-capture-lib.sh`; see `evidence/dirty-status.txt`). Built `target/debug/overdrive` sha256 `dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251`. Command: `cargo xtask metal run --exclusive -- env OVERDRIVE_BPF_NATIVE=1 verification/harness/run-expectation.sh <ID>`. Guest `uname -r` is `7.0.0-38-generic` (the guest boots the host kernel image).
++
++**Guest image** (built by `verification/harness/ssh-guest-image/prepare.sh`, bring-your-own per #259's absence): the service-kind VM bundle's private kernel/rootfs with the production `overdrive-init` as `/sbin/init`, grown to 3 GiB, with Alpine minirootfs 3.24.4 (sha256 `cdaa38cb...3012`) and `openssh-server`/`openssh-client`/`openssh-sftp-server` 10.3_p1-r2 unpacked over it, host keys generated at build time, root login by a per-run ed25519 key (password login off), herdr v0.9.5 (static, sha256 `14d9e8bc...929d`) at `/usr/local/bin/herdr`. The Service runs `/bin/sh /opt/overdrive/ssh-box-start.sh` (mounts devpts, `exec sshd -D -e`) and declares TCP/22. The ssh client is the host's stock `OpenSSH_10.2p1`.
++
++**Harness deviations to read with the evidence.** (1) The ssh config file holds exactly one `Host <name>` / `ProxyCommand overdrive tunnel <name> 22` stanza per Service name used; identity file, `known_hosts` and `StrictHostKeyChecking=yes` are passed as `-i`/`-o` flags because the capture runs as root on a shared box whose `/root/.ssh` must not be touched. (2) `overdrive` on the ProxyCommand's `PATH` is a thin bash wrapper that runs the built binary with stdio untouched, forwards HUP/TERM, and appends the tunnel's own exit status to `tunnel-exits.log`; `pgrep` therefore shows two processes (wrapper + binary) per tunnel. (3) `ss -ltn` lists the node's own `serve` listeners (127.0.0.1:7644 and two ephemeral loopback ports), present in all samples.
++
++**Claim 1 and 2: a shell, and nothing public.** Typescript of the real `ssh -tt herdr-box` (`run-20261201T153147Z/session-happy.typescript`), sshd banner first, then a prompt in the guest:
++
++```
++herdr-box: overdrive VM guest, sshd reached through the operator tunnel
++(none):~# uname -r
++7.0.0-38-generic
++(none):~# echo SESSION-LIVE-MARKER
++SESSION-LIVE-MARKER
++(none):~# exit
++Connection to herdr-box closed.
++```
++
++ssh exit status `0`; no `overdrive tunnel:` line appeared in the session. `ss -ltn` was sampled before, during (shell open, `pgrep` showing the tunnel) and after: `RESULT ss-ltn: before, during and after are byte-identical` (`ss-ltn-before.txt`, `ss-ltn-during.txt`, `ss-ltn-after.txt`; also identical after the five refusals). `pgrep` for tunnel processes after the session: `none`.
++
++**The tunnel's own exit status.** ssh ends a ProxyCommand with a signal: in the ordinary run the tunnel's recorded status is `rc=129` (SIGHUP delivered by ssh at its exit; `tunnel-exits.log`). To observe the tunnel's exit by itself, one extra run set `TUNNEL_SHIM_NO_FORWARD=1` (the wrapper then ignores HUP/TERM) around `ssh herdr-box 'echo NATURAL-END-OK'`: ssh printed `NATURAL-END-OK`, ssh status `0`, and the tunnel logged `tunnel-exit ... argv=tunnel herdr-box 22 rc=0` with no stderr line and no leftover process.
++
++**Claim 3 and 4: refusals** (each `overdrive tunnel <workload> <port> </dev/null`, stdout 0 bytes, exactly one stderr line carrying the `overdrive tunnel: ` prefix, exit status 1, from the same node; `run-20261201T153147Z/refusal-*.stderr`):
++
++| case | stderr (verbatim) |
++|---|---|
++| unknown service | `overdrive tunnel: workloads/herdr-nope: no such workload; declared workloads: herdr-box, herdr-job, herdr-parked, herdr-silent` |
++| undeclared port | `overdrive tunnel: port is not a declared TCP listener; declared ports: [ListenPort(22)]` |
++| non-VM workload (a VM Job) | `overdrive tunnel: tunnels need a VM Service` |
++| stopped Service | `overdrive tunnel: no Running instance of `herdr-parked` on this node; states observed: [Terminated]; run `overdrive workload restart herdr-parked`` |
++| Running guest refusing (Service `herdr-silent` declares 22 and 2222; sshd listens on 22 only; port 2222) | `overdrive tunnel: the guest refused the connection` |
++
++`RESULT refusal distinctness: 5 distinct stderr texts of 5`. After the refusals no tunnel process existed and `describe` for every workload was unchanged (`describe-*-after.txt`). The "sshd not listening yet" variant of the last row was not separately captured; the declared-port-with-no-listener variant is.
++
++**Observation for the reviewer (not a refutation).** The undeclared-port message prints a Rust Debug rendering (`[ListenPort(22)]`) and the unknown-service message prints the intent key (`workloads/herdr-nope: ...`) rather than the bare name.
+diff --git a/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/README.md b/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/README.md
+index a69c554a1..e7a09eff0 100644
+--- a/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/README.md
++++ b/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/README.md
+@@ -1,8 +1,8 @@
+ # E20 — two 512 MiB files move in opposite directions at once through the tunnel byte-exactly, stdin EOF completes a remote command, and two sessions run side by side
+ 
+-**Surface:** E (end-to-end through a real deployment), with O · **KPI:** K2 (feature delta) · **Status:** `pending` · **Different-fox review:** not yet
++**Surface:** E (end-to-end through a real deployment), with O · **KPI:** K2 (feature delta) · **Status:** `captured, awaiting different-fox review` · **Different-fox review:** not yet
+ 
+-<!-- Status rationale: authored before any implementation evidence exists. Do not set `satisfied` from the authoring or implementing agent. -->
++<!-- Status rationale: evidence captured 2026-12-01 by the implementing session; neither it nor the authoring agent may set `satisfied`. A different reviewer judges the captured text. -->
+ 
+ ## Expectation
+ 
+@@ -28,4 +28,30 @@ Substrate: native bare-metal KVM host, Linux 7.0, `cargo xtask metal run --exclu
+ 
+ ## Evidence
+ 
+-Not captured. This README is the authored expectation only.
++Authoritative run: `evidence/run-20261201T150106Z/` (`capture.log`, append-only, holds every attempt). Captured 2026-12-01 on the native-metal host (`uname -r` 7.0.0-38-generic, `systemd-detect-virt` = `none`, substrate `native`), source SHA `22d9a8f52f8259ff73a34faa9cb372c720972d49`. The tracked tree was clean; the only working-tree changes were the untracked capture files themselves (`runner.sh`, `execution-substrate`, `evidence/`, `verification/harness/ssh-guest-image/`, `verification/harness/tunnel-capture-lib.sh`; see `evidence/dirty-status.txt`). Built `target/debug/overdrive` sha256 `dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251`. Command: `cargo xtask metal run --exclusive -- env OVERDRIVE_BPF_NATIVE=1 verification/harness/run-expectation.sh <ID>`. Guest `uname -r` is `7.0.0-38-generic` (the guest boots the host kernel image).
++
++**Guest image** (built by `verification/harness/ssh-guest-image/prepare.sh`, bring-your-own per #259's absence): the service-kind VM bundle's private kernel/rootfs with the production `overdrive-init` as `/sbin/init`, grown to 3 GiB, with Alpine minirootfs 3.24.4 (sha256 `cdaa38cb...3012`) and `openssh-server`/`openssh-client`/`openssh-sftp-server` 10.3_p1-r2 unpacked over it, host keys generated at build time, root login by a per-run ed25519 key (password login off), herdr v0.9.5 (static, sha256 `14d9e8bc...929d`) at `/usr/local/bin/herdr`. The Service runs `/bin/sh /opt/overdrive/ssh-box-start.sh` (mounts devpts, `exec sshd -D -e`) and declares TCP/22. The ssh client is the host's stock `OpenSSH_10.2p1`.
++
++**Harness deviations to read with the evidence.** (1) The ssh config file holds exactly one `Host <name>` / `ProxyCommand overdrive tunnel <name> 22` stanza per Service name used; identity file, `known_hosts` and `StrictHostKeyChecking=yes` are passed as `-i`/`-o` flags because the capture runs as root on a shared box whose `/root/.ssh` must not be touched. (2) `overdrive` on the ProxyCommand's `PATH` is a thin bash wrapper that runs the built binary with stdio untouched, forwards HUP/TERM, and appends the tunnel's own exit status to `tunnel-exits.log`; `pgrep` therefore shows two processes (wrapper + binary) per tunnel. (3) `ss -ltn` lists the node's own `serve` listeners (127.0.0.1:7644 and two ephemeral loopback ports), present in all samples.
++
++**First attempt, kept as evidence (`run-20261201T122810Z/`).** With a 1024 MiB guest, the VMM was OOM-killed by its workload cgroup (`dmesg`: `Memory cgroup out of memory: Killed process ... (cloud-hyperviso)`, anon-rss 1000396 kB, `/overdrive.slice/workloads.slice/alloc-herdr-box-0.scope`) about 5 s into the transfers, because the guest's page cache for the 512 MiB files used all of the guest RAM that the cgroup limit equals. The tunnels then reported `the instance is not serving`, scp failed (rc 1 / 255) and sha256 did not match. This is a sizing error in the capture's spec, not a tunnel observation; the capture was repeated with `memory = "4096MiB"` and everything else equal.
++
++**Claim 1: both directions at once, byte-exact** (`run-20261201T150106Z`). `up.bin` = 536870912 bytes generated on the host (AES-256-CTR keystream), `down.bin` = 536870912 bytes created in the guest from `/dev/urandom`; digests taken before transfer.
++
++```
++upload source up.bin bytes=536870912 sha256=b43a2871029e482847cf307d23abaa85c13ea20d17905a313492a21bc3d870cb
++download source /work/down.bin sha256=33ec5bf75d22da2fad9db70a31cec2fe49be4d357fb68cffbf37f451e0f9c018
++scp upload   start=1796137288.299 end=1796137296.221 rc=0
++scp download start=1796137288.304 end=1796137295.979 rc=0
++RESULT overlap seconds (both active)=7.67 up_duration=7.92s down_duration=7.67s
++upload   guest  sha256=b43a2871029e482847cf307d23abaa85c13ea20d17905a313492a21bc3d870cb  MATCH
++download host   sha256=33ec5bf75d22da2fad9db70a31cec2fe49be4d357fb68cffbf37f451e0f9c018  MATCH size=536870912
++```
++
++Both `scp` commands exited 0; the tunnel process list during the transfer showed two tunnels, and `none` afterwards. (Durations are recorded only to show overlap; no throughput claim is made.)
++
++**Claim 2: half-close.** `ssh herdr-box 'cat > /work/notes.txt' < notes.txt` (1048577 bytes of random data) returned rc `0` after 0.21 s; the guest file has the same sha256 `99be4f18d93ab7e9ede1e7e31b80d50178d554722b584a03fed972131c853f3b` and size `1048577`.
++
++**Claim 3: concurrent sessions.** An interactive session A answered a ping every 3 s (`A-ping-N-<epoch>` lines in `session-A.typescript`: 10 ping lines) while session B ran `scp` of the 512 MiB file (`scp-b.rc` 0, guest sha256 of `up-b.bin` = `b43a2871...d870cb`, equal to the source). `pgrep` showed one tunnel before B, two during the overlap, none after; A answered a command after B finished (`A-AFTER-B` marker present) and exited with status 0.
++
++Observation: the `tunnel-exits.log` statuses are `rc=129` (ssh's HUP at exit), as in E19.
+diff --git a/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/README.md b/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/README.md
+index b461b7e3c..73bcbbf4a 100644
+--- a/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/README.md
++++ b/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/README.md
+@@ -1,8 +1,8 @@
+ # E21 — `herdr --remote herdr-box` attaches to the dev box through the tunnel
+ 
+-**Surface:** E (end-to-end through a real deployment) · **KPI:** K6 (feature delta) · **Status:** `pending` · **Different-fox review:** not yet
++**Surface:** E (end-to-end through a real deployment) · **KPI:** K6 (feature delta) · **Status:** `captured, awaiting different-fox review` · **Different-fox review:** not yet
+ 
+-<!-- Status rationale: authored before any implementation evidence exists and blocked on a prerequisite image; stays `pending` until a different reviewer judges captured evidence. -->
++<!-- Status rationale: evidence captured 2026-12-01 by the implementing session; neither it nor the authoring agent may set `satisfied`. A different reviewer judges the captured text. -->
+ 
+ ## Expectation
+ 
+@@ -23,4 +23,16 @@ Substrate: native bare-metal KVM host, Linux 7.0, `cargo xtask metal run --exclu
+ 
+ ## Evidence
+ 
+-Not captured. This README is the authored expectation only.
++Authoritative run: `evidence/run-20261201T162430Z/` (`capture.log` holds every attempt). Captured 2026-12-01 on the native-metal host (`uname -r` 7.0.0-38-generic, `systemd-detect-virt` = `none`, substrate `native`), source SHA `22d9a8f52f8259ff73a34faa9cb372c720972d49`. The tracked tree was clean; the only working-tree changes were the untracked capture files themselves (`runner.sh`, `execution-substrate`, `evidence/`, `verification/harness/ssh-guest-image/`, `verification/harness/tunnel-capture-lib.sh`; see `evidence/dirty-status.txt`). Built `target/debug/overdrive` sha256 `dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251`. Command: `cargo xtask metal run --exclusive -- env OVERDRIVE_BPF_NATIVE=1 verification/harness/run-expectation.sh <ID>`. Guest `uname -r` is `7.0.0-38-generic` (the guest boots the host kernel image).
++
++**Guest image** (built by `verification/harness/ssh-guest-image/prepare.sh`, bring-your-own per #259's absence): the service-kind VM bundle's private kernel/rootfs with the production `overdrive-init` as `/sbin/init`, grown to 3 GiB, with Alpine minirootfs 3.24.4 (sha256 `cdaa38cb...3012`) and `openssh-server`/`openssh-client`/`openssh-sftp-server` 10.3_p1-r2 unpacked over it, host keys generated at build time, root login by a per-run ed25519 key (password login off), herdr v0.9.5 (static, sha256 `14d9e8bc...929d`) at `/usr/local/bin/herdr`. The Service runs `/bin/sh /opt/overdrive/ssh-box-start.sh` (mounts devpts, `exec sshd -D -e`) and declares TCP/22. The ssh client is the host's stock `OpenSSH_10.2p1`.
++
++**Harness deviations to read with the evidence.** (1) The ssh config file holds exactly one `Host <name>` / `ProxyCommand overdrive tunnel <name> 22` stanza per Service name used; identity file, `known_hosts` and `StrictHostKeyChecking=yes` are passed as `-i`/`-o` flags because the capture runs as root on a shared box whose `/root/.ssh` must not be touched. (2) `overdrive` on the ProxyCommand's `PATH` is a thin bash wrapper that runs the built binary with stdio untouched, forwards HUP/TERM, and appends the tunnel's own exit status to `tunnel-exits.log`; `pgrep` therefore shows two processes (wrapper + binary) per tunnel. (3) `ss -ltn` lists the node's own `serve` listeners (127.0.0.1:7644 and two ephemeral loopback ports), present in all samples.
++
++herdr is the upstream static release v0.9.5 (`herdr --version` -> `herdr 0.9.5` on both the capture host and in the guest). The guest image was built as above with herdr at `/usr/local/bin/herdr`; the capture host runs the same binary under a private `HOME`, whose `~/.ssh/config` holds the single ProxyCommand stanza (herdr includes it in its own temporary ssh config). Because herdr draws a full-screen UI and queries the terminal, it runs inside a detached `tmux` 3.6 session (140x40) and the rendered pane is recorded with `capture-pane`.
++
++**Earlier attempts, kept (`run-20261201T133849Z`, `run-20261201T150845Z`, `run-20261201T152314Z`):** (1) the stanza was not visible to herdr (`ssh: Could not resolve hostname herdr-box`); (2) a pty of size 0x0 (`terminal reported a zero-sized grid`); (3) herdr's colour queries went unanswered on a bare pty and the attach hung until `timeout` (status 124). All three are harness/setup faults before or around the attach, not tunnel behaviour.
++
++**Result.** herdr connected to the guest through the tunnel and drew the remote server's UI (`herdr-pane-final-attached.txt`: `spaces` sidebar with workspace `1`, the remote pane `~ #`, herdr's welcome dialog); after dismissing first-run dialogs a command typed into the attached pane ran in the guest shell (`herdr-pane-guest-command.txt`: `~ # uname -r` / `7.0.0-38-generic`; the same file shows `~ #` is the guest's root prompt). `ps` in the guest during the attach lists `/usr/local/bin/herdr server`. `herdr` exited with `HERDR-EXIT=0` after the detach key. `ss -ltn` before, during and after: `RESULT ss-ltn: before, during and after are byte-identical`. No setup beyond the one `ProxyCommand` stanza was added to the ssh config.
++
++Limits of this capture: the multi-line command `cat /etc/alpine-release /etc/ssh/banner; uname -r` typed into the pane was partly swallowed by herdr's first-run settings dialog, so only the `uname -r` output is visible; the guest identity rests on the prompt, the guest `ps` listing and the sshd banner printed at connect.
+diff --git a/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/README.md b/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/README.md
+index 87d192deb..ae1760f67 100644
+--- a/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/README.md
++++ b/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/README.md
+@@ -1,8 +1,8 @@
+ # E22 — an open tunnel ends with a classified one-line cause and nothing left behind, and a tunnel after `workload restart` lands on the new instance
+ 
+-**Surface:** E (end-to-end through a real deployment), with O and R (control-plane convergence) · **KPI:** K3, K5, K7 (feature delta) · **Status:** `pending` · **Different-fox review:** not yet
++**Surface:** E (end-to-end through a real deployment), with O and R (control-plane convergence) · **KPI:** K3, K5, K7 (feature delta) · **Status:** `captured, awaiting different-fox review` · **Different-fox review:** not yet
+ 
+-<!-- Status rationale: authored before any implementation evidence exists. Do not set `satisfied` from the authoring or implementing agent. -->
++<!-- Status rationale: evidence captured 2026-12-01 by the implementing session; neither it nor the authoring agent may set `satisfied`. A different reviewer judges the captured text. -->
+ 
+ ## Expectation
+ 
+@@ -30,4 +30,28 @@ Substrate: native bare-metal KVM host, Linux 7.0, `cargo xtask metal run --exclu
+ 
+ ## Evidence
+ 
+-Not captured. This README is the authored expectation only.
++Authoritative run: `evidence/run-20261201T161124Z/` (`capture.log` holds every attempt). Captured 2026-12-01 on the native-metal host (`uname -r` 7.0.0-38-generic, `systemd-detect-virt` = `none`, substrate `native`), source SHA `22d9a8f52f8259ff73a34faa9cb372c720972d49`. The tracked tree was clean; the only working-tree changes were the untracked capture files themselves (`runner.sh`, `execution-substrate`, `evidence/`, `verification/harness/ssh-guest-image/`, `verification/harness/tunnel-capture-lib.sh`; see `evidence/dirty-status.txt`). Built `target/debug/overdrive` sha256 `dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251`. Command: `cargo xtask metal run --exclusive -- env OVERDRIVE_BPF_NATIVE=1 verification/harness/run-expectation.sh <ID>`. Guest `uname -r` is `7.0.0-38-generic` (the guest boots the host kernel image).
++
++**Guest image** (built by `verification/harness/ssh-guest-image/prepare.sh`, bring-your-own per #259's absence): the service-kind VM bundle's private kernel/rootfs with the production `overdrive-init` as `/sbin/init`, grown to 3 GiB, with Alpine minirootfs 3.24.4 (sha256 `cdaa38cb...3012`) and `openssh-server`/`openssh-client`/`openssh-sftp-server` 10.3_p1-r2 unpacked over it, host keys generated at build time, root login by a per-run ed25519 key (password login off), herdr v0.9.5 (static, sha256 `14d9e8bc...929d`) at `/usr/local/bin/herdr`. The Service runs `/bin/sh /opt/overdrive/ssh-box-start.sh` (mounts devpts, `exec sshd -D -e`) and declares TCP/22. The ssh client is the host's stock `OpenSSH_10.2p1`.
++
++**Harness deviations to read with the evidence.** (1) The ssh config file holds exactly one `Host <name>` / `ProxyCommand overdrive tunnel <name> 22` stanza per Service name used; identity file, `known_hosts` and `StrictHostKeyChecking=yes` are passed as `-i`/`-o` flags because the capture runs as root on a shared box whose `/root/.ssh` must not be touched. (2) `overdrive` on the ProxyCommand's `PATH` is a thin bash wrapper that runs the built binary with stdio untouched, forwards HUP/TERM, and appends the tunnel's own exit status to `tunnel-exits.log`; `pgrep` therefore shows two processes (wrapper + binary) per tunnel. (3) `ss -ltn` lists the node's own `serve` listeners (127.0.0.1:7644 and two ephemeral loopback ports), present in all samples.
++
++Each ending ran on a fresh Service (`herdr-stop`, `herdr-serve`, `herdr-poweroff`, `herdr-guestclose`, `herdr-box`, each with the same one-stanza ProxyCommand shape) with an open interactive `ssh -tt` session that had printed its `boot_id` first. Earlier runs are kept: `run-20261201T150522Z` (my feed expanded `$(cat boot_id)` locally, so the "session up" check matched before the session existed; ignore) and `run-20261201T151802Z` (valid for stop/serve/poweroff before the extra close case was added).
++
++**1. Service stop** (`overdrive job stop herdr-stop`): ssh exit status `255`; the session ended `0.04 s` after the stop command returned and `0.41 s` before the Service was first observed `Terminated`. Terminal: `overdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed`. No tunnel process afterwards.
++
++**2. `serve` shutdown** (SIGTERM to the serve process group): ssh status `255`, ended `0.03 s` after the signal; terminal: `overdrive tunnel: overdrive serve is shutting down; the connection to serve was lost`; no tunnel process. After serve was started again: `ss -ltn` identical to the baseline, no tunnel process, and the only change in the data directory listing was the re-launch of the Service's own clone-staging rootfs file (`alloc-herdr-serve-0.img` -> `-1.img`); no tunnel record or file.
++
++**3. Guest-initiated close.** (a) plain `poweroff` in the session (as root, so no `sudo`): nothing happened for 15 s, the session stayed alive (`STILL-ALIVE-AFTER-PLAIN-POWEROFF` was echoed back), so the guest's `poweroff` does not stop this guest. (b) `poweroff -f` (immediate VM power-off): ssh status `255`; terminal `overdrive tunnel: the guest reset the connection`; tunnel status `rc=1`; no leftover process. (c) a guest-side close that leaves the VM running (`kill $PPID`, ending the sshd session process): ssh status `255`, terminal `overdrive tunnel: the guest reset the connection`, tunnel `rc=1`, the Service stayed `Running`; no leftover process. **These two outcomes carry the "guest reset the connection" line, which sub-claim 3 as authored said would be absent.** They are recorded as observed; the feature delta (C6) classes a guest VM exit or abort with the lease still Active as `GuestReset`, so the observation matches the design text but not the README's sub-claim. The serve-gone and allocation-ended lines were absent in both.
++
++**4. Replacement instance** (`overdrive workload restart herdr-box`, waiting for `Running`/`Stable`):
++
++```
++old allocation id=alloc-herdr-box-0   boot_id before restart: a93d0a7f-4834-4c36-830d-07de7272caab
++new allocation id=alloc-herdr-box-1   boot_id after restart:  f6838452-c8b8-4826-a399-640a5d6ce504
++RESULT boot_id differs: second session is on the new instance
++overdrive tunnel herdr-box 22 --alloc alloc-herdr-box-0 -> exit=1, stdout 0 bytes,
++  stderr: overdrive tunnel: the named allocation is not a Running instance of this workload; run `overdrive workload describe` to list its allocations
++```
++
++The four ending lines are distinct from each other and from every E19 refusal. Timing is reported as "within 10 s" only; the observed gaps are fractions of a second.
+diff --git a/verification/expectations/INDEX.md b/verification/expectations/INDEX.md
+index c6326886b..580dc0f8e 100644
+--- a/verification/expectations/INDEX.md
++++ b/verification/expectations/INDEX.md
+@@ -32,10 +32,10 @@ Status: `pending | satisfied | partial | broken | unanchored-claim | out-of-scop
+ | [E16](E16-node-local-volume-survives-restart-and-reboot/) | E | a VM workload's node-local volume keeps its data through a node reboot; `describe` shows the volume and a typed reason when the pool is too small | — | VD-2 (ADR-0311), VD-8 (ADR-0317), VD-9 (ADR-0318), GH #348 | `pending` (claim authored; reboot needs the host owner's authorisation) |
+ | [E17](E17-vm-guest-resolves-public-names-through-its-default-resolver/) | E | a VM guest resolves the dev box's real public names through its default resolver and connects, and a nonexistent name fails with a definite "Name does not resolve" in well under the guest resolver timeout | K-GPD-1, K-GPD-2 | AC-1, AC-3, AC-4, V-4 (guest-public-dns-resolution), GH #382 | `satisfied` (2026-11-28, d83f7d571, independent review) |
+ | [E18](E18-opted-in-vm-guest-creates-a-vm-and-a-plain-guest-has-no-virtualization/) | E | an opted-in VM's guest creates a VM (`/dev/kvm` passes the API and create-VM probe, `svm` present) and a plain VM's guest on the same node has no `vmx`/`svm` and no working `/dev/kvm` | — | AC-4, AC-5, P-5 (nested-virtualization-for-vm-workloads), GH #347 | `satisfied` (2026-11-30, 815cb678, independent review) |
+-| [E19](E19-operator-ssh-shell-through-tunnel-and-refusals/) | E | OpenSSH reaches a shell in a VM Service through `ProxyCommand overdrive tunnel`, creating no listener, and every refusal names its cause | K1/K4/K5 | operator-tcp-tunnel US-OTT-1, US-OTT-4, ADR-0372/0365/0370 | `pending` |
+-| [E20](E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/) | E | two 512 MiB files move opposite ways at once byte-exactly, stdin EOF completes a remote command, two sessions coexist | K2 | operator-tcp-tunnel US-OTT-2, ADR-0374/0367 | `pending` |
+-| [E21](E21-operator-tunnel-remote-dev-tool-attach/) | E | `herdr --remote herdr-box` attaches through the tunnel (needs an image with herdr and sshd) | K6 | operator-tcp-tunnel US-OTT-2, D10, ADR-0372 | `pending` |
+-| [E22](E22-operator-tunnel-teardown-and-replacement-instance/) | E | an open tunnel ends with a classified cause and nothing left behind; a tunnel after restart lands on the new instance | K3/K5/K7 | operator-tcp-tunnel US-OTT-3, US-OTT-4, ADR-0377/0371 | `pending` |
++| [E19](E19-operator-ssh-shell-through-tunnel-and-refusals/) | E | OpenSSH reaches a shell in a VM Service through `ProxyCommand overdrive tunnel`, creating no listener, and every refusal names its cause | K1/K4/K5 | operator-tcp-tunnel US-OTT-1, US-OTT-4, ADR-0372/0365/0370 | `captured, awaiting different-fox review` |
++| [E20](E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/) | E | two 512 MiB files move opposite ways at once byte-exactly, stdin EOF completes a remote command, two sessions coexist | K2 | operator-tcp-tunnel US-OTT-2, ADR-0374/0367 | `captured, awaiting different-fox review` |
++| [E21](E21-operator-tunnel-remote-dev-tool-attach/) | E | `herdr --remote herdr-box` attaches through the tunnel (needs an image with herdr and sshd) | K6 | operator-tcp-tunnel US-OTT-2, D10, ADR-0372 | `captured, awaiting different-fox review` |
++| [E22](E22-operator-tunnel-teardown-and-replacement-instance/) | E | an open tunnel ends with a classified cause and nothing left behind; a tunnel after restart lands on the new instance | K3/K5/K7 | operator-tcp-tunnel US-OTT-3, US-OTT-4, ADR-0377/0371 | `captured, awaiting different-fox review` |
+ 
+ ## Feature coverage
+ 

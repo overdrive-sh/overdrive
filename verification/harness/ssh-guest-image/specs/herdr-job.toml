@@ -1,0 +1,13 @@
+# A long-running VM Job (not a Service): the non-VM-Service refusal case.
+[job]
+id = "herdr-job"
+
+[vm]
+command = "/bin/sleep"
+args = ["3600"]
+kernel = "/srv/vm/overdrive-testing/svm-e08/kernel"
+rootfs = "/srv/vm/overdrive-testing/svm-e08/rootfs.ext4"
+
+[resources]
+cpu = "500m"
+memory = "128MiB"

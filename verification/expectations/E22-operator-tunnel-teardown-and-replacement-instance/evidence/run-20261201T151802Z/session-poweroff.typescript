@@ -1,0 +1,14 @@
+Script started on 2026-12-01 15:18:34+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-poweroff" <not executed on terminal>]
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+(none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+UP-4ab77076-e0ce-4358-9f9b-c113d5aa8af5
+(none):~# [6npoweroff
+(none):~# [6necho STILL-ALIVE-AFTER-PLAIN-POWEROFF
+STILL-ALIVE-AFTER-PLAIN-POWEROFF
+(none):~# [6npoweroff -f
+overdrive tunnel: the guest reset the connection
+Connection to herdr-poweroff closed by remote host.
+Connection to herdr-poweroff closed.
+client_loop: send disconnect: Broken pipe
+
+Script done on 2026-12-01 15:19:04+00:00 [COMMAND_EXIT_CODE="255"]

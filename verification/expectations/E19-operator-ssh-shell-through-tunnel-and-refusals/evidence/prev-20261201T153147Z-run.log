@@ -1,0 +1,185 @@
+=== E19 capture 20261201T153147Z ===
+source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+[host-uname] $ uname -a
+Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+[host-uname] exit=0
+[host-kernel-release] $ uname -r
+7.0.0-38-generic
+[host-kernel-release] exit=0
+[host-virt] $ systemd-detect-virt
+none
+[host-virt] exit=1
+[ssh-client-version] $ ssh -V
+OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+[ssh-client-version] exit=0
+[product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+[product-build] exit=0
+[binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+[binary-sha256] exit=0
+[image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+(1/9) Installing openssh-keygen (10.3_p1-r2)
+(2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+(3/9) Installing libncursesw (6.6_p20260516-r0)
+(4/9) Installing libedit (20260508.3.1-r1)
+(5/9) Installing openssh-client-common (10.3_p1-r2)
+(6/9) Installing openssh-client-default (10.3_p1-r2)
+(7/9) Installing openssh-server-common (10.3_p1-r2)
+(8/9) Installing openssh-server (10.3_p1-r2)
+(9/9) Installing openssh-sftp-server (10.3_p1-r2)
+Executing busybox-1.37.0-r31.trigger
+OK: 13.8 MiB in 25 packages
+ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+e2fsck 1.47.2 (1-Jan-2025)
+resize2fs 1.47.2 (1-Jan-2025)
+prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+[image-prepare] exit=0
+[guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+[guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+[guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+[host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+[host-herdr-sha256] exit=0
+[ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/ssh_config
+[host-ss-ltn-baseline] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+LISTEN 0      4096            [::]:22           [::]:*   
+[host-ss-ltn-baseline] exit=0
+serve #1 started pid=2277632 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/serve-20261201T153147Z-1.log
+serve #1 answering
+[deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/spec-herdr-box.toml
+Accepted.
+Workload ID:   herdr-box
+Intent key:    workloads/herdr-box
+Spec digest:   ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-box
+[deploy-herdr-box] exit=0
+service herdr-box Running/Stable alloc=alloc-herdr-box-0
+[describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-box-153152.txt
+[deploy-herdr-silent] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/spec-herdr-silent.toml
+Accepted.
+Workload ID:   herdr-silent
+Intent key:    workloads/herdr-silent
+Spec digest:   6f0fa44b9d3acaf211334084774bc33339ee691704a82be0fe20f3d4971c18c3
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-silent
+[deploy-herdr-silent] exit=0
+service herdr-silent Running/Stable alloc=alloc-herdr-silent-0
+[describe-herdr-silent] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-silent-153156.txt
+[deploy-herdr-job] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/specs/herdr-job.toml
+Accepted.
+Workload ID:   herdr-job
+Intent key:    workloads/herdr-job
+Spec digest:   c288f07a871807dfae54a0d7a7bf53abcdfac02e44f22cdc93b541a2f2128d65
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-job
+[deploy-herdr-job] exit=0
+job herdr-job Running
+[describe-herdr-job] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-job-153159.txt
+[deploy-herdr-parked] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/spec-herdr-parked.toml
+Accepted.
+Workload ID:   herdr-parked
+Intent key:    workloads/herdr-parked
+Spec digest:   a3187bd37b689ad9ca53dd67c33130069852949c6cfd11c940c582b8fe20c264
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-parked
+[deploy-herdr-parked] exit=0
+service herdr-parked Running/Stable alloc=alloc-herdr-parked-0
+[describe-herdr-parked] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-parked-153201.txt
+[stop-parked] $ cli job stop herdr-parked
+Stopped workload 'herdr-parked'.
+Endpoint: https://127.0.0.1:7644/
+[stop-parked] exit=0
+[node-workloads-before] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/d-box-before.txt
+[ss-ltn-before] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/ss-ltn-before.txt
+[tunnel-procs-before] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-before] exit=0
+session happy started host=herdr-box at 1796139125.438500737 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/session-happy.typescript
+[ss-ltn-during] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/ss-ltn-during.txt
+[tunnel-procs-during] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+2279351 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/shim/overdrive tunnel herdr-box 22
+2279353 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+[tunnel-procs-during] exit=0
+happy session ssh exit status=0 elapsed=22.25s
+[ss-ltn-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/ss-ltn-after.txt
+[tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-after] exit=0
+[happy-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/session-happy.typescript
+[tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/tunnel-exits.log
+RESULT ss-ltn: before, during and after are byte-identical
+[ssh-uname-no-tty] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box uname -r; echo NO-TTY-OK
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+7.0.0-38-generic
+NO-TTY-OK
+[ssh-uname-no-tty] exit=0
+natural-end observation: TUNNEL_SHIM_NO_FORWARD=1, ssh herdr-box 'echo NATURAL-END-OK'
+[ssh-natural-end] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box echo NATURAL-END-OK
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+NATURAL-END-OK
+[ssh-natural-end] exit=0
+[tunnel-procs-after-natural-end] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-after-natural-end] exit=0
+[refusal-unknown-service] $ overdrive tunnel herdr-nope 22 </dev/null
+[refusal-unknown-service] exit=1 stdout_bytes=0 stderr_lines=1
+[refusal-unknown-service] stderr: overdrive tunnel: workloads/herdr-nope: no such workload; declared workloads: herdr-box, herdr-job, herdr-parked, herdr-silent
+[refusal-unknown-service] prefix ok
+[refusal-undeclared-port] $ overdrive tunnel herdr-box 2222 </dev/null
+[refusal-undeclared-port] exit=1 stdout_bytes=0 stderr_lines=1
+[refusal-undeclared-port] stderr: overdrive tunnel: port is not a declared TCP listener; declared ports: [ListenPort(22)]
+[refusal-undeclared-port] prefix ok
+[refusal-non-vm-workload] $ overdrive tunnel herdr-job 22 </dev/null
+[refusal-non-vm-workload] exit=1 stdout_bytes=0 stderr_lines=1
+[refusal-non-vm-workload] stderr: overdrive tunnel: tunnels need a VM Service
+[refusal-non-vm-workload] prefix ok
+[refusal-stopped-service] $ overdrive tunnel herdr-parked 22 </dev/null
+[refusal-stopped-service] exit=1 stdout_bytes=0 stderr_lines=1
+[refusal-stopped-service] stderr: overdrive tunnel: no Running instance of `herdr-parked` on this node; states observed: [Terminated]; run `overdrive workload restart herdr-parked`
+[refusal-stopped-service] prefix ok
+[refusal-guest-refuses] $ overdrive tunnel herdr-silent 2222 </dev/null
+[refusal-guest-refuses] exit=1 stdout_bytes=0 stderr_lines=1
+[refusal-guest-refuses] stderr: overdrive tunnel: the guest refused the connection
+[refusal-guest-refuses] prefix ok
+RESULT refusal distinctness: 5 distinct stderr texts of 5
+[tunnel-procs-after-refusals] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-after-refusals] exit=0
+RESULT ss-ltn after refusals: identical to before
+[describe-herdr-box-after-refusals] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-box-after.txt
+[describe-herdr-silent-after-refusals] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-silent-after.txt
+[describe-herdr-parked-after-refusals] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-parked-after.txt
+[describe-herdr-job-after-refusals] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/run-20261201T153147Z/describe-herdr-job-after.txt
+=== E19 capture ends ===
+cleanup begins (rc=0)
+serve shutdown requested pid=2277632 at 1796139153.085380135
+serve stopped at 1796139153.724460137
+[leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[leftover-tunnel-procs] exit=0
+[leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+none
+[leftover-cloud-hypervisor] exit=0
+[leftover-ss-ltn] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+LISTEN 0      4096            [::]:22           [::]:*   
+[leftover-ss-ltn] exit=0
+removed SVM E08-owned materialization from /srv/vm/overdrive-testing/svm-e08
+image cleanup done failed=0

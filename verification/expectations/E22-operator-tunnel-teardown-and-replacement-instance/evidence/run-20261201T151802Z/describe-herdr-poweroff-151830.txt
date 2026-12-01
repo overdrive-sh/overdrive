@@ -1,0 +1,21 @@
+Service 'herdr-poweroff' (kind: Service)
+Spec digest: e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-herdr-poweroff-0   Running      0          (c=32,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-poweroff-0: 100.95.0.3
+VIP:           10.96.0.4
+Listeners:
+  22/tcp
+Issued certificates:
+  serial:        6da3caf3da7e7982ab7857c52ae54587
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-poweroff
+    issuer_serial: 9e03026a68f64adf5da32e12ff8e4e7f
+    not_after:     1796141850.835280172
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138313279

@@ -1,0 +1,15 @@
+Service 'herdr-stop' (kind: Service)
+Spec digest: 844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-herdr-stop-0       Terminated   0          (c=16,w=local)      
+    reason: stopped
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-stop-0: 100.95.0.2
+VIP:           10.96.0.2
+Listeners:
+  22/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138290149

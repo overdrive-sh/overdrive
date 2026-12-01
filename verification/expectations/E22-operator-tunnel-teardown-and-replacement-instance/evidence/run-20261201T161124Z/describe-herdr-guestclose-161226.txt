@@ -1,0 +1,21 @@
+Service 'herdr-guestclose' (kind: Service)
+Spec digest: 2e165049f2b71ed3a2318ef234d7d456a2540d34700d4994fab942c161a37a23
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-herdr-guestclose-0 Running      0          (c=76,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-guestclose-0: 100.95.0.5
+VIP:           10.96.0.5
+Listeners:
+  22/tcp
+Issued certificates:
+  serial:        22382d8e143e260aef915c6b87d9c866
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-guestclose
+    issuer_serial: 03b98972bde053f41421be9ae74f803b
+    not_after:     1796145086.077863307
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141548495

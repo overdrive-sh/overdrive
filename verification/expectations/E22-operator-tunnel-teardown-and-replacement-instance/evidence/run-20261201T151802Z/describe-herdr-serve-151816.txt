@@ -1,0 +1,21 @@
+Service 'herdr-serve' (kind: Service)
+Spec digest: daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-herdr-serve-0      Running      0          (c=31,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-serve-0: 100.95.0.3
+VIP:           10.96.0.3
+Listeners:
+  22/tcp
+Issued certificates:
+  serial:        980b07ae48caec4536db47d8276ac5f7
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-serve
+    issuer_serial: 9e03026a68f64adf5da32e12ff8e4e7f
+    not_after:     1796141836.672437443
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138299133

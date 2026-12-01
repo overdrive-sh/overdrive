@@ -1,0 +1,6 @@
+Script started on 2026-12-01 15:05:35+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-serve" <not executed on terminal>]
+echo UP-acdbd1e5-824c-4946-9aa7-e3b67c05d9a5
+overdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+Connection closed by UNKNOWN port 65535
+
+Script done on 2026-12-01 15:05:35+00:00 [COMMAND_EXIT_CODE="255"]

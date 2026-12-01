@@ -1,0 +1,5 @@
+/srv/vm/overdrive-testing/svm-e08/data/intent.redb
+/srv/vm/overdrive-testing/svm-e08/data/observation.redb
+/srv/vm/overdrive-testing/svm-e08/data/reconcilers/memory.redb
+/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-0.img
+/srv/vm/overdrive-testing/svm-e08/data/workflow-journal.redb

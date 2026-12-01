@@ -1,0 +1,5 @@
+Script started on 2026-12-01 13:38:58+00:00 [COMMAND="timeout 90 env HOME=/srv/vm/overdrive-testing/svm-e08/home TERM=xterm-256color PATH=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/shim:/home/ubuntu/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin /srv/vm/overdrive-testing/svm-e08/bin/herdr --remote herdr-box" <not executed on terminal>]
+ssh: Could not resolve hostname herdr-box: Name or service not known
+error: remote platform detection failed: ssh: Could not resolve hostname herdr-box: Name or service not known
+
+Script done on 2026-12-01 13:38:58+00:00 [COMMAND_EXIT_CODE="1"]

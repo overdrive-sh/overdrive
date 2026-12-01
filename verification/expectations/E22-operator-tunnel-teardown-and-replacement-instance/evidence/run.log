@@ -1,0 +1,214 @@
+=== E22 capture 20261201T161124Z ===
+source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+[host-uname] $ uname -a
+Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+[host-uname] exit=0
+[host-kernel-release] $ uname -r
+7.0.0-38-generic
+[host-kernel-release] exit=0
+[host-virt] $ systemd-detect-virt
+none
+[host-virt] exit=1
+[ssh-client-version] $ ssh -V
+OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+[ssh-client-version] exit=0
+[product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+[product-build] exit=0
+[binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+[binary-sha256] exit=0
+[image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+(1/9) Installing openssh-keygen (10.3_p1-r2)
+(2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+(3/9) Installing libncursesw (6.6_p20260516-r0)
+(4/9) Installing libedit (20260508.3.1-r1)
+(5/9) Installing openssh-client-common (10.3_p1-r2)
+(6/9) Installing openssh-client-default (10.3_p1-r2)
+(7/9) Installing openssh-server-common (10.3_p1-r2)
+(8/9) Installing openssh-server (10.3_p1-r2)
+(9/9) Installing openssh-sftp-server (10.3_p1-r2)
+Executing busybox-1.37.0-r31.trigger
+OK: 13.8 MiB in 25 packages
+ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+e2fsck 1.47.2 (1-Jan-2025)
+resize2fs 1.47.2 (1-Jan-2025)
+prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+[image-prepare] exit=0
+[guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+[guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+[guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+[host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+[host-herdr-sha256] exit=0
+[ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/ssh_config
+[host-ss-ltn-baseline] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+LISTEN 0      4096            [::]:22           [::]:*   
+[host-ss-ltn-baseline] exit=0
+serve #1 started pid=2363778 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T161124Z-1.log
+serve #1 answering
+[deploy-herdr-stop] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-stop.toml
+Accepted.
+Workload ID:   herdr-stop
+Intent key:    workloads/herdr-stop
+Spec digest:   844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-stop
+[deploy-herdr-stop] exit=0
+service herdr-stop Running/Stable alloc=alloc-herdr-stop-0
+[describe-herdr-stop] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-stop-161129.txt
+session stop started host=herdr-stop at 1796141492.654404813 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-stop.typescript
+[stop-trigger] $ cli job stop herdr-stop
+Stopped workload 'herdr-stop'.
+Endpoint: https://127.0.0.1:7644/
+[stop-trigger] exit=0
+herdr-stop first observed Terminated at 1796141498.177089601 (trigger->terminated=0.45s)
+RESULT stop: ssh exit status=255; trigger->ssh-exit=0.04s
+RESULT stop: tunnel stderr lines in the terminal:
+    (none):~# [6noverdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed
+[stop-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-stop.typescript
+[stop-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[stop-tunnel-procs-after] exit=0
+RESULT stop: terminated->ssh-exit=-0.41s
+[deploy-herdr-serve] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-serve.toml
+Accepted.
+Workload ID:   herdr-serve
+Intent key:    workloads/herdr-serve
+Spec digest:   daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-serve
+[deploy-herdr-serve] exit=0
+service herdr-serve Running/Stable alloc=alloc-herdr-serve-0
+[describe-herdr-serve] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-serve-161138.txt
+session serve started host=herdr-serve at 1796141501.605830454 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-serve.typescript
+serve shutdown requested pid=2363778 at 1796141506.695314105
+serve stopped at 1796141507.224548456
+RESULT serve: ssh exit status=255; trigger->ssh-exit=0.03s
+RESULT serve: tunnel stderr lines in the terminal:
+    (none):~# [6noverdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+[serve-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-serve.typescript
+[serve-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[serve-tunnel-procs-after] exit=0
+serve #2 started pid=2364961 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T161124Z-2.log
+serve #2 answering
+[job-list-after-restart] $ cli job list
+[2m2026-12-01T16:11:52.326771Z[0m [33m WARN[0m command not yet wired [3mcommand[0m[2m=[0mJob(List)
+[job-list-after-restart] exit=0
+[ss-ltn-after-serve-restart] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+LISTEN 0      16         127.0.0.1:34559      0.0.0.0:*   
+LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+LISTEN 0      16         127.0.0.1:40943      0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+LISTEN 0      4096            [::]:22            [::]:*   
+[ss-ltn-after-serve-restart] exit=0
+[tunnel-procs-after-serve-restart] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[tunnel-procs-after-serve-restart] exit=0
+    data-files-diff: 4c4
+    data-files-diff: < /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-0.img
+    data-files-diff: ---
+    data-files-diff: > /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-1.img
+[serve-log-new] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T161124Z-2.log
+[deploy-herdr-poweroff] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-poweroff.toml
+Accepted.
+Workload ID:   herdr-poweroff
+Intent key:    workloads/herdr-poweroff
+Spec digest:   e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-poweroff
+[deploy-herdr-poweroff] exit=0
+service herdr-poweroff Running/Stable alloc=alloc-herdr-poweroff-0
+[describe-herdr-poweroff] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-poweroff-161152.txt
+session poweroff started host=herdr-poweroff at 1796141515.771977892 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-poweroff.typescript
+guest poweroff commands typed into the session: poweroff (graceful), then after 15 s poweroff -f
+RESULT poweroff: ssh exit status=255; trigger->ssh-exit=25.01s
+RESULT poweroff: tunnel stderr lines in the terminal:
+    overdrive tunnel: the guest reset the connection
+[poweroff-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-poweroff.typescript
+[poweroff-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[poweroff-tunnel-procs-after] exit=0
+RESULT poweroff: platform-fault lines present? guest-reset=1 allocation-ended=0 serve-gone=0
+[deploy-herdr-guestclose] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-guestclose.toml
+Accepted.
+Workload ID:   herdr-guestclose
+Intent key:    workloads/herdr-guestclose
+Spec digest:   2e165049f2b71ed3a2318ef234d7d456a2540d34700d4994fab942c161a37a23
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-guestclose
+[deploy-herdr-guestclose] exit=0
+service herdr-guestclose Running/Stable alloc=alloc-herdr-guestclose-0
+[describe-herdr-guestclose] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-guestclose-161226.txt
+session guestclose started host=herdr-guestclose at 1796141549.373197040 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-guestclose.typescript
+guest-side close: 'kill $PPID' typed into the session (the sshd session process)
+RESULT guestclose: ssh exit status=255; trigger->ssh-exit=5.98s
+RESULT guestclose: tunnel stderr lines in the terminal:
+    overdrive tunnel: the guest reset the connection
+[guestclose-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-guestclose.typescript
+[guestclose-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[guestclose-tunnel-procs-after] exit=0
+[describe-guestclose-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-guestclose-after.txt
+[deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-box.toml
+Accepted.
+Workload ID:   herdr-box
+Intent key:    workloads/herdr-box
+Spec digest:   ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe herdr-box
+[deploy-herdr-box] exit=0
+service herdr-box Running/Stable alloc=alloc-herdr-box-0
+[describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-box-161240.txt
+old allocation id=alloc-herdr-box-0
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+boot_id before restart: a93d0a7f-4834-4c36-830d-07de7272caab
+[restart] $ cli workload restart herdr-box
+Restarted workload 'herdr-box' with a fresh instance.
+Endpoint: https://127.0.0.1:7644/
+[restart] exit=0
+[describe-box-after-restart] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-box-after-restart.txt
+new allocation id=alloc-herdr-box-1
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+boot_id after restart:  f6838452-c8b8-4826-a399-640a5d6ce504
+RESULT boot_id differs: second session is on the new instance
+[old-alloc-refusal] $ overdrive tunnel herdr-box 22 --alloc alloc-herdr-box-0 </dev/null
+[old-alloc-refusal] exit=1 stdout_bytes=0 stderr: overdrive tunnel: the named allocation is not a Running instance of this workload; run `overdrive workload describe` to list its allocations
+[tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/tunnel-exits.log
+=== E22 capture ends ===
+cleanup begins (rc=0)
+serve shutdown requested pid=2364961 at 1796141571.060611332
+serve stopped at 1796141571.593921441
+[leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+none
+[leftover-tunnel-procs] exit=0
+[leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+none
+[leftover-cloud-hypervisor] exit=0
+[leftover-ss-ltn] $ ss -ltn
+State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+LISTEN 0      4096            [::]:22           [::]:*   
+[leftover-ss-ltn] exit=0
+removed SVM E08-owned materialization from /srv/vm/overdrive-testing/svm-e08
+image cleanup done failed=0

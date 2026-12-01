@@ -1,0 +1,16 @@
+expectation_id: "E21"
+date_utc: "2026-12-01T16:24:29Z"
+overdrive_sha: "22d9a8f52f8259ff73a34faa9cb372c720972d49"
+working_tree_dirty: true
+dst_seed: 1
+harness_sha: "651af980a55db86f0d00b68d5cdc22e1cf23fc96"
+harness_invocation: "verification/harness/run-expectation.sh E21"
+runner_invoked: true
+execution_status: "succeeded"
+execution_substrate: "native-metal"
+executed_in_lima: false
+runner_exit_code: "0"
+anchors: ["docs/feature/operator-tcp-tunnel/feature-delta.md US-OTT-2 acceptance criteria ("`herdr --remote` attach is captured as an EDD expectation on a real image (D10); not a CI test")","docs/feature/operator-tcp-tunnel/feature-delta.md K6; D10 (locked decisions)","docs/product/architecture/adr-0372-the-operator-tunnel-is-a-stdio-only-verb-one-connection-per-process.md","docs/product/journeys/tunnel-into-a-vm-service.yaml step 4"]
+anchor_status: "present"
+# NOTE: 'satisfied' is a HUMAN/auditor verdict written into README.md after
+# adversarial review of the captured evidence below — never auto-stamped here.

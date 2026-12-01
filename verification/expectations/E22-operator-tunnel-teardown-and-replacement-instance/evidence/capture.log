@@ -1,0 +1,1355 @@
+2026-12-01T15:05:22.568Z === E22 capture 20261201T150522Z ===
+2026-12-01T15:05:22.572Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T15:05:22.586Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T15:05:22.594Z [host-uname] exit=0
+2026-12-01T15:05:22.598Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T15:05:22.606Z [host-kernel-release] exit=0
+2026-12-01T15:05:22.609Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T15:05:22.618Z [host-virt] exit=1
+2026-12-01T15:05:22.621Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T15:05:22.631Z [ssh-client-version] exit=0
+2026-12-01T15:05:22.634Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+2026-12-01T15:05:22.918Z [product-build] exit=0
+2026-12-01T15:05:22.923Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T15:05:23.957Z [binary-sha256] exit=0
+2026-12-01T15:05:23.995Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T15:05:26.779Z [image-prepare] exit=0
+2026-12-01T15:05:26.782Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T15:05:26.787Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T15:05:26.792Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T15:05:26.796Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T15:05:26.830Z [host-herdr-sha256] exit=0
+2026-12-01T15:05:26.854Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/ssh_config
+    Host herdr-stop
+      ProxyCommand overdrive tunnel herdr-stop 22
+    
+    Host herdr-serve
+      ProxyCommand overdrive tunnel herdr-serve 22
+    
+    Host herdr-poweroff
+      ProxyCommand overdrive tunnel herdr-poweroff 22
+    
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T15:05:26.859Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:05:26.887Z [host-ss-ltn-baseline] exit=0
+2026-12-01T15:05:26.895Z serve #1 started pid=2203294 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T150522Z-1.log
+2026-12-01T15:05:27.919Z serve #1 answering
+2026-12-01T15:05:27.927Z [deploy-herdr-stop] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/spec-herdr-stop.toml
+    Accepted.
+    Workload ID:   herdr-stop
+    Intent key:    workloads/herdr-stop
+    Spec digest:   844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-stop
+2026-12-01T15:05:27.987Z [deploy-herdr-stop] exit=0
+2026-12-01T15:05:31.262Z service herdr-stop Running/Stable alloc=alloc-herdr-stop-0
+2026-12-01T15:05:31.266Z [describe-herdr-stop] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/describe-herdr-stop-150527.txt
+    Service 'herdr-stop' (kind: Service)
+    Spec digest: 844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-stop-0       Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-stop-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        a1d19d1ea5824ac1a6f243b3041a9c7e
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-stop
+        issuer_serial: 4bf4f2588d8f4ab92fa4838663362ab1
+        not_after:     1796141067.942067415
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137530415
+2026-12-01T15:05:31.284Z session stop started host=herdr-stop at 1796137531.278831305 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/session-stop.typescript
+2026-12-01T15:05:31.296Z [stop-trigger] $ cli job stop herdr-stop
+    Stopped workload 'herdr-stop'.
+    Endpoint: https://127.0.0.1:7644/
+2026-12-01T15:05:31.356Z [stop-trigger] exit=0
+2026-12-01T15:05:31.744Z herdr-stop first observed Terminated at 1796137531.735842314 (trigger->terminated=0.44s)
+2026-12-01T15:05:31.757Z RESULT stop: ssh exit status=255; trigger->ssh-exit=0.04s
+2026-12-01T15:05:31.760Z RESULT stop: tunnel stderr lines in the terminal:
+    overdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed
+2026-12-01T15:05:31.767Z [stop-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/session-stop.typescript
+    Script started on 2026-12-01 15:05:31+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-stop" <not executed on terminal>]
+    echo UP-acdbd1e5-824c-4946-9aa7-e3b67c05d9a5
+    overdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed
+    Connection closed by UNKNOWN port 65535
+    
+    Script done on 2026-12-01 15:05:31+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T15:05:31.772Z [stop-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:05:31.801Z [stop-tunnel-procs-after] exit=0
+2026-12-01T15:05:31.810Z RESULT stop: terminated->ssh-exit=-0.41s
+2026-12-01T15:05:31.817Z [deploy-herdr-serve] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/spec-herdr-serve.toml
+    Accepted.
+    Workload ID:   herdr-serve
+    Intent key:    workloads/herdr-serve
+    Spec digest:   daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-serve
+2026-12-01T15:05:31.880Z [deploy-herdr-serve] exit=0
+2026-12-01T15:05:35.157Z service herdr-serve Running/Stable alloc=alloc-herdr-serve-0
+2026-12-01T15:05:35.162Z [describe-herdr-serve] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/describe-herdr-serve-150531.txt
+    Service 'herdr-serve' (kind: Service)
+    Spec digest: daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-serve-0      Running      0          (c=31,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-serve-0: 100.95.0.3
+    VIP:           10.96.0.3
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        ee88922b4270761539798adc0b0c9d02
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-serve
+        issuer_serial: 4bf4f2588d8f4ab92fa4838663362ab1
+        not_after:     1796141071.830996274
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137534297
+2026-12-01T15:05:35.177Z session serve started host=herdr-serve at 1796137535.171945496 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/session-serve.typescript
+2026-12-01T15:05:35.195Z serve shutdown requested pid=2203294 at 1796137535.191199042
+2026-12-01T15:05:35.831Z serve stopped at 1796137535.826853695
+2026-12-01T15:05:35.846Z RESULT serve: ssh exit status=255; trigger->ssh-exit=0.03s
+2026-12-01T15:05:35.851Z RESULT serve: tunnel stderr lines in the terminal:
+    overdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+2026-12-01T15:05:35.858Z [serve-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/session-serve.typescript
+    Script started on 2026-12-01 15:05:35+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-serve" <not executed on terminal>]
+    echo UP-acdbd1e5-824c-4946-9aa7-e3b67c05d9a5
+    overdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+    Connection closed by UNKNOWN port 65535
+    
+    Script done on 2026-12-01 15:05:35+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T15:05:35.863Z [serve-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:05:35.895Z [serve-tunnel-procs-after] exit=0
+2026-12-01T15:05:35.899Z serve #2 started pid=2204120 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T150522Z-2.log
+2026-12-01T15:05:35.911Z serve #2 answering
+2026-12-01T15:05:40.920Z [job-list-after-restart] $ cli job list
+    [2m2026-12-01T15:05:40.930482Z[0m [33m WARN[0m command not yet wired [3mcommand[0m[2m=[0mJob(List)
+2026-12-01T15:05:40.936Z [job-list-after-restart] exit=0
+2026-12-01T15:05:40.939Z [ss-ltn-after-serve-restart] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:41021      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:45109      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:05:40.968Z [ss-ltn-after-serve-restart] exit=0
+2026-12-01T15:05:40.972Z [tunnel-procs-after-serve-restart] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:05:41.198Z [tunnel-procs-after-serve-restart] exit=0
+    data-files-diff: 4c4
+    data-files-diff: < /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-0.img
+    data-files-diff: ---
+    data-files-diff: > /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-1.img
+2026-12-01T15:05:41.156Z [serve-log-new] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T150522Z-2.log
+    Joined session keyring: 1064746664
+    [2m2026-12-01T15:05:36.213665Z[0m [32m INFO[0m no labelled volume partition; volumes are refused at launch
+    [2m2026-12-01T15:05:36.271488Z[0m [33m WARN[0m The map SERVICE_MAP is of type BPF_MAP_TYPE_HASH_OF_MAPS which is currently unsupported in Aya, use `allow_unsupported_maps()` to load it anyways
+    [2m2026-12-01T15:05:36.293603Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"vm_reclamation" [3mtransition[0m[2m=[0m"started"
+    [2m2026-12-01T15:05:36.294799Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"vm_reclamation" [3mtransition[0m[2m=[0m"completed"
+    [2m2026-12-01T15:05:36.294813Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"stale_sweep" [3mtransition[0m[2m=[0m"started"
+    [2m2026-12-01T15:05:36.294825Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"stale_sweep" [3mtransition[0m[2m=[0m"completed"
+    [2m2026-12-01T15:05:36.626573Z[0m [32m INFO[0m [3mpermits[0m[2m=[0m333824 [3mnofile_soft[0m[2m=[0m1048576 [3mreserve[0m[2m=[0m380928
+    [2m2026-12-01T15:05:36.627184Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m0 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.627225Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m1 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.627347Z[0m [32m INFO[0m control plane listening [3mendpoint[0m[2m=[0mhttps://127.0.0.1:7644/
+    [2m2026-12-01T15:05:36.629370Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m2 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m3 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.629513Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m1 [3melapsed_ms[0m[2m=[0m2 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.629546Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m3 [3mqueue_ms[0m[2m=[0m2 [3mactive[0m[2m=[0m3 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.629577Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m0 [3melapsed_ms[0m[2m=[0m2 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.629600Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m4 [3mqueue_ms[0m[2m=[0m2 [3mactive[0m[2m=[0m3 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.629793Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/2319945149991676920 [3mtick[0m[2m=[0m5 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.630062Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m2 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.630115Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m6 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.630383Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m3 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.630427Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m7 [3mqueue_ms[0m[2m=[0m3 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.630617Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m4 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.630653Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m8 [3mqueue_ms[0m[2m=[0m3 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.630888Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/2319945149991676920 [3mtick[0m[2m=[0m5 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.631073Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m6 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.631755Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m7 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.631805Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m9 [3mqueue_ms[0m[2m=[0m4 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.632697Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mvm-reclamation [3mtarget[0m[2m=[0mnode/local [3mtick[0m[2m=[0m10 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m3 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.633377Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m9 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.635912Z[0m [32m INFO[0m creating VMM [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T15:05:36.636067Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mvm-reclamation [3mtarget[0m[2m=[0mnode/local [3mtick[0m[2m=[0m10 [3melapsed_ms[0m[2m=[0m3 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.636311Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m11 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:36.636967Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m11 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:36.654721Z[0m [32m INFO[0m VMM created [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mpid[0m[2m=[0m2204197
+    [2m2026-12-01T15:05:38.063239Z[0m [32m INFO[0m VM READY accepted [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T15:05:38.072286Z[0m [32m INFO[0m installed allocation mTLS intercept [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mdriver[0m[2m=[0mVm
+    [2m2026-12-01T15:05:38.072477Z[0m [32m INFO[0m released guest EXEC after intercept install [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T15:05:38.072770Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m8 [3melapsed_ms[0m[2m=[0m1442 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:38.072825Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m12 [3mqueue_ms[0m[2m=[0m1445 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:38.074424Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m13 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:38.074567Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m12 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:38.074595Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m14 [3mqueue_ms[0m[2m=[0m1441 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:38.106264Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m13 [3melapsed_ms[0m[2m=[0m31 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:38.106344Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m15 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:38.106735Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m14 [3melapsed_ms[0m[2m=[0m32 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:38.106784Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m16 [3mqueue_ms[0m[2m=[0m1473 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:38.107539Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m15 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:38.108260Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m16 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:38.108303Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m17 [3mqueue_ms[0m[2m=[0m33 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:38.108872Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m17 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:39.082760Z[0m [32m INFO[0m [3mcid[0m[2m=[0m16777218 [3mflow[0m[2m=[0m2147483649 [3mpurpose[0m[2m=[0m"probe" [3mresult[0m[2m=[0mOk(GuestStream { target: 100.95.0.2:22, io: OwnerObservedStream { hold: OwnerDialHold { flow: FlowId(2147483649), .. }, stream: GuestStream { target: 100.95.0.2:22, io: HostGuestStream { inner: HostStreamInner { flow: FlowId(2147483649), watch: ForwardId(8), .. }, host_shut: false } } } })
+    [2m2026-12-01T15:05:39.082868Z[0m [32m INFO[0m [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mcid[0m[2m=[0m16777218 [3mkind[0m[2m=[0m"host_dial" [3mcause[0m[2m=[0m"stream_dropped"
+    [2m2026-12-01T15:05:39.089037Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m18 [3mqueue_ms[0m[2m=[0m980 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:39.090710Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m18 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:39.090789Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m19 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:39.091730Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m20 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:39.091877Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m19 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:39.091905Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m21 [3mqueue_ms[0m[2m=[0m1 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:39.124957Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m20 [3melapsed_ms[0m[2m=[0m33 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:39.125038Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m22 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:39.125446Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m21 [3melapsed_ms[0m[2m=[0m33 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:39.125504Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m23 [3mqueue_ms[0m[2m=[0m34 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:39.126103Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m22 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:39.126717Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m23 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:05:39.126764Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m24 [3mqueue_ms[0m[2m=[0m34 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:05:39.127324Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m24 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+2026-12-01T15:05:41.240Z [deploy-herdr-poweroff] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/spec-herdr-poweroff.toml
+    Accepted.
+    Workload ID:   herdr-poweroff
+    Intent key:    workloads/herdr-poweroff
+    Spec digest:   e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-poweroff
+2026-12-01T15:05:41.445Z [deploy-herdr-poweroff] exit=0
+2026-12-01T15:05:44.316Z service herdr-poweroff Running/Stable alloc=alloc-herdr-poweroff-0
+2026-12-01T15:05:44.320Z [describe-herdr-poweroff] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/describe-herdr-poweroff-150541.txt
+    Service 'herdr-poweroff' (kind: Service)
+    Spec digest: e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-poweroff-0   Running      0          (c=33,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-poweroff-0: 100.95.0.3
+    VIP:           10.96.0.4
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        8adb6f91a7e5514edf60a5df2898b30c
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-poweroff
+        issuer_serial: 4bf4f2588d8f4ab92fa4838663362ab1
+        not_after:     1796141081.038425387
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137543466
+2026-12-01T15:05:44.335Z session poweroff started host=herdr-poweroff at 1796137544.330218241 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/session-poweroff.typescript
+2026-12-01T15:05:44.343Z guest poweroff command typed into the session: poweroff -f
+2026-12-01T15:05:50.487Z RESULT poweroff: ssh exit status=255; trigger->ssh-exit=6.06s
+2026-12-01T15:05:50.490Z RESULT poweroff: tunnel stderr lines in the terminal:
+    overdrive tunnel: the guest reset the connection
+2026-12-01T15:05:50.497Z [poweroff-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/session-poweroff.typescript
+    Script started on 2026-12-01 15:05:44+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-poweroff" <not executed on terminal>]
+    echo UP-$(cat /proc/sys/kernel/random/boot_id)
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    echo UP-$(cat /proc/sys/kernel/random/boot_id)
+    (none):~# echo UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-0395c052-84b3-468e-b8fb-1c4fb3a10de9
+    (none):~# [6npoweroff -f
+    overdrive tunnel: the guest reset the connection
+    Connection to herdr-poweroff closed by remote host.
+    Connection to herdr-poweroff closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 15:05:50+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T15:05:50.501Z [poweroff-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:05:50.531Z [poweroff-tunnel-procs-after] exit=0
+2026-12-01T15:05:50.539Z RESULT poweroff: platform-fault lines present? guest-reset=1 allocation-ended=0 serve-gone=0
+2026-12-01T15:05:50.544Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T15:05:50.604Z [deploy-herdr-box] exit=0
+2026-12-01T15:05:53.890Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T15:05:53.895Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/describe-herdr-box-150550.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=65,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.5
+    VIP:           10.96.0.5
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        845a817a89031e1a9140c10a500e639f
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 4bf4f2588d8f4ab92fa4838663362ab1
+        not_after:     1796141090.560867124
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137553035
+2026-12-01T15:05:53.965Z old allocation id=alloc-herdr-box-0
+2026-12-01T15:05:54.165Z boot_id before restart: ffbec755-882e-489f-a3ca-dc4375a3cc86
+2026-12-01T15:05:54.169Z [restart] $ cli workload restart herdr-box
+    Restarted workload 'herdr-box' with a fresh instance.
+    Endpoint: https://127.0.0.1:7644/
+2026-12-01T15:05:54.234Z [restart] exit=0
+2026-12-01T15:05:57.500Z [describe-box-after-restart] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/describe-box-after-restart.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Terminated   0          (c=72,w=local)      
+        reason: stopped
+    alloc-herdr-box-1        Running      0          (c=84,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.5
+      alloc-herdr-box-1: 100.95.0.6
+    VIP:           10.96.0.5
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        fd1d3d94b521a6bb75399271787e1a2a
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 4bf4f2588d8f4ab92fa4838663362ab1
+        not_after:     1796141094.257332397
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137553035
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137556716
+2026-12-01T15:05:57.506Z new allocation id=alloc-herdr-box-1
+2026-12-01T15:05:57.736Z boot_id after restart:  4942ad89-644c-4162-b9b5-9e404030389d
+2026-12-01T15:05:57.742Z RESULT boot_id differs: second session is on the new instance
+2026-12-01T15:05:57.747Z [old-alloc-refusal] $ overdrive tunnel herdr-box 22 --alloc alloc-herdr-box-0 </dev/null
+2026-12-01T15:05:57.771Z [old-alloc-refusal] exit=1 stdout_bytes=0 stderr: overdrive tunnel: the named allocation is not a Running instance of this workload; run `overdrive workload describe` to list its allocations
+2026-12-01T15:05:57.774Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T150522Z/tunnel-exits.log
+    2026-12-01T15:05:31.312Z tunnel-exit pid=2203630 argv=tunnel herdr-stop 22 rc=1
+    2026-12-01T15:05:35.199Z tunnel-exit pid=2204026 argv=tunnel herdr-serve 22 rc=1
+    2026-12-01T15:05:50.388Z tunnel-exit pid=2204679 argv=tunnel herdr-poweroff 22 rc=1
+    2026-12-01T15:05:54.164Z tunnel-exit pid=2205473 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T15:05:57.737Z tunnel-exit pid=2205859 argv=tunnel herdr-box 22 rc=129
+2026-12-01T15:05:57.779Z === E22 capture ends ===
+2026-12-01T15:05:57.783Z cleanup begins (rc=0)
+2026-12-01T15:06:00.959Z serve shutdown requested pid=2204120 at 1796137560.953956758
+2026-12-01T15:06:01.388Z serve stopped at 1796137561.382367956
+2026-12-01T15:06:01.396Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:06:01.428Z [leftover-tunnel-procs] exit=0
+2026-12-01T15:06:01.432Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T15:06:01.462Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T15:06:01.466Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:06:01.495Z [leftover-ss-ltn] exit=0
+2026-12-01T15:06:01.547Z image cleanup done failed=0
+2026-12-01T15:18:02.428Z === E22 capture 20261201T151802Z ===
+2026-12-01T15:18:02.431Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T15:18:02.445Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T15:18:02.453Z [host-uname] exit=0
+2026-12-01T15:18:02.456Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T15:18:02.465Z [host-kernel-release] exit=0
+2026-12-01T15:18:02.468Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T15:18:02.477Z [host-virt] exit=1
+2026-12-01T15:18:02.480Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T15:18:02.491Z [ssh-client-version] exit=0
+2026-12-01T15:18:02.494Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+2026-12-01T15:18:02.772Z [product-build] exit=0
+2026-12-01T15:18:02.775Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T15:18:02.929Z [binary-sha256] exit=0
+2026-12-01T15:18:02.933Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T15:18:06.541Z [image-prepare] exit=0
+2026-12-01T15:18:06.545Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T15:18:06.550Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T15:18:06.555Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T15:18:06.562Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T15:18:06.597Z [host-herdr-sha256] exit=0
+2026-12-01T15:18:06.622Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/ssh_config
+    Host herdr-stop
+      ProxyCommand overdrive tunnel herdr-stop 22
+    
+    Host herdr-serve
+      ProxyCommand overdrive tunnel herdr-serve 22
+    
+    Host herdr-poweroff
+      ProxyCommand overdrive tunnel herdr-poweroff 22
+    
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T15:18:06.627Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:18:06.658Z [host-ss-ltn-baseline] exit=0
+2026-12-01T15:18:06.665Z serve #1 started pid=2234163 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T151802Z-1.log
+2026-12-01T15:18:07.689Z serve #1 answering
+2026-12-01T15:18:07.696Z [deploy-herdr-stop] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/spec-herdr-stop.toml
+    Accepted.
+    Workload ID:   herdr-stop
+    Intent key:    workloads/herdr-stop
+    Spec digest:   844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-stop
+2026-12-01T15:18:07.757Z [deploy-herdr-stop] exit=0
+2026-12-01T15:18:11.248Z service herdr-stop Running/Stable alloc=alloc-herdr-stop-0
+2026-12-01T15:18:11.282Z [describe-herdr-stop] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/describe-herdr-stop-151807.txt
+    Service 'herdr-stop' (kind: Service)
+    Spec digest: 844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-stop-0       Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-stop-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        6a53abb4e31a0b8eaf400a8249dddca4
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-stop
+        issuer_serial: 9e03026a68f64adf5da32e12ff8e4e7f
+        not_after:     1796141827.711509900
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138290149
+2026-12-01T15:18:11.400Z session stop started host=herdr-stop at 1796138291.036182881 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/session-stop.typescript
+2026-12-01T15:18:16.119Z [stop-trigger] $ cli job stop herdr-stop
+    Stopped workload 'herdr-stop'.
+    Endpoint: https://127.0.0.1:7644/
+2026-12-01T15:18:16.182Z [stop-trigger] exit=0
+2026-12-01T15:18:16.576Z herdr-stop first observed Terminated at 1796138296.567347569 (trigger->terminated=0.45s)
+2026-12-01T15:18:16.590Z RESULT stop: ssh exit status=255; trigger->ssh-exit=0.05s
+2026-12-01T15:18:16.595Z RESULT stop: tunnel stderr lines in the terminal:
+    (none):~# [6noverdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed
+2026-12-01T15:18:16.602Z [stop-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/session-stop.typescript
+    Script started on 2026-12-01 15:18:11+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-stop" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    (none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-9988bbab-6700-4331-95a8-bd574c994322
+    (none):~# [6noverdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed
+    Connection to herdr-stop closed by remote host.
+    Connection to herdr-stop closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 15:18:16+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T15:18:16.610Z [stop-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:18:16.642Z [stop-tunnel-procs-after] exit=0
+2026-12-01T15:18:16.652Z RESULT stop: terminated->ssh-exit=-0.41s
+2026-12-01T15:18:16.658Z [deploy-herdr-serve] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/spec-herdr-serve.toml
+    Accepted.
+    Workload ID:   herdr-serve
+    Intent key:    workloads/herdr-serve
+    Spec digest:   daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-serve
+2026-12-01T15:18:16.718Z [deploy-herdr-serve] exit=0
+2026-12-01T15:18:19.989Z service herdr-serve Running/Stable alloc=alloc-herdr-serve-0
+2026-12-01T15:18:19.993Z [describe-herdr-serve] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/describe-herdr-serve-151816.txt
+    Service 'herdr-serve' (kind: Service)
+    Spec digest: daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-serve-0      Running      0          (c=31,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-serve-0: 100.95.0.3
+    VIP:           10.96.0.3
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        980b07ae48caec4536db47d8276ac5f7
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-serve
+        issuer_serial: 9e03026a68f64adf5da32e12ff8e4e7f
+        not_after:     1796141836.672437443
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138299133
+2026-12-01T15:18:20.685Z session serve started host=herdr-serve at 1796138300.002769346 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/session-serve.typescript
+2026-12-01T15:18:25.892Z serve shutdown requested pid=2234163 at 1796138305.085105799
+2026-12-01T15:18:25.623Z serve stopped at 1796138305.616467349
+2026-12-01T15:18:25.638Z RESULT serve: ssh exit status=255; trigger->ssh-exit=0.03s
+2026-12-01T15:18:25.642Z RESULT serve: tunnel stderr lines in the terminal:
+    (none):~# [6noverdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+2026-12-01T15:18:25.649Z [serve-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/session-serve.typescript
+    Script started on 2026-12-01 15:18:20+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-serve" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    (none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-44d02607-a071-4e49-aff9-d80119a355c8
+    (none):~# [6noverdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+    Connection to herdr-serve closed by remote host.
+    Connection to herdr-serve closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 15:18:25+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T15:18:25.656Z [serve-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:18:25.690Z [serve-tunnel-procs-after] exit=0
+2026-12-01T15:18:25.694Z serve #2 started pid=2235720 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T151802Z-2.log
+2026-12-01T15:18:25.707Z serve #2 answering
+2026-12-01T15:18:30.714Z [job-list-after-restart] $ cli job list
+    [2m2026-12-01T15:18:30.724685Z[0m [33m WARN[0m command not yet wired [3mcommand[0m[2m=[0mJob(List)
+2026-12-01T15:18:30.732Z [job-list-after-restart] exit=0
+2026-12-01T15:18:30.735Z [ss-ltn-after-serve-restart] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:37101      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:39229      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:18:30.765Z [ss-ltn-after-serve-restart] exit=0
+2026-12-01T15:18:30.769Z [tunnel-procs-after-serve-restart] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:18:30.801Z [tunnel-procs-after-serve-restart] exit=0
+    data-files-diff: 4c4
+    data-files-diff: < /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-0.img
+    data-files-diff: ---
+    data-files-diff: > /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-1.img
+2026-12-01T15:18:30.813Z [serve-log-new] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T151802Z-2.log
+    Joined session keyring: 1002490145
+    [2m2026-12-01T15:18:25.996500Z[0m [32m INFO[0m no labelled volume partition; volumes are refused at launch
+    [2m2026-12-01T15:18:26.054156Z[0m [33m WARN[0m The map SERVICE_MAP is of type BPF_MAP_TYPE_HASH_OF_MAPS which is currently unsupported in Aya, use `allow_unsupported_maps()` to load it anyways
+    [2m2026-12-01T15:18:26.079204Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"vm_reclamation" [3mtransition[0m[2m=[0m"started"
+    [2m2026-12-01T15:18:26.080281Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"vm_reclamation" [3mtransition[0m[2m=[0m"completed"
+    [2m2026-12-01T15:18:26.080295Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"stale_sweep" [3mtransition[0m[2m=[0m"started"
+    [2m2026-12-01T15:18:26.080309Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"stale_sweep" [3mtransition[0m[2m=[0m"completed"
+    [2m2026-12-01T15:18:26.400312Z[0m [32m INFO[0m [3mpermits[0m[2m=[0m333824 [3mnofile_soft[0m[2m=[0m1048576 [3mreserve[0m[2m=[0m380928
+    [2m2026-12-01T15:18:26.400971Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m0 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.401084Z[0m [32m INFO[0m control plane listening [3mendpoint[0m[2m=[0mhttps://127.0.0.1:7644/
+    [2m2026-12-01T15:18:26.401145Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m1 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.402646Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m2 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m3 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.402696Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/2319945149991676920 [3mtick[0m[2m=[0m3 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.402981Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m0 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.403022Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m4 [3mqueue_ms[0m[2m=[0m2 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.403496Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m1 [3melapsed_ms[0m[2m=[0m2 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.403589Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m5 [3mqueue_ms[0m[2m=[0m2 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.403898Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m2 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.403940Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m6 [3mqueue_ms[0m[2m=[0m1 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.404081Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/2319945149991676920 [3mtick[0m[2m=[0m3 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.404304Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m4 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.404380Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m7 [3mqueue_ms[0m[2m=[0m3 [3mactive[0m[2m=[0m3 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.404700Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mvm-reclamation [3mtarget[0m[2m=[0mnode/local [3mtick[0m[2m=[0m8 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.404816Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m5 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.404842Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m9 [3mqueue_ms[0m[2m=[0m3 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.405079Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m6 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.408574Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mvm-reclamation [3mtarget[0m[2m=[0mnode/local [3mtick[0m[2m=[0m8 [3melapsed_ms[0m[2m=[0m3 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.408832Z[0m [32m INFO[0m creating VMM [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T15:18:26.409339Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m9 [3melapsed_ms[0m[2m=[0m4 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.409528Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m10 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:26.410132Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m10 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:26.426812Z[0m [32m INFO[0m VMM created [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mpid[0m[2m=[0m2235811
+    [2m2026-12-01T15:18:27.846000Z[0m [32m INFO[0m VM READY accepted [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T15:18:27.856016Z[0m [32m INFO[0m installed allocation mTLS intercept [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mdriver[0m[2m=[0mVm
+    [2m2026-12-01T15:18:27.856322Z[0m [32m INFO[0m released guest EXEC after intercept install [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T15:18:27.856618Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m7 [3melapsed_ms[0m[2m=[0m1452 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:27.856662Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m11 [3mqueue_ms[0m[2m=[0m1455 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:27.858401Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m12 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:27.858542Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m11 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:27.858579Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m13 [3mqueue_ms[0m[2m=[0m1452 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:27.891420Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m12 [3melapsed_ms[0m[2m=[0m32 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:27.891505Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m14 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:27.891924Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m13 [3melapsed_ms[0m[2m=[0m33 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:27.891967Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m15 [3mqueue_ms[0m[2m=[0m1485 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:27.892629Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m14 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:27.893635Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m15 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:27.893682Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m16 [3mqueue_ms[0m[2m=[0m35 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:27.894375Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m16 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:28.863383Z[0m [32m INFO[0m [3mcid[0m[2m=[0m16777218 [3mflow[0m[2m=[0m2147483649 [3mpurpose[0m[2m=[0m"probe" [3mresult[0m[2m=[0mOk(GuestStream { target: 100.95.0.2:22, io: OwnerObservedStream { hold: OwnerDialHold { flow: FlowId(2147483649), .. }, stream: GuestStream { target: 100.95.0.2:22, io: HostGuestStream { inner: HostStreamInner { flow: FlowId(2147483649), watch: ForwardId(8), .. }, host_shut: false } } } })
+    [2m2026-12-01T15:18:28.863500Z[0m [32m INFO[0m [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mcid[0m[2m=[0m16777218 [3mkind[0m[2m=[0m"host_dial" [3mcause[0m[2m=[0m"stream_dropped"
+    [2m2026-12-01T15:18:28.870248Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m17 [3mqueue_ms[0m[2m=[0m975 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:28.872001Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m17 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:28.872049Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m18 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:28.872962Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m19 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:28.873099Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m18 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:28.873128Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m20 [3mqueue_ms[0m[2m=[0m1 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:28.904916Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m19 [3melapsed_ms[0m[2m=[0m31 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:28.904989Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m21 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:28.905392Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m20 [3melapsed_ms[0m[2m=[0m32 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:28.905451Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m22 [3mqueue_ms[0m[2m=[0m33 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:28.906048Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m21 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:28.906776Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m22 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T15:18:28.906829Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m23 [3mqueue_ms[0m[2m=[0m33 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T15:18:28.907499Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m23 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+2026-12-01T15:18:30.821Z [deploy-herdr-poweroff] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/spec-herdr-poweroff.toml
+    Accepted.
+    Workload ID:   herdr-poweroff
+    Intent key:    workloads/herdr-poweroff
+    Spec digest:   e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-poweroff
+2026-12-01T15:18:30.883Z [deploy-herdr-poweroff] exit=0
+2026-12-01T15:18:34.155Z service herdr-poweroff Running/Stable alloc=alloc-herdr-poweroff-0
+2026-12-01T15:18:34.161Z [describe-herdr-poweroff] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/describe-herdr-poweroff-151830.txt
+    Service 'herdr-poweroff' (kind: Service)
+    Spec digest: e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-poweroff-0   Running      0          (c=32,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-poweroff-0: 100.95.0.3
+    VIP:           10.96.0.4
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        6da3caf3da7e7982ab7857c52ae54587
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-poweroff
+        issuer_serial: 9e03026a68f64adf5da32e12ff8e4e7f
+        not_after:     1796141850.835280172
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138313279
+2026-12-01T15:18:34.174Z session poweroff started host=herdr-poweroff at 1796138314.170067865 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/session-poweroff.typescript
+2026-12-01T15:18:39.251Z guest poweroff commands typed into the session: poweroff (graceful), then after 15 s poweroff -f
+2026-12-01T15:19:04.383Z RESULT poweroff: ssh exit status=255; trigger->ssh-exit=25.00s
+2026-12-01T15:19:04.386Z RESULT poweroff: tunnel stderr lines in the terminal:
+    overdrive tunnel: the guest reset the connection
+2026-12-01T15:19:04.395Z [poweroff-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/session-poweroff.typescript
+    Script started on 2026-12-01 15:18:34+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-poweroff" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    (none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-4ab77076-e0ce-4358-9f9b-c113d5aa8af5
+    (none):~# [6npoweroff
+    (none):~# [6necho STILL-ALIVE-AFTER-PLAIN-POWEROFF
+    STILL-ALIVE-AFTER-PLAIN-POWEROFF
+    (none):~# [6npoweroff -f
+    overdrive tunnel: the guest reset the connection
+    Connection to herdr-poweroff closed by remote host.
+    Connection to herdr-poweroff closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 15:19:04+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T15:19:04.401Z [poweroff-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:19:04.434Z [poweroff-tunnel-procs-after] exit=0
+2026-12-01T15:19:04.442Z RESULT poweroff: platform-fault lines present? guest-reset=1 allocation-ended=0 serve-gone=0
+2026-12-01T15:19:04.447Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T15:19:04.468Z [deploy-herdr-box] exit=0
+2026-12-01T15:19:07.743Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T15:19:07.747Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/describe-herdr-box-151904.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=76,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.5
+    VIP:           10.96.0.5
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        011589126a611e3c9f0b14ff2421aac6
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 9e03026a68f64adf5da32e12ff8e4e7f
+        not_after:     1796141884.461273905
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138346987
+2026-12-01T15:19:07.818Z old allocation id=alloc-herdr-box-0
+2026-12-01T15:19:08.443Z boot_id before restart: bd467b3d-0e49-4e28-a2b6-99a92c44f096
+2026-12-01T15:19:08.495Z [restart] $ cli workload restart herdr-box
+    Restarted workload 'herdr-box' with a fresh instance.
+    Endpoint: https://127.0.0.1:7644/
+2026-12-01T15:19:08.682Z [restart] exit=0
+2026-12-01T15:19:11.297Z [describe-box-after-restart] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/describe-box-after-restart.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Terminated   0          (c=83,w=local)      
+        reason: stopped
+    alloc-herdr-box-1        Running      0          (c=95,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.5
+      alloc-herdr-box-1: 100.95.0.6
+    VIP:           10.96.0.5
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        dab5b1e3695cf1eec953f9cf3ca568d2
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 9e03026a68f64adf5da32e12ff8e4e7f
+        not_after:     1796141888.152785995
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138346987
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138350619
+2026-12-01T15:19:11.304Z new allocation id=alloc-herdr-box-1
+2026-12-01T15:19:11.535Z boot_id after restart:  2d37d3a4-f9f7-42eb-b2d3-f96d788932ab
+2026-12-01T15:19:11.540Z RESULT boot_id differs: second session is on the new instance
+2026-12-01T15:19:11.545Z [old-alloc-refusal] $ overdrive tunnel herdr-box 22 --alloc alloc-herdr-box-0 </dev/null
+2026-12-01T15:19:11.568Z [old-alloc-refusal] exit=1 stdout_bytes=0 stderr: overdrive tunnel: the named allocation is not a Running instance of this workload; run `overdrive workload describe` to list its allocations
+2026-12-01T15:19:11.572Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T151802Z/tunnel-exits.log
+    2026-12-01T15:18:16.141Z tunnel-exit pid=2234585 argv=tunnel herdr-stop 22 rc=1
+    2026-12-01T15:18:25.950Z tunnel-exit pid=2235334 argv=tunnel herdr-serve 22 rc=1
+    2026-12-01T15:19:04.231Z tunnel-exit pid=2236444 argv=tunnel herdr-poweroff 22 rc=1
+    2026-12-01T15:19:08.431Z tunnel-exit pid=2238748 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T15:19:11.536Z tunnel-exit pid=2239136 argv=tunnel herdr-box 22 rc=129
+2026-12-01T15:19:11.577Z === E22 capture ends ===
+2026-12-01T15:19:11.580Z cleanup begins (rc=0)
+2026-12-01T15:19:14.798Z serve shutdown requested pid=2235720 at 1796138354.793076111
+2026-12-01T15:19:15.330Z serve stopped at 1796138355.325318779
+2026-12-01T15:19:15.339Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:19:15.374Z [leftover-tunnel-procs] exit=0
+2026-12-01T15:19:15.378Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T15:19:15.410Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T15:19:15.414Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:19:15.445Z [leftover-ss-ltn] exit=0
+2026-12-01T15:19:15.496Z image cleanup done failed=0
+2026-12-01T16:11:24.958Z === E22 capture 20261201T161124Z ===
+2026-12-01T16:11:24.989Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T16:11:24.110Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T16:11:24.119Z [host-uname] exit=0
+2026-12-01T16:11:24.122Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T16:11:24.130Z [host-kernel-release] exit=0
+2026-12-01T16:11:24.133Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T16:11:24.141Z [host-virt] exit=1
+2026-12-01T16:11:24.145Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T16:11:24.154Z [ssh-client-version] exit=0
+2026-12-01T16:11:24.158Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+2026-12-01T16:11:24.429Z [product-build] exit=0
+2026-12-01T16:11:24.434Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T16:11:24.587Z [binary-sha256] exit=0
+2026-12-01T16:11:24.591Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T16:11:28.146Z [image-prepare] exit=0
+2026-12-01T16:11:28.150Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T16:11:28.156Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T16:11:28.161Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T16:11:28.168Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T16:11:28.203Z [host-herdr-sha256] exit=0
+2026-12-01T16:11:28.231Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/ssh_config
+    Host herdr-stop
+      ProxyCommand overdrive tunnel herdr-stop 22
+    
+    Host herdr-serve
+      ProxyCommand overdrive tunnel herdr-serve 22
+    
+    Host herdr-poweroff
+      ProxyCommand overdrive tunnel herdr-poweroff 22
+    
+    Host herdr-guestclose
+      ProxyCommand overdrive tunnel herdr-guestclose 22
+    
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T16:11:28.236Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T16:11:28.262Z [host-ss-ltn-baseline] exit=0
+2026-12-01T16:11:28.269Z serve #1 started pid=2363778 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T161124Z-1.log
+2026-12-01T16:11:29.291Z serve #1 answering
+2026-12-01T16:11:29.298Z [deploy-herdr-stop] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-stop.toml
+    Accepted.
+    Workload ID:   herdr-stop
+    Intent key:    workloads/herdr-stop
+    Spec digest:   844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-stop
+2026-12-01T16:11:29.362Z [deploy-herdr-stop] exit=0
+2026-12-01T16:11:32.639Z service herdr-stop Running/Stable alloc=alloc-herdr-stop-0
+2026-12-01T16:11:32.643Z [describe-herdr-stop] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-stop-161129.txt
+    Service 'herdr-stop' (kind: Service)
+    Spec digest: 844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-stop-0       Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-stop-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        ed0474ff918044a3d8dc305bd7e25a2b
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-stop
+        issuer_serial: 03b98972bde053f41421be9ae74f803b
+        not_after:     1796145029.315711641
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141491790
+2026-12-01T16:11:32.658Z session stop started host=herdr-stop at 1796141492.654404813 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-stop.typescript
+2026-12-01T16:11:37.735Z [stop-trigger] $ cli job stop herdr-stop
+    Stopped workload 'herdr-stop'.
+    Endpoint: https://127.0.0.1:7644/
+2026-12-01T16:11:37.795Z [stop-trigger] exit=0
+2026-12-01T16:11:38.185Z herdr-stop first observed Terminated at 1796141498.177089601 (trigger->terminated=0.45s)
+2026-12-01T16:11:38.197Z RESULT stop: ssh exit status=255; trigger->ssh-exit=0.04s
+2026-12-01T16:11:38.200Z RESULT stop: tunnel stderr lines in the terminal:
+    (none):~# [6noverdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed
+2026-12-01T16:11:38.207Z [stop-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-stop.typescript
+    Script started on 2026-12-01 16:11:32+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-stop" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    (none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-54142085-adc3-4055-bd59-d078666a8fdb
+    (none):~# [6noverdrive tunnel: the instance was stopped, replaced, or its guest network was paused by the node; connection closed
+    Connection to herdr-stop closed by remote host.
+    Connection to herdr-stop closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 16:11:37+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T16:11:38.212Z [stop-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:11:38.243Z [stop-tunnel-procs-after] exit=0
+2026-12-01T16:11:38.252Z RESULT stop: terminated->ssh-exit=-0.41s
+2026-12-01T16:11:38.257Z [deploy-herdr-serve] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-serve.toml
+    Accepted.
+    Workload ID:   herdr-serve
+    Intent key:    workloads/herdr-serve
+    Spec digest:   daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-serve
+2026-12-01T16:11:38.318Z [deploy-herdr-serve] exit=0
+2026-12-01T16:11:41.592Z service herdr-serve Running/Stable alloc=alloc-herdr-serve-0
+2026-12-01T16:11:41.595Z [describe-herdr-serve] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-serve-161138.txt
+    Service 'herdr-serve' (kind: Service)
+    Spec digest: daa7f97f1ffa2a1ee3ea1a3ff8b0fd33dd7f6cc298f93d8770ff2f5cd1fdb8bd
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-serve-0      Running      0          (c=31,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-serve-0: 100.95.0.3
+    VIP:           10.96.0.3
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        36fa2fd7d70c37b94604efdfa2e7d197
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-serve
+        issuer_serial: 03b98972bde053f41421be9ae74f803b
+        not_after:     1796145038.271457889
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141500726
+2026-12-01T16:11:41.610Z session serve started host=herdr-serve at 1796141501.605830454 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-serve.typescript
+2026-12-01T16:11:46.699Z serve shutdown requested pid=2363778 at 1796141506.695314105
+2026-12-01T16:11:47.229Z serve stopped at 1796141507.224548456
+2026-12-01T16:11:47.247Z RESULT serve: ssh exit status=255; trigger->ssh-exit=0.03s
+2026-12-01T16:11:47.250Z RESULT serve: tunnel stderr lines in the terminal:
+    (none):~# [6noverdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+2026-12-01T16:11:47.257Z [serve-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-serve.typescript
+    Script started on 2026-12-01 16:11:41+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-serve" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    (none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-c43c57fa-fbc0-4ca3-9585-93444f9a526f
+    (none):~# [6noverdrive tunnel: overdrive serve is shutting down; the connection to serve was lost
+    Connection to herdr-serve closed by remote host.
+    Connection to herdr-serve closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 16:11:46+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T16:11:47.262Z [serve-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:11:47.293Z [serve-tunnel-procs-after] exit=0
+2026-12-01T16:11:47.296Z serve #2 started pid=2364961 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T161124Z-2.log
+2026-12-01T16:11:47.309Z serve #2 answering
+2026-12-01T16:11:52.316Z [job-list-after-restart] $ cli job list
+    [2m2026-12-01T16:11:52.326771Z[0m [33m WARN[0m command not yet wired [3mcommand[0m[2m=[0mJob(List)
+2026-12-01T16:11:52.335Z [job-list-after-restart] exit=0
+2026-12-01T16:11:52.339Z [ss-ltn-after-serve-restart] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:34559      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:40943      0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T16:11:52.369Z [ss-ltn-after-serve-restart] exit=0
+2026-12-01T16:11:52.372Z [tunnel-procs-after-serve-restart] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:11:52.403Z [tunnel-procs-after-serve-restart] exit=0
+    data-files-diff: 4c4
+    data-files-diff: < /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-0.img
+    data-files-diff: ---
+    data-files-diff: > /srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-herdr-serve-1.img
+2026-12-01T16:11:52.414Z [serve-log-new] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/serve-20261201T161124Z-2.log
+    Joined session keyring: 540121701
+    [2m2026-12-01T16:11:47.590872Z[0m [32m INFO[0m no labelled volume partition; volumes are refused at launch
+    [2m2026-12-01T16:11:47.649041Z[0m [33m WARN[0m The map SERVICE_MAP is of type BPF_MAP_TYPE_HASH_OF_MAPS which is currently unsupported in Aya, use `allow_unsupported_maps()` to load it anyways
+    [2m2026-12-01T16:11:47.675162Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"vm_reclamation" [3mtransition[0m[2m=[0m"started"
+    [2m2026-12-01T16:11:47.676251Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"vm_reclamation" [3mtransition[0m[2m=[0m"completed"
+    [2m2026-12-01T16:11:47.676264Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"stale_sweep" [3mtransition[0m[2m=[0m"started"
+    [2m2026-12-01T16:11:47.676276Z[0m [32m INFO[0m [3mnode_id[0m[2m=[0mlocal [3mphase[0m[2m=[0m"stale_sweep" [3mtransition[0m[2m=[0m"completed"
+    [2m2026-12-01T16:11:47.992800Z[0m [32m INFO[0m [3mpermits[0m[2m=[0m333824 [3mnofile_soft[0m[2m=[0m1048576 [3mreserve[0m[2m=[0m380928
+    [2m2026-12-01T16:11:47.993736Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m0 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.993779Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m1 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.993975Z[0m [32m INFO[0m control plane listening [3mendpoint[0m[2m=[0mhttps://127.0.0.1:7644/
+    [2m2026-12-01T16:11:47.994106Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m2 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m3 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.994141Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/2319945149991676920 [3mtick[0m[2m=[0m3 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.996074Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m0 [3melapsed_ms[0m[2m=[0m2 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:47.996152Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m4 [3mqueue_ms[0m[2m=[0m2 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.996461Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m1 [3melapsed_ms[0m[2m=[0m2 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:47.996511Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m5 [3mqueue_ms[0m[2m=[0m2 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.996662Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m2 [3melapsed_ms[0m[2m=[0m2 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:47.996696Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m6 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.996789Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/2319945149991676920 [3mtick[0m[2m=[0m3 [3melapsed_ms[0m[2m=[0m2 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:47.997146Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mvm-reclamation [3mtarget[0m[2m=[0mnode/local [3mtick[0m[2m=[0m7 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.997306Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m4 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:47.997337Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m8 [3mqueue_ms[0m[2m=[0m3 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.997498Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m5 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:47.997536Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m9 [3mqueue_ms[0m[2m=[0m3 [3mactive[0m[2m=[0m4 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:47.997692Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m6 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:47.998997Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mvm-reclamation [3mtarget[0m[2m=[0mnode/local [3mtick[0m[2m=[0m7 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:48.000980Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m9 [3melapsed_ms[0m[2m=[0m3 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:48.001066Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m10 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:48.002450Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-stop [3mtick[0m[2m=[0m10 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:48.003298Z[0m [32m INFO[0m creating VMM [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T16:11:48.016724Z[0m [32m INFO[0m VMM created [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mpid[0m[2m=[0m2365037
+    [2m2026-12-01T16:11:49.432012Z[0m [32m INFO[0m VM READY accepted [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T16:11:49.442021Z[0m [32m INFO[0m installed allocation mTLS intercept [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mdriver[0m[2m=[0mVm
+    [2m2026-12-01T16:11:49.442436Z[0m [32m INFO[0m released guest EXEC after intercept install [3malloc[0m[2m=[0malloc-herdr-serve-1
+    [2m2026-12-01T16:11:49.442848Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m8 [3melapsed_ms[0m[2m=[0m1445 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:49.442901Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m11 [3mqueue_ms[0m[2m=[0m1446 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:49.444703Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m12 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:49.444881Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m11 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:49.444919Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m13 [3mqueue_ms[0m[2m=[0m1444 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:49.479274Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m12 [3melapsed_ms[0m[2m=[0m34 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:49.479348Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m14 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:49.479873Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m13 [3melapsed_ms[0m[2m=[0m34 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:49.479926Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m15 [3mqueue_ms[0m[2m=[0m1479 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:49.480499Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m14 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:49.481289Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m15 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:49.481314Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m16 [3mqueue_ms[0m[2m=[0m36 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:49.481768Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m16 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:50.451537Z[0m [32m INFO[0m [3mcid[0m[2m=[0m16777218 [3mflow[0m[2m=[0m2147483649 [3mpurpose[0m[2m=[0m"probe" [3mresult[0m[2m=[0mOk(GuestStream { target: 100.95.0.2:22, io: OwnerObservedStream { hold: OwnerDialHold { flow: FlowId(2147483649), .. }, stream: GuestStream { target: 100.95.0.2:22, io: HostGuestStream { inner: HostStreamInner { flow: FlowId(2147483649), watch: ForwardId(8), .. }, host_shut: false } } } })
+    [2m2026-12-01T16:11:50.451668Z[0m [32m INFO[0m [3malloc[0m[2m=[0malloc-herdr-serve-1 [3mcid[0m[2m=[0m16777218 [3mkind[0m[2m=[0m"host_dial" [3mcause[0m[2m=[0m"stream_dropped"
+    [2m2026-12-01T16:11:50.464097Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m17 [3mqueue_ms[0m[2m=[0m982 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:50.465692Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m17 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:50.465744Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m18 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:50.466717Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m19 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:50.466921Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m18 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:50.466951Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m20 [3mqueue_ms[0m[2m=[0m1 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:50.500006Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m19 [3melapsed_ms[0m[2m=[0m33 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:50.500085Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m21 [3mqueue_ms[0m[2m=[0m0 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:50.500489Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0msvid-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m20 [3melapsed_ms[0m[2m=[0m33 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:50.500555Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m22 [3mqueue_ms[0m[2m=[0m34 [3mactive[0m[2m=[0m2 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:50.501123Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-map-hydrator [3mtarget[0m[2m=[0mservice/1525011256512339528 [3mtick[0m[2m=[0m21 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:50.501836Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m22 [3melapsed_ms[0m[2m=[0m1 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+    [2m2026-12-01T16:11:50.501890Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m23 [3mqueue_ms[0m[2m=[0m35 [3mactive[0m[2m=[0m1 [3mcapacity[0m[2m=[0m8
+    [2m2026-12-01T16:11:50.502638Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mservice-lifecycle [3mtarget[0m[2m=[0mworkload/herdr-serve [3mtick[0m[2m=[0m23 [3melapsed_ms[0m[2m=[0m0 [3moutcome[0m[2m=[0m"ok" [3merror[0m[2m=[0mNone
+2026-12-01T16:11:52.422Z [deploy-herdr-poweroff] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-poweroff.toml
+    Accepted.
+    Workload ID:   herdr-poweroff
+    Intent key:    workloads/herdr-poweroff
+    Spec digest:   e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-poweroff
+2026-12-01T16:11:52.482Z [deploy-herdr-poweroff] exit=0
+2026-12-01T16:11:55.760Z service herdr-poweroff Running/Stable alloc=alloc-herdr-poweroff-0
+2026-12-01T16:11:55.763Z [describe-herdr-poweroff] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-poweroff-161152.txt
+    Service 'herdr-poweroff' (kind: Service)
+    Spec digest: e64ac8673f90a947fffc54d726f661663a9e68f278f0dee6d4e507a57f6710ae
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-poweroff-0   Running      0          (c=32,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-poweroff-0: 100.95.0.3
+    VIP:           10.96.0.4
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        c69b4d0f3629d30add775c751d7a6778
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-poweroff
+        issuer_serial: 03b98972bde053f41421be9ae74f803b
+        not_after:     1796145052.436044146
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141514882
+2026-12-01T16:11:55.778Z session poweroff started host=herdr-poweroff at 1796141515.771977892 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-poweroff.typescript
+2026-12-01T16:12:00.856Z guest poweroff commands typed into the session: poweroff (graceful), then after 15 s poweroff -f
+2026-12-01T16:12:25.996Z RESULT poweroff: ssh exit status=255; trigger->ssh-exit=25.01s
+2026-12-01T16:12:26.114Z RESULT poweroff: tunnel stderr lines in the terminal:
+    overdrive tunnel: the guest reset the connection
+2026-12-01T16:12:26.850Z [poweroff-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-poweroff.typescript
+    Script started on 2026-12-01 16:11:55+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-poweroff" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    (none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-4e593875-ebbe-494c-8191-e8fb73e7cfc5
+    (none):~# [6npoweroff
+    (none):~# [6necho STILL-ALIVE-AFTER-PLAIN-POWEROFF
+    STILL-ALIVE-AFTER-PLAIN-POWEROFF
+    (none):~# [6npoweroff -f
+    overdrive tunnel: the guest reset the connection
+    Connection to herdr-poweroff closed by remote host.
+    Connection to herdr-poweroff closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 16:12:25+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T16:12:26.130Z [poweroff-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:12:26.440Z [poweroff-tunnel-procs-after] exit=0
+2026-12-01T16:12:26.581Z RESULT poweroff: platform-fault lines present? guest-reset=1 allocation-ended=0 serve-gone=0
+2026-12-01T16:12:26.639Z [deploy-herdr-guestclose] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-guestclose.toml
+    Accepted.
+    Workload ID:   herdr-guestclose
+    Intent key:    workloads/herdr-guestclose
+    Spec digest:   2e165049f2b71ed3a2318ef234d7d456a2540d34700d4994fab942c161a37a23
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-guestclose
+2026-12-01T16:12:26.876Z [deploy-herdr-guestclose] exit=0
+2026-12-01T16:12:29.360Z service herdr-guestclose Running/Stable alloc=alloc-herdr-guestclose-0
+2026-12-01T16:12:29.364Z [describe-herdr-guestclose] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-guestclose-161226.txt
+    Service 'herdr-guestclose' (kind: Service)
+    Spec digest: 2e165049f2b71ed3a2318ef234d7d456a2540d34700d4994fab942c161a37a23
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-guestclose-0 Running      0          (c=76,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-guestclose-0: 100.95.0.5
+    VIP:           10.96.0.5
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        22382d8e143e260aef915c6b87d9c866
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-guestclose
+        issuer_serial: 03b98972bde053f41421be9ae74f803b
+        not_after:     1796145086.077863307
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141548495
+2026-12-01T16:12:29.378Z session guestclose started host=herdr-guestclose at 1796141549.373197040 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-guestclose.typescript
+2026-12-01T16:12:34.453Z guest-side close: 'kill $PPID' typed into the session (the sshd session process)
+2026-12-01T16:12:40.609Z RESULT guestclose: ssh exit status=255; trigger->ssh-exit=5.98s
+2026-12-01T16:12:40.615Z RESULT guestclose: tunnel stderr lines in the terminal:
+    overdrive tunnel: the guest reset the connection
+2026-12-01T16:12:40.624Z [guestclose-typescript] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/session-guestclose.typescript
+    Script started on 2026-12-01 16:12:29+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-guestclose" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    (none):~# [6necho UP-$(cat /proc/sys/kernel/random/boot_id)
+    UP-fc650cbb-ca4e-4462-9903-beef272cd0ee
+    (none):~# [6nkill $PPID
+    overdrive tunnel: the guest reset the connection
+    Connection to herdr-guestclose closed by remote host.
+    Connection to herdr-guestclose closed.
+    client_loop: send disconnect: Broken pipe
+    
+    Script done on 2026-12-01 16:12:40+00:00 [COMMAND_EXIT_CODE="255"]
+2026-12-01T16:12:40.631Z [guestclose-tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:12:40.665Z [guestclose-tunnel-procs-after] exit=0
+2026-12-01T16:12:40.725Z [describe-guestclose-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-guestclose-after.txt
+    Service 'herdr-guestclose' (kind: Service)
+    Spec digest: 2e165049f2b71ed3a2318ef234d7d456a2540d34700d4994fab942c161a37a23
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-guestclose-0 Running      0          (c=76,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-guestclose-0: 100.95.0.5
+    VIP:           10.96.0.5
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        22382d8e143e260aef915c6b87d9c866
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-guestclose
+        issuer_serial: 03b98972bde053f41421be9ae74f803b
+        not_after:     1796145086.077863307
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141548495
+2026-12-01T16:12:40.733Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T16:12:40.798Z [deploy-herdr-box] exit=0
+2026-12-01T16:12:43.992Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T16:12:43.996Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-herdr-box-161240.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=90,w=local)      
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.6
+    VIP:           10.96.0.6
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        8fa680860fa932de09feb438309080bd
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 03b98972bde053f41421be9ae74f803b
+        not_after:     1796145100.747644886
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141563195
+2026-12-01T16:12:44.620Z old allocation id=alloc-herdr-box-0
+2026-12-01T16:12:44.304Z boot_id before restart: a93d0a7f-4834-4c36-830d-07de7272caab
+2026-12-01T16:12:44.309Z [restart] $ cli workload restart herdr-box
+    Restarted workload 'herdr-box' with a fresh instance.
+    Endpoint: https://127.0.0.1:7644/
+2026-12-01T16:12:44.371Z [restart] exit=0
+2026-12-01T16:12:47.639Z [describe-box-after-restart] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/describe-box-after-restart.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Terminated   0          (c=97,w=local)      
+        reason: stopped
+    alloc-herdr-box-1        Running      0          (c=109,w=local)     
+        terminal: Stable
+        reason: driver started
+    Memory:        1GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.6
+      alloc-herdr-box-1: 100.95.0.7
+    VIP:           10.96.0.6
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        4cb931eafb6ad761d76c3e8fad9059c0
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 03b98972bde053f41421be9ae74f803b
+        not_after:     1796145104.403485839
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141563195
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141566892
+2026-12-01T16:12:47.644Z new allocation id=alloc-herdr-box-1
+2026-12-01T16:12:47.836Z boot_id after restart:  f6838452-c8b8-4826-a399-640a5d6ce504
+2026-12-01T16:12:47.840Z RESULT boot_id differs: second session is on the new instance
+2026-12-01T16:12:47.843Z [old-alloc-refusal] $ overdrive tunnel herdr-box 22 --alloc alloc-herdr-box-0 </dev/null
+2026-12-01T16:12:47.869Z [old-alloc-refusal] exit=1 stdout_bytes=0 stderr: overdrive tunnel: the named allocation is not a Running instance of this workload; run `overdrive workload describe` to list its allocations
+2026-12-01T16:12:47.873Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/evidence/run-20261201T161124Z/tunnel-exits.log
+    2026-12-01T16:11:37.755Z tunnel-exit pid=2364119 argv=tunnel herdr-stop 22 rc=1
+    2026-12-01T16:11:46.705Z tunnel-exit pid=2364690 argv=tunnel herdr-serve 22 rc=1
+    2026-12-01T16:12:25.842Z tunnel-exit pid=2365519 argv=tunnel herdr-poweroff 22 rc=1
+    2026-12-01T16:12:40.417Z tunnel-exit pid=2367159 argv=tunnel herdr-guestclose 22 rc=1
+    2026-12-01T16:12:44.305Z tunnel-exit pid=2368095 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T16:12:47.836Z tunnel-exit pid=2368424 argv=tunnel herdr-box 22 rc=129
+2026-12-01T16:12:47.878Z === E22 capture ends ===
+2026-12-01T16:12:47.882Z cleanup begins (rc=0)
+2026-12-01T16:12:51.665Z serve shutdown requested pid=2364961 at 1796141571.060611332
+2026-12-01T16:12:51.599Z serve stopped at 1796141571.593921441
+2026-12-01T16:12:51.608Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:12:51.639Z [leftover-tunnel-procs] exit=0
+2026-12-01T16:12:51.642Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T16:12:51.673Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T16:12:51.676Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T16:12:51.703Z [leftover-ss-ltn] exit=0
+2026-12-01T16:12:51.752Z image cleanup done failed=0

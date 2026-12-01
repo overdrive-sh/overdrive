@@ -1,0 +1,21 @@
+Service 'herdr-stop' (kind: Service)
+Spec digest: 844d7f93be509e6c9eb1838d1751a5221f0c41e20969358067b17a4ffd61bad0
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-herdr-stop-0       Running      0          (c=9,w=local)       
+    terminal: Stable
+    reason: driver started
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-stop-0: 100.95.0.2
+VIP:           10.96.0.2
+Listeners:
+  22/tcp
+Issued certificates:
+  serial:        a1d19d1ea5824ac1a6f243b3041a9c7e
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-stop
+    issuer_serial: 4bf4f2588d8f4ab92fa4838663362ab1
+    not_after:     1796141067.942067415
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137530415

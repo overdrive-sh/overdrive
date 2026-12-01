@@ -1,0 +1,22 @@
+Service 'herdr-silent' (kind: Service)
+Spec digest: 6f0fa44b9d3acaf211334084774bc33339ee691704a82be0fe20f3d4971c18c3
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-herdr-silent-0     Running      0          (c=25,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-silent-0: 100.95.0.3
+VIP:           10.96.0.3
+Listeners:
+  22/tcp
+  2222/tcp
+Issued certificates:
+  serial:        4c257afedd3e9a6bf277243872648cd4
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-silent
+    issuer_serial: 329a3d596d6ff3f60d7b0703dbe4f1b6
+    not_after:     1796140611.278589283
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137073718

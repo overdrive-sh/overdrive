@@ -1,0 +1,16 @@
+#!/bin/bash
+"/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive" "$@" <&0 &
+pid=$!
+if [ -n "${TUNNEL_SHIM_NO_FORWARD:-}" ]; then
+  # Observation mode: let the tunnel end on its own after ssh is gone.
+  trap ':' HUP TERM
+else
+  trap 'kill -HUP $pid 2>/dev/null' HUP
+  trap 'kill -TERM $pid 2>/dev/null' TERM
+fi
+while :; do
+  wait $pid; rc=$?
+  kill -0 $pid 2>/dev/null || break
+done
+printf '%s tunnel-exit pid=%s argv=%s rc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$$" "$*" "$rc" >>"/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/tunnel-exits.log"
+exit $rc

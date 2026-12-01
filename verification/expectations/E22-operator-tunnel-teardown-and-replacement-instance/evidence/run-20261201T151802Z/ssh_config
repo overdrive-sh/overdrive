@@ -1,0 +1,12 @@
+Host herdr-stop
+  ProxyCommand overdrive tunnel herdr-stop 22
+
+Host herdr-serve
+  ProxyCommand overdrive tunnel herdr-serve 22
+
+Host herdr-poweroff
+  ProxyCommand overdrive tunnel herdr-poweroff 22
+
+Host herdr-box
+  ProxyCommand overdrive tunnel herdr-box 22
+

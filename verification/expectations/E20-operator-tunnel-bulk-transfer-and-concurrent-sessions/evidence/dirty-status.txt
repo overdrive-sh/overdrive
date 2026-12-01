@@ -1,0 +1,13 @@
+?? verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/evidence/
+?? verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/execution-substrate
+?? verification/expectations/E19-operator-ssh-shell-through-tunnel-and-refusals/runner.sh
+?? verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/
+?? verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/execution-substrate
+?? verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/runner.sh
+?? verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/
+?? verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/execution-substrate
+?? verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/runner.sh
+?? verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/execution-substrate
+?? verification/expectations/E22-operator-tunnel-teardown-and-replacement-instance/runner.sh
+?? verification/harness/ssh-guest-image/
+?? verification/harness/tunnel-capture-lib.sh

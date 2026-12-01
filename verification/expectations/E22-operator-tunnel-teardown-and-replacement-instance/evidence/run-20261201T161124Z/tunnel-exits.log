@@ -1,0 +1,6 @@
+2026-12-01T16:11:37.755Z tunnel-exit pid=2364119 argv=tunnel herdr-stop 22 rc=1
+2026-12-01T16:11:46.705Z tunnel-exit pid=2364690 argv=tunnel herdr-serve 22 rc=1
+2026-12-01T16:12:25.842Z tunnel-exit pid=2365519 argv=tunnel herdr-poweroff 22 rc=1
+2026-12-01T16:12:40.417Z tunnel-exit pid=2367159 argv=tunnel herdr-guestclose 22 rc=1
+2026-12-01T16:12:44.305Z tunnel-exit pid=2368095 argv=tunnel herdr-box 22 rc=129
+2026-12-01T16:12:47.836Z tunnel-exit pid=2368424 argv=tunnel herdr-box 22 rc=129

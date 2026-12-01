@@ -1,0 +1,18 @@
+Script started on 2026-12-01 15:01:40+00:00 [COMMAND="ssh -tt -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E20-operator-tunnel-bulk-transfer-and-concurrent-sessions/evidence/run-20261201T150106Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box" <not executed on terminal>]
+echo A-ping-1-$(date +%s)
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+echo A-ping-1-$(date +%s)
+(none):~# echo A-ping-1-$(date +%s)
+A-ping-1-1796137299
+(none):~# [6necho A-ping-2-$(date +%s)
+A-ping-2-1796137302
+(none):~# [6necho A-ping-3-$(date +%s)
+A-ping-3-1796137305
+(none):~# [6necho A-ping-4-$(date +%s)
+A-ping-4-1796137308
+(none):~# [6necho A-AFTER-B
+A-AFTER-B
+(none):~# [6nexit
+Connection to herdr-box closed.
+
+Script done on 2026-12-01 15:01:59+00:00 [COMMAND_EXIT_CODE="0"]

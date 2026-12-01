@@ -1,0 +1,5 @@
+herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+overdrive tunnel: the guest reset the connection
+Connection to herdr-box closed by remote host.
+client_loop: send disconnect: Broken pipe
+scp: Connection closed

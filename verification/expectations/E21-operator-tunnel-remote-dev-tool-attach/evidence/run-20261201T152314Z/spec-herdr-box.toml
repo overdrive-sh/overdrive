@@ -1,0 +1,25 @@
+[service]
+id = "herdr-box"
+replicas = 1
+
+[[listener]]
+port = 22
+protocol = "tcp"
+
+[vm]
+command = "/bin/sh"
+args = ["/opt/overdrive/ssh-box-start.sh"]
+kernel = "/srv/vm/overdrive-testing/svm-e08/kernel"
+rootfs = "/srv/vm/overdrive-testing/svm-e08/rootfs.ext4"
+
+[resources]
+cpu = "1000m"
+memory = "2048MiB"
+
+[[health_check.startup]]
+type = "tcp"
+host = "0.0.0.0"
+port = 22
+interval_seconds = 1
+timeout_seconds = 1
+max_attempts = 90

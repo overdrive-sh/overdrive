@@ -1,0 +1,21 @@
+Service 'herdr-parked' (kind: Service)
+Spec digest: a3187bd37b689ad9ca53dd67c33130069852949c6cfd11c940c582b8fe20c264
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-herdr-parked-0     Running      0          (c=45,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-parked-0: 100.95.0.5
+VIP:           10.96.0.4
+Listeners:
+  22/tcp
+Issued certificates:
+  serial:        00938ba59a30ee4073e611f23ea3a261
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-parked
+    issuer_serial: e0d4e970da15cfb62b58d250fc5e9b77
+    not_after:     1796149265.605061303
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796145728579

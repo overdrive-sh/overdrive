@@ -1,0 +1,3 @@
+tail: '/run/overdrive/vm/alloc-herdr-stop-0/console.log' has become inaccessible: No such file or directory
+tail: directory containing watched file was removed
+tail: inotify cannot be used, reverting to polling

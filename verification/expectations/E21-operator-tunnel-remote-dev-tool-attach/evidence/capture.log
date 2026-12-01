@@ -1,0 +1,1213 @@
+2026-12-01T13:38:49.843Z === E21 capture 20261201T133849Z ===
+2026-12-01T13:38:49.846Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T13:38:49.858Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T13:38:49.866Z [host-uname] exit=0
+2026-12-01T13:38:49.870Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T13:38:49.877Z [host-kernel-release] exit=0
+2026-12-01T13:38:49.881Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T13:38:49.889Z [host-virt] exit=1
+2026-12-01T13:38:49.892Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T13:38:49.901Z [ssh-client-version] exit=0
+2026-12-01T13:38:49.905Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+2026-12-01T13:38:50.183Z [product-build] exit=0
+2026-12-01T13:38:50.187Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T13:38:50.356Z [binary-sha256] exit=0
+2026-12-01T13:38:50.360Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T13:38:53.944Z [image-prepare] exit=0
+2026-12-01T13:38:53.948Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T13:38:53.952Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T13:38:53.957Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T13:38:53.962Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T13:38:53.995Z [host-herdr-sha256] exit=0
+2026-12-01T13:38:54.930Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ssh_config
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T13:38:54.141Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T13:38:54.409Z [host-ss-ltn-baseline] exit=0
+2026-12-01T13:38:54.476Z serve #1 started pid=988403 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/serve-20261201T133849Z-1.log
+2026-12-01T13:38:55.699Z serve #1 answering
+2026-12-01T13:38:55.776Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T13:38:55.141Z [deploy-herdr-box] exit=0
+2026-12-01T13:38:58.374Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T13:38:58.378Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/describe-herdr-box-133855.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        2GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        97462cd46b7f2360c6091d912ed41b93
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: eac9b8a6ab0c4ed89daaf13d381ed509
+        not_after:     1796135875.095078989
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796132337575
+2026-12-01T13:38:58.391Z [shim-ssh] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/shim/ssh
+    #!/bin/bash
+    exec /usr/bin/ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 "$@"
+2026-12-01T13:38:58.396Z [host-herdr-version] $ env HOME=/srv/vm/overdrive-testing/svm-e08/home /srv/vm/overdrive-testing/svm-e08/bin/herdr --version
+    herdr 0.9.5
+2026-12-01T13:38:58.407Z [host-herdr-version] exit=0
+2026-12-01T13:38:58.410Z [guest-herdr-version] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box /usr/local/bin/herdr --version; uname -r
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    herdr 0.9.5
+    7.0.0-38-generic
+2026-12-01T13:38:58.660Z [guest-herdr-version] exit=0
+2026-12-01T13:38:58.696Z [ss-ltn-before] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ss-ltn-before.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:46749      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:35779      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T13:38:58.710Z herdr attach started at 1796132338.705224761 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/herdr-attach.typescript
+2026-12-01T13:39:18.744Z [ss-ltn-during] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ss-ltn-during.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:46749      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:35779      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T13:39:18.751Z [tunnel-procs-during] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T13:39:18.783Z [tunnel-procs-during] exit=0
+2026-12-01T13:39:18.786Z [guest-herdr-procs-during] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    none
+2026-12-01T13:39:19.188Z [guest-herdr-procs-during] exit=0
+2026-12-01T13:39:29.738Z herdr attach exit status=1 elapsed=30.01s
+2026-12-01T13:39:30.106Z [ss-ltn-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ss-ltn-after.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:46749      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:35779      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T13:39:30.118Z RESULT ss-ltn: before, during and after are byte-identical
+2026-12-01T13:39:30.126Z [herdr-attach-screen] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/herdr-attach.screen.txt
+    Script started on 2026-12-01 13:38:58+00:00 [COMMAND="timeout 90 env HOME=/srv/vm/overdrive-testing/svm-e08/home TERM=xterm-256color PATH=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/shim:/home/ubuntu/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin /srv/vm/overdrive-testing/svm-e08/bin/herdr --remote herdr-box" <not executed on terminal>]
+    ssh: Could not resolve hostname herdr-box: Name or service not known
+    error: remote platform detection failed: ssh: Could not resolve hostname herdr-box: Name or service not known
+    
+    Script done on 2026-12-01 13:38:58+00:00 [COMMAND_EXIT_CODE="1"]
+2026-12-01T13:39:30.133Z [guest-herdr-procs-after] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    none
+2026-12-01T13:39:30.368Z [guest-herdr-procs-after] exit=0
+2026-12-01T13:39:30.372Z [tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T13:39:30.405Z [tunnel-procs-after] exit=0
+2026-12-01T13:39:30.408Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T133849Z/tunnel-exits.log
+2026-12-01T13:39:30.413Z === E21 capture ends ===
+2026-12-01T13:39:30.417Z cleanup begins (rc=0)
+2026-12-01T13:39:33.511Z serve shutdown requested pid=988403 at 1796132373.504962416
+2026-12-01T13:39:33.729Z serve stopped at 1796132373.724419325
+2026-12-01T13:39:33.737Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T13:39:33.768Z [leftover-tunnel-procs] exit=0
+2026-12-01T13:39:33.771Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T13:39:33.801Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T13:39:33.805Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T13:39:33.836Z [leftover-ss-ltn] exit=0
+2026-12-01T13:39:33.884Z image cleanup done failed=0
+2026-12-01T15:08:45.332Z === E21 capture 20261201T150845Z ===
+2026-12-01T15:08:45.335Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T15:08:45.348Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T15:08:45.356Z [host-uname] exit=0
+2026-12-01T15:08:45.359Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T15:08:45.367Z [host-kernel-release] exit=0
+2026-12-01T15:08:45.370Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T15:08:45.380Z [host-virt] exit=1
+2026-12-01T15:08:45.383Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T15:08:45.393Z [ssh-client-version] exit=0
+2026-12-01T15:08:45.396Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+2026-12-01T15:08:45.667Z [product-build] exit=0
+2026-12-01T15:08:45.672Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T15:08:45.825Z [binary-sha256] exit=0
+2026-12-01T15:08:45.828Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T15:08:49.412Z [image-prepare] exit=0
+2026-12-01T15:08:49.416Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T15:08:49.421Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T15:08:49.426Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T15:08:49.430Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T15:08:49.465Z [host-herdr-sha256] exit=0
+2026-12-01T15:08:49.481Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ssh_config
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T15:08:49.486Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:08:49.515Z [host-ss-ltn-baseline] exit=0
+2026-12-01T15:08:49.522Z serve #1 started pid=2214173 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/serve-20261201T150845Z-1.log
+2026-12-01T15:08:50.545Z serve #1 answering
+2026-12-01T15:08:50.552Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T15:08:50.613Z [deploy-herdr-box] exit=0
+2026-12-01T15:08:53.889Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T15:08:53.893Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/describe-herdr-box-150850.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        2GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        fb53c7f39880bc634dd3899dd70fb5e0
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 2a5d9a8e50e29614956eadc72d3d249b
+        not_after:     1796141270.568919315
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137733044
+2026-12-01T15:08:53.914Z [shim-ssh] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/shim/ssh
+    #!/bin/bash
+    exec /usr/bin/ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 "$@"
+2026-12-01T15:08:53.919Z [host-herdr-version] $ env HOME=/srv/vm/overdrive-testing/svm-e08/home /srv/vm/overdrive-testing/svm-e08/bin/herdr --version
+    herdr 0.9.5
+2026-12-01T15:08:53.930Z [host-herdr-version] exit=0
+2026-12-01T15:08:53.933Z [guest-herdr-version] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box /usr/local/bin/herdr --version; uname -r
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    herdr 0.9.5
+    7.0.0-38-generic
+2026-12-01T15:08:54.166Z [guest-herdr-version] exit=0
+2026-12-01T15:08:54.210Z [ss-ltn-before] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ss-ltn-before.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:44231      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:34327      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:08:54.220Z herdr attach started at 1796137734.216215289 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/herdr-attach.typescript
+2026-12-01T15:09:14.249Z [ss-ltn-during] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ss-ltn-during.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:44231      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:34327      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:09:14.254Z [tunnel-procs-during] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:09:14.286Z [tunnel-procs-during] exit=0
+2026-12-01T15:09:14.290Z [guest-herdr-procs-during] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    none
+2026-12-01T15:09:14.525Z [guest-herdr-procs-during] exit=0
+2026-12-01T15:09:24.578Z herdr attach exit status=1 elapsed=30.01s
+2026-12-01T15:09:25.610Z [ss-ltn-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ss-ltn-after.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:44231      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:34327      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:09:25.618Z RESULT ss-ltn: before, during and after are byte-identical
+2026-12-01T15:09:25.627Z [herdr-attach-screen] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/herdr-attach.screen.txt
+    Script started on 2026-12-01 15:08:54+00:00 [COMMAND="timeout 90 env HOME=/srv/vm/overdrive-testing/svm-e08/home TERM=xterm-256color PATH=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/shim:/home/ubuntu/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin /srv/vm/overdrive-testing/svm-e08/bin/herdr --remote herdr-box" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    Error: Custom { kind: InvalidData, error: "terminal reported a zero-sized grid" }
+    error: remote client exited with exit status: 1
+    
+    Script done on 2026-12-01 15:08:54+00:00 [COMMAND_EXIT_CODE="1"]
+2026-12-01T15:09:25.635Z [guest-herdr-procs-after] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    none
+2026-12-01T15:09:25.845Z [guest-herdr-procs-after] exit=0
+2026-12-01T15:09:25.850Z [tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:09:25.882Z [tunnel-procs-after] exit=0
+2026-12-01T15:09:25.886Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T150845Z/tunnel-exits.log
+    2026-12-01T15:08:54.159Z tunnel-exit pid=2214520 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T15:08:54.824Z tunnel-exit pid=2214566 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T15:09:14.518Z tunnel-exit pid=2215463 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T15:09:25.838Z tunnel-exit pid=2216084 argv=tunnel herdr-box 22 rc=129
+2026-12-01T15:09:25.894Z === E21 capture ends ===
+2026-12-01T15:09:25.899Z cleanup begins (rc=0)
+2026-12-01T15:09:28.993Z serve shutdown requested pid=2214173 at 1796137768.988310647
+2026-12-01T15:09:29.628Z serve stopped at 1796137769.622018589
+2026-12-01T15:09:29.637Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:09:29.668Z [leftover-tunnel-procs] exit=0
+2026-12-01T15:09:29.672Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T15:09:29.702Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T15:09:29.706Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:09:29.736Z [leftover-ss-ltn] exit=0
+2026-12-01T15:09:29.785Z image cleanup done failed=0
+2026-12-01T15:23:14.130Z === E21 capture 20261201T152314Z ===
+2026-12-01T15:23:14.135Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T15:23:14.147Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T15:23:14.155Z [host-uname] exit=0
+2026-12-01T15:23:14.158Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T15:23:14.166Z [host-kernel-release] exit=0
+2026-12-01T15:23:14.169Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T15:23:14.177Z [host-virt] exit=1
+2026-12-01T15:23:14.181Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T15:23:14.190Z [ssh-client-version] exit=0
+2026-12-01T15:23:14.194Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+2026-12-01T15:23:14.467Z [product-build] exit=0
+2026-12-01T15:23:14.471Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T15:23:14.627Z [binary-sha256] exit=0
+2026-12-01T15:23:14.631Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T15:23:18.280Z [image-prepare] exit=0
+2026-12-01T15:23:18.284Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T15:23:18.289Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T15:23:18.294Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T15:23:18.302Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T15:23:18.336Z [host-herdr-sha256] exit=0
+2026-12-01T15:23:18.353Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ssh_config
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T15:23:18.358Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:23:18.386Z [host-ss-ltn-baseline] exit=0
+2026-12-01T15:23:18.393Z serve #1 started pid=2250999 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/serve-20261201T152314Z-1.log
+2026-12-01T15:23:19.417Z serve #1 answering
+2026-12-01T15:23:19.424Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T15:23:19.485Z [deploy-herdr-box] exit=0
+2026-12-01T15:23:22.756Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T15:23:22.760Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/describe-herdr-box-152319.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        2GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        2ee1cadec13ba12e68c6ea7af063cab5
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: c7e45a95b0a56764bee015b0d2e49532
+        not_after:     1796142139.440500030
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796138601918
+2026-12-01T15:23:22.780Z [shim-ssh] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/shim/ssh
+    #!/bin/bash
+    exec /usr/bin/ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 "$@"
+2026-12-01T15:23:22.785Z [host-herdr-version] $ env HOME=/srv/vm/overdrive-testing/svm-e08/home /srv/vm/overdrive-testing/svm-e08/bin/herdr --version
+    herdr 0.9.5
+2026-12-01T15:23:22.795Z [host-herdr-version] exit=0
+2026-12-01T15:23:22.798Z [guest-herdr-version] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box /usr/local/bin/herdr --version; uname -r
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    herdr 0.9.5
+    7.0.0-38-generic
+2026-12-01T15:23:23.375Z [guest-herdr-version] exit=0
+2026-12-01T15:23:23.658Z [ss-ltn-before] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ss-ltn-before.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:46819      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:34489      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:23:23.766Z herdr attach started at 1796138603.070895285 typescript=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/herdr-attach.typescript
+2026-12-01T15:23:43.106Z [ss-ltn-during] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ss-ltn-during.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:46819      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:34489      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:23:43.112Z [tunnel-procs-during] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    2251483 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/shim/overdrive tunnel herdr-box 22
+    2251484 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+2026-12-01T15:23:43.145Z [tunnel-procs-during] exit=0
+2026-12-01T15:23:43.149Z [guest-herdr-procs-during] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+      104 root      0:00 /usr/local/bin/herdr remote-client-bridge
+      105 root      0:00 /usr/local/bin/herdr server
+2026-12-01T15:23:43.354Z [guest-herdr-procs-during] exit=0
+2026-12-01T15:24:53.658Z herdr attach exit status=124 elapsed=90.03s
+2026-12-01T15:24:54.690Z [ss-ltn-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ss-ltn-after.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:46819      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:34489      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T15:24:54.699Z RESULT ss-ltn: before, during and after are byte-identical
+2026-12-01T15:24:54.706Z [herdr-attach-screen] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/herdr-attach.screen.txt
+    Script started on 2026-12-01 15:23:23+00:00 [COMMAND="stty rows 40 cols 140; exec timeout 90 env HOME=/srv/vm/overdrive-testing/svm-e08/home TERM=xterm-256color PATH=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/shim:/home/ubuntu/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin /srv/vm/overdrive-testing/svm-e08/bin/herdr --remote herdr-box" <not executed on terminal>]
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    ]10;?\]11;?\]4;0;?\]4;1;?\]4;2;?\]4;3;?\]4;4;?\]4;5;?\]4;6;?\]4;7;?\]4;8;?\]4;9;?\]4;10;?\]4;11;?\]4;12;?\]4;13;?\]4;14;?\]4;15;?\]4;16;?\]4;17;?\]4;18;?\]4;19;?\]4;20;?\]4;21;?\]4;22;?\]4;23;?\]4;24;?\]4;25;?\]4;26;?\]4;27;?\]4;28;?\]4;29;?\]4;30;?\]4;31;?\]4;32;?\]4;33;?\]4;34;?\]4;35;?\]4;36;?\]4;37;?\]4;38;?\]4;39;?\]4;40;?\]4;41;?\]4;42;?\]4;43;?\]4;44;?\]4;45;?\]4;46;?\]4;47;?\]4;48;?\]4;49;?\]4;50;?\]4;51;?\]4;52;?\]4;53;?\]4;54;?\]4;55;?\]4;56;?\]4;57;?\]4;58;?\]4;59;?\]4;60;?\]4;61;?\]4;62;?\]4;63;?\]4;64;?\]4;65;?\]4;66;?\]4;67;?\]4;68;?\]4;69;?\]4;70;?\]4;71;?\]4;72;?\]4;73;?\]4;74;?\]4;75;?\]4;76;?\]4;77;?\]4;78;?\]4;79;?\]4;80;?\]4;81;?\]4;82;?\]4;83;?\]4;84;?\]4;85;?\]4;86;?\]4;87;?\]4;88;?\]4;89;?\]4;90;?\]4;91;?\]4;92;?\]4;93;?\]4;94;?\]4;95;?\]4;96;?\]4;97;?\]4;98;?\]4;99;?\]4;100;?\]4;101;?\]4;102;?\]4;103;?\]4;104;?\]4;105;?\]4;106;?\]4;107;?\]4;108;?\]4;109;?\]4;110;?\]4;111;?\]4;112;?\]4;113;?\]4;114;?\]4;115;?\]4;116;?\]4;117;?\]4;118;?\]4;119;?\]4;120;?\]4;121;?\]4;122;?\]4;123;?\]4;124;?\]4;125;?\]4;126;?\]4;127;?\]4;128;?\]4;129;?\]4;130;?\]4;131;?\]4;132;?\]4;133;?\]4;134;?\]4;135;?\]4;136;?\]4;137;?\]4;138;?\]4;139;?\]4;140;?\]4;141;?\]4;142;?\]4;143;?\]4;144;?\]4;145;?\]4;146;?\]4;147;?\]4;148;?\]4;149;?\]4;150;?\]4;151;?\]4;152;?\]4;153;?\]4;154;?\]4;155;?\]4;156;?\]4;157;?\]4;158;?\]4;159;?\]4;160;?\]4;161;?\]4;162;?\]4;163;?\]4;164;?\]4;165;?\]4;166;?\]4;167;?\]4;168;?\]4;169;?\]4;170;?\]4;171;?\]4;172;?\]4;173;?\]4;174;?\]4;175;?\]4;176;?\]4;177;?\]4;178;?\]4;179;?\]4;180;?\]4;181;?\]4;182;?\]4;183;?\]4;184;?\]4;185;?\]4;186;?\]4;187;?\]4;188;?\]4;189;?\]4;190;?\]4;191;?\]4;192;?\]4;193;?\]4;194;?\]4;195;?\]4;196;?\]4;197;?\]4;198;?\]4;199;?\]4;200;?\]4;201;?\]4;202;?\]4;203;?\]4;204;?\]4;205;?\]4;206;?\]4;207;?\]4;208;?\]4;209;?\]4;210;?\]4;211;?\]4;212;?\]4;213;?\]4;214;?\]4;215;?\]4;216;?\]4;217;?\]4;218;?\]4;219;?\]4;220;?\]4;221;?\]4;222;?\]4;223;?\]4;224;?\]4;225;?\]4;226;?\]4;227;?\]4;228;?\]4;229;?\]4;230;?\]4;231;?\]4;232;?\]4;233;?\]4;234;?\]4;235;?\]4;236;?\]4;237;?\]4;238;?\]4;239;?\]4;240;?\]4;241;?\]4;242;?\]4;243;?\]4;244;?\]4;245;?\]4;246;?\]4;247;?\]4;248;?\]4;249;?\]4;250;?\]4;251;?\]4;252;?\]4;253;?\]4;254;?\]4;255;?\]8;;\ spaces                  │                                                                                                                                           │                                                                                                                   · ~                     │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                   new                 menu│                                                                                                                  ─────────────────────────│                                                                                                                   agents           grouped│                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                          «│                                                                                                                  ]0;(none): ~]8;;\ spaces                  │   1      +                                                                                                                                │~ #                                                                                                                · ~                     │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │            ┌──────────────────────────────────────────────────────────────┐                                                               │            │  herdr                                                       │                                                               │            │  terminal workspace manager for coding agents                │                                                               │            │                                                              │                                                               │            │  this is a mouse-first terminal.                             │                                                               │            │  click the sidebar to switch workspaces, drag pane           │                                                               │            │  borders to resize, right-click for context menus.           │                                       new                 menu│            │                                                              │                                      ─────────────────────────│            │  ctrl+b enters prefix mode · ? shows keybinds and settings   │                                       agents           grouped│            │  next: install optional agent integrations for more reliable │                                                               │            │                                                              │                                                               │            │                                                              │                                                               │            │                                                              │                                                               │            │                                                              │                                                               │            │ ↵ continue                                                   │                                                               │            └──────────────────────────────────────────────────────────────┘                                                               │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                           │                                                                                                                                          «│                                                                                                                  
+    Script done on 2026-12-01 15:24:53+00:00 [COMMAND_EXIT_CODE="124"]
+2026-12-01T15:24:54.711Z [guest-herdr-procs-after] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+      105 root      0:00 /usr/local/bin/herdr server
+2026-12-01T15:24:54.910Z [guest-herdr-procs-after] exit=0
+2026-12-01T15:24:54.914Z [tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:24:54.944Z [tunnel-procs-after] exit=0
+2026-12-01T15:24:54.948Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T152314Z/tunnel-exits.log
+    2026-12-01T15:23:23.290Z tunnel-exit pid=2251431 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T15:23:43.346Z tunnel-exit pid=2252549 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T15:24:53.899Z tunnel-exit pid=2251483 argv=tunnel herdr-box 22 rc=143
+    2026-12-01T15:24:54.903Z tunnel-exit pid=2256444 argv=tunnel herdr-box 22 rc=129
+2026-12-01T15:24:54.953Z === E21 capture ends ===
+2026-12-01T15:24:54.956Z cleanup begins (rc=0)
+2026-12-01T15:24:58.881Z serve shutdown requested pid=2250999 at 1796138698.002643560
+2026-12-01T15:24:58.541Z serve stopped at 1796138698.535691110
+2026-12-01T15:24:58.550Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T15:24:58.582Z [leftover-tunnel-procs] exit=0
+2026-12-01T15:24:58.585Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T15:24:58.613Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T15:24:58.617Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T15:24:58.646Z [leftover-ss-ltn] exit=0
+2026-12-01T15:24:58.695Z image cleanup done failed=0
+2026-12-01T16:19:34.497Z === E21 capture 20261201T161934Z ===
+2026-12-01T16:19:34.500Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T16:19:34.512Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T16:19:34.521Z [host-uname] exit=0
+2026-12-01T16:19:34.524Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T16:19:34.532Z [host-kernel-release] exit=0
+2026-12-01T16:19:34.535Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T16:19:34.543Z [host-virt] exit=1
+2026-12-01T16:19:34.547Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T16:19:34.558Z [ssh-client-version] exit=0
+2026-12-01T16:19:34.563Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+2026-12-01T16:19:34.840Z [product-build] exit=0
+2026-12-01T16:19:34.845Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T16:19:35.511Z [binary-sha256] exit=0
+2026-12-01T16:19:35.422Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T16:19:38.661Z [image-prepare] exit=0
+2026-12-01T16:19:38.664Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T16:19:38.669Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T16:19:38.674Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T16:19:38.679Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T16:19:38.712Z [host-herdr-sha256] exit=0
+2026-12-01T16:19:38.728Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ssh_config
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T16:19:38.733Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T16:19:38.760Z [host-ss-ltn-baseline] exit=0
+2026-12-01T16:19:38.767Z serve #1 started pid=2381077 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/serve-20261201T161934Z-1.log
+2026-12-01T16:19:39.790Z serve #1 answering
+2026-12-01T16:19:39.797Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T16:19:39.859Z [deploy-herdr-box] exit=0
+2026-12-01T16:19:43.845Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T16:19:43.877Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/describe-herdr-box-161939.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        2GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        22ffdd5436dad49914e3db70a5424cda
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 45acb9693b59e88210a326a87fafad3a
+        not_after:     1796145519.813068634
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796141982280
+2026-12-01T16:19:43.107Z [shim-ssh] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/shim/ssh
+    #!/bin/bash
+    exec /usr/bin/ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 "$@"
+2026-12-01T16:19:43.113Z [host-herdr-version] $ env HOME=/srv/vm/overdrive-testing/svm-e08/home /srv/vm/overdrive-testing/svm-e08/bin/herdr --version
+    herdr 0.9.5
+2026-12-01T16:19:43.123Z [host-herdr-version] exit=0
+2026-12-01T16:19:43.126Z [guest-herdr-version] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box /usr/local/bin/herdr --version; uname -r
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    herdr 0.9.5
+    7.0.0-38-generic
+2026-12-01T16:19:43.361Z [guest-herdr-version] exit=0
+2026-12-01T16:19:43.387Z [ss-ltn-before] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ss-ltn-before.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:43435      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:36991      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T16:19:43.407Z herdr attach started in tmux socket e21-20261201T161934Z at 1796141983.393488664
+2026-12-01T16:19:48.425Z captured pane t+5s (40 lines)
+2026-12-01T16:19:53.446Z captured pane t+10s (40 lines)
+2026-12-01T16:19:58.464Z captured pane t+15s (40 lines)
+2026-12-01T16:20:03.479Z captured pane t+20s (40 lines)
+2026-12-01T16:20:08.496Z captured pane t+25s (40 lines)
+2026-12-01T16:20:13.512Z captured pane t+30s (40 lines)
+2026-12-01T16:20:13.539Z [ss-ltn-during] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ss-ltn-during.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:43435      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:36991      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T16:20:13.544Z [tunnel-procs-during] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    2381468 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/shim/overdrive tunnel herdr-box 22
+    2381470 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+2026-12-01T16:20:13.577Z [tunnel-procs-during] exit=0
+2026-12-01T16:20:13.580Z [guest-herdr-procs-during] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+      104 root      0:00 /usr/local/bin/herdr remote-client-bridge
+      105 root      0:00 /usr/local/bin/herdr server
+2026-12-01T16:20:13.786Z [guest-herdr-procs-during] exit=0
+2026-12-01T16:20:13.795Z [herdr-pane-final-attached] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/herdr-pane-final-attached.txt
+     spaces                  │   1      +
+                             │~ #
+     · ~                     │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │            ┌──────────────────────────────────────────────────────────────┐
+                             │            │  herdr                                                       │
+                             │            │  terminal workspace manager for coding agents                │
+                             │            │                                                              │
+                             │            │  this is a mouse-first terminal.                             │
+                             │            │  click the sidebar to switch workspaces, drag pane           │
+                             │            │  borders to resize, right-click for context menus.           │
+     new                 menu│            │                                                              │
+    ─────────────────────────│            │  ctrl+b enters prefix mode · ? shows keybinds and settings   │
+     agents           grouped│            │  next: install optional agent integrations for more reliable │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │ ↵ continue                                                   │
+                             │            └──────────────────────────────────────────────────────────────┘
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                            «│
+2026-12-01T16:20:18.817Z [herdr-pane-after-detach] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/herdr-pane-after-detach.txt
+     spaces                  │   1      +
+                             │~ #
+     · ~                     │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │            ┌──────────────────────────────────────────────────────────────┐
+                             │            │  herdr                                                       │
+                             │            │  terminal workspace manager for coding agents                │
+                             │            │                                                              │
+                             │            │  this is a mouse-first terminal.                             │
+                             │            │  click the sidebar to switch workspaces, drag pane           │
+                             │            │  borders to resize, right-click for context menus.           │
+     new                 menu│            │                                                              │
+    ─────────────────────────│            │  ctrl+b enters prefix mode · ? shows keybinds and settings   │
+     agents           grouped│            │  next: install optional agent integrations for more reliable │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │ ↵ continue                                                   │
+                             │            └──────────────────────────────────────────────────────────────┘
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                            «│
+2026-12-01T16:20:18.827Z herdr attach exit marker: not exited
+2026-12-01T16:20:19.862Z [ss-ltn-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ss-ltn-after.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:43435      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:36991      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T16:20:19.872Z RESULT ss-ltn: before, during and after are byte-identical
+2026-12-01T16:20:19.876Z [guest-herdr-procs-after] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+      105 root      0:00 /usr/local/bin/herdr server
+2026-12-01T16:20:20.119Z [guest-herdr-procs-after] exit=0
+2026-12-01T16:20:20.124Z [tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:20:20.155Z [tunnel-procs-after] exit=0
+2026-12-01T16:20:20.160Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T161934Z/tunnel-exits.log
+    2026-12-01T16:19:43.353Z tunnel-exit pid=2381424 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T16:20:13.778Z tunnel-exit pid=2382497 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T16:20:18.836Z tunnel-exit pid=2381468 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T16:20:20.113Z tunnel-exit pid=2382737 argv=tunnel herdr-box 22 rc=129
+2026-12-01T16:20:20.165Z === E21 capture ends ===
+2026-12-01T16:20:20.169Z cleanup begins (rc=0)
+2026-12-01T16:20:23.258Z serve shutdown requested pid=2381077 at 1796142023.254028736
+2026-12-01T16:20:23.477Z serve stopped at 1796142023.471423259
+2026-12-01T16:20:23.483Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:20:23.513Z [leftover-tunnel-procs] exit=0
+2026-12-01T16:20:23.517Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T16:20:23.548Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T16:20:23.551Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T16:20:23.580Z [leftover-ss-ltn] exit=0
+2026-12-01T16:20:23.628Z image cleanup done failed=0
+2026-12-01T16:24:30.891Z === E21 capture 20261201T162430Z ===
+2026-12-01T16:24:30.924Z source sha=22d9a8f52f8259ff73a34faa9cb372c720972d49 dirty=true
+2026-12-01T16:24:30.104Z [host-uname] $ uname -a
+    Linux em-determined-roentgen 7.0.0-38-generic #38-Ubuntu SMP PREEMPT_DYNAMIC Fri Sep  4 09:10:14 UTC 2026 x86_64 GNU/Linux
+2026-12-01T16:24:30.115Z [host-uname] exit=0
+2026-12-01T16:24:30.118Z [host-kernel-release] $ uname -r
+    7.0.0-38-generic
+2026-12-01T16:24:30.127Z [host-kernel-release] exit=0
+2026-12-01T16:24:30.130Z [host-virt] $ systemd-detect-virt
+    none
+2026-12-01T16:24:30.141Z [host-virt] exit=1
+2026-12-01T16:24:30.145Z [ssh-client-version] $ ssh -V
+    OpenSSH_10.2p1 Ubuntu-2ubuntu3.8, OpenSSL 3.5.5 27 Jan 2026
+2026-12-01T16:24:30.157Z [ssh-client-version] exit=0
+2026-12-01T16:24:30.160Z [product-build] $ bounded 1800s cargo build -p overdrive-cli --bin overdrive
+        Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+2026-12-01T16:24:30.434Z [product-build] exit=0
+2026-12-01T16:24:30.439Z [binary-sha256] $ sha256sum /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+    dce8b248fcc4f6d17f43784d282c0d80fd4660805b3e142e085ce4ca4649a251  /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive
+2026-12-01T16:24:30.594Z [binary-sha256] exit=0
+2026-12-01T16:24:30.598Z [image-prepare] $ bounded 900s /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/harness/ssh-guest-image/prepare.sh prepare
+    depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-38-generic: No such file or directory
+    prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+    (1/9) Installing openssh-keygen (10.3_p1-r2)
+    (2/9) Installing ncurses-terminfo-base (6.6_p20260516-r0)
+    (3/9) Installing libncursesw (6.6_p20260516-r0)
+    (4/9) Installing libedit (20260508.3.1-r1)
+    (5/9) Installing openssh-client-common (10.3_p1-r2)
+    (6/9) Installing openssh-client-default (10.3_p1-r2)
+    (7/9) Installing openssh-server-common (10.3_p1-r2)
+    (8/9) Installing openssh-server (10.3_p1-r2)
+    (9/9) Installing openssh-sftp-server (10.3_p1-r2)
+    Executing busybox-1.37.0-r31.trigger
+    OK: 13.8 MiB in 25 packages
+    ssh-keygen: generating new host keys: RSA ECDSA ED25519 
+    e2fsck 1.47.2 (1-Jan-2025)
+    resize2fs 1.47.2 (1-Jan-2025)
+    prepared ssh guest image at /srv/vm/overdrive-testing/svm-e08 (alpine 3.24.4, herdr v0.9.5)
+2026-12-01T16:24:34.123Z [image-prepare] exit=0
+2026-12-01T16:24:34.127Z [guest-packages] file /srv/vm/overdrive-testing/svm-e08/guest-packages
+    openssh-client-default: OpenBSD's SSH client
+    openssh-client-default: https://www.openssh.com/portable.html
+    openssh-client-default: 722 KiB
+    openssh-client-krb5: OpenBSD's SSH client with kerberos support
+    openssh-client-krb5: https://www.openssh.com/portable.html
+    openssh-client-krb5: 730 KiB
+    openssh-server: OpenSSH server
+    openssh-server: https://www.openssh.com/portable.html
+    openssh-server: 1832 KiB
+    openssh-sftp-server: ssh sftp server module
+    openssh-sftp-server: https://www.openssh.com/portable.html
+    openssh-sftp-server: 129 KiB
+2026-12-01T16:24:34.132Z [guest-sshd-version] file /srv/vm/overdrive-testing/svm-e08/guest-sshd-version
+    OpenSSH_10.3p1, OpenSSL 3.5.9 29 Sep 2026
+2026-12-01T16:24:34.138Z [guest-df] file /srv/vm/overdrive-testing/svm-e08/guest-df
+    /dev/loop3      3.0G   56M  2.7G   2% /srv/vm/overdrive-testing/svm-e08/mnt
+2026-12-01T16:24:34.142Z [host-herdr-sha256] $ sha256sum /srv/vm/overdrive-testing/svm-e08/bin/herdr
+    14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  /srv/vm/overdrive-testing/svm-e08/bin/herdr
+2026-12-01T16:24:34.175Z [host-herdr-sha256] exit=0
+2026-12-01T16:24:34.191Z [ssh-config] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ssh_config
+    Host herdr-box
+      ProxyCommand overdrive tunnel herdr-box 22
+    
+2026-12-01T16:24:34.196Z [host-ss-ltn-baseline] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T16:24:34.227Z [host-ss-ltn-baseline] exit=0
+2026-12-01T16:24:34.235Z serve #1 started pid=2387874 bind=127.0.0.1:7644 log=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/serve-20261201T162430Z-1.log
+2026-12-01T16:24:35.262Z serve #1 answering
+2026-12-01T16:24:35.269Z [deploy-herdr-box] $ cli deploy --detach /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/spec-herdr-box.toml
+    Accepted.
+    Workload ID:   herdr-box
+    Intent key:    workloads/herdr-box
+    Spec digest:   af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Outcome:       created
+    Endpoint:      https://127.0.0.1:7644/
+    Next: overdrive workload describe herdr-box
+2026-12-01T16:24:35.330Z [deploy-herdr-box] exit=0
+2026-12-01T16:24:38.602Z service herdr-box Running/Stable alloc=alloc-herdr-box-0
+2026-12-01T16:24:38.605Z [describe-herdr-box] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/describe-herdr-box-162435.txt
+    Service 'herdr-box' (kind: Service)
+    Spec digest: af4eeb4a2ac43f1e49b8e2802fd2b70c9ab5b34975afa5be05356406035ab6f2
+    Replicas (desired/running): 1/1
+    Alloc                    State        Restarts   Since               
+    alloc-herdr-box-0        Running      0          (c=9,w=local)       
+        terminal: Stable
+        reason: driver started
+    Memory:        2GiB
+    CPU:           1
+    Addresses:
+      alloc-herdr-box-0: 100.95.0.2
+    VIP:           10.96.0.2
+    Listeners:
+      22/tcp
+    Issued certificates:
+      serial:        9bc5a96384e47aed36dcb01e8796da00
+        spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+        issuer_serial: 4e0b4a1d5b6343ba0728a6337e51e829
+        not_after:     1796145815.284154807
+    Probes:
+      startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796142277752
+2026-12-01T16:24:38.626Z [shim-ssh] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/shim/ssh
+    #!/bin/bash
+    exec /usr/bin/ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 "$@"
+2026-12-01T16:24:38.631Z [host-herdr-version] $ env HOME=/srv/vm/overdrive-testing/svm-e08/home /srv/vm/overdrive-testing/svm-e08/bin/herdr --version
+    herdr 0.9.5
+2026-12-01T16:24:38.640Z [host-herdr-version] exit=0
+2026-12-01T16:24:38.644Z [guest-herdr-version] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box /usr/local/bin/herdr --version; uname -r
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    herdr 0.9.5
+    7.0.0-38-generic
+2026-12-01T16:24:38.880Z [guest-herdr-version] exit=0
+2026-12-01T16:24:38.909Z [ss-ltn-before] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ss-ltn-before.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:44729      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:45609      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T16:24:38.931Z herdr attach started in tmux socket e21-20261201T162430Z at 1796142278.915669556
+2026-12-01T16:24:43.953Z captured pane t+5s (40 lines)
+2026-12-01T16:24:48.971Z captured pane t+10s (40 lines)
+2026-12-01T16:24:53.986Z captured pane t+15s (40 lines)
+2026-12-01T16:24:59.533Z captured pane t+20s (40 lines)
+2026-12-01T16:25:04.214Z captured pane t+25s (40 lines)
+2026-12-01T16:25:09.379Z captured pane t+30s (40 lines)
+2026-12-01T16:25:09.631Z [ss-ltn-during] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ss-ltn-during.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:44729      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:45609      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T16:25:09.686Z [tunnel-procs-during] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    2388178 /bin/bash /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/shim/overdrive tunnel herdr-box 22
+    2388179 /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/target/debug/overdrive tunnel herdr-box 22
+2026-12-01T16:25:09.974Z [tunnel-procs-during] exit=0
+2026-12-01T16:25:09.101Z [guest-herdr-procs-during] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+      103 root      0:00 /usr/local/bin/herdr remote-client-bridge
+      104 root      0:00 /usr/local/bin/herdr server
+2026-12-01T16:25:09.309Z [guest-herdr-procs-during] exit=0
+2026-12-01T16:25:09.316Z [herdr-pane-final-attached] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/herdr-pane-final-attached.txt
+     spaces                  │   1      +
+                             │~ #
+     · ~                     │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │            ┌──────────────────────────────────────────────────────────────┐
+                             │            │  herdr                                                       │
+                             │            │  terminal workspace manager for coding agents                │
+                             │            │                                                              │
+                             │            │  this is a mouse-first terminal.                             │
+                             │            │  click the sidebar to switch workspaces, drag pane           │
+                             │            │  borders to resize, right-click for context menus.           │
+     new                 menu│            │                                                              │
+    ─────────────────────────│            │  ctrl+b enters prefix mode · ? shows keybinds and settings   │
+     agents           grouped│            │  next: install optional agent integrations for more reliable │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │                                                              │
+                             │            │ ↵ continue                                                   │
+                             │            └──────────────────────────────────────────────────────────────┘
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                            «│
+2026-12-01T16:25:13.337Z [herdr-pane-after-welcome] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/herdr-pane-after-welcome.txt
+     spaces                  │   1      +
+                             │~ #
+     · ~                     │
+                             │
+                             │      ┌──────────────────────────────────────────────────────────────────────────┐
+                             │      │ settings                                                                 │
+                             │      │ theme   indicators   sound   toasts   integrations                       │
+                             │      │──────────────────────────────────────────────────────────────────────────│
+                             │      │                                                                          │
+                             │      │agent integrations                                                        │
+                             │      │enable session restore and, where supported, direct status updates        │
+                             │      │                                                                          │
+                             │      │ – pi         not found                                                   │
+                             │      │ – omp        not found                                                   │
+                             │      │ – claude     not found                                                   │
+                             │      │ – codex      not found                                                   │
+                             │      │ – copilot    not found                                                   │
+                             │      │ – devin      not found                                                   │
+                             │      │ – droid      not found                                                   │
+     new                 menu│      │ – kimi       not found                                                   │
+    ─────────────────────────│      │ – opencode   not found                                                   │
+     agents           grouped│      │ – kilo       not found                                                   │
+                             │      │ – hermes     not found                                                   │
+                             │      │ – qodercli   not found                                                   │
+                             │      │ – qwen       not found                                                   │
+                             │      │ – cursor     not found                                                   │
+                             │      │ – mastracode not found                                                   │
+                             │      │ – antigravitynot found                                                   │
+                             │      │ – grok       not found                                                   │
+                             │      │                                                                          │
+                             │      │                                                                          │
+                             │      │                                                                          │
+                             │      │ ↑↓ select  tab section                                                   │
+                             │      │                                esc close                                 │
+                             │      └──────────────────────────────────────────────────────────────────────────┘
+                             │
+                             │
+                             │
+                             │
+                            «│
+2026-12-01T16:25:17.357Z [herdr-pane-guest-command] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/herdr-pane-guest-command.txt
+     spaces                  │   1      +
+                             │~ # uname -r
+     · ~                     │7.0.0-38-generic
+                             │~ #
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+     new                 menu│
+    ─────────────────────────│
+     agents           grouped│
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                             │
+                            «│
+2026-12-01T16:25:22.380Z [herdr-pane-after-detach] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/herdr-pane-after-detach.txt
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+2026-12-01T16:25:22.389Z herdr attach exit marker: HERDR-EXIT=0
+2026-12-01T16:25:23.425Z [ss-ltn-after] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ss-ltn-after.txt
+    State  Recv-Q Send-Q Local Address:Port  Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22         0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:44729      0.0.0.0:*   
+    LISTEN 0      16         127.0.0.1:45609      0.0.0.0:*   
+    LISTEN 0      128        127.0.0.1:7644       0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53         0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*   
+    LISTEN 0      128       100.95.0.1:53         0.0.0.0:*   
+    LISTEN 0      4096            [::]:22            [::]:*   
+2026-12-01T16:25:23.437Z RESULT ss-ltn: before, during and after are byte-identical
+2026-12-01T16:25:23.440Z [guest-herdr-procs-after] $ ssh -F /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/ssh_config -i /srv/vm/overdrive-testing/svm-e08/ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=20 herdr-box ps | grep [h]erdr || echo none
+    herdr-box: overdrive VM guest, sshd reached through the operator tunnel
+      104 root      0:00 /usr/local/bin/herdr server
+2026-12-01T16:25:23.645Z [guest-herdr-procs-after] exit=0
+2026-12-01T16:25:23.650Z [tunnel-procs-after] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:25:23.679Z [tunnel-procs-after] exit=0
+2026-12-01T16:25:23.683Z [tunnel-exit-log] file /home/ubuntu/overdrive-worktrees/bf530aa8bbd51ea5b1373828e5159489a046fd7e1e99d90bf0543b86fa922bb8/verification/expectations/E21-operator-tunnel-remote-dev-tool-attach/evidence/run-20261201T162430Z/tunnel-exits.log
+    2026-12-01T16:24:38.875Z tunnel-exit pid=2388136 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T16:25:09.302Z tunnel-exit pid=2388611 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T16:25:22.398Z tunnel-exit pid=2388178 argv=tunnel herdr-box 22 rc=129
+    2026-12-01T16:25:23.638Z tunnel-exit pid=2388834 argv=tunnel herdr-box 22 rc=129
+2026-12-01T16:25:23.688Z === E21 capture ends ===
+2026-12-01T16:25:23.691Z cleanup begins (rc=0)
+2026-12-01T16:25:26.782Z serve shutdown requested pid=2387874 at 1796142326.775910811
+2026-12-01T16:25:26.897Z serve stopped at 1796142326.891601999
+2026-12-01T16:25:26.906Z [leftover-tunnel-procs] $ bash -c pgrep -af '[o]verdrive tunnel' || echo none
+    none
+2026-12-01T16:25:26.934Z [leftover-tunnel-procs] exit=0
+2026-12-01T16:25:26.938Z [leftover-cloud-hypervisor] $ bash -c pgrep -af '[c]loud-hypervisor' || echo none
+    none
+2026-12-01T16:25:26.964Z [leftover-cloud-hypervisor] exit=0
+2026-12-01T16:25:26.968Z [leftover-ss-ltn] $ ss -ltn
+    State  Recv-Q Send-Q Local Address:Port Peer Address:Port
+    LISTEN 0      4096         0.0.0.0:22        0.0.0.0:*   
+    LISTEN 0      4096      127.0.0.54:53        0.0.0.0:*   
+    LISTEN 0      4096   127.0.0.53%lo:53        0.0.0.0:*   
+    LISTEN 0      4096            [::]:22           [::]:*   
+2026-12-01T16:25:26.995Z [leftover-ss-ltn] exit=0
+2026-12-01T16:25:27.479Z image cleanup done failed=0

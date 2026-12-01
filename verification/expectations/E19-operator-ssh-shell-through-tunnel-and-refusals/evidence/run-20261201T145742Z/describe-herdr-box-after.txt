@@ -1,0 +1,21 @@
+Service 'herdr-box' (kind: Service)
+Spec digest: ec3ff1feca3c747ae9c3c2126e85f58f0a779aef511fd524b262faae897bce7c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-herdr-box-0        Running      0          (c=9,w=local)       
+    terminal: Stable
+    reason: driver started
+Memory:        1GiB
+CPU:           1
+Addresses:
+  alloc-herdr-box-0: 100.95.0.2
+VIP:           10.96.0.2
+Listeners:
+  22/tcp
+Issued certificates:
+  serial:        721395ee5d127f321037ac16fbfe72b2
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-box
+    issuer_serial: 329a3d596d6ff3f60d7b0703dbe4f1b6
+    not_after:     1796140607.966026912
+Probes:
+  startup probe[0] tcp 0.0.0.0:22 last=pass last_observed_at=1796137070425

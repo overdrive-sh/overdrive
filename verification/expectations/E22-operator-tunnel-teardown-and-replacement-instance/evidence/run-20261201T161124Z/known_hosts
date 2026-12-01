@@ -1,0 +1,5 @@
+herdr-stop ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP7ifDtxUG2zboy++jVLEmsUGvbIOykBR0eYhes+cteO
+herdr-serve ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP7ifDtxUG2zboy++jVLEmsUGvbIOykBR0eYhes+cteO
+herdr-poweroff ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP7ifDtxUG2zboy++jVLEmsUGvbIOykBR0eYhes+cteO
+herdr-guestclose ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP7ifDtxUG2zboy++jVLEmsUGvbIOykBR0eYhes+cteO
+herdr-box ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP7ifDtxUG2zboy++jVLEmsUGvbIOykBR0eYhes+cteO

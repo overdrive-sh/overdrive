@@ -1,0 +1,15 @@
+Job 'herdr-job' (kind: Job)
+Spec digest: c288f07a871807dfae54a0d7a7bf53abcdfac02e44f22cdc93b541a2f2128d65
+Verdict: In progress (no terminal yet)
+
+Attempt  State        Exit   Started              Duration  
+1        Running      —      (c=35,w=local)       —         
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-herdr-job-0: 100.95.0.4
+Issued certificates:
+  serial:        10ec6e1844cb173e0bc275d2880208fb
+    spiffe_id:     spiffe://overdrive.local/workload/herdr-job
+    issuer_serial: 0494c2f5bf0cff7d72640b007a49fec7
+    not_after:     1796142659.308305256
