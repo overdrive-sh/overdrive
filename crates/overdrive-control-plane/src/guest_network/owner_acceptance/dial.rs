@@ -21,8 +21,7 @@
 //! stream end is a cause on `V_h`'s far side (the guest's `0x2`, `0x3` or
 //! `RST`, the device release) or an owner abort; the stream's outcome is
 //! read from the production `GuestStream`. Layer 3, example-based
-//! (Mandate 11). Every cell is ignored pending the DELIVER step that lands
-//! the dial (step 9, host platform clients dial through the owner).
+//! (Mandate 11). Host platform clients dial through the owner.
 
 #![allow(
     clippy::unchecked_time_subtraction,

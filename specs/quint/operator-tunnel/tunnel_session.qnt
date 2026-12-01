@@ -94,6 +94,7 @@ module tunnel_session_conf {
     | SrvSendHalfClose
     | CliRecv
     | ConductorDeadline
+    | CliCloseAfterEnd
     | ClientSeesEnd
     | ClientSeesLost
     | CliStall
@@ -130,7 +131,7 @@ module tunnel_session {
     // guest -> client
     gProd: int, gEOF: bool, evReset: bool, sRead: int, sq: int, wireS: int, cGot: int, sHC: bool,
     // conductor and client outcome
-    term: str, endSent: bool, cOut: str, cliStall: bool, gone: bool,
+    term: str, endSent: bool, linger: bool, cOut: str, cliStall: bool, gone: bool,
     // serve shutdown
     sd: str, cancelled: bool, stageDone: bool, ownerUp: bool,
     // ghosts
@@ -147,7 +148,7 @@ module tunnel_session {
       ph: "idle", sel: 0, selAddr: 0, dAlloc: 0, slot: 0, adm: false, aborted: false, up: false,
       cSent: 0, cHC: false, srvRecv: 0, gGot: 0, gRead: 0, gReads: true, gShut: false,
       gProd: 0, gEOF: false, evReset: false, sRead: 0, sq: 0, wireS: 0, cGot: 0, sHC: false,
-      term: "none", endSent: false, cOut: "", cliStall: false, gone: false,
+      term: "none", endSent: false, linger: false, cOut: "", cliStall: false, gone: false,
       sd: "run", cancelled: false, stageDone: false, ownerUp: true,
       ends: 0, dataAfterHC: false, obsEnded: false,
     },
@@ -180,7 +181,7 @@ module tunnel_session {
       val keep = EAGER and completed
       val more = if (completed and not(EAGER)) s.gProd - s.sRead else 0
       val flushed = if (keep) 0 else s.sq + more
-      { ...s, term: c, obsEnded: leaseEnded(s), endSent: true, ends: s.ends + 1, ph: "ended", adm: false, dAlloc: 0, slot: 0,
+      { ...s, term: c, obsEnded: leaseEnded(s), endSent: true, ends: s.ends + 1, ph: "ended", linger: true, dAlloc: 0, slot: 0,
         sRead: s.sRead + (if (keep) 0 else more), sq: if (keep) s.sq else 0, wireS: s.wireS + flushed,
         sHC: s.sHC or (completed and not(EAGER)), dataAfterHC: s.dataAfterHC or (flushed > 0 and s.sHC) }
     }
@@ -379,11 +380,22 @@ module tunnel_session {
   // With the client reading the conductor's whole turn is the `settle` in `commit` (DD-12; DD-10: the lease is sampled at the
   // observation, `obsEnded` ghosts the sample). A client that stopped reading blocks the flush and the END write: the one 1 s
   // deadline from the terminal event expires (a stalled client is the case that forces it) and the connection drops with no END.
+  // C3 rule 5: the one 1 s deadline also bounds the lingering close: it expires with the permit still held (a client that never
+  // closes), and the connection drops
   action ConductorDeadline = {
     val s = st
     val c = obsCause(s)
-    all { c != "",
-          commit({ ...s, term: c, obsEnded: leaseEnded(s), ph: "ended", adm: false, dAlloc: 0, slot: 0 }, variant("ConductorDeadline", ())) }
+    any {
+      all { c != "",
+            commit({ ...s, term: c, obsEnded: leaseEnded(s), ph: "ended", adm: false, dAlloc: 0, slot: 0 }, variant("ConductorDeadline", ())) },
+      all { s.linger, commit({ ...s, linger: false, adm: false }, variant("ConductorDeadline", ())) },
+    }
+  }
+  // C1 / C3 rule 5: the client read END and closed its connection (the process ends): the lingering read hits EOF and the
+  // session releases its permit. Enabled only once the client has seen END
+  action CliCloseAfterEnd = {
+    val s = st
+    all { s.linger, s.cOut != "", s.cOut != "lost", commit({ ...s, linger: false, adm: false }, variant("CliCloseAfterEnd", ())) }
   }
   action ClientSeesEnd = {
     val s = st
@@ -402,8 +414,9 @@ module tunnel_session {
   // the client vanishes: a dial in flight is dropped, an established session loses its connection (no END can be sent)
   action ClientGone = {
     val s = st
-    all { or { s.ph == "admitted", s.ph == "est" }, not(s.endSent), not(s.gone),
-          commit({ ...s, gone: true, ph: "ended", adm: false, dAlloc: 0, slot: 0 }, variant("ClientGone", ())) }
+    // while lingering (END written, not yet seen) a vanished client's EOF or reset ends the linger and releases the permit
+    all { or { s.ph == "admitted", s.ph == "est", s.linger }, not(s.gone), s.cOut == "",
+          commit({ ...s, gone: true, ph: "ended", linger: false, adm: false, dAlloc: 0, slot: 0 }, variant("ClientGone", ())) }
   }
 
   // ------------------------------------------------------------ serve shutdown: TunnelSupervisor::shutdown, then owner stop
@@ -444,7 +457,7 @@ module tunnel_session {
       CliSend, CliHalfClose, SrvRelayClientData, SrvHalfCloseGuest,
       GuestWrite, GuestClose, GuestRead, GuestStopReading, GuestReset, GuestStopClose, GuestStopReset,
       SrvReadGuest, SrvFlush, SrvSendHalfClose, CliRecv,
-      ConductorDeadline, ClientSeesEnd, ClientSeesLost, CliStall, ClientGone,
+      ConductorDeadline, CliCloseAfterEnd, ClientSeesEnd, ClientSeesLost, CliStall, ClientGone,
       BeginShutdown, StageDone, OwnerStop, Idle,
     }
   }
@@ -473,15 +486,17 @@ module tunnel_session {
     (st.endSent and st.term == "shutdown") implies st.cancelled,
     (st.cOut != "" and st.cOut != "lost") implies (st.endSent and st.cOut == st.term),
     st.cOut == "lost" implies not(st.endSent),
-    // a vanished client ends the session with no END; Completed is never sent for it
-    st.gone implies (not(st.endSent) and st.ph == "ended" and st.cOut == ""),
+    // a vanished client ends the session (while lingering, its END went unseen) and holds nothing
+    st.gone implies (st.ph == "ended" and st.cOut == "" and not(st.linger) and not(st.adm)),
+    // C3 rule 5: the permit stays held through the lingering close; only a session that wrote END and is not yet released lingers
+    st.linger implies (st.endSent and st.adm and st.ph == "ended" and not(st.gone)),
   }
   // DD-3 (C3 rules 4, 6): END(Completed) only when both directions have half-closed
   val CompletedNeedsBoth: bool = (st.endSent and st.term == "completed") implies (st.gShut and st.sHC)
   // DD-3 / DD-4 (EVMOD-AB): a session that ended holds no slot; an owner abort releases it; only a live stream holds one
   val NoSlotLeak: bool = and {
     st.slot == 1 implies (st.ph == "est" and not(st.aborted)),
-    (st.ph == "ended" or st.ph == "refused") implies (st.slot == 0 and not(st.adm)),
+    (st.ph == "ended" or st.ph == "refused") implies (st.slot == 0 and (not(st.adm) or st.linger)),
     st.ph == "admitted" implies st.adm,
     // C7: the dialled allocation is the one whose flow is held (flow_observation().held_flows); none once the slot is released
     (st.slot == 1) == (st.dAlloc != 0),
@@ -532,9 +547,11 @@ module tunnel_session {
     .then(CliHalfClose).then(SrvHalfCloseGuest)
     .expect(st.gShut and not(st.sHC) and st.term == "none" and st.ph == "est" and Safety)
     .then(GuestClose)
-    .expect(st.sHC and st.term == "completed" and st.endSent and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
+    .expect(st.sHC and st.term == "completed" and st.endSent and st.ph == "ended" and st.slot == 0 and st.adm and st.linger and Safety)
     .then(ClientSeesEnd)
-    .expect(st.cOut == "completed" and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
+    .expect(st.cOut == "completed" and st.ph == "ended" and st.slot == 0 and st.adm and st.linger and Safety)
+    .then(CliCloseAfterEnd)
+    .expect(st.ph == "ended" and st.slot == 0 and not(st.adm) and not(st.linger) and Safety)
 
   // the client half-closes first; the guest keeps replying; END(Completed) only after the guest also closed
   run client_half_close_first = establish
@@ -567,8 +584,8 @@ module tunnel_session {
     .expect(st.sq == 1 and st.term == "none" and Safety)
     .then(GuestReset)
     .expect(st.term == "reset" and st.sq == 0 and st.wireS == 1 and st.endSent and st.ph == "ended" and Safety)
-    .then(CliRecv).then(ClientSeesEnd)
-    .expect(st.cOut == "reset" and st.cGot == 1 and st.slot == 0 and not(st.adm) and Safety)
+    .then(CliRecv).then(ClientSeesEnd).then(CliCloseAfterEnd)
+    .expect(st.cOut == "reset" and st.cGot == 1 and st.slot == 0 and not(st.adm) and not(st.linger) and Safety)
 
   // a Service stop (C6, DD-10, DD-11) mid-transfer: the lease retires first, and the conductor, woken by the owner's lease fact,
   // ends the session AllocationEnded in the same step with no guest event at all (DD-12); the stop's later guest events and the
@@ -577,8 +594,8 @@ module tunnel_session {
     .then(CliSend).then(SrvRelayClientData)
     .expect(st.ls.get(1) == "active" and st.slot == 1 and st.dAlloc == 1 and st.adm and Safety)
     .then(Retire(1))
-    .expect(st.ls.get(1) == "retiring" and st.term == "alloc" and st.obsEnded and st.endSent and st.ph == "ended" and st.slot == 0 and st.dAlloc == 0 and not(st.adm) and Safety)
-    .then(ClientSeesEnd)
+    .expect(st.ls.get(1) == "retiring" and st.term == "alloc" and st.obsEnded and st.endSent and st.ph == "ended" and st.slot == 0 and st.dAlloc == 0 and st.adm and st.linger and Safety)
+    .then(ClientSeesEnd).then(CliCloseAfterEnd)
     .expect(st.cOut == "alloc" and st.ph == "ended" and not(st.adm) and Safety)
     .then(BeginShutdown).then(StageDone)
     .expect(st.stageDone and st.cOut == "alloc" and Safety)
@@ -589,8 +606,8 @@ module tunnel_session {
     .then(GuestWrite).then(SrvReadGuest).then(SrvFlush).then(CliRecv)
     .expect(st.term == "none" and not(st.aborted) and st.slot == 1 and st.ph == "est" and Safety)
     .then(Retire(1))
-    .expect(st.term == "alloc" and st.obsEnded and st.endSent and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
-    .then(ClientSeesEnd)
+    .expect(st.term == "alloc" and st.obsEnded and st.endSent and st.ph == "ended" and st.slot == 0 and st.adm and st.linger and Safety)
+    .then(ClientSeesEnd).then(CliCloseAfterEnd)
     .expect(st.cOut == "alloc" and st.cGot == RB and st.ph == "ended" and not(st.adm) and Safety)
 
   // serve shutdown with the client reading: the supervisor cancels and in the same step the session flushes and ends
@@ -598,9 +615,11 @@ module tunnel_session {
   run serve_shutdown_mid_transfer = establish
     .then(CliSend).then(SrvRelayClientData).then(GuestWrite).then(SrvReadGuest)
     .then(BeginShutdown)
-    .expect(st.sd == "begun" and st.cancelled and st.term == "shutdown" and st.sq == 0 and st.endSent and st.ph == "ended" and st.slot == 0 and not(st.adm) and not(st.stageDone) and Safety)
+    .expect(st.sd == "begun" and st.cancelled and st.term == "shutdown" and st.sq == 0 and st.endSent and st.ph == "ended" and st.slot == 0 and st.adm and st.linger and not(st.stageDone) and Safety)
     .then(CliRecv).then(ClientSeesEnd)
-    .expect(st.cOut == "shutdown" and st.cGot == RB and st.ph == "ended" and st.slot == 0 and not(st.adm) and Safety)
+    .expect(st.cOut == "shutdown" and st.cGot == RB and st.ph == "ended" and st.slot == 0 and st.adm and st.linger and Safety)
+    .then(CliCloseAfterEnd)
+    .expect(not(st.adm) and not(st.linger) and Safety)
     .then(StageDone).then(OwnerStop)
     .expect(st.stageDone and not(st.ownerUp) and not(st.adm) and Safety)
 

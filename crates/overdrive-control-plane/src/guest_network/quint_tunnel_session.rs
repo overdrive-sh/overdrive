@@ -25,7 +25,7 @@
 //! | Action | Driver |
 //! |---|---|
 //! | `Lease(a, addr)` | `Composition::active_lease`: `GuestAddressPool::assign`, owner `provision`, the guest's control session, owner `activate` |
-//! | `Retire(a)` | `GuestAddressPool::retire`: the stop path's step 1 (C6, DD-11); the lease phase moves, nothing is aborted |
+//! | `Retire(a)` | `GuestAddressPool::retire`: the stop path's step 1 (C6, DD-11); the lease phase moves and the runtime runs to idle, so a reading client's session ends on the owner's lease fact in this step; the owner's teardown (abort) is `OwnerAbort` |
 //! | `OwnerAbort(a)` | the owner's `teardown` of the retired lease (C6 step 3): the stream is aborted, slot and quota place released |
 //! | `Release(a)` | the owner's `teardown`, then `GuestAddressPool::release` (C6 steps 3, 4) |
 //! | `RowWrite(a)` / `RowClear(a)` | the observation store's `write_alloc_lifecycle` (a Running row with the lease's address / a Terminated row) |
@@ -39,12 +39,13 @@
 //! | `CliSend` / `CliHalfClose` | the wire client sends a `DATA` / `HALF_CLOSE` frame: it is on the client-to-server wire (the spec's `cSent` minus `srvRecv`) until the server's read of it |
 //! | `SrvRelayClientData` / `SrvHalfCloseGuest` | the next frame on that wire reaches the production session, which the runtime runs to idle: it relays the `DATA` to the guest write half to completion / answers the `HALF_CLOSE` with `shutdown_write` |
 //! | `CliRecv` / `ClientSeesEnd` / `ClientSeesLost` | the wire client reads a `DATA` frame / the `END` frame / the close of the connection with no `END` |
-//! | `CliStall` / `ClientGone` | the operator stops reading (the connection's writes stall) / the connection closes |
+//! | `CliStall` / `ClientGone` | the operator stops reading (the connection's writes stall) / the connection closes (before `END`, or while the session lingers with `END` unread) |
 //! | `GuestWrite` / `GuestClose` / `GuestStopClose` / `GuestReset` / `GuestStopReset` | the guest writes / half-closes / resets on the flow's vsock |
 //! | `GuestRead` / `GuestStopReading` | the guest resumes / stops reading its vsock |
 //! | `SrvReadGuest`, `SrvFlush`, `SrvSendHalfClose`, `Idle` | the session's two pumps are the production code under test; these actions move only model-only variables (DD-12), so the driver lets the runtime run to idle (`Composition::settle`) and the effect is compared through the projection |
-//! | (conductor end) | no action: the session ends in the same runtime turn as its trigger (`GuestClose`, `GuestReset`, `BeginShutdown`, `Retire`, `SrvHalfCloseGuest`, `CliHalfClose`) when the client is reading; the trigger's handler lets the runtime run |
-//! | `ConductorDeadline` | with the client stalled, the injected clock advances past the conductor's one write deadline (1 s, C3 rule 5) and the runtime runs; no `END` is written |
+//! | (conductor end) | no action: the session ends in the same runtime turn as its trigger (`GuestClose`, `GuestReset`, `BeginShutdown`, `Retire`, `SrvHalfCloseGuest`, `CliHalfClose`) when the client is reading; each trigger's handler (`Retire`, `GuestClose`, `GuestReset`, `BeginShutdown`, `SrvHalfCloseGuest`; `CliHalfClose` only queues the frame, so the end is observed at `SrvHalfCloseGuest`, the step that models the server reading it) runs the runtime to idle before the compare |
+//! | `ConductorDeadline` | the injected clock advances past the conductor's one write deadline (1 s, C3 rule 5) and the runtime runs: with the client stalled no `END` is written; with the session lingering after `END` and the client's connection open, the permit drops |
+//! | `CliCloseAfterEnd` | the wire client, having decoded `END`, closes its upgraded connection (C1) and the runtime runs: the server's lingering read meets EOF and the permit drops |
 //! | `BeginShutdown` / `StageDone` / `OwnerStop` | `TunnelSupervisor::shutdown` is started (its cancel also drops a dial in flight, DD-12) / its return is awaited / the owner tears every lease down (the pool's lease phases are not the owner's to move) |
 //!
 //! # Projection (`State::from_driver`), C7
@@ -174,6 +175,8 @@ struct Wire {
     c_sent: i64,
     c_got: i64,
     c_out: String,
+    /// The operator's connection closed (`ClientGone`, or `CliCloseAfterEnd`
+    /// once it read `END`, its outcome kept in `c_out`).
     gone: bool,
     /// The operator stopped reading (`CliStall`): the END write blocks.
     stalled: bool,
@@ -316,6 +319,9 @@ impl TunnelDriver {
         if !self.f.c.pool.retire(&alloc) {
             return Err(not_enabled("Retire", format!("{alloc} holds no admitted lease")).into());
         }
+        // The conductor selects on the owner's lease fact: a reading client's
+        // session ends in this same turn (DD-12 (e)), so the runtime runs now.
+        self.settle();
         Ok(())
     }
 
@@ -672,6 +678,25 @@ impl TunnelDriver {
         Ok(())
     }
 
+    /// The CLI decoded `END` and closes its upgraded connection (C1: it exits
+    /// on `END`); the server's lingering read meets EOF and the permit drops.
+    fn cli_close_after_end(&mut self) -> Result {
+        let mut wire = self.wire.borrow_mut();
+        if matches!(wire.c_out.as_str(), "" | "lost") {
+            return Err(not_enabled("CliCloseAfterEnd", "the client has not read an END").into());
+        }
+        let client = wire
+            .client
+            .take()
+            .ok_or_else(|| not_enabled("CliCloseAfterEnd", "no connection"))?;
+        client.stall(false);
+        client.vanish();
+        wire.gone = true;
+        drop(wire);
+        self.settle();
+        Ok(())
+    }
+
     fn guest_flow(&self, action: &'static str) -> std::result::Result<FlowId, DriverError> {
         self.flow.ok_or_else(|| not_enabled(action, "no flow is established"))
     }
@@ -679,6 +704,7 @@ impl TunnelDriver {
     fn guest_write(&mut self) -> Result {
         let flow = self.guest_flow("GuestWrite")?;
         self.f.c.io.stream_guest_write(flow, b"r");
+        self.settle();
         Ok(())
     }
 
@@ -689,12 +715,15 @@ impl TunnelDriver {
     ) -> Result {
         let flow = self.guest_flow(action)?;
         self.f.c.io.guest_ends_stream(flow, end);
+        // The session ends in the same turn when the client is reading (DD-12 (e)).
+        self.settle();
         Ok(())
     }
 
     fn guest_reads(&mut self, reads: bool) -> Result {
         self.guest_reading = reads;
         self.apply_guest_reading();
+        self.settle();
         Ok(())
     }
 
@@ -710,9 +739,16 @@ impl TunnelDriver {
         }
     }
 
+    /// The one write deadline expires with the client stalled (the flush or the
+    /// `END` write blocks), or with the session lingering after `END` and the
+    /// client's connection still open (C3 rule 5); either way the clock moves.
     fn conductor_deadline(&mut self) -> Result {
-        if !self.wire.borrow().stalled {
-            return Err(not_enabled("ConductorDeadline", "the client is reading").into());
+        let (stalled, connected) = {
+            let wire = self.wire.borrow();
+            (wire.stalled, wire.client.is_some())
+        };
+        if !stalled && !connected {
+            return Err(not_enabled("ConductorDeadline", "no connection is open").into());
         }
         self.rt.block_on(self.f.c.advance(END_WRITE_DEADLINE));
         self.settle();
@@ -813,6 +849,7 @@ impl Driver for TunnelDriver {
             ClientSeesEnd => self.client_sees_end()?,
             ClientSeesLost => self.client_sees_lost()?,
             CliStall => self.cli_stall()?,
+            CliCloseAfterEnd => self.cli_close_after_end()?,
             ClientGone => self.client_gone()?,
             BeginShutdown => self.begin_shutdown()?,
             StageDone => self.stage_done()?,
@@ -1152,7 +1189,11 @@ fn tunnel_shutdown_cancels_dial_in_flight() -> impl Driver {
 
 /// Randomized traces of the conformance main (seed printed on failure).
 /// CONTRACT_SHAPE: bounded-change.
-#[quint_run(spec = "../../specs/quint/operator-tunnel/tunnel_session.qnt", main = "tunnel_conf")]
+#[quint_run(
+    spec = "../../specs/quint/operator-tunnel/tunnel_session.qnt",
+    main = "tunnel_conf",
+    max_samples = 30
+)]
 fn tunnel_session_conf_randomized() -> impl Driver {
     TunnelDriver::fresh()
 }

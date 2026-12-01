@@ -22,9 +22,7 @@
 //! operator wire, byte frames on an upgraded connection, belongs to the CLI
 //! and conformance lane).
 //!
-//! The handler is a scaffold, so each scenario is pending: it keeps its full
-//! executable body and is marked `#[should_panic]` with the scaffold message;
-//! a panic inside a spawned handler task is re-raised where the body first
+//! A panic inside a spawned handler task is re-raised where the body first
 //! needs the handler's result.
 
 use std::net::Ipv4Addr;
@@ -284,8 +282,8 @@ fn spawn_open(
     tokio::spawn(async move { open(&state, &workload, port, alloc.as_deref()).await })
 }
 
-/// Settles; if the spawned handler already ended, re-raises its panic (the
-/// scaffold's RED message) or fails naming the early result.
+/// Settles; if the spawned handler already ended, re-raises its own
+/// panic or fails naming the early result.
 async fn parked(f: &Fixture, task: &mut JoinHandle<Opened>) {
     f.c.settle().await;
     if task.is_finished() {

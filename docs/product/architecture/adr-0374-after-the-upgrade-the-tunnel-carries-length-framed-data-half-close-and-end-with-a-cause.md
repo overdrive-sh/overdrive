@@ -10,7 +10,7 @@ After `101` there is no out-of-band channel. The operator must be told why a ses
 
 ## Decision
 
-The upgraded connection carries frames: `DATA` (length-prefixed payload), `HALF_CLOSE`, and, server to client only, a terminal `END` carrying one of four causes (completed, guest reset, allocation ended, serve shutdown). Half-close and the end cause are protocol facts, not inferred from how TLS closes. A client that sees the connection end with no `END` reports that the connection to `serve` was lost.
+The upgraded connection carries frames: `DATA` (length-prefixed payload), `HALF_CLOSE`, and, server to client only, a terminal `END` carrying one of four causes (completed, guest reset, allocation ended, serve shutdown). Half-close and the end cause are protocol facts, not inferred from how TLS closes. A client that sees the connection end with no `END` reports that the connection to `serve` was lost. After writing `END` the server closes with a lingering close inside the same 1 s deadline (shut down the write side, discard the operator's input until EOF or the deadline, then close), because closing with unread received data makes the kernel send RST and can destroy the `END`.
 
 The allocation-ended cause comes from the owner's authoritative fact, "this allocation's lease is no longer Active" (ADR-0377), not from which guest-stream event arrives first. The session conductor selects on that fact even with no stream call pending, and on any guest terminal event samples it: lease non-Active gives `AllocationEnded`; lease still Active gives the guest's own cause (a crash stays `GuestReset`, a clean close stays `Completed`). Approved by the user 2026-11-30 (DD-10); the precedence is feature-delta C3 rule 4.
 

@@ -307,8 +307,8 @@ impl WireClient {
         self.send(&TunnelFrame::Data(Bytes::copy_from_slice(bytes))).await;
     }
 
-    /// Re-raises a panic of the server's connection task (a scaffold the
-    /// request reached), so a pending test fails for the reason it asserts.
+    /// Re-raises a panic of the server's connection task (one the
+    /// request reached), so a test fails for the reason it asserts.
     pub(crate) async fn raise_server_panic(&mut self) {
         if !self.task.as_ref().is_some_and(JoinHandle::is_finished) {
             return;

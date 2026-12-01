@@ -297,10 +297,6 @@ pub struct SimGuestStreamDial {
     /// Allocations whose lease a test retired ([`Self::retire_allocation_lease`]).
     retired: Mutex<std::collections::BTreeSet<AllocationId>>,
     /// The lease watches handed out for allocations not yet retired.
-    #[allow(
-        clippy::zero_sized_map_values,
-        reason = "the core lease types are fieldless RED scaffolds until the crafter implements them"
-    )]
     lease_watches: Mutex<BTreeMap<AllocationId, (AllocationLeaseEnd, AllocationLeaseWatch)>>,
 }
 
@@ -322,7 +318,6 @@ impl SimGuestStreamDial {
             default: Mutex::new(SimDialScript::Refuse(GuestDialError::NotServing)),
             dials: Mutex::new(Vec::new()),
             retired: Mutex::new(std::collections::BTreeSet::new()),
-            #[allow(clippy::zero_sized_map_values, reason = "fieldless RED scaffold types")]
             lease_watches: Mutex::new(BTreeMap::new()),
         }
     }

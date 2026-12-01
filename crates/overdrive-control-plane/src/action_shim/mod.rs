@@ -854,7 +854,6 @@ async fn fail_closed_on_mtls_install_with_guest(
     handle: Option<&AllocationHandle>,
     cause: &MtlsInterceptInstallError,
 ) -> Result<(), ShimError> {
-    // C6 step 1: the lease retires before the driver stops (DD-11).
     retire_guest_network_lease(&running_row.alloc_id, guest_network);
     if let Some(handle) = handle {
         match driver.stop(handle).await {
@@ -943,7 +942,6 @@ async fn fail_closed_on_guest_network_activation(
     handle: Option<&AllocationHandle>,
     cause: &ShimError,
 ) -> Result<(), ShimError> {
-    // C6 step 1: the lease retires before the driver stops (DD-11).
     retire_guest_network_lease(&running_row.alloc_id, Some(guest_network));
     if let Some(handle) = handle {
         match driver.stop(handle).await {
@@ -1522,6 +1520,11 @@ async fn teardown_for_dispatch(
     }))
 }
 
+/// Retires the allocation's guest-network lease (C6 step 1, DD-11).
+///
+/// Every path that stops a driver calls this FIRST, so every guest event the
+/// stop causes (a reset, an ended stream) arrives on a non-Active lease and is
+/// attributed to the allocation ending rather than to a guest failure.
 fn retire_guest_network_lease(
     alloc_id: &AllocationId,
     guest_network: GuestNetworkProvisionerAndPool<'_>,
@@ -1547,7 +1550,6 @@ async fn cleanup_restart_successor(
     guest_network: GuestNetworkProvisionerAndPool<'_>,
     host: &dyn VmHostState,
 ) -> Result<(), ShimError> {
-    // C6 step 1: the lease retires before the driver stops (DD-11).
     retire_guest_network_lease(alloc_id, guest_network);
     if let Some((driver, handle)) = driver {
         match driver.stop(handle).await {
@@ -2407,11 +2409,13 @@ async fn dispatch_single(
                         // existing authorship-abandonment boundary.
                         driver.release_supervision(&row.alloc_id);
                     }
+                    if state == AllocState::Running {
+                        retire_guest_network_lease(&row.alloc_id, guest_network);
+                    }
                     if state == AllocState::Running
                         && let Some(handle) = &handle_opt
                         && let Some(driver) = drivers.get(driver_kind)
                     {
-                        retire_guest_network_lease(&row.alloc_id, guest_network);
                         let _ = driver.stop(handle).await;
                         // `stop` alone does NOT clear a phased driver's claim:
                         // `VmDriver::stop` leaves the entry `EndingInFlight`
@@ -2438,7 +2442,6 @@ async fn dispatch_single(
                         driver.release_supervision(&handle.alloc);
                     }
                     if state == AllocState::Running {
-                        retire_guest_network_lease(&row.alloc_id, guest_network);
                         mtls_lifecycle.stop_alloc(&row.alloc_id).await?;
                     }
                     if state == AllocState::Running {
@@ -3199,8 +3202,6 @@ async fn dispatch_single(
             // written at Start/Restart. The best-effort `Driver::stop` call
             // falls back to every composed driver on an index miss (see
             // `resolve_drivers_for_alloc`).
-            // C6 step 1: the lease retires before any driver stops (DD-11), so
-            // every guest event the stop causes arrives on a non-Active lease.
             retire_guest_network_lease(&alloc_id, guest_network);
             for driver in resolve_drivers_for_alloc(drivers, alloc_drivers, &alloc_id) {
                 if let Err(error) = driver.stop(&handle).await

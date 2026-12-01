@@ -4,13 +4,7 @@
 //!
 //! Source-local because the owner's effect seam and its sim are
 //! crate-private (QPROJ-1). Default lane: in-process owner over in-memory
-//! sims, no real infrastructure. Every body is complete and compiled, and
-//! ignored pending the DELIVER step that implements the owner surface it
-//! drives (`.claude/rules/testing.md` § "RED acceptance scaffolds and
-//! activation"): the attachment-cut step (7) for the owner's flows, step (8)
-//! for the mesh registration, step (9) for the dial and its stream (INB-1),
-//! step 11 for the VIP branch, step 13 for the guest-prefix boot checks and
-//! the gateway route (GW-LOCAL).
+//! sims, no real infrastructure. Every body is complete and compiled.
 //!
 //! The oracle of every body is port-observable: QPROJ-3
 //! `flow_observation()`, the QPROJ-7 / QPROJ-8 arbiters

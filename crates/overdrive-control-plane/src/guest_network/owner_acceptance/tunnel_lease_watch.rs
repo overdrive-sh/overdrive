@@ -14,12 +14,7 @@
 //! Active to Retiring), `provision`/`activate`/`teardown` and
 //! `GuestAddressPool::release` the rest. No body writes owner state.
 //!
-//! `watch_lease` is a scaffold, so every body here is pending: it keeps its
-//! full executable body and is marked `#[should_panic(expected = "RED
-//! scaffold")]`, the project's stable prefix. The first call into the
-//! scaffold ends the body, so what follows it is not exercised until the
-//! implementing step removes the marker (`.claude/rules/testing.md` § "RED
-//! acceptance scaffolds and activation"). Tier 1, default lane.
+//! Tier 1, default lane.
 
 use std::sync::Arc;
 use std::time::Duration;

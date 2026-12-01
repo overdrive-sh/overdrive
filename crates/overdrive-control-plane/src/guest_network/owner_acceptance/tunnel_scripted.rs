@@ -92,6 +92,13 @@ impl World {
         (client, guest)
     }
 
+    /// The operator read `END` and closes its connection, as the CLI does
+    /// (C1): the server's lingering read meets EOF and the permit drops.
+    async fn closes(&self, client: WireClient) {
+        client.vanish();
+        self.f.c.settle().await;
+    }
+
     /// Every frame the server has sent so far, in order, until nothing more is ready.
     async fn frames(&self, client: &mut WireClient) -> Vec<TunnelFrame> {
         let mut out = Vec::new();
@@ -159,8 +166,14 @@ async fn bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_complet
         assert_eq!(data_of(&frames), down, "every guest byte reached the operator, in order");
         assert!(frames.contains(&TunnelFrame::HalfClose));
         assert_eq!(last_end(&frames), Some(TunnelEnd::Completed));
+        assert!(guest.host_closed(), "both halves are dropped at END: the guest receives the close");
+        assert_eq!(
+            w.f.state.tunnels.live_count(),
+            1,
+            "the permit is held through the lingering close until the operator closes"
+        );
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0, "the permit is released");
-        assert!(guest.host_closed(), "both halves are dropped: the guest receives the close");
     }
 }
 
@@ -208,6 +221,7 @@ async fn a_guest_reset_flushes_the_queued_reply_then_ends_with_the_guest_reset_c
         let frames = w.frames(&mut client).await;
         assert_eq!(data_of(&frames), tail, "the bytes queued before the reset are flushed first");
         assert_eq!(last_end(&frames), Some(TunnelEnd::GuestReset));
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
     }
 }
@@ -229,6 +243,7 @@ async fn a_guest_write_failure_still_flushes_the_queued_reply_before_the_end() {
         let frames = w.frames(&mut client).await;
         assert_eq!(data_of(&frames), tail, "the queued reply is flushed before END");
         assert_eq!(last_end(&frames), Some(TunnelEnd::GuestReset));
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
     }
 }
@@ -253,6 +268,7 @@ async fn operator_eof_after_half_close_leaves_the_guest_reply_flowing() {
         let frames = w.frames(&mut client).await;
         assert_eq!(data_of(&frames), down);
         assert_eq!(last_end(&frames), Some(TunnelEnd::Completed));
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
     }
 }
@@ -271,6 +287,7 @@ async fn the_owner_ending_the_stream_ends_the_session_with_the_allocation_ended_
         guest.owner_abort();
         let frames = w.frames(&mut client).await;
         assert_eq!(last_end(&frames), Some(TunnelEnd::AllocationEnded));
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
         assert!(guest.host_closed());
     }
@@ -291,6 +308,12 @@ async fn serve_shutdown_ends_a_live_session_with_the_serve_shutdown_cause() {
         let tunnels = Arc::clone(&w.f.state.tunnels);
         let draining = tokio::spawn(async move { tunnels.shutdown().await });
         let frames = w.frames(&mut client).await;
+        assert_eq!(
+            w.f.state.tunnels.live_count(),
+            1,
+            "the stage waits while the session lingers on the operator's open connection"
+        );
+        w.closes(client).await;
         draining.await.expect("shutdown does not panic");
         assert_eq!(last_end(&frames), Some(TunnelEnd::ServeShutdown));
         assert_eq!(w.f.state.tunnels.live_count(), 0, "shutdown returns with no session live");
@@ -385,6 +408,9 @@ async fn the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_
                 Seen::Eof | Seen::Nothing => break,
             }
         }
+        // The CLI closes its connection when it reads END; the stage waits for it.
+        client.vanish();
+        f.c.settle().await;
         stage.await.expect("the tunnels stage does not panic");
         assert_eq!(
             last_end(&frames),
@@ -430,10 +456,6 @@ async fn the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_
 // `SimDial::owner_abort` where the stop path issues it). The conductor must
 // select on the lease watch even when no stream call is pending, and sample
 // it on any guest terminal event (C3 rule 4).
-//
-// The three tests that need the conductor to read the lease are pending on
-// their own assertion message: today the conductor reads no lease, so the
-// session ends with the guest's own cause, or does not end at all.
 
 /// The operator-observable bound of an ending (C6): the conductor's one `END`
 /// deadline from its first observation of the terminal event.
@@ -465,6 +487,7 @@ async fn an_idle_session_ends_allocation_ended_when_its_lease_is_retired() {
             Some(TunnelEnd::AllocationEnded),
             "an idle session ends AllocationEnded on the lease fact alone (got {after:?})"
         );
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0, "the permit is released");
         assert!(guest.host_closed(), "both halves are dropped");
     }
@@ -488,6 +511,7 @@ async fn a_retired_lease_ends_the_session_with_no_guest_event_at_all() {
             Some(TunnelEnd::AllocationEnded),
             "a retired lease ends the session with no guest event (got {frames:?})"
         );
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
         assert!(guest.host_closed());
     }
@@ -517,6 +541,7 @@ async fn a_guest_reset_after_the_lease_retired_ends_allocation_ended_not_guest_r
             "a reset after the retire is AllocationEnded, not GuestReset (got {:?})",
             last_end(&frames)
         );
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
     }
 }
@@ -541,6 +566,7 @@ async fn both_directions_closed_after_the_lease_retired_is_not_completed() {
             "both halves closed after the retire is AllocationEnded, not Completed (got {:?})",
             last_end(&frames)
         );
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
     }
 }
@@ -581,6 +607,7 @@ async fn a_clean_guest_close_with_the_lease_still_active_stays_completed() {
         assert!(guest.guest_end(GuestStreamEnd::HalfClose));
         let frames = w.frames(&mut client).await;
         assert_eq!(last_end(&frames), Some(TunnelEnd::Completed));
+        w.closes(client).await;
         assert_eq!(w.f.state.tunnels.live_count(), 0);
     }
 }

@@ -55,19 +55,27 @@ only the named runs use it), and five hazard instances in `hazard/tunnel_hazards
   both halves in ONE runtime turn, so the model has no separate observe, flush and END steps. `commit` applies `settle` to
   every state: when the client is reading (`not cliStall`) and a terminal cause is observable (`obsCause`), the session ends in
   the SAME step as the event that made it observable (`GuestClose`, `GuestReset`, `BeginShutdown`, `Retire`,
-  `SrvHalfCloseGuest`, `CliHalfClose`, ...): `term` set, queued DATA flushed, END written once, slot, quota place and permit
-  released. `obsCause` follows production's biased select (cancel, then the owner's lease fact (DD-10), then a guest reset,
+  `SrvHalfCloseGuest`, `CliHalfClose`, ...): `term` set, queued DATA flushed, END written once, both guest halves dropped (slot and quota place released) and the
+  session enters the lingering close (below), still holding the permit (`linger`, `adm` true). `obsCause` follows production's biased select (cancel, then the owner's lease fact (DD-10), then a guest reset,
   then both directions half-closed), so when several terminal events are ready together the choice is deterministic, not
   nondeterministic as before. A client that stopped reading blocks the END write: nothing settles and the session waits for the
   one 1 s deadline, `ConductorDeadline` (observe the cause, expire the deadline, no END). `ObserveTerm`, `ObserveLeaseEnded`,
   `SendEnd` and `EndDeadline` are removed. The first terminal event the conductor observes sets `term` (`completed`, `reset` = GuestReset, `alloc` =
-  AllocationEnded, `shutdown` = ServeShutdown); END carries it once and is last; the halves drop with END (slot and permit
-  released). The conductor wakes on the lease fact with no stream call pending (`Retire` itself ends an idle or half-closed
+  AllocationEnded, `shutdown` = ServeShutdown); END carries it once and is last; the halves drop with END (slot released; the permit is held through the linger). The conductor wakes on the lease fact with no stream call pending (`Retire` itself ends an idle or half-closed
   session with no guest event). The settle samples the lease at the observation (ghost `obsEnded`): a non-Active
   lease gives `alloc` whatever the guest event was; an Active lease gives the guest's own cause. `EndOnceAndTruthful` requires
   the observed cause to be a real terminal event. `ConductorDeadline` is the one 1 s deadline from the terminal event (DATA
-  flush plus END), reachable only with a stalled client (cliStall); it drops the connection with no END. A vanished
-  client (`ClientGone`) ends the session with no END, so Completed is never sent for it.
+  flush plus END). It has two enabled cases: a stalled client (cliStall) blocks the flush or the END write, and the
+  connection drops with no END; or the session is lingering (below) and the deadline expires with the client still open,
+  which releases the permit.
+- **Lingering close (C3 rule 5, DELIVER correction)**: after writing END the server shuts down its write side, reads and
+  discards the operator's input until EOF or the one deadline, then closes; the permit is released only after that. In the
+  model `settle` sets `linger` (END written, slot already 0, `adm` still true). `linger` ends by `CliCloseAfterEnd` (the
+  client read END, enabled when `cOut` is an END cause; C1: the CLI closes on END and exits), by `ConductorDeadline`
+  (linger case), or by `ClientGone` (a vanished client that never saw END: EOF or reset ends the read). Each sets
+  `linger` and `adm` false. `StageDone` needs `not adm`, so serve shutdown never completes while a session still holds
+  its connection. A vanished client before the END (`ClientGone` on `admitted` or `est`) still ends the session with no
+  END, so Completed is never sent for it.
 - **Serve shutdown**: `BeginShutdown` closes admission and cancels every session in one step (`TunnelSupervisor::shutdown`),
   dropping a dial in flight in the same step (DD-12; no separate cancelled-dial action);
   the stage completes only when no session is live (`StageDone`; shutdown takes no bound, there is no expiry action); the owner
@@ -104,10 +112,10 @@ Each is a conjunct of `Safety` (check `tunnel-safety`, holds, exhaustive TLC) un
 | `NoWrongInstance` | DD-6 | the allocation the dial connected to is the one the handler selected |
 | `ByteConservation` | DD-3, DD-4 | each receiver's bytes are a prefix of its sender's; equal in both directions at END(Completed) |
 | `NoDataAfterHalfClose` | DD-3 | no DATA after a direction's HALF_CLOSE (C3 rule 1) |
-| `EndOnceAndTruthful` | DD-3, DD-10 | at most one END; its cause is the first terminal event and that event really happened; `AllocationEnded` iff the lease was non-Active at the first terminal observation (cancel excepted), so `GuestReset` and `Completed` only with the lease Active then; the client's outcome is the END's cause, or `lost` with no END; a vanished client gets no END |
+| `EndOnceAndTruthful` | DD-3, DD-10 | at most one END; its cause is the first terminal event and that event really happened; `AllocationEnded` iff the lease was non-Active at the first terminal observation (cancel excepted), so `GuestReset` and `Completed` only with the lease Active then; the client's outcome is the END's cause, or `lost` with no END; a vanished client gets no END before the END write, and after one holds nothing; a lingering session has written END, holds the permit and nothing else |
 | `CompletedNeedsBoth` | DD-3 | END(Completed) only after both directions half-closed |
-| `NoSlotLeak` | DD-3, DD-4, DD-8 | a held slot belongs to a live, non-aborted stream; ended and refused requests hold nothing and no permit; a flow is held exactly when `dAlloc != 0`; an admitted request holds the permit |
-| `ShutdownDrains` | DD-8 | the stage completes only with no live session (no expiry) and admission closed; the owner stops only after it |
+| `NoSlotLeak` | DD-3, DD-4, DD-8 | a held slot belongs to a live, non-aborted stream; ended and refused requests hold no slot, and no permit except while lingering after END; a flow is held exactly when `dAlloc != 0`; an admitted request holds the permit |
+| `ShutdownDrains` | DD-8 | the stage completes only with no live session (permit released after the linger; no expiry) and admission closed; the owner stops only after it |
 | `DecoupledProgress` (temporal, `tunnel-decoupled-progress`) | DD-4 | with fair pumps and a fair `Upgrade` (hyper's upgrade resolves) and a reading client: once the guest's reply is ready, the client gets it or a terminal event occurs, even while client-to-guest is blocked |
 | `DrainProgress` (temporal, `tunnel-drain-progress`) | DD-8 | with fair conductor actions: once shutdown begins, the stage completes (every session ended); also the hazard's property |
 
@@ -164,10 +172,10 @@ modelled: the model has one session and no sibling, and an unused feature is the
 | `cSent`, `cGot` | the payload bytes the driver's wire client sent and received as `DATA` frames | pinned (C7) |
 | `gGot`, `gShut`, `evReset` (guest side) | the driver composes the real guest-flow owner over `SimGuestFlowIo`; the sim guest at that seam is the authentic arbiter (the owner holds none of these facts; user ruling 2026-11-29); inline `// conformance-lint: sim-arbiter-ok`; paired Tier-3 scenarios against a real guest over real vsock (`cgroup-default`): `crates/overdrive-cli/tests/integration/operator_tunnel_session.rs` and `operator_tunnel_teardown.rs` | arbiter-projected (C7) |
 | `gRead`, `gProd`, `gEOF`, `gReads` | none | model-only (guest application internals) |
-| `rowRun`, `rowAddr`, `quotaFull`, `sd`, `cancelled`, `ownerUp`, `cliStall`, `gone`, `stageDone` | none | model-only: rows, quota fill, client stall and vanish are driver INPUTS (sim store, sim client); `stageDone` is the return of `TunnelSupervisor::shutdown` plus the owner starting only after it (seeded-sim invariant) |
+| `rowRun`, `rowAddr`, `quotaFull`, `sd`, `cancelled`, `ownerUp`, `cliStall`, `gone`, `stageDone` | none | model-only: rows, quota fill, client stall and vanish are driver INPUTS (sim store, sim client); `linger` is model-only (read through `adm`: `live_count()` stays 1 until the linger ends); `stageDone` is the return of `TunnelSupervisor::shutdown` plus the owner starting only after it (seeded-sim invariant) |
 | `obsEnded` (lease sample at the first terminal observation) | none | model-only ghost; its effect is `cOut` |
 
-Action mapping change (DD-12): the driver maps no `ObserveTerm`, `ObserveLeaseEnded`, `SendEnd` or `EndDeadline`. The conductor's end is part of the trigger action's runtime turn (the driver's runtime run after the trigger already ended the session), and the one new action `ConductorDeadline` is the clock advance past `TUNNEL_END_WRITE_DEADLINE` while the stalled client blocks the END write.
+Action mapping change (DD-12): the driver maps no `ObserveTerm`, `ObserveLeaseEnded`, `SendEnd` or `EndDeadline`. The conductor's end is part of the trigger action's runtime turn (the driver's runtime run after the trigger already ended the session), and the action `ConductorDeadline` is the clock advance past `TUNNEL_END_WRITE_DEADLINE` while the stalled client blocks the END write, or while the session lingers with the client still open (permit released, `live_count` drops). `CliCloseAfterEnd` is the driver closing its wire client's connection after it decoded END (permit released once the owner's linger read sees EOF). `ClientGone` while lingering is the same close without having read END.
 | `srvRecv`, `sq`, `wireS`, `cHC`, `sHC`, `term`, `endSent`, `aborted`, `ends`, `dataAfterHC`, `sel`, `selAddr` | none | model-only (buffer fill, byte counters, abort ordering, ghosts); `term` and `endSent` are seen through `cOut` |
 
 ## Not modelled

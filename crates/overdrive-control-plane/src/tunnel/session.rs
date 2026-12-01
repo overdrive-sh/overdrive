@@ -63,7 +63,8 @@ pub struct Session {
 }
 
 /// Runs `session` to its end on its own task. The permit is released last,
-/// after the terminal flush or deadline and after both guest halves dropped.
+/// after the terminal `END`, the lingering read of the operator's unread
+/// input, or the terminal deadline, and after both guest halves dropped.
 pub fn spawn(session: Session) {
     drop(tokio::spawn(run(session)));
 }
@@ -110,6 +111,18 @@ enum DownstreamEnd<W> {
     Stopped(W),
 }
 
+/// How the conductor winds the downstream pump down once the loop has ended.
+enum Wind {
+    /// Stop the pump between frames now (`drain` token): nothing more is owed.
+    Drain,
+    /// Stop the pump once the guest has nothing more ready (`settle` token), so
+    /// a reply already queued is flushed before `END` (C3 rules 4, 5).
+    Settle,
+    /// Let the pump read the guest to its own end: a guest-side failure seen by
+    /// the upstream pump leaves the reply bytes already queued to flush.
+    RunToEnd,
+}
+
 /// The cause of a guest terminal event: the allocation ending whenever the
 /// lease is not Active at the conductor's observation, else the guest's own
 /// cause (C3 rule 4).
@@ -141,35 +154,22 @@ async fn conduct<Io>(
     let mut client_half_closed = false;
     let mut guest_half_closed = false;
     let mut upstream_done = false;
-    // A guest-side failure seen by the upstream pump leaves the downstream
-    // pump to read the guest to its own end, so the reply bytes already queued
-    // are flushed before `END` (C3 rules 4, 5).
-    let mut downstream_runs_to_its_end = false;
-    // The allocation ending stops the downstream pump once the guest has
-    // nothing more ready, so a reply already queued is flushed before `END`.
-    let mut downstream_settles = false;
     let mut writer = None;
-    let end = loop {
+    let (end, wind) = loop {
         tokio::select! {
             biased;
-            () = cancel.cancelled() => break TunnelEnd::ServeShutdown,
-            () = lease.ended() => {
-                downstream_settles = true;
-                break TunnelEnd::AllocationEnded;
-            }
+            () = cancel.cancelled() => break (TunnelEnd::ServeShutdown, Wind::Drain),
+            () = lease.ended() => break (TunnelEnd::AllocationEnded, Wind::Settle),
             Ok(()) = &mut client_half_closed_rx, if !client_half_closed => {
                 client_half_closed = true;
                 if guest_half_closed {
-                    break cause_of(TunnelEnd::Completed, lease);
+                    break (cause_of(TunnelEnd::Completed, lease), Wind::Drain);
                 }
             }
             ended = &mut upstream, if !upstream_done => match ended {
                 UpstreamEnd::ClientGone => return,
                 UpstreamEnd::OperatorDirectionDone => upstream_done = true,
-                UpstreamEnd::GuestEnded(end) => {
-                    downstream_runs_to_its_end = true;
-                    break cause_of(end, lease);
-                }
+                UpstreamEnd::GuestEnded(end) => break (cause_of(end, lease), Wind::RunToEnd),
             },
             ended = &mut downstream, if writer.is_none() => match ended {
                 DownstreamEnd::ClientGone => return,
@@ -177,12 +177,12 @@ async fn conduct<Io>(
                     guest_half_closed = true;
                     writer = Some(half);
                     if client_half_closed {
-                        break cause_of(TunnelEnd::Completed, lease);
+                        break (cause_of(TunnelEnd::Completed, lease), Wind::Drain);
                     }
                 }
                 DownstreamEnd::GuestEnded(end, half) => {
                     writer = Some(half);
-                    break cause_of(end, lease);
+                    break (cause_of(end, lease), Wind::Drain);
                 }
                 DownstreamEnd::Stopped(_) => {
                     unreachable!("the downstream pump is only drained after the terminal event")
@@ -191,21 +191,20 @@ async fn conduct<Io>(
         }
     };
 
-    if downstream_settles {
-        settle.cancel();
-    } else if !downstream_runs_to_its_end {
-        drain.cancel();
+    match wind {
+        Wind::Drain => drain.cancel(),
+        Wind::Settle => settle.cancel(),
+        Wind::RunToEnd => {}
     }
     drop(upstream);
     let deadline = clock.sleep(TUNNEL_END_WRITE_DEADLINE);
     tokio::pin!(deadline);
-    let mut permit = Some(permit);
     let terminal = async {
         if write_end(end, writer, downstream.as_mut()).await {
-            // The `END` is out and both guest halves are gone: the session is
-            // over; only the operator's unread input is left to discard.
+            // The `END` is out and both guest halves are gone; only the
+            // operator's unread input is left to discard. The permit stays
+            // held through the linger so a supervisor shutdown waits for it.
             drop(guest_write);
-            drop(permit.take());
             linger(&mut client_read).await;
         }
     };

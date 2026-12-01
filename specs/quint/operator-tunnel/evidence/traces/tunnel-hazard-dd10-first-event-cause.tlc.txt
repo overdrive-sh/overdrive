@@ -29,6 +29,7 @@ State 1: <Initial predicate>
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -41,7 +42,7 @@ State 1: <Initial predicate>
   obsEnded |-> FALSE ]
 /\ tunnel_bugFirstEventCause_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 2: <tunnel_bugFirstEventCause_tunnel_session_Select line 629, col 3 to line 645, col 82 of module tunnel_bugFirstEventCause>
+State 2: <tunnel_bugFirstEventCause_tunnel_session_Select line 636, col 3 to line 652, col 82 of module tunnel_bugFirstEventCause>
 /\ tunnel_bugFirstEventCause_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -72,6 +73,7 @@ State 2: <tunnel_bugFirstEventCause_tunnel_session_Select line 629, col 3 to lin
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -84,7 +86,7 @@ State 2: <tunnel_bugFirstEventCause_tunnel_session_Select line 629, col 3 to lin
   obsEnded |-> FALSE ]
 /\ tunnel_bugFirstEventCause_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 3: <tunnel_bugFirstEventCause_tunnel_session_Admit line 677, col 3 to line 685, col 42 of module tunnel_bugFirstEventCause>
+State 3: <tunnel_bugFirstEventCause_tunnel_session_Admit line 684, col 3 to line 692, col 42 of module tunnel_bugFirstEventCause>
 /\ tunnel_bugFirstEventCause_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -115,6 +117,7 @@ State 3: <tunnel_bugFirstEventCause_tunnel_session_Admit line 677, col 3 to line
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -127,7 +130,7 @@ State 3: <tunnel_bugFirstEventCause_tunnel_session_Admit line 677, col 3 to line
   obsEnded |-> FALSE ]
 /\ tunnel_bugFirstEventCause_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <tunnel_bugFirstEventCause_tunnel_session_Dial line 727, col 3 to line 738, col 41 of module tunnel_bugFirstEventCause>
+State 4: <tunnel_bugFirstEventCause_tunnel_session_Dial line 734, col 3 to line 745, col 41 of module tunnel_bugFirstEventCause>
 /\ tunnel_bugFirstEventCause_tunnel_session_st = [ ls |-> <<"active", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -158,6 +161,7 @@ State 4: <tunnel_bugFirstEventCause_tunnel_session_Dial line 727, col 3 to line 
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -170,7 +174,7 @@ State 4: <tunnel_bugFirstEventCause_tunnel_session_Dial line 727, col 3 to line 
   obsEnded |-> FALSE ]
 /\ tunnel_bugFirstEventCause_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <tunnel_bugFirstEventCause_tunnel_session_Retire line 468, col 3 to line 481, col 81 of module tunnel_bugFirstEventCause>
+State 5: <tunnel_bugFirstEventCause_tunnel_session_Retire line 475, col 3 to line 488, col 81 of module tunnel_bugFirstEventCause>
 /\ tunnel_bugFirstEventCause_tunnel_session_st = [ ls |-> <<"retiring", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -201,6 +205,7 @@ State 5: <tunnel_bugFirstEventCause_tunnel_session_Retire line 468, col 3 to lin
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -213,7 +218,7 @@ State 5: <tunnel_bugFirstEventCause_tunnel_session_Retire line 468, col 3 to lin
   obsEnded |-> FALSE ]
 /\ tunnel_bugFirstEventCause_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 6: <tunnel_bugFirstEventCause_tunnel_session_Upgrade line 750, col 3 to line 757, col 44 of module tunnel_bugFirstEventCause>
+State 6: <tunnel_bugFirstEventCause_tunnel_session_Upgrade line 757, col 3 to line 764, col 44 of module tunnel_bugFirstEventCause>
 /\ tunnel_bugFirstEventCause_tunnel_session_st = [ ls |-> <<"retiring", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -244,6 +249,7 @@ State 6: <tunnel_bugFirstEventCause_tunnel_session_Upgrade line 750, col 3 to li
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -256,7 +262,7 @@ State 6: <tunnel_bugFirstEventCause_tunnel_session_Upgrade line 750, col 3 to li
   obsEnded |-> FALSE ]
 /\ tunnel_bugFirstEventCause_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 7: <tunnel_bugFirstEventCause_tunnel_session_GuestStopReset line 1030, col 3 to line 1037, col 51 of module tunnel_bugFirstEventCause>
+State 7: <tunnel_bugFirstEventCause_tunnel_session_GuestStopReset line 1037, col 3 to line 1044, col 51 of module tunnel_bugFirstEventCause>
 /\ tunnel_bugFirstEventCause_tunnel_session_st = [ ls |-> <<"retiring", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -267,7 +273,7 @@ State 7: <tunnel_bugFirstEventCause_tunnel_session_GuestStopReset line 1030, col
   selAddr |-> 1,
   dAlloc |-> 0,
   slot |-> 0,
-  adm |-> FALSE,
+  adm |-> TRUE,
   aborted |-> FALSE,
   up |-> TRUE,
   cSent |-> 0,
@@ -287,6 +293,7 @@ State 7: <tunnel_bugFirstEventCause_tunnel_session_GuestStopReset line 1030, col
   sHC |-> FALSE,
   term |-> "reset",
   endSent |-> TRUE,
+  linger |-> TRUE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,

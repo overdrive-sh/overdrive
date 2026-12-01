@@ -730,9 +730,6 @@ async fn a_vmm_death_aborts_its_flows_and_a_stale_launch_flow_is_closed_unattrib
 // | `fail_closed_on_guest_network_activation` | the arm itself |
 // | `cleanup_restart_successor` | the arm itself |
 // | `reclaim_guest_network`, `cleanup_restart_predecessor` | already retire first; the unchanged order is held by the last test of this section |
-//
-// Each RED test is pending on its own assertion message: today the lease is
-// still Admitted when the driver stops the VM.
 
 const RETIRE_BEFORE_STOP: &str = "retire the lease before driver.stop";
 

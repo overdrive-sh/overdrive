@@ -29,6 +29,7 @@ State 1: <Initial predicate>
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -41,7 +42,7 @@ State 1: <Initial predicate>
   obsEnded |-> FALSE ]
 /\ tunnel_bugDialByAddr_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 2: <tunnel_bugDialByAddr_tunnel_session_Retire line 444, col 3 to line 457, col 76 of module tunnel_bugDialByAddr>
+State 2: <tunnel_bugDialByAddr_tunnel_session_Retire line 445, col 3 to line 458, col 76 of module tunnel_bugDialByAddr>
 /\ tunnel_bugDialByAddr_tunnel_session_st = [ ls |-> <<"retiring", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -72,6 +73,7 @@ State 2: <tunnel_bugDialByAddr_tunnel_session_Retire line 444, col 3 to line 457
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -84,7 +86,7 @@ State 2: <tunnel_bugDialByAddr_tunnel_session_Retire line 444, col 3 to line 457
   obsEnded |-> FALSE ]
 /\ tunnel_bugDialByAddr_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 3: <tunnel_bugDialByAddr_tunnel_session_Release line 495, col 3 to line 507, col 78 of module tunnel_bugDialByAddr>
+State 3: <tunnel_bugDialByAddr_tunnel_session_Release line 496, col 3 to line 508, col 78 of module tunnel_bugDialByAddr>
 /\ tunnel_bugDialByAddr_tunnel_session_st = [ ls |-> <<"released", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -115,6 +117,7 @@ State 3: <tunnel_bugDialByAddr_tunnel_session_Release line 495, col 3 to line 50
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -127,7 +130,7 @@ State 3: <tunnel_bugDialByAddr_tunnel_session_Release line 495, col 3 to line 50
   obsEnded |-> FALSE ]
 /\ tunnel_bugDialByAddr_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <tunnel_bugDialByAddr_tunnel_session_Select line 599, col 3 to line 612, col 77 of module tunnel_bugDialByAddr>
+State 4: <tunnel_bugDialByAddr_tunnel_session_Select line 600, col 3 to line 613, col 77 of module tunnel_bugDialByAddr>
 /\ tunnel_bugDialByAddr_tunnel_session_st = [ ls |-> <<"released", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -158,6 +161,7 @@ State 4: <tunnel_bugDialByAddr_tunnel_session_Select line 599, col 3 to line 612
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -170,7 +174,7 @@ State 4: <tunnel_bugDialByAddr_tunnel_session_Select line 599, col 3 to line 612
   obsEnded |-> FALSE ]
 /\ tunnel_bugDialByAddr_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <tunnel_bugDialByAddr_tunnel_session_Admit line 644, col 3 to line 649, col 42 of module tunnel_bugDialByAddr>
+State 5: <tunnel_bugDialByAddr_tunnel_session_Admit line 645, col 3 to line 650, col 42 of module tunnel_bugDialByAddr>
 /\ tunnel_bugDialByAddr_tunnel_session_st = [ ls |-> <<"released", "none">>,
   la |-> <<1, 0>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -201,6 +205,7 @@ State 5: <tunnel_bugDialByAddr_tunnel_session_Admit line 644, col 3 to line 649,
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -213,7 +218,7 @@ State 5: <tunnel_bugDialByAddr_tunnel_session_Admit line 644, col 3 to line 649,
   obsEnded |-> FALSE ]
 /\ tunnel_bugDialByAddr_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 6: <tunnel_bugDialByAddr_tunnel_session_Lease line 407, col 3 to line 432, col 62 of module tunnel_bugDialByAddr>
+State 6: <tunnel_bugDialByAddr_tunnel_session_Lease line 408, col 3 to line 433, col 62 of module tunnel_bugDialByAddr>
 /\ tunnel_bugDialByAddr_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -244,6 +249,7 @@ State 6: <tunnel_bugDialByAddr_tunnel_session_Lease line 407, col 3 to line 432,
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,
@@ -256,7 +262,7 @@ State 6: <tunnel_bugDialByAddr_tunnel_session_Lease line 407, col 3 to line 432,
   obsEnded |-> FALSE ]
 /\ tunnel_bugDialByAddr_tunnel_session_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 7: <tunnel_bugDialByAddr_tunnel_session_Dial line 691, col 3 to line 702, col 41 of module tunnel_bugDialByAddr>
+State 7: <tunnel_bugDialByAddr_tunnel_session_Dial line 692, col 3 to line 703, col 41 of module tunnel_bugDialByAddr>
 /\ tunnel_bugDialByAddr_tunnel_session_st = [ ls |-> <<"released", "active">>,
   la |-> <<1, 1>>,
   rowRun |-> <<TRUE, FALSE>>,
@@ -287,6 +293,7 @@ State 7: <tunnel_bugDialByAddr_tunnel_session_Dial line 691, col 3 to line 702, 
   sHC |-> FALSE,
   term |-> "none",
   endSent |-> FALSE,
+  linger |-> FALSE,
   cOut |-> "",
   cliStall |-> FALSE,
   gone |-> FALSE,

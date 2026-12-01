@@ -11,12 +11,8 @@
 //! `replaced_between_select_and_dial` is the model's form of the stale-row
 //! scenario. Tier 1, default lane, in-process owner over the seam's sim.
 //!
-//! `dial_allocation` and `GuestStream::into_split` are scaffolds, so the
-//! scenarios that drive them are pending: each keeps its full executable
-//! body and is marked `#[should_panic]` with the scaffold's message, and a
-//! panic inside a spawned dial is re-raised at the point the body first needs
-//! the dial (so the pending marker matches the scaffold, not a downstream
-//! assertion).
+//! A panic inside a spawned dial is re-raised at the point the body first
+//! needs the dial.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -81,7 +77,7 @@ fn spawn_alloc_dial(
     tokio::spawn(async move { owner.dial_allocation(&alloc, port(raw_port)).await })
 }
 
-/// Re-raises a panic of the spawned dial (a scaffold's RED message), else
+/// Re-raises a panic of the spawned dial (its own panic), else
 /// returns the dial's result.
 async fn joined(handle: JoinHandle<DialResult>) -> DialResult {
     match handle.await {

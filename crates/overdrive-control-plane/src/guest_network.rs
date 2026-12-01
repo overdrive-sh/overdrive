@@ -82,7 +82,7 @@ pub use flow_owner::{
 
 /// Opaque allocation-scoped network plan; only control-plane owners construct it.
 #[doc(hidden)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct GuestNetworkPlan {
     alloc: AllocationId,
     node_prefix: Ipv4Net,
@@ -90,21 +90,22 @@ pub struct GuestNetworkPlan {
     listen_ports: Vec<ListenPort>,
     /// The pool's fact "this lease is no longer Admitted" (DD-10). The owner
     /// keeps it beside the provisioned CID and hands it out from `watch_lease`.
-    lease: PlanLeaseWatch,
+    lease: AllocationLeaseWatch,
 }
 
-/// The plan's handle on its lease's end. A watch is a handle, not part of the
-/// plan's identity, so two plans of one assignment compare equal.
-#[derive(Debug, Clone)]
-struct PlanLeaseWatch(AllocationLeaseWatch);
-
-impl PartialEq for PlanLeaseWatch {
-    fn eq(&self, _other: &Self) -> bool {
-        true
+/// A plan's identity is its assignment; the lease watch is a handle on the
+/// lease's end, not part of that identity, so two plans of one assignment
+/// compare equal whatever their watches.
+impl PartialEq for GuestNetworkPlan {
+    fn eq(&self, other: &Self) -> bool {
+        self.alloc == other.alloc
+            && self.node_prefix == other.node_prefix
+            && self.assignment == other.assignment
+            && self.listen_ports == other.listen_ports
     }
 }
 
-impl Eq for PlanLeaseWatch {}
+impl Eq for GuestNetworkPlan {}
 
 impl GuestNetworkPlan {
     /// Allocation owning this plan.
@@ -132,7 +133,7 @@ impl GuestNetworkPlan {
     }
     /// The lease's end fact, handed to the owner at `provision`.
     fn lease_watch(&self) -> AllocationLeaseWatch {
-        self.lease.0.clone()
+        self.lease.clone()
     }
 }
 
@@ -647,7 +648,7 @@ impl GuestAddressPool {
                 flow_ports,
             ),
             listen_ports,
-            lease: PlanLeaseWatch(watch),
+            lease: watch,
         };
         state.next_fit = self.cursor_after(offset);
         state.hold_offset(offset);
