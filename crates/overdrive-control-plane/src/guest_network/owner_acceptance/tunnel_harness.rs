@@ -20,17 +20,23 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "integration-tests")]
+use std::sync::atomic::AtomicUsize;
 use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
+#[cfg(feature = "integration-tests")]
 use overdrive_core::guest_transport::dial::{
     AllocationLeaseWatch, GuestAllocationDial, GuestDialError, GuestStream,
 };
+#[cfg(feature = "integration-tests")]
 use overdrive_core::id::AllocationId;
+#[cfg(feature = "integration-tests")]
 use overdrive_core::net::ListenPort;
 use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+#[cfg(feature = "integration-tests")]
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -65,6 +71,7 @@ impl Stall {
     /// Lets exactly the next write through the stall and keeps the stall
     /// otherwise: the held response head reaches a stalled client, and
     /// nothing the server writes after it does.
+#[cfg(feature = "integration-tests")]
     fn pass_one_write(&self) {
         self.pass_one.store(true, Ordering::SeqCst);
         let waker = self.waker.lock().take();
@@ -74,6 +81,7 @@ impl Stall {
     }
 
     /// Starts or ends the stall.
+#[cfg(feature = "integration-tests")]
     pub(crate) fn set(&self, on: bool) {
         self.stalled.store(on, Ordering::SeqCst);
         if !on {
@@ -161,6 +169,7 @@ pub(crate) enum Seen {
 /// The operator's end of one tunnel connection.
 pub(crate) struct WireClient {
     io: DuplexStream,
+    #[cfg(feature = "integration-tests")]
     stall: Arc<Stall>,
     task: Option<JoinHandle<()>>,
     decoder: FrameDecoder,
@@ -179,7 +188,10 @@ impl WireClient {
         port: u16,
         alloc: Option<&str>,
     ) -> Self {
+        #[cfg(feature = "integration-tests")]
         let (mut io, stall, task) = serve_connection(state.clone());
+        #[cfg(not(feature = "integration-tests"))]
+        let (mut io, _stall, task) = serve_connection(state.clone());
         let mut target = format!("/v1/workloads/{workload}/tunnel?port={port}");
         if let Some(alloc) = alloc {
             target.push_str("&alloc=");
@@ -192,6 +204,7 @@ impl WireClient {
         io.write_all(request.as_bytes()).await.expect("the request fits the pipe");
         Self {
             io,
+            #[cfg(feature = "integration-tests")]
             stall,
             task: Some(task),
             decoder: FrameDecoder::new(),
@@ -203,18 +216,21 @@ impl WireClient {
     }
 
     /// The server stops being able to write to this client (it stopped reading).
+    #[cfg(feature = "integration-tests")]
     pub(crate) fn stall(&self, on: bool) {
         self.stall.set(on);
     }
 
     /// A stalled client receives the one write the server holds (its response
     /// head); the stall applies again to every write after it.
+    #[cfg(feature = "integration-tests")]
     pub(crate) fn pass_one_write(&self) {
         self.stall.pass_one_write();
     }
 
     /// The status of a response head the server wrote that a stalled client
     /// has not read: the server's decision, held on the wire.
+    #[cfg(feature = "integration-tests")]
     pub(crate) fn held_status(&self) -> Option<u16> {
         let prefix = String::from_utf8_lossy(&self.stall.held.lock()).into_owned();
         let mut words = prefix.split_whitespace();
@@ -333,6 +349,7 @@ impl WireClient {
     }
 }
 
+#[cfg(feature = "integration-tests")]
 /// A closed-by-default gate in front of a dial.
 #[derive(Debug, Default)]
 pub(crate) struct Gate {
@@ -341,6 +358,7 @@ pub(crate) struct Gate {
     waiting: AtomicUsize,
 }
 
+#[cfg(feature = "integration-tests")]
 impl Gate {
     /// Lets the held dials (and every later one) through.
     pub(crate) fn open(&self) {
@@ -354,26 +372,31 @@ impl Gate {
     }
 }
 
+#[cfg(feature = "integration-tests")]
 struct Waiting<'a>(&'a AtomicUsize);
 
+#[cfg(feature = "integration-tests")]
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
+#[cfg(feature = "integration-tests")]
 /// A [`GuestAllocationDial`] held at a [`Gate`] before it delegates.
 pub(crate) struct GatedDial {
     inner: Arc<dyn GuestAllocationDial>,
     gate: Arc<Gate>,
 }
 
+#[cfg(feature = "integration-tests")]
 impl GatedDial {
     pub(crate) fn new(inner: Arc<dyn GuestAllocationDial>, gate: Arc<Gate>) -> Self {
         Self { inner, gate }
     }
 }
 
+#[cfg(feature = "integration-tests")]
 #[async_trait::async_trait]
 impl GuestAllocationDial for GatedDial {
     async fn dial_allocation(
