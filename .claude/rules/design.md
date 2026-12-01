@@ -495,6 +495,29 @@ same way as `Lifecycle Gate Ownership`.
   it. An assumption with no discharging item is a design finding.
 - **Environment faults** the design claims to survive (crash at each step,
   foreign mutation of shared kernel state, restart) are modelled as actions.
+- **Fairness only on Overdrive's own actions.** A liveness property may rely
+  on `weakFair` / `strongFair` only for actions Overdrive's own code performs:
+  host-side accepts and reads, our timers and deadlines, our observation of a
+  process or VMM exit, our reconcile ticks, delivery of our own stop or
+  supersession signal. Guests, workloads, remote peers, the network and
+  operators get no fairness: any of them may never act. Every wait on them is
+  bounded by an Overdrive deadline or event, and that bound is modelled as a
+  fair Overdrive action. Model every participant that waits — a caller that
+  retries a modelled step is part of the protocol, not outside it. A finite
+  fault budget (`faults < MAX`) is an environment assumption too: state it and
+  justify it, or model persistent failure.
+
+  **Why:** fairness on an environment action assumes the environment
+  cooperates, which hides exactly the hangs a model exists to find. The
+  guest-network activation wait spun forever on a guest that never opened its
+  control session; the model missed it because the guest's open was fair and
+  the retrying caller was outside the model.
+
+  **Symptoms during review:** `weakFair(Guest…)`, `weakFair(Client…)` or any
+  fairness term on an action the workload, peer or operator performs; a
+  liveness property whose conclusion only an environment action can make
+  true; a wait in the code with no deadline action in the model; a retry loop
+  around a modelled step that the model does not contain.
 
 ### Pin the observable projection the conformance driver reads
 
