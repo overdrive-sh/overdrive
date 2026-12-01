@@ -1128,6 +1128,12 @@ pub struct ServerHandle {
     /// other stage, because admitted connections ride leg-C and must end
     /// before the worker that terminates leg-C stops.
     gateway: Option<overdrive_gateway::application::GatewayHandle>,
+    /// The operator-tunnel supervisor. `shutdown` runs its stage first, with
+    /// the gateway stage: every live session ends with `END(ServeShutdown)`
+    /// before the convergence cancel and the owner stops.
+    tunnels: Arc<tunnel::TunnelSupervisor>,
+    /// The port the tunnels stage measures its elapsed time on.
+    clock: Arc<dyn Clock>,
 }
 
 /// The node-global host vsock listener ports a running server bound
@@ -2996,6 +3002,8 @@ impl ServerHandle {
             beacon_port: _,
             guest_flow_owner,
             gateway,
+            tunnels: _,
+            clock: _,
         } = self;
 
         // The axum server owns one `AppState` clone and each accepted
@@ -3105,6 +3113,21 @@ impl ServerHandle {
             }
             None => (drain_deadline, None),
         };
+
+        // 0a. The tunnels stage runs right after the gateway stage, ahead of the
+        //     convergence cancel and every owner stop: a tunnel
+        //     session is an upgraded connection that axum's graceful shutdown
+        //     does not cover, and it rides the guest-flow owner, so every
+        //     session ends (`END(ServeShutdown)`, or a dropped connection at
+        //     the session's own END deadline) before any owner stops. The
+        //     supervisor's shutdown has no timeout of its own; its elapsed
+        //     time on the injected clock comes out of the drain budget.
+        tracing::debug!(name: "serve.shutdown.stage_begin", stage = "tunnels");
+        let tunnels_began = self.clock.now();
+        self.tunnels.shutdown().await;
+        let tunnels_elapsed = self.clock.now().saturating_duration_since(tunnels_began);
+        tracing::debug!(name: "serve.shutdown.stage_complete", stage = "tunnels");
+        let drain_deadline = drain_deadline.saturating_sub(tunnels_elapsed);
 
         // 1. Cancel the convergence loop and await its completion.
         //    The loop's `tokio::select!` resolves the cancellation
@@ -4599,6 +4622,7 @@ async fn boot_server(
         config.node.nested_virtualization,
         guest_alloc_dial,
     );
+    let tunnels_for_shutdown = Arc::clone(&state.tunnels);
 
     // microvm-driver-cloud-hypervisor step 02-02 (ADR-0083 §D7, brief.md
     // §105a.6/§105a.10 AC3, GH #42): the `VmReclamation` boot-epoch drive
@@ -5182,6 +5206,8 @@ async fn boot_server(
         beacon_port: None,
         guest_flow_owner,
         gateway,
+        tunnels: tunnels_for_shutdown,
+        clock: Arc::clone(&clock),
     })
 }
 
