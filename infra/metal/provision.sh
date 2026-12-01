@@ -245,6 +245,16 @@ log "Quint formal-methods toolchain (infra/provision/install-quint.sh)"
 "${REPO}/infra/provision/install-quint.sh" /opt/quint-toolchain /usr/local/bin
 
 # ---------------------------------------------------------------------------
+log "vsock modules at every boot"
+# ---------------------------------------------------------------------------
+# `cargo xtask kmod-load` loads ovd_fwd with finit_module, which does not resolve
+# module dependencies: ovd_fwd needs `vsock` resident first, and a fresh boot has
+# none. vhost_vsock pulls in vsock and backs /dev/vhost-vsock for the VMM.
+printf 'vhost_vsock\n' > /etc/modules-load.d/overdrive-vsock.conf
+modprobe vhost_vsock
+lsmod | grep -E '^(vhost_vsock|vsock) '
+
+# ---------------------------------------------------------------------------
 log "/dev/kvm access — DELIBERATELY NOT the Lima 0666 rule"
 # ---------------------------------------------------------------------------
 # infra/lima/overdrive-dev.yaml installs a udev rule setting /dev/kvm to 0666
