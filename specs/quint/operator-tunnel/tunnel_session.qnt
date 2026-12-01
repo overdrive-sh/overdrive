@@ -511,21 +511,27 @@ module tunnel_session {
   }
 
   // ------------------------------------------------------------ progress (TLC)
+  // Fairness only on Overdrive's own actions (design.md): the server's guest read, its write to the client's connection, hyper's
+  // upgrade resolving in our process. CliRecv (the operator's client read), CliStall, ClientGone, the guest and the owner's
+  // lease moves carry no fairness: the client may never read.
   action fSrvReadGuest = SrvReadGuest
   action fSrvFlush = SrvFlush
-  action fCliRecv = CliRecv
   action fUpgrade = Upgrade
   action fConductorDeadline = ConductorDeadline
   action fStageDone = StageDone
-  temporal FairG2c = and {
-    weakFair(fSrvReadGuest, (st, conf_step)), weakFair(fSrvFlush, (st, conf_step)),
-    weakFair(fCliRecv, (st, conf_step)), weakFair(fUpgrade, (st, conf_step)),
+  temporal FairOwn = and {
+    weakFair(fSrvReadGuest, (st, conf_step)), weakFair(fSrvFlush, (st, conf_step)), weakFair(fUpgrade, (st, conf_step)),
   }
-  // DD-4: when the guest has its reply ready and the client keeps reading, the reply reaches the client (or the session
-  // ends) even while the client->guest direction is blocked on a guest that no longer reads
-  temporal DecoupledProgress = and { FairG2c, always(not(st.cliStall)) }.implies(
+  // A-CLIENTCONN (stated conditional, not fairness): the operator's connection keeps accepting the server's writes, i.e. the
+  // client never stalls for good. Without it the server's write blocks and the one END write deadline (ConductorDeadline)
+  // is what ends the session, with no reply promise to the client.
+  temporal ClientConnAccepts = always(not(st.cliStall))
+  // DD-4: under A-CLIENTCONN and fair Overdrive pumps, once the guest's reply is ready the server hands it to the client's
+  // connection (wireS == RB: the server's write, an Overdrive action; not the client's read) or the session ends, even while
+  // client->guest is blocked on a guest that no longer reads
+  temporal DecoupledProgress = and { FairOwn, ClientConnAccepts }.implies(
     always(and { st.ph == "est", st.gProd == RB, st.term == "none" }.implies(
-      eventually(or { st.cGot == RB, st.term != "none", st.ph != "est" }))))
+      eventually(or { st.wireS == RB, st.term != "none", st.ph != "est" }))))
   temporal FairDrain = and {
     weakFair(fConductorDeadline, (st, conf_step)), weakFair(fStageDone, (st, conf_step)),
   }

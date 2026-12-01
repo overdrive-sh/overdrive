@@ -116,8 +116,8 @@ Each is a conjunct of `Safety` (check `tunnel-safety`, holds, exhaustive TLC) un
 | `CompletedNeedsBoth` | DD-3 | END(Completed) only after both directions half-closed |
 | `NoSlotLeak` | DD-3, DD-4, DD-8 | a held slot belongs to a live, non-aborted stream; ended and refused requests hold no slot, and no permit except while lingering after END; a flow is held exactly when `dAlloc != 0`; an admitted request holds the permit |
 | `ShutdownDrains` | DD-8 | the stage completes only with no live session (permit released after the linger; no expiry) and admission closed; the owner stops only after it |
-| `DecoupledProgress` (temporal, `tunnel-decoupled-progress`) | DD-4 | with fair pumps and a fair `Upgrade` (hyper's upgrade resolves) and a reading client: once the guest's reply is ready, the client gets it or a terminal event occurs, even while client-to-guest is blocked |
-| `DrainProgress` (temporal, `tunnel-drain-progress`) | DD-8 | with fair conductor actions: once shutdown begins, the stage completes (every session ended); also the hazard's property |
+| `DecoupledProgress` (temporal, `tunnel-decoupled-progress`) | DD-4 | conditional on the stated assumption A-CLIENTCONN (`ClientConnAccepts`: the operator's connection never stalls for good) and fair Overdrive actions only (`SrvReadGuest`, `SrvFlush`, `Upgrade`): once the guest's reply is ready, the server hands it to the client's connection (`wireS == RB`, the server's write, not the client's read) or the session ends, even while client-to-guest is blocked. `CliRecv` carries no fairness |
+| `DrainProgress` (temporal, `tunnel-drain-progress`) | DD-8 | with fair Overdrive actions (`ConductorDeadline`, `StageDone`; no client or guest fairness): once shutdown begins, the stage completes (every session ended); also the hazard's property |
 
 `NoSlotLeak`, `NoDataAfterHalfClose`, `ByteConservation` and `ShutdownDrains` have no hazard of their own (the design has five hazards, one per decision); they are
 structural in the actions and are checked as part of `Safety`.
@@ -156,6 +156,7 @@ modelled: the model has one session and no sibling, and an unused feature is the
 | A-NOAUTOEND | without a supervisor cancel, an upgraded session does not end by itself at `serve` shutdown (the `noCancel` hazard) | V3 (proven): `docs/feature/operator-tcp-tunnel/spike/findings-upgrade.md` |
 | A-ADDR | an address can be re-leased after its allocation's lease was released | V4 (proven reachable, defence-in-depth): `docs/feature/operator-tcp-tunnel/spike/findings-release.md`; DD-6 does not rely on it |
 | A-DIAL | one dial attempt; a dial dropped by cancel or client drop releases its slot, so a late result is discarded | ADR-0173 cancellation, owner acceptance (design) |
+| A-CLIENTCONN | (conditional premise of `DecoupledProgress`, not fairness) the operator's connection accepts the server's writes. A client that stops reading for good is `CliStall`; production bounds it by the one 1 s END write deadline from the terminal event (`TUNNEL_END_WRITE_DEADLINE`, `crates/overdrive-control-plane/src/tunnel/session.rs:42,200-217`), modelled as the fair Overdrive action `ConductorDeadline`. `CliStall` is a single, unbounded-in-time fault (a boolean, not a budget); no fairness on any client action | the deadline is covered by the tunnel session acceptance tests with a stalled client (`serve_shutdown_client_stalled` run; `tunnel_scripted.rs`) |
 | A-CLIENT | the CLI pumps its two directions independently | pinned in C1; CLI acceptance test with injected stdio (stdout held unread while stdin is written, and the reverse) |
 
 ## Conformance projection (C7), model variable by model variable

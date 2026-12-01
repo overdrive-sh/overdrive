@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "operator-tunnel",
-  "run_id": "243947-1796112430.075",
-  "started": "2026-12-01T08:07:10.074572288Z",
-  "finished": "2026-12-01T08:07:47.609279232Z",
+  "run_id": "2557592-1796146633.968",
+  "started": "2026-12-01T17:37:13.968251648Z",
+  "finished": "2026-12-01T17:38:17.368637696Z",
   "jobs": 16,
   "tools": {
     "quint": "0.32.0",
@@ -12,13 +12,13 @@
     "kernel": "7.0.0-38-generic"
   },
   "git": {
-    "head": "cc89d9b35841c6c10c6886cdb1b32333cc19b653",
+    "head": "123b3e774060b071b1bcf2ea4b1403f979d23bd1",
     "dirty": true
   },
   "inputs": {
     "checks.toml": "cfac4c6a26576490c59f8c1044b599b8aabd090854994353dc790d19c63ef176",
     "hazard/tunnel_hazards.qnt": "48dc431e7d1adbaf2708ce87a2a3a7f4616a1a9d178cb0429d02704bf79de0dd",
-    "tunnel_session.qnt": "0a18970d488c8f60e7fce7793575635ecf4f6f99e086dc274e3b3462c9b580a6"
+    "tunnel_session.qnt": "ea7089cc85cd97c7a50ad8f8ab4cc37c00b58efdb2006bc1abc4f4495525d3b5"
   },
   "checks": [
     {
@@ -33,16 +33,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 15.702,
+      "seconds": 25.134,
       "retry_seconds": 0.0,
-      "wall_seconds": 15.702,
+      "wall_seconds": 25.134,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "60245e48e6e03b2be8751dd2fa37c81e57ddf036034ea9b11154ba83726a6a28",
-      "run_id": "243947-1796112430.075"
+      "input_key": "3a3a8bb51db2f5fd5e16687d033e2e76e915c01b495d52fe0913e0796e476db2",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-decoupled-progress",
@@ -56,16 +56,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 17.953,
+      "seconds": 28.443,
       "retry_seconds": 0.0,
-      "wall_seconds": 17.953,
+      "wall_seconds": 28.444,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "952d61d0e43992871763d952d5e9d48902c1aac52d93b8431fd3d86b400b7f79",
-      "run_id": "243947-1796112430.075"
+      "input_key": "81765a102856b86a2ab51ea6b6b148764d156d8007c448af55ddcb13958ec60b",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-drain-progress",
@@ -79,16 +79,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 23.278,
+      "seconds": 38.631,
       "retry_seconds": 0.0,
-      "wall_seconds": 23.278,
+      "wall_seconds": 38.634,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "af4d425a4ff9ef049e0704d2265e636f2500cbf2c5aaf5d4628691acdebc1a77",
-      "run_id": "243947-1796112430.075"
+      "input_key": "93e0f3bce5db7a5a93bcc541b615127878f328dd57ba52782b95e95efa21da30",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-hazard-dd3-eager-end",
@@ -102,16 +102,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 13.935,
+      "seconds": 20.166,
       "retry_seconds": 0.0,
-      "wall_seconds": 13.935,
+      "wall_seconds": 20.166,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/tunnel-hazard-dd3-eager-end.tlc.txt",
       "condensed": "traces/tunnel-hazard-dd3-eager-end.txt",
       "failure_log": null,
-      "input_key": "387dea57fb8665a876c302c55f0c94779478a9ef5bfdaa7b446bd0314d18bd35",
-      "run_id": "243947-1796112430.075"
+      "input_key": "fb84285aac762c21cd4f35dcdb2b6743e7b7199e3e6466184439c09f7910d361",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-hazard-dd4-serial-relay",
@@ -125,16 +125,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 16.439,
+      "seconds": 23.288,
       "retry_seconds": 0.0,
-      "wall_seconds": 16.439,
+      "wall_seconds": 23.288,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/tunnel-hazard-dd4-serial-relay.tlc.txt",
       "condensed": "traces/tunnel-hazard-dd4-serial-relay.txt",
       "failure_log": null,
-      "input_key": "622cfa9ebe58c1f432354652cbe6eddb08a401e77c9dfc31615ca592eccdcc1e",
-      "run_id": "243947-1796112430.075"
+      "input_key": "dee34eb8d56c982e6ff830644d60616861a659225c8043e3db365f9450f13b04",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-hazard-dd6-dial-by-address",
@@ -148,16 +148,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 12.908,
+      "seconds": 24.151,
       "retry_seconds": 0.0,
-      "wall_seconds": 12.908,
+      "wall_seconds": 24.151,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/tunnel-hazard-dd6-dial-by-address.tlc.txt",
       "condensed": "traces/tunnel-hazard-dd6-dial-by-address.txt",
       "failure_log": null,
-      "input_key": "e8760d6060d8d82c0b0418402f9caec0049862db1ae315b79b2c8fa4547d9778",
-      "run_id": "243947-1796112430.075"
+      "input_key": "912d13efaba8dd86c339fbe57eb40327cce7e1c8b2f78615f87605f62af258a4",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-hazard-dd8-no-cancel",
@@ -171,16 +171,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 16.439,
+      "seconds": 22.522,
       "retry_seconds": 0.0,
-      "wall_seconds": 16.439,
+      "wall_seconds": 22.523,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/tunnel-hazard-dd8-no-cancel.tlc.txt",
       "condensed": "traces/tunnel-hazard-dd8-no-cancel.txt",
       "failure_log": null,
-      "input_key": "cac8a0c183d3b36915f2d76f5e2735ead97edeeb19a8b5c27d42938f66d9f356",
-      "run_id": "243947-1796112430.075"
+      "input_key": "099c945d55fe4cc1a68ec780a473fc5c82d0e3a563ec88ea39ea1bd1fe10c72c",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-hazard-dd10-first-event-cause",
@@ -194,16 +194,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 12.664,
+      "seconds": 23.109,
       "retry_seconds": 0.0,
-      "wall_seconds": 12.665,
+      "wall_seconds": 23.109,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/tunnel-hazard-dd10-first-event-cause.tlc.txt",
       "condensed": "traces/tunnel-hazard-dd10-first-event-cause.txt",
       "failure_log": null,
-      "input_key": "88ac856fc2c6d0d83011767d47a31a8f4d0df3aa91dc61fbb3cd43658e50b097",
-      "run_id": "243947-1796112430.075"
+      "input_key": "122f4bcbb22cdb33b416ac5f363318b8ba1266993519de1731447b5d97716427",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-bulk-both-ways-completes",
@@ -217,16 +217,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.817,
+      "seconds": 5.481,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.817,
+      "wall_seconds": 5.481,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "970f18925e1410b7db322f9a9ee0928d51692baa01ca1a4d2212320998dbe71e",
-      "run_id": "243947-1796112430.075"
+      "input_key": "485ce2537cb946ffd57b9a07d6f035fed33d8f82fbd29c66cad4b8e88a501078",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-client-half-close-first",
@@ -240,16 +240,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.81,
+      "seconds": 7.57,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.81,
+      "wall_seconds": 7.57,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "89a97177c5cc1ce119ee1795a339da77b6bf425924d29d434e5468b24cee7f64",
-      "run_id": "243947-1796112430.075"
+      "input_key": "1afe1774233f95555e969a19f59d691e26c76a569ff3342feb5d800c38257677",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-guest-half-close-first",
@@ -263,16 +263,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.814,
+      "seconds": 6.247,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.815,
+      "wall_seconds": 6.247,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "069768af9ed1da53e8bf68164ea82641e2555350441bee315e056d229ee1baf1",
-      "run_id": "243947-1796112430.075"
+      "input_key": "b859d8e3b5b17de1075a3ebfd8b273ba774175f6e7902a50c7a7ee87610144b3",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-guest-reset-mid-transfer",
@@ -286,16 +286,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.816,
+      "seconds": 5.727,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.816,
+      "wall_seconds": 5.727,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "c8f24517e477eb43ec60801bf1513d316485e8febfab69e67a21d1a0fbec6562",
-      "run_id": "243947-1796112430.075"
+      "input_key": "552c62439c97a03f35964d4556a4e556d1003ea0e77d6e82e67105456cd3d688",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-service-stop-mid-transfer",
@@ -309,16 +309,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.809,
+      "seconds": 5.729,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.809,
+      "wall_seconds": 5.729,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "37000b6839367dc1e4d0f1c1261ed65fdd2dcb7a92817c7f8ce795f2c7686f17",
-      "run_id": "243947-1796112430.075"
+      "input_key": "80d6c607b10a94b691cb1954f471621b61209997cf1cd6283a6c7235ae6be083",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-service-stop-idle-session",
@@ -332,16 +332,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.555,
+      "seconds": 5.727,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.555,
+      "wall_seconds": 5.728,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "996c4981e77a8cefc919bcad5bac13e37df319ab1d8118355b68a462c1b24a8b",
-      "run_id": "243947-1796112430.075"
+      "input_key": "9bd3113b858cd4a2ce41e9224375fa820d01c79100a37bf8acf34f073e0f3954",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-serve-shutdown-mid-transfer",
@@ -355,16 +355,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.784,
+      "seconds": 5.723,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.784,
+      "wall_seconds": 5.723,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "f4fc7a0e084727ddbb39e147f5fdb563fc79573cbe3faebe9522643095f60e27",
-      "run_id": "243947-1796112430.075"
+      "input_key": "230592ca649e8250b988414d43d633330edffe0da0bcb6e80da0d54a6f75018c",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-serve-shutdown-client-stalled",
@@ -378,16 +378,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 6.349,
+      "seconds": 11.147,
       "retry_seconds": 0.0,
-      "wall_seconds": 6.349,
+      "wall_seconds": 11.147,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "f553afbe5c7072958c290c4e41e6c8ac1d7377f15223214e32c7de30c8a75bf6",
-      "run_id": "243947-1796112430.075"
+      "input_key": "52b4eb7bc7cbf6803b8d67383b39aa63c9aa755b93dad6bc5801eddd0bf6ace8",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-replaced-between-select-and-dial",
@@ -401,16 +401,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.554,
+      "seconds": 4.909,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.554,
+      "wall_seconds": 4.91,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "dc2f8024fe1817e09910ad295398554b6e003456b8fe4d74eb27bfcbbbe00fc0",
-      "run_id": "243947-1796112430.075"
+      "input_key": "80a18b5cb540f92c311e332af483d279de956e9f3f8ef7231444994e084e77bb",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-early-responder-no-reader",
@@ -424,16 +424,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.816,
+      "seconds": 4.382,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.816,
+      "wall_seconds": 4.382,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e629085632a53eeefadd5aa7f8c79c94226330eb9c0708d7ab29b89f1716067f",
-      "run_id": "243947-1796112430.075"
+      "input_key": "8933150717de4e3227a2d2b69c8c8fbfa3d1b7f8d13c841d484a63f068c01d4f",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-capacity-refused-before-101",
@@ -447,16 +447,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.81,
+      "seconds": 4.907,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.81,
+      "wall_seconds": 4.907,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e6588ce75262cc606aada4bcdc15f4607af1e26de5bc888de8a2cbb79a399b65",
-      "run_id": "243947-1796112430.075"
+      "input_key": "4a3e77f059ae46881d0c48f66ef73da0c1e829bb7dc4bc5d9148b53b863ae4ea",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-client-vanishes-mid-dial",
@@ -470,16 +470,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.553,
+      "seconds": 5.152,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.553,
+      "wall_seconds": 5.152,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "4c02ec3ccf1eb9aa4d8cf580eeddf33dc9c2073bee9fa33ff1a13d8dc6b6b7bc",
-      "run_id": "243947-1796112430.075"
+      "input_key": "350a7940db635b297b3e1263f857d851c20ae43c6f9d4312bcefd2d453c6d42d",
+      "run_id": "2557592-1796146633.968"
     },
     {
       "name": "tunnel-run-shutdown-cancels-dial-in-flight",
@@ -493,16 +493,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.555,
+      "seconds": 5.409,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.555,
+      "wall_seconds": 5.409,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "2be5ffe93c3d8dcb83d868074da05b02d99ebcac2efbe4aa8c8bf2c6a491cb0c",
-      "run_id": "243947-1796112430.075"
+      "input_key": "1ea87acddfb26a714536d1d1dec66c58667b5438c08db09998a02b5c3b2ea435",
+      "run_id": "2557592-1796146633.968"
     }
   ]
 }
