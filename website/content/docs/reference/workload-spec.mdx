@@ -1,6 +1,6 @@
 ---
 title: Workload spec resources
-description: How a workload spec writes CPU and memory, the canonical form each one displays in, and the values `overdrive deploy` refuses.
+description: How a workload spec writes CPU and memory, the optional nested_virtualization key in the [vm] table, and the values `overdrive deploy` refuses.
 ---
 
 A workload spec sizes its guest with a `[resources]` table. `cpu` and `memory` are both quoted strings. TOML reads an unquoted `cpu = 2` or `memory = 134217728` as an integer, and `overdrive deploy` refuses it. Write `cpu = "2"`.
@@ -53,6 +53,21 @@ The guest boots with the CPU value rounded up to whole vCPUs, at least 1 and at 
 | `"half"` | Refused. Not millicores or cores |
 
 The largest value is 4294967295 millicores.
+
+## Nested virtualization
+
+`nested_virtualization` is an optional boolean in the `[vm]` table. It defaults to `false`, and an absent key means `false`. When it is `true`, the guest's CPU exposes hardware virtualization (`svm` on AMD, `vmx` on Intel) so the guest can run its own KVM.
+
+```toml
+[vm]
+command = "/usr/bin/devbox"
+args    = []
+kernel  = "/srv/vm/devbox/kernel"
+rootfs  = "/srv/vm/devbox/rootfs.ext4"
+nested_virtualization = true
+```
+
+A value that is not a boolean is refused, and so is an unknown key in `[vm]`. `overdrive workload describe` shows the field. A node that does not declare nested virtualization in its [node configuration](/docs/reference/node-configuration) refuses the deploy with a 409 and the error `nested_virtualization_not_offered`. See [nested virtualization](/docs/concepts/nested-virtualization) for what the node and the guest each have to provide.
 
 ## Where the canonical form appears
 

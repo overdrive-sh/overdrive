@@ -1,0 +1,58 @@
+---
+title: Node configuration file
+description: The TOML file you pass to overdrive serve with --node-config. Its sections, keys, defaults, and the refusals serve raises for a malformed file.
+---
+
+`overdrive serve --node-config <PATH>` loads a TOML file that configures the node. The flag has no default path. Without it, `serve` reads no file and boots on the defaults below. `serve` never writes the file, and it is separate from the `~/.overdrive/config` trust file.
+
+`serve` reads the file once, before it starts the cgroup probe or binds a socket. A change takes effect at the next start. Other top-level tables in the file are ignored.
+
+## `[node]`
+
+All keys are optional. Unknown keys are refused.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `id` | `local` | The node's id. It names the node in the node-health row, observation rows and issued identities. |
+| `region` | `local` | The node's region. |
+| `cpu_milli` | `0` | Declared CPU capacity in millicores. `serve` accepts and validates it. No other component reads it, and placement does not use it. |
+| `memory_bytes` | `0` | Declared memory capacity in bytes. Same as `cpu_milli`. |
+| `nested_virtualization` | `false` | Whether the node offers [nested virtualization](/docs/concepts/nested-virtualization) to workloads that ask. |
+
+The node-health row carries the node's id, region and last heartbeat, and no capacity. The scheduler places workloads against a fixed single-node capacity of 4000 millicores and 8 GiB, whatever these keys say. Setting them does not raise or lower what the node admits. Issue [#393](https://github.com/overdrive-sh/overdrive/issues/393) tracks detecting the node's capacity at boot and reading these keys.
+
+An invalid `id` or `region` is refused when `serve` loads the file.
+
+## `[dataplane]`
+
+The dataplane configuration, with the `[dataplane.vip_allocator]` table. When the section is absent, the node keeps its single-node default.
+
+## `[vsock]`
+
+The node's guest vsock listener ports. This file is the only operator source for them. `serve` has no flag for them.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `beacon_port` | `1234` | The boot-signal listener. |
+| `flow_stream_port` | `1240` | The flow stream listener. |
+| `flow_control_port` | `1243` | The flow control listener. |
+
+A port of `0` asks the kernel to assign one. `serve` refuses these port sets:
+
+- A fixed port in the reserved range 0-1023. The error names the key. (`0` itself means kernel-assigned and is not a fixed port.)
+- A fixed port of `4294967295`, the value of `VMADDR_PORT_ANY`. The error names the key. Use `0` to ask for a kernel-assigned port.
+- Two keys with the same fixed port. The error names the second key.
+- A mix of fixed and `0` ports. The three ports must be all fixed or all `0`. The error names only the `[vsock]` section, not a key.
+
+Because an absent key keeps its fixed default, setting only `beacon_port = 0` is a mix and is refused. To ask the kernel for all three ports, set all three keys to `0`.
+
+## Refusals
+
+A malformed file stops `serve` before it takes any startup action. The error names the file, the section and the key:
+
+```text
+node configuration <path>: invalid [<section>] section, key <key>: <cause>
+node configuration <path>: cannot be read: <io cause>
+```
+
+A wrong type, an unknown key, an invalid `id` or `region`, a bad `[vsock]` port and a missing file each refuse this way. The `key` clause is omitted when no single key is at fault.

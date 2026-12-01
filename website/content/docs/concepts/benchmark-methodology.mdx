@@ -45,7 +45,7 @@ A native number describes a component running on the test machine. A component t
 
 ### A guest is never nested
 
-The benchmark process launches the guest directly on the exclusively held test machine. It never runs inside another guest, because production workload VMs are not nested and a nested guest would add a virtualization layer the component never sees. The record states `guest launch: metal host (not nested)`. A family that itself launches VMs stays on the native substrate, for the same reason. Issue [#347: nested virtualization for VM workloads](https://github.com/overdrive-sh/overdrive/issues/347) tracks that case.
+The benchmark process launches the guest directly on the exclusively held test machine. It never runs inside another guest, because a nested guest would add a virtualization layer the component never sees in production. The record states `guest launch: metal host (not nested)`. A family that itself launches VMs runs on the native host. Running one inside a guest is not offered yet ([#392](https://github.com/overdrive-sh/overdrive/issues/392)).
 
 ### A fresh guest for every replicate
 

@@ -92,7 +92,7 @@ path = "/healthz"
 port = 8080
 ```
 
-All four `[vm]` fields are required. `command` and `args` name the program to run
+Four `[vm]` fields are required. A fifth, `nested_virtualization`, is optional and defaults to `false`. See [Run virtual machines inside a VM workload](/docs/how-to/run-vms-inside-a-vm-workload). `command` and `args` name the program to run
 inside the guest. `kernel` and `rootfs` are host paths to a bootable kernel and an
 ext4 root filesystem. You supply both, because Overdrive builds neither. The spec
 carries no network settings: the platform assigns the guest's address and wires

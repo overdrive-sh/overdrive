@@ -1,4 +1,4 @@
 {
 	"title": "Reference",
-	"pages": ["cli", "workload-spec"]
+	"pages": ["cli", "workload-spec", "node-configuration"]
 }

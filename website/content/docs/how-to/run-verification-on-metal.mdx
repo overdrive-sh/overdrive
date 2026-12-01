@@ -258,3 +258,17 @@ cannot replace direct-native launch evidence. The existing owner-burst fixture
 has a one-second assertion failure reproduced before this runner change. The
 [engineering account](/blog/sharing-a-metal-box-without-sharing-test-state)
 describes the native captures and their verification boundaries.
+
+## Run on a virtualized host
+
+Ordinary runs are accepted on a virtualized x86_64 host, such as a development box that has [nested virtualization](/docs/concepts/nested-virtualization), when its `/dev/kvm` works. The preflight requires the CPU's `vmx` or `svm` flag, an openable `/dev/kvm` device, KVM API version 12 and a successful `KVM_CREATE_VM`. A host that lacks one of these is refused before any test runs, with `probe=cpu`, `probe=kvm_device` or `probe=kvm_api`. A host without the `systemd-detect-virt` command is refused with `probe=virtualization`.
+
+The preflight classifies the three virtualization signals (`systemd-detect-virt`, the `hypervisor` CPU flag and `/sys/hypervisor/type`) and does not fail on them. It writes one line to the run's combined log, which `cargo xtask metal collect` returns:
+
+```text
+OVERDRIVE_METAL_SUBSTRATE substrate=virtualized
+```
+
+The value is `native` when all three signals are clean and `virtualized` otherwise.
+
+A `substrate=virtualized` result is signal for iteration. It is never delivery evidence. Do not cite it as proof that a feature works, and do not use it for an expectation capture, a benchmark or a timing claim. Those run with `--exclusive`, which requires a native host and refuses any virtualization signal. A run with an unrecognised or absent execution class is treated as exclusive. Provisioning the host also requires a native machine.

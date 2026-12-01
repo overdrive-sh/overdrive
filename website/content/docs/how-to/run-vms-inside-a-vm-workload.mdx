@@ -1,0 +1,82 @@
+---
+title: Run virtual machines inside a VM workload
+description: Declare nested virtualization on the node, opt a workload in, and check that its guest can create a VM. Includes the two refusals you can hit.
+---
+
+To run virtual machines inside a VM workload, the node must declare that it offers nested virtualization and the workload must ask for it. For why both are needed, see [nested virtualization](/docs/concepts/nested-virtualization).
+
+## Prerequisites
+
+- An x86_64 node with `/dev/kvm`, where the host's KVM module runs with `nested` on. You can check the module parameter in `/sys/module/kvm_amd/parameters/nested` or `/sys/module/kvm_intel/parameters/nested`. Linux 7.0 defaults it on for both vendors. The evidence for this feature is AMD only, and [Intel is untested](/docs/concepts/nested-virtualization#limitations).
+- A guest kernel and root filesystem whose kernel includes KVM (see [step 3](#3-provide-kvm-in-the-guest)).
+
+## 1. Declare the offer on the node
+
+To declare the offer, write a node configuration file:
+
+```toml title="node.toml"
+[node]
+nested_virtualization = true
+```
+
+Then start the node with the file:
+
+```bash
+overdrive serve --node-config node.toml
+```
+
+Without `--node-config`, `serve` reads no file and the node does not offer nesting. The file takes effect at the next start. See [node configuration](/docs/reference/node-configuration) for every key.
+
+## 2. Opt the workload in
+
+To opt a workload in, set `nested_virtualization = true` in its `[vm]` table:
+
+```toml title="devbox.toml"
+[job]
+id = "devbox"
+
+[vm]
+command = "/usr/bin/devbox"
+args    = []
+kernel  = "/srv/vm/devbox/kernel"
+rootfs  = "/srv/vm/devbox/rootfs.ext4"
+nested_virtualization = true
+
+[resources]
+cpu    = "2"
+memory = "2GiB"
+```
+
+Deploy it:
+
+```bash
+overdrive deploy devbox.toml
+```
+
+A spec without the key, or with `nested_virtualization = false`, gets the default behavior. Its guest has no `svm` or `vmx` flag and no `/dev/kvm`.
+
+## 3. Provide KVM in the guest
+
+The platform enables nesting for the guest. It does not give the guest a working KVM.
+
+1. Build the guest kernel with `CONFIG_KVM` and either `CONFIG_KVM_AMD` or `CONFIG_KVM_INTEL`, and with `devtmpfs`.
+2. Put the matching modules in the rootfs when they are modules. On the kernel we tested they are `kvm`, `kvm-amd`, `irqbypass` and `ccp`.
+3. Load them before the program opens `/dev/kvm`. The platform's init loads no KVM module.
+
+In the one guest we inspected, `/dev/kvm` was owned by `root` with mode `0600`. Ownership and mode come from your image, so check them in yours.
+
+## 4. Check the guest
+
+To confirm nesting works, run a program in the guest that reads the CPU flags, opens `/dev/kvm`, reads the KVM API version and creates a VM. Check that the flags list `svm` on AMD or `vmx` on Intel, and that the API version is 12 and the create-VM call succeeds. A plain guest on the same node shows neither flag, and loading `kvm-amd` there fails with `SVM not supported by CPU`.
+
+## When the node does not offer nesting
+
+If the node does not declare the offer, `overdrive deploy` refuses an opted-in spec. The server answers `409 Conflict` with the error `nested_virtualization_not_offered` on the field `vm.nested_virtualization`:
+
+```text
+nested_virtualization = true requested in [vm], but this node's configuration does not declare it ([node] nested_virtualization); appliance nodes ship it declared, on a development host set it in the --node-config file and restart serve
+```
+
+The refusal happens before anything is written. To fix it, set `[node] nested_virtualization = true` in the node file and restart `serve`, or deploy the spec without the key.
+
+If you withdraw the declaration and restart, workloads admitted earlier that opted in no longer launch. Their start fails with the reason `VM requested nested virtualization, but this node's configuration does not declare it ([node] nested_virtualization); declare it and restart the node, or redeploy without nested_virtualization`. `overdrive workload describe` shows it. The restart budget charges each attempt, and every retry repeats the same failure until you restore the declaration or redeploy without the key.

@@ -237,7 +237,7 @@ Retained results live in `benchmarks/results/<family>/<run-id>/`. The catalogue 
 
 ## Limitations
 
-- A family that launches VMs stays `native`. A guest that launches VMs measures nested virtualization, which production does not have. Issue [#347: nested virtualization for VM workloads](https://github.com/overdrive-sh/overdrive/issues/347) tracks lifting this.
+- A family that launches VMs stays `native`. Running a family that launches VMs inside a guest is not offered yet ([#392](https://github.com/overdrive-sh/overdrive/issues/392)).
 - A guest benchmark declares no BPF statistics, because the runner's statistics descriptor does not cover a guest kernel. Issue [#371: read BPF program run statistics inside a guest](https://github.com/overdrive-sh/overdrive/issues/371) tracks lifting this.
 - The guest's vCPUs are unpinned. Issue [#368: pin the benchmark guest's vCPUs to dedicated host CPUs](https://github.com/overdrive-sh/overdrive/issues/368) tracks adding a pinned mode.
 - The guest shape is fixed at 2 vCPUs and 512 MiB. Issue [#369: let a family declare the guest's vCPU count and memory size](https://github.com/overdrive-sh/overdrive/issues/369) tracks declaring another shape.

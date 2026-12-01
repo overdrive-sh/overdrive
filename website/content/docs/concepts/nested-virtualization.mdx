@@ -1,0 +1,52 @@
+---
+title: Nested virtualization
+description: A VM workload can run its own virtual machines when the node offers nested virtualization and the workload asks for it. Both default to off.
+---
+
+A VM workload runs under Cloud Hypervisor, which hides the CPU's hardware virtualization extensions from the guest. Inside the guest there is no `/dev/kvm`, so a program there cannot start a virtual machine. Nested virtualization lifts that for one workload. A development box that builds and tests a VMM, or a CI runner that boots microVMs, needs it.
+
+Two settings control it, and both default to off.
+
+- **The node declares an offer.** The node configuration file sets `[node] nested_virtualization = true`. This states that the node's KVM runs with nesting on and that workloads may use it. See [node configuration](/docs/reference/node-configuration).
+- **The workload asks.** The spec sets `nested_virtualization = true` in `[vm]`. See [the workload spec reference](/docs/reference/workload-spec#nested-virtualization).
+
+A guest nests only when both are set. An opted-out guest keeps the CPU feature set it has without this feature, so it has no `svm` or `vmx` flag and no `/dev/kvm`. To run one, see [Run virtual machines inside a VM workload](/docs/how-to/run-vms-inside-a-vm-workload).
+
+## What the platform does
+
+For an opted-in workload the launcher adds one argument to the Cloud Hypervisor command line: `--cpus boot=<vcpus>,nested=on`. Nothing else changes. The seccomp filter, the Landlock rules, the unprivileged user and the cgroup placement are the ones every VM gets, and the VMM gains no new device node or `/dev/kvm` access.
+
+The platform does not give the guest a working KVM. The guest kernel and image provide it. Its kernel must include the KVM modules (`kvm`, plus `kvm-amd` or `kvm-intel`) and their dependencies, and something in the guest must load them. The platform loads no module and creates no device node inside the guest.
+
+## The node declares the offer, and nothing probes it
+
+The node configuration is the one source for whether the node offers nesting. The control plane reads it at boot and holds it until the process exits. It does not ask KVM or read the kernel's module parameter.
+
+On an Overdrive node the declaration and the kernel cannot disagree. The node image must run KVM with `nested` on and ship the node configuration file with the declaration set. With both in place, an operator can still withhold the offer on such a node, and an Overdrive node cannot offer what its kernel lacks.
+
+On a development host that is not an Overdrive node, you can declare the offer while the host kernel has `nested` off. An opted-in guest then boots without `svm` or `vmx` and fails on its own KVM error. Cloud Hypervisor does not report this, because it accepts `nested=on` without complaint when the host cannot nest. Overdrive does not defend against it at runtime.
+
+## Where a mismatch is refused
+
+A node that does not declare the offer refuses an opted-in deploy at admission with a 409, before it writes anything. No intent, address or allocation exists afterward, and `overdrive workload describe` reports the workload as unknown.
+
+The declaration is read at boot, so withdrawing it takes a restart. A workload admitted earlier may then meet a node that no longer offers nesting. Its launch fails with a named cause, and the restart budget charges it like any failed start. Plain workloads on the node are unaffected. The [how-to](/docs/how-to/run-vms-inside-a-vm-workload#when-the-node-does-not-offer-nesting) shows both messages.
+
+## What it costs in security
+
+An opted-in guest can run its own KVM, and the host kernel emulates VM entry and nested page tables for it. That is additional host-kernel attack surface, reachable only from opted-in guests. It is a kernel surface and not a VMM surface, so the VMM confinement does not contain it. A nested-KVM bug in an opted-in guest reaches the host kernel.
+
+Two defaults limit the exposure. The node must declare the offer, and each workload must ask. The declaration is node-wide and not per tenant.
+
+## One nesting level
+
+Overdrive supports one level. The host runs a guest, and that guest runs VMs. Nothing enforces a depth limit, and nothing enforces a vCPU or memory limit on an opted-in guest beyond the resources its spec declares. A guest that nests further works or fails on the host's KVM, with no promise from the platform. We ran three levels once, on one host, and it worked. The [engineering post](/blog/vms-that-run-vms) has the numbers.
+
+## Limitations
+
+- Only x86_64 is supported. Issue [#302: aarch64 microVM launch](https://github.com/overdrive-sh/overdrive/issues/302) tracks aarch64.
+- The evidence is AMD only. Intel is not tested, and the feature does not branch on the CPU vendor.
+- Admission checks the local node's declaration. In a multi-node cluster a workload can be placed on a node that does not offer nesting, and the launch then fails. Issue [#389: place VM workloads by each node's declared nesting support](https://github.com/overdrive-sh/overdrive/issues/389) tracks placement.
+- Nothing decides which workloads or tenants may opt in. Anyone who can deploy can set the flag on a node that offers it. Issue [#390: a policy for who may opt in](https://github.com/overdrive-sh/overdrive/issues/390) tracks this.
+- Nested virtualization and confidential computing (SEV-SNP, TDX) are not designed together. Issue [#346: confidential computing for VM workloads](https://github.com/overdrive-sh/overdrive/issues/346) tracks the interaction.
+- The hardening of the VMM process is tracked in issue [#258: jailer-equivalent hardening](https://github.com/overdrive-sh/overdrive/issues/258). Its verification has to include an opted-in launch.

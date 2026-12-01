@@ -35,7 +35,8 @@ does not read an existing config. It writes one.
 ```bash
 overdrive serve [--bind <ADDR>] [--data-dir <PATH>] \
   [--gateway-address <IPV4> --gateway-certified-key-id <ID> \
-   --gateway-certificate-chain <PATH> --gateway-private-key <PATH>]
+   --gateway-certificate-chain <PATH> --gateway-private-key <PATH>] \
+  [--node-config <PATH>]
 ```
 
 | Flag | Default | Meaning |
@@ -46,6 +47,7 @@ overdrive serve [--bind <ADDR>] [--data-dir <PATH>] \
 | `--gateway-certified-key-id <ID>` | none | Identity the manual certificate source installs. A Route names it in `certified_key`. |
 | `--gateway-certificate-chain <PATH>` | none | Absolute path to the leaf-first PEM certificate chain. |
 | `--gateway-private-key <PATH>` | none | Absolute path to the PKCS#8 PEM private key. |
+| `--node-config <PATH>` | none | The [node configuration file](/docs/reference/node-configuration). Without the flag, `serve` reads no file. |
 
 The four `--gateway-*` flags go together. Pass all four to enable the
 [public ingress gateway](/docs/concepts/public-ingress-gateway) or none to leave
@@ -64,9 +66,12 @@ Node startup also validates shared guest networking: the host must have its
 matching `ovd_fwd` module loaded, and required listeners, capacity, and
 address-prefix checks must pass. See
 [guest networking](/docs/concepts/guest-networking#the-node-and-guest-must-supply-matching-kernel-support).
-Node vsock listener ports are configured through `ServerConfig`.
-[TOML loading](https://github.com/overdrive-sh/overdrive/issues/327) is unbuilt.
-The `--bind` flag above controls the operator API, not guest flow listeners.
+The node's vsock listener ports, id, region, capacity, dataplane and nested
+virtualization declaration come from the
+[node configuration file](/docs/reference/node-configuration). `serve` has no
+flag for the vsock ports. The `--bind` flag above controls the operator API, not
+guest flow listeners. A malformed file stops `serve` before it takes any startup
+action, and the error names the file, section and key.
 
 ## `overdrive deploy`
 

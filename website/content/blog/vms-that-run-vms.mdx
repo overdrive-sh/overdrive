@@ -1,0 +1,73 @@
+---
+title: "Letting a VM workload run its own VMs, one workload at a time"
+description: "A guest has no /dev/kvm unless we ask the VMM for it. We made nesting a per-workload opt-in that the node must also offer, and refused the mismatch where it is cheapest to refuse."
+date: 2026-11-30
+author: The Overdrive team
+summary: A development box inside a microVM needs /dev/kvm. This post covers the alternatives we rejected (nesting for every guest, a runtime KVM probe, a refusal at launch, a guest init that loads KVM), what three experiments measured, what it costs in host attack surface, and what one run on real hardware does and does not show.
+---
+
+Overdrive runs every workload as a Linux microVM under Cloud Hypervisor, a virtual machine monitor (VMM) that uses the host's KVM. KVM is the Linux kernel's hardware virtualization interface, and it appears to a program as the device `/dev/kvm`. A guest does not get it. Cloud Hypervisor clears the CPU's virtualization flag (`svm` on AMD, `vmx` on Intel) before the guest boots, so a program inside the guest cannot create a VM.
+
+That was a problem we hit ourselves. We develop Overdrive inside a microVM dev box, and the tests for the VM driver need `/dev/kvm` to boot microVMs. The box could not run those tests. The general form is any workload that must run VMs: a dev box, or a CI runner that boots microVMs.
+
+Cloud Hypervisor can expose the flag. It takes `--cpus nested=on`, and the host's KVM modules default nesting on in Linux 7.0. The mechanism was never the hard part. The hard part was deciding who gets it and who finds out when it cannot work.
+
+## What we chose
+
+A guest nests only when two settings agree, and both default to off. The node's configuration file declares `[node] nested_virtualization = true`, which says the node offers it. The workload's spec sets `nested_virtualization = true` in `[vm]`, which says it wants it. The launcher then adds `nested=on` to that one VM's `--cpus` argument and changes nothing else. The operator [how-to](/docs/how-to/run-vms-inside-a-vm-workload) and the [concept page](/docs/concepts/nested-virtualization) describe the behavior. The rest of this post is why it has this shape.
+
+## Why not nest every guest
+
+The simplest design passes `nested=on` for every VM. We rejected it because it gives every guest a larger piece of the host kernel to attack. When a guest runs its own KVM, the host kernel emulates VM entry and nested page tables for it. That code is reachable from any guest that has the flag. Most workloads never need it, so we did not want them to carry the exposure.
+
+A node-wide switch has the same problem one level up. It turns nesting on for guests that did not ask. The need belongs to one workload, so the opt-in belongs to one workload. The node's declaration only says what the node offers.
+
+## Why the node declares the offer instead of probing for it
+
+We first proposed asking KVM. At boot, the node would call `KVM_GET_SUPPORTED_CPUID` through a new method on the VMM interface and learn whether nesting works. An experiment showed the question has a clean answer. The ioctl reports the `svm` bit exactly when the `kvm_amd` module's `nested` parameter is on, and it needs only an open `/dev/kvm`.
+
+We still rejected the probe, for two reasons. The fact needs one owner, and the node configuration already has to carry the declaration, so a probe would give the node two answers to one question. And on an Overdrive node the two cannot disagree. The node image must run KVM with `nested` on and ship the configuration file with the declaration set. With both in place, one image writes both answers. One image writes both.
+
+The cost is real. On a development host that is not an Overdrive node, you can declare the offer while the kernel has `nested` off. The experiment measured what happens: with `nested=0`, Cloud Hypervisor accepts `nested=on`, exits 0 and prints nothing, and the guest has no `svm`. The guest then fails with its own KVM error. We do not defend against this at runtime, because a probe would duplicate a fact the declaration already owns, on hardware Overdrive does not ship.
+
+## Why refuse at admission and not at launch
+
+Our first design refused at launch. The VM driver would fail the start when the node could not nest. It leaves a committed workload and a failed allocation that the restart budget keeps retrying, for a request that can never succeed. The operator would learn why only from `describe`.
+
+We moved the refusal to admission. A deploy that asks for nesting on a node that does not offer it gets a `409` with the error `nested_virtualization_not_offered`, before anything is written. No intent, address or allocation exists afterward.
+
+We kept a second check at launch. The declaration is read at boot, so withdrawing it takes a restart, and a workload admitted earlier can meet a node that no longer offers nesting. Its start fails with a named reason instead of launching a guest that nests against the node's declaration. We rejected two alternatives there. Dropping `nested=on` silently would hide the mismatch from the guest's author. A sweep that stops admitted workloads would add a second policy where the start path already refuses.
+
+## Why the workload owns its KVM
+
+An opted-in guest still needs KVM inside it. Its kernel needs the `kvm` module and the vendor module, and something has to load them. We could have made the guest's init load them. We rejected that because the module files must match the release of a kernel the operator supplies. Overdrive does not build that kernel. The workload's kernel and image provide KVM, and the platform adds nothing to the guest. Overdrive does not build guest images. Issue [#259: an image factory for the vm driver](https://github.com/overdrive-sh/overdrive/issues/259) tracks building them.
+
+The declaration lives in a node configuration file, which `overdrive serve` reads through `--node-config`. The same file carries the node's id, region, capacity, dataplane settings and the three vsock ports. See [node configuration](/docs/reference/node-configuration).
+
+## What the experiments measured
+
+We ran three experiments on a physical AMD EPYC 8024P server on Linux 7.0.0-38, with our fork of Cloud Hypervisor.
+
+The first launched a guest through the production launch path, with the production seccomp filter, Landlock rules, unprivileged user and cgroup, and `nested=on` added. The guest had the `svm` flag, API version 12 and a working create-VM call. It booted an inner VM that exited 0. The log has no `SIGSYS` and no `EACCES`. A control run without `nested=on` had no `svm`, and `kvm-amd` refused to load. So the VMM confinement does not change for an opted-in guest. We did not run the production init's boot signal in that experiment, which used a scripted peer.
+
+The second is the `nested=0` result above.
+
+The third asked whether depth works. We number the levels from the host: L0 is the host, L1 is a guest on it (our dev box), L2 is a guest that L1 launches (a test guest), and L3 is a guest that L2 launches (a workload VM). L1 launched L2 with `nested=on`, L2 launched L3 with plain `cloud-hypervisor`, and all three exited 0 in 19.3 seconds. L3 was a trivial busybox guest, we ran it once, and time to init grew with depth (about 0.5 to 1 s at L1, 2.2 s at L2 and 7.6 s at L3). We read that as "it works", not as a measurement. We ran three levels once. Overdrive supports one level, a guest that runs VMs, and nothing enforces a depth limit.
+
+## What it costs
+
+An opted-in guest reaches the host kernel's nested-KVM code. A bug there is an escape from a guest, and the VMM's seccomp and Landlock do not contain it, because it is a kernel surface and not a VMM surface. The defaults limit who is exposed, but nothing decides who may opt in. Anyone who can deploy can set the flag on a node that offers nesting. Issue [#390: a policy for who may opt in](https://github.com/overdrive-sh/overdrive/issues/390) tracks that. The VMM hardening work in issue [#258: jailer-equivalent hardening](https://github.com/overdrive-sh/overdrive/issues/258) has to verify an opted-in launch too, since our experiment covers one build.
+
+Admission checks the local node only. In a cluster, a workload can be placed on a node that does not offer nesting, and the launch check then refuses it there. Issue [#389: place VM workloads by declared nesting support](https://github.com/overdrive-sh/overdrive/issues/389) tracks placement.
+
+## What one run shows
+
+We ran the `overdrive` binary once on a physical AMD EPYC server running the same kernel. The node started with `overdrive serve --node-config node.toml` and the declaration set. We deployed two VM workloads with the same program and the same node. One opted in and one did not. The program prints the CPU's virtualization flag, loads the KVM modules from its own image, opens `/dev/kvm`, checks the API version and creates a VM.
+
+The opted-in guest printed `cpu-flags=svm`, `kvm_amd: Nested Virtualization enabled` and `kvm-probe: ok`, and `describe` showed it `Terminated` with exit 0. The plain guest printed `cpu-flags=none`, `kvm_amd: SVM not supported by CPU 0` and `kvm-probe: /dev/kvm cannot be opened`, and `describe` showed it `Failed` with exit 70. Nothing on the host or in either guest was set by hand, and the host's `nested` parameter was read as `1`.
+
+That is one run of two contrasting cases. It does not show an inner microVM booting through the deployed product, a second nesting level there, Intel, or anything about performance. The Intel path is untested, and the feature does not branch on the vendor. We have not measured the cost of nested guests.
+
+## Running the test suite from a dev box
+
+The motivating dev box needed the test runner to accept it. The runner that executes our tests on a shared test machine refuses any host that fails its KVM probes. Ordinary runs accept a virtualized host whose `/dev/kvm` passes the KVM API and create-VM probes, and record `substrate=virtualized` in the run's log. Those results are for iteration. Expectation runs, benchmarks and maintenance require a native host and refuse a virtualized one, because a nested number describes the wrong machine. See [Run verification on Metal](/docs/how-to/run-verification-on-metal#run-on-a-virtualized-host).

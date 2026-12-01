@@ -113,6 +113,10 @@ delivery to a VM backend is tracked in
 [#310](https://github.com/overdrive-sh/overdrive/issues/310). See
 [guest networking](/docs/concepts/guest-networking).
 
+## Running VMs inside a guest
+
+A guest has no hardware virtualization by default. A workload that must run its own VMs opts in with `nested_virtualization = true` in `[vm]`, on a node that declares it offers nesting. See [nested virtualization](/docs/concepts/nested-virtualization).
+
 ## Where to go next
 
 - Deploy one: the [`[vm]` section of the deploy guide](/docs/how-to/deploy-a-workload#supply-the-guest-artifacts).
