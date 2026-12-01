@@ -79,8 +79,9 @@ use tempfile::TempDir;
 
 use super::{
     AllocStateWire, MtlsInterceptLifecycle, ShimError, TransitionReason, TransitionSource,
-    cleanup_restart_successor, dispatch_with_guest_network_provisioner_for_test,
-    fail_closed_on_guest_network_activation, fail_closed_on_mtls_install_with_guest,
+    build_alloc_status_row, cleanup_restart_successor,
+    dispatch_with_guest_network_provisioner_for_test, fail_closed_on_guest_network_activation,
+    fail_closed_on_mtls_install_with_guest,
 };
 use crate::guest_network::flow_io::FlowListener;
 use crate::guest_network::flow_io::sim::{SimEffectKind, SimGuestFlowIo};
@@ -736,23 +737,23 @@ async fn a_vmm_death_aborts_its_flows_and_a_stale_launch_flow_is_closed_unattrib
 const RETIRE_BEFORE_STOP: &str = "retire the lease before driver.stop";
 
 fn running_row(name: &str) -> AllocStatusRow {
-    AllocStatusRow {
-        alloc_id: alloc_id(name),
-        workload_id: workload_id(),
-        node_id: node_id(),
-        state: AllocState::Running,
-        updated_at: LogicalTimestamp { counter: 2, writer: node_id() },
-        reason: Some(TransitionReason::Started),
-        detail: None,
-        terminal: None,
-        stderr_tail: None,
-        kind: WorkloadKind::Service,
-        listeners: Vec::new(),
-        started_at: Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
-        workload_addr: Some(Ipv4Addr::new(10, 42, 0, 2)),
-        last_terminated: None,
-        restart_count: 0,
-    }
+    // No prior row exists at this key, so `dominating` yields `tick_floor + 1`;
+    // the floor is 1 to land counter 2.
+    build_alloc_status_row(
+        alloc_id(name),
+        workload_id(),
+        node_id(),
+        AllocState::Running,
+        LogicalTimestamp::dominating(1, node_id(), None),
+        Some(TransitionReason::Started),
+        None,
+        None,
+        None,
+        WorkloadKind::Service,
+        Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
+        Some(Ipv4Addr::new(10, 42, 0, 2)),
+        None,
+    )
 }
 
 impl ShimFixture {
