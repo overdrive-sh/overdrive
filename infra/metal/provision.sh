@@ -234,6 +234,11 @@ log "running-kernel module build prerequisites"
 apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends \
 	"linux-headers-$(uname -r)" musl-tools
 
+# keyctl: the example runners start `serve` in a fresh session keyring
+# (`setsid keyctl session - …`, examples/*/run-example.sh), which they require.
+log "keyutils (keyctl for the example runners)"
+apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends keyutils
+
 # ---------------------------------------------------------------------------
 log "Quint formal-methods toolchain (infra/provision/install-quint.sh)"
 # ---------------------------------------------------------------------------
