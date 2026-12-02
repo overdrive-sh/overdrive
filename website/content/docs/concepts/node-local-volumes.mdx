@@ -84,7 +84,7 @@ Each reason ends with the remedy. A failed launch is charged to the restart budg
 
 ## A workload waiting for node capacity
 
-Every VM workload needs a guest-network attachment, and a node holds a fixed number of them. When all of them are in use, a workload that has not started cannot start. It is not failing, and it does not use the restart budget. `overdrive workload describe` says so with a `Waiting` line:
+Every VM workload needs a guest-network attachment, and a node holds a fixed number of them. When all of them are in use, a workload due to start or restart cannot. It is not failing, and it does not use the restart budget. `overdrive workload describe` says so with a `Waiting` line:
 
 ```text
 Waiting  guest-network attachment capacity is full on this node (<held> of <cap> attached); placement resumes when one frees.
@@ -95,7 +95,7 @@ The line appears only while capacity alone blocks the start, and it disappears w
 The line has three limits:
 
 - It says nothing about how long the workload has waited, and nothing records a wait after it ends. Issue [#265: durable, queryable operational events](https://github.com/overdrive-sh/overdrive/issues/265) tracks recording the wait's age and history.
-- It covers guest-network attachments only. A placement refused for lack of CPU or memory shows no reason, because Overdrive does not yet account for node capacity across workloads. Issue [#261: cross-workload capacity accounting and admission control](https://github.com/overdrive-sh/overdrive/issues/261) tracks this.
+- It covers guest-network attachments only. A placement refused for lack of CPU or memory shows no reason, because Overdrive does not account for node capacity across workloads. Issue [#261: cross-workload capacity accounting and admission control](https://github.com/overdrive-sh/overdrive/issues/261) tracks this.
 - Only `describe` shows it. There is no command that lists workloads with their status. Issue [#367: `overdrive workload list`](https://github.com/overdrive-sh/overdrive/issues/367) tracks a list with a status column that includes waits.
 
 ## Limits
