@@ -166,8 +166,7 @@ rootfs. The guest is hardware-isolated and its real exit code is reported back. 
 Overdrive can now host its own development box: an ordinary VM Service on an
 Overdrive node that runs [herdr](https://herdr.dev), a terminal workspace for
 coding agents such as Claude Code and Codex. herdr keeps its terminals in a
-background server and attaches over plain OpenSSH. The pieces the box needed
-are in place:
+background server and attaches over plain OpenSSH.
 
 - **A disk that outlives restarts**
   ([#348](https://github.com/overdrive-sh/overdrive/issues/348)): the
