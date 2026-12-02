@@ -269,13 +269,14 @@ async function main(): Promise<void> {
 				`tool ${tool.name} exposes an input schema`,
 			);
 		}
-		// Docs search top-hit unchanged.
-		const docsQuery = "deterministic simulation";
+		// Docs search top-hit unchanged. The query is the DST page's own description
+		// vocabulary, so it stays stable as other pages link to or mention DST.
+		const docsQuery = "sim/host split seeded runs lint gate";
 		const docsExpected = "/docs/concepts/deterministic-simulation-testing";
 		const docsMcp = await mcpSearchPages(client, docsQuery);
 		assert(
 			docsMcp.length > 0 && docsMcp[0].url === docsExpected,
-			`docs search top hit should be ${docsExpected}, got ${docsMcp[0]?.url}`,
+			`docs search top hit should be ${docsExpected}, got ${JSON.stringify(docsMcp.slice(0, 5).map((h) => h.url))}`,
 		);
 		// Docs get_doc === .md identity.
 		const docsDoc = (await client.callTool({
