@@ -67,10 +67,16 @@ actually run right now:
   the request over the mesh. It speaks HTTP/1.1 only, serves one Route per node,
   and reads certificates from files you provide. See
   [expose a service publicly](https://overdrive.sh/docs/how-to/expose-a-service-publicly).
+- **A disk that outlives the VM.** A VM workload declares `[vm.volume]` with a
+  size and gets a second disk on the node's local storage. The volume belongs to
+  the workload, has one writer at a time, and keeps its data across a crash, a
+  `workload restart`, stop and resume, and a node reboot. One volume per
+  workload, sized at creation, and deleting it is unbuilt
+  ([#211](https://github.com/overdrive-sh/overdrive/issues/211)). See
+  [node-local volumes](https://overdrive.sh/docs/concepts/node-local-volumes).
 
-Overdrive does not run WebAssembly functions, persistent volumes, more than one
-node, or the immutable appliance OS. Persistent volumes are in progress (see
-below).
+Overdrive does not run WebAssembly functions, more than one node, or the
+immutable appliance OS.
 
 ## Deploy a workload
 
@@ -151,28 +157,22 @@ rootfs. The guest is hardware-isolated and its real exit code is reported back. 
 - [Benchmark methodology](https://overdrive.sh/docs/concepts/benchmark-methodology)
   — turn replicates into comparable numbers with a noise floor.
 
-## What we are building now
+## Developing Overdrive on Overdrive
 
-We are making Overdrive good enough to develop Overdrive on. The target is a
-development box that runs as an ordinary VM Service on an Overdrive node and
-hosts [herdr](https://herdr.dev), a terminal workspace that runs coding agents
-such as Claude Code and Codex side by side. herdr keeps its terminals in a
-background server and attaches over plain OpenSSH, so the box needs a disk that
-outlives restarts, a way to reach its SSH port, outbound network for the agents,
-and KVM for the tests that boot microVMs.
+Overdrive can now host its own development box: an ordinary VM Service on an
+Overdrive node that runs [herdr](https://herdr.dev), a terminal workspace for
+coding agents such as Claude Code and Codex. herdr keeps its terminals in a
+background server and attaches over plain OpenSSH. The pieces the box needed
+are in place:
 
-In progress:
-
-- [#348: node-local persistent volume for VM workloads](https://github.com/overdrive-sh/overdrive/issues/348).
-  A second virtio-blk disk with one writer, owned by the workload rather than
-  the allocation, so the repository, the Rust build cache and herdr's sessions
-  survive a crash, a `workload restart` and a redeploy on the same node.
-
-Next:
-
-- [#347: nested virtualization for VM workloads](https://github.com/overdrive-sh/overdrive/issues/347).
-  Expose VMX or SVM to the guest so `/dev/kvm` works inside the box and the
-  tests that boot microVMs run there.
+- **A disk that outlives restarts**
+  ([#348](https://github.com/overdrive-sh/overdrive/issues/348)): the
+  repository, the Rust build cache and herdr's sessions live on the workload's
+  [node-local volume](https://overdrive.sh/docs/concepts/node-local-volumes).
+- **KVM inside the box**
+  ([#347](https://github.com/overdrive-sh/overdrive/issues/347)): nested
+  virtualization exposes `/dev/kvm` to the guest, so the tests that boot
+  microVMs run there.
 
 The rest of the design, from multi-node HA to WebAssembly functions, is tracked
 in the [issue tracker](https://github.com/overdrive-sh/overdrive/issues).
