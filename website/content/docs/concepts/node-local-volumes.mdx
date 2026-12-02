@@ -1,0 +1,101 @@
+---
+title: Node-local volumes
+description: How a VM workload keeps data across stop, restart, and node reboot with a [vm.volume] table, what the guest sees, how a replacement waits for the volume, and the limits of a volume that lives on one node.
+---
+
+A VM workload's rootfs is a disposable clone, so anything the guest writes there ends with the allocation. A **node-local volume** is storage that belongs to the workload instead. You declare it in the spec, and Overdrive attaches the same volume to every allocation of that workload on the node. The data survives `overdrive job stop`, a crash, `overdrive workload restart`, and a node reboot.
+
+A volume lives on one node and is lost with it. Overdrive does not replicate or snapshot it.
+
+## What you declare, what the guest sees
+
+A VM Service or Job declares at most one volume with a `[vm.volume]` table. Its only key is `size`.
+
+```toml
+[vm.volume]
+size = "40GiB"
+```
+
+The guest gets the volume as a second virtio block disk, after the rootfs. The disk carries the virtio serial `ovd-volume`. Where the guest runs udev, the disk appears as `/dev/disk/by-id/virtio-ovd-volume`. Without udev, it is the second virtio disk, `/dev/vdb`.
+
+Overdrive never formats the volume. The guest owns the filesystem and creates it on first use, or uses the raw device directly. A guest flush becomes an `fsync` on the volume's device on the host. The attachment is write-back with direct I/O on the host, so the VMM's writes do not count against the allocation's `memory.max`.
+
+A workload that declares a volume must declare `replicas = 1`, because a volume has one writer. [Reference: `[vm.volume]`](/docs/reference/workload-spec#vmvolume) lists the accepted sizes.
+
+## A volume belongs to the workload
+
+A volume is identified by its workload id. It is created when the workload's first allocation launches, and every later allocation of that workload attaches the same one. Allocation ids change on every attempt, so the volume does not follow them. Stopping the workload keeps the volume, because a stopped development box should keep its checkouts and caches.
+
+There is no separate volume resource and no volume command. The spec is immutable per workload id, so the size is fixed when the workload is first deployed. `overdrive workload describe` shows the declared volume:
+
+```text
+Volume  40GiB (guest disk: virtio serial ovd-volume)
+```
+
+## How a launch gets the volume
+
+Before each launch of an allocation that declares a volume, the launch path runs one idempotent step. It checks whether the volume exists, creates it if it does not, and activates it. A crash between creating and attaching is repaired by the next launch's step, and no reconciler tracks volumes.
+
+A replacement allocation cannot always attach at once. The kernel grants a block device to one opener at a time. A VMM that dies by SIGKILL can leave an in-flight write holding the device after the process is gone. In a measured case with io_uring, the process was gone 28 ms after SIGKILL, and the device stayed claimed for 2.4 s.
+
+The launch path therefore waits for the volume's claim to clear before it starts the VMM. It polls for at most 30 seconds. A wait that outlasts the bound fails the launch with a typed volume reason, and the failure counts against the restart budget like any start failure. A stop or restart of the workload ends an in-progress wait at once.
+
+## What the node provides
+
+Overdrive carves volumes from a **volume pool** the node's provisioning supplies. Overdrive verifies the pool at boot and never creates, formats, or wipes it. The pool is:
+
+- One GPT partition named `overdrive-volumes`, separate from the VM data partition and wiped when the disk is provisioned.
+- One LVM physical volume on that partition, and a volume group named `overdrive` with 4 MiB extents.
+- LVM autoactivation turned off for the group, so no volume comes up at boot on its own.
+- A kernel with device-mapper built in, GPT partition-name support, and devtmpfs, and the `lvm` tools installed.
+
+Each volume is one linear logical volume in that group, named `ovd-` plus the first 32 hexadecimal characters of the SHA-256 of the workload id. Its extents are reserved when it is created. There is no sparse or over-committed volume, so a guest never meets "no space" in the middle of a write. A request larger than the pool's free space fails at launch instead.
+
+[Provision the volume pool](/docs/how-to/keep-data-in-a-vm-volume#provision-the-volume-pool) shows the steps.
+
+### The boot probe
+
+`overdrive serve` probes the pool before it places any VM workload. The probe creates and removes a scratch logical volume, and it checks that the device node appears. One 30-second deadline covers the whole probe.
+
+| Node state | What `serve` does |
+|---|---|
+| No partition named `overdrive-volumes` | Starts, logs `volume_backing.not_composed`, and fails any launch that declares a volume with a typed reason. |
+| Partition present and pool healthy | Starts and accepts volume workloads. |
+| Partition present and pool broken, or the probe times out | Refuses to start with `health.startup.refused` and reason `volume_backing.probe`. |
+
+A node with no volume workloads is legitimate, so a missing partition does not stop `serve`. A pool that exists but does not work would lose data silently, so it does stop it.
+
+### After a reboot
+
+After a node reboot, every volume is present but inactive. The next launch of its workload activates it with no operator step. If the workload was running when the node went down, `serve` relaunches it from its stored intent, and the launch activates the volume.
+
+## When a volume cannot be provided
+
+A launch that cannot get its volume fails with a typed reason, recorded on the allocation and shown by `overdrive workload describe`:
+
+| Cause | Reason text starts with |
+|---|---|
+| The node has no pool | `VM volume unavailable: this node has no volume pool` |
+| The pool has too little free space | `VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free` |
+| An LVM operation failed | `VM volume unavailable: the <operation> operation on the volume failed` |
+| The claim did not clear within 30 seconds | `VM volume unavailable: the volume is still held by another launch past the wait bound` |
+
+Each reason ends with the remedy. A failed launch is charged to the restart budget, so a volume that can never be created ends the workload as `BackoffExhausted`, with the volume reason on its last allocation.
+
+## Limits
+
+These are the current boundaries of node-local volumes.
+
+- A workload declares one volume. Issue [#364: several named volumes per VM workload](https://github.com/overdrive-sh/overdrive/issues/364) tracks lifting this.
+- The size is fixed at creation. Issue [#365: grow a node-local volume while detached](https://github.com/overdrive-sh/overdrive/issues/365) tracks growing a volume.
+- A workload is not pinned to the node that holds its volume. Overdrive runs a single node, so the pin is implicit, and nothing records it or makes a scheduler honour it. Issue [#366: pin a workload with a node-local volume to its volume's node](https://github.com/overdrive-sh/overdrive/issues/366) tracks this.
+- Nothing deletes or erases a volume. A stopped workload keeps its space, and each distinct workload id keeps its volume's space for good. Issue [#211: workload deletion](https://github.com/overdrive-sh/overdrive/issues/211) tracks deletion.
+- No appliance image carries the volume pool. You provision it. Issue [#75: the Image Factory](https://github.com/overdrive-sh/overdrive/issues/75) tracks the image.
+- `overdrive workload restart` on a stopped Job does nothing, so a Job's volume is never reattached after a stop. Use a Service for a workload that must resume. Issue [#301: restart on a stopped Job is silently ignored](https://github.com/overdrive-sh/overdrive/issues/301) tracks this.
+- A volume has one writer. Overdrive does not offer snapshots, backups, replication, or sharing between workloads.
+
+## Where to go next
+
+- Declare a volume and verify it survives a restart: [keep data in a VM volume](/docs/how-to/keep-data-in-a-vm-volume).
+- The accepted `size` values: [workload spec reference](/docs/reference/workload-spec#vmvolume).
+- How a VM workload runs: [microVMs](/docs/concepts/microvms).

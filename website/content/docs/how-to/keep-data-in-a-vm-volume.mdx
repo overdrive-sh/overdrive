@@ -1,0 +1,151 @@
+---
+title: Keep data in a VM volume
+description: Provision a node's volume pool, declare a [vm.volume] in a VM Service, check it with overdrive workload describe, and confirm the data survives a stop, a restart, and a node reboot.
+---
+
+This guide gives a VM Service a node-local volume and checks that the data outlives the allocation. You provision the node's volume pool once, declare `[vm.volume]` in the spec, deploy, and restart the workload. [Node-local volumes](/docs/concepts/node-local-volumes) explains how the volume works.
+
+<Callout title="Prerequisites">
+	A running `overdrive serve` on an x86_64 node with KVM, a trust triple in
+	`~/.overdrive/config`, and a VM Service you can deploy. You supply the kernel
+	and rootfs, as in [deploy a workload](/docs/how-to/deploy-a-workload). Your
+	guest needs a program that writes to its second disk.
+</Callout>
+
+## Provision the volume pool
+
+Overdrive verifies the pool at boot and never creates it. Create it on the node before you start `overdrive serve`. The pool needs a GPT partition named `overdrive-volumes` that holds nothing else.
+
+To label an unused, wiped partition, set its type and name with `sfdisk`, then have the kernel re-read the table so it exports the name:
+
+```bash
+sudo blkdiscard --zeroout /dev/nvme1n1p1
+sudo sfdisk --part-type /dev/nvme1n1 1 E6D6D379-F507-44C2-A23C-238F2A3DF928
+sudo sfdisk --part-label /dev/nvme1n1 1 overdrive-volumes
+sudo blockdev --rereadpt /dev/nvme1n1
+```
+
+`blkdiscard --zeroout` erases the partition. LVM zeroes at most the first 4 KiB of a new volume, so a volume's contents are those of its extents. A partition that is not wiped hands old data to a guest.
+
+Create the physical volume and the volume group `overdrive` with 4 MiB extents and autoactivation off:
+
+```bash
+sudo pvcreate --yes /dev/nvme1n1p1
+sudo vgcreate --physicalextentsize 4194304b --setautoactivation n overdrive /dev/nvme1n1p1
+```
+
+Autoactivation must be off. A distribution that autoactivates volume groups brings every logical volume up at boot, and then no volume is ever activated by a launch.
+
+The kernel needs device-mapper built in, GPT partition-name support (`CONFIG_EFI_PARTITION`), and devtmpfs, and the node needs the `lvm` tools. On a node you provision with the repository's `infra/metal/provision.sh`, `--second-disk DISK --pool-size SIZE` does all of the steps above.
+
+To check the result, run:
+
+```bash
+sudo vgs -o vg_name,vg_extent_size,vg_free,autoactivation overdrive
+```
+
+The group is correct when the extent size is 4 MiB and the autoactivation column does not read `enabled`.
+
+## Declare the volume
+
+Add a `[vm.volume]` table to the Service. A volume needs `replicas = 1`, and a Service rather than a Job, because a stopped Job is not restarted.
+
+```toml title="volume-service.toml"
+[service]
+id = "volume-notes"
+replicas = 1
+
+[[listener]]
+port = 18080
+protocol = "tcp"
+
+[vm]
+command = "/opt/overdrive/examples/svm/volume-notes"
+args = []
+kernel = "/srv/vm/overdrive-testing/svm-e08/kernel"
+rootfs = "/srv/vm/overdrive-testing/svm-e08/rootfs.ext4"
+
+[vm.volume]
+size = "1GiB"
+
+[resources]
+cpu = "500m"
+memory = "128MiB"
+
+[[health_check.startup]]
+type = "tcp"
+host = "0.0.0.0"
+port = 18080
+interval_seconds = 1
+timeout_seconds = 1
+max_attempts = 30
+```
+
+This spec is `examples/node-local-volume/volume-service.toml` in the repository, with its readiness probe omitted here. The example's guest appends one note to its second disk on every start and reads the earlier notes back.
+
+## Deploy and check the volume
+
+To deploy the Service, run:
+
+```bash
+overdrive deploy --detach volume-service.toml
+```
+
+To see the volume, describe the workload:
+
+```bash
+overdrive workload describe volume-notes
+```
+
+The output has a `Volume` line:
+
+```text
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+```
+
+On the node, `sudo lvs overdrive` lists one logical volume named `ovd-` followed by 32 hexadecimal characters. The volume stays one logical volume however many times the workload starts.
+
+## Use the disk in the guest
+
+The guest finds its volume as `/dev/disk/by-id/virtio-ovd-volume` where it runs udev, and as `/dev/vdb` otherwise. Overdrive does not format it. Create a filesystem on first use, or write to the device directly as the example guest does.
+
+## Restart and stop the workload
+
+To replace the allocation with a new one on the same volume, run:
+
+```bash
+overdrive workload restart volume-notes
+```
+
+The replacement waits up to 30 seconds for the old VMM to release the volume, then attaches it. The guest reads back what the first allocation wrote.
+
+To stop the workload and resume it later, run:
+
+```bash
+overdrive job stop volume-notes
+overdrive workload restart volume-notes
+```
+
+The volume stays through the stop. To read it from the node while the workload is stopped, open `/dev/mapper/overdrive-ovd--<id>` with direct I/O. An active volume stays active after a stop and is inactive only after a reboot.
+
+## Reboot the node
+
+After a node reboot, the volume is present but inactive. `sudo lvs overdrive` shows no `a` in the attribute column, and `dmsetup info` lists no device. Start `overdrive serve` again. It relaunches the workload from its stored intent, and the launch activates the volume. You run no `lvchange` and no `mkfs`, and the guest reads the data written before the reboot.
+
+## Handle a volume that cannot be provided
+
+If the pool has less free space than `size`, the launch fails with a typed reason that `describe` shows on each failed allocation:
+
+```text
+VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free; declare a smaller size, no larger than the free space, or re-provision this node with a larger pool
+```
+
+To fix it, declare a size no larger than the free space, or re-provision the node with a larger pool. Each failed launch counts against the restart budget, so the workload ends as `BackoffExhausted` if the volume never becomes available.
+
+If `serve` refuses to start with `health.startup.refused` and reason `volume_backing.probe`, the partition exists but the pool is broken. Re-check the group name, the extent size, and that the partition is the only one named `overdrive-volumes`.
+
+The repository's `examples/node-local-volume/` has a runnable version of this guide, `run-example.sh run restart-survives`, and a spec with an oversized volume, `volume-oversized.toml`, that shows the refusal.
+
+## Limits
+
+A workload declares one volume ([#364](https://github.com/overdrive-sh/overdrive/issues/364)), its size is fixed at creation ([#365](https://github.com/overdrive-sh/overdrive/issues/365)), and nothing deletes a volume ([#211](https://github.com/overdrive-sh/overdrive/issues/211)). See [node-local volumes](/docs/concepts/node-local-volumes#limits) for the full list.

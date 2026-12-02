@@ -102,8 +102,10 @@ the life of the guest. Overdrive rejects a resize of a running VM, because CPU a
 memory hotplug are not wired.
 
 A microVM writes to its own rootfs copy, which is discarded when the allocation
-ends. There are no shared or host-mounted volumes, and the driver does not
-snapshot or restore a VM. It boots a VM and tears it down. The kernel and rootfs
+ends. A workload that must keep data declares a
+[node-local volume](/docs/concepts/node-local-volumes), a second disk that
+outlives the allocation. There are no shared or host-mounted volumes, and the
+driver does not snapshot or restore a VM. It boots a VM and tears it down. The kernel and rootfs
 are host paths you provide, and Overdrive does not build them from an image or a
 Dockerfile.
 

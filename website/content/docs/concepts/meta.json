@@ -1,4 +1,4 @@
 {
 	"title": "Concepts",
-	"pages": ["architecture", "microvms", "nested-virtualization", "guest-networking", "intent-observation", "reconcilers", "workflows", "reconcilers-and-workflows", "identity", "workload-identity-lifecycle", "transparent-mtls", "service-names", "public-ingress-gateway", "deterministic-simulation-testing", "quint-modeling", "benchmark-methodology"]
+	"pages": ["architecture", "microvms", "node-local-volumes", "nested-virtualization", "guest-networking", "intent-observation", "reconcilers", "workflows", "reconcilers-and-workflows", "identity", "workload-identity-lifecycle", "transparent-mtls", "service-names", "public-ingress-gateway", "deterministic-simulation-testing", "quint-modeling", "benchmark-methodology"]
 }

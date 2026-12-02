@@ -1,6 +1,6 @@
 ---
 title: Workload spec resources
-description: How a workload spec writes CPU and memory, the optional nested_virtualization key in the [vm] table, and the values `overdrive deploy` refuses.
+description: How a workload spec writes CPU and memory, the optional nested_virtualization key and [vm.volume] table in the [vm] section, and the values `overdrive deploy` refuses.
 ---
 
 A workload spec sizes its guest with a `[resources]` table. `cpu` and `memory` are both quoted strings. TOML reads an unquoted `cpu = 2` or `memory = 134217728` as an integer, and `overdrive deploy` refuses it. Write `cpu = "2"`.
@@ -68,6 +68,29 @@ nested_virtualization = true
 ```
 
 A value that is not a boolean is refused, and so is an unknown key in `[vm]`. `overdrive workload describe` shows the field. A node that does not declare nested virtualization in its [node configuration](/docs/reference/node-configuration) refuses the deploy with a 409 and the error `nested_virtualization_not_offered`. See [nested virtualization](/docs/concepts/nested-virtualization) for what the node and the guest each have to provide.
+
+## `[vm.volume]`
+
+`[vm.volume]` is an optional sub-table of `[vm]` that gives a VM workload a [node-local volume](/docs/concepts/node-local-volumes). Its only key is `size`, a quoted string in the same binary byte-size grammar as `memory`. The size must be a whole number of GiB and at least 1GiB.
+
+```toml
+[vm.volume]
+size = "40GiB"
+```
+
+A workload declares at most one volume and must declare `replicas = 1`. The table is part of the immutable workload spec, so a different size under the same workload id is a conflict. An unknown key in `[vm.volume]` is refused.
+
+| Written | Result |
+|---|---|
+| `"40GiB"`, `"2TiB"` | Accepted |
+| `"1024MiB"`, `"1073741824B"` | Accepted, displays as `1GiB` |
+| `"512MiB"`, `"1500MiB"` | Refused. The size must be a whole number of GiB |
+| `"0GiB"` | Refused. The size must be at least 1GiB |
+| `"1.5GiB"`, `"1GB"` | Refused. Use whole numbers and binary units |
+| `"40"` | Refused. The count has no unit |
+| `replicas = 2` with a volume | Refused. A volume has one writer |
+
+`overdrive workload describe` prints the declared volume as `Volume  <size> (guest disk: virtio serial ovd-volume)`. The guest sees the volume as a second virtio block disk.
 
 ## Where the canonical form appears
 

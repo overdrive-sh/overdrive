@@ -1,0 +1,99 @@
+---
+title: "A disk that outlives the VM: node-local volumes for VM workloads"
+description: "A VM workload's rootfs dies with its allocation. We gave workloads a node-local volume built from an LVM logical volume on a labelled partition, after measuring it against a file on XFS, and checked it across a real node reboot."
+date: 2026-12-02
+author: The Overdrive team
+summary: Why a development VM needed storage that survives stop, restart, and reboot, what we measured before choosing a linear logical volume over a file, thin volumes, loop devices, and static partitions, what the choice costs, and what one run on a bare-metal server does and does not show.
+---
+
+Overdrive runs a VM workload as a microVM under Cloud Hypervisor, a Rust virtual machine monitor (VMM). The guest boots from a rootfs that Overdrive clones per launch. The clone is a copy-on-write reflink of the master image, and it is deleted when the allocation ends. That is the right default for a stateless service. It is the wrong one for a development box, which keeps repository checkouts and build caches that cost hours to rebuild.
+
+We needed storage that belongs to the workload instead of the allocation. It had to survive `job stop`, a crash, `workload restart`, and a node reboot. It had one writer, and a SIGKILL of the VMM could not lose a write the guest had flushed. This post covers how we chose the backing, what the choice costs, and what we have checked on real hardware.
+
+## A volume is one logical volume, not a file
+
+The first question was where the bytes live. The obvious answer is a file on the XFS filesystem that already holds the VM data. Overdrive has the machinery for it: a directory, reflink support, and a chown to the confined VMM user. We measured it against the alternative before choosing.
+
+The alternative is a **linear logical volume**. LVM, the Linux logical volume manager, carves block devices out of a volume group. A linear volume maps a contiguous range of extents to a device-mapper target, so the guest's disk is a raw block device with no filesystem between it and the VMM.
+
+We ran both under the same confined VMM (a dropped uid, Landlock, and seccomp) on a bare-metal x86_64 server. The probes ran inside a nested guest, so the numbers describe a ranking and not production speed. Other jobs ran on the server during the runs.
+
+**Durability was equal.** We placed `dm-log-writes` under the data disk to record every write and flush. In write-back cells, 60 acknowledged guest writes each landed before a flush entry with zero violations. SIGKILL after 120 acknowledged writes also lost none. A negative control, a guest that acknowledged writes without flushing, reported 40 violations in 40 writes, so the check can fail. This is not a power-loss test. It shows that the flush reaches the block layer before the guest sees success.
+
+**Speed differed on fsync-bound work.** We ran four workloads in the guest, six iterations per boot with the first discarded, over two independent runs, so n = 10 per cell. On a RAM-disk substrate, 1,500 small files with an fsync each took a median 1,412 ms on the linear volume and 3,179 to 3,941 ms on a file. The median latency of a 4 KiB overwrite followed by `fdatasync` was 198 µs on the volume and 489 to 786 µs on a file. On a loop device over a file, the same small-file test took 7,450 to 7,708 ms on the volume and 9,743 to 16,280 ms on a file. Across the fsync-bound cells the spike reports the volume 1.2 to 2.5 times faster on medians. Bulk and metadata-heavy workloads showed no ranking beyond noise.
+
+We have not measured why. Our guess is that a guest flush on a file costs an XFS journal force plus a device flush, while on a block device it is one flush request.
+
+**A file also has failure modes a block device lacks.** A file volume larger than the VMM's `RLIMIT_FSIZE` killed the VMM with SIGXFSZ or returned EIO to the guest, depending on an I/O engine the VMM picks at run time. In the spike the limit was 128 MiB, and we would have had to derive it from the largest volume. A sparse file returned EIO partway through a write when the filesystem filled. A block device is exempt from the file size limit, and device-mapper refuses to remove an open device.
+
+## Why the other three lost
+
+**Thin-provisioned volumes.** They let a pool promise more space than it has. That reintroduces the mid-write ENOSPC we wanted to remove, and `dm-thin` is a kernel module in our test kernel. Our pinned appliance kernel turns module unloading off, so we would have to build it in, then manage a thin pool and its metadata device.
+
+**A loop device over a file.** It keeps the file's size limit and sparse behavior and adds a layer. Direct I/O can also silently fall back.
+
+**One static partition per volume.** Partitions cannot be created and removed at run time for each workload.
+
+We did not measure thin volumes or loop devices. We rejected them on mechanism, and we say so.
+
+## What the choice costs
+
+A linear volume reserves its extents when it is created. There is no sparse or over-committed volume. A request larger than the pool's free space fails at launch with a typed reason, and a guest never meets "no space" in the middle of a write.
+
+The node must carry device-mapper, the `lvm` tools, and a provisioned **volume pool**. The pool is one GPT partition named `overdrive-volumes`, one physical volume on it, and a volume group named `overdrive` with 4 MiB extents. LVM2 is GPL-2.0 software, and it joins what a node carries. Overdrive only verifies the pool at boot. It never creates, formats, or wipes it. We chose that because a destructive code path in `serve` would have a crash window of its own, and node provisioning already writes the partition table.
+
+We also had to give the confined VMM user access to the device node, and name volumes with a hash. A logical volume name holds 128 characters and a workload id holds 253, so a volume is named `ovd-` plus the first 32 hexadecimal characters of the SHA-256 of the workload id. A collision would alias two workloads. At 128 bits we accept 2^-64 per pair.
+
+LVM had to behave on a node with a read-only root, no udev, and no daemons. We ran 20 iterations that each SIGKILLed an `lvcreate` and an `lvremove` at a random moment, 30 kills landed. Free extents returned to the baseline after every iteration, and no orphan device-mapper device remained. We also killed the VMM of a guest that was looping those commands, 15 times, to simulate a node crash. Every following boot read the volume group with no warnings.
+
+## Single writer took a kernel claim, a wait, and a flush fix
+
+A volume has one writer. Cloud Hypervisor takes an open-file-description lock on the disk, and the kernel adds an exclusive claim when a block device is opened with `O_EXCL`. Three measurements shaped how we use them.
+
+First, the lock is keyed on the device node's inode. A second node for the same device is a different inode. In the spike a second VMM booted on an alias node, and both ran. We changed our Cloud Hypervisor fork to open a writable block device with `O_EXCL`, so the claim arbitrates per device. The same open exits with status 111 on `EBUSY`, so the launcher tells a held volume from every other start failure without matching text.
+
+Second, a replacement cannot attach the instant the old VMM dies. With io_uring, the process was gone 28 ms after SIGKILL while an in-flight write kept the device open for 2.4 s. A replacement started in that window fails with `EBUSY`. The restart budget is five attempts one second apart, so a longer drain would spend it on something that is not a crash. A launch with a volume therefore polls for the claim to clear, for at most 30 seconds, and charges the restart budget only if the bound passes. The kernel has no event for claim release, so polling is the only mechanism. The Cloud Hypervisor open stays the atomic verdict.
+
+Third, a failed write-through `fsync` was reported to the guest as success. With a device-mapper `error` table injected after the tenth write, the io_uring and AIO engines acknowledged 20 of 20 writes whose flush failed, and the sync engine wedged the guest. The fix completes the request with an I/O error, and upstream Cloud Hypervisor carries the same behavior, so the fork picked it up when it moved to upstream `main`.
+
+## The launch path creates the volume
+
+We did not build a volume reconciler. Creating a volume reserves extents and writes nothing, and each volume has one launching allocation at a time. Before each launch, the launch path observes whether the volume exists, creates it if not, and activates it. A crash between creating and attaching repairs itself on the next launch. A reconciler would have had nothing to reconcile, because reclaiming a volume needs workload deletion, which Overdrive does not have ([#211](https://github.com/overdrive-sh/overdrive/issues/211)).
+
+At boot, `serve` creates and removes a scratch volume to prove the pool works. A node with no `overdrive-volumes` partition starts and refuses only workloads that declare a volume. A node with the partition and a broken pool refuses to start, because the appliance has no operator shell to repair it and a broken pool loses data silently.
+
+## Checking it on a real node
+
+A test inside a guest cannot reboot the machine it runs on. We deployed the example workload on a bare-metal x86_64 server with `overdrive deploy`, rebooted the server, and recorded what the operator sees. The workload is a VM Service that declares `size = "1GiB"`. Its guest appends one 512-byte note to its second disk on every start, and reads the earlier notes back.
+
+We ran it three times, and the first two found problems unrelated to the volume's design.
+
+In the first run, `serve` stopped itself a minute or two after boot with the workload running. A guest-network audit reported a forwarder mismatch that was not real (zero live pairs expected, zero observed) and fail-stopped. Issue [#374: remove the forwarder inventory comparison from the shared audit](https://github.com/overdrive-sh/overdrive/issues/374) tracks it. The failure did not recur in the two later runs.
+
+In the second run, the volume was never inactive after the reboot, so the claim "the next launch activates it" went untested. The server runs Ubuntu, which autoactivates every volume group at boot. Provisioning creates the group with autoactivation off, and the provisioning script converges an existing group to the same setting.
+
+The third run is the one that tests the claim:
+
+- Before the reboot, we stopped the workload twice and read the device from the host with direct I/O while no VMM held it. Sector 0, the first note, had the same SHA-256 on every read.
+- After the reboot, `lvs` showed the logical volume present and inactive (`-wi-------`), and `dmsetup info` listed no devices.
+- We started `serve` and did nothing else: no `lvchange`, no `mkfs`, no redeploy. The volume went from inactive to active, and then open by the VMM, within about three seconds.
+- The relaunched guest's note read `seq=4 prior_verified=3`. A host read after the next stop showed four notes, the first byte-identical to the earlier reads.
+- The volume group held exactly one logical volume at every step after the first deploy.
+
+We also deployed a second spec with a 1000 TiB volume beside the running workload. It produced six failed allocations in about 25 seconds, each with the reason `VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free`, and the pool gained no volume. A Service without `[vm.volume]` ran for about 105 seconds with one `--disk` in its VMM command line and no `Volume` line in `describe`.
+
+## What this shows and what it leaves open
+
+It shows that, on one bare-metal server with a kernel at 7.0.0-44, a 1 GiB volume kept a guest's data through a stop, a restart, and one reboot. It shows that nothing but `serve` and the stored intent activated it afterward.
+
+It does not show behavior under power loss, since the flush tests stop at the block layer. It was one workload, one volume, one reboot, and one server. We have not measured throughput or latency of a volume on the real stack. The benchmark numbers above came from a nested guest on a loaded machine.
+
+The limits are present-tense facts:
+
+- A workload declares one volume ([#364: several named volumes per VM workload](https://github.com/overdrive-sh/overdrive/issues/364)).
+- The size is fixed at creation ([#365: grow a node-local volume while detached](https://github.com/overdrive-sh/overdrive/issues/365)).
+- Overdrive does not record which node holds a volume or make a scheduler honor it ([#366: pin a workload to its volume's node](https://github.com/overdrive-sh/overdrive/issues/366)).
+- Nothing deletes a volume ([#211: workload deletion](https://github.com/overdrive-sh/overdrive/issues/211)).
+- No appliance image carries the pool ([#75: the Image Factory](https://github.com/overdrive-sh/overdrive/issues/75)).
+
+To use volumes, read [node-local volumes](/docs/concepts/node-local-volumes) and follow [keep data in a VM volume](/docs/how-to/keep-data-in-a-vm-volume).
