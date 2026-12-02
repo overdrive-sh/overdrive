@@ -213,6 +213,36 @@ cargo binstall --no-confirm --force \
 log "bpf-build toolchain (cargo xtask dev-setup)"
 CARGO_TARGET_DIR="${HOME}/.cache/overdrive-provision-target" cargo xtask dev-setup
 
+# ---------------------------------------------------------------------------
+# Shared guest base image: /srv/vm/overdrive-testing/{kernel,rootfs.ext4}, which
+# native preflight (OVERDRIVE_METAL_KERNEL / OVERDRIVE_METAL_ROOTFS) and every
+# examples/*/prepare.sh read. The one producer is `stage_guest_base_image`
+# (crates/overdrive-testing/src/vm_fixture.rs: stage_kernel + stage_rootfs); this
+# only builds the programs the rootfs bakes in, with the same commands
+# `cargo xtask guest-kit-prepare` uses, then runs the producer as root (rootfs
+# staging creates device nodes). Everything shares one cargo target dir so the
+# root step reuses the user-built peer and init instead of rebuilding them; the
+# BPF objects and ovd_fwd.ko are workspace-scoped (target/bpf, target/kmod).
+# Skipped where /srv/vm does not exist (Lima does not run this script).
+# ---------------------------------------------------------------------------
+GUEST_BASE_DIR=/srv/vm/overdrive-testing
+if [ -d "${GUEST_BASE_DIR}" ]; then
+  log "guest base image (${GUEST_BASE_DIR})"
+  export CARGO_TARGET_DIR="${HOME}/.cache/overdrive-provision-target"
+  OVERDRIVE_BPF_NATIVE=1 cargo xtask bpf-build
+  cargo xtask kmod-build --kernel-build-dir "/lib/modules/$(uname -r)/build"
+  if [ "${MUSL_TARGET}" = "x86_64-unknown-linux-musl" ]; then
+    export CC_x86_64_unknown_linux_musl=musl-gcc
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+  fi
+  cargo build --package overdrive-testing --bin overdrive-guest-peer --target "${MUSL_TARGET}" --release
+  cargo build --package overdrive-init --target "${MUSL_TARGET}" --release
+  cargo build --package overdrive-testing --bin overdrive-stage-guest-base-image
+  sudo -n env "HOME=${HOME}" "PATH=${PATH}" "CARGO_TARGET_DIR=${CARGO_TARGET_DIR}" \
+    "${CARGO_TARGET_DIR}/debug/overdrive-stage-guest-base-image" "${GUEST_BASE_DIR}"
+  unset CARGO_TARGET_DIR
+fi
+
 # VERIFY rather than trust the `|| true` above. Without this the box can finish
 # "successfully" with no nextest and no musl target, and the first probe run
 # fails for a reason that looks nothing like provisioning.

@@ -816,29 +816,13 @@ fi
 rm -f "${_probe}" "${_probe}.clone"
 
 # ---------------------------------------------------------------------------
-log "guest kernel at ${VM_DATA_DIR}/overdrive-testing/kernel"
+log "guest base image directory ${VM_DATA_DIR}/overdrive-testing"
 # ---------------------------------------------------------------------------
-# OVERDRIVE_METAL_KERNEL (.env.example) names this file and native preflight
-# refuses a run when it is unreadable; a reinstall removes it with /srv/vm.
-# Same source and marker as `stage_kernel`
-# (crates/overdrive-testing/src/vm_fixture.rs): the host's running kernel,
-# `/boot/vmlinuz-$(uname -r)`, plus a `.kernel-staged-from` marker holding the
-# release with no trailing newline, so the fixture reuses the copy while the
-# release is unchanged and restages it after a kernel upgrade.
-GUEST_STAGE_DIR="${VM_DATA_DIR}/overdrive-testing"
-KERNEL_RELEASE="$(uname -r)"
-KERNEL_SRC="/boot/vmlinuz-${KERNEL_RELEASE}"
-[ -r "${KERNEL_SRC}" ] || { echo "FATAL: ${KERNEL_SRC} is not readable; cannot stage the guest kernel" >&2; exit 1; }
-install -d -o "${BUILD_USER}" "${GUEST_STAGE_DIR}"
-if [ "$(cat "${GUEST_STAGE_DIR}/.kernel-staged-from" 2>/dev/null || true)" = "${KERNEL_RELEASE}" ] \
-   && cmp -s "${KERNEL_SRC}" "${GUEST_STAGE_DIR}/kernel"; then
-  echo "guest kernel already staged from ${KERNEL_RELEASE}"
-else
-  install -m 0644 -o "${BUILD_USER}" "${KERNEL_SRC}" "${GUEST_STAGE_DIR}/kernel.new"
-  mv -f "${GUEST_STAGE_DIR}/kernel.new" "${GUEST_STAGE_DIR}/kernel"
-  printf '%s' "${KERNEL_RELEASE}" > "${GUEST_STAGE_DIR}/.kernel-staged-from"
-  chown "${BUILD_USER}" "${GUEST_STAGE_DIR}/.kernel-staged-from"
-  echo "staged guest kernel from ${KERNEL_RELEASE}"
-fi
+# OVERDRIVE_METAL_KERNEL / OVERDRIVE_METAL_ROOTFS (.env.example) name
+# kernel and rootfs.ext4 here, and a reinstall removes both with /srv/vm. The
+# one producer is `stage_guest_base_image` (crates/overdrive-testing), run as
+# root by infra/provision/common-user.sh once the guest programs are built.
+# Only the directory is made here, owned by the build user.
+install -d -o "${BUILD_USER}" "${VM_DATA_DIR}/overdrive-testing"
 
 log "provisioning complete — now run infra/provision/common-user.sh as ${BUILD_USER}"

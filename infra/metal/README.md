@@ -29,7 +29,7 @@ Which runs a virtualized host may serve is in `.claude/rules/testing.md` § "Run
 
 This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
 `nvme1n1` = second disk). It needs no manual step on the box beyond the one
-`bootstrap.sh` command (the rootfs in step 4 is the open exception).
+`bootstrap.sh` command.
 
 1. **Reinstall with Scaleway's default layout.** Ubuntu. Paste `cloud-init.yaml`
    into the Cloud-init box. Keep the default partitioning (RAID1 over both
@@ -53,21 +53,19 @@ This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
    the disk, formatted XFS with `reflink=1` and mounted at `/srv/vm`, with an
    fstab line (`nofail`) naming the new filesystem's UUID — a line left by an
    earlier filesystem is replaced. Rerunning the same command changes nothing.
-4. **Guest kernel (done by step 3) and rootfs.** Every run needs
+4. **Guest base image (done by step 3).** Every run needs
    `OVERDRIVE_METAL_KERNEL` and `OVERDRIVE_METAL_ROOTFS` (see `.env.example`:
-   `/srv/vm/overdrive-testing/kernel` and `/srv/vm/overdrive-testing/rootfs.ext4`)
-   to exist and be readable; a reinstall removes both with `/srv/vm`.
-   `provision.sh` stages the kernel after mounting `/srv/vm`: a copy of the host's
-   `/boot/vmlinuz-$(uname -r)` plus the `.kernel-staged-from` release marker, the
-   same source and marker `stage_kernel` (`crates/overdrive-testing/src/vm_fixture.rs`)
-   uses. Rerunning leaves it unchanged until the host kernel release changes.
-   The same command's user-mode step (`infra/provision/common-user.sh`) runs
-   `cargo xtask dev-setup`, which installs the pinned BPF nightly with rust-src,
-   Clang 21, bpftool and libbpf headers that `cargo xtask bpf-build` needs.
-   Provisioning does not create the rootfs. The only thing that reads
-   `OVERDRIVE_METAL_ROOTFS` is native preflight's readability probe; the
-   fixture builds its own rootfs per run (`stage_rootfs`, under
-   `/srv/vm/metal/<run-id>/`).
+   `/srv/vm/overdrive-testing/kernel` and `/srv/vm/overdrive-testing/rootfs.ext4`),
+   and the `examples/*/prepare.sh` scripts and expectation runners read the same
+   paths; a reinstall removes both with `/srv/vm`. Provisioning's user-mode step
+   (`infra/provision/common-user.sh`) builds them with the one producer, the
+   fixture's `stage_kernel` / `stage_rootfs`
+   (`crates/overdrive-testing/src/vm_fixture.rs`), through the
+   `overdrive-stage-guest-base-image` binary run as root. It first builds what the
+   rootfs bakes in (BPF objects, `ovd_fwd.ko`, the static peer and
+   `overdrive-init`) into its own cargo target dir, and installs the BPF toolchain
+   with `cargo xtask dev-setup`. Rerunning leaves both files unchanged until the
+   host kernel release or a baked-in program changes.
 5. **Iterate** afterwards through `cargo xtask metal` (target from
    `OVERDRIVE_METAL_TARGET` in the environment or `.env`):
    ```bash

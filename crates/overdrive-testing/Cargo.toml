@@ -82,6 +82,13 @@ path = "bin/guest_peer.rs"
 name = "overdrive-shared-guest-owner"
 path = "bin/shared_guest_owner.rs"
 
+# Stages the shared guest base image (kernel + rootfs) at a staging root given
+# on the command line, through `vm_fixture::stage_guest_base_image`. Metal
+# provisioning runs it as root once the guest programs are built.
+[[bin]]
+name = "overdrive-stage-guest-base-image"
+path = "bin/stage_guest_base_image.rs"
+
 [dev-dependencies]
 # Placement tests: the owner core's seeded schedules, the Quint conformance
 # driver and the compile-fail fixtures of the attribute's diagnostics.

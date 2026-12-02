@@ -256,6 +256,30 @@ impl VmFixture {
     }
 }
 
+/// Stages (or re-verifies) the shared guest base image under `staging_root`:
+/// the kernel at `<staging_root>/kernel` and the rootfs at
+/// `<staging_root>/rootfs.ext4`, with their idempotency markers.
+///
+/// This is the same producer [`VmFixture::provision`] runs, without the
+/// KVM / `cloud-hypervisor` / reflink preconditions that only a boot needs.
+/// The metal provisioning step calls it (through the
+/// `overdrive-stage-guest-base-image` binary) so a freshly installed host has
+/// the images its preflight and example `prepare.sh` scripts read.
+///
+/// Runs under the same exclusive provisioning lock as
+/// [`VmFixture::provision`]. Rootfs staging creates device nodes and so needs
+/// root; its guest programs must already be prepared (see [`stage_rootfs`]).
+///
+/// # Errors
+///
+/// The first [`VmFixtureError`] kernel or rootfs staging surfaces.
+pub fn stage_guest_base_image(staging_root: &Path) -> Result<(PathBuf, PathBuf), VmFixtureError> {
+    let _lock = acquire_provision_lock(staging_root)?;
+    let kernel_path = stage_kernel(staging_root)?;
+    let rootfs_path = stage_rootfs(staging_root)?;
+    Ok((kernel_path, rootfs_path))
+}
+
 /// A reasonable default staging root for local/manual use.
 ///
 /// `/srv/vm/metal/<run-id>` for a Metal invocation, otherwise `/srv/vm`'s
