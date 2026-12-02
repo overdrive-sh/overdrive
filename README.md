@@ -130,6 +130,10 @@ rootfs. The guest is hardware-isolated and its real exit code is reported back. 
   the single-node binary, control plane, worker, and dataplane fit together.
 - [microVMs](https://overdrive.sh/docs/concepts/microvms) — boot a
   hardware-isolated Cloud Hypervisor workload with your kernel and rootfs.
+- [Node-local volumes](https://overdrive.sh/docs/concepts/node-local-volumes) —
+  give a VM workload a disk that keeps its data across restarts and node reboots.
+- [Nested virtualization](https://overdrive.sh/docs/concepts/nested-virtualization)
+  — expose `/dev/kvm` inside a VM workload so it can boot microVMs of its own.
 - [The intent / observation boundary](https://overdrive.sh/docs/concepts/intent-observation)
   — keep declared state separate from what the node observes.
 - [Reconcilers](https://overdrive.sh/docs/concepts/reconcilers) — repeatedly
