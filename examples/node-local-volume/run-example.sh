@@ -48,7 +48,7 @@ require_native_metal() {
   [[ "$(id -u)" -eq 0 ]] || die "run through cargo xtask metal run -- (root context)"
   [[ -c /dev/kvm ]] || die "/dev/kvm is not an accessible character device"
   local command
-  for command in awk cloud-hypervisor dd grep keyctl lvs setsid sort timeout tr; do
+  for command in awk cloud-hypervisor grep keyctl lvs python3 setsid sort timeout tr; do
     command -v "$command" >/dev/null 2>&1 || die "required command is unavailable: $command"
   done
   lvs --noheadings "$POOL_VG" >/dev/null 2>&1 \
@@ -109,7 +109,18 @@ wait_terminated() {
 # no VMM holds it. Prints one note per line.
 read_notes_from_host() {
   local device="$1"
-  bounded 15s dd if="$device" iflag=direct bs=512 count=16 status=none | tr -d '\000'
+  # O_DIRECT needs an aligned buffer, which uutils dd (the distribution dd on
+  # the metal host) does not provide for iflag=direct; read the first sixteen
+  # sectors with an aligned mmap buffer instead. Direct I/O bypasses the page
+  # cache, so the bytes come from the device and not from a cached copy.
+  bounded 15s python3 -I -c '
+import mmap, os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECT)
+buf = mmap.mmap(-1, 16 * 512)
+got = os.preadv(fd, [buf], 0)
+os.close(fd)
+sys.stdout.buffer.write(bytes(buf[:got]).replace(b"\0", b""))
+' "$device"
 }
 
 expect_notes() {
