@@ -105,9 +105,9 @@ A microVM writes to its own rootfs copy, which is discarded when the allocation
 ends. A workload that must keep data declares a
 [node-local volume](/docs/concepts/node-local-volumes), a second disk that
 outlives the allocation. There are no shared or host-mounted volumes, and the
-driver does not snapshot or restore a VM. It boots a VM and tears it down. The kernel and rootfs
-are host paths you provide, and Overdrive does not build them from an image or a
-Dockerfile.
+driver does not snapshot or restore a VM. It boots a VM and tears it down. The
+kernel and rootfs are host paths you provide, and Overdrive does not build them
+from an image or a Dockerfile.
 
 Guest capture and vsock transport connect Linux guests to DNS, remote TCP/UDP, and
 the host mesh mTLS path. UDP from a guest to a Service VIP is refused, and

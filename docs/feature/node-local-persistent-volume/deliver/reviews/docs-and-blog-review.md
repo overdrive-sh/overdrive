@@ -102,3 +102,16 @@ None.
   `how-to/meta.json`, the blog file has complete frontmatter, `/docs/reference/workload-spec#vmvolume` resolves
   (`## \`[vm.volume]\`` slugs to `vmvolume`), and the `#provision-the-volume-pool` and `#limits` anchors exist. I did not run
   the website build.
+
+## Resolution
+
+All four should-fix items and all nits are addressed.
+
+1. **`Waiting` line.** No page documented it. Added the section "A workload waiting for node capacity" to `concepts/node-local-volumes.mdx`. It shows the `Waiting` line, says when it appears and clears (grounded in `render_capacity_wait_section` and `start_blocked_only_by_capacity`), and lists the three limits with descriptive links to #265 (wait age and history), #261 (CPU and memory accounting) and #367 (`workload list`). Each issue was read with comments first.
+2. **Destructive command.** `keep-data-in-a-vm-volume.mdx` now says `--second-disk` partitions the whole second disk into a pool partition and an XFS data partition, and to use it only on a disk you can erase.
+3. **Private names.** The how-to spec uses `/srv/vm/kernel` and `/srv/vm/rootfs.ext4`, with a sentence on supplying your own paths and noting the shipped example uses the test machine's. The blog's three "the spike" phrasings became "our measurements show" and "in our test".
+4. **Unexplained mechanisms.** The blog defines Landlock, seccomp, `dm-log-writes`, `RLIMIT_FSIZE`, SIGXFSZ, the three I/O engines, the open-file-description lock and the restart budget at first use.
+
+Nits: 5 kept as is, and the blog does not list it. 6 softened to "we believe was a false alarm" of the kind #374 describes. 7 added the #301 bullet and a link to the full list. 8 removed the meta sentence. 9 replaced run-specific figures in the concept table with `<size>` and `<free bytes>`. 10 moved the wipe and autoactivation rationale to the concept page, and the how-to links to it. 11 reflowed the `microvms.mdx` paragraph. 12 not applicable, since the post does not cite the binary.
+
+Validation in `website/`: `bun run typecheck`, `bun run lint`, `bun run build` and `bun run assert:one-index` pass. `bun run test:blog` still fails identically in "docs search top hit" (expected `/docs/concepts/deterministic-simulation-testing`, got `/docs/concepts/workload-identity-lifecycle`).

@@ -44,9 +44,9 @@ The launch path therefore waits for the volume's claim to clear before it starts
 
 Overdrive carves volumes from a **volume pool** the node's provisioning supplies. Overdrive verifies the pool at boot and never creates, formats, or wipes it. The pool is:
 
-- One GPT partition named `overdrive-volumes`, separate from the VM data partition and wiped when the disk is provisioned.
+- One GPT partition named `overdrive-volumes`, separate from the VM data partition and wiped when the disk is provisioned. LVM zeroes at most the first 4 KiB of a new volume, so a volume's contents are those of its extents, and a partition that is not wiped hands old data to a guest.
 - One LVM physical volume on that partition, and a volume group named `overdrive` with 4 MiB extents.
-- LVM autoactivation turned off for the group, so no volume comes up at boot on its own.
+- LVM autoactivation turned off for the group, so no volume comes up at boot on its own. A distribution that autoactivates volume groups brings every logical volume up at boot, and then no launch ever activates a volume.
 - A kernel with device-mapper built in, GPT partition-name support, and devtmpfs, and the `lvm` tools installed.
 
 Each volume is one linear logical volume in that group, named `ovd-` plus the first 32 hexadecimal characters of the SHA-256 of the workload id. Its extents are reserved when it is created. There is no sparse or over-committed volume, so a guest never meets "no space" in the middle of a write. A request larger than the pool's free space fails at launch instead.
@@ -76,11 +76,27 @@ A launch that cannot get its volume fails with a typed reason, recorded on the a
 | Cause | Reason text starts with |
 |---|---|
 | The node has no pool | `VM volume unavailable: this node has no volume pool` |
-| The pool has too little free space | `VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free` |
+| The pool has too little free space | `VM volume unavailable: the volume needs <size> but the pool has only <free bytes>B free` |
 | An LVM operation failed | `VM volume unavailable: the <operation> operation on the volume failed` |
 | The claim did not clear within 30 seconds | `VM volume unavailable: the volume is still held by another launch past the wait bound` |
 
 Each reason ends with the remedy. A failed launch is charged to the restart budget, so a volume that can never be created ends the workload as `BackoffExhausted`, with the volume reason on its last allocation.
+
+## A workload waiting for node capacity
+
+Every VM workload needs a guest-network attachment, and a node holds a fixed number of them. When all of them are in use, a workload that has not started cannot start. It is not failing, and it does not use the restart budget. `overdrive workload describe` says so with a `Waiting` line:
+
+```text
+Waiting  guest-network attachment capacity is full on this node (<held> of <cap> attached); placement resumes when one frees.
+```
+
+The line appears only while capacity alone blocks the start, and it disappears when an attachment frees. Placement then resumes with no operator step. A workload that is stopped, finished, or failing for another reason shows no `Waiting` line.
+
+The line has three limits:
+
+- It says nothing about how long the workload has waited, and nothing records a wait after it ends. Issue [#265: durable, queryable operational events](https://github.com/overdrive-sh/overdrive/issues/265) tracks recording the wait's age and history.
+- It covers guest-network attachments only. A placement refused for lack of CPU or memory shows no reason, because Overdrive does not yet account for node capacity across workloads. Issue [#261: cross-workload capacity accounting and admission control](https://github.com/overdrive-sh/overdrive/issues/261) tracks this.
+- Only `describe` shows it. There is no command that lists workloads with their status. Issue [#367: `overdrive workload list`](https://github.com/overdrive-sh/overdrive/issues/367) tracks a list with a status column that includes waits.
 
 ## Limits
 

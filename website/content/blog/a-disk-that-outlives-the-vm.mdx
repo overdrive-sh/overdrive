@@ -16,15 +16,15 @@ The first question was where the bytes live. The obvious answer is a file on the
 
 The alternative is a **linear logical volume**. LVM, the Linux logical volume manager, carves block devices out of a volume group. A linear volume maps a contiguous range of extents to a device-mapper target, so the guest's disk is a raw block device with no filesystem between it and the VMM.
 
-We ran both under the same confined VMM (a dropped uid, Landlock, and seccomp) on a bare-metal x86_64 server. The probes ran inside a nested guest, so the numbers describe a ranking and not production speed. Other jobs ran on the server during the runs.
+We ran both under the same confined VMM (a dropped uid, Landlock, which restricts the paths a process may open, and seccomp, which restricts the system calls it may make) on a bare-metal x86_64 server. The probes ran inside a nested guest, so the numbers describe a ranking and not production speed. Other jobs ran on the server during the runs.
 
-**Durability was equal.** We placed `dm-log-writes` under the data disk to record every write and flush. In write-back cells, 60 acknowledged guest writes each landed before a flush entry with zero violations. SIGKILL after 120 acknowledged writes also lost none. A negative control, a guest that acknowledged writes without flushing, reported 40 violations in 40 writes, so the check can fail. This is not a power-loss test. It shows that the flush reaches the block layer before the guest sees success.
+**Durability was equal.** We placed `dm-log-writes`, a device-mapper target that logs every write and flush so the disk can be replayed to any flush point, under the data disk. In write-back cells, 60 acknowledged guest writes each landed before a flush entry with zero violations. SIGKILL after 120 acknowledged writes also lost none. A negative control, a guest that acknowledged writes without flushing, reported 40 violations in 40 writes, so the check can fail. This is not a power-loss test. It shows that the flush reaches the block layer before the guest sees success.
 
-**Speed differed on fsync-bound work.** We ran four workloads in the guest, six iterations per boot with the first discarded, over two independent runs, so n = 10 per cell. On a RAM-disk substrate, 1,500 small files with an fsync each took a median 1,412 ms on the linear volume and 3,179 to 3,941 ms on a file. The median latency of a 4 KiB overwrite followed by `fdatasync` was 198 µs on the volume and 489 to 786 µs on a file. On a loop device over a file, the same small-file test took 7,450 to 7,708 ms on the volume and 9,743 to 16,280 ms on a file. Across the fsync-bound cells the spike reports the volume 1.2 to 2.5 times faster on medians. Bulk and metadata-heavy workloads showed no ranking beyond noise.
+**Speed differed on fsync-bound work.** We ran four workloads in the guest, six iterations per boot with the first discarded, over two independent runs, so n = 10 per cell. On a RAM-disk substrate, 1,500 small files with an fsync each took a median 1,412 ms on the linear volume and 3,179 to 3,941 ms on a file. The median latency of a 4 KiB overwrite followed by `fdatasync` was 198 µs on the volume and 489 to 786 µs on a file. On a loop device over a file, the same small-file test took 7,450 to 7,708 ms on the volume and 9,743 to 16,280 ms on a file. Across the fsync-bound cells our measurements show the volume 1.2 to 2.5 times faster on medians. Bulk and metadata-heavy workloads showed no ranking beyond noise.
 
 We have not measured why. Our guess is that a guest flush on a file costs an XFS journal force plus a device flush, while on a block device it is one flush request.
 
-**A file also has failure modes a block device lacks.** A file volume larger than the VMM's `RLIMIT_FSIZE` killed the VMM with SIGXFSZ or returned EIO to the guest, depending on an I/O engine the VMM picks at run time. In the spike the limit was 128 MiB, and we would have had to derive it from the largest volume. A sparse file returned EIO partway through a write when the filesystem filled. A block device is exempt from the file size limit, and device-mapper refuses to remove an open device.
+**A file also has failure modes a block device lacks.** A file volume larger than the VMM's `RLIMIT_FSIZE` (the per-process cap on file size) killed the VMM with SIGXFSZ, the signal the kernel sends when that cap is exceeded, or returned EIO to the guest, depending on the I/O engine the VMM picks at run time. The engines are io_uring, AIO, and plain synchronous I/O, which differ in how the VMM submits requests. In our test the limit was 128 MiB, and we would have had to derive it from the largest volume. A sparse file returned EIO partway through a write when the filesystem filled. A block device is exempt from the file size limit, and device-mapper refuses to remove an open device.
 
 ## Why the other three lost
 
@@ -48,11 +48,11 @@ LVM had to behave on a node with a read-only root, no udev, and no daemons. We r
 
 ## Single writer took a kernel claim, a wait, and a flush fix
 
-A volume has one writer. Cloud Hypervisor takes an open-file-description lock on the disk, and the kernel adds an exclusive claim when a block device is opened with `O_EXCL`. Three measurements shaped how we use them.
+A volume has one writer. Cloud Hypervisor takes an open-file-description lock on the disk, a Linux lock tied to the open file and not to the process, and the kernel adds an exclusive claim when a block device is opened with `O_EXCL`. Three measurements shaped how we use them.
 
-First, the lock is keyed on the device node's inode. A second node for the same device is a different inode. In the spike a second VMM booted on an alias node, and both ran. We changed our Cloud Hypervisor fork to open a writable block device with `O_EXCL`, so the claim arbitrates per device. The same open exits with status 111 on `EBUSY`, so the launcher tells a held volume from every other start failure without matching text.
+First, the lock is keyed on the device node's inode. A second node for the same device is a different inode. In our test a second VMM booted on an alias node, and both ran. We changed our Cloud Hypervisor fork to open a writable block device with `O_EXCL`, so the claim arbitrates per device. The same open exits with status 111 on `EBUSY`, so the launcher tells a held volume from every other start failure without matching text.
 
-Second, a replacement cannot attach the instant the old VMM dies. With io_uring, the process was gone 28 ms after SIGKILL while an in-flight write kept the device open for 2.4 s. A replacement started in that window fails with `EBUSY`. The restart budget is five attempts one second apart, so a longer drain would spend it on something that is not a crash. A launch with a volume therefore polls for the claim to clear, for at most 30 seconds, and charges the restart budget only if the bound passes. The kernel has no event for claim release, so polling is the only mechanism. The Cloud Hypervisor open stays the atomic verdict.
+Second, a replacement cannot attach the instant the old VMM dies. With io_uring, the process was gone 28 ms after SIGKILL while an in-flight write kept the device open for 2.4 s. A replacement started in that window fails with `EBUSY`. The restart budget, the five retries one second apart that `serve` allows a workload before it gives up, is spent on any start failure. A longer drain would spend it on something that is not a crash. A launch with a volume therefore polls for the claim to clear, for at most 30 seconds, and charges the restart budget only if the bound passes. The kernel has no event for claim release, so polling is the only mechanism. The Cloud Hypervisor open stays the atomic verdict.
 
 Third, a failed write-through `fsync` was reported to the guest as success. With a device-mapper `error` table injected after the tenth write, the io_uring and AIO engines acknowledged 20 of 20 writes whose flush failed, and the sync engine wedged the guest. The fix completes the request with an I/O error, and upstream Cloud Hypervisor carries the same behavior, so the fork picked it up when it moved to upstream `main`.
 
@@ -68,7 +68,7 @@ A test inside a guest cannot reboot the machine it runs on. We deployed the exam
 
 We ran it three times, and the first two found problems unrelated to the volume's design.
 
-In the first run, `serve` stopped itself a minute or two after boot with the workload running. A guest-network audit reported a forwarder mismatch that was not real (zero live pairs expected, zero observed) and fail-stopped. Issue [#374: remove the forwarder inventory comparison from the shared audit](https://github.com/overdrive-sh/overdrive/issues/374) tracks it. The failure did not recur in the two later runs.
+In the first run, `serve` stopped itself a minute or two after boot with the workload running. A guest-network audit reported a forwarder mismatch that we believe was a false alarm (zero live pairs expected, zero observed) and fail-stopped. It is the kind of false alarm that issue [#374: remove the forwarder inventory comparison from the shared audit](https://github.com/overdrive-sh/overdrive/issues/374) describes. The failure did not recur in the two later runs.
 
 In the second run, the volume was never inactive after the reboot, so the claim "the next launch activates it" went untested. The server runs Ubuntu, which autoactivates every volume group at boot. Provisioning creates the group with autoactivation off, and the provisioning script converges an existing group to the same setting.
 
@@ -88,12 +88,13 @@ It shows that, on one bare-metal server with a kernel at 7.0.0-44, a 1 GiB volum
 
 It does not show behavior under power loss, since the flush tests stop at the block layer. It was one workload, one volume, one reboot, and one server. We have not measured throughput or latency of a volume on the real stack. The benchmark numbers above came from a nested guest on a loaded machine.
 
-The limits are present-tense facts:
+These are the limits. [Node-local volumes](/docs/concepts/node-local-volumes#limits) has the full list.
 
 - A workload declares one volume ([#364: several named volumes per VM workload](https://github.com/overdrive-sh/overdrive/issues/364)).
 - The size is fixed at creation ([#365: grow a node-local volume while detached](https://github.com/overdrive-sh/overdrive/issues/365)).
 - Overdrive does not record which node holds a volume or make a scheduler honor it ([#366: pin a workload to its volume's node](https://github.com/overdrive-sh/overdrive/issues/366)).
 - Nothing deletes a volume ([#211: workload deletion](https://github.com/overdrive-sh/overdrive/issues/211)).
 - No appliance image carries the pool ([#75: the Image Factory](https://github.com/overdrive-sh/overdrive/issues/75)).
+- `overdrive workload restart` on a stopped Job does nothing ([#301: restart on a stopped Job is silently ignored](https://github.com/overdrive-sh/overdrive/issues/301)).
 
 To use volumes, read [node-local volumes](/docs/concepts/node-local-volumes) and follow [keep data in a VM volume](/docs/how-to/keep-data-in-a-vm-volume).

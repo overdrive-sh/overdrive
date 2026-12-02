@@ -25,7 +25,7 @@ sudo sfdisk --part-label /dev/nvme1n1 1 overdrive-volumes
 sudo blockdev --rereadpt /dev/nvme1n1
 ```
 
-`blkdiscard --zeroout` erases the partition. LVM zeroes at most the first 4 KiB of a new volume, so a volume's contents are those of its extents. A partition that is not wiped hands old data to a guest.
+`blkdiscard --zeroout` erases the partition. [Why the pool is wiped](/docs/concepts/node-local-volumes#what-the-node-provides) explains why.
 
 Create the physical volume and the volume group `overdrive` with 4 MiB extents and autoactivation off:
 
@@ -34,9 +34,9 @@ sudo pvcreate --yes /dev/nvme1n1p1
 sudo vgcreate --physicalextentsize 4194304b --setautoactivation n overdrive /dev/nvme1n1p1
 ```
 
-Autoactivation must be off. A distribution that autoactivates volume groups brings every logical volume up at boot, and then no volume is ever activated by a launch.
+Autoactivation must be off, as [what the node provides](/docs/concepts/node-local-volumes#what-the-node-provides) explains.
 
-The kernel needs device-mapper built in, GPT partition-name support (`CONFIG_EFI_PARTITION`), and devtmpfs, and the node needs the `lvm` tools. On a node you provision with the repository's `infra/metal/provision.sh`, `--second-disk DISK --pool-size SIZE` does all of the steps above.
+The kernel needs device-mapper built in, GPT partition-name support (`CONFIG_EFI_PARTITION`), and devtmpfs, and the node needs the `lvm` tools. On a node you provision with the repository's `infra/metal/provision.sh`, `--second-disk DISK --pool-size SIZE` partitions the whole second disk into a pool partition of `--pool-size` and an XFS data partition, then performs all of the steps above. Use it only on a disk you can erase.
 
 To check the result, run:
 
@@ -62,8 +62,8 @@ protocol = "tcp"
 [vm]
 command = "/opt/overdrive/examples/svm/volume-notes"
 args = []
-kernel = "/srv/vm/overdrive-testing/svm-e08/kernel"
-rootfs = "/srv/vm/overdrive-testing/svm-e08/rootfs.ext4"
+kernel = "/srv/vm/kernel"
+rootfs = "/srv/vm/rootfs.ext4"
 
 [vm.volume]
 size = "1GiB"
@@ -81,7 +81,7 @@ timeout_seconds = 1
 max_attempts = 30
 ```
 
-This spec is `examples/node-local-volume/volume-service.toml` in the repository, with its readiness probe omitted here. The example's guest appends one note to its second disk on every start and reads the earlier notes back.
+Use the paths of the kernel and rootfs you supply. This spec is `examples/node-local-volume/volume-service.toml` in the repository, with its readiness probe omitted here and the test machine's kernel and rootfs paths replaced. The example's guest appends one note to its second disk on every start and reads the earlier notes back.
 
 ## Deploy and check the volume
 
