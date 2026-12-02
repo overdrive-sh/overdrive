@@ -1,0 +1,20 @@
+== before
+  LV                                   LSize Active Attr      
+  ovd-b360d226078cd1bdec4c03f2945a0930 1.00g        -wi-------
+total 0
+drwxr-xr-x  2 root root      60 Dec  2 17:20 .
+drwxr-xr-x 20 root root    4300 Dec  2 17:22 ..
+crw-------  1 root root 10, 236 Dec  2 17:21 control
+== lvremove (owner-approved pre-capture reset, NOT part of the claim)
+  Logical volume "ovd-b360d226078cd1bdec4c03f2945a0930" successfully removed.
+lvremove rc=0
+== after
+lvs rc=0
+lv count: 0
+  VG        #PV #LV #SN Attr   VSize   VFree  
+  overdrive   1   0   0 wz--n- <15.00g <15.00g
+total 0
+drwxr-xr-x  2 root root      60 Dec  2 17:20 .
+drwxr-xr-x 20 root root    4300 Dec  2 17:22 ..
+crw-------  1 root root 10, 236 Dec  2 17:21 control
+overdrive-* nodes: 0

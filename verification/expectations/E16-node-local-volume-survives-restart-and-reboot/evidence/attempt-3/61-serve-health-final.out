@@ -1,0 +1,3 @@
+serve-1 (04-serve-1.out, 1565 lines, killed by the reboot): fail-stop/mismatch lines 0
+serve-2 (43-serve-2-post-reboot.out, 248 lines at pull): fail-stop/mismatch lines 0 (60-cleanup.out)
+computed by ssh after the capture: grep -a -c -E "fail-stop|postcondition mismatch|bounded recovery|RecoveryDeadline"

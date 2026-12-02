@@ -1,0 +1,7 @@
+lvs rc=0
+lv count: 0
+== /dev/mapper
+total 0
+drwxr-xr-x  2 root root      60 Dec  2 17:33 .
+drwxr-xr-x 20 root root    4300 Dec  2 17:33 ..
+crw-------  1 root root 10, 236 Dec  2 17:21 control

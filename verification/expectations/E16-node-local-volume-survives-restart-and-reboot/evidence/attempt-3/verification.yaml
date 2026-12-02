@@ -1,0 +1,22 @@
+expectation_id: "E16"
+attempt: 3
+date_utc: "2026-12-02T17:23Z..17:45Z"
+overdrive_sha: "f71e70bf0cfccf51be9fcbeab62490ff3871c808"
+working_tree_dirty: true   # unrelated: modified spike-scratch Cargo.lock + untracked review diffs/spike dirs; local-dirty-status.txt, local-dirty-diff.patch, 00b-preflight-root.out (box)
+binary_under_test: "target/debug/overdrive, sha256 4eaf4cc779f17596d13a50711431aa00c9dc28f6f70589d5194e51bb9d0db229; cargo reported it up to date at the capture SHA (no crate source changed since 05c74afb1 where it was built); guest programs rebuilt by prepare"
+execution_substrate: "native-metal"   # systemd-detect-virt=none, kernel 7.0.0-44-generic x86_64, before and after the reboot
+executed_in_lima: false
+execution_status: "captured"
+reboot: "sudo -n systemctl reboot at 17:38:50Z, owner-authorized; boot_id 13f596bc-0289-475d-8926-b9868e2f8def -> 7bb26997-fa63-44d9-8391-3152261171e7"
+pre_capture_reset: "owner-approved lvremove of the earlier 1 GiB LV (01-precapture-reset); not part of the claim"
+sub_claims:
+  node_reboot_survival: "observed: 3 notes before the reboot; after relaunch the guest wrote seq=4 prior_verified=3; host direct-I/O read 51 shows 4 notes, seq=1/2 sha256 identical to pre-reboot reads (17, 29)"
+  volume_inactive_after_boot_and_activated_by_launch: "observed: lvs attr -wi------- and no dm device before serve (40, 41); 0.5 s sampler shows -wi------- -> -wi-a----- (17:43:04.345Z) -> -wi-ao---- after serve start 17:43:03Z with no operator step (42, 43, 46)"
+  describe_volume_line: "observed before and after the reboot: 'Volume  1GiB (guest disk: virtio serial ovd-volume)' (12, 38, 45)"
+  oversized_typed_reason: "observed: InsufficientSpace with needed 1000TiB and free 15028191232B plus remedy text; LV count unchanged (22, 23)"
+  no_volume_workload: "observed Running and stable for ~105 s, Restarts 0, no Failed allocation, no Volume line, one --disk, no ovd-volume, LV count unchanged (31-33); no pre-feature baseline run"
+  host_direct_io_read: "observed 3 times with no VMM holder (17, 29, 51; python3 O_DIRECT)"
+  lv_count_exactly_one_every_step: "observed 1 at every lvs record after the first deploy, 0 before (05)"
+refutations_observed: "none of the README's listed refutations observed"
+status_proposal: "captured / awaiting different-fox review; NOT satisfied"
+anchors: "see ../../README.md (VD-2, VD-8, VD-9)"

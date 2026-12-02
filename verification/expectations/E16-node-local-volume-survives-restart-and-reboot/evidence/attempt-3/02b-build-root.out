@@ -1,0 +1,6 @@
+f71e70bf0cfccf51be9fcbeab62490ff3871c808
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.34s
+build rc=0
+-rwxr-xr-x 2 root root 187678696 2026-12-02 12:46:25.859279483 +0000 target/debug/overdrive
+4eaf4cc779f17596d13a50711431aa00c9dc28f6f70589d5194e51bb9d0db229  target/debug/overdrive
+overdrive-cli 0.0.0

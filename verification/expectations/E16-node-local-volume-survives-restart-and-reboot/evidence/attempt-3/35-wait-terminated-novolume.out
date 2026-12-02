@@ -1,0 +1,20 @@
+--- 2026-12-02T17:38:18Z newest alloc state=CleanupPending
+--- 2026-12-02T17:38:20Z newest alloc state=Terminated
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Terminated   0          (c=413,w=local)     
+    reason: stopped
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796232929569
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796233097567
+TERMINATED

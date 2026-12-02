@@ -1,0 +1,24 @@
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Running      0          (c=165,w=local)     
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        51bc8fadbf9de6b629148251300a11b6
+    spiffe_id:     spiffe://overdrive.local/workload/service-vm-e08
+    issuer_serial: 527e4c59dfc29d7bbcdb86162d41ea7f
+    not_after:     1796236467.253834157
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796232929569
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796233097567
+rc=0

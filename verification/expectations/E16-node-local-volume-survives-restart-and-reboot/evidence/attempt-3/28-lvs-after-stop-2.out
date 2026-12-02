@@ -1,0 +1,10 @@
+  LV                                   Path                                                LSize Active Attr       Devices          
+  ovd-b360d226078cd1bdec4c03f2945a0930 /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 1.00g active -wi-a----- /dev/nvme0n1p1(0)
+lvs rc=0
+lv count: 1
+== /dev/mapper
+total 0
+drwxr-xr-x  2 root root      80 Dec  2 17:33 .
+drwxr-xr-x 21 root root    4340 Dec  2 17:33 ..
+crw-------  1 root root  10, 236 Dec  2 17:21 control
+brw-rw----  1 root 4200 252,   0 Dec  2 17:34 overdrive-ovd--b360d226078cd1bdec4c03f2945a0930

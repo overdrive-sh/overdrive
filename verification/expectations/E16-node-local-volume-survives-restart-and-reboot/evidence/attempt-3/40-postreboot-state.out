@@ -1,0 +1,55 @@
+2026-12-02T17:42:43Z
+boot_id: 7bb26997-fa63-44d9-8391-3152261171e7
+2026-12-02 17:40:38
+7.0.0-44-generic
+none
+detect-virt rc=1
+== /srv/vm mounted
+TARGET  SOURCE         FSTYPE OPTIONS
+/srv/vm /dev/nvme1n1p2 xfs    rw,noatime,inode64,logbufs=8,logbsize=32k,sunit=256,swidth=256,noquota
+== preparation dir present
+total 31680
+drwx--x--x 6 root   root      173 Dec  2 17:31 .
+drwxr-xr-x 4 ubuntu root      150 Dec  2 17:31 ..
+-rw-r--r-- 1 root   root       17 Dec  2 17:31 .svm-e08-owned
+drwx------ 3 root   root       24 Dec  2 17:33 config
+drwx------ 2 root   root       31 Dec  2 17:31 credentials
+drwx--x--x 4 root   root      107 Dec  2 17:33 data
+-rwxr-xr-x 1 root   root   496248 Dec  2 17:31 e08-client
+-rwxr-xr-x 1 root   root   516736 Dec  2 17:31 e08-server
+-rw-r--r-- 1 root   root 17357192 Dec  2 17:31 kernel
+drwxr-xr-x 2 root   root        6 Dec  2 17:31 mnt
+-rw------- 1 root   root 67108864 Dec  2 17:31 rootfs.ext4
+-rwxr-xr-x 1 root   root   508536 Dec  2 17:31 volume-notes
+== modules
+ovd_fwd                49152  0
+vhost_vsock            28672  0
+vsock_loopback         12288  0
+vhost                  69632  1 vhost_vsock
+vmw_vsock_virtio_transport_common    61440  2 vhost_vsock,vsock_loopback
+vsock                  73728  4 vmw_vsock_virtio_transport_common,vhost_vsock,vsock_loopback,ovd_fwd
+e2b939e45cb106448fa4d8f8ca11e52f990bf1127c8af80ed09b2e3c6299f3bc
+active
+== processes (expect no serve, no cloud-hypervisor)
+pgrep rc=1
+== lvs (volume present; Active column shows inactive after boot?)
+  LV                                   Path                                                LSize Active Attr       Devices          
+  ovd-b360d226078cd1bdec4c03f2945a0930 /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 1.00g        -wi------- /dev/nvme1n1p1(0)
+lv count: 1
+== vg autoactivation (blank = off)
+  VG        AutoAct
+  overdrive        
+== /dev/mapper
+total 0
+drwxr-xr-x  2 root root      60 Dec  2 17:40 .
+drwxr-xr-x 20 root root    4300 Dec  2 17:42 ..
+crw-------  1 root root 10, 236 Dec  2 17:41 control
+== dmsetup
+No devices found
+== vgs / pvs
+  VG        #PV #LV #SN Attr   VSize   VFree  
+  overdrive   1   1   0 wz--n- <15.00g <14.00g
+  PV             VG        Fmt  Attr PSize   PFree  
+  /dev/nvme1n1p1 overdrive lvm2 a--  <15.00g <14.00g
+== io controller
+cpu io memory pids

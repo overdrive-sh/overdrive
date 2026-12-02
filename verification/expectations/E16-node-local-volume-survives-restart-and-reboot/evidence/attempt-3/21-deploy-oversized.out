@@ -1,0 +1,8 @@
+Accepted.
+Workload ID:   volume-oversized
+Intent key:    workloads/volume-oversized
+Spec digest:   9bd97729aa09bdbdde5c3002b9a3ed486f02db9b7bb00ce955272efb3a4cda77
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe volume-oversized
+rc=0

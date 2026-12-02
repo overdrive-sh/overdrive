@@ -1,0 +1,9 @@
+f71e70bf0cfccf51be9fcbeab62490ff3871c808
+error: failed to open: /home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/target/debug/.cargo-lock
+
+Caused by:
+  Permission denied (os error 13)
+build rc=101
+ls: cannot open file 'target/debug/overdrive': Permission denied
+sha256sum: target/debug/overdrive: Permission denied
+02-build.sh: line 9: target/debug/overdrive: Permission denied

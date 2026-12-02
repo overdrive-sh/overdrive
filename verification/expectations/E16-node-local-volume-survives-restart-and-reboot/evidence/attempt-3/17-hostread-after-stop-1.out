@@ -1,0 +1,15 @@
+device: /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 -> /dev/mapper/overdrive-ovd--b360d226078cd1bdec4c03f2945a0930
+2026-12-02T17:34:13Z
+== holders: cloud-hypervisor processes (expect none)
+pgrep rc=1
+== fuser (expect none)
+fuser rc=1
+== dmsetup Open count (expect 0)
+overdrive-ovd--b360d226078cd1bdec4c03f2945a0930:0
+== O_DIRECT read via python3 (aligned mmap buffer)
+O_DIRECT pread bytes: 8192
+sector 0: OVD-VOLUME-NOTE seq=1 prior_verified=0 uptime_s=0.77
+
+sector 0 sha256: db99deb04670c2506fdaf31cd1eae8c752ff172ac7ca6e592b7dcdd2a769bd46
+note_count: 1
+py rc=0

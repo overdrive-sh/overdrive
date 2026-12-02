@@ -1,0 +1,1 @@
+--disk path=/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-volume-notes-3.img,image_type=raw path=/dev/mapper/overdrive-ovd--b360d226078cd1bdec4c03f2945a0930,image_type=raw,direct=on,serial=ovd-volume

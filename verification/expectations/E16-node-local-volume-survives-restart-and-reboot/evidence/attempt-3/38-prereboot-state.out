@@ -1,0 +1,70 @@
+2026-12-02T17:38:42Z
+boot_id: 13f596bc-0289-475d-8926-b9868e2f8def
+2026-12-02 17:20:32
+7.0.0-44-generic
+== serve process
+4865 /home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/target/debug/overdrive serve --bind 127.0.0.1:7644 --data-dir /srv/vm/overdrive-testing/svm-e08/d
+== cloud-hypervisor
+8513 cloud-hypervisor --cpus boot=1 --memory size=134217728 --kernel /run/overdrive/vm/alloc-volume-notes-2/kernel --cmd
+== describe volume-notes
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=41,w=local)      
+    reason: stopped
+alloc-volume-notes-1     Terminated   0          (c=148,w=local)     
+    reason: stopped
+alloc-volume-notes-2     Running      0          (c=441,w=local)     
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.3
+  alloc-volume-notes-2: 100.95.0.11
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        d531d5eb8ac0244f91801a758968b8ee
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: 527e4c59dfc29d7bbcdb86162d41ea7f
+    not_after:     1796236658.997770707
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796232830728
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796232850836
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796232867210
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796232904411
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796233121347
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796233121348
+== lvs
+  LV                                   LSize Active Attr       Devices          
+  ovd-b360d226078cd1bdec4c03f2945a0930 1.00g active -wi-ao---- /dev/nvme0n1p1(0)
+lv count: 1
+== dmsetup
+Name                                            Maj Min Stat Open Targ Event  UUID                                                                
+overdrive-ovd--b360d226078cd1bdec4c03f2945a0930 252   0 L--w    1    1      0 LVM-ZodcVAiadlNBBIa9Ck3NKDSTDDszhqIqZyFXryvLW1Uo2UOsnPJKjmujx5jYNzJO
+== prep dir
+total 31680
+drwx--x--x 6 root   root      173 Dec  2 17:31 .
+drwxr-xr-x 4 ubuntu root      150 Dec  2 17:31 ..
+-rw-r--r-- 1 root   root       17 Dec  2 17:31 .svm-e08-owned
+drwx------ 3 root   root       24 Dec  2 17:33 config
+drwx------ 2 root   root       31 Dec  2 17:31 credentials
+drwx--x--x 4 root   root      107 Dec  2 17:33 data
+-rwxr-xr-x 1 root   root   496248 Dec  2 17:31 e08-client
+-rwxr-xr-x 1 root   root   516736 Dec  2 17:31 e08-server
+-rw-r--r-- 1 root   root 17357192 Dec  2 17:31 kernel
+drwxr-xr-x 2 root   root        6 Dec  2 17:31 mnt
+-rw------- 1 root   root 67108864 Dec  2 17:31 rootfs.ext4
+-rwxr-xr-x 1 root   root   508536 Dec  2 17:31 volume-notes
+== mount
+TARGET  SOURCE         FSTYPE OPTIONS
+/srv/vm /dev/nvme0n1p2 xfs    rw,noatime,inode64,logbufs=8,logbsize=32k,sunit=256,swidth=256,noquota
+== ovd_fwd
+e2b939e45cb106448fa4d8f8ca11e52f990bf1127c8af80ed09b2e3c6299f3bc
+== notes written so far: seq=1,2 host-read at 29-hostread + seq=3 (third start, alloc-volume-notes-2); a running VMM holds the device so no host read is possible now
+== serve log: fail-stop/mismatch lines (expect 0): 0

@@ -1,0 +1,100 @@
+2026-12-02T17:26:02Z
+boot_id: 13f596bc-0289-475d-8926-b9868e2f8def
+2026-12-02 17:20:32
+== git rev-parse HEAD (box)
+f71e70bf0cfccf51be9fcbeab62490ff3871c808
+== git status (box)
+ M spike-scratch/metal-test-placement-module-guest/increment-a/Cargo.lock
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-05-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-05-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-06-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-06-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-07-01-h4.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-07-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-03.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-04.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-05.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-06.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-07.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-08.diff
+?? docs/research/orchestration/unreapable-workload-at-agent-startup-comprehensive-research.md
+?? spike-scratch/node-local-persistent-volume-a/ch-worktree.gitlink
+?? spike-scratch/node-local-persistent-volume-ch-target/
+?? spike-scratch/node-local-persistent-volume-ch/
+== uname -r
+7.0.0-44-generic
+x86_64
+== systemd-detect-virt
+none
+rc=1
+== lvs overdrive
+  WARNING: Running as a non-root user. Functionality may be unavailable.
+  /dev/mapper/control: open failed: Permission denied
+  Failure to communicate with kernel device-mapper driver.
+  Incompatible libdevmapper 1.02.205 (2025-02-27) and kernel driver (unknown version).
+  /run/lock/lvm/V_overdrive:aux: open failed: Permission denied
+  Can't get lock for overdrive.
+  Cannot process volume group overdrive
+lvs rc=5
+  WARNING: Running as a non-root user. Functionality may be unavailable.
+  /dev/mapper/control: open failed: Permission denied
+  Failure to communicate with kernel device-mapper driver.
+  Incompatible libdevmapper 1.02.205 (2025-02-27) and kernel driver (unknown version).
+  /run/lock/lvm/V_overdrive:aux: open failed: Permission denied
+  Can't get lock for overdrive.
+  Cannot process volume group overdrive
+== autoactivation flag on VG
+  WARNING: Running as a non-root user. Functionality may be unavailable.
+  /dev/mapper/control: open failed: Permission denied
+  Failure to communicate with kernel device-mapper driver.
+  Incompatible libdevmapper 1.02.205 (2025-02-27) and kernel driver (unknown version).
+  /run/lock/lvm/V_overdrive:aux: open failed: Permission denied
+  Can't get lock for overdrive.
+  Cannot process volume group overdrive
+  WARNING: Running as a non-root user. Functionality may be unavailable.
+  /dev/mapper/control: open failed: Permission denied
+  Failure to communicate with kernel device-mapper driver.
+  Incompatible libdevmapper 1.02.205 (2025-02-27) and kernel driver (unknown version).
+  /run/lock/lvm/V_overdrive:aux: open failed: Permission denied
+  Can't get lock for overdrive.
+  Cannot process volume group overdrive
+== /dev/mapper
+total 0
+drwxr-xr-x  2 root root      60 Dec  2 17:20 .
+drwxr-xr-x 20 root root    4300 Dec  2 17:22 ..
+crw-------  1 root root 10, 236 Dec  2 17:21 control
+== processes
+pgrep rc=1
+== lsmod
+ovd_fwd                49152  0
+vhost_vsock            28672  0
+vsock_loopback         12288  0
+vhost                  69632  1 vhost_vsock
+vmw_vsock_virtio_transport_common    61440  2 vhost_vsock,vsock_loopback
+vsock                  73728  4 vmw_vsock_virtio_transport_common,vhost_vsock,vsock_loopback,ovd_fwd
+e2b939e45cb106448fa4d8f8ca11e52f990bf1127c8af80ed09b2e3c6299f3bc
+== mount
+TARGET  SOURCE         FSTYPE OPTIONS
+/srv/vm /dev/nvme0n1p2 xfs    rw,noatime,inode64,logbufs=8,logbsize=32k,sunit=256,swidth=256,noquota
+== lvm.conf auto_activation
+grep: /etc/lvm/archive: Permission denied
+/etc/lvm/lvm.conf:1564:	# Configuration option activation/auto_activation_volume_list.
+/etc/lvm/lvm.conf:1597:	# auto_activation_volume_list = [ "vg1", "vg2/lvol1", "@tag1", "@*" ]
+/etc/lvm/lvm.conf:1896:	# The rules are the same as those for auto_activation_volume_list.
+grep: /etc/lvm/backup: Permission denied
+== svm-e08
+ls: cannot access '/srv/vm/overdrive-testing/svm-e08': No such file or directory
+/srv/vm/overdrive-testing/:
+total 26896
+drwxr-xr-x 3 ubuntu root      135 Dec  2 17:13 .
+drwxr-xr-x 8 ubuntu root      106 Dec  2 17:16 ..
+-rw-r--r-- 1 root   root       16 Dec  2 10:54 .kernel-staged-from
+-rw-r--r-- 1 root   root        0 Dec  2 10:04 .provision-lock
+-rw-r--r-- 1 root   root      102 Dec  2 10:54 .rootfs-built-from
+-rw-r--r-- 1 root   root 17357192 Dec  2 10:54 kernel
+drwxr-xr-x 9 root   root      101 Dec  2 10:54 rootfs-stage
+-rw-r--r-- 1 root   root 67108864 Dec  2 10:54 rootfs.ext4
+== keyctl
+/usr/bin/keyctl

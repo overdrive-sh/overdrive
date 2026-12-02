@@ -1,0 +1,40 @@
+--- 2026-12-02T17:43:08Z describe rc=0
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=41,w=local)      
+    reason: stopped
+alloc-volume-notes-1     Terminated   0          (c=148,w=local)     
+    reason: stopped
+alloc-volume-notes-2     Failed       0          (c=442,w=local)     
+    reason: crashed (exit None, signal None)
+alloc-volume-notes-3     Running      0          (c=26,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.3
+  alloc-volume-notes-2: 100.95.0.11
+  alloc-volume-notes-3: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        056bddd8b12a58f5df92047720cacfe2
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: 527e4c59dfc29d7bbcdb86162d41ea7f
+    not_after:     1796236924.290425408
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796232830728
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796232850836
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796232867210
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796232904411
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796233121347
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796233151523
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796233386713
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796233387718
+READY alloc=alloc-volume-notes-3

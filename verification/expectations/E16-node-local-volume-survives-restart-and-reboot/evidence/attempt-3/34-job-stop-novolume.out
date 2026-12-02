@@ -1,0 +1,3 @@
+Stopped workload 'service-vm-e08'.
+Endpoint: https://127.0.0.1:7644/
+stop rc=0

@@ -1,0 +1,42 @@
+2026-12-02T17:44:55Z
+== serve-2 log: fail-stop/mismatch lines (expect 0): 0
+== SIGTERM serve
+serve still running rc=1
+[2m2026-12-02T17:44:34.290289Z[0m [32m INFO[0m [3mreconciler[0m[2m=[0mworkload-lifecycle [3mtarget[0m[2m=[0mworkload/volume-oversized [3mtick[0m[2m=[0m91 [3melapsed_ms[0m[2m=[0m2 
+[2m2026-12-02T17:44:55.115170Z[0m [32m INFO[0m SIGTERM received; shutting down [3msignal[0m[2m=[0m"SIGTERM"
+[2m2026-12-02T17:44:55.115344Z[0m [32m INFO[0m [3melapsed_ms[0m[2m=[0m0 [3madmitted_at_close[0m[2m=[0m0 [3mcompleted_during_drain[0m[2m=[0m0 [3mpending_at_exit[0m[2m=[0m0
+== run-example.sh cleanup
+removed SVM E08-owned materialization from /srv/vm/overdrive-testing/svm-e08
+cleanup rc=0
+== after cleanup
+ls: cannot access '/srv/vm/overdrive-testing/svm-e08': No such file or directory
+/srv/vm/overdrive-testing/:
+total 26896
+drwxr-xr-x 3 ubuntu root      135 Dec  2 17:45 .
+drwxr-xr-x 8 ubuntu root      106 Dec  2 17:43 ..
+-rw-r--r-- 1 root   root       16 Dec  2 10:54 .kernel-staged-from
+-rw-r--r-- 1 root   root        0 Dec  2 10:04 .provision-lock
+-rw-r--r-- 1 root   root      102 Dec  2 10:54 .rootfs-built-from
+-rw-r--r-- 1 root   root 17357192 Dec  2 10:54 kernel
+drwxr-xr-x 9 root   root      101 Dec  2 10:54 rootfs-stage
+-rw-r--r-- 1 root   root 67108864 Dec  2 10:54 rootfs.ext4
+pgrep rc=1
+cgroup.controllers
+cgroup.events
+cgroup.freeze
+cgroup.kill
+cgroup.max.depth
+cgroup.max.descendants
+cgroup.pressure
+cgroup.procs
+cgroup.stat
+cgroup.stat.local
+vm
+  LV                                   LSize Active Attr      
+  ovd-b360d226078cd1bdec4c03f2945a0930 1.00g active -wi-a-----
+lv count: 1
+total 0
+drwxr-xr-x  2 root root      80 Dec  2 17:43 .
+drwxr-xr-x 21 root root    4340 Dec  2 17:43 ..
+crw-------  1 root root  10, 236 Dec  2 17:41 control
+brw-rw----  1 root 4200 252,   0 Dec  2 17:43 overdrive-ovd--b360d226078cd1bdec4c03f2945a0930

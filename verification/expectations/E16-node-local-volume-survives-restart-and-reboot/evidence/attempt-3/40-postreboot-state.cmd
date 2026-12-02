@@ -1,0 +1,1 @@
+bash postreboot.sh

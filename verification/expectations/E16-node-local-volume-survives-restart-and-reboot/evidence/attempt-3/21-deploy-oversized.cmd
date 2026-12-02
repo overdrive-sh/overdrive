@@ -1,0 +1,1 @@
+bash deploy.sh /home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/examples/node-local-volume/volume-oversized.toml
