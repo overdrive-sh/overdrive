@@ -848,6 +848,41 @@
       "s": "SKIPPED",
       "d": "NOT_APPLICABLE: no file change; the whole feature is green",
       "t": "2026-11-30T15:45:38Z"
+    },
+    {
+      "sid": "08-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS:_box_reinstalled_and_provisioned_2026-12-01/02",
+      "t": "2026-12-02T18:11:58Z"
+    },
+    {
+      "sid": "08-03",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS:_338273eea,7aceb3f72,09461bda7,a847bf0d6,2f217b612,9b7de53bd,8c255cc91,783b2377f,f71e70bf0,05c74afb1",
+      "t": "2026-12-02T18:11:58Z"
+    },
+    {
+      "sid": "08-03",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: no in-repo acceptance test; the provisioning self-test and the E16 capture are this step's evidence",
+      "t": "2026-12-02T18:12:05Z"
+    },
+    {
+      "sid": "08-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS: box reinstalled and provisioned 2026-12-01/02; self-test verified PARTNAME overdrive-volumes, PV, VG overdrive with 4 MiB extents, autoactivation off; a rerun kept the layout; E16 attempt 3 drove serve and deploy with a [vm.volume] workload",
+      "t": "2026-12-02T18:12:05Z"
+    },
+    {
+      "sid": "08-03",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS: 338273eea 7aceb3f72 09461bda7 a847bf0d6 2f217b612 9b7de53bd 8c255cc91 783b2377f f71e70bf0 05c74afb1 (supersedes the two partial 08-03 entries above, logged with a shell quoting error)",
+      "t": "2026-12-02T18:12:05Z"
     }
   ]
 }
