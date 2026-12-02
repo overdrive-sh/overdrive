@@ -210,6 +210,14 @@ cargo binstall --no-confirm --force \
 # and a missing lefthook only prints a hint. xtask builds into its own target
 # dir so it never creates root- or run-owned files under the checkout's target/.
 # ---------------------------------------------------------------------------
+# Metal runs execute cargo as root with this user's HOME, so the crates they
+# download land root-owned in ~/.cargo/registry and ~/.cargo/git, and every
+# later build as this user fails with "Permission denied" opening them. Hand
+# them back before building.
+for _cargo_cache in "${HOME}/.cargo/registry" "${HOME}/.cargo/git"; do
+  [ ! -e "${_cargo_cache}" ] || sudo -n chown -R "$(id -u):$(id -g)" "${_cargo_cache}"
+done
+
 log "bpf-build toolchain (cargo xtask dev-setup)"
 CARGO_TARGET_DIR="${HOME}/.cache/overdrive-provision-target" cargo xtask dev-setup
 
@@ -219,28 +227,32 @@ CARGO_TARGET_DIR="${HOME}/.cache/overdrive-provision-target" cargo xtask dev-set
 # examples/*/prepare.sh read. The one producer is `stage_guest_base_image`
 # (crates/overdrive-testing/src/vm_fixture.rs: stage_kernel + stage_rootfs); this
 # only builds the programs the rootfs bakes in, with the same commands
-# `cargo xtask guest-kit-prepare` uses, then runs the producer as root (rootfs
-# staging creates device nodes). Everything shares one cargo target dir so the
-# root step reuses the user-built peer and init instead of rebuilding them; the
-# BPF objects and ovd_fwd.ko are workspace-scoped (target/bpf, target/kmod).
+# `cargo xtask guest-kit-prepare` uses, then runs the producer.
+#
+# The whole step runs as root with this user's HOME and PATH, exactly as a metal
+# run invokes cargo: the BPF objects and ovd_fwd.ko are written to the
+# checkout's target/bpf and target/kmod, which metal runs own as root, and rootfs
+# staging creates device nodes. Building in the checkout's own target dir also
+# lets later metal runs reuse these builds.
 # Skipped where /srv/vm does not exist (Lima does not run this script).
 # ---------------------------------------------------------------------------
 GUEST_BASE_DIR=/srv/vm/overdrive-testing
 if [ -d "${GUEST_BASE_DIR}" ]; then
   log "guest base image (${GUEST_BASE_DIR})"
-  export CARGO_TARGET_DIR="${HOME}/.cache/overdrive-provision-target"
-  OVERDRIVE_BPF_NATIVE=1 cargo xtask bpf-build
-  cargo xtask kmod-build --kernel-build-dir "/lib/modules/$(uname -r)/build"
-  if [ "${MUSL_TARGET}" = "x86_64-unknown-linux-musl" ]; then
-    export CC_x86_64_unknown_linux_musl=musl-gcc
-    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
-  fi
-  cargo build --package overdrive-testing --bin overdrive-guest-peer --target "${MUSL_TARGET}" --release
-  cargo build --package overdrive-init --target "${MUSL_TARGET}" --release
-  cargo build --package overdrive-testing --bin overdrive-stage-guest-base-image
-  sudo -n env "HOME=${HOME}" "PATH=${PATH}" "CARGO_TARGET_DIR=${CARGO_TARGET_DIR}" \
-    "${CARGO_TARGET_DIR}/debug/overdrive-stage-guest-base-image" "${GUEST_BASE_DIR}"
-  unset CARGO_TARGET_DIR
+  sudo -n env "HOME=${HOME}" "PATH=${PATH}" "MUSL_TARGET=${MUSL_TARGET}" \
+    "GUEST_BASE_DIR=${GUEST_BASE_DIR}" bash -euo pipefail -c '
+      cd "$0"
+      OVERDRIVE_BPF_NATIVE=1 cargo xtask bpf-build
+      cargo xtask kmod-build --kernel-build-dir "/lib/modules/$(uname -r)/build"
+      if [ "${MUSL_TARGET}" = "x86_64-unknown-linux-musl" ]; then
+        export CC_x86_64_unknown_linux_musl=musl-gcc
+        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+      fi
+      cargo build --package overdrive-testing --bin overdrive-guest-peer --target "${MUSL_TARGET}" --release
+      cargo build --package overdrive-init --target "${MUSL_TARGET}" --release
+      cargo build --package overdrive-testing --bin overdrive-stage-guest-base-image
+      target/debug/overdrive-stage-guest-base-image "${GUEST_BASE_DIR}"
+    ' "${REPO}"
 fi
 
 # VERIFY rather than trust the `|| true` above. Without this the box can finish
