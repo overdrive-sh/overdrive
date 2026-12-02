@@ -126,8 +126,8 @@ Formal models: `specs/quint/node-local-volume/` and `specs/quint/restart-generat
 - Website validation (as of `3dd11d243` / `0df2a32c2`): typecheck, lint, build, `assert:one-index` and `test:blog` all pass.
 - Independent review verdict: **APPROVED** after one round of changes (`67a6d2d11`, `be72f1cd8`, `d40862524`); artifact
   `docs/feature/node-local-persistent-volume/deliver/reviews/docs-and-blog-review.md`.
-- Closed issues: (pending)
-- Metal cleanup: (pending)
+- Closed issues: #348 (closed with a comment listing what shipped and the issues tracking what did not: #211, #366, #364, #365, #75) and #374 (the forwarder audit comparison, removed in this delivery).
+- Metal cleanup (2026-12-02): removed this workspace's checkout and build outputs, the capture and investigation scratch directories under `/srv/vm`, the provisioning build caches, and the 1 GiB test volume left in VG `overdrive` (now 0 volumes). The provisioned pool, `/srv/vm`, the guest base image and the boot-time module setup stay, since every workspace uses them. E16 evidence was pulled and committed first.
 
 ## Permanent artifacts
 
