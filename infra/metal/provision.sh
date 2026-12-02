@@ -255,9 +255,26 @@ log "vsock modules at every boot"
 # `cargo xtask kmod-load` loads ovd_fwd with finit_module, which does not resolve
 # module dependencies: ovd_fwd needs `vsock` resident first, and a fresh boot has
 # none. vhost_vsock pulls in vsock and backs /dev/vhost-vsock for the VMM.
-printf 'vhost_vsock\n' > /etc/modules-load.d/overdrive-vsock.conf
+#
+# vsock_loopback backs VMADDR_CID_LOCAL: serve's forwarder probe binds it, and
+# without the module the bind fails with EADDRNOTAVAIL.
+printf 'vhost_vsock\nvsock_loopback\n' > /etc/modules-load.d/overdrive-vsock.conf
 modprobe vhost_vsock
-lsmod | grep -E '^(vhost_vsock|vsock) '
+modprobe vsock_loopback
+lsmod | grep -E '^(vhost_vsock|vsock_loopback|vsock) '
+
+# ---------------------------------------------------------------------------
+log "io controller enabled at the cgroup root"
+# ---------------------------------------------------------------------------
+# serve enables +io under overdrive.slice, which the kernel refuses (ENOENT)
+# unless the root cgroup already delegates io. systemd owns the root's
+# subtree_control and enables io there when IO accounting is on by default, so
+# set that rather than writing the root file, which systemd may undo.
+install -d /etc/systemd/system.conf.d
+printf '[Manager]\nDefaultIOAccounting=yes\n' > /etc/systemd/system.conf.d/overdrive-io.conf
+systemctl daemon-reexec
+grep -qw io /sys/fs/cgroup/cgroup.subtree_control \
+  || { echo "FATAL: io is not enabled in /sys/fs/cgroup/cgroup.subtree_control" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 log "/dev/kvm access — DELIBERATELY NOT the Lima 0666 rule"
