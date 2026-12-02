@@ -2,6 +2,25 @@
 
 ## Status
 
+**Amended 2026-11-20 (GH #374, user ruling 2026-11-20).** The shared audit no
+longer compares the guest-flow owner's flow table with the forwarder context's
+`inventory()`. The `Forwarder` component is damaged only when its context
+fails `Io`; recovery of that component is otherwise unchanged. The
+post-repair check that a fresh context shows no live pair, watch or queued end
+stays: it runs only after a real repair, where those counts are expected to be
+zero. The other shared components' audits, the one-second period, the five-second
+bound and the fail-stop are unchanged. Reasons: (1) no reachable divergence —
+the owner's table and the module are both Overdrive's own, nothing else touches
+the forwarder on the appliance, and no module bug, lost reply or crash scenario
+was ever named that makes them diverge; (2) the comparison's only observed
+effect was false node-wide recoveries, since a flow's end leaves the owner's
+table and the kernel's counts at different instants (a queued end record, a
+dropped dial watch), so the 1 s tick read a healthy window as damage, quiesced
+every flow and, in one run, ended in fail-stop (RCA
+`docs/analysis/root-cause-analysis-serve-forwarder-audit-fail-stop.md`); (3)
+it was never modelled in `specs/quint/`. This supersedes the sentence below
+that the audit period paces that comparison.
+
 **Population-dependent validation of the bridge topology (2026-10-04) — no
 longer applies: the 2026-10-11 amendment below removes the bridge.** E18's
 recorded T1 population cannot be provisioned on the sole node-local bridge;
@@ -120,8 +139,10 @@ supervisor treats a leaked-hold count above zero as an exhausted recovery**:
 it takes this ADR's typed fail-stop path at once, without waiting for the
 five-second bound. The external restart then converges on boot, including
 the shared mTLS table write, whose failure refuses boot (ADR-0184). The
-one-second audit period also paces the guest-flow owner's comparison of its
-flow table with the forwarder context's inventory (ADR-0199). The EXEC gate,
+one-second audit period no longer paces any comparison of the guest-flow
+owner's flow table with the forwarder context's inventory; the `Forwarder`
+component's damage signal is the context's `Io` failure alone (amended
+2026-11-20, GH #374, see Status). The EXEC gate,
 the supervisor and `ServerHandle`
 ownership, the DNS task owner, exact-port listener recovery, the fail-stop
 request and the CLI's bounded shutdown are unchanged.

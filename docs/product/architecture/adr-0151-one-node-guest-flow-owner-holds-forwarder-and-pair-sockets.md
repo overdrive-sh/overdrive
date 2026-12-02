@@ -14,6 +14,16 @@ the forwarder". The owner's cgroup placement under the service-VIP rewrite
 is ADR-0164. Object lifetime is ADR-0159; stop and restore semantics are
 ADR-0160; quiescence is ADR-0169. Not yet implemented.
 
+**Amended 2026-11-20 (GH #374, user ruling 2026-11-20).** The owner's audit
+no longer compares its flow table with the forwarder context's `inventory()`.
+The `Forwarder` component's damage signal is the context's `Io` failure alone;
+the owner's holding of the context, its exclusivity and the repair that closes
+the old context before opening the new one are unchanged. Reason: no reachable
+divergence on the appliance (both sides are Overdrive's own), the comparison's
+only observed effect was false node-wide recoveries and a fail-stop (RCA
+`docs/analysis/root-cause-analysis-serve-forwarder-audit-fail-stop.md`), and it
+was never modelled. See ADR-0124's amendment.
+
 ## Context
 
 ADR-0114 created one shared guest-network owner per server, constrained by the

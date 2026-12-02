@@ -13,6 +13,14 @@ the #295 feature delta, § *[REF] Owner and provisioner*. Completes ADR-0160
 Runtime recovery itself is ADR-0124 (cadence, bound, fail-stop); a failed
 boot write of the shared mTLS table is ADR-0184.
 
+**Amended 2026-11-20 (GH #374, user ruling 2026-11-20).** The forwarder's pair
+bookkeeping is no longer compared with the owner's pair table by the audit; the
+`Forwarder` component is damaged by the context's `Io` failure alone. The
+counted, move-only hold and every other clause are unchanged. Reason: no
+reachable divergence on the appliance, the comparison's only observed effect was
+false node-wide recoveries (each one takes a hold and aborts every flow), and it
+was never modelled. See ADR-0124's amendment.
+
 ## Context
 
 Node forwarding is quiesced by the runtime supervisor when an audit finds a
@@ -25,8 +33,9 @@ independently, each through Overdrive's own failure: the flow and control
 listeners, leg-F and leg-C are tasks that end when their accept loop returns
 an error (a panic aborts the whole process under the release profile); the DNS responder is a task; the firewall rules and sets
 are compared on every audit with what the mTLS worker wrote, and a mismatch
-is a recovery of that component; the forwarder's pair bookkeeping is
-compared with the owner's pair table. On the appliance only Overdrive writes
+is a recovery of that component; the forwarder context's `Io` failure is a
+recovery of the `Forwarder` component (the audit does not compare its pair
+bookkeeping with the owner's pair table, amended 2026-11-20). On the appliance only Overdrive writes
 the firewall table (ADR-0068), and every write of it is one nft transaction
 that leaves the prior table intact on failure (ADR-0184), so a firewall
 recovery repairs a mismatch the audit observed, not a part-written table.
