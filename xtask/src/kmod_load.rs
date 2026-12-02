@@ -42,6 +42,15 @@
 //! other outcome is the strict form's. No outcome for a build from this
 //! source names a reboot.
 //!
+//! **Reload at boot.** After a load that left this build resident (loaded,
+//! already current, or reloaded), the `.ko` is copied to
+//! `<RECORDED_MODULES_DIR>/<uname -r>/ovd_fwd.ko`, when provisioning created
+//! that directory. The `overdrive-ovd-fwd` unit installed by
+//! `infra/metal/provision.sh` inserts that file at boot, so the box comes back
+//! with the last loaded module; a build from another worktree still needs its
+//! own `kmod-load`, and a new kernel release has no record until
+//! `kmod-build` + `kmod-load` run on it.
+//!
 //! This is build/dev orchestration: it imports no `overdrive-*` crate
 //! (`.claude/rules/development.md` § "xtask is build / test / dev
 //! orchestration"). The `version` reading is spelled here and in
@@ -213,6 +222,48 @@ pub fn version_in(module_image: &[u8]) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
+/// Where a metal host keeps the last module `kmod-load` loaded.
+///
+/// One directory per kernel release. `infra/metal/provision.sh` creates it and
+/// installs the unit that loads `<release>/ovd_fwd.ko` at boot; elsewhere
+/// (Lima, CI) the directory is absent and nothing is recorded.
+pub const RECORDED_MODULES_DIR: &str = "/var/lib/overdrive-metal/modules";
+
+/// Keeps the module just loaded for the next boot.
+///
+/// `image` goes to `<base>/<release>/ovd_fwd.ko`, written to a sibling
+/// temporary file and renamed, so a boot never reads a half-written module.
+///
+/// Returns `Ok(None)` when `base` does not exist: the host was not provisioned
+/// for it, and xtask does not create it.
+///
+/// # Errors
+///
+/// A write or rename that fails on a host that has `base`.
+pub fn record_loaded_module(
+    base: &Path,
+    release: &str,
+    image: &[u8],
+) -> Result<Option<PathBuf>> {
+    use std::io::Write;
+
+    if !base.is_dir() {
+        return Ok(None);
+    }
+    let dir = base.join(release);
+    std::fs::create_dir_all(&dir).wrap_err_with(|| format!("creating {}", dir.display()))?;
+    let mut staged = tempfile::NamedTempFile::new_in(&dir)
+        .wrap_err_with(|| format!("staging a module in {}", dir.display()))?;
+    staged.write_all(image).wrap_err("writing the staged module")?;
+    staged.as_file().sync_all().wrap_err("syncing the staged module")?;
+    let target = dir.join("ovd_fwd.ko");
+    staged
+        .persist(&target)
+        .map_err(|e| e.error)
+        .wrap_err_with(|| format!("renaming the staged module to {}", target.display()))?;
+    Ok(Some(target))
+}
+
 /// What one unload attempt concluded.
 enum Unload {
     /// Gone: back to step 1.
@@ -329,6 +380,13 @@ pub fn run(workspace_root: &Path, busy_ok: bool) -> Result<LoadOutcome> {
     };
     let mut kernel = HostKernel { module: module.clone() };
     let outcome = load(&mut kernel, &built, busy_ok)?;
+    if !matches!(outcome, LoadOutcome::BusyTolerated(_))
+        && let Some(recorded) =
+            record_loaded_module(Path::new(RECORDED_MODULES_DIR), &release, &image)
+                .wrap_err("recording the loaded module for the next boot")?
+    {
+        eprintln!("kmod-load: recorded {} for the next boot", recorded.display());
+    }
     match &outcome {
         LoadOutcome::Loaded => eprintln!("kmod-load: loaded {}", module.display()),
         LoadOutcome::AlreadyCurrent => eprintln!("kmod-load: ovd_fwd version {built} is loaded"),
@@ -636,6 +694,28 @@ mod tests {
         assert!(err.to_string().contains("busy; retry"), "{err}");
         assert_eq!(k.calls, ["finit", "version", "delete", "initstate"]);
         assert!(matches!(load(&mut script(), "aa", true), Ok(LoadOutcome::BusyTolerated(_))));
+    }
+
+    #[test]
+    fn a_loaded_module_is_recorded_per_kernel_release_replacing_the_previous_one() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let first = record_loaded_module(base.path(), "7.0.0-29", b"one")
+            .expect("record")
+            .expect("base exists");
+        assert_eq!(first, base.path().join("7.0.0-29/ovd_fwd.ko"));
+        record_loaded_module(base.path(), "7.0.0-29", b"two").expect("record");
+        assert_eq!(std::fs::read(&first).expect("read"), b"two");
+        let entries: Vec<_> =
+            std::fs::read_dir(base.path().join("7.0.0-29")).expect("dir").flatten().collect();
+        assert_eq!(entries.len(), 1, "no staged file is left behind");
+    }
+
+    #[test]
+    fn nothing_is_recorded_where_the_host_has_no_modules_directory() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let absent = base.path().join("modules");
+        assert_eq!(record_loaded_module(&absent, "7.0.0-29", b"one").expect("record"), None);
+        assert!(!absent.exists(), "xtask does not create the directory");
     }
 
     #[test]

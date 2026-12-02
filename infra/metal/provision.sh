@@ -264,6 +264,33 @@ modprobe vsock_loopback
 lsmod | grep -E '^(vhost_vsock|vsock_loopback|vsock) '
 
 # ---------------------------------------------------------------------------
+log "ovd_fwd reloaded at every boot (overdrive-ovd-fwd.service)"
+# ---------------------------------------------------------------------------
+# `cargo xtask kmod-load` copies the module it loaded to
+# MODULES_DIR/<uname -r>/ovd_fwd.ko whenever this directory exists. The unit
+# inserts that copy after systemd-modules-load has put vsock in place, so a
+# reboot brings back the last loaded build. A kernel with no recorded copy (a
+# kernel upgrade) logs that and succeeds; kmod-build + kmod-load record one.
+MODULES_DIR=/var/lib/overdrive-metal/modules
+install -d -m 0755 "${MODULES_DIR}"
+cat > /etc/systemd/system/overdrive-ovd-fwd.service <<UNIT
+[Unit]
+Description=Load the last recorded ovd_fwd module for this kernel
+After=systemd-modules-load.service
+Wants=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'ko="${MODULES_DIR}/\$\$(uname -r)/ovd_fwd.ko"; if [ -d /sys/module/ovd_fwd ]; then echo "ovd_fwd is already loaded"; elif [ -f "\$\$ko" ]; then exec /sbin/insmod "\$\$ko"; else echo "no ovd_fwd module recorded for kernel \$\$(uname -r); run kmod-build and kmod-load"; fi'
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable overdrive-ovd-fwd.service
+
+# ---------------------------------------------------------------------------
 log "io controller enabled at the cgroup root"
 # ---------------------------------------------------------------------------
 # serve enables +io under overdrive.slice, which the kernel refuses (ENOENT)
@@ -349,6 +376,9 @@ fi
 if [ -n "${BREAK_RAID_DISK}" ]; then
   log "reclaiming ${BREAK_RAID_DISK} from RAID"
   [ -b "${BREAK_RAID_DISK}" ] || { echo "FATAL: ${BREAK_RAID_DISK} is not a block device" >&2; exit 1; }
+  # NVMe names swap across boots; the operator passes a stable /dev/disk/by-id
+  # path, and the comparisons below are against kernel names.
+  BREAK_RAID_DISK="$(readlink -f "${BREAK_RAID_DISK}")"
 
   # Guard: never touch the disk the live root is actually served from.
   #

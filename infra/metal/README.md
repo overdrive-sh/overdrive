@@ -43,9 +43,12 @@ This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
 3. **Provision, with one command:**
    ```bash
    infra/metal/bootstrap.sh ubuntu@<ip> \
-     --break-raid-disk /dev/nvme1n1 \
-     --second-disk /dev/nvme1n1 --pool-size 15G
+     --break-raid-disk /dev/disk/by-id/<second-disk> \
+     --second-disk /dev/disk/by-id/<second-disk> --pool-size 15G
    ```
+   NVMe names swap across boots, so name the second disk by its stable
+   `/dev/disk/by-id/...` path (`ls -l /dev/disk/by-id/`; the whole-disk entry,
+   not a `-part` one). `provision.sh` resolves it to the kernel name itself.
    `--break-raid-disk` reclaims the second mirror leg from the default RAID1
    (the arrays continue degraded on `nvme0n1`). `--second-disk` then partitions
    that disk: partition 1 is a 15 GiB pool partition, turned into the volume pool
@@ -264,6 +267,14 @@ workspace's module on the physical host for existing native prerequisites;
 guest-group test bodies load their own module copy in their disposable
 microVM.
 
+`kmod-load` also keeps the `.ko` it loaded at
+`/var/lib/overdrive-metal/modules/<uname -r>/ovd_fwd.ko`, and the
+`overdrive-ovd-fwd.service` unit that `provision.sh` installs inserts that file
+at boot. After a reboot the box therefore has the last module `kmod-load`
+loaded, from whichever worktree ran it; a build from a different worktree still
+needs its own `kmod-load`. A kernel with no recorded copy (after a kernel
+upgrade) boots without the module until `kmod-build` and `kmod-load` run on it.
+
 ## Things that cost time on 2026-08-10 — read before debugging
 
 **The login user is `ubuntu`, not `root`.** Root's `authorized_keys` carries the
@@ -335,7 +346,10 @@ shows it) and edit minimally — never reuse another offer's file.
 
 SATA is `/dev/sda`, `/dev/sdb` with partitions `sda1`. NVMe is `/dev/nvme0n1`,
 `/dev/nvme1n1` with partitions suffixed `p1`, `p2` — so `/dev/nvme1n1p1`, and
-the whole disk is `/dev/nvme1n1`.
+the whole disk is `/dev/nvme1n1`. NVMe names can swap across boots, so pass
+`--second-disk` and `--break-raid-disk` the stable `/dev/disk/by-id/...` path
+of the whole disk; after a reboot the disk carrying the pool is the one whose
+partition is labelled `overdrive-volumes` (`lsblk -o NAME,PARTLABEL`).
 
 ## Why the data filesystem is formatted by provisioning
 
@@ -356,7 +370,7 @@ partition (second, the rest of the disk), then turn the first into the pool:
 
 ```bash
 cargo xtask metal run --exclusive -- infra/metal/provision.sh --build-user <login-user> \
-  --second-disk /dev/nvme1n1 --pool-size 15G
+  --second-disk /dev/disk/by-id/<second-disk> --pool-size 15G
 ```
 
 Like `--data-disk`, the disk is always named, never detected. Partitioning
