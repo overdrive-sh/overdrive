@@ -53,8 +53,6 @@ pub(super) struct OwnerRuntime {
     pub(super) next_dial: AtomicU32,
     /// Components whose `repair_shared` is in flight: one claim per component.
     pub(super) repairs: overdrive_core::claim_set::ClaimSet<super::OwnerRepairComponent>,
-    #[cfg(test)]
-    pub(super) shared_audit_checkpoint: super::SharedAuditCheckpoint,
 }
 
 impl OwnerRuntime {
@@ -67,8 +65,6 @@ impl OwnerRuntime {
             vip_range,
             next_dial: AtomicU32::new(1),
             repairs: overdrive_core::claim_set::ClaimSet::new(),
-            #[cfg(test)]
-            shared_audit_checkpoint: super::SharedAuditCheckpoint::default(),
         }
     }
 }

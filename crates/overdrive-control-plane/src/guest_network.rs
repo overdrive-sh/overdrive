@@ -268,8 +268,7 @@ pub trait SharedGuestNetworkOwner: GuestNetworkProvisioner + GuestStreamDial {
     fn leaked_quiescence_holds(&self) -> u32;
     /// Non-repairing. Reports damage of the process-owned shared components
     /// and of the shared firewall state; the `Forwarder` component is
-    /// damaged when its context fails `Io` or its `inventory()` disagrees
-    /// with the owner's flow table. Not audited: the gateway route (only
+    /// damaged when its context fails `Io`. Not audited: the gateway route (only
     /// boot writes it).
     async fn audit_shared(
         &self,
@@ -845,62 +844,6 @@ pub struct HostSharedGuestNetworkOwner {
     runtime: Arc<flow_owner::OwnerRuntime>,
 }
 
-#[cfg(test)]
-#[derive(Default)]
-struct SharedAuditCheckpoint {
-    armed: parking_lot::Mutex<Option<SharedAuditCheckpointWait>>,
-}
-
-#[cfg(test)]
-struct SharedAuditCheckpointWait {
-    reached: tokio::sync::oneshot::Sender<()>,
-    release: tokio::sync::oneshot::Receiver<()>,
-}
-
-#[cfg(all(test, feature = "integration-tests"))]
-pub(crate) struct SharedAuditCheckpointControl {
-    reached: tokio::sync::oneshot::Receiver<()>,
-    release: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-#[cfg(test)]
-impl SharedAuditCheckpoint {
-    #[cfg(all(test, feature = "integration-tests"))]
-    fn arm(&self) -> SharedAuditCheckpointControl {
-        let (reached, wait_reached) = tokio::sync::oneshot::channel();
-        let (release, wait_release) = tokio::sync::oneshot::channel();
-        let mut armed = self.armed.lock();
-        assert!(armed.is_none(), "a shared-audit checkpoint is already armed");
-        *armed = Some(SharedAuditCheckpointWait { reached, release: wait_release });
-        drop(armed);
-        SharedAuditCheckpointControl { reached: wait_reached, release: Some(release) }
-    }
-
-    async fn pause_if_armed(&self) {
-        let checkpoint = { self.armed.lock().take() };
-        let Some(checkpoint) = checkpoint else { return };
-        let _reached_observed = checkpoint.reached.send(());
-        let _released_or_cancelled = checkpoint.release.await;
-    }
-}
-
-#[cfg(all(test, feature = "integration-tests"))]
-impl SharedAuditCheckpointControl {
-    #[allow(
-        clippy::expect_used,
-        reason = "test-only checkpoint: a dropped arm is a harness failure"
-    )]
-    pub(crate) async fn reached(&mut self) {
-        (&mut self.reached)
-            .await
-            .expect("the armed shared audit reaches its post-snapshot checkpoint");
-    }
-
-    pub(crate) fn release(mut self) -> bool {
-        self.release.take().is_some_and(|release| release.send(()).is_ok())
-    }
-}
-
 impl std::fmt::Debug for HostSharedGuestNetworkOwner {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("HostSharedGuestNetworkOwner").finish_non_exhaustive()
@@ -931,11 +874,6 @@ impl HostSharedGuestNetworkOwner {
     /// tree before the serve owner releases the adapters those tasks hold.
     pub(crate) async fn shutdown_tasks(&self) {
         owner_runtime::shutdown(self).await;
-    }
-
-    #[cfg(all(test, feature = "integration-tests"))]
-    pub(crate) fn arm_shared_audit_post_snapshot_checkpoint(&self) -> SharedAuditCheckpointControl {
-        self.runtime.shared_audit_checkpoint.arm()
     }
 }
 
@@ -1423,62 +1361,15 @@ impl SharedGuestNetworkOwner for HostSharedGuestNetworkOwner {
         &self,
     ) -> std::result::Result<SharedGuestNetworkAudit, SharedGuestNetworkAuditError> {
         let repairs_in_flight = self.runtime.repairs.snapshot();
-        let (expected_pairs, expected_watches) = {
-            let state = self.runtime.state.lock();
-            let pairs = u32::try_from(state.pairs.len()).unwrap_or(u32::MAX);
-            let watches = u32::try_from(state.dial_watches.len()).unwrap_or(u32::MAX);
-            let snapshot = (pairs, watches);
-            drop(state);
-            snapshot
-        };
-        let generation = self.runtime.state.lock().forwarder_generation;
-        #[cfg(test)]
-        self.runtime.shared_audit_checkpoint.pause_if_armed().await;
         if !repairs_in_flight.contains(&OwnerRepairComponent::Forwarder) {
-            let inventory = self.io.inventory().map_err(|source| SharedGuestNetworkAuditError {
+            // The forwarder's damage signal is its context failing `Io`. The
+            // counts the context returns are not compared with the owner's
+            // flow table: a closing flow leaves the owner's table and the
+            // forwarder's live counts at different instants.
+            self.io.inventory().map_err(|source| SharedGuestNetworkAuditError {
                 component: SharedGuestNetworkComponent::Forwarder,
                 source: GuestNetworkError::Forwarder { source },
             })?;
-            // End records leave the live count when queued and remain in the
-            // owner's table until the consumer reads them.  Count that
-            // existing handoff state as occupied while auditing the owner;
-            // otherwise a normal end-record delivery window is reported as
-            // forwarder damage.
-            let inventory_places = inventory
-                .live_pairs
-                .saturating_add(inventory.live_watches)
-                .saturating_add(inventory.queued_ends);
-            let expected_places = expected_pairs.saturating_add(expected_watches);
-            let inventory_matches_snapshot = inventory_places == expected_places;
-            let inventory_matches_current_owner = if inventory_matches_snapshot {
-                true
-            } else {
-                let state = self.runtime.state.lock();
-                !self.runtime.repairs.snapshot().contains(&OwnerRepairComponent::Forwarder)
-                    && state.forwarder_generation == generation
-                    && inventory_places
-                        == u32::try_from(state.pairs.len()).unwrap_or(u32::MAX).saturating_add(
-                            u32::try_from(state.dial_watches.len()).unwrap_or(u32::MAX),
-                        )
-            };
-            if !inventory_matches_current_owner {
-                return Err(SharedGuestNetworkAuditError {
-                    component: SharedGuestNetworkComponent::Forwarder,
-                    source: GuestNetworkError::PostconditionMismatch {
-                        operation: GuestNetworkOperation::SharedAudit,
-                        expected: GuestNetworkFact::Forwarder {
-                            generation,
-                            live_pairs: expected_pairs,
-                            live_watches: expected_watches,
-                        },
-                        observed: Some(GuestNetworkFact::Forwarder {
-                            generation,
-                            live_pairs: inventory.live_pairs,
-                            live_watches: inventory.live_watches,
-                        }),
-                    },
-                });
-            }
         }
         let task_failure = {
             let tasks = self.runtime.tasks.lock();
