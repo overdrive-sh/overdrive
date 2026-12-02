@@ -29,7 +29,7 @@ Which runs a virtualized host may serve is in `.claude/rules/testing.md` § "Run
 
 This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
 `nvme1n1` = second disk). It needs no manual step on the box beyond the one
-`bootstrap.sh` command and staging the two guest artifacts (step 4).
+`bootstrap.sh` command (the rootfs in step 4 is the open exception).
 
 1. **Reinstall with Scaleway's default layout.** Ubuntu. Paste `cloud-init.yaml`
    into the Cloud-init box. Keep the default partitioning (RAID1 over both
@@ -53,25 +53,21 @@ This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
    the disk, formatted XFS with `reflink=1` and mounted at `/srv/vm`, with an
    fstab line (`nofail`) naming the new filesystem's UUID — a line left by an
    earlier filesystem is replaced. Rerunning the same command changes nothing.
-4. **Stage the guest kernel and rootfs.** Every run needs
+4. **Guest kernel (done by step 3) and rootfs.** Every run needs
    `OVERDRIVE_METAL_KERNEL` and `OVERDRIVE_METAL_ROOTFS` (see `.env.example`:
    `/srv/vm/overdrive-testing/kernel` and `/srv/vm/overdrive-testing/rootfs.ext4`)
-   to exist and be readable, and a reinstall removes both with `/srv/vm`.
-   Provisioning does not create them. The kernel the guest fixture uses is the
-   host's own, `/boot/vmlinuz-$(uname -r)`
-   (`crates/overdrive-testing/src/vm_fixture.rs`, `stage_kernel`):
-   ```bash
-   ssh ubuntu@<ip> 'sudo install -d -o ubuntu /srv/vm/overdrive-testing &&
-     sudo cp /boot/vmlinuz-$(uname -r) /srv/vm/overdrive-testing/kernel &&
-     sudo chmod a+r /srv/vm/overdrive-testing/kernel'
-   ```
-   The rootfs is built by `VmFixture::provision` (`stage_rootfs`) the first time a
-   test calls it, into its staging root: under a Metal run that is
-   `/srv/vm/metal/<run-id>/rootfs.ext4`, not the path in `.env.example`. No
-   documented command builds it at `/srv/vm/overdrive-testing/rootfs.ext4`
-   beforehand, so on a fresh box that file has to be put there by hand (for
-   example by copying a `rootfs.ext4` a prior run left under `/srv/vm/metal/`).
-   Preflight only checks that both files are readable.
+   to exist and be readable; a reinstall removes both with `/srv/vm`.
+   `provision.sh` stages the kernel after mounting `/srv/vm`: a copy of the host's
+   `/boot/vmlinuz-$(uname -r)` plus the `.kernel-staged-from` release marker, the
+   same source and marker `stage_kernel` (`crates/overdrive-testing/src/vm_fixture.rs`)
+   uses. Rerunning leaves it unchanged until the host kernel release changes.
+   The same command's user-mode step (`infra/provision/common-user.sh`) runs
+   `cargo xtask dev-setup`, which installs the pinned BPF nightly with rust-src,
+   Clang 21, bpftool and libbpf headers that `cargo xtask bpf-build` needs.
+   Provisioning does not create the rootfs. The only thing that reads
+   `OVERDRIVE_METAL_ROOTFS` is native preflight's readability probe; the
+   fixture builds its own rootfs per run (`stage_rootfs`, under
+   `/srv/vm/metal/<run-id>/`).
 5. **Iterate** afterwards through `cargo xtask metal` (target from
    `OVERDRIVE_METAL_TARGET` in the environment or `.env`):
    ```bash

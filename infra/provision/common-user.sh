@@ -201,6 +201,18 @@ fi
 cargo binstall --no-confirm --force \
   cargo-deny cargo-nextest cargo-mutants bpf-linker sccache || true
 
+# ---------------------------------------------------------------------------
+# BPF build toolchain: the pinned dated nightly + rust-src, Clang 21, bpftool,
+# libbpf headers and target-kernel BTF. `cargo xtask dev-setup` is the single
+# owner of that pin (BPF_NIGHTLY_TOOLCHAIN in xtask/src/lib.rs), so call it
+# rather than copying the date here. It is idempotent and non-interactive: the
+# apt step uses `sudo -n` (as above), nextest is already present from binstall,
+# and a missing lefthook only prints a hint. xtask builds into its own target
+# dir so it never creates root- or run-owned files under the checkout's target/.
+# ---------------------------------------------------------------------------
+log "bpf-build toolchain (cargo xtask dev-setup)"
+CARGO_TARGET_DIR="${HOME}/.cache/overdrive-provision-target" cargo xtask dev-setup
+
 # VERIFY rather than trust the `|| true` above. Without this the box can finish
 # "successfully" with no nextest and no musl target, and the first probe run
 # fails for a reason that looks nothing like provisioning.
