@@ -115,3 +115,45 @@ All four should-fix items and all nits are addressed.
 Nits: 5 kept as is, and the blog does not list it. 6 softened to "we believe was a false alarm" of the kind #374 describes. 7 added the #301 bullet and a link to the full list. 8 removed the meta sentence. 9 replaced run-specific figures in the concept table with `<size>` and `<free bytes>`. 10 moved the wipe and autoactivation rationale to the concept page, and the how-to links to it. 11 reflowed the `microvms.mdx` paragraph. 12 not applicable, since the post does not cite the binary.
 
 Validation in `website/`: `bun run typecheck`, `bun run lint`, `bun run build` and `bun run assert:one-index` pass. `bun run test:blog` still fails identically in "docs search top hit" (expected `/docs/concepts/deterministic-simulation-testing`, got `/docs/concepts/workload-identity-lifecycle`).
+
+## Re-review
+
+Commit under review: `be72f1cd8`. Method: `git show be72f1cd8`, the new section checked against `render_capacity_wait_section`
+(`render.rs:640-653`), `start_blocked_only_by_capacity` and `start_decision` (`workload_lifecycle.rs:1514, 1637-1672`), and issues #265, #261,
+#367 read with comments (all open). I did not re-run the website build and rely on the Resolution section for validation results.
+
+### Verdict: APPROVED
+
+All four should-fix items and the nits are resolved correctly. No blocker. Two optional wording items remain.
+
+### Findings resolved
+
+1. **`Waiting` line.** `node-local-volumes.mdx:85-99` adds "A workload waiting for node capacity". The line text matches
+   `render.rs:650` exactly, with `<held>` and `<cap>` placeholders. The three limits match the sources: #265 states durable,
+   queryable events and carries no wait age today, #261 states that CPU and memory are not accounted across workloads and that
+   `TransitionReason::NoCapacity` has no emit site, and #367 states there is no `workload list` and names a status column that
+   includes waits. Links are descriptive and no promise language is used. "Placement then resumes with no operator step" and "does
+   not use the restart budget" match `start_decision`, which returns `NothingOwed` and emits no start action while blocked. The
+   Schedule kind never shows the line, and the page's "stopped, finished" cases map to `NoStart` arms.
+2. **Destructive command.** `keep-data-in-a-vm-volume.mdx:39` now says the flag "partitions the whole second disk into a pool
+   partition of `--pool-size` and an XFS data partition, then performs all of the steps above. Use it only on a disk you can erase."
+3. **Private names.** The spec uses `/srv/vm/kernel` and `/srv/vm/rootfs.ext4`, with "Use the paths of the kernel and rootfs you
+   supply" and a note that the shipped example's test-machine paths were replaced. This is accurate: the example still carries
+   `svm-e08`. The blog's three "spike" phrasings are gone (grep for `spike|svm-e08|metal|lima` finds only `infra/metal/provision.sh`
+   in code formatting and "bare-metal server").
+4. **Mechanisms defined at first use.** Landlock, seccomp, `dm-log-writes`, `RLIMIT_FSIZE`, SIGXFSZ, the three engines, the
+   open-file-description lock and the restart budget each have a clause at first use. The restart budget definition ("the five
+   retries one second apart that `serve` allows a workload before it gives up") matches ADR-0317.
+
+Nits 5 to 11 verified: placeholders in the reason table, wipe and autoactivation rationale moved to `#what-the-node-provides` (the
+anchor exists and both facts are there), the blog's #301 bullet and link to the full list, the meta sentence replaced, "we believe was
+a false alarm", and the `microvms.mdx` paragraph reflowed. No semicolons were added in prose, and the new text has no banned words.
+
+### Remaining items (optional, not blocking)
+
+- `node-local-volumes.mdx:87-91`: "a workload that has not started cannot start. It is not failing" is imprecise. The same state
+  holds for a restart after a crash on a full node (`Launch::Restart` in `start_decision`), where the workload did fail earlier.
+  Suggest: "a workload that is due to start or restart cannot start". The next sentence's "failing for another reason" already
+  implies the distinction.
+- `node-local-volumes.mdx:98`: "does not yet account" hints at future work, against principle 11. Suggest "does not account for
+  node capacity across workloads", since the issue link already carries the direction.
