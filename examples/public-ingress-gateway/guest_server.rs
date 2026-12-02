@@ -92,7 +92,7 @@ fn main() {
     let listener = TcpListener::bind(("0.0.0.0", PORT)).expect("bind guest listener");
     let requests = Arc::new(AtomicU64::new(0));
     for incoming in listener.incoming() {
-        let stream = incoming.expect("accept connection");
+        let Ok(stream) = incoming else { continue };
         let requests = Arc::clone(&requests);
         thread::spawn(move || handle(stream, requests));
     }

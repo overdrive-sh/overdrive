@@ -141,7 +141,7 @@ fn main() {
     print!("{}", outcome.report);
     let listener = TcpListener::bind(("0.0.0.0", port)).expect("bind guest listener");
     for incoming in listener.incoming() {
-        let mut stream = incoming.expect("accept connection");
+        let Ok(mut stream) = incoming else { continue };
         let mut request = [0_u8; 1024];
         let count = stream.read(&mut request).unwrap_or(0);
         let request = String::from_utf8_lossy(&request[..count]);

@@ -69,10 +69,12 @@ fn parse_status(value: &str) -> u16 {
 fn serve_raw(port: u16) {
     let listener = TcpListener::bind(("0.0.0.0", port)).expect("bind raw guest listener");
     for incoming in listener.incoming() {
-        let mut stream = incoming.expect("accept raw connection");
+        // A peer that connects and resets (the startup TCP probe drops its
+        // stream) is a per-connection event, never fatal to the guest.
+        let Ok(mut stream) = incoming else { continue };
         let mut request = [0_u8; 64];
         let _ = stream.read(&mut request);
-        stream.write_all(BODY).expect("write raw guest response");
+        let _ = stream.write_all(BODY);
     }
 }
 
@@ -94,23 +96,25 @@ fn reason(status: u16) -> &'static str {
 }
 
 fn write_status(stream: &mut impl Write, status: u16) {
+    // Best effort: a peer that has already gone away is not an error.
     let body: &[u8] = &[];
     let response = format!(
         "HTTP/1.1 {status} {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         reason(status),
         body.len()
     );
-    stream.write_all(response.as_bytes()).expect("write health response header");
-    stream.write_all(body).expect("write bounded health response body");
+    if stream.write_all(response.as_bytes()).is_ok() {
+        let _ = stream.write_all(body);
+    }
 }
 
 fn serve_http(config: Arc<Config>, started: Instant) {
     let listener =
         TcpListener::bind(("0.0.0.0", config.http_port)).expect("bind HTTP guest listener");
     for incoming in listener.incoming() {
-        let mut stream = incoming.expect("accept HTTP connection");
+        let Ok(mut stream) = incoming else { continue };
         let mut request = [0_u8; 1024];
-        let count = stream.read(&mut request).expect("read bounded HTTP request");
+        let Ok(count) = stream.read(&mut request) else { continue };
         let request = String::from_utf8_lossy(&request[..count]);
         if request.starts_with("GET /ready ") {
             write_status(&mut stream, ready_status(&config, started.elapsed()));
@@ -125,8 +129,9 @@ fn serve_http(config: Arc<Config>, started: Instant) {
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 BODY.len()
             );
-            stream.write_all(header.as_bytes()).expect("write response header");
-            stream.write_all(BODY).expect("write response body");
+            if stream.write_all(header.as_bytes()).is_ok() {
+                let _ = stream.write_all(BODY);
+            }
         }
     }
 }
