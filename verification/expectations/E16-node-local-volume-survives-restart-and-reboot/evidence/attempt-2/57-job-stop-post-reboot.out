@@ -1,0 +1,15 @@
+Stopped workload 'volume-notes'.
+Endpoint: https://127.0.0.1:7644/
+stop rc=0
+--- 2026-12-02T13:09:04Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=97,w=local)      
+    reason: stopped
+alloc-volume-notes-1     Terminated   0          (c=561,w=local)     
+    reason: stopped
+alloc-volume-notes-2     Failed       0          (c=880,w=local)     
+    reason: crashed (exit None, signal None)
+TERMINATED

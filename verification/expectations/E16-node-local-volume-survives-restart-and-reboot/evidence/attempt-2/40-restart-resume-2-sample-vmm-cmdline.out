@@ -1,0 +1,6 @@
+Resumed workload 'volume-notes' (cleared the stop intent and placed a fresh instance).
+Endpoint: https://127.0.0.1:7644/
+restart rc=0
+disk portion of a sampled volume-workload VMM line:
+--disk path=/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-volume-notes-2.img,image_type=raw path=/dev/mapper/overdrive-ovd--b360d226078cd1bdec4c03f2945a0930,image_type=raw,direct=on,serial=ovd-volume --serial
+lines containing ovd-volume: 99

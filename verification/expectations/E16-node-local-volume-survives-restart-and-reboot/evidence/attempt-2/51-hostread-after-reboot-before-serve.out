@@ -1,0 +1,25 @@
+device: /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 -> /dev/dm-0
+2026-12-02T13:08:15Z
+== holders: cloud-hypervisor processes (expect none)
+pgrep rc=1
+== fuser (expect none)
+fuser rc=1
+== dmsetup Open count (expect 0)
+overdrive-ovd--b360d226078cd1bdec4c03f2945a0930:0
+== O_DIRECT read via python3 (aligned mmap buffer)
+O_DIRECT pread bytes: 8192
+sector 0: OVD-VOLUME-NOTE seq=1 prior_verified=0 uptime_s=0.78
+
+sector 0 sha256: fa0e956a01e5f1156f0f479f590743196931d93590f70ef38625acb07d369694
+sector 1: OVD-VOLUME-NOTE seq=2 prior_verified=1 uptime_s=0.77
+
+sector 1 sha256: df33b9ba481786a25b321c01300d7e6fdc8bad37bba75dea1604504eba4ebe6a
+sector 2: OVD-VOLUME-NOTE seq=3 prior_verified=2 uptime_s=0.77
+
+sector 2 sha256: 748ae1e2a2e691e9abee9ee68512eea3fc8f93d0f9f4cf279ff0201a6dc3b583
+note_count: 3
+py rc=0
+== (for the record) dd iflag=direct bs=512 count=16 with uutils dd
+dd (uutils coreutils) 0.10.0
+dd: IO error: Invalid input
+dd rc=1

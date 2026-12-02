@@ -1,0 +1,54 @@
+2026-12-02T13:08:01Z
+boot_id: c89e3a70-391d-4ca6-80cd-a85fa9300717
+2026-12-02 13:05:53
+7.0.0-44-generic
+none
+== /srv/vm mounted
+TARGET  SOURCE         FSTYPE OPTIONS
+/srv/vm /dev/nvme1n1p2 xfs    rw,noatime,inode64,logbufs=8,logbsize=32k,sunit=256,swidth=256,noquota
+== preparation dir present
+total 31696
+drwx--x--x 6 root   root      173 Dec  2 12:47 .
+drwxr-xr-x 4 ubuntu root      150 Dec  2 12:47 ..
+-rw-r--r-- 1 root   root       17 Dec  2 12:47 .svm-e08-owned
+drwx------ 3 root   root       24 Dec  2 12:49 config
+drwx------ 2 root   root       31 Dec  2 12:47 credentials
+drwx--x--x 4 root   root      107 Dec  2 12:49 data
+-rwxr-xr-x 1 root   root   496248 Dec  2 12:47 e08-client
+-rwxr-xr-x 1 root   root   524928 Dec  2 12:47 e08-server
+-rw-r--r-- 1 root   root 17357192 Dec  2 12:47 kernel
+drwxr-xr-x 2 root   root        6 Dec  2 12:47 mnt
+-rw------- 1 root   root 67108864 Dec  2 12:47 rootfs.ext4
+-rwxr-xr-x 1 root   root   508536 Dec  2 12:47 volume-notes
+== modules
+ovd_fwd                49152  0
+vhost_vsock            28672  0
+vsock_loopback         12288  0
+vhost                  69632  1 vhost_vsock
+vmw_vsock_virtio_transport_common    61440  2 vhost_vsock,vsock_loopback
+vsock                  73728  4 vmw_vsock_virtio_transport_common,vhost_vsock,vsock_loopback,ovd_fwd
+e2b939e45cb106448fa4d8f8ca11e52f990bf1127c8af80ed09b2e3c6299f3bc
+active
+== processes (expect no serve, no cloud-hypervisor)
+1718 bash -c cd /srv/vm/e16-capture/attempt-2; date -u +%FT%TZ > 44-reboot-issued.end; echo "ssh returned after reboot; new boot" > 44-reboot-issued.out cat > 50-postreboot.sh <<"EOF" source /srv/vm/e16-capture/attempt-2/env.sh date -u +%FT%TZ; echo "boot_id: $(cat /proc/sys/kernel/random/boot_id)"; uptime -s; uname -r; systemd-detect-virt echo "== /srv/vm mounted"; findmnt /srv/vm echo "== preparation dir present"; ls -la /srv/vm/overdrive-testing/svm-e08 echo "== modules"; lsmod | grep -E "ovd_fwd|vhost_vsock|vsock_loopback"; cat /sys/module/ovd_fwd/version; systemctl is-active overdrive-ovd-fwd.service echo "== processes (expect no serve, no cloud-hypervisor)"; pgrep -af "overdrive serve|^cloud-hypervisor "; echo "pgrep rc=$?" echo "== lvs (volume present; Active column shows inactive after boot?)"; lvs -o lv_name,lv_path,lv_size,lv_active,lv_attr,devices overdrive; echo "lv count: $(lvs --noheadings overdrive | wc -l)" echo "== /dev/mapper"; ls -la /dev/mapper echo "== dmsetup"; dmsetup info -c echo "== vgs / pvs"; vgs overdrive; pvs echo "== io controller"; cat /sys/fs/cgroup/cgroup.subtree_control EOF sudo -n ./cap.sh 50-post-reboot-state bash ./50-postreboot.sh; cat 50-post-reboot-state.out
+pgrep rc=0
+== lvs (volume present; Active column shows inactive after boot?)
+  LV                                   Path                                                LSize Active Attr       Devices          
+  ovd-b360d226078cd1bdec4c03f2945a0930 /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 1.00g active -wi-a----- /dev/nvme1n1p1(0)
+lv count: 1
+== /dev/mapper
+total 0
+drwxr-xr-x  2 root root      80 Dec  2 13:06 .
+drwxr-xr-x 21 root root    4340 Dec  2 13:07 ..
+crw-------  1 root root 10, 236 Dec  2 13:07 control
+lrwxrwxrwx  1 root root       7 Dec  2 13:06 overdrive-ovd--b360d226078cd1bdec4c03f2945a0930 -> ../dm-0
+== dmsetup
+Name                                            Maj Min Stat Open Targ Event  UUID                                                                
+overdrive-ovd--b360d226078cd1bdec4c03f2945a0930 252   0 L--w    0    1      0 LVM-ZodcVAiadlNBBIa9Ck3NKDSTDDszhqIqlTPXbZ3Gr3fXVjmhHQxft4GBC8r8mdMm
+== vgs / pvs
+  VG        #PV #LV #SN Attr   VSize   VFree  
+  overdrive   1   1   0 wz--n- <15.00g <14.00g
+  PV             VG        Fmt  Attr PSize   PFree  
+  /dev/nvme1n1p1 overdrive lvm2 a--  <15.00g <14.00g
+== io controller
+cpu io memory pids

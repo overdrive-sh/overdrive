@@ -1,0 +1,62 @@
+== git rev-parse HEAD
+05c74afb1b3776580d4b0c46ff6d3b1089e00761
+== uname -r
+7.0.0-44-generic
+x86_64
+== systemd-detect-virt
+none
+rc=1
+== lvs overdrive
+lvs rc=0
+== vgs
+  VG        #PV #LV #SN Attr   VSize   VFree  
+  overdrive   1   0   0 wz--n- <15.00g <15.00g
+== /dev/mapper
+total 0
+drwxr-xr-x  2 root root      60 Dec  2 12:39 .
+drwxr-xr-x 20 root root    4300 Dec  2 12:41 ..
+crw-------  1 root root 10, 236 Dec  2 12:41 control
+== processes
+pgrep rc=1
+== lsmod
+ovd_fwd                49152  0
+vhost_vsock            28672  0
+vsock_loopback         12288  0
+vmw_vsock_virtio_transport_common    61440  2 vhost_vsock,vsock_loopback
+vhost                  69632  1 vhost_vsock
+vsock                  73728  4 vmw_vsock_virtio_transport_common,vhost_vsock,vsock_loopback,ovd_fwd
+== ovd_fwd version
+e2b939e45cb106448fa4d8f8ca11e52f990bf1127c8af80ed09b2e3c6299f3bc
+== io controller
+cpu io memory pids
+== mount
+TARGET  SOURCE         FSTYPE OPTIONS
+/srv/vm /dev/nvme0n1p2 xfs    rw,noatime,inode64,logbufs=8,logbsize=32k,sunit=256,swidth=256,noquota
+== pool partition
+NAME        LABEL       PARTLABEL           SIZE FSTYPE
+nvme0n1                                   894.3G 
+├─nvme0n1p1             overdrive-volumes    15G LVM2_member
+└─nvme0n1p2             overdrive-data    879.3G xfs
+nvme1n1                                   894.3G 
+├─nvme1n1p1 UEFI                            512M vfat
+├─nvme1n1p2                                   4G swap
+├─nvme1n1p3 localhost:0                     512M linux_raid_member
+│ └─md0     BOOT                            511M ext4
+└─nvme1n1p4 localhost:1                   860.9G linux_raid_member
+  └─md1     ROOT                          860.7G ext4
+== guest base
+total 26896
+drwxr-xr-x 3 ubuntu root      135 Dec  2 11:09 .
+drwxr-xr-x 6 ubuntu root       74 Dec  2 12:34 ..
+-rw-r--r-- 1 root   root       16 Dec  2 10:54 .kernel-staged-from
+-rw-r--r-- 1 root   root        0 Dec  2 10:04 .provision-lock
+-rw-r--r-- 1 root   root      102 Dec  2 10:54 .rootfs-built-from
+-rw-r--r-- 1 root   root 17357192 Dec  2 10:54 kernel
+drwxr-xr-x 9 root   root      101 Dec  2 10:54 rootfs-stage
+-rw-r--r-- 1 root   root 67108864 Dec  2 10:54 rootfs.ext4
+== keyctl
+/usr/bin/keyctl
+== svm-e08
+ls: cannot access '/srv/vm/overdrive-testing/svm-e08': No such file or directory
+== ovd-fwd unit
+active

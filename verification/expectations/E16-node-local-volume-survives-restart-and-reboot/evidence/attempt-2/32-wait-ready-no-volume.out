@@ -1,0 +1,1661 @@
+--- 2026-12-02T12:57:47Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Pending      0          —                   
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+--- 2026-12-02T12:57:50Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   CleanupPending 0          (c=586,w=local)     
+    network cleanup: pending (lifecycle state: Failed)
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Pending      0          —                   
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+--- 2026-12-02T12:57:53Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   CleanupPending 0          (c=610,w=local)     
+    network cleanup: pending (lifecycle state: Failed)
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Running      0          (c=626,w=local)     
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        47de6b963396f12ec062e3118999f519
+    spiffe_id:     spiffe://overdrive.local/workload/service-vm-e08
+    issuer_serial: 18368df11f7e289c828312216ce334ee
+    not_after:     1796219811.809653321
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+--- 2026-12-02T12:57:56Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Running      0          (c=642,w=local)     
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        a4d93716327f7f06494408ba37e15583
+    spiffe_id:     spiffe://overdrive.local/workload/service-vm-e08
+    issuer_serial: 18368df11f7e289c828312216ce334ee
+    not_after:     1796219814.227662537
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+--- 2026-12-02T12:57:59Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   CleanupPending 0          (c=676,w=local)     
+    network cleanup: pending (lifecycle state: Failed)
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Pending      0          —                   
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+--- 2026-12-02T12:58:02Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:05Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:08Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:11Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:14Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:17Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:20Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:23Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:27Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:30Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:33Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:36Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:39Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:42Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:45Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:48Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:51Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:54Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:58:57Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:00Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:03Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:06Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:09Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:13Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:16Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:19Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:22Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:25Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:28Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:31Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:34Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:37Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:40Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:43Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+--- 2026-12-02T12:59:46Z describe rc=0
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-3   Failed       0          (c=651,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-4   Failed       0          (c=676,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-5   Failed       0          (c=716,w=local)     
+    reason: crashed (exit Some(101), signal None)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.4
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216269285
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216269285
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216271712
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216271723
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216274156
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216274159
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216276558
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216276569
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216278999
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216279005
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1796216281424
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796216281435
+TIMEOUT

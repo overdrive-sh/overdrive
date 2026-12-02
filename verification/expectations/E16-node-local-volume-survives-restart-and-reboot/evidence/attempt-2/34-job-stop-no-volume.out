@@ -1,0 +1,488 @@
+Stopped workload 'service-vm-e08'.
+Endpoint: https://127.0.0.1:7644/
+stop rc=0
+--- 2026-12-02T13:00:22Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:24Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:26Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:28Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:30Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:32Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:35Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:37Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:39Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:41Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:43Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:45Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:47Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:49Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:51Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:53Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:55Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:57Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:00:59Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:01Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:04Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:06Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:08Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:10Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:12Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:14Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:16Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:18Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:20Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:22Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:24Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:26Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:28Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:30Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:32Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:35Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:37Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:39Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:41Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:43Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:45Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:47Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:49Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+--- 2026-12-02T13:01:51Z
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=586,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-1   Failed       0          (c=610,w=local)     
+    reason: crashed (exit Some(101), signal None)
+alloc-service-vm-e08-2   Failed       0          (c=635,w=local)     
+    reason: crashed (exit Some(101), signal None)
+TIMEOUT

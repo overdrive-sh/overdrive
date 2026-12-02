@@ -1,0 +1,49 @@
+Service 'volume-oversized' (kind: Service)
+Spec digest: 9bd97729aa09bdbdde5c3002b9a3ed486f02db9b7bb00ce955272efb3a4cda77
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-volume-oversized-0 Failed       0          (c=360,w=local)     
+    reason: VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free; declare a smaller size, no larger than the free space, or re-provision this node with a larger pool
+    error: workload volume unavailable: InsufficientSpace { needed: VolumeSize(1099511627776000), free: ByteCount(15028191232) }: insufficient volume pool space: needed 1000TiB, free ByteCount(15028191232)
+alloc-volume-oversized-1 Failed       0          (c=364,w=local)     
+    reason: VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free; declare a smaller size, no larger than the free space, or re-provision this node with a larger pool
+    error: workload volume unavailable: InsufficientSpace { needed: VolumeSize(1099511627776000), free: ByteCount(15028191232) }: insufficient volume pool space: needed 1000TiB, free ByteCount(15028191232)
+alloc-volume-oversized-2 Failed       0          (c=378,w=local)     
+    reason: VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free; declare a smaller size, no larger than the free space, or re-provision this node with a larger pool
+    error: workload volume unavailable: InsufficientSpace { needed: VolumeSize(1099511627776000), free: ByteCount(15028191232) }: insufficient volume pool space: needed 1000TiB, free ByteCount(15028191232)
+alloc-volume-oversized-3 Failed       0          (c=384,w=local)     
+    reason: VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free; declare a smaller size, no larger than the free space, or re-provision this node with a larger pool
+    error: workload volume unavailable: InsufficientSpace { needed: VolumeSize(1099511627776000), free: ByteCount(15028191232) }: insufficient volume pool space: needed 1000TiB, free ByteCount(15028191232)
+alloc-volume-oversized-4 Failed       0          (c=390,w=local)     
+    reason: VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free; declare a smaller size, no larger than the free space, or re-provision this node with a larger pool
+    error: workload volume unavailable: InsufficientSpace { needed: VolumeSize(1099511627776000), free: ByteCount(15028191232) }: insufficient volume pool space: needed 1000TiB, free ByteCount(15028191232)
+alloc-volume-oversized-5 Failed       0          (c=399,w=local)     
+    reason: VM volume unavailable: the volume needs 1000TiB but the pool has only 15028191232B free; declare a smaller size, no larger than the free space, or re-provision this node with a larger pool
+    error: workload volume unavailable: InsufficientSpace { needed: VolumeSize(1099511627776000), free: ByteCount(15028191232) }: insufficient volume pool space: needed 1000TiB, free ByteCount(15028191232)
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-oversized-0: 100.95.0.4
+  alloc-volume-oversized-1: 100.95.0.5
+  alloc-volume-oversized-2: 100.95.0.6
+  alloc-volume-oversized-3: 100.95.0.7
+  alloc-volume-oversized-4: 100.95.0.8
+  alloc-volume-oversized-5: 100.95.0.9
+VIP:           10.96.0.3
+Volume  1000TiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+rc=0

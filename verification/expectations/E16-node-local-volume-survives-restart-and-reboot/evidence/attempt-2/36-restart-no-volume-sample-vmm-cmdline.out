@@ -1,0 +1,10 @@
+Resumed workload 'service-vm-e08' (cleared the stop intent and placed a fresh instance).
+Endpoint: https://127.0.0.1:7644/
+restart rc=0
+== distinct cloud-hypervisor command lines observed
+cloud-hypervisor --cpus boot=1 --memory size=134217728 --kernel /run/overdrive/vm/alloc-service-vm-e08-6/kernel --cmdline console=ttyS0 panic=1 root=/dev/vda rw overdrive.transport=vsock2,addr=100.95.0.16,dns=100.95.0.1,launch=51c0248f0d30365afca5fd1f9c6cc9d9,beacon=1234,stream=1240,control=1243 --disk path=/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-service-vm-e08-6.img,image_type=raw --serial file=/run/overdrive/vm/alloc-service-vm-e08-6/console.log --console off --vsock cid=16777232,backend=vhost-kernel --api-socket /run/overdrive/vm/alloc-service-vm-e08-6/api --guest-reset-action exit-vmm --seccomp true --landlock --landlock-rules path=/run/overdrive/vm/alloc-service-vm-e08-6,access=rw
+== count of --disk occurrences per distinct line
+1 --disk flag(s): cloud-hypervisor --cpus boot=1 --memory size=134217728 --ker...
+Stopped workload 'service-vm-e08'.
+Endpoint: https://127.0.0.1:7644/
+stop rc=0

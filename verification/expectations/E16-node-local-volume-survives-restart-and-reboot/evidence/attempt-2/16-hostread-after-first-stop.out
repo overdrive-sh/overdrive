@@ -1,0 +1,11 @@
+device: /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 -> /dev/mapper/overdrive-ovd--b360d226078cd1bdec4c03f2945a0930
+== holders (cloud-hypervisor processes)
+pgrep rc=1
+== fuser
+fuser rc=1
+== dd iflag=direct bs=512 count=16
+dd: IO error: Invalid input
+dd rc=1
+== sha256 of first sector (byte-identity of first record)
+dd: IO error: Invalid input
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -

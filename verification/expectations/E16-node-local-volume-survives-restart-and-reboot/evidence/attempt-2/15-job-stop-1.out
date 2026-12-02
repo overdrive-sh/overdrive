@@ -1,0 +1,26 @@
+Stopped workload 'volume-notes'.
+Endpoint: https://127.0.0.1:7644/
+stop rc=0
+--- 2026-12-02T12:50:54Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     CleanupPending 0          (c=14,w=local)      
+    network cleanup: pending (lifecycle state: Running)
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+--- 2026-12-02T12:50:56Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=97,w=local)      
+    reason: stopped
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+TERMINATED

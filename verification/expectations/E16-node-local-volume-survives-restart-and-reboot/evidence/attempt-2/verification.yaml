@@ -1,0 +1,21 @@
+expectation_id: "E16"
+attempt: 2
+date_utc: "2026-12-02T12:39Z..13:10Z"
+overdrive_sha: "05c74afb1b3776580d4b0c46ff6d3b1089e00761"
+working_tree_dirty: true   # unrelated: modified spike-scratch Cargo.lock + untracked review diffs; see local-dirty-status.txt / local-dirty-diff.patch
+binary_under_test: "target/debug/overdrive built on the box from the capture SHA (01-build.out); sha256 4eaf4cc779f17596d13a50711431aa00c9dc28f6f70589d5194e51bb9d0db229"
+execution_substrate: "native-metal"   # systemd-detect-virt=none, kernel 7.0.0-44-generic x86_64, before and after the reboot
+executed_in_lima: false
+execution_status: "captured"          # all of steps 1-3 ran, including the owner-authorized node reboot
+reboot: "sudo -n systemctl reboot at ~13:04:10Z, owner-authorized; boot_id c4c35ef9-bace-4d8d-bec2-9f48b7beecd0 -> c89e3a70-391d-4ca6-80cd-a85fa9300717"
+sub_claims:
+  node_reboot_survival: "observed: 3 notes before the reboot (host direct-I/O read 51 after reboot, seq=1 sha256 unchanged); after relaunch with no operator step the guest wrote seq=4 prior_verified=3 (58)"
+  describe_volume_line: "observed before and after the reboot: 'Volume  1GiB (guest disk: virtio serial ovd-volume)' (13, 55)"
+  oversized_typed_reason: "observed: InsufficientSpace with needed 1000TiB and free 15028191232B, plus remedy text; LV count unchanged (23, 24)"
+  no_volume_workload: "partially observed: no Volume line, one --disk, LV count unchanged; its guest crash-loops (exit 101), see SUMMARY anomaly 3"
+  host_direct_io_read: "observed 4 times with no VMM holder (python3 O_DIRECT; uutils dd cannot, SUMMARY anomaly 1)"
+  lv_count_exactly_one_every_step: "observed 1 at every lvs record"
+  volume_inactive_after_boot_edge_case: "not exercised: LV was active after boot (SUMMARY anomaly 2)"
+refutations_observed: "none of the README's listed refutations observed"
+status_proposal: "captured / awaiting different-fox review; NOT satisfied"
+anchors: "see ../../README.md (VD-2, VD-8, VD-9)"

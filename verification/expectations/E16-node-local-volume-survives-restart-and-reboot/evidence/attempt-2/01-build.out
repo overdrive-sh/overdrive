@@ -1,0 +1,8 @@
+05c74afb1b3776580d4b0c46ff6d3b1089e00761
+   Compiling overdrive-control-plane v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-control-plane)
+   Compiling overdrive-cli v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.41s
+build rc=0
+-rwxr-xr-x 2 root root 187678696 2026-12-02 12:46:25.859279483 +0000 target/debug/overdrive
+4eaf4cc779f17596d13a50711431aa00c9dc28f6f70589d5194e51bb9d0db229  target/debug/overdrive
+overdrive-cli 0.0.0

@@ -1,0 +1,42 @@
+2026-12-02T12:47:33Z
+depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-44-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-44-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-44-generic: No such file or directory
+prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+prepared node-local volume example materialization at /srv/vm/overdrive-testing/svm-e08
+prepare rc=0
+/srv/vm/overdrive-testing/svm-e08:
+total 32220
+drwx--x--x 6 root   root      173 Dec  2 12:47 .
+drwxr-xr-x 4 ubuntu root      150 Dec  2 12:47 ..
+-rw-r--r-- 1 root   root       17 Dec  2 12:47 .svm-e08-owned
+drwx------ 2 root   root        6 Dec  2 12:47 config
+drwx------ 2 root   root       31 Dec  2 12:47 credentials
+drwx--x--x 2 root   root        6 Dec  2 12:47 data
+-rwxr-xr-x 1 root   root   496248 Dec  2 12:47 e08-client
+-rwxr-xr-x 1 root   root   524928 Dec  2 12:47 e08-server
+-rw-r--r-- 1 root   root 17357192 Dec  2 12:47 kernel
+drwxr-xr-x 2 root   root        6 Dec  2 12:47 mnt
+-rw------- 1 root   root 67108864 Dec  2 12:47 rootfs.ext4
+-rwxr-xr-x 1 root   root   508536 Dec  2 12:47 volume-notes
+
+/srv/vm/overdrive-testing/svm-e08/config:
+total 0
+drwx------ 2 root root   6 Dec  2 12:47 .
+drwx--x--x 6 root root 173 Dec  2 12:47 ..
+
+/srv/vm/overdrive-testing/svm-e08/credentials:
+total 4
+drwx------ 2 root root  31 Dec  2 12:47 .
+drwx--x--x 6 root root 173 Dec  2 12:47 ..
+-r-------- 1 root root  32 Dec  2 12:47 overdrive-ca-root
+
+/srv/vm/overdrive-testing/svm-e08/data:
+total 0
+drwx--x--x 2 root root   6 Dec  2 12:47 .
+drwx--x--x 6 root root 173 Dec  2 12:47 ..
+
+/srv/vm/overdrive-testing/svm-e08/mnt:
+total 0
+drwxr-xr-x 2 root root   6 Dec  2 12:47 .
+drwx--x--x 6 root root 173 Dec  2 12:47 ..

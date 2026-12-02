@@ -1,0 +1,8 @@
+Accepted.
+Workload ID:   service-vm-e08
+Intent key:    workloads/service-vm-e08
+Spec digest:   6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe service-vm-e08
+rc=0

@@ -1,0 +1,20 @@
+device: /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 -> /dev/mapper/overdrive-ovd--b360d226078cd1bdec4c03f2945a0930
+2026-12-02T12:51:33Z
+== holders: cloud-hypervisor processes (expect none)
+7759 bash -c cd /srv/vm/e16-capture/attempt-2; which python3 xfs_io; cat > hostread2.py <<"EOF" import os, mmap, sys, hashlib dev = sys.argv[1] n = 16 * 512 fd = os.open(dev, os.O_RDONLY | os.O_DIRECT)   # direct I/O, no page cache buf = mmap.mmap(-1, n)                          # page-aligned buffer, required by O_DIRECT got = os.preadv(fd, [buf], 0) os.close(fd) data = bytes(buf[:got]) print("O_DIRECT pread bytes:", got) for i in range(0, got, 512):     sec = data[i:i+512]     txt = sec.rstrip(b"\0").decode("ascii", "replace")     if txt:         print("sector %d: %s" % (i // 512, txt))         print("sector %d sha256: %s" % (i // 512, hashlib.sha256(sec).hexdigest())) print("note_count:", sum(1 for i in range(0, got, 512) if data[i:i+15] == b"OVD-VOLUME-NOTE")) EOF cat > hostread.sh <<"EOF" source /srv/vm/e16-capture/attempt-2/env.sh dev=$(lvs --noheadings -o lv_path overdrive | sed "s/^ *//" | head -1); echo "device: $dev -> $(readlink -f $dev)"; date -u +%FT%TZ echo "== holders: cloud-hypervisor processes (expect none)"; pgrep -af cloud-hypervisor; echo "pgrep rc=$?" echo "== fuser (expect none)"; fuser -v "$dev" 2>&1; echo "fuser rc=$?" echo "== dmsetup Open count (expect 0)"; dmsetup info -c --noheadings -o name,open echo "== O_DIRECT read via python3 (aligned mmap buffer)" python3 -I /srv/vm/e16-capture/attempt-2/hostread2.py "$dev"; echo "py rc=$?" echo "== (for the record) dd iflag=direct bs=512 count=16 with uutils dd" dd --version | head -1 dd if="$dev" iflag=direct bs=512 count=16 status=none | tr -d "\000"; echo "dd rc=${PIPESTATUS[0]}" EOF sudo -n ./cap.sh 16-hostread-after-first-stop-r2 bash ./hostread.sh; cat 16-hostread-after-first-stop-r2.out
+pgrep rc=0
+== fuser (expect none)
+fuser rc=1
+== dmsetup Open count (expect 0)
+overdrive-ovd--b360d226078cd1bdec4c03f2945a0930:0
+== O_DIRECT read via python3 (aligned mmap buffer)
+O_DIRECT pread bytes: 8192
+sector 0: OVD-VOLUME-NOTE seq=1 prior_verified=0 uptime_s=0.78
+
+sector 0 sha256: fa0e956a01e5f1156f0f479f590743196931d93590f70ef38625acb07d369694
+note_count: 1
+py rc=0
+== (for the record) dd iflag=direct bs=512 count=16 with uutils dd
+dd (uutils coreutils) 0.10.0
+dd: IO error: Invalid input
+dd rc=1

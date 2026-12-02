@@ -1,0 +1,3 @@
+lines containing ovd-volume: 0
+disk portion of a sampled line:
+--disk path=/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-service-vm-e08-6.img,image_type=raw --serial

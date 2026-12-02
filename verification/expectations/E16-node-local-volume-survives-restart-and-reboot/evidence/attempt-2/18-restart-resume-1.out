@@ -1,0 +1,3 @@
+Resumed workload 'volume-notes' (cleared the stop intent and placed a fresh instance).
+Endpoint: https://127.0.0.1:7644/
+restart rc=0

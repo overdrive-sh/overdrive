@@ -1,0 +1,35 @@
+2026-12-02T13:09:26Z
+removed SVM E08-owned materialization from /srv/vm/overdrive-testing/svm-e08
+cleanup rc=0
+== after cleanup
+ls: cannot access '/srv/vm/overdrive-testing/svm-e08': No such file or directory
+/srv/vm/overdrive-testing/:
+total 26896
+drwxr-xr-x 3 ubuntu root      135 Dec  2 13:09 .
+drwxr-xr-x 6 ubuntu root       74 Dec  2 13:08 ..
+-rw-r--r-- 1 root   root       16 Dec  2 10:54 .kernel-staged-from
+-rw-r--r-- 1 root   root        0 Dec  2 10:04 .provision-lock
+-rw-r--r-- 1 root   root      102 Dec  2 10:54 .rootfs-built-from
+-rw-r--r-- 1 root   root 17357192 Dec  2 10:54 kernel
+drwxr-xr-x 9 root   root      101 Dec  2 10:54 rootfs-stage
+-rw-r--r-- 1 root   root 67108864 Dec  2 10:54 rootfs.ext4
+pgrep rc=1
+cgroup.controllers
+cgroup.events
+cgroup.freeze
+cgroup.kill
+cgroup.max.depth
+cgroup.max.descendants
+cgroup.pressure
+cgroup.procs
+cgroup.stat
+cgroup.stat.local
+vm
+  LV                                   LSize Active Attr      
+  ovd-b360d226078cd1bdec4c03f2945a0930 1.00g active -wi-a-----
+1
+total 0
+drwxr-xr-x  2 root root      80 Dec  2 13:08 .
+drwxr-xr-x 21 root root    4340 Dec  2 13:08 ..
+crw-------  1 root root 10, 236 Dec  2 13:07 control
+lrwxrwxrwx  1 root root       7 Dec  2 13:06 overdrive-ovd--b360d226078cd1bdec4c03f2945a0930 -> ../dm-0

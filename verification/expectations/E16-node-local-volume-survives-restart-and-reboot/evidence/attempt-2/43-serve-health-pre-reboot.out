@@ -1,0 +1,5 @@
+serve log lines: 2921
+2026-12-02T13:04:09Z
+== fail-stop / mismatch / recovery lines in serve log (expect none)
+0
+== serve started: 2026-12-02T12:49:15Z
