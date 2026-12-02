@@ -27,7 +27,10 @@ PROBE_USER="ovdvmm"   # the unprivileged identity the VMM runs as
 # partition labelled POOL_LABEL, one LVM physical volume on it, and the volume
 # group POOL_VG with 4 MiB extents. Overdrive only VERIFIES this at boot; this
 # script is what creates it. The names and the extent size are the contract
-# production reads, so they must match it exactly.
+# production reads, so they must match it exactly. The group is also created with
+# autoactivation OFF: a node-local volume is active only while a VM holds it, so
+# no logical volume may come up on its own at boot (the host's LVM autoactivation
+# would otherwise activate every volume of the group on every boot).
 VOLUME_PARTITION=""   # empty = create nothing; verify only if a pool already exists
 POOL_LABEL="overdrive-volumes"
 POOL_VG="overdrive"
@@ -621,6 +624,12 @@ _pool_lvm() {
 
 _pool_trim() { tr -d '[:space:]'; }
 
+# "enabled" while the group's logical volumes are activated at boot; empty once
+# autoactivation is off.
+_pool_autoactivation() {
+  _pool_lvm vgs --noheadings -o autoactivation "${POOL_VG}" | _pool_trim
+}
+
 # OBSERVE + CONVERGE the partition and the LVM objects on ${POOL_DEVICE}.
 _pool_converge() {
   local name parent number current sig vg other
@@ -694,11 +703,18 @@ _pool_converge() {
   if [ -z "${vg}" ]; then
     # No group yet: a fresh PV, or a run interrupted between pvcreate and vgcreate.
     echo "  creating the volume group ${POOL_VG} (${POOL_EXTENT_BYTES}-byte extents)"
-    _pool_lvm vgcreate --physicalextentsize "${POOL_EXTENT_BYTES}b" "${POOL_VG}" "${POOL_DEVICE}"
+    _pool_lvm vgcreate --physicalextentsize "${POOL_EXTENT_BYTES}b" --setautoactivation n \
+      "${POOL_VG}" "${POOL_DEVICE}"
   elif [ "${vg}" = "${POOL_VG}" ]; then
     # An existing group is never recreated: its logical volumes are workload
     # data. A wrong extent size is reported by the self-test below, not "fixed".
     echo "  volume group ${POOL_VG} already exists — kept"
+    # Autoactivation is a metadata flag, so a group made without it converges in
+    # place (no logical volume is touched or deactivated by it).
+    if [ "$(_pool_autoactivation)" = "enabled" ]; then
+      echo "  turning off autoactivation of ${POOL_VG}"
+      _pool_lvm vgchange --setautoactivation n "${POOL_VG}"
+    fi
   else
     _pool_fatal "${POOL_DEVICE} belongs to the volume group '${vg}', not ${POOL_VG} — refusing to touch it"
   fi
@@ -732,6 +748,9 @@ _pool_verify() {
   [ "${extent}" = "${POOL_EXTENT_BYTES}" ] \
     || _pool_fatal "self-test: ${POOL_VG} has ${extent:-unknown}-byte extents, expected ${POOL_EXTENT_BYTES}; refusing to recreate a group that may hold volumes"
 
+  [ -z "$(_pool_autoactivation)" ] \
+    || _pool_fatal "self-test: ${POOL_VG} has autoactivation enabled, so its volumes would be active after a reboot"
+
   # Unfiltered: no other device may belong to a group of the same name, and the
   # pool partition must be the group's only member.
   pv_lines="$(LVM_SYSTEM_DIR="${POOL_LVM_DIR}" lvm pvs --noheadings -o pv_name,vg_name \
@@ -739,7 +758,7 @@ _pool_verify() {
   [ "$(printf '%s\n' "${pv_lines}" | grep -c .)" -eq 1 ] && [ "$(readlink -f "${pv_lines}")" = "${POOL_DEVICE}" ] \
     || _pool_fatal "self-test: ${POOL_VG} must have exactly the physical volume ${POOL_DEVICE}; found: ${pv_lines:-none}"
 
-  echo "+++ volume pool verified: ${POOL_DEVICE} PARTNAME=${POOL_LABEL}, PV, VG ${POOL_VG} with ${extent}-byte extents"
+  echo "+++ volume pool verified: ${POOL_DEVICE} PARTNAME=${POOL_LABEL}, PV, VG ${POOL_VG} with ${extent}-byte extents, autoactivation off"
 }
 
 POOL_DEVICE=""

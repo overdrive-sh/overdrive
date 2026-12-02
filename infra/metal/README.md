@@ -391,8 +391,16 @@ means "wiped". A partition with any other signature, a group with another name,
 or a group with another extent size stops provisioning with `FATAL` and nothing is
 touched. The self-test at the end fails closed unless exactly one partition has
 `PARTNAME=overdrive-volumes`, it is a physical volume in `overdrive` with 4 MiB
-extents, and it is the group's only member. Without a named partition and without
+extents, it is the group's only member, and autoactivation of the group is off.
+Without a named partition and without
 an existing pool the step is skipped with a warning.
+
+The group is created with autoactivation off (`vgchange --setautoactivation n`,
+a flag in the group's metadata, shown by `vgs -o+autoactivation`), and a rerun
+turns it off on an existing group without touching its logical volumes. The host's
+LVM would otherwise activate every logical volume of the group at each boot; a
+node-local volume must be inactive until a VM claims it, so after a reboot `lvs
+overdrive` shows no `a` in the attribute column of any volume.
 
 LVM runs with a private `LVM_SYSTEM_DIR` and a filter admitting only the pool
 partition, as Overdrive runs it, so the host's `/etc/lvm` is neither read nor written.
