@@ -27,7 +27,7 @@ use overdrive_netlink::NetlinkError;
 
 use crate::action_shim::reclamation::CorruptLeftoverRow;
 
-use overdrive_core::guest_transport::forwarder::{ForwarderError, ForwarderGeneration};
+use overdrive_core::guest_transport::forwarder::ForwarderError;
 
 mod dial;
 pub(crate) mod flow_io;
@@ -359,7 +359,6 @@ pub enum GuestNetworkOperation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuestNetworkFact {
-    Forwarder { generation: ForwarderGeneration, live_pairs: u32, live_watches: u32 },
     FlowListener { port: overdrive_core::vm::config::VsockPort, bound: bool },
     ControlSession { alloc: AllocationId, cid: GuestCid, live: bool },
     AllocationForwarding { alloc: AllocationId, cid: GuestCid, pairs: u32 },

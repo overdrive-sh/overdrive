@@ -8911,12 +8911,11 @@ max }` (D-UP-12, approved 2026-10-14; § *Core vocabulary*).
 `GuestInboundConnect`, `PairAttach`, `PairAbort`, `ForwardingActivate`,
 `ForwardingQuiesce`, `ForwardingRestore`.
 
-**`GuestNetworkFact`:** `Forwarder { generation: ForwarderGeneration, live_pairs: u32, live_watches: u32 }`,
-`FlowListener { port: VsockPort, bound: bool }`,
+**`GuestNetworkFact`:** `FlowListener { port: VsockPort, bound: bool }`,
 `ControlSession { alloc, cid, live: bool }`,
 `AllocationForwarding { alloc, cid, pairs: u32 }`,
 `CleanupComplement`,
-`SharedComponent`.
+`SharedComponent`. (The `Forwarder { generation, live_pairs, live_watches }` fact was removed 2026-11-20, GH #374, with the inventory comparison: nothing constructs it.)
 The attachment cut removes the bridge/TAP scratch facts
 `ScratchCleanupComplement` and `StartupProbe` with their scratch-probe types;
 forwarder-probe mismatches use `ForwarderError::ProbeMismatch` as pinned

@@ -711,8 +711,9 @@ async fn the_forwarder_recovery_ends_streams_then_reopens_the_context() {
 /// the context (`Io`), the owner still ends every stream; the repair's
 /// release of the old context shuts the watched `V_h` both ways, and the
 /// holder — whose own read then returns 0 or fails `ENOTCONN` — still
-/// reports the owner's abort. The repair is driven directly: the audit's
-/// `Forwarder` damage signal is the context's `Io` on `inventory()` alone.
+/// reports the owner's abort. The repair is driven directly, and the failed `abort_all` is a
+/// repair-path stimulus, not a production sequence: the audit's `Forwarder`
+/// damage signal is the context's `Io` on `inventory()` alone.
 ///
 /// CONTRACT_SHAPE: unbounded-preservation.
 #[tokio::test(flavor = "current_thread", start_paused = true)]

@@ -820,7 +820,7 @@ pub mod composed {
     };
     use overdrive_core::guest_transport::wire::{ControlOpen, FlowId, FlowOrigin, FlowRequest};
     use overdrive_core::guest_transport::{
-        GUEST_NODE_GATEWAY, GUEST_NODE_PREFIX, GuestCid, GuestFlowPorts, LaunchToken,
+        GUEST_NODE_GATEWAY, GUEST_NODE_PREFIX, GuestFlowPorts, LaunchToken,
         NodeVsockPortConfig,
     };
     use overdrive_core::id::{AllocationId, NodeId};
@@ -1450,14 +1450,6 @@ pub mod composed {
         ) {
             self.process().io.queue_connection(listener, key, Some(record), Some(physical_launch));
             self.settle().await;
-        }
-
-        /// The Active allocation's CID and launch, if the rig opened one.
-        pub fn active_cid(&self) -> Option<(GuestCid, LaunchToken)> {
-            self.process()
-                .cid
-                .as_ref()
-                .map(|active| (active.plan.assignment().cid(), active.plan.assignment().launch()))
         }
 
         /// The Active allocation's plan, if the rig opened one.
