@@ -1,0 +1,7 @@
+Accepted.
+Workload ID:   volume-notes
+Intent key:    workloads/volume-notes
+Spec digest:   e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe volume-notes

@@ -1,0 +1,15 @@
+Joined session keyring: 753667211
+[2m2026-12-02T10:20:52.060160Z[0m [31mERROR[0m shared guest-network startup probe refused [3mreason[0m[2m=[0m"guest_network.probe" [3mcause[0m[2m=[0mguest flow forwarder operation failed
+Error: 
+   0: [91mfailed to reach overdrive control plane at https://127.0.0.1:7644: guest flow forwarder operation failed
+      hint: check that the server is running and the endpoint is correct[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m238[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+rc=1
+52:1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/dev/ovd_fwd", O_RDWR|O_NONBLOCK|O_CLOEXEC) = 13</dev/ovd_fwd<char 10:264>>
+53:1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/dev/ovd_fwd", O_RDWR|O_NONBLOCK|O_CLOEXEC) = 14</dev/ovd_fwd<char 10:264>>
+54:1459262 ioctl(13</dev/ovd_fwd<char 10:264>>, _IOC(_IOC_READ, 0xb9, 0, 0x4), 0x7ffff79871b4) = 0

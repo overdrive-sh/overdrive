@@ -1,0 +1,12 @@
+2026-12-02T10:16:50Z
+Joined session keyring: 480044758
+[2m2026-12-02T10:16:50.133931Z[0m [31mERROR[0m shared guest-network startup probe refused [3mreason[0m[2m=[0m"guest_network.probe" [3mcause[0m[2m=[0mguest flow forwarder operation failed
+Error: 
+   0: [91mfailed to reach overdrive control plane at https://127.0.0.1:7644: guest flow forwarder operation failed
+      hint: check that the server is running and the endpoint is correct[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m238[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.

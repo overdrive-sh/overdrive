@@ -1,0 +1,1265 @@
+##### poll 2026-12-02T10:24:35Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207074708
+##### poll 2026-12-02T10:24:38Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207077728
+##### poll 2026-12-02T10:24:41Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207080743
+##### poll 2026-12-02T10:24:44Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207083760
+##### poll 2026-12-02T10:24:47Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207086779
+##### poll 2026-12-02T10:24:50Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207089797
+##### poll 2026-12-02T10:24:53Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207092813
+##### poll 2026-12-02T10:24:56Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207096836
+##### poll 2026-12-02T10:24:59Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207099854
+##### poll 2026-12-02T10:25:03Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207102872
+##### poll 2026-12-02T10:25:06Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207105891
+##### poll 2026-12-02T10:25:09Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207108912
+##### poll 2026-12-02T10:25:12Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207111932
+##### poll 2026-12-02T10:25:15Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207114954
+##### poll 2026-12-02T10:25:18Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207117973
+##### poll 2026-12-02T10:25:21Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207120990
+##### poll 2026-12-02T10:25:24Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207124011
+##### poll 2026-12-02T10:25:27Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207127031
+##### poll 2026-12-02T10:25:30Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207130051
+##### poll 2026-12-02T10:25:33Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207133071
+##### poll 2026-12-02T10:25:36Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207136090
+##### poll 2026-12-02T10:25:39Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207139111
+##### poll 2026-12-02T10:25:42Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207142132
+##### poll 2026-12-02T10:25:45Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207145155
+##### poll 2026-12-02T10:25:49Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207148173
+##### poll 2026-12-02T10:25:52Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207151194
+##### poll 2026-12-02T10:25:55Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207154214
+##### poll 2026-12-02T10:25:58Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207157233
+##### poll 2026-12-02T10:26:01Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207160254
+##### poll 2026-12-02T10:26:04Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207164281
+##### poll 2026-12-02T10:26:07Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207167305
+##### poll 2026-12-02T10:26:10Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Terminated   0          (c=1796207072,w=local)
+    reason: stopped (platform reclaimed)
+alloc-volume-notes-1     Running      0          (c=11,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        32fa64a25e579cd0113901b6295e2625
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210611.350061447
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206973706
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796207073700
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796207168312
+##### poll 2026-12-02T10:26:13Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:16Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:19Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:22Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:25Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:28Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:31Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:34Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:37Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:40Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:43Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:46Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:49Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:52Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:55Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:26:58Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:01Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:04Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:07Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:10Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:14Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:17Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:20Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+##### poll 2026-12-02T10:27:23Z
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
+TIMEOUT waiting for ready

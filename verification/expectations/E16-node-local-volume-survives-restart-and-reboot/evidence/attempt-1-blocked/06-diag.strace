@@ -1,0 +1,114 @@
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libsystemd.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libsystemd.so.0.42.0>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libselinux.so.1", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libselinux.so.1>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libgcc_s.so.1>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libm.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libm.so.6>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libpcre2-8.so.0", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libpcre2-8.so.0.14.0>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/proc/filesystems", O_RDONLY|O_CLOEXEC) = 3</proc/filesystems>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/proc/self/maps", O_RDONLY|O_CLOEXEC) = 3</proc/1459262/maps>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/share/coreutils/locales/uucore/en-US.ftl", O_RDONLY|O_CLOEXEC) = 3</usr/share/coreutils/locales/uucore/en-US.ftl>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/share/coreutils/locales/env/en-US.ftl", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+1459262 ioctl(1</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, TCGETS2, 0x7ffff4e9eed0) = -1 ENOTTY (Inappropriate ioctl for device)
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/etc/ld.so.cache", O_RDONLY|O_CLOEXEC) = 3</etc/ld.so.cache>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libgcc_s.so.1>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libm.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libm.so.6>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/usr/lib/x86_64-linux-gnu/libc.so.6", O_RDONLY|O_CLOEXEC) = 3</usr/lib/x86_64-linux-gnu/libc.so.6>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/proc/self/maps", O_RDONLY|O_CLOEXEC) = 3</proc/1459262/maps>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/proc/self/cgroup", O_RDONLY|O_CLOEXEC) = 3</proc/1459262/cgroup>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/user.slice/user-1000.slice/session-314.scope/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/user-1000.slice/session-314.scope/cpu.max>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/user.slice/user-1000.slice/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/user-1000.slice/cpu.max>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/user.slice/cpu.max", O_RDONLY|O_CLOEXEC) = 3</sys/fs/cgroup/user.slice/cpu.max>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/cpu.max", O_RDONLY|O_CLOEXEC) = -1 ENOENT (No such file or directory)
+1459271 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/devices/system/cpu/online", O_RDONLY|O_CLOEXEC) = 9</sys/devices/system/cpu/online>
+1459279 mkdir("/sys/fs/cgroup/.overdrive-probe-54c9a136-a25b-4f08-8420-2f689e5b8303", 0777) = 0
+1459280 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/.overdrive-probe-54c9a136-a25b-4f08-8420-2f689e5b8303/cgroup.subtree_control", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 9</sys/fs/cgroup/.overdrive-probe-54c9a136-a25b-4f08-8420-2f689e5b8303/cgroup.subtree_control>
+1459280 +++ exited with 0 +++
+1459279 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/.overdrive-probe-54c9a136-a25b-4f08-8420-2f689e5b8303/cgroup.subtree_control", O_RDONLY|O_CLOEXEC) = 9</sys/fs/cgroup/.overdrive-probe-54c9a136-a25b-4f08-8420-2f689e5b8303/cgroup.subtree_control>
+1459262 mkdir("/srv/vm/overdrive-testing/svm-e08/data", 0777) = -1 EEXIST (File exists)
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/srv/vm/overdrive-testing/svm-e08/data/intent.redb", O_RDWR|O_CREAT|O_CLOEXEC, 0666) = 9</srv/vm/overdrive-testing/svm-e08/data/intent.redb>
+1459262 mkdir("/srv/vm/overdrive-testing/svm-e08/data/reconcilers", 0777) = -1 EEXIST (File exists)
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/srv/vm/overdrive-testing/svm-e08/data/reconcilers/memory.redb", O_RDWR|O_CREAT|O_CLOEXEC, 0666) = 10</srv/vm/overdrive-testing/svm-e08/data/reconcilers/memory.redb>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/srv/vm/overdrive-testing/svm-e08/data/workflow-journal.redb", O_RDWR|O_CREAT|O_CLOEXEC, 0666) = 11</srv/vm/overdrive-testing/svm-e08/data/workflow-journal.redb>
+1459262 mkdir("/srv/vm/overdrive-testing/svm-e08/data", 0777) = -1 EEXIST (File exists)
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/srv/vm/overdrive-testing/svm-e08/data/observation.redb", O_RDWR|O_CREAT|O_CLOEXEC, 0666) = 12</srv/vm/overdrive-testing/svm-e08/data/observation.redb>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/proc/filesystems", O_RDONLY|O_CLOEXEC) = 13</proc/filesystems>
+1459262 mkdir("/sys/fs/cgroup/overdrive.slice", 0777) = -1 EEXIST (File exists)
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/overdrive.slice/cgroup.subtree_control", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 13</sys/fs/cgroup/overdrive.slice/cgroup.subtree_control>
+1459262 write(13</sys/fs/cgroup/overdrive.slice/cgroup.subtree_control>, "+cpu +memory +io +pids\n", 23) = 23
+1459262 mkdir("/sys/fs/cgroup/overdrive.slice/control-plane.slice", 0777) = -1 EEXIST (File exists)
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/overdrive.slice/control-plane.slice/cgroup.procs", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 13</sys/fs/cgroup/overdrive.slice/control-plane.slice/cgroup.procs>
+1459262 write(13</sys/fs/cgroup/overdrive.slice/control-plane.slice/cgroup.procs>, "1459262\n", 8) = 8
+1459279 mkdir("/sys/fs/cgroup/overdrive.slice/workloads.slice", 0777) = -1 EEXIST (File exists)
+1459281 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/sys/fs/cgroup/overdrive.slice/workloads.slice/cgroup.subtree_control", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0666) = 13</sys/fs/cgroup/overdrive.slice/workloads.slice/cgroup.subtree_control>
+1459281 write(13</sys/fs/cgroup/overdrive.slice/workloads.slice/cgroup.subtree_control>, "+cpu +memory +io +pids\n", 23) = 23
+1459281 +++ exited with 0 +++
+1459279 socket(AF_NETLINK, SOCK_RAW|SOCK_CLOEXEC, NETLINK_ROUTE) = 13<NETLINK:[2840714]>
+1459279 bind(13<NETLINK:[2840714]>, {sa_family=AF_NETLINK, nl_pid=0, nl_groups=00000000}, 12) = 0
+1459279 socket(AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC, 0) = 13<UNIX:[2840715]>
+1459279 ioctl(13<UNIX:[2840715]>, SIOCGIFINDEX, {ifr_name="lo", ifr_ifindex=1}) = 0
+1459279 socket(AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC, 0) = 13<UNIX:[2840716]>
+1459279 ioctl(13<UNIX:[2840716]>, SIOCGIFINDEX, {ifr_name="eno12399np0", ifr_ifindex=2}) = 0
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/dev/ovd_fwd", O_RDWR|O_NONBLOCK|O_CLOEXEC) = 13</dev/ovd_fwd<char 10:264>>
+1459262 openat(AT_FDCWD</home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc>, "/dev/ovd_fwd", O_RDWR|O_NONBLOCK|O_CLOEXEC) = 14</dev/ovd_fwd<char 10:264>>
+1459262 ioctl(13</dev/ovd_fwd<char 10:264>>, _IOC(_IOC_READ, 0xb9, 0, 0x4), 0x7ffff79871b4) = 0
+1459262 socket(AF_VSOCK, SOCK_STREAM|SOCK_CLOEXEC, 0) = 14<socket:[2831929]>
+1459262 bind(14<socket:[2831929]>, {sa_family=AF_VSOCK, svm_cid=VMADDR_CID_LOCAL, svm_port=VMADDR_PORT_ANY, svm_flags=0}, 16) = -1 EADDRNOTAVAIL (Cannot assign requested address)
+1459262 write(1</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\33[2m2026-12-02T10:20:52.060160Z\33[0m \33[31mERROR\33[0m shared guest-network startup "..., 199) = 199
+1459262 write(4<{eventfd-count=0, eventfd-id=2, eventfd-semaphore=0}>, "\1\0\0\0\0\0\0\0", 8) = 8
+1459279 +++ exited with 0 +++
+1459264 +++ exited with 0 +++
+1459267 +++ exited with 0 +++
+1459263 +++ exited with 0 +++
+1459265 +++ exited with 0 +++
+1459266 +++ exited with 0 +++
+1459268 +++ exited with 0 +++
+1459269 +++ exited with 0 +++
+1459270 +++ exited with 0 +++
+1459271 +++ exited with 0 +++
+1459272 +++ exited with 0 +++
+1459274 +++ exited with 0 +++
+1459273 +++ exited with 0 +++
+1459275 +++ exited with 0 +++
+1459276 +++ exited with 0 +++
+1459278 +++ exited with 0 +++
+1459277 +++ exited with 0 +++
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "Error: ", 7) = 7
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\n", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, " ", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, " ", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, " ", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "0", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, ": ", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\33[", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "91", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "m", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "failed to reach overdrive control plane at ", 43) = 43
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "https://127.0.0.1:7644", 22) = 22
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, ": ", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "guest flow forwarder operation failed", 37) = 37
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\n", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "      ", 6) = 6
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "hint: check that the server is running and the endpoint is correct", 66) = 66
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\33[0m", 4) = 4
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\n\n", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "Location:", 9) = 9
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\n", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "   ", 3) = 3
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\33[", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "35", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "m", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "crates/overdrive-cli/src/main.rs", 32) = 32
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\33[0m", 4) = 4
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, ":", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\33[", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "35", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "m", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "238", 3) = 3
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\33[0m", 4) = 4
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\n\n", 2) = 2
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.", 80) = 80
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\n", 1) = 1
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "Run with RUST_BACKTRACE=full to include source snippets.", 56) = 56
+1459262 write(2</srv/vm/e16-capture/06-diagnose-forwarder-open.out>, "\n", 1) = 1
+1459262 +++ exited with 1 +++

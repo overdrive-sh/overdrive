@@ -1,0 +1,25 @@
+##### poll 2026-12-02T10:22:30Z
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Running      0          (c=10,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        5b3082840d411401924c98dac70e4c43
+    spiffe_id:     spiffe://overdrive.local/workload/volume-notes
+    issuer_serial: f06fc28749d67b8d2c05c4a67b9473e1
+    not_after:     1796210482.001148278
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1796206944505
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1796206949540
+READY alloc=alloc-volume-notes-0

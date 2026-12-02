@@ -1,0 +1,10 @@
+scope procs: 0
+rmdir scope rc=0
+rm run dir rc=0
+  LV                                   Active
+  ovd-b360d226078cd1bdec4c03f2945a0930 active
+  Logical volume "ovd-b360d226078cd1bdec4c03f2945a0930" successfully removed.
+lvremove rc=0
+  VG        #PV #LV #SN Attr   VSize   VFree  
+  overdrive   1   0   0 wz--n- <15.00g <15.00g
+(no alloc scopes)

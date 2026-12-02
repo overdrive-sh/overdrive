@@ -1,0 +1,18 @@
+== hypervisor processes before
+(none)
+== serve processes
+(none)
+== run-example.sh cleanup
+removed SVM E08-owned materialization from /srv/vm/overdrive-testing/svm-e08
+cleanup rc=0
+== residue: scopes
+alloc-volume-notes-1.scope
+== residue: run dirs
+alloc-volume-notes-1
+== svm-e08 dir
+ls: cannot access '/srv/vm/overdrive-testing/svm-e08': No such file or directory
+2026-12-02T10:28:23Z
+== lvs overdrive
+  LV                                   Path                                                LSize Active
+  ovd-b360d226078cd1bdec4c03f2945a0930 /dev/overdrive/ovd-b360d226078cd1bdec4c03f2945a0930 1.00g active
+== LV count: 1

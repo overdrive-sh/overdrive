@@ -1,0 +1,57 @@
+== git rev-parse HEAD
+783b2377f49cc19c1cd588d457916059f22fa2ae
+== git status --short
+ M spike-scratch/metal-test-placement-module-guest/increment-a/Cargo.lock
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-05-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-05-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-06-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-06-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-07-01-h4.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-07-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-03.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-04.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-05.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-06.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-07.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-08.diff
+?? docs/research/orchestration/unreapable-workload-at-agent-startup-comprehensive-research.md
+?? spike-scratch/node-local-persistent-volume-a/ch-worktree.gitlink
+?? spike-scratch/node-local-persistent-volume-ch-target/
+?? spike-scratch/node-local-persistent-volume-ch/
+== uname -r
+7.0.0-38-generic
+x86_64
+== systemd-detect-virt
+none
+rc=1
+== lvs overdrive
+== vgs
+  VG        #PV #LV #SN Attr   VSize   VFree  
+  overdrive   1   0   0 wz--n- <15.00g <15.00g
+== lsmod
+ovd_fwd                49152  0
+vhost_vsock            28672  0
+vmw_vsock_virtio_transport_common    61440  1 vhost_vsock
+vhost                  69632  1 vhost_vsock
+vsock                  73728  3 vmw_vsock_virtio_transport_common,vhost_vsock,ovd_fwd
+== mounts
+TARGET  SOURCE         FSTYPE OPTIONS
+/srv/vm /dev/nvme1n1p2 xfs    rw,noatime,inode64,logbufs=8,logbsize=32k,sunit=256,swidth=256,noquota
+== ls guest base
+total 26856
+drwxr-xr-x 3 ubuntu root      135 Dec  2 10:04 .
+drwxr-xr-x 5 ubuntu root       63 Dec  2 10:11 ..
+-rw-r--r-- 1 root   root       16 Dec  2 10:04 .kernel-staged-from
+-rw-r--r-- 1 root   root        0 Dec  2 10:04 .provision-lock
+-rw-r--r-- 1 root   root      102 Dec  2 10:04 .rootfs-built-from
+-rw-r--r-- 1 root   root 17320328 Dec  2 10:04 kernel
+drwxr-xr-x 9 root   root      101 Dec  2 10:04 rootfs-stage
+-rw-r--r-- 1 root   root 67108864 Dec  2 10:04 rootfs.ext4
+== keyctl
+/usr/bin/keyctl
+== ls /srv/vm/overdrive-testing/svm-e08
+ls: cannot access '/srv/vm/overdrive-testing/svm-e08': No such file or directory
+== binary before build
+-rwxr-x--- 2 root root 189007304 2026-12-01 23:37:33.166505589 +0000 target/debug/overdrive

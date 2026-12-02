@@ -1,0 +1,20 @@
+ M spike-scratch/metal-test-placement-module-guest/increment-a/Cargo.lock
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-05-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-05-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-06-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-06-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-07-01-h4.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-07-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-01.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-02.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-03.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-04.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-05.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-06.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-07.diff
+?? docs/feature/node-local-persistent-volume/deliver/reviews/slice-09-08.diff
+?? docs/research/orchestration/unreapable-workload-at-agent-startup-comprehensive-research.md
+?? spike-scratch/node-local-persistent-volume-a/ch-worktree.gitlink
+?? spike-scratch/node-local-persistent-volume-ch-target/
+?? spike-scratch/node-local-persistent-volume-ch/
+?? verification/expectations/E16-node-local-volume-survives-restart-and-reboot/evidence/

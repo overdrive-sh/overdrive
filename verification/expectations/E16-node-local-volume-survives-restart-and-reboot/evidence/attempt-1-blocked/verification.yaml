@@ -1,0 +1,17 @@
+expectation_id: "E16"
+attempt: 1
+date_utc: "2026-12-02T10:10Z..10:29Z"
+overdrive_sha: "783b2377f49cc19c1cd588d457916059f22fa2ae"
+working_tree_dirty: true   # unrelated: modified spike-scratch Cargo.lock + untracked review diffs; see local-dirty-status.txt / local-dirty-diff.patch; box tree identical (00-preflight.out)
+binary_under_test: "target/debug/overdrive built from the capture SHA on the box (01-build.out); sha256 4150841b38604c92c12a2540bd50e3470bf87354e0da9c0fd72d649bbca73b95"
+execution_substrate: "native-metal"   # systemd-detect-virt=none, kernel 7.0.0-38-generic x86_64 (00-preflight.out)
+executed_in_lima: false
+execution_status: "blocked"           # NOT succeeded; capture stopped before the reboot step
+sub_claims:
+  node_reboot_survival: "not-attempted (no reboot performed: serve fail-stops on its own within ~1-2 min of boot, see SUMMARY.md)"
+  describe_volume_line: "observed once pre-reboot (12-wait-ready-first-start.out)"
+  oversized_typed_reason: "not-attempted"
+  no_volume_workload: "not-attempted"
+  host_direct_io_read: "observed once (18-host-read-volume-after-failstop.out)"
+status_proposal: "pending (claim not captured); no verdict. NOT satisfied."
+anchors: "see ../../README.md (VD-2, VD-8, VD-9)"

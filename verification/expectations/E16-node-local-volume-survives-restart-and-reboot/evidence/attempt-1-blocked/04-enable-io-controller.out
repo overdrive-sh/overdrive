@@ -1,0 +1,4 @@
+BEFORE root subtree_control: cpu memory pids
+write rc=0
+AFTER  root subtree_control: cpu io memory pids
+overdrive.slice controllers: cpu io memory pids

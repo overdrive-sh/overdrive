@@ -1,0 +1,8 @@
+BEFORE: 0 vsock_loopback loaded
+insmod /lib/modules/7.0.0-38-generic/kernel/net/vmw_vsock/vsock_loopback.ko.zst 
+modprobe rc=0
+vsock_loopback         12288  0
+vhost_vsock            28672  0
+vmw_vsock_virtio_transport_common    61440  2 vhost_vsock,vsock_loopback
+vhost                  69632  1 vhost_vsock
+vsock                  73728  4 vmw_vsock_virtio_transport_common,vhost_vsock,vsock_loopback,ovd_fwd

@@ -1,0 +1,13 @@
+2026-12-02T10:15:16Z
+Joined session keyring: 898738423
+Error: 
+   0: [91mfailed to reach overdrive control plane at https://127.0.0.1:7644: cgroup `subtree_control` write failed: No such file or directory (os error 2)
+
+      Try: inspect cgroupfs delegation for the enclosing slice — the pre-flight passed, so this is typically a runtime divergence (a systemd unit replaced the slice between pre-flight and bootstrap, or a concurrent operator action removed delegation).
+      hint: check that the server is running and the endpoint is correct[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m238[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.

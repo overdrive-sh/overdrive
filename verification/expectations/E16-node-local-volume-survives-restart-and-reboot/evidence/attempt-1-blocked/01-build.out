@@ -1,0 +1,31 @@
+783b2377f49cc19c1cd588d457916059f22fa2ae
+   Compiling ring v0.17.14
+   Compiling overdrive-core v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-core)
+   Compiling rustix v1.1.4
+   Compiling tower v0.5.3
+   Compiling rtnetlink v0.23.0
+   Compiling overdrive-dataplane v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-dataplane)
+   Compiling axum v0.7.9
+   Compiling tower-http v0.6.8
+   Compiling rustls v0.23.39
+   Compiling rustls-webpki v0.103.13
+   Compiling rcgen v0.14.8
+   Compiling utoipa-axum v0.1.3
+   Compiling tokio-rustls v0.26.4
+   Compiling hyper-rustls v0.27.9
+   Compiling axum-server v0.7.3
+   Compiling reqwest v0.12.28
+   Compiling overdrive-host v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-host)
+   Compiling overdrive-netlink v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-netlink)
+   Compiling overdrive-reconcilers v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-reconcilers)
+   Compiling overdrive-fwd v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-fwd)
+   Compiling overdrive-store-local v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-store-local)
+   Compiling overdrive-gateway v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-gateway)
+   Compiling overdrive-worker v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-worker)
+   Compiling overdrive-control-plane v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-control-plane)
+   Compiling overdrive-cli v0.0.0 (/home/ubuntu/overdrive-worktrees/9d340a8ca57d5ca89b626cece0d62d03770aa9cd213856dc63ec27e31d3a81cc/crates/overdrive-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 34.67s
+build rc=0
+-rwxr-xr-x 2 root root 187682240 2026-12-02 10:12:18.587178036 +0000 target/debug/overdrive
+4150841b38604c92c12a2540bd50e3470bf87354e0da9c0fd72d649bbca73b95  target/debug/overdrive
+overdrive-cli 0.0.0

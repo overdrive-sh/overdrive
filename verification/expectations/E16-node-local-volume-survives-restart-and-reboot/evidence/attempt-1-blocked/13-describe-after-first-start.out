@@ -1,0 +1,13 @@
+Error: could not reach the control plane at https://127.0.0.1:7644/.
+Cause: could not connect to server.
+The endpoint is unreachable. Try one of:
+  1. Verify the endpoint in `~/.overdrive/config` is correct (check the port and scheme).
+  2. Start the control plane: `overdrive serve --bind <addr>`.
+Error: 
+   0: [91mworkload describe failed[0m
+
+Location:
+   [35mcrates/overdrive-cli/src/main.rs[0m:[35m198[0m
+
+Backtrace omitted. Run with RUST_BACKTRACE=1 environment variable to display it.
+Run with RUST_BACKTRACE=full to include source snippets.
