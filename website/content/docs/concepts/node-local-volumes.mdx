@@ -18,7 +18,7 @@ size = "40GiB"
 
 The guest gets the volume as a second virtio block disk, after the rootfs. The disk carries the virtio serial `ovd-volume`. Where the guest runs udev, the disk appears as `/dev/disk/by-id/virtio-ovd-volume`. Without udev, it is the second virtio disk, `/dev/vdb`.
 
-Overdrive never formats the volume. The guest owns the filesystem and creates it on first use, or uses the raw device directly. A guest flush becomes an `fsync` on the volume's device on the host. The attachment is write-back with direct I/O on the host, so the VMM's writes do not count against the allocation's `memory.max`.
+Overdrive never formats the volume. The guest owns the filesystem and creates it on first use, or uses the raw device directly. A guest flush becomes an `fsync` on the volume's device on the host. Cloud Hypervisor opens the volume with direct I/O, so guest writes bypass the host page cache. The workload's memory is its guest RAM, which counts in the allocation's `memory.current`. Its disk traffic shows in the allocation's `io.stat` under the volume's device-mapper device.
 
 A workload that declares a volume must declare `replicas = 1`, because a volume has one writer. [Reference: `[vm.volume]`](/docs/reference/workload-spec#vmvolume) lists the accepted sizes.
 
