@@ -1,6 +1,6 @@
 # E16 — a VM workload's node-local volume keeps its data through a node reboot, and `describe` shows the volume and a typed reason when the pool is too small
 
-**Surface:** E (end-to-end) and O (operator CLI) · **KPI:** — · **Status:** `pending` (claim authored; no evidence captured)
+**Surface:** E (end-to-end) and O (operator CLI) · **KPI:** — · **Status:** `satisfied` at examples/infra SHA `f71e70bf0cfccf51be9fcbeab62490ff3871c808` with the `overdrive` binary built at `05c74afb1b3776580d4b0c46ff6d3b1089e00761` (no crate changed between them), native metal, kernel 7.0.0-44-generic: `evidence/attempt-3/`, reviewed in `evidence/attempt-3/REVIEW.md`
 
 - Anchor: VD-2 — the volume belongs to the workload and outlives stop and restart (`docs/product/architecture/adr-0311-a-volume-belongs-to-its-workload-and-outlives-stop-and-restart.md`; `docs/feature/node-local-persistent-volume/feature-delta.md` § Slice and decision index)
 - Anchor: VD-8 — a replacement waits for the volume claim to clear (30 s), not for process exit (`docs/product/architecture/adr-0317-a-replacement-waits-for-the-volume-claim-not-for-the-vmm-process.md`)
@@ -44,14 +44,18 @@ need a reboot and can be captured before sub-claim 1 is authorised; an unauthori
 ## Edge cases the capture must include
 
 - The workload is running when the node reboots (its intent still says run): the volume is inactive after the boot, and the
-  relaunch `serve` makes activates it with no operator step.
+  relaunch `serve` makes activates it with no operator step. The volume is inactive after a boot only because node
+  provisioning turns LVM autoactivation off for the `overdrive` group (`infra/metal/provision.sh`, f71e70bf0); a host that
+  autoactivates volume groups never exercises the activation (attempt 2).
 - The volume is larger than the guest's first write: the data written is a few records, not the whole device, so the claim
   does not rest on a zero-filled device reading back as zero.
 - The oversized example spec is deployed beside the first workload: the first workload's notes and `describe` are unchanged
   by the refusal, and the pool gains no logical volume for the oversized one.
 - A workload declared **without** `[vm.volume]` (any existing example Service, for instance
   `examples/service-kind-vm-workloads/service.toml`, which shares the preparation directory and so is deployed after the
-  volume example's workloads are stopped, not beside them) behaves as before: no second disk, no volume line in `describe`.
+  volume example's workloads are stopped, not beside them) launches and runs stably with no second disk and no volume line in
+  `describe`. No run from before the feature was captured, so this records its behaviour with the feature present, not a
+  comparison with a baseline.
 
 ## Non-effects (what must not happen)
 
@@ -101,5 +105,6 @@ Evidence is captured after the feature is delivered, against the built `overdriv
 implementation author, then reviewed by a different reviewer (`.claude/rules/verification.md` § "The different fox audit").
 A native-metal capture runs `cargo xtask metal run --exclusive -- env KEY=VALUE ... verification/harness/run-expectation.sh <ID>`
 with the reboot authorisation above. The deployed specs are the ones checked in under `examples/node-local-volume/`, pinned
-by the capture's recorded SHA; the example deploys successfully only once the volume launch path is delivered. This file carries no `verification.yaml`,
-no `evidence/` and no `satisfied` status.
+by the capture's recorded SHA; the example deploys successfully only once the volume launch path is delivered. The captures are under `evidence/`:
+attempt 1 was blocked by a false forwarder-audit fail-stop (GH #374), attempt 2 left two edge cases open (`attempt-2/REVIEW.md`),
+attempt 3 satisfies the claim (`attempt-3/REVIEW.md`).
