@@ -747,16 +747,37 @@ fn prepare_volume_pool_disk(target_dir: &Path) -> Result<PathBuf> {
         "attaching the pool partition to a loop device",
     )?;
     let device = LoopDevice(String::from_utf8_lossy(&attached.stdout).trim().to_owned());
+    // The template's volume group is named `overdrive`, as in the guest, and the lane host may
+    // carry a real one: `vgcreate` refuses a name whose `<dev dir>/<vg>` already exists
+    // ("/dev/overdrive: already exists in filesystem"). Everything `lvm` writes outside the image
+    // therefore goes under the private `lvm_dir`: the system directory, the device-node directory
+    // (nothing is activated, so it stays empty), the lock directory (never the host's
+    // `V_overdrive` lock), the run directory (else `vgcreate` leaves a `pvs_online` record of the
+    // loop device in the host's `/run/lvm`), and no metadata backup. The filter admits only the
+    // loop device.
+    let dev_dir = lvm_dir.path().join("dev");
+    let lock_dir = lvm_dir.path().join("lock");
+    let run_dir = lvm_dir.path().join("run");
+    for private in [&dev_dir, &lock_dir, &run_dir] {
+        std::fs::create_dir_all(private)
+            .wrap_err_with(|| format!("creating {}", private.display()))?;
+    }
     let config = format!(
-        "devices {{ filter = [ \"a|^{}$|\", \"r|.*|\" ] use_devicesfile = 0 }} activation {{ udev_sync = 0 udev_rules = 0 monitoring = 0 }}",
-        device.0
+        "devices {{ dir = \"{}\" scan = [ \"/dev\" ] filter = [ \"a|^{}$|\", \"r|.*|\" ] use_devicesfile = 0 }} \
+         activation {{ udev_sync = 0 udev_rules = 0 monitoring = 0 }} \
+         backup {{ backup = 0 archive = 0 }} \
+         global {{ locking_dir = \"{}\" use_lvmpolld = 0 }}",
+        dev_dir.display(),
+        device.0,
+        lock_dir.display()
     );
     let lvm = |args: &[&str], what: &str| {
         run_step(
             Command::new("lvm")
                 .args(args)
                 .args(["--config", &config])
-                .env("LVM_SYSTEM_DIR", lvm_dir.path()),
+                .env("LVM_SYSTEM_DIR", lvm_dir.path())
+                .env("LVM_RUN_DIR", &run_dir),
             what,
         )
     };
