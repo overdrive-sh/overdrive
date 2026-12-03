@@ -240,11 +240,7 @@ pub const RECORDED_MODULES_DIR: &str = "/var/lib/overdrive-metal/modules";
 /// # Errors
 ///
 /// A write or rename that fails on a host that has `base`.
-pub fn record_loaded_module(
-    base: &Path,
-    release: &str,
-    image: &[u8],
-) -> Result<Option<PathBuf>> {
+pub fn record_loaded_module(base: &Path, release: &str, image: &[u8]) -> Result<Option<PathBuf>> {
     use std::io::Write;
 
     if !base.is_dir() {
