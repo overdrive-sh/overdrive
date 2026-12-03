@@ -14,7 +14,7 @@
 
 #![allow(clippy::doc_markdown, reason = "the CONTRACT_SHAPE line is machine-read verbatim")]
 
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -123,6 +123,40 @@ fn an_inactive_volume_is_activated_by_ensure_and_reads_not_found_until_then() {
         let again = backing.ensure(&w, gib(1)).await.expect("ensure activates");
         assert_eq!(device, again);
         assert_eq!(logical_volumes().len(), 1, "reactivation creates nothing");
+        assert_eq!(backing.claim_state(&w).await.expect("claim"), ClaimState::Free);
+    });
+}
+
+/// `ensure` decides a volume exists from `lvm`'s report, never from a device node: a node left behind
+/// by a removed volume (the dm device is gone, the node file is not, as when `lvremove` runs with
+/// `udev_rules=1` over a node `udev_rules=0` created) is not the volume. `ensure` creates the volume
+/// again and the claim then succeeds, where a node-presence check returned the dead node and the
+/// claim failed `ENXIO`.
+/// CONTRACT_SHAPE: bounded-change.
+#[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
+#[test]
+fn a_stale_device_node_is_not_the_volume_and_ensure_creates_it_again() {
+    runtime().block_on(async {
+        let backing =
+            probed_backing("a_stale_device_node_is_not_the_volume_and_ensure_creates_it_again")
+                .await;
+        let w = workload("dev-box");
+        let device = backing.ensure(&w, gib(1)).await.expect("ensure");
+        let node_device = std::fs::metadata(&device).expect("the active node").rdev();
+        let name = logical_volumes().remove(0);
+        lvm_ok(&["lvremove", "-f", &format!("overdrive/{name}")]);
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &device,
+            rustix::fs::FileType::BlockDevice,
+            rustix::fs::Mode::from_raw_mode(0o600),
+            node_device,
+        )
+        .expect("leave the node behind");
+        assert!(logical_volumes().is_empty(), "the volume is gone, only its node is left");
+        let again = backing.ensure(&w, gib(1)).await.expect("ensure creates the missing volume");
+        assert_eq!(device, again);
+        assert_eq!(logical_volumes(), vec![name], "the volume was created again");
         assert_eq!(backing.claim_state(&w).await.expect("claim"), ClaimState::Free);
     });
 }

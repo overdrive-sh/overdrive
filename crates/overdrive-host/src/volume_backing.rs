@@ -290,14 +290,6 @@ impl LvmVolumeBacking {
     }
 }
 
-/// Whether the device-mapper node exists. The presence check is part of the activate step, so a
-/// stat error is reported under [`VolumeOperation::Activate`].
-async fn node_exists(node: &Path) -> Result<bool, VolumeBackingError> {
-    tokio::fs::try_exists(node)
-        .await
-        .map_err(|source| pool_command(VolumeOperation::Activate, source))
-}
-
 #[async_trait]
 impl VolumeBacking for LvmVolumeBacking {
     async fn ensure(
@@ -308,9 +300,11 @@ impl VolumeBacking for LvmVolumeBacking {
         let deadline = Instant::now() + ENSURE_DEADLINE;
         let name = volume_name(workload);
         let node = device_node(&name);
-        if node_exists(&node).await? {
-            return Ok(node);
-        }
+        // `lvm`'s report is the only observation of whether the volume exists. A device node is
+        // not: it can outlive its volume (the dm device is gone, the node file is not, when a
+        // removal ran with `udev_rules=1` over a node `udev_rules=0` created), and `claim_state`
+        // then opens a dead node and fails `ENXIO`. `lvchange -ay` on an active volume is a no-op,
+        // so every call activates and the node is always the one `lvm` just reported.
         if !self.volume_names(deadline).await?.contains(&name) {
             self.create(workload, &name, size, deadline).await?;
         }
