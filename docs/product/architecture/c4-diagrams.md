@@ -5,6 +5,43 @@ This file collects per-phase / per-feature C4 diagrams referenced from
 snapshot of the system at the close of a feature; superseded sections
 remain for traceability.
 
+## Workload deletion (GH #211, accepted 2026-12-06)
+
+**Accepted** (ADR-0381 to ADR-0389; [feature delta](../../feature/workload-deletion/feature-delta.md)). Level 1 and level 2.
+
+```mermaid
+C4Context
+  title System Context - workload deletion
+  Person(operator, "Operator", "Retires a workload and, on request, its volume")
+  System(overdrive, "Overdrive node", "Runs workloads; owns addresses, dataplane and the volume pool")
+  Rel(operator, overdrive, "Asks to delete a workload on")
+```
+
+```mermaid
+C4Container
+  title Container Diagram - workload deletion
+  Person(operator, "Operator")
+  Container(cli, "overdrive workload delete", "Rust CLI", "Sends the delete, streams progress")
+  Container(api, "Operator API", "axum", "DELETE /v1/workloads/id; guarded lifecycle transactions")
+  ContainerDb(intent, "IntentStore", "redb", "Head, revision rows, declaration")
+  Container(wl, "WorkloadLifecycle", "Reconciler", "Deleting branch: ends allocations, plans teardown, completes last")
+  Container(svc, "ServiceLifecycle and ServiceMapHydrator", "Reconcilers", "Empty the backend row and purge the dataplane")
+  Container(shim, "Action shim", "Rust", "Executes releases, volume reclaim and completion")
+  Container(alloc, "VIP and frontend allocators", "Rust", "Report held or free")
+  Container(pool, "VolumeBacking", "LVM adapter", "presence, reclaim: claim, zero, remove")
+  ContainerDb(obs, "ObservationStore", "redb", "alloc_status, service_backends rows")
+  Rel(operator, cli, "Runs")
+  Rel(cli, api, "Sends the delete to")
+  Rel(api, intent, "Appends the deletion revision to")
+  Rel(wl, intent, "Reads the head and declaration from")
+  Rel(wl, obs, "Reads in-scope rows from")
+  Rel(wl, shim, "Emits stop, release, reclaim and completion actions to")
+  Rel(svc, obs, "Writes the empty backend row to")
+  Rel(shim, alloc, "Releases addresses in")
+  Rel(shim, pool, "Reclaims the volume through")
+  Rel(shim, intent, "Commits the completion transaction to")
+```
+
 ## Operator TCP tunnel (GH #381, design approved)
 
 **Accepted by the user 2026-11-29** (ADR-0372 to ADR-0379; [feature delta](../../feature/operator-tcp-tunnel/feature-delta.md)). Level 1 and level 2 only.

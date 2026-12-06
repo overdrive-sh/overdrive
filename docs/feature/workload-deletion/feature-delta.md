@@ -70,7 +70,7 @@ Verdict: **removes** (the delete must), **already** (the existing alloc-stop pat
 
 | Artifact | Created / read at | Today on intent withdrawal | Verdict |
 |---|---|---|---|
-| `workloads/<id>` body, `current` pointer, `revisions/<hash>` rows | `submit_workload` `put_if_absent` (`handlers.rs:~540`); revision rows and pointer are #180 items 1-3, built here | body never deleted | **changes** (S01): delete appends a deletion revision and points `current` at it; history kept under a fixed retention bound (D10) |
+| `workloads/<id>` body, `current` pointer, `revisions/<hash>` rows | `submit_workload` `put_if_absent` (`handlers.rs:~540`); revision rows and pointer are #397 (split from #180 items 1–3), built here | body never deleted | **changes** (S01): delete appends a deletion revision and points `current` at it; history kept under a fixed retention bound (D10) |
 | `workloads/<id>/stop` | `stop_workload` (`aggregate/mod.rs:1770`) | cleared only by `restart` (`handlers.rs:1024`); a stale one would pre-stop a fresh deploy | **removes** (S01, S02) |
 | `workloads/<id>/kind` | submit (`handlers.rs:508`; key `:1811`) | never deleted; an absent kind defaults to Service (`workload_lifecycle.rs:~573`) | **removes** (S01) |
 | `workloads/<id>/generation` (restart) | `restart` `IncrementU64` (`:1789`) | never deleted; monotone by design | **open** OQ5: DESIGN reconciles with the new spec generation |
@@ -95,7 +95,7 @@ Verdict: **removes** (the delete must), **already** (the existing alloc-stop pat
 
 ## `[REF]` Scope assessment: PASS with a flag
 
-6 stories, 5 bounded contexts touched (operator CLI/HTTP, intent store and workload lifecycle, service dataplane and allocators, volume backing, observation store), effort roughly 11 to 13 days across six slices. Oversized signals met: 1 (more than 3 contexts), because the work is cross-cutting by construction; the story count and the walking-skeleton integration points (CLI, route, intent store, reconciler) are under the thresholds. The volume object was already split out into its own feature (#396, R2); splitting the rest by outcome would break D2 (full deletion), so it stays one feature cut into six production-drivable slices. Slice 01 grew (revision history substrate, #180 items 1-3, is its carrier) to about 3 days, the top of the bound; slice 03 (volume erase) carries a Quint obligation. DESIGN may split either, which this wave would accept.
+6 stories, 5 bounded contexts touched (operator CLI/HTTP, intent store and workload lifecycle, service dataplane and allocators, volume backing, observation store), effort roughly 11 to 13 days across six slices. Oversized signals met: 1 (more than 3 contexts), because the work is cross-cutting by construction; the story count and the walking-skeleton integration points (CLI, route, intent store, reconciler) are under the thresholds. The volume object was already split out into its own feature (#396, R2); splitting the rest by outcome would break D2 (full deletion), so it stays one feature cut into six production-drivable slices. Slice 01 grew (revision history substrate, #397 (split from #180 items 1–3), is its carrier) to about 3 days, the top of the bound; slice 03 (volume erase) carries a Quint obligation. DESIGN may split either, which this wave would accept.
 
 ## `[REF]` Decisions (user rulings, 2026-12-06: all decided)
 
@@ -174,7 +174,7 @@ Scenario: Other workloads are untouched
 - [ ] Another workload's allocations, VIP, mesh name and volume are unchanged (D13).
 - [ ] Driven through real `serve` + `deploy` + the verb, no test-installed state (D12).
 
-**Technical notes:** builds #180 items 1-3 (revision rows, `current` pointer, spec `generation`); the GC branch today stops Running rows only. After the history retention bound a deleted id may read as unknown. **Dependencies:** none unmet. **KPIs:** K1, K4.
+**Technical notes:** builds #397 (split from #180 items 1–3) (revision rows, `current` pointer, spec `generation`); the GC branch today stops Running rows only. After the history retention bound a deleted id may read as unknown. **Dependencies:** none unmet. **KPIs:** K1, K4.
 
 ### US-WD-2: Reuse the id after a delete as a first deploy
 
@@ -522,9 +522,9 @@ Closed by the rulings (not DESIGN questions any more): the verb, the data-loss a
 - **OQ9. Audit record.** Shape and bound of the deletion audit record, designed with #265; the `unattributed` actor until #81. Authority itself (#81) is a recorded limitation, not designed here.
 - **OQ10. History retention.** The fixed retention bound for revisions and how a deleted workload reads once its deletion revision is evicted (#180 owns the tunable knob).
 
-## `[REF]` Scope limitations (proposals; no issue created)
+## `[REF]` Scope limitations (DISCUSS inventory; the DESIGN table below supersedes it)
 
-Each limitation names where it is pinned and the existing issue that tracks it. Existing numbers are cited from the issue files in `.context/`; confirm each with `gh issue view <N> --comments` at DESIGN (this run had no shell).
+Each limitation names where it is pinned and the existing issue that tracks it.
 
 | Limitation | Where pinned | Issue |
 |---|---|---|
@@ -540,7 +540,7 @@ Each limitation names where it is pinned and the existing issue that tracks it. 
 | Observation rows of deleted workloads are not reclaimed | D15 | #320, #337 (open) |
 | Withdrawing one exposure while the Service runs | Out of scope | #380 (open) |
 
-No new issue is proposed: each limitation above already has one (#396, #180, #265 named by the rulings; confirm each with `gh issue view <N> --comments` at DESIGN). Proposed housekeeping, for the user: a comment on #211 recording the source corrections table (its text predates `/v1/workloads`, R-76 and ADR-0322), and a check of the "ADR-0220" citations in #320 and #337.
+Each limitation above has an issue. DESIGN adds #397 (split from #180) and #398 (stuck delete, no volume pool); see the DESIGN limitations table. Proposed housekeeping, for the user: a comment on #211 recording the source corrections table (its text predates `/v1/workloads`, R-76 and ADR-0322), and a check of the "ADR-0220" citations in #320 and #337.
 
 ## `[REF]` Definition of Done (9 items)
 
@@ -578,3 +578,287 @@ No new issue is proposed: each limitation above already has one (#396, #180, #26
 - Scope Assessment: PASS with a cross-cutting flag.
 - Upstream changes: none (no DISCOVER/DIVERGE). Source corrections above are corrections to the issue text, not to a prior wave.
 - Risks: no validated job (minted from issue and code); the #320 boundary (observation rows left in place, D15); a volume stranded if a user bypasses the refusal (none known; #396 lifts it deliberately); erase time for large volumes; a delete interrupted at any stage (D11); J-OPS-003's text still names #211 as the unserved verb and is unchanged.
+
+---
+
+# DESIGN (Morgan, 2026-12-06) — decisions DD-1 to DD-9 accepted
+
+> Status: **Accepted (2026-12-06, user approval of DD-1 to DD-9)**. Paradigm: object-oriented, ports-and-adapters (CLAUDE.md). Style: the existing modular monolith; this design adds no crate and no process. ADRs 0381-0389 each record one decision; this section pins the interface contracts they link to.
+
+## `[REF]` User approval
+
+**User approval (2026-12-06): DD-1 to DD-9 approved as recommended** (ADR-0381 to ADR-0389 and the DD-9 interface contract). Rulings:
+
+- **DD-7:** the persistent `reclaiming` marker from #211's entry contract E2 is dropped. Approved deviation from E2 (see Changed assumptions).
+- **DD-9:** both small additions are kept: `tunnel_workload` refuses a Deleting id, and the gateway answers `ServiceAbsent` for a head that is not `Declared`. The US-WD-1 acceptance criterion "`overdrive job list` no longer lists it" is struck (`job list` is unwired); see Changed assumptions.
+- **V-WD-1** (`BLKZEROOUT` throughput): skipped; it affects only how long Deleting lasts.
+- **Issues:** #180 was split; its items 1 to 3 are now **#397**. New issue **#398** ("Cancel or force a workload delete that cannot complete (stuck volume erase, no volume pool)") covers the stuck-delete and `PoolUnavailable` limitations. History retention fixed at 12: #180 (the operator knob), already tracked.
+
+## `[REF]` Premise re-check against the code (design.md § "Ground the premise")
+
+Every state the design handles has a production producer: `POST /v1/workloads`, `stop_workload`, `restart_workload`, the new `DELETE /v1/workloads/:id` and the `WorkloadLifecycle` tick (see the premise table above). Findings that change the DISCUSS inputs:
+
+| DISCUSS statement | Code today | Effect on the design |
+|---|---|---|
+| "`overdrive job list` no longer lists it" (US-WD-1 AC, UAT, elevator pitch) | `JobCommand::List` is declared and **not wired**; there is no list route (`main.rs` falls to "command not yet wired"; `lib.rs:5100-5110`) | The AC cannot be checked. Struck (user approval, DD-9). No list verb is added. |
+| "`workloads/<id>/kind` read by teardown" | An absent kind reads as Service (`workload_lifecycle.rs` `read_workload_kind`) and submit writes body then kind as two operations | DD-2 makes create one guarded transaction, which also closes a partial-create window that today misreads a Job as a Service. |
+| "VIP release needs the digest, which `read_job` zeroes" | `read_job` returns `None` for the digest exactly when the body is absent; no production code withdraws a body | Under DD-1 the body stays until completion, so the digest is always readable while a release is owed. |
+| "ServiceLifecycle hydrates empty for a withdrawn workload" | True only if the body is absent | Under DD-1 the body is present throughout Deleting, so `ServiceLifecycle` and `ServiceMapHydrator` purge through their existing stop path; only a new fact set (below) is added. |
+| Lane exclusivity | `LaneTable` is keyed by `TargetResource` alone (`reconciler_runtime.rs:175-196`), not by (reconciler, target) | A second reconciler on `workload/<id>` would replace WL's lane token and break `supersede_lane`. Rejected alternative in DD-5. |
+
+## `[REF]` Design decisions (accepted 2026-12-06; each is one ADR)
+
+| ID | Decision | ADR | Alternatives rejected |
+|---|---|---|---|
+| DD-1 | A workload's lifecycle is an **immutable revision lineage plus a head** (`workloads/<id>/current`, `workloads/<id>/revisions/<hash>`); phases `Declared / Deleting / Deleted`. The head persists as a tombstone; history rows are bounded (12). **The declaration (body and live siblings) stays through Deleting and is removed with the head's move to `Deleted`**, the last step (its own ADR, 0389). | 0381, 0389 | Remove the body at delete (every reader needs a withdrawn-spec fallback; OQ1 pain); a bare `deleting` sentinel with no lineage (contradicts R4) |
+| DD-2 | Lifecycle transitions are **conditional transactions**: `TxnOp::Require { key, expected }` aborts the whole batch with `TxnOutcome::Conflict`. Create, stop, restart, delete and completion each carry a `Require` on the head. | 0382 | In-process per-workload mutex (breaks under the HA store); stamping `/stop` with an incarnation (leaves strays) |
+| DD-3 | **Two counters stay two**: the spec generation (head, one per revision) and the restart generation (`/generation`, ADR-0073). `/generation` is removed at completion and restarts at 0 for a new incarnation; allocation ledgers are keyed by allocation id, so no regression is observable. | 0383 | Fold restart into the head now (rewrites the accepted restart path); never delete `/generation` (violates D10) |
+| DD-4 | **Incarnation = `{ id, alloc_floor }` in the head.** A row belongs to the current incarnation iff its allocation index is at or above the floor; completion raises the floor above every row of the deleted incarnation. Views are inert (alloc-keyed), not reset or deleted; no row is deleted. | 0384 | `incarnation` field on `AllocStatusRow` and every row family (envelope bump, stamping at every writer); reset or delete Views (needs a pruning mechanism nobody calls) |
+| DD-5 | **`WorkloadLifecycle` drives teardown** in a Deleting branch (pure planner `plan_teardown`), stages decided from observed state, ending in `Action::CompleteWorkloadDeletion`. Pending launches end through the existing lane supersession; Pending/Draining rows are waited on, not stopped. | 0385 | A new `workload-deletion` reconciler (lane clobber on the shared target; a second allocation authority) |
+| DD-6 | **Address release is decided from allocator state**, retried with pacing until the allocator reports free: VIP (digest = `spec_digest` of the declared revision's intent), and the service frontend (frontend `F` and listener facts together, one new action, after the dataplane purge). `released_for_deletion` and `service_vip_release_emission` are deleted. | 0386 | Keep an act-once View marker (the defect #211 names); persist `F` (not needed: rebuilt from the body, which still exists) |
+| DD-7 | **Volume erase** through two new `VolumeBacking` methods (`presence`, `reclaim`): activate if inactive, take the kernel exclusive claim, zero the whole device, release, `lvremove`. **No persistent `reclaiming` marker** (the one deviation from the literal E2 text, below). The `--volumes` request lives in the deletion revision; without it a workload that declares a volume is refused. | 0387 | A `reclaiming` LV tag with an `ensure` refusal (guards an unreachable state); a `VolumeStatus` observation row and `volume-lifecycle` reconciler (ADR-0318's kept shape: two more owners for no reachable failure) |
+| DD-8 | The **deletion audit record is the `DeletionRequested` revision** (actor `Unattributed`, request time, `--volumes`, the declared revision) plus the head's `deleted_at`, retained under the history bound, fields chosen to be the #265 occurrence payload. | 0388 | A separate audit key family now (second bounded store with the same facts); wait for #265 (R4 requires the record now) |
+| DD-9 | **Wire and CLI surface**: `DELETE /v1/workloads/:id?volumes=bool`; outcomes `Accepted / AlreadyDeleting / AlreadyDeleted`; NDJSON progress; `lifecycle` on the alloc-status response so a deleted workload describes as deleted (200), never 404; 409 `workload_deleting` and `volume_requires_flag`. | none (interface contract, below) | 404 for Deleted; a separate "describe deleted" route |
+
+### Changed assumptions (design.md: state meanings)
+
+| Superseded text | Now |
+|---|---|
+| D10 / US-WD-1 AC: "delete removes the non-revision live keys" at the delete call | The live keys (body, `/stop`, `/kind`, `/generation`, any other sibling) are removed in the **completion** transaction, decided structurally by `IntentKey::is_lineage_key`. During Deleting they remain, so every existing reader keeps working and the id stays held. E1 ("intent removed only after the node reports the volume removed") is now literally true. |
+| D6 / E2: "mark the volume `reclaiming` before erasing" | No persistent marker (DD-7). The failure E2's marker guarded (a surviving writer attaching a half-erased volume) is closed by E3, by the kernel claim held across the zero pass, and by boot reclamation preceding any tick (A3, A4). Approved deviation from E2 (user ruling 2026-12-06, DD-7). |
+| D15: "incarnation id scopes observation rows and Views" | The scope is the head's alloc floor (DD-4); Views need no scoping because their entries are keyed by allocation id. |
+| ADR-0073 / the DISCUSS inventory: `workloads/<id>/generation` is "monotone by design, never deleted" | The restart counter is removed with the other live siblings in the completion transaction and starts at 0 for a new incarnation (DD-3). Nothing reads an old value: the ledgers it is compared with are keyed by allocation id. The "never deleted" sentence in `rust.md` § key-prefix precedent describes the pre-deletion system. |
+| US-WD-1 AC "`overdrive job list` no longer lists it" | Struck: not measurable, the verb is unwired (user ruling 2026-12-06, DD-9). |
+
+## `[REF]` Reuse Analysis (default EXTEND)
+
+Contract shape per component: **P** pure (return-only), **B** bounded-change (declared mutation set), **U** unbounded-preservation must return a plan.
+
+| Existing component | Overlap | Verdict | Justification and contract |
+|---|---|---|---|
+| `IntentStore::txn` / `TxnOp` (`intent_store.rs:77-135`) | atomic multi-key writes | **EXTEND** (`Require`) | `Put/Delete/IncrementU64` cannot express check-and-act across keys (`rust.md` § atomic). **B**: no write if any `Require` fails. Assertion: concurrency acceptance test on `LocalIntentStore` (N racing transitions, exactly one commits). |
+| `IntentKey`, `scan_workload_intents` (`aggregate/mod.rs:1712-1930`) | key family | **EXTEND** | Adds head/revision constructors and `is_lineage_key`. The canonical classifier already excludes `/`-bearing suffixes, so `current` and `revisions/*` are invisible to every scan. |
+| `WorkloadIntent` codec (`archive_for_store`, `spec_digest`) | spec bytes, digest | **REUSE** | The Declared revision stores the archived intent; the allocator digest is `spec_digest` of that intent. The revision's own key hash is a different value (below). |
+| `WorkloadLifecycle` (`workload_lifecycle.rs`) | allocation ending, GC branch, VIP release gate | **EXTEND** | Deleting branch + planner; removes `service_vip_release_emission` and `released_for_deletion`; scopes rows by the floor. **P**: `reconcile` stays pure; `plan_teardown` is pure. |
+| `ServiceLifecycle`, `ServiceMapHydrator` | backend row purge, dataplane purge | **REUSE** (+ one EXTEND) | The stop path already purges once allocations end, because the body stays (DD-1). EXTEND: hydrator `managed_targets` enumerates `service_backends` rows only while a listener fact exists, so evicted services stop producing a `desired.unresolvable_proto` warning each pass. |
+| `PersistentServiceVipAllocator::release`, `Action::ReleaseServiceVip` | VIP release | **REUSE** | Idempotent durable delete; only the emitter changes (DD-6). |
+| `FrontendAddrAllocator::release`, `ListenerFactStore::remove_workload` | in-memory releases, no production caller | **EXTEND** (executors + actions) | Idempotent in-memory removes; one action (`ReleaseServiceFrontend`) so the planner stays pure. |
+| `VolumeBacking` / `LvmVolumeBacking` / `SimVolumeBacking` | volume port | **EXTEND** | Adds `presence`, `reclaim`; the `lvs`/`run_until` plumbing, the `O_EXCL` claim open and the dm-node derivation are reused. |
+| `VmDriver::attach_volume` | launch-path claim wait | **REUSE** | Untouched. No launch is planned while Deleting. |
+| `submit/stop/restart/alloc_status` handlers | lifecycle entry points | **EXTEND** | Guarded transactions, the Deleting refusal, `lifecycle` field. |
+| `supersede_workload_lane` | cancel an in-flight launch | **REUSE** | The delete handler calls it exactly as stop and restart do. |
+| Boot reclamation (`vm_reclamation_boot`) | ends `Pending` rows (`LaunchLostWithControlPlane`), kills stray VMMs | **REUSE** | Runs before the convergence loop (`lib.rs` boot order); the Deleting branch relies on it (A4). |
+| `ObservationStore` | rows | **REUSE, unchanged** | No delete method is added (D15; #320 owns reclaim). |
+| `ViewStore::delete` | prune a retired View | **not used** | Views are inert (DD-4); no caller is created. |
+| New reconciler `workload-deletion` | teardown owner | **REJECTED** | "No existing alternative" does not hold: WL already owns allocation ending and the lane. A new reconciler on `workload/<id>` clobbers WL's lane token; on another target namespace it needs a new canonical prefix and would still read WL's rows. |
+| New `VolumeStatus` row + `volume-lifecycle` reconciler (ADR-0318's kept shape) | volume state | **REJECTED** | The pool's own report (`lvs`) is the only truth about the volume (volume feature-delta); a row would be a second copy. |
+| `AllocationId` suffix grammar | attempt index | **EXTEND** | `alloc_attempt_index` moves from the reconciler crate to `AllocationId::attempt_index` so every reader applies one floor predicate. |
+
+## `[REF]` Contract shapes and the D13 oracle
+
+| Component | Shape | Declared mutation set (universe) and assertion |
+|---|---|---|
+| Lifecycle handlers (submit, stop, restart, delete) | **B** | Each transition's writes are the row in the head-transition table; universe = every key under `workloads/<this id>/` plus this id's allocator entries; assertion = key-set diff after each call equals the table row. |
+| `plan_teardown`, `remaining_stages` | **P** | return-only; property tests (idempotent re-plan, no re-emission of a satisfied stage). |
+| `ReleaseServiceVip`, `ReleaseServiceFrontend` executors | **B** | remove this workload's VIP entry / `F` / listener facts only; universe = all allocator entries and facts; assertion = set difference is exactly this workload's. |
+| `ReclaimWorkloadVolume` / `VolumeBacking::reclaim` | **B** | one logical volume (`ovd-<hash(id)>`); universe = every LV in the pool; assertion = LV list diff is that one name (Tier-3 `lvs`; `SimVolumeBacking` pool map in Tier 1). |
+| `CompleteWorkloadDeletion` executor | **B** | writes the head; deletes the body and non-lineage siblings of this id; evicts revision rows of this id only; universe = the intent store; assertion = key diff limited to `workloads/<this id>/…`. |
+| `ServiceLifecycle`, hydrator | unchanged shapes | the hydrator's `managed_targets` change is a read. |
+| Read ports (`VolumeFacts`, `FrontendAddrView`, existing views) | **P** (no write method) | n/a |
+
+**D13 (deleting one workload touches nothing owned by another)** is an unbounded-preservation property: universe = every other workload's head, body, siblings, revision rows, allocator entries, listener facts, `F`, dataplane entries, in-scope observation rows, and every LV other than this workload's. Oracle: a two-workload production-composition test (`run_server`, deploy two Services, one with a volume, delete one) asserts before/after set equality over that universe at each stage and at completion (Tier 1 through the ports; Tier 3 adds `lvs` and `bpftool map dump`).
+
+## `[REF]` Interface contracts (pinned; internal structure is the crafter's)
+
+### Lineage types (`overdrive-core`, new module `aggregate::lineage`)
+
+```
+IntentKey::for_workload_head(&WorkloadId) -> IntentKey                  // workloads/<id>/current
+IntentKey::for_workload_revision(&WorkloadId, &ContentHash) -> IntentKey // workloads/<id>/revisions/<lowercase hex>
+IntentKey::workload_revision_prefix(&WorkloadId) -> IntentKey           // workloads/<id>/revisions/
+IntentKey::is_lineage_key(&self) -> bool    // true for `current` and `revisions/*` under workloads/<id>/; false for the body and every other sibling
+
+pub struct AllocFloor(u32);                  // newtype; Display/FromStr/serde per rust.md
+impl AllocFloor { pub const ZERO: Self; pub fn owns(&self, id: &AllocationId) -> bool;
+                  pub fn raised_above(self, rows: impl Iterator<Item=&AllocationId>) -> Self }
+impl AllocationId { pub fn attempt_index(&self) -> Option<u32> }          // the `alloc-<workload>-<N>` suffix
+
+pub struct Incarnation { pub id: u64, pub alloc_floor: AllocFloor }
+pub enum LifecyclePhase { Declared, Deleting, Deleted { deleted_at: UnixInstant } }   // as_str on the enum
+pub struct WorkloadHead { pub generation: u64, pub revision: ContentHash,
+                          pub phase: LifecyclePhase, pub incarnation: Incarnation }
+pub enum WorkloadRevisionBody {
+    Declared { intent: Bytes },                                           // WorkloadIntent::archive_for_store output
+    DeletionRequested { declared: ContentHash, request: DeletionRequest },   // `declared` = the Declared revision's key hash
+}
+pub struct WorkloadRevision { pub generation: u64, pub body: WorkloadRevisionBody }
+pub struct DeletionRequest { pub actor: DeletionActor, pub requested_at: UnixInstant, pub volumes: bool }
+#[non_exhaustive] pub enum DeletionActor { Unattributed }                 // #81 adds the attributed variant
+pub const WORKLOAD_REVISION_RETENTION: usize = 12;                        // #180 owns the tunable
+```
+
+Persistence: head and revision are rkyv-persisted, each in a `VersionedEnvelope` (ADR-0048, V1, golden-bytes fixture each); the head's `generation` is monotone for the life of the id (the head is never evicted). **Revision identity:** a revision's key hash is the SHA-256 of its own archived `WorkloadRevision` bytes (generation included), so two Declared revisions of byte-identical specs (delete, then redeploy the same file) are distinct rows and a row is never rewritten. The VIP digest is `spec_digest` of the Declared revision's intent, read from that row (the body holds the same intent). Eviction removes the lowest-generation rows beyond the bound in the same transaction as any append (create, delete and completion alike); it never removes the row the head names or the Declared revision a `DeletionRequested` row names. Pre-existing bodies without a head are not supported: the single-cut greenfield rule applies (delete the data directory), as for rkyv envelopes.
+
+Behavior contract (head transitions; every one is one `txn` led by `Require { head key, expected: <bytes read> }`):
+
+| Transition | Writes (same txn) | Precondition |
+|---|---|---|
+| create (no head) | body, kind, head `{generation 1, phase Declared, incarnation {id 1, floor ZERO}}`, Declared revision | `Require(head == None)` |
+| create (head Deleted) | body, kind, head `{generation+1, Declared, incarnation {id generation+1, floor = head's floor}}`, Declared revision, eviction beyond the bound | `Require(head == read bytes)` |
+| same bytes, head Declared | none (`Unchanged`) | |
+| other spec, head Declared | none (409 `conflict`, as today) | |
+| submit, stop, restart, tunnel, head Deleting or Deleted | none (409 `workload_deleting` while Deleting; stop/restart/tunnel on Deleted answer 404 `not_found`, as for any undeclared id) | |
+| delete (head Declared) | `DeletionRequested` revision, head `{generation+1, revision = the deletion revision's hash, Deleting, same incarnation}`, eviction beyond the bound | `Require(head == read bytes)` |
+| delete (head Deleting) | none (`AlreadyDeleting`, whatever `volumes` the repeat carries; the first request's value stands and is reported) | |
+| delete (head Deleted) | none (`AlreadyDeleted`) | |
+| stop (head Declared) | `/stop` | `Require(head == read bytes)`, `Require(/stop == None)`; `/stop` present at the read decides `AlreadyStopped` with no transaction; a `Conflict` re-reads and re-decides, so two concurrent stops report `Stopped` once |
+| restart (head Declared) | as today (`IncrementU64` `/generation`, delete `/stop`) | additionally `Require(head == read bytes)` |
+| complete (head Deleting) | head `{generation+1, revision unchanged (still the deletion revision), Deleted { deleted_at }, incarnation {same id, floor raised}}`, delete body and every non-lineage sibling of the id (scan classified by `is_lineage_key`), eviction beyond the bound | `Require(head == read bytes)` |
+
+`TxnOp::Require { key: Bytes, expected: Option<Bytes> }`: every `Require` is evaluated against the state visible when the write transaction begins, before any write; one failure returns `Ok(TxnOutcome::Conflict)` with no write and no watch event. An empty-batch `Require` set commits as before. Callers never retry blindly: on `Conflict` the handler re-reads and re-decides (a second conflict returns 409 `conflict`). The `txn` rustdoc and the restart handler's "no Conflict path" comment change with it. This is the first producer of `TxnOutcome::Conflict` (ADR-0073 noted it unproduced).
+
+### Actions (`overdrive-core::reconcilers::Action`, three new variants)
+
+```
+ReleaseServiceFrontend { workload_id: WorkloadId, correlation: CorrelationKey }   // FrontendAddrAllocator::release(<id>.svc...) and ListenerFactStore::remove_workload; both in-memory, idempotent
+ReclaimWorkloadVolume  { workload_id: WorkloadId, correlation: CorrelationKey }   // VolumeBacking::reclaim
+CompleteWorkloadDeletion { workload_id: WorkloadId, deletion: ContentHash, correlation: CorrelationKey }
+```
+`Action::ReleaseServiceVip { spec_digest, correlation }` is unchanged. `CompleteWorkloadDeletion` executor: read the head; if phase is not Deleting or `head.revision != deletion`, no-op `Ok`; otherwise compute `next floor = floor.raised_above(rows of this workload)` from the observation store at execution time and commit the completion transaction. It re-checks only the head, by design (nothing re-acquires while Deleting; every stage was re-decided on the tick that emitted it). Correlation keys derive from `(workload, deletion hash, purpose)` so a re-emitted action is the same effect.
+
+### `VolumeBacking` additions (`overdrive-core::traits::volume_backing`)
+
+```
+enum VolumePresence { Absent, Present, PoolUnavailable }
+trait VolumeFacts { async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError>; }   // read-only hydration port
+trait VolumeBacking: VolumeFacts { /* ensure, claim_state as today */
+    async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError>; }
+VolumeBackingError::Held { workload }     // new variant: the kernel claim is held by another opener
+VolumeOperation::{Zero, Remove}           // new variants (appended)
+```
+Contract. `presence`: from the pool's own report (`lvs`), never a device node; a present-but-inactive volume is `Present`; `PoolUnavailable` is returned only by the unit `NoVolumePool` composed when no pool partition is found (so a node without a pool never reports a volume `Absent` that it cannot see). `reclaim` (idempotent; the one volume's blocks only): preconditions none beyond the pool being composed; **postcondition on `Ok`: the volume is absent from the pool's report and every block of the extents it held read zero before the extents were released**. Edge cases: absent → `Ok`, no effect; present-inactive → activated first; the exclusive claim held by anyone else → `Err(Held)` with no zeroing and no removal; a failed lvm step → `Err(PoolCommand { operation })`; a crash at any point leaves the volume present (or absent) and the next call restarts from the beginning (the whole device is re-zeroed; no progress is persisted). Observable invariants: no extent is released unzeroed; the claim is held from before the first zero range until after the last; while it is held no other opener can open the device exclusively (K1). `SimVolumeBacking` models presence, the claim holder, a dirty/zero flag per volume and removal; the paired Tier-3 test proves the host adapter reports the same facts. `VolumeFacts` is implemented by both adapters and by a unit `NoVolumePool` (always `PoolUnavailable`, never `Absent`) when no pool is composed. A planner property test and the Tier-1 production-composition test cover: spec declares a volume, `--volumes` given, no pool composed, so the stage never satisfies and the workload never completes.
+
+Mechanism bound (kernel facts, `path:line @ v7.0`, read in `vendors/linux`): the host adapter opens the dm node `O_RDWR|O_EXCL` (`block/fops.c:656-659,682-683`, `block/bdev.c:558-568,608-610`: a second exclusive open gets `EBUSY`), zeroes with `BLKZEROOUT` in bounded ranges (`block/ioctl.c:224-251`: needs write mode, 512-byte alignment, passes `NOUNMAP|KILLABLE`, no `NOFALLBACK`; `block/blk-lib.c:285-289,312-324`: falls back to explicit zero-page writes, so success means every byte of the range reads zero; `dm-linear.c:61-64` forwards write-zeroes), releases the fd, then `lvremove -f` (`drivers/md/dm.c:371-372`, `dm-ioctl.c:998-1010`: a dm device with `open_count > 0` is not removed, `EBUSY`; a concurrent probe can briefly hold it, so `Err` is retried by the planner's pacing, never by an in-adapter loop). Each lvm command has its own deadline (the existing `run_until`); a zero range is one blocking ioctl and carries none; the whole erase has no wall bound by design (it is size-proportional). Bound and exposure: a hung block device, an undrained dead-VMM claim or a persistent lvm failure leaves the id in Deleting at stage `ErasingVolume`, visible in describe and in the stream; there is no cancel or force path (the appliance has no operator, and a forced removal would break the zero-before-release postcondition). It is the existing "a hung lvm command is not aborted" exposure plus a new limitation, tracked as #398. Shutdown cancels at a range boundary (cooperative flag; `rust.md` § abort) and the next boot re-runs `reclaim` from the start.
+
+### Hydration ports (`HydrationContext`, two new read-only ports; each has a `Sim`/in-memory impl)
+
+```
+trait FrontendAddrView { fn frontend_of(&self, name: &MeshServiceName) -> Option<Ipv4Addr>; }  // impl on FrontendAddrAllocator (in-memory, deterministic: the real type serves DST)
+volumes: &dyn VolumeFacts
+```
+Existing ports reused as read inputs: `ServiceVipView::assigned_vip(digest)`, `ListenerFacts::fact_for(service_id)`, `ProgrammedServiceView::programmed_fingerprint(frontend)`, `ObservationStore::{alloc_status_rows, service_backends_rows}`.
+
+### The Deleting branch of `WorkloadLifecycle` (behavior; the planner is internal)
+
+`hydrate_desired` reads the head. Phase `Deleting` hydrates `desired.job = None` (the workload is withdrawn for placement: nothing is placed, nothing restarts, the budget is untouched) and carries the `DeletionRequest` and the declared spec (kind, listeners, declared volume, digest). `hydrate_actual` filters this workload's rows with `head.incarnation.alloc_floor.owns` and reads the facts below. `reconcile` emits, in this order of prerequisites, and every emission is re-decided each tick from observed state (nothing persists "done"):
+
+| Stage | Satisfied when (observed) | Emits while unsatisfied | Prerequisite |
+|---|---|---|---|
+| `EndingAllocations` | no in-scope row is `Pending`, `Running` or `Draining` | `StopAllocation { Stopped{SystemGc} }` for each `Running` row (the existing GC arm). `Pending` and `Draining` rows emit nothing: a `Pending` row ends through lane supersession or boot reclamation, a `Draining` row through the worker | none |
+| `PurgingService` (Service kind) | for every declared listener's `ServiceId`: the `service_backends` row is absent or has no backends, **and** `programmed_fingerprint` is `None` | nothing (`ServiceLifecycle` and `ServiceMapHydrator` converge; WL waits) | `EndingAllocations` |
+| `ReleasingAddresses` | `fact_for` is `None` for every listener, `frontend_of(<id>.svc…)` is `None`, `assigned_vip(digest)` is `None` | `ReleaseServiceFrontend` (while a fact or `F` is held), `ReleaseServiceVip` (while the VIP is held) | `PurgingService` |
+| `ErasingVolume` (applies iff `request.volumes` and the declared spec declares a volume) | `presence == Absent` | `ReclaimWorkloadVolume` while `Present`; nothing for `PoolUnavailable` (the stage stays unsatisfied: a workload whose volume the node cannot see is never completed) | `EndingAllocations` |
+| completion | all applicable stages satisfied | `CompleteWorkloadDeletion { deletion }` | all |
+
+Pacing (inputs only): for the stages that emit an action the View carries `attempts` and `last_attempt_at` per action; the retry deadline `last_attempt_at + backoff_for_attempt(attempts)` is recomputed each tick and `next_evaluation_at` returns it, so a failing allocator write or reclaim is not re-emitted at tick cadence. The stages that only wait (`EndingAllocations`, `PurgingService`, the erase while a claim is held) are woken by the existing `AllocStatus` interest and otherwise by the 30 s resync pass (ADR-0084): each such stage can add up to one resync period (30 s) of latency; no new timer or poll is added. No View field records "released" or "erased". `managed_targets` keeps a workload whose head is `Deleting`; it drops a workload whose head is `Deleted` from the rows-derived half. `interests()` is unchanged. The pure function `remaining_stages(&DeletionFacts, &DeletionRequest) -> Vec<TeardownStage>` is the single decider of "what is left" for both the planner and the describe/stream surfaces.
+
+### Operator surface (DD-9)
+
+```
+DELETE /v1/workloads/:id?volumes=<bool>           (default false)
+  Accept: application/json  -> DeleteWorkloadResponse { workload_id, outcome: DeleteOutcome, volumes: bool, routes: Vec<String> }
+  Accept: application/x-ndjson -> stream of DeleteEvent (tag "event", snake_case):
+      accepted { workload_id, volumes, routes }
+      progress { remaining: Vec<TeardownStage> }       // on every change; the same value describe shows
+      deleted  { workload_id }                          // terminal
+DeleteOutcome   { Accepted, AlreadyDeleting, AlreadyDeleted }
+TeardownStage   { EndingAllocations, PurgingService, ReleasingAddresses, ErasingVolume }
+```
+`volumes` in the response is the value recorded by the first accepted request. Errors (kebab/snake codes in `ErrorBody.error`): 404 `not_found` (never declared; the message lists the declared ids); 409 `volume_requires_flag` (declared volume, no `volumes=true`; the message names `--volumes`); 409 `workload_deleting` (submit, stop, restart and tunnel on a Deleting id; carries whether the volume is still being erased); 409 `conflict` (a second lifecycle conflict); 400 malformed id. A repeat delete never errors on a differing `volumes`. `routes` lists every Route whose `service_listener.service` is this workload, read from the `public-ingress/route-set` row; none is withdrawn (R3). Disconnecting from the stream never cancels the delete.
+
+`GET /v1/allocs?job=<id>` gains `lifecycle: WorkloadLifecycleBody` (tag `state`, snake_case): `declared`; `deleting { requested_at, volumes, remaining: Vec<TeardownStage> }`; `deleted { deleted_at }`. For a Deleted workload the call returns 200 with that body and no rows (the head, not the body, answers the call), instead of 404; a never-declared id still returns 404. `GET /v1/workloads/:id` is unchanged (Deleting returns the spec; Deleted returns 404 `not_found`).
+
+CLI: `overdrive workload delete <id> [--volumes] [--detach]` (new `WorkloadCommand::Delete`); `ApiClient::delete_workload`, `delete_workload_streaming`; `render::workload_delete_*`; exit status non-zero for every error above.
+
+### Other consumers of a Deleting workload (part of DD-9, approved; each prevents a reachable failure)
+
+`tunnel_workload` refuses a Deleting id (409 `workload_deleting`) instead of opening a session into a VM being killed. The public-ingress frontend resolver (`gateway/frontend.rs` `IntentServiceFrontendResolver`) answers `ServiceAbsent` for a workload whose head is not `Declared`, so new connections are refused cleanly during Deleting instead of reaching a purged VIP and, after release, `ServiceVipUnavailable`. Route admission is unchanged (R3 leaves Routes declared; the resolver already answers `ServiceAbsent`). `GET /v1/workloads/:id` still returns the spec while Deleting.
+
+### Allocation-id scope for every reader
+
+One accessor in `overdrive-core` returns a workload's in-scope `alloc_status` rows: it takes the id's head and filters through `head.incarnation.alloc_floor.owns`. Every site that selects rows by workload id uses it: WL and `ServiceLifecycle` hydration, the `alloc_status` handler and its `restart_budget_from_rows`, `tunnel_workload`, `tunnel/select.rs`, `streaming.rs` (deploy streams must not replay an old incarnation's terminal rows), `svid_lifecycle` and `vm_reclamation` (terminal-only after completion; they gain the accessor with the rest so no raw workload filter remains). A reader that filters `alloc_status_rows()` by `workload_id` directly is a review rejection. `mint_alloc_id` numbering is `max(floor, in-scope row index + 1, issued-ledger index + 1)`, so a minted id is never below the floor.
+
+## `[REF]` Lifecycle Gate Ownership
+
+| Signal or state | Owning component | Promise it makes | Inputs that may gate it | States it must not gate |
+|---|---|---|---|---|
+| head phase `Deleting` | delete handler (one guarded txn) | the id is withdrawn from placement and held against redeploy | the delete request; head `Declared` | allocation `Running`/`Ready` of this workload (it keeps running until WL stops it); any other workload |
+| allocation ended (`Terminated` rows only) | `WorkloadLifecycle` + worker | no VMM or launch of this incarnation remains | stop/supersession, boot reclamation | volume `presence`, address state |
+| head phase `Deleted` | `WorkloadLifecycle` via `CompleteWorkloadDeletion` | nothing the workload owned remains held | every stage satisfied | `job stop` / `restart` of a Declared workload; observation rows (never deleted) |
+| volume absent | `VolumeBacking::reclaim` executor | extents were zeroed before release | the kernel claim, no live row | the workload's `Running` state |
+
+- **G-1 `DeleteAdmission`.** Existing evidence: ADR-0073 handler pattern, `handlers.rs:897,984` → `IntentStore::txn`. Owner: delete handler. Promise: head moves `Declared → Deleting` atomically with the `DeletionRequested` revision. Affected state: the head only. Failure projection: head not Declared → `AlreadyDeleting`/`AlreadyDeleted`/404; `Conflict` → re-decide, then 409 `conflict`; volume declared without the flag → 409 `volume_requires_flag` and nothing written. Explicitly unaffected: `Running` allocations, VIPs, other workloads. Ordering: before any teardown; consumes no timeout. Counterexample: a stop that read `Declared` and commits after the delete would write `/stop` on a withdrawn id; the head `Require` conflicts it. Evidence: acceptance on `LocalIntentStore` (concurrent transitions), Tier-1 sim invariant, production-composition test through `run_server`.
+- **G-2 `RedeployRefusal`.** Owner: submit/stop/restart handlers. Promise: no Declared revision is appended while the head is `Deleting`. Failure projection: 409 `workload_deleting`, no write. Counterexample: a redeploy during the volume erase would attach a half-zeroed volume. Evidence: acceptance + the Quint invariant `I_REDEPLOY_REFUSED`.
+- **G-3 `ReclaimStart`.** Owner: WL Deleting branch (the one place that emits `ReclaimWorkloadVolume`). Promise: no `Pending`/`Running`/`Draining` in-scope row exists and, by lane exclusivity (ADR-0334), no launch of this workload is in flight when the tick hydrated. Affected state: the volume only. Failure projection: `Held` or `PoolCommand` → retry with pacing; stage stays `ErasingVolume`. Unaffected: address release, allocation ending. Ordering: after `EndingAllocations`; the erase has no wall bound. Counterexample: an erase planned while a launch has passed `claim_state` and not yet spawned the VMM. Evidence: Quint (`I_NO_LEAK`, `I_ZERO_ONLY_WITHOUT_LIVE_ALLOC`), Tier-1 seeded sim (crash at each stage), Tier-3 native metal (K5 read-back).
+- **G-4 `AddressRelease`.** Owner: WL Deleting branch. Promise: dataplane purge landed (programmed fingerprint `None`, backend row empty) before the addresses are released. Failure projection: allocator write failure → typed error, stage stays, retried; VIP free is read from the allocator. Unaffected: another workload's VIP (the digest includes the workload id). Counterexample: releasing the VIP first leaves `ServiceMapHydrator` unable to derive the service id for the purge. Evidence: Tier-1 allocator-port fault injection (#211 AC), Quint `I_COMPLETE_LAST`.
+- **G-5 `Completion`.** Owner: `CompleteWorkloadDeletion` executor under a head `Require`. Promise: every applicable stage is satisfied now. Failure projection: `Conflict` or no-op if the head moved. Unaffected: observation rows. Counterexample: completing while the volume erase is pending would free the id for a redeploy that attaches stale data (E1). Late success cannot resurrect: the executor's head check makes a repeated or late action a no-op on a `Deleted` head. Evidence: Quint, sim invariant K4 (never reads deleted while anything is held).
+- Disconnect/reconnect and restart: every stage is re-decided from observed state each tick; boot reclamation precedes the first tick; a node with no mTLS has an empty frontend allocator, so the `F` stage is vacuous; the volume stage applies only when `--volumes` was given and the spec declares a volume; on a node with no volume pool it then stays unsatisfied (`PoolUnavailable`), never vacuously complete.
+
+## `[REF]` Formal protocol model
+
+Subsystem `specs/quint/workload-deletion/` (spec `workload_deletion.qnt`, `hazard/deletion_hazards.qnt`, `checks.toml`, `README.md`, recorded `evidence/`; findings in `design/quint-workload-deletion-findings-1.md`). **Result (metal host, kernel 7.0.0-44): 17 of 17 checks match their expectation; `verify-evidence` passes.** Safety is TLC-exhaustive on four spec kinds (job, job+volume, service, service+volume; 471,077 distinct states, depth 65); `L_DELETE_COMPLETES` holds; the six hazards (DD-1, DD-2, DD-4, DD-5, DD-6, DD-7) each produce their counterexample; the nine named runs hold (all `ci = true`). Not modelled: the no-pool `PoolUnavailable` case (covered by a planner property test and the Tier-1 production-composition test). No counterexample to any decision. The model surfaced three design gaps (boot rebuild of facts and `F`, the acquirer of the addresses, a crash dropping the reclaimer's claim) and three clarifications; each is pinned below ("Pins the model required"). Decisions modeled: DD-1, DD-2, DD-4, DD-5, DD-6, DD-7. Abstraction: one node, one workload id, `NA` allocation indices, one volume; owners: operator (submit, stop, restart, delete), WL (hydrate, launch lane with `Pending → Running`, stop), the volume pool (presence, claim holder, dirty/zero), the allocators, the intent head. Environment actions: control-plane crash with a stray VMM, boot reclamation before any tick, a killed `lvremove` leaving a present-inactive volume, a failing allocator write. Fairness only on Overdrive's own actions (ticks, boot, executors). Named critical scenarios (one named run each): `delete_volume_less_job`, `delete_service_with_volume`, `delete_during_launch_supersedes`, `crash_at_each_stage_resumes`, `redeploy_refused_then_fresh`, `release_failure_retried_until_free`, `stop_racing_delete_conflicts`, `present_inactive_volume_reclaimed`, `volume_held_by_draining_vmm_waits`. Invariants: `I_COMPLETE_LAST`, `I_NO_LEAK` (an extent is released only after a zero pass under the claim with no later write), `I_ZERO_ONLY_WITHOUT_LIVE_ALLOC`, `I_REDEPLOY_REFUSED`, `I_FRESH_INCARNATION`, `I_NO_STRAY_STOP`, `I_ADDRESSES_FREE_AT_COMPLETE`; liveness `L_DELETE_COMPLETES`. One hazard variant per decision (DD-1 declaration removed at the delete commit, DD-2 unguarded transitions, DD-4 no floor, DD-5 completion not last, DD-6 act-once release latch, DD-7 reclaim without the claim and live-allocation gate).
+
+Pinned conformance projection (testing.md § Quint conformance): the production owner is `WorkloadLifecycle` composed through `run_server` handlers and `ReconcilerRuntime` (as `quint_node_volume.rs`), actions map to driving ports (submit/delete/stop/restart handlers; `SimVolumeBacking` environment hooks; boot via `boot_serve`). Accessors per modeled variable: head and phase — `IntentStore::get(IntentKey::for_workload_head)`; allocation rows — `ObservationStore::alloc_status_rows()`; volume presence — `VolumeFacts::presence`; claim held — `VolumeBacking::claim_state` with `SimVolumeBacking` named arbiter (paired Tier-3 S-VOL-T3-04, existing); VIP held — `ServiceVipView::assigned_vip`; `F` held — `FrontendAddrView::frontend_of`; facts present — `ListenerFacts::fact_for`; dataplane programmed — `ProgrammedServiceView::programmed_fingerprint`. Model-only ghost variables (not projected): the volume's dirty/zero bit (its observable counterpart is the Tier-3 read-back), the stray-VMM flag.
+
+### Pins the model required
+
+- **Boot rebuild.** `ListenerFactStore::rebuild_from_intent` and `rebuild_frontend_addrs_from_intent` scan `workloads/*` bodies; the body persists through Deleting (ADR-0381), so both rebuild a Deleting Service unchanged (facts only while the VIP is still held, as today; `F` for every Service body). Obligation: a seeded-sim test that restarts `serve` between the delete commit and the purge and between the purge and the releases (assumption A7).
+- **Acquirers.** The only acquirer of the VIP, `F` and listener facts is `submit_workload`. Pinned order: read head and body, **decide** (refuse on Deleting, `Unchanged` on identical bytes, conflict on different bytes, create otherwise) **before any allocation**; allocate only on a create path; commit the guarded create transaction; on `Conflict` release what this call newly acquired (today's VIP rollback, extended to `F`). `WorkloadLifecycle`, `ServiceLifecycle` and the hydrator only read `assigned_vip` (it returns `None` rather than allocating). So no acquisition can follow a release.
+- **Claim on crash.** A reclaimer's exclusive claim is an fd; process exit closes it (`kernel/exit.c:971 @ v7.0`, `exit_files`), so a crash never leaves the claim held by Overdrive (assumption A8).
+- **Completion re-checks only the head.** Correct because nothing re-acquires while Deleting and each stage is re-decided each tick before `CompleteWorkloadDeletion` is emitted; the executor's head check makes a stale or repeated action a no-op.
+- **Overlapping reclaim calls.** The kernel claim is the guard: a second `reclaim` while one runs gets `Held` with no zeroing and no removal; the lane already awaits one dispatch before the next hydration.
+- **Stage applicability.** `ErasingVolume` applies iff `request.volumes` and the declared spec declares a volume; it emits `ReclaimWorkloadVolume` while `presence == Present` and is satisfied when `Absent` or not applicable.
+
+## `[REF]` Assumptions and validation items
+
+Contract-shaping items: **none open** (none has a falsification that changes a contract; see classification). Spikes run by this DESIGN: none new — the kernel facts are read in source (above), and the pool facts the design uses (`lvremove` on present-active and present-inactive volumes, the `O_EXCL` claim, a killed removal) are proven facts of the volume feature's spike V-1 (`docs/feature/node-local-persistent-volume/spike/findings.md`).
+
+| ID | Assumption or item | Class | Discharged by |
+|---|---|---|---|
+| A1 | A second exclusive open of the dm node gets `EBUSY` while the first fd is open | proven fact | `block/fops.c:656-659,682-683`, `bdev.c:558-568,608-610 @ v7.0`; spike B2b |
+| A2 | `lvremove` is refused while any opener holds the device; a probe may hold it briefly | fact, bound only | `dm.c:371-372`, `dm-ioctl.c:998-1010 @ v7.0`; handled by planner pacing; Tier-3 `reclaim` test |
+| A3 | `BLKZEROOUT` success means the range reads zero (fallback to zero-page writes) | proven fact | `ioctl.c:224-251`, `blk-lib.c:285-324 @ v7.0`; Tier-3 read-back (K5) |
+| A4 | Boot reclamation (ends `Pending` rows, kills stray VMMs) completes before the first convergence tick | production fact | `lib.rs` boot order (reclaim steps precede the loop); the Quint model assumes it; existing boot-order coverage (no new test) |
+| A5 | One lane per target serialises WL's launch dispatch and its next hydration | production fact | ADR-0334/0102, `reconciler_runtime.rs:175-196,1585` |
+| A6 | `redb` write transactions are serial, so `Require` + writes are atomic | production fact | `redb_backend.rs` (single writer; precedent `IncrementU64`) |
+| A7 | Boot rebuilds listener facts and `F` for a Deleting Service from the body | production fact, modeled (M3) | `listener_facts.rs:253`, `boot_rebuild.rs:122-154`; Tier-1 restart-mid-delete sim test |
+| A8 | A crash closes the reclaimer's fd and so drops its claim | proven fact (M1) | `kernel/exit.c:971 @ v7.0`; Tier-3 `reclaim` killed mid-zero |
+| A9 | A dead VMM's in-flight I/O drains in finite time | existing evidence, no Overdrive deadline (M2) | spike B2b; a stall shows as stage `ErasingVolume` |
+| V-WD-1 | Throughput of `BLKZEROOUT` over the real pool partition for a 40 GiB volume | **non-contract-shaping**: no contract or bound the design uses changes (a longer Deleting). Not run; skipped by user ruling 2026-12-06 | closed (skipped) |
+
+`lvremove -f` after the claim is released succeeds under the pinned lvm config (no udev) is exercised by the Tier-3 `reclaim` test itself, not a separate item.
+
+Validation budget (design.md): the Quint subsystem is 17 checks, all `ci = true`, about 4 minutes serial (safety 92 s, heap per `checks.toml`); growth beyond it needs the user's approval. No new lane, xtask command or test tier is added.
+
+## `[REF]` Quality attributes and enforcement
+
+Reliability (restart-safe at every stage; nothing persists "done"), data confidentiality (zero-before-release), auditability (revisions), maintainability (one owner, one planner, no new crate), testability (pure planner, ports, Sim adapters). Enforcement: the existing dst-lint over `overdrive-reconcilers/src/**` keeps `reconcile`/`plan_teardown` pure; the `intent_key_canonical` test keeps the head and revision prefixes in one file; `IntentKey::is_lineage_key` is the only sibling-set classifier (rust.md § key prefix SSOT), covered by the existing "no hand-enumerated sibling list" review rule; the concurrent-transition acceptance test on `LocalIntentStore` is the guard for `Require`. External integrations: none new (no contract-test annotation needed).
+
+## `[REF]` Scope limitations (each tracked by an issue)
+
+| Item | Where pinned | Issue | To lift |
+|---|---|---|---|
+| History retention fixed at 12 rows per id; heads of ever-deleted ids are never evicted | DD-1 | #180 (retention knob; already tracked) | #180 adds the knob and a tombstone policy |
+| The revision lineage, `current` pointer and spec generation built here | DD-1, DD-3 | #397 (items 1 to 3, split from #180) | built by this feature |
+| A workload with a volume cannot be deleted without `--volumes`; volumes are not listable | DD-7 | #396 | #396 |
+| Deletion actor is `Unattributed`; any endpoint client can delete | DD-8 | #81, #269 | #81 adds the attributed variant |
+| `F` release is node-local | DD-6 | #388 | #388 |
+| Observation rows and Views of deleted workloads are not reclaimed | DD-4 | #320, #337 | #320 |
+| `overdrive job list` is unwired; the US-WD-1 "no longer listed" AC is struck | DD-9 | none (not a limitation of this feature; no list verb is added) | a list verb would be a separate feature |
+| One volume per workload erased | DD-7 | #364 | #364 |
+| A stuck delete (hung block device, undrained claim, persistent lvm failure) cannot be cancelled or forced; it shows as stage `ErasingVolume` | DD-7, G-3 | #398 | #398 |
+| A delete of a volume-declaring workload on a node with no volume pool stays Deleting (`PoolUnavailable`) | DD-7 | #398 | #398 |
+
+## `[REF]` DESIGN hand-off to DISTILL
+
+Driving ports: delete verb and route, `deploy`, `job stop`, `workload restart`, `workload describe`, `serve`. Acceptance obligations beyond the stories: the Quint named runs above (conformance via `quint-connect`, both trace modes); a concurrent-transition acceptance on `LocalIntentStore` for `Require`; the planner's pure property tests (idempotence: re-planning an unchanged observation yields the same actions; monotonicity: a satisfied stage never re-emits); allocator-port fault injection for the VIP; Tier-3 native-metal K5 read-back and `reclaim` on a present-inactive volume; per-test Contract Shape declarations (planner **P**; transitions **B**; `reclaim` **B** over one volume). Each of D13 (other workloads untouched) and the six boundary scenarios of design.md has its executable obligation in the stories above plus G-1..G-5; "feature disabled" is the no-pool / no-mTLS node where volume and `F` stages are vacuous.

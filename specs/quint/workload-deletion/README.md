@@ -1,0 +1,80 @@
+# Workload deletion protocol
+
+Feature `workload-deletion`. Decisions, as recorded in `docs/feature/workload-deletion/feature-delta.md` (the decision table) and the ADRs: DD-1 (ADR-0381 lineage and head; ADR-0389 the declaration stays through Deleting and is removed in the completion transaction), DD-2 (ADR-0382, guarded transitions), DD-4 (ADR-0384, incarnation = alloc floor), DD-5 (ADR-0385, `WorkloadLifecycle` drives the staged teardown), DD-6 (ADR-0386, address release decided from allocator state), DD-7 (ADR-0387, volume erase). DD-3 (ADR-0383, two counters), DD-8 (ADR-0388, the deletion revisions as the audit record) and DD-9 (wire and CLI surface) have no protocol rule and are not modelled; revision kinds and the completion time on the head's Deleted phase are not modelled either.
+
+## Abstraction
+
+`workload_deletion.qnt`, module `workload_deletion`, is the state machine (`init`, `step`). One node, one workload id, `NA` allocation indices (minted once, monotone), at most `NINC` creates (incarnations), one volume. A spec is an int: bit 0 = declares a volume, bit 1 = Service kind; `SPECS` is the set a submit may declare (0 Job, 1 Job with volume, 2 Service, 3 Service with volume).
+
+| Owner | Modelled as |
+|---|---|
+| intent head (DD-1, DD-2, DD-4) | `ph` (none / Declared / Deleting / Deleted), `hv` (byte version: every head write bumps it; `Require(head == bytes read)` is `hv == hv read`), `inc`, `floor`, the declaration `body` and `/stop` (`stopF`), the deletion request `dreq` (`--volumes`). Restart's `/generation` is not modelled (DD-3) |
+| operator handlers (DD-2) | submit, stop, restart, delete, each a **read** (decision taken on the phase read; refusals and `Unchanged` write nothing and are not actions) and a later **commit** or **Conflict**: the read-then-commit gap is a real interleaving (`hp`, the version a pending handler read). The delete handler's `supersede_workload_lane` is a separate step after its commit (`supDue`), so WL ticks and launch steps interleave between them |
+| workload-lifecycle (DD-5) | places only while Declared and unstopped (`WlPlace`: Pending row, mint index never below the floor), stops Running rows when stopped or Deleting (`WlEnd`), and in the Deleting branch runs each stage action from observed state (`TickEvict`, `TickRelF`, `TickRelVip`, the reclaim steps, `TickComplete`), one atomic step each: tick decision and executor effect; a crash between them equals a crash before. Stage predicates `endSat`, `purgeSat`, `addrSat`, `volSat`; nothing records "done" |
+| launch lane / worker | `LaunchEnsure` (create-if-absent and activate the volume), `VmmSpawn` (takes the kernel claim), `GuestReady` (`Running`); `WorkerEnd` (`Draining` to `Ended`, the VMM is killed, its claim lingers until `Drain`); the delete supersession abandons every launch in flight (row `Ended`, VMM killed) |
+| service owners | `ServiceSync` (backend row), `HydratorProgram` / `HydratorPurge` (dataplane entry; both need the listener fact and the VIP, which is why the purge precedes the release, G-4) |
+| address owners (DD-6) | VIP durable; `F` and listener facts in memory (lost by a control-plane crash, rebuilt at boot while the head is Declared or Deleting, assumption M3) |
+| volume pool (DD-7) | `vol` absent / active / inactive; `claim` (0 free, `a` a VMM, `RC` the reclaimer); `dirty` (model-only: a VMM wrote since the last full zero); reclaim is a multi-step call `rph`: begin (activate if inactive), claim, zero, release, remove. A held claim returns `Held` and the call ends; a busy `lvremove` returns an error and the call ends; the planner re-emits from scratch |
+| environment (finite budget `FB`) | `CpCrash` (handlers, lanes and the reclaim call lost, the reclaimer's claim closes, facts and `F` lost, spawned VMMs stay as strays), `LvKill` (a killed `lvremove` leaves the volume present and inactive), `TickRelVipFail` (a failing allocator write). `Boot` is boot reclamation (A4): atomic, before any tick. `Drain` (a dead VMM's in-flight I/O finishes) and `GuestWrite` are the kernel and guest: no fairness |
+
+Not modelled: a node with no volume pool (`PoolUnavailable`: a declared volume with `--volumes` keeps the stage unsatisfied and the workload Deleting; the model's volume pool is always composed, so `vol` is never unobservable), revision kinds and the completion time on the head, restart's effect on rows (owned by `specs/quint/restart-generation/` and `node-local-volume/`), stop and restart lane supersession (ADR-0334, `node-local-volume/`), the restart budget, launch failures (the delete path only needs `Pending -> Running` and abandonment), the `CompleteWorkloadDeletion` correlation hash (a stale action of an older deletion: the executor's head check is by construction in the model since an action is one atomic step), pacing (time is abstracted), multiple workloads, observation rows other than allocation rows, the HTTP surface and the CLI.
+
+## Instances
+
+| Instance | Use |
+|---|---|
+| `wd_ok` | exhaustive safety (TLC): all four specs, `NA = 4`, `NINC = 2`, `FB = 3`, every operator and environment action |
+| `wd_conf` | the nine named runs (`REC = true`: `conf_step` records the action for the conformance driver), `FB = 7` |
+| `wd_live` | liveness: `NINC = 1`, `NA = 3`, specs 1 to 3, `FB = 3`; only delete and the environment |
+| `hazard/deletion_hazards.qnt` | one weakened rule per decision (DD-1, DD-2, DD-4, DD-5, DD-6, DD-7), in small instances |
+
+## Decision, invariant, hazard
+
+| Decision | Rule modelled | Invariants (`Safety` is the conjunction) | Hazard (`OFF`) and check |
+|---|---|---|---|
+| DD-2 (ADR-0382) | every lifecycle transition commits only if the head is what the handler read | `I_NO_STRAY_STOP` (a stop or restart never commits on a head that is not Declared; `/stop` exists only with a declaration) | `unguarded`: no `Require`; `wd-hazard-unguarded`: stop read while Declared, delete commits, stop commits |
+| DD-4 (ADR-0384) | incarnation = alloc floor; completion raises it above every row; mint index never below it | `I_FRESH_INCARNATION` (every row visible to the head's incarnation was minted by it; floor never exceeds the next index) | `noFloor`: completion leaves the floor; `wd-hazard-no-floor`: a create after Deleted sees the old row |
+| DD-5 (ADR-0385) | staged teardown decided from observed state; completion last | `I_COMPLETE_LAST` (Deleted means no live row, no VMM, volume erased when requested, declaration gone; while Deleting the body exists) | `completeEarly`: completion without the stages; `wd-hazard-complete-early` |
+| DD-6 (ADR-0386) | the VIP release is retried from allocator state until free | `I_ADDRESSES_FREE_AT_COMPLETE`; liveness `L_DELETE_COMPLETES` | `latch`: the release is emitted once (the act-once View marker); `wd-hazard-latch` (liveness: the delete never completes after one failed write) |
+| DD-7 (ADR-0387) | erase only without a live in-scope row, under the exclusive claim, zero the whole device, release, remove | `I_NO_LEAK` (extents released only if clean), `I_ZERO_ONLY_WITHOUT_LIVE_ALLOC` | `reclaimNoGuard`: no live-allocation gate and no claim; `wd-hazard-reclaim-no-guard`: a dead VMM's write lands after the zero and the volume is removed dirty |
+| DD-1 (ADR-0381, ADR-0389) | the declaration (body, `/stop`) persists until the completion transaction; the head Deleting refuses submit | `I_COMPLETE_LAST` (while Deleting the body exists), `I_REDEPLOY_REFUSED`, `L_DELETE_COMPLETES` | `bodyAtDelete`: the delete commit removes the declaration; `wd-hazard-body-at-delete` (liveness: `ServiceLifecycle` hydrates empty, the backend row and the dataplane entry are never purged, the stage `PurgingService` never ends) |
+
+Liveness (`wd-live-delete-completes`, `L_DELETE_COMPLETES`): an accepted delete eventually reaches Deleted, **or from some point on the only thing in the way is a dead VMM's claim that never drains**. Weak fairness only on Overdrive's own actions: the delete handler's supersession, the stage executors and reclaim steps, completion, the worker, the service owners' syncs, boot reclamation. Not fair: guest (`GuestReady`, `GuestWrite`), kernel (`Drain`), operators (every handler read and commit), every fault. The disjunct states the one wait on a non-Overdrive actor: the reclaim retries with pacing and has no wall bound by design (DD-7), so a claim the kernel never releases stalls Deleting visibly at `ErasingVolume`. A finite fault budget `FB` (CpCrash, LvKill, failing allocator write together) is an environment assumption: a persistent allocator failure or a crash loop leaves the delete stalled at its stage and nothing in the protocol can progress; persistent failure is not modelled.
+
+## Scenario to named run
+
+All on `wd_conf` (the `#[quint_test]` pins), all in `checks.toml` with `run = "<name>"`: `delete_volume_less_job`, `delete_service_with_volume`, `delete_during_launch_supersedes`, `crash_at_each_stage_resumes`, `redeploy_refused_then_fresh`, `release_failure_retried_until_free`, `stop_racing_delete_conflicts`, `present_inactive_volume_reclaimed`, `volume_held_by_draining_vmm_waits`. The crash run crashes with a stray VMM and the supersession lost, mid-purge, mid-release, and after each of the claim, zero and release reclaim steps.
+
+## Projection for the conformance driver
+
+From the feature delta § "Formal protocol model" (authoritative). Head and phase: `IntentStore::get(IntentKey::for_workload_head)` (`ph`, `floor`, `inc`; `hv` is the head's bytes); `body` and `stopF`: the existence of `workloads/<id>` and `workloads/<id>/stop`; allocation rows (`row`): `ObservationStore::alloc_status_rows()`; volume presence (`vol` absent / present): `VolumeFacts::presence`; claim held: `VolumeBacking::claim_state` with `SimVolumeBacking` the named arbiter (paired Tier-3 S-VOL-T3-04); VIP: `ServiceVipView::assigned_vip`; `F`: `FrontendAddrView::frontend_of`; facts: `ListenerFacts::fact_for`; dataplane entry: `ProgrammedServiceView::programmed_fingerprint`; backend row: `ObservationStore::service_backends_rows`. Model-only (not projected): `dirty`, `leaked`, `stray`, `redeploy`, `rinc`, `alive`, `lp`, `rph`, `hp`, `hpArg`, `supDue`, `latch`, `faults`, `down`, `dreq` beyond the head's `DeletionRequested` revision, `conf_step`. `vol` active versus inactive is not observable through `presence` (both `Present`); the run `present_inactive_volume_reclaimed` reaches the inactive state and its reclaim is observed at Tier 3.
+
+## Assumptions
+
+Feature-delta assumptions:
+
+| Assumption | In the model | Discharged by |
+|---|---|---|
+| A1 a second exclusive open of the dm node gets `EBUSY` | `ReclaimClaim` needs `claim == 0`; `VmmSpawn` needs `claim == 0` | `block/fops.c:679-680`, `bdev.c:558-568,608-610 @ v7.0`; spike B2b |
+| A2 `lvremove` is refused while any opener holds the device | `ReclaimRemove` needs `claim == 0`, else `ReclaimRemoveBusy` | `dm.c:371-372`, `dm-ioctl.c:998-1010 @ v7.0`; Tier-3 `reclaim` test |
+| A3 `BLKZEROOUT` success means the range reads zero | `ReclaimZero` clears `dirty` in one step | `ioctl.c:224-251`, `blk-lib.c:285-324 @ v7.0`; Tier-3 read-back (K5) |
+| A4 boot reclamation completes before the first tick | `Boot` is atomic and the only way out of `down` | `lib.rs` boot order; Tier-1 sim `boot_serve` ordering test |
+| A5 one lane per target serialises dispatch and next hydration | each tick is one atomic decision and effect; `WlPlace` reads the head and creates the Pending row in one step | ADR-0334/0102, `reconciler_runtime.rs:175-196,1585` |
+| A6 redb write transactions are serial | `Require` and the writes are one atomic action | `redb_backend.rs` |
+
+Modelling assumptions of this spec:
+
+| Id | Assumption | Discharged by |
+|---|---|---|
+| M1 | a control-plane crash closes the reclaimer's fd, so its claim is released (`CpCrash` clears `claim == RC`) | `exit_files(tsk)`, `kernel/exit.c:971 @ v7.0` runs at process exit; Tier-3 `reclaim` test killed mid-zero |
+| M2 | a dead VMM's in-flight I/O drains eventually (`Drain`), with no Overdrive deadline: the reclaim waits by pacing | spike B2b (2.4 s); stated as the `always(stuckDrain)` disjunct of `L_DELETE_COMPLETES`, not as fairness |
+| M3 | listener facts and `F` are rebuilt from the body at boot for a Declared **or Deleting** Service workload | the feature delta pins the boot rebuild of facts and `F` for a Declared or Deleting head (`Boot` in the model); Tier-1 sim `boot_serve` test |
+| M4 | the VIP, the backend rows and the dataplane entry survive a control-plane crash; facts and `F` do not | `PersistentServiceVipAllocator` durable, `FrontendAddrAllocator` / `ListenerFactStore` in memory (feature delta, reuse table); bpffs-pinned maps |
+| M5 | Service addresses (VIP, `F`, facts) are acquired in one step while the head is Declared (`Acquire`) | the feature delta pins the acquirer and its head-Declared guard (`Acquire` in the model) |
+| M6 | a second concurrent reclaim call on the same volume is equivalent to none: it gets `Held` on the kernel claim (K1) | A1 |
+| M7 | the allocator write failure budget `FB` is finite: a persistent failure stalls the stage visibly | environment assumption (this file); the persistent case is the existing exposure of DD-6 |
+| M8 | the delete handler's supersession abandons a launch in the same step as the signal (every launch step is one atomic step; `ensure` and the VMM create are never interrupted) | ADR-0334 and `specs/quint/node-local-volume/` (SD-1 to SD-5) |
+
+## Results
+
+Per-check verdicts, times and memory are in `evidence/summary.md`, which `cargo xtask quint verify-evidence` keeps current.

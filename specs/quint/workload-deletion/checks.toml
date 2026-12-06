@@ -1,0 +1,163 @@
+# Checks for specs/quint/workload-deletion/ (workload deletion protocol, feature `workload-deletion`).
+# Decisions modelled: DD-1 (ADR-0381 lineage and head, ADR-0389 the declaration stays through Deleting and is removed in the
+# completion transaction), DD-2 (ADR-0382, guarded transitions), DD-4 (ADR-0384, alloc floor), DD-5 (ADR-0385,
+# WorkloadLifecycle drives the staged teardown), DD-6 (ADR-0386, address release decided from allocator state), DD-7
+# (ADR-0387, volume erase). DD-3, DD-8, DD-9 have no protocol rule. One hazard per decision DD-1, DD-2, DD-4, DD-5, DD-6,
+# DD-7. ci = true iff the check takes under two minutes.
+
+[[check]]
+name = "wd-safety-tlc"
+spec = "workload_deletion.qnt"
+main = "wd_ok"
+invariant = "Safety"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 1200
+heap_mb = 6144
+workers = 8
+
+[[check]]
+name = "wd-live-delete-completes"
+spec = "workload_deletion.qnt"
+main = "wd_live"
+temporal = "L_DELETE_COMPLETES"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 1200
+
+[[check]]
+name = "wd-hazard-unguarded"
+spec = "hazard/deletion_hazards.qnt"
+main = "wd_bugUnguarded"
+invariant = "I_NO_STRAY_STOP"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wd-hazard-no-floor"
+spec = "hazard/deletion_hazards.qnt"
+main = "wd_bugNoFloor"
+invariant = "I_FRESH_INCARNATION"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wd-hazard-complete-early"
+spec = "hazard/deletion_hazards.qnt"
+main = "wd_bugCompleteEarly"
+invariant = "I_COMPLETE_LAST"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wd-hazard-latch"
+spec = "hazard/deletion_hazards.qnt"
+main = "wd_bugLatch"
+temporal = "L_DELETE_COMPLETES"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wd-hazard-reclaim-no-guard"
+spec = "hazard/deletion_hazards.qnt"
+main = "wd_bugReclaimNoGuard"
+invariant = "I_NO_LEAK"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wd-hazard-body-at-delete"
+spec = "hazard/deletion_hazards.qnt"
+main = "wd_bugBodyAtDelete"
+temporal = "L_DELETE_COMPLETES"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wd-run-delete-volume-less-job"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "delete_volume_less_job"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-delete-service-with-volume"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "delete_service_with_volume"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-delete-during-launch-supersedes"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "delete_during_launch_supersedes"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-crash-at-each-stage-resumes"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "crash_at_each_stage_resumes"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-redeploy-refused-then-fresh"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "redeploy_refused_then_fresh"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-release-failure-retried-until-free"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "release_failure_retried_until_free"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-stop-racing-delete-conflicts"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "stop_racing_delete_conflicts"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-present-inactive-volume-reclaimed"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "present_inactive_volume_reclaimed"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wd-run-volume-held-by-draining-vmm-waits"
+spec = "workload_deletion.qnt"
+main = "wd_conf"
+run = "volume_held_by_draining_vmm_waits"
+backend = "evaluator"
+expect = "holds"
+ci = true

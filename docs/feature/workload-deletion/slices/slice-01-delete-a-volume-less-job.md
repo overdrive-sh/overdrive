@@ -7,7 +7,7 @@ Ana deletes a running or stopped Job through real `serve` and the new verb and w
 
 ## IN scope
 - `overdrive workload delete <id>` and `DELETE /v1/workloads/:id` (R1): waits and streams progress by default, `--detach` returns once accepted.
-- The revision-history substrate (#180 items 1-3): revision rows `workloads/<id>/revisions/<hash>`, a `current` pointer, a spec `generation`; delete appends a deletion revision and repoints `current`; history kept under a fixed retention bound (D10).
+- The revision-history substrate (#397 (split from #180 items 1–3)): revision rows `workloads/<id>/revisions/<hash>`, a `current` pointer, a spec `generation`; delete appends a deletion revision and repoints `current`; history kept under a fixed retention bound (D10).
 - A Deleting state visible to `workload describe` from acceptance until completion (D7), then describe reports the workload as deleted instead of 404; the workload stays a managed target until done (OQ1).
 - Allocations of a Running, stopped or crash-looping Job end; completion last; non-revision live keys removed structurally (D10).
 - A bounded deletion audit record, separate from state rows, actor `unattributed` (D16).

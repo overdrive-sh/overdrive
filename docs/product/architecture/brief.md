@@ -11621,10 +11621,26 @@ New components, all in `overdrive-control-plane::dns_responder`: `Forwarder`, th
 
 Scope limitations: the upstream set comes only from the host resolver file, a stand-in until upstreams can be set in the worker node configuration ([#384](https://github.com/overdrive-sh/overdrive/issues/384)); the appliance image (#259) must write a usable resolver file. No per-guest fairness for forwarded queries ([#385](https://github.com/overdrive-sh/overdrive/issues/385)). No allowlist on non-mesh lookups ([#383](https://github.com/overdrive-sh/overdrive/issues/383)).
 
+## Workload deletion (GH #211, accepted 2026-12-06)
+
+Application Architecture addendum. **Accepted (2026-12-06, user approval of DD-1 to DD-9)**: ADR-0381 to ADR-0389. Detail, interface contracts, Lifecycle Gate Ownership and the formal model: `docs/feature/workload-deletion/feature-delta.md` § DESIGN; model: `specs/quint/workload-deletion/`; C4 in `c4-diagrams.md`.
+
+- A workload's lifecycle is an immutable revision lineage under a head (`current`) — [ADR-0381](adr-0381-a-workload-lifecycle-is-an-immutable-revision-lineage-under-a-head.md); the declaration stays through Deleting and is removed in the completion transaction — [ADR-0389](adr-0389-the-declaration-is-removed-in-the-completion-transaction.md).
+- Lifecycle transitions are conditional transactions (`TxnOp::Require`) — [ADR-0382](adr-0382-lifecycle-transitions-are-conditional-transactions.md).
+- Spec generation and restart generation stay separate counters — [ADR-0383](adr-0383-spec-generation-and-restart-generation-stay-separate.md).
+- An incarnation is an allocation floor in the head; rows below it are out of scope, Views are inert — [ADR-0384](adr-0384-an-incarnation-is-an-allocation-floor-in-the-head.md).
+- `WorkloadLifecycle` drives teardown from observed state and completes last — [ADR-0385](adr-0385-workload-lifecycle-drives-teardown-and-completes-last.md).
+- Address release is decided from allocator state — [ADR-0386](adr-0386-address-release-is-decided-from-allocator-state.md).
+- Volume erase is one pool operation, no persistent marker (approved deviation from the literal E2) — [ADR-0387](adr-0387-volume-erase-is-a-pool-operation-without-a-persistent-marker.md).
+- The deletion audit record is the deletion revisions — [ADR-0388](adr-0388-the-deletion-audit-record-is-the-deletion-revisions.md).
+
+New in code: lineage types and `IntentKey` head/revision constructors (`overdrive-core`), three `Action` variants, `VolumeBacking::reclaim` and `VolumeFacts::presence`, two hydration read-ports, `DELETE /v1/workloads/:id`, `overdrive workload delete`. No new crate, reconciler or dependency.
+
 ## Changelog
 
 | Date | Change |
 |---|---|
+| 2026-12-06 | **workload-deletion DESIGN (ADR-0381..0389, accepted 2026-12-06 on the user's approval of DD-1 to DD-9).** — Morgan. |
 | 2026-11-22 | **workload-spiffe-identity implemented (ADR-0344..0347) — SSOT brought current.** Workload SVID is `spiffe://overdrive.local/workload/<w>` (`SpiffeId::for_workload` / `workload_id`), per-allocation SVIDs keyed by `AllocationId`, `IssuedCertificateRow` V2 `issued_for`, gateway checks the selected backend's workload identity, `Backend.workload_identity` with a `BackendId` that follows the workload programmed at its endpoint (`BackendIdentityConflict` removed). Updated the DNS name-mapping, the SVID-lifecycle reuse tables and reconciliation notes, the `alloc status` projection, and `c4-diagrams.md`; added the "Workload SPIFFE identity" component section. ADR text untouched. — Morgan. |
 | 2026-11-15 | **reconciler-convergence-guarantees: ADR-0322 (the same-host local-backend path is removed, supersedes ADR-0053) and ADR-0323 (guest UDP to a VIP is refused until #310, supersedes ADR-0164's datagram clause).** Both status Proposed; the user approved the decisions (D-9, D-10, D-11). — Morgan. |
 | 2026-11-13 | **reconciler-convergence-guarantees DESIGN proposals (ADR-0321, status Proposed).** User approved D-1 to D-8 on 2026-11-13; independent design review pending. — Morgan. |

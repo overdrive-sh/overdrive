@@ -1,0 +1,687 @@
+/**
+ * Workload deletion protocol (feature `workload-deletion`; decisions DD-1 (ADR-0381), DD-2 (ADR-0382), DD-4 (ADR-0384),
+ * DD-5 (ADR-0385), DD-6 (ADR-0386), DD-7 (ADR-0387); DD-3, DD-8 and DD-9 have no protocol rule in this model).
+ * All decisions are PROPOSED in the feature delta; the model states them as proposed.
+ *
+ * ONE node, ONE workload id, `NA` allocation indices (each minted once, monotone), at most `NINC` incarnations (creates),
+ * ONE volume. A workload spec is an int `sp`: bit 0 = declares a volume, bit 1 = Service kind (listeners, VIP, `F`, facts,
+ * dataplane entry); 0 = Job without volume, 1 = Job with volume, 2 = Service, 3 = Service with volume.
+ *
+ * Owners and what they decide:
+ *   intent head (DD-1, DD-2)  `ph` (none / Declared / Deleting / Deleted) with its byte-version `hv` (every head write bumps
+ *                             it; a `Require(head == bytes read)` is `hv == hv read`), incarnation id `inc` and alloc floor
+ *                             `floor` (DD-4), the declaration (`body`, `/stop` = `stopF`) which lives until the completion
+ *                             transaction (DD-1), the deletion request `dreq` (`--volumes`).
+ *   operator handlers (DD-2)  submit (CR), stop (ST), restart (RS), delete (DEL): each is a READ of the head (the decision is
+ *                             taken on the phase read) and a later COMMIT, so the read-then-commit gap is a real interleaving.
+ *                             Commit with a changed head is a Conflict with no write; hazard `unguarded` drops the `Require`.
+ *                             The delete handler's lane supersession is a separate step after its commit (`supDue`).
+ *   workload-lifecycle (DD-5) places in phase Declared only (`WlPlace`, `Pending` row + launch lane), ends `Running` rows when
+ *                             stopped or Deleting (`WlEnd`), and in the Deleting branch plans each stage from OBSERVED state
+ *                             every tick, nothing persists "done": EndingAllocations, PurgingService, ReleasingAddresses,
+ *                             ErasingVolume, Completion. Each stage action is one atomic step (tick decision + executor effect;
+ *                             a crash between them equals a crash before); the crash can fall between any two steps.
+ *   launch lane               `Pending -> Running` (`LaunchEnsure` creates/activates the volume, `VmmSpawn` takes the kernel
+ *                             claim and starts the VMM, `GuestReady` writes `Running`); the delete handler's supersession
+ *                             abandons every launch (row `Ended`, VMM killed, claim lingers until `Drain`).
+ *   worker                    `Draining -> Ended` (VMM killed, claim lingers).
+ *   service owners            `ServiceSync` (backend row), `HydratorProgram` / `HydratorPurge` (dataplane entry; both need
+ *                             the listener facts and the VIP, which is why the purge precedes the release, G-4).
+ *   address owners (DD-6)     VIP (durable allocator), `F` and listener facts (in-memory: lost by a control-plane crash,
+ *                             rebuilt from the body at boot while the head is Declared or Deleting).
+ *   volume pool (DD-7)        `vol` absent / active / inactive; kernel claim `claim` (0 free, a > 0 a VMM, RC the reclaimer);
+ *                             `dirty` (model-only: a VMM wrote since the last full zero); reclaim is a multi-step call
+ *                             `rph`: begin (activate if inactive), claim, zero, release, remove, one step each.
+ *
+ * Environment actions (finite budget `faults`, an explicit assumption): `CpCrash` (control plane dies: every in-flight
+ * handler, lane and reclaim call is lost, the reclaimer's claim closes with its fd, in-memory facts and `F` are lost, spawned
+ * VMMs keep running as strays), `LvKill` (a killed `lvremove` leaves the volume present and inactive), `TickRelVipFail` (a
+ * failing allocator write). `Boot` is boot reclamation (A4): atomic, before any tick; kills strays, ends every non-terminal
+ * row, rebuilds facts and `F`. `Drain` (a dead VMM's in-flight I/O drains) and `GuestWrite` (a dead or live VMM writes
+ * through its claim) are the kernel/guest and get no fairness.
+ *
+ * Instances: wd_ok (exhaustive safety), wd_conf (named runs, REC = true), wd_live (liveness), hazards under hazard/.
+ * Assumptions: see README.md.
+ */
+module workload_deletion_conf {
+  type ConfStep =
+    | Init
+    | CreateRead({ sp: int }) | CreateCommit | CreateConflict
+    | StopRead | StopCommit | StopConflict
+    | RestartRead | RestartCommit | RestartConflict
+    | DeleteRead({ vol: bool }) | DeleteCommit | DeleteConflict | DeleteSupersede
+    | Acquire | WlPlace | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int })
+    | WlEnd({ a: int }) | WorkerEnd({ a: int })
+    | ServiceSync | HydratorProgram | HydratorPurge
+    | TickEvict | TickRelF | TickRelVip | TickRelVipFail
+    | ReclaimBegin | ReclaimClaim | ReclaimHeld | ReclaimZero | ReclaimRelease | ReclaimRemove | ReclaimRemoveBusy
+    | TickComplete
+    | GuestWrite | Drain | CpCrash | Boot | LvKill
+}
+
+module workload_deletion {
+  import workload_deletion_conf.ConfStep from "./workload_deletion"
+  const OFF: Set[str]   // rules off: "unguarded" (DD-2) "noFloor" (DD-4) "completeEarly" (DD-5) "latch" (DD-6) "reclaimNoGuard" (DD-7) "bodyAtDelete" (DD-1)
+  const REC: bool       // true on the runs' main: conf_step records the action taken
+  const OPS: Set[str]   // enabled operator / environment actions: "create" "stop" "restart" "delete" "crash" "lvKill" "relFail"
+  const SPECS: Set[int] // the specs a submit may declare
+  const NA: int         // allocation indices 1..NA
+  const NINC: int       // at most NINC creates (incarnations)
+  const FB: int         // environment fault budget (CpCrash, LvKill, TickRelVipFail together)
+
+  val AL = 1.to(NA)
+  val KS = 1.to(4)
+  val K_CR = 1
+  val K_ST = 2
+  val K_RS = 3
+  val K_DEL = 4
+
+  // head phase
+  val H_NONE = 0
+  val H_DECL = 1
+  val H_DELETING = 2
+  val H_DELETED = 3
+  // allocation row state
+  val R_UNM = 0
+  val R_PEND = 1
+  val R_RUN = 2
+  val R_DRAIN = 3
+  val R_END = 4
+  // launch lane phase (control-plane memory)
+  val LP_NONE = 0
+  val LP_LANE = 1       // lane open, before ensure
+  val LP_ENS = 2        // volume ensured
+  val LP_BOOT = 3       // VMM spawned, guest not ready
+  // volume
+  val V_ABSENT = 0
+  val V_ACTIVE = 1
+  val V_INACT = 2       // present but inactive (a killed lvremove)
+  // reclaim call phase
+  val RP_IDLE = 0
+  val RP_BEGUN = 1      // presence read, volume active
+  val RP_CLAIMED = 2    // exclusive kernel claim held by the reclaimer
+  val RP_ZEROED = 3     // every block zeroed, claim still held
+  val RP_RELEASED = 4   // claim released, volume not yet removed
+  val RC = -1           // the reclaimer as claim holder
+
+  def isSvc(sp: int): bool = sp >= 2
+  def hasVol(sp: int): bool = sp % 2 == 1
+
+  type S = {
+    ph: int, hv: int, inc: int, incN: int, floor: int, body: bool, stopF: bool, spec: int, dreq: bool,
+    hp: int -> int,       // a handler's pending commit: the head version it read, -1 when none
+    hpArg: int -> int,    // the handler's request: submit's spec, delete's --volumes (1/0)
+    supDue: bool,         // the delete handler committed and has not yet superseded the lane
+    row: int -> int, lp: int -> int, alive: int -> bool, rinc: int -> int,   // rinc: ghost, the incarnation that minted the row
+    nxt: int,             // the next index to mint
+    vol: int, claim: int, dirty: bool, rph: int,
+    vip: bool, fr: bool, facts: bool, backends: bool, prog: bool,
+    latch: bool,          // hazard "latch" only: the act-once release marker (a View field in the rejected design)
+    down: bool, faults: int,
+    leaked: bool,         // ghost: a volume was removed while not clean
+    stray: bool,          // ghost: a stop/restart committed on a head that was not Declared
+    redeploy: bool        // ghost: a Declared revision was appended while the head was Deleting
+  }
+
+  var st: S
+  var conf_step: ConfStep   // model-only
+
+  val cur: S = st
+
+  action commit(n: S, t: ConfStep): bool = all {
+    st' = n,
+    conf_step' = if (REC) t else conf_step,
+  }
+
+  action init = all {
+    st' = {
+      ph: H_NONE, hv: 0, inc: 0, incN: 0, floor: 0, body: false, stopF: false, spec: 0, dreq: false,
+      hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), supDue: false,
+      row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false), rinc: AL.mapBy(a => 0),
+      nxt: 1, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
+      vip: false, fr: false, facts: false, backends: false, prog: false, latch: false,
+      down: false, faults: FB, leaked: false, stray: false, redeploy: false
+    },
+    conf_step' = variant("Init", ()),
+  }
+
+  // ---------------------------------------------------------------- helpers
+  // DD-4: a row is visible to the head's incarnation iff its index is at or above the head's alloc floor
+  def vis(s: S, a: int): bool = s.row.get(a) != R_UNM and a >= s.floor
+  def live(s: S, a: int): bool = s.row.get(a) == R_PEND or s.row.get(a) == R_RUN or s.row.get(a) == R_DRAIN
+  def liveVis(s: S): bool = AL.exists(a => vis(s, a) and live(s, a))
+  def anyLive(s: S): bool = AL.exists(a => live(s, a))
+  def runVis(s: S): bool = AL.exists(a => vis(s, a) and s.row.get(a) == R_RUN)
+  def volApplies(s: S): bool = s.dreq and hasVol(s.spec)
+  def deadHolder(s: S): bool = s.claim > 0 and not(s.alive.get(s.claim))
+  // DD-2: the Require on the head. A commit proceeds iff the head is byte-for-byte what the handler read.
+  def guardOk(s: S, k: int): bool = OFF.contains("unguarded") or s.hv == s.hp.get(k)
+  def conflict(s: S, k: int): bool = not(OFF.contains("unguarded")) and s.hv != s.hp.get(k)
+  def hpSet(s: S, k: int, v: int, arg: int): S = { ...s, hp: s.hp.set(k, v), hpArg: s.hpArg.set(k, arg) }
+  def hpClear(s: S, k: int): S = { ...s, hp: s.hp.set(k, -1) }
+
+  // DD-5: the stages, each decided from observed state (the single decider of "what is left")
+  def endSat(s: S): bool = not(liveVis(s))
+  def purgeSat(s: S): bool = not(isSvc(s.spec)) or (not(s.backends) and not(s.prog))
+  def addrSat(s: S): bool = not(s.facts) and not(s.fr) and not(s.vip)
+  def volSat(s: S): bool = not(volApplies(s)) or s.vol == V_ABSENT
+  def relGate(s: S): bool = s.ph == H_DELETING and not(s.down) and endSat(s) and purgeSat(s)
+
+  def abandon(s: S, a: int): S =
+    { ...s, row: s.row.set(a, R_END), lp: s.lp.set(a, LP_NONE), alive: s.alive.set(a, false) }
+  def supersedeAll(s: S): S =
+    AL.fold(s, (acc, a) => if (acc.row.get(a) == R_PEND and acc.lp.get(a) != LP_NONE) abandon(acc, a) else acc)
+
+  // ---------------------------------------------------------------- operator handlers (DD-2)
+  // submit: only a head none or Deleted admits a create; every other phase is decided at the read (409 / unchanged)
+  action CreateRead(sp: int): bool = all {
+    OPS.contains("create"), not(cur.down), cur.hp.get(K_CR) == -1, SPECS.contains(sp),
+    cur.ph == H_NONE or cur.ph == H_DELETED, cur.incN < NINC,
+    commit(hpSet(cur, K_CR, cur.hv, sp), variant("CreateRead", { sp: sp })),
+  }
+  action CreateCommit: bool = all {
+    not(cur.down), cur.hp.get(K_CR) != -1, cur.incN < NINC, guardOk(cur, K_CR),
+    commit({ ...hpClear(cur, K_CR), ph: H_DECL, hv: cur.hv + 1, incN: cur.incN + 1, inc: cur.incN + 1, body: true,
+             stopF: false, spec: cur.hpArg.get(K_CR), dreq: false, latch: false,
+             redeploy: cur.redeploy or cur.ph == H_DELETING }, variant("CreateCommit", ())),
+  }
+  action CreateConflict: bool = all {
+    not(cur.down), cur.hp.get(K_CR) != -1, conflict(cur, K_CR),
+    commit(hpClear(cur, K_CR), variant("CreateConflict", ())),
+  }
+
+  action StopRead: bool = all {
+    OPS.contains("stop"), not(cur.down), cur.hp.get(K_ST) == -1, cur.ph == H_DECL, not(cur.stopF),
+    commit(hpSet(cur, K_ST, cur.hv, 0), variant("StopRead", ())),
+  }
+  action StopCommit: bool = all {
+    not(cur.down), cur.hp.get(K_ST) != -1, guardOk(cur, K_ST),
+    commit({ ...hpClear(cur, K_ST), stopF: true, stray: cur.stray or cur.ph != H_DECL }, variant("StopCommit", ())),
+  }
+  action StopConflict: bool = all {
+    not(cur.down), cur.hp.get(K_ST) != -1, conflict(cur, K_ST),
+    commit(hpClear(cur, K_ST), variant("StopConflict", ())),
+  }
+
+  // `workload restart` of a stopped workload (the resume): clears `/stop`, increments `/generation` (not modelled)
+  action RestartRead: bool = all {
+    OPS.contains("restart"), not(cur.down), cur.hp.get(K_RS) == -1, cur.ph == H_DECL, cur.stopF,
+    commit(hpSet(cur, K_RS, cur.hv, 0), variant("RestartRead", ())),
+  }
+  action RestartCommit: bool = all {
+    not(cur.down), cur.hp.get(K_RS) != -1, guardOk(cur, K_RS),
+    commit({ ...hpClear(cur, K_RS), stopF: false, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
+  }
+  action RestartConflict: bool = all {
+    not(cur.down), cur.hp.get(K_RS) != -1, conflict(cur, K_RS),
+    commit(hpClear(cur, K_RS), variant("RestartConflict", ())),
+  }
+
+  // delete: head Declared only (Deleting / Deleted answer AlreadyDeleting / AlreadyDeleted at the read; a declared volume
+  // without --volumes is 409 volume_requires_flag, nothing written)
+  action DeleteRead(vol: bool): bool = all {
+    OPS.contains("delete"), not(cur.down), cur.hp.get(K_DEL) == -1, cur.ph == H_DECL,
+    hasVol(cur.spec) implies vol,
+    commit(hpSet(cur, K_DEL, cur.hv, if (vol) 1 else 0), variant("DeleteRead", { vol: vol })),
+  }
+  action DeleteCommit: bool = all {
+    not(cur.down), cur.hp.get(K_DEL) != -1, guardOk(cur, K_DEL),
+    commit({ ...hpClear(cur, K_DEL), ph: H_DELETING, hv: cur.hv + 1, dreq: cur.hpArg.get(K_DEL) == 1, supDue: true,
+      // DD-1 (ADR-0389): the declaration stays through Deleting. Hazard "bodyAtDelete" removes it at this commit.
+      body: cur.body and not(OFF.contains("bodyAtDelete")), stopF: cur.stopF and not(OFF.contains("bodyAtDelete")) },
+      variant("DeleteCommit", ())),
+  }
+  action DeleteConflict: bool = all {
+    not(cur.down), cur.hp.get(K_DEL) != -1, conflict(cur, K_DEL),
+    commit(hpClear(cur, K_DEL), variant("DeleteConflict", ())),
+  }
+  // the handler's supersede_workload_lane call, after its commit: a launch in flight abandons at its next step boundary
+  // (every launch step is one atomic step here, so the abandonment is the same step as the signal)
+  action DeleteSupersede: bool = all {
+    not(cur.down), cur.supDue,
+    commit({ ...supersedeAll(cur), supDue: false }, variant("DeleteSupersede", ())),
+  }
+
+  // ---------------------------------------------------------------- placement and launch (phase Declared only)
+  // the Service's addresses are acquired while the head is Declared: VIP (durable), F and listener facts (in memory)
+  action Acquire: bool = all {
+    not(cur.down), cur.ph == H_DECL, isSvc(cur.spec), not(cur.vip),
+    commit({ ...cur, vip: true, fr: true, facts: true }, variant("Acquire", ())),
+  }
+  // DD-5: nothing is placed unless the head is Declared; the index is never below the floor (nxt >= floor, I_FRESH_INCARNATION)
+  action WlPlace: bool = all {
+    not(cur.down), cur.ph == H_DECL, not(cur.stopF), cur.nxt <= NA, not(liveVis(cur)),
+    commit({ ...cur, row: cur.row.set(cur.nxt, R_PEND), lp: cur.lp.set(cur.nxt, LP_LANE),
+             rinc: cur.rinc.set(cur.nxt, cur.inc), nxt: cur.nxt + 1 }, variant("WlPlace", ())),
+  }
+  action LaunchEnsure(a: int): bool = all {
+    not(cur.down), cur.row.get(a) == R_PEND, cur.lp.get(a) == LP_LANE, hasVol(cur.spec),
+    commit({ ...cur, vol: V_ACTIVE, dirty: if (cur.vol == V_ABSENT) false else cur.dirty, lp: cur.lp.set(a, LP_ENS) },
+      variant("LaunchEnsure", { a: a })),
+  }
+  def spawnReady(s: S, a: int): bool = and {
+    s.row.get(a) == R_PEND,
+    if (hasVol(s.spec)) and { s.lp.get(a) == LP_ENS, s.vol == V_ACTIVE, s.claim == 0 } else s.lp.get(a) == LP_LANE,
+  }
+  action VmmSpawn(a: int): bool = all {
+    not(cur.down), spawnReady(cur, a),
+    commit({ ...cur, alive: cur.alive.set(a, true), lp: cur.lp.set(a, LP_BOOT), claim: if (hasVol(cur.spec)) a else cur.claim },
+      variant("VmmSpawn", { a: a })),
+  }
+  action GuestReady(a: int): bool = all {
+    not(cur.down), cur.row.get(a) == R_PEND, cur.lp.get(a) == LP_BOOT, cur.alive.get(a),
+    commit({ ...cur, row: cur.row.set(a, R_RUN), lp: cur.lp.set(a, LP_NONE) }, variant("GuestReady", { a: a })),
+  }
+
+  // ---------------------------------------------------------------- ending allocations (DD-5, stage EndingAllocations)
+  // StopAllocation for a Running row: when Declared and stopped, or Deleting. A Pending / Draining row emits nothing.
+  action WlEnd(a: int): bool = all {
+    not(cur.down), vis(cur, a), cur.row.get(a) == R_RUN,
+    (cur.ph == H_DECL and cur.stopF) or cur.ph == H_DELETING,
+    commit({ ...cur, row: cur.row.set(a, R_DRAIN) }, variant("WlEnd", { a: a })),
+  }
+  // the worker finishes a Draining row: the VMM is gone, its claim lingers until Drain (spike B2b, A3)
+  action WorkerEnd(a: int): bool = all {
+    not(cur.down), cur.row.get(a) == R_DRAIN,
+    commit({ ...cur, row: cur.row.set(a, R_END), lp: cur.lp.set(a, LP_NONE), alive: cur.alive.set(a, false) },
+      variant("WorkerEnd", { a: a })),
+  }
+
+  // ---------------------------------------------------------------- service owners (ServiceLifecycle, ServiceMapHydrator)
+  action ServiceSync: bool = all {
+    // ServiceLifecycle hydrates from the declaration: with no body it hydrates empty and syncs nothing (always true while
+    // the head is Declared or Deleting under DD-1)
+    not(cur.down), isSvc(cur.spec), cur.body, cur.ph == H_DECL or cur.ph == H_DELETING, cur.backends != runVis(cur),
+    commit({ ...cur, backends: runVis(cur) }, variant("ServiceSync", ())),
+  }
+  action HydratorProgram: bool = all {
+    not(cur.down), cur.backends, cur.facts, cur.vip, not(cur.prog),
+    commit({ ...cur, prog: true }, variant("HydratorProgram", ())),
+  }
+  // the purge derives the service id from the listener fact and the VIP: it needs both (G-4)
+  action HydratorPurge: bool = all {
+    not(cur.down), cur.prog, not(cur.backends), cur.facts, cur.vip,
+    commit({ ...cur, prog: false }, variant("HydratorPurge", ())),
+  }
+
+  // ---------------------------------------------------------------- address release (DD-6, stage ReleasingAddresses)
+  action TickEvict: bool = all {
+    relGate(cur), cur.facts,
+    commit({ ...cur, facts: false }, variant("TickEvict", ())),
+  }
+  action TickRelF: bool = all {
+    relGate(cur), cur.fr,
+    commit({ ...cur, fr: false }, variant("TickRelF", ())),
+  }
+  // the VIP is emitted while the allocator reports it held. Hazard "latch": it is emitted once (the act-once View marker).
+  def emitVip(s: S): bool = s.vip and (not(OFF.contains("latch")) or not(s.latch))
+  action TickRelVip: bool = all {
+    relGate(cur), emitVip(cur),
+    commit({ ...cur, vip: false, latch: true }, variant("TickRelVip", ())),
+  }
+  // environment: the allocator write fails (typed error, the stage stays)
+  action TickRelVipFail: bool = all {
+    OPS.contains("relFail"), relGate(cur), emitVip(cur), cur.faults > 0,
+    commit({ ...cur, faults: cur.faults - 1, latch: true }, variant("TickRelVipFail", ())),
+  }
+
+  // ---------------------------------------------------------------- volume erase (DD-7, stage ErasingVolume)
+  // the one place a reclaim is emitted: the Deleting branch, request had volumes, a volume present, no in-scope live row.
+  // Hazard "reclaimNoGuard": no live-allocation gate and no kernel claim.
+  def reclaimGate(s: S): bool = and {
+    s.ph == H_DELETING, not(s.down), volApplies(s), s.vol != V_ABSENT, endSat(s) or OFF.contains("reclaimNoGuard"),
+  }
+  action ReclaimBegin: bool = all {
+    reclaimGate(cur), cur.rph == RP_IDLE,
+    commit({ ...cur, vol: V_ACTIVE, rph: RP_BEGUN }, variant("ReclaimBegin", ())),
+  }
+  action ReclaimClaim: bool = all {
+    not(cur.down), cur.rph == RP_BEGUN,
+    if (OFF.contains("reclaimNoGuard")) commit({ ...cur, rph: RP_CLAIMED }, variant("ReclaimClaim", ()))
+    else all { cur.claim == 0, commit({ ...cur, claim: RC, rph: RP_CLAIMED }, variant("ReclaimClaim", ())) },
+  }
+  // the claim is held by another opener: Err(Held), no zeroing, no removal; the planner retries
+  action ReclaimHeld: bool = all {
+    not(cur.down), cur.rph == RP_BEGUN, not(OFF.contains("reclaimNoGuard")), cur.claim != 0,
+    commit({ ...cur, rph: RP_IDLE }, variant("ReclaimHeld", ())),
+  }
+  action ReclaimZero: bool = all {
+    not(cur.down), cur.rph == RP_CLAIMED,
+    commit({ ...cur, dirty: false, rph: RP_ZEROED }, variant("ReclaimZero", ())),
+  }
+  action ReclaimRelease: bool = all {
+    not(cur.down), cur.rph == RP_ZEROED,
+    commit({ ...cur, claim: if (cur.claim == RC) 0 else cur.claim, rph: RP_RELEASED }, variant("ReclaimRelease", ())),
+  }
+  // lvremove: refused while any opener holds the device (EBUSY, dm open_count); otherwise the extents are released
+  action ReclaimRemove: bool = all {
+    not(cur.down), cur.rph == RP_RELEASED, cur.claim == 0,
+    commit({ ...cur, vol: V_ABSENT, leaked: cur.leaked or cur.dirty, dirty: false, rph: RP_IDLE },
+      variant("ReclaimRemove", ())),
+  }
+  action ReclaimRemoveBusy: bool = all {
+    not(cur.down), cur.rph == RP_RELEASED, cur.claim != 0,
+    commit({ ...cur, rph: RP_IDLE }, variant("ReclaimRemoveBusy", ())),
+  }
+  // environment: lvremove is killed and leaves the volume present and inactive
+  action LvKill: bool = all {
+    OPS.contains("lvKill"), not(cur.down), cur.rph == RP_RELEASED, cur.faults > 0,
+    commit({ ...cur, vol: V_INACT, rph: RP_IDLE, faults: cur.faults - 1 }, variant("LvKill", ())),
+  }
+
+  // ---------------------------------------------------------------- completion (DD-5, DD-1, DD-4)
+  // every applicable stage satisfied; one transaction removes the declaration and moves the head to Deleted with the floor
+  // raised above every row of the incarnation. Hazard "completeEarly" drops the stage prerequisites.
+  action TickComplete: bool = all {
+    not(cur.down), cur.ph == H_DELETING,
+    OFF.contains("completeEarly") or and { endSat(cur), purgeSat(cur), addrSat(cur), volSat(cur) },
+    commit({ ...cur, ph: H_DELETED, hv: cur.hv + 1, body: false, stopF: false,
+             floor: if (OFF.contains("noFloor")) cur.floor else cur.nxt, supDue: false }, variant("TickComplete", ())),
+  }
+
+  // ---------------------------------------------------------------- kernel, guest and environment
+  // a VMM (live, or dead with its in-flight I/O draining) writes through its claim
+  action GuestWrite: bool = all {
+    cur.vol != V_ABSENT, cur.claim > 0, not(cur.dirty),
+    commit({ ...cur, dirty: true }, variant("GuestWrite", ())),
+  }
+  action Drain: bool = all {
+    deadHolder(cur),
+    commit({ ...cur, claim: 0 }, variant("Drain", ())),
+  }
+  // environment: the control plane dies. Handlers, lanes and the reclaim call are lost; the reclaimer's claim closes with its
+  // fd; in-memory facts and F are lost; spawned VMMs keep running (strays) and rows stay as they were until Boot.
+  action CpCrash: bool = all {
+    OPS.contains("crash"), not(cur.down), cur.faults > 0,
+    commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), supDue: false, rph: RP_IDLE,
+             claim: if (cur.claim == RC) 0 else cur.claim, facts: false, fr: false, faults: cur.faults - 1 },
+      variant("CpCrash", ())),
+  }
+  // boot reclamation (A4), before the first tick: strays killed (their claims linger), every non-terminal row ends
+  // (LaunchLostWithControlPlane / reclaimed), facts and F rebuilt from the body for a Declared or Deleting Service
+  action Boot: bool = all {
+    cur.down,
+    commit({ ...cur, down: false, alive: AL.mapBy(a => false),
+             row: AL.mapBy(a => if (cur.row.get(a) == R_UNM) R_UNM else R_END),
+             facts: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING),
+             fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) },
+      variant("Boot", ())),
+  }
+
+  // ---------------------------------------------------------------- composition
+  action step = {
+    nondet a = AL.oneOf()
+    nondet sp = SPECS.oneOf()
+    nondet v = Set(true, false).oneOf()
+    any {
+      CreateRead(sp), CreateCommit, CreateConflict, StopRead, StopCommit, StopConflict, RestartRead, RestartCommit,
+      RestartConflict, DeleteRead(v), DeleteCommit, DeleteConflict, DeleteSupersede,
+      Acquire, WlPlace, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), WlEnd(a), WorkerEnd(a),
+      ServiceSync, HydratorProgram, HydratorPurge, TickEvict, TickRelF, TickRelVip, TickRelVipFail,
+      ReclaimBegin, ReclaimClaim, ReclaimHeld, ReclaimZero, ReclaimRelease, ReclaimRemove, ReclaimRemoveBusy,
+      LvKill, TickComplete, GuestWrite, Drain, CpCrash, Boot,
+    }
+  }
+
+  // ---------------------------------------------------------------- invariants (each named after its decision)
+  // DD-5 / DD-1: nothing is removed before everything it guards: a Deleted head means no live allocation, no VMM, the erased
+  // volume (when requested) and the declaration removed; while Deleting the declaration (body) is still there
+  val I_COMPLETE_LAST = and {
+    st.ph == H_DELETING implies st.body,
+    st.ph == H_DELETED implies and {
+      not(st.body), not(st.stopF), not(anyLive(st)), AL.forall(a => not(st.alive.get(a))),
+      volSat(st), st.rph == RP_IDLE,
+    },
+  }
+  // DD-6: a Deleted head holds no VIP, no F, no listener facts, no backend row and no dataplane entry
+  val I_ADDRESSES_FREE_AT_COMPLETE = st.ph == H_DELETED implies and {
+    not(st.vip), not(st.fr), not(st.facts), not(st.backends), not(st.prog),
+  }
+  // DD-7: a volume's extents are released only if every block of them was zeroed under the claim with no later write
+  val I_NO_LEAK = not(st.leaked)
+  // DD-7 / G-3: a reclaim in progress means no in-scope live row and no live VMM
+  val I_ZERO_ONLY_WITHOUT_LIVE_ALLOC = st.rph != RP_IDLE implies and {
+    not(liveVis(st)), AL.forall(a => not(st.alive.get(a))),
+  }
+  // DD-1 / G-2: no Declared revision is appended while the head is Deleting
+  val I_REDEPLOY_REFUSED = not(st.redeploy)
+  // DD-4: every row visible to the head's incarnation was minted by it, and the floor never exceeds the next minted index
+  val I_FRESH_INCARNATION = and {
+    st.floor <= st.nxt,
+    st.ph != H_NONE implies AL.forall(a => vis(st, a) implies st.rinc.get(a) == st.inc),
+  }
+  // DD-2 / G-1: a stop or restart never commits on a head that is not Declared, and `/stop` exists only with a declaration
+  val I_NO_STRAY_STOP = and {
+    not(st.stray),
+    st.stopF implies (st.ph == H_DECL or st.ph == H_DELETING),
+  }
+  val Safety = and {
+    I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE, I_NO_LEAK, I_ZERO_ONLY_WITHOUT_LIVE_ALLOC,
+    I_REDEPLOY_REFUSED, I_FRESH_INCARNATION, I_NO_STRAY_STOP,
+  }
+
+  // ---------------------------------------------------------------- liveness
+  action fSupersede = DeleteSupersede
+  action fWlEnd = { nondet a = AL.oneOf() WlEnd(a) }
+  action fWorkerEnd = { nondet a = AL.oneOf() WorkerEnd(a) }
+  action fTickEvict = TickEvict
+  action fTickRelF = TickRelF
+  action fTickRelVip = TickRelVip
+  action fSync = ServiceSync
+  action fProgram = HydratorProgram
+  action fPurge = HydratorPurge
+  action fBegin = ReclaimBegin
+  action fClaim = ReclaimClaim
+  action fHeld = ReclaimHeld
+  action fZero = ReclaimZero
+  action fRelease = ReclaimRelease
+  action fRemove = ReclaimRemove
+  action fRemoveBusy = ReclaimRemoveBusy
+  action fComplete = TickComplete
+  action fBoot = Boot
+  // Weak fairness only on Overdrive's own actions: the delete handler's supersession, the reconcile ticks and their executors
+  // (ending, release, reclaim steps, completion), the worker, the service owners' syncs and boot reclamation. NOT fair: the
+  // guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators (every handler read and commit) and every fault.
+  temporal FairProgress = and {
+    weakFair(fSupersede, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fWorkerEnd, (st, conf_step)),
+    weakFair(fTickEvict, (st, conf_step)), weakFair(fTickRelF, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
+    weakFair(fSync, (st, conf_step)), weakFair(fProgram, (st, conf_step)), weakFair(fPurge, (st, conf_step)),
+    weakFair(fBegin, (st, conf_step)), weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
+    weakFair(fZero, (st, conf_step)), weakFair(fRelease, (st, conf_step)), weakFair(fRemove, (st, conf_step)),
+    weakFair(fRemoveBusy, (st, conf_step)), weakFair(fComplete, (st, conf_step)), weakFair(fBoot, (st, conf_step)),
+  }
+  // The one wait on a non-Overdrive actor: a dead VMM's claim lingers until the kernel drains it. The reclaim retries by pacing
+  // with no wall bound (DD-7, by design), so the property is: an accepted delete completes, or from some point on the only
+  // thing in the way is a dead holder's claim that never drains.
+  val stuckDrain = deadHolder(st)
+  temporal L_DELETE_COMPLETES = FairProgress.implies(
+    always((st.ph == H_DELETING).implies(eventually(st.ph == H_DELETED or always(stuckDrain)))))
+
+  // ---------------------------------------------------------------- named runs (one per critical scenario)
+  // prefix: a Job-with-volume (spec 1) or Service-with-volume (spec 3) Running as allocation 1
+  action volRunning(sp: int): bool =
+    init.then(CreateRead(sp)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1)).then(VmmSpawn(1)).then(GuestReady(1))
+
+  // a Job with no volume: delete ends the allocation, completion is last and raises the floor; the declaration stays
+  // through Deleting
+  run delete_volume_less_job = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(VmmSpawn(1)).then(GuestReady(1))
+    .expect(st.ph == H_DECL and st.row.get(1) == R_RUN and st.claim == 0 and Safety)
+    .then(DeleteRead(false)).then(DeleteCommit)
+    .expect(st.ph == H_DELETING and st.body and not(st.dreq) and st.supDue and not(canPlace(st)) and Safety)
+    .then(DeleteSupersede)
+    .expect(not(canComplete(st)) and st.row.get(1) == R_RUN)
+    .then(WlEnd(1)).then(WorkerEnd(1))
+    .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and canComplete(st) and Safety)
+    .then(TickComplete)
+    .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and st.nxt == 2 and not(liveVis(st))
+            and AL.forall(a => not(vis(st, a))) and Safety)
+
+  // a Service with a volume: the ordered stages (end, purge, release, erase), completion last, nothing leaked
+  run delete_service_with_volume = volRunning(3).then(Acquire).then(ServiceSync).then(HydratorProgram).then(GuestWrite)
+    .expect(st.vip and st.fr and st.facts and st.backends and st.prog and st.dirty and Safety)
+    .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
+    .expect(st.ph == H_DELETING and st.dreq and st.body and not(canEvict(st)) and not(canReclaim(st)) and Safety)
+    .then(WlEnd(1)).then(WorkerEnd(1))
+    .expect(st.row.get(1) == R_END and st.claim == 1 and not(canEvict(st)) and canReclaim(st) and not(canComplete(st)))
+    .then(ServiceSync)
+    .expect(not(st.backends) and st.prog and not(canEvict(st)))
+    .then(HydratorPurge)
+    .expect(not(st.prog) and canEvict(st) and Safety)
+    .then(TickEvict).then(TickRelF).then(TickRelVip)
+    .expect(not(st.vip) and not(st.fr) and not(st.facts) and not(canComplete(st)) and st.vol == V_ACTIVE)
+    .then(Drain)
+    .then(ReclaimBegin).then(ReclaimClaim)
+    .expect(st.claim == RC and st.rph == RP_CLAIMED and I_ZERO_ONLY_WITHOUT_LIVE_ALLOC and Safety)
+    .then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
+    .expect(st.vol == V_ABSENT and not(st.leaked) and canComplete(st) and st.ph == H_DELETING)
+    .then(TickComplete)
+    .expect(st.ph == H_DELETED and not(st.body) and not(st.leaked) and addrSat(st) and Safety)
+
+  // a launch hydrated before the delete commit continues across the commit (it spawns a VMM and its guest writes); the
+  // handler's supersession abandons it; the dead VMM's claim lingers; the erase waits for the drain and zeroes the writes
+  run delete_during_launch_supersedes = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1))
+    .then(DeleteRead(true)).then(DeleteCommit)
+    .expect(st.ph == H_DELETING and st.row.get(1) == R_PEND and not(canPlace(st)) and not(endSat(st)) and not(canReclaim(st))
+            and Safety)
+    .then(VmmSpawn(1)).then(GuestWrite)
+    .expect(st.alive.get(1) and st.claim == 1 and st.dirty and st.row.get(1) == R_PEND and not(canReclaim(st)) and Safety)
+    .then(DeleteSupersede)
+    .expect(st.row.get(1) == R_END and not(st.alive.get(1)) and st.lp.get(1) == LP_NONE and st.claim == 1 and st.dirty
+            and canReclaim(st) and deadHolder(st) and not(st.supDue) and Safety)
+    .then(Drain)
+    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
+    .expect(st.vol == V_ABSENT and not(st.leaked) and Safety)
+    .then(TickComplete)
+    .expect(st.ph == H_DELETED and Safety)
+
+  // a crash at each stage: with the delete committed and its supersession lost, strays surviving; mid release; mid erase at
+  // each step. Boot reclamation precedes every tick; every stage is re-decided from observed state, nothing persists "done".
+  run crash_at_each_stage_resumes = volRunning(3).then(Acquire).then(ServiceSync).then(HydratorProgram).then(GuestWrite)
+    .then(DeleteRead(true)).then(DeleteCommit)
+    .then(CpCrash)
+    .expect(st.down and st.supDue == false and st.alive.get(1) and st.row.get(1) == R_RUN and not(st.facts) and not(st.fr)
+            and st.ph == H_DELETING and st.body and Safety)
+    .then(Boot)
+    .expect(not(st.down) and st.row.get(1) == R_END and not(st.alive.get(1)) and st.claim == 1 and st.facts and st.fr
+            and st.backends and st.prog and Safety)
+    .then(ServiceSync).then(HydratorPurge).then(TickEvict)
+    .then(CpCrash).then(Boot)
+    .expect(st.facts and st.fr and st.vip and not(st.prog) and Safety)
+    .then(TickEvict).then(TickRelF)
+    .then(CpCrash).then(Boot)
+    .expect(st.facts and st.fr and st.vip and Safety)
+    .then(TickEvict).then(TickRelF).then(TickRelVip).then(Drain)
+    .then(ReclaimBegin).then(ReclaimClaim)
+    .then(CpCrash)
+    .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and st.dirty and Safety)
+    .then(Boot).then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero)
+    .then(CpCrash)
+    .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and not(st.dirty) and Safety)
+    .then(Boot).then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease)
+    .then(CpCrash).then(Boot)
+    .expect(st.vol == V_ACTIVE and st.rph == RP_IDLE and not(canComplete(st)) and Safety)
+    .then(TickEvict).then(TickRelF)
+    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
+    .then(TickComplete)
+    .expect(st.ph == H_DELETED and not(st.leaked) and addrSat(st) and Safety)
+
+  // submit is refused while Deleting; a create after Deleted is a fresh incarnation: the floor hides every old row and the
+  // new allocation is minted above it
+  run redeploy_refused_then_fresh = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(VmmSpawn(1)).then(GuestReady(1))
+    .then(DeleteRead(false)).then(DeleteCommit)
+    .expect(st.ph == H_DELETING and not(canCreateRead(st, 0)) and not(canCreateRead(st, 1)) and not(st.redeploy) and Safety)
+    .then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1)).then(TickComplete)
+    .expect(st.ph == H_DELETED and st.floor == 2 and canCreateRead(st, 0) and Safety)
+    .then(CreateRead(0)).then(CreateCommit)
+    .expect(st.ph == H_DECL and st.inc == 2 and st.floor == 2 and AL.forall(a => not(vis(st, a))) and st.rinc.get(1) == 1
+            and not(st.stopF) and Safety)
+    .then(WlPlace)
+    .expect(st.row.get(2) == R_PEND and st.rinc.get(2) == 2 and vis(st, 2) and not(vis(st, 1)) and st.nxt == 3
+            and not(st.redeploy) and Safety)
+
+  // the allocator write fails: the stage stays, the VIP is read from the allocator and retried until it reports free, then the
+  // completion is allowed
+  run release_failure_retried_until_free = init.then(CreateRead(2)).then(CreateCommit).then(Acquire).then(WlPlace)
+    .then(VmmSpawn(1)).then(GuestReady(1)).then(ServiceSync).then(HydratorProgram)
+    .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1))
+    .then(ServiceSync).then(HydratorPurge).then(TickEvict).then(TickRelF)
+    .expect(st.vip and not(st.facts) and not(st.fr) and not(canComplete(st)) and Safety)
+    .then(TickRelVipFail)
+    .expect(st.vip and canRelVip(st) and not(canComplete(st)) and st.faults == FB - 1 and Safety)
+    .then(TickRelVipFail)
+    .expect(st.vip and canRelVip(st) and not(canComplete(st)) and Safety)
+    .then(TickRelVip)
+    .expect(not(st.vip) and canComplete(st) and st.ph == H_DELETING)
+    .then(TickComplete)
+    .expect(st.ph == H_DELETED and addrSat(st) and not(st.prog) and not(st.backends) and Safety)
+
+  // a stop that read the head Declared commits after the delete: the head `Require` conflicts it, nothing is written
+  run stop_racing_delete_conflicts = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(VmmSpawn(1)).then(GuestReady(1))
+    .then(StopRead)
+    .expect(st.hp.get(K_ST) == st.hv and not(st.stopF) and Safety)
+    .then(DeleteRead(false)).then(DeleteCommit)
+    .expect(st.hv != st.hp.get(K_ST) and st.ph == H_DELETING and not(canStopCommit(st)) and Safety)
+    .then(StopConflict)
+    .expect(st.hp.get(K_ST) == -1 and not(st.stopF) and not(st.stray) and st.ph == H_DELETING and st.body and Safety)
+    .then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1)).then(TickComplete)
+    .expect(st.ph == H_DELETED and not(st.stopF) and not(st.stray) and not(st.body) and Safety)
+
+  // a killed lvremove leaves the volume present and inactive: presence still reports Present, the next reclaim activates it,
+  // and the whole device is zeroed again from the start
+  run present_inactive_volume_reclaimed = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1))
+    .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
+    .expect(st.row.get(1) == R_END and st.vol == V_ACTIVE and st.claim == 0 and canReclaim(st) and Safety)
+    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(LvKill)
+    .expect(st.vol == V_INACT and st.rph == RP_IDLE and not(volSat(st)) and canReclaim(st) and not(canComplete(st)) and Safety)
+    .then(ReclaimBegin)
+    .expect(st.vol == V_ACTIVE and st.rph == RP_BEGUN and Safety)
+    .then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
+    .expect(st.vol == V_ABSENT and not(st.leaked) and canComplete(st) and Safety)
+    .then(TickComplete)
+    .expect(st.ph == H_DELETED and not(st.leaked) and Safety)
+
+  // the VMM is gone and its row ended, but its claim lingers (in-flight I/O): the reclaim gets Held, zeroes nothing, removes
+  // nothing and waits; after the drain it erases the volume including what the dead VMM wrote
+  run volume_held_by_draining_vmm_waits = volRunning(1).then(GuestWrite)
+    .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1))
+    .expect(st.row.get(1) == R_END and st.claim == 1 and not(st.alive.get(1)) and deadHolder(st) and st.dirty
+            and canReclaim(st) and Safety)
+    .then(ReclaimBegin).then(ReclaimHeld)
+    .expect(st.vol == V_ACTIVE and st.rph == RP_IDLE and st.claim == 1 and st.dirty and not(canComplete(st)) and Safety)
+    .then(ReclaimBegin).then(ReclaimHeld)
+    .then(Drain)
+    .expect(st.claim == 0 and st.dirty and Safety)
+    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero)
+    .expect(not(st.dirty) and Safety)
+    .then(ReclaimRelease).then(ReclaimRemove)
+    .expect(st.vol == V_ABSENT and not(st.leaked) and Safety)
+    .then(TickComplete)
+    .expect(st.ph == H_DELETED and Safety)
+
+  // run-readable enabled-ness (the planner's emission conditions)
+  def canPlace(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s))
+  def canComplete(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and addrSat(s) and volSat(s)
+  def canEvict(s: S): bool = relGate(s) and s.facts
+  def canRelVip(s: S): bool = relGate(s) and emitVip(s)
+  def canReclaim(s: S): bool = reclaimGate(s) and s.rph == RP_IDLE
+  def canCreateRead(s: S, sp: int): bool = (s.ph == H_NONE or s.ph == H_DELETED) and s.incN < NINC and SPECS.contains(sp)
+  def canStopCommit(s: S): bool = s.hp.get(K_ST) != -1 and guardOk(s, K_ST)
+}
+
+// exhaustive safety: every operator and environment action, both spec kinds that exercise the stages
+module wd_ok {
+  import workload_deletion(OFF = Set(), REC = false,
+    OPS = Set("create", "stop", "restart", "delete", "crash", "lvKill", "relFail"),
+    SPECS = Set(0, 1, 2, 3), NA = 4, NINC = 2, FB = 3).* from "./workload_deletion"
+}
+// the named runs; the #[quint_test] pins
+module wd_conf {
+  import workload_deletion(OFF = Set(), REC = true,
+    OPS = Set("create", "stop", "restart", "delete", "crash", "lvKill", "relFail"),
+    SPECS = Set(0, 1, 2, 3), NA = 4, NINC = 2, FB = 7).* from "./workload_deletion"
+}
+// liveness: a delete is accepted and nothing else is done by an operator; faults finite
+module wd_live {
+  import workload_deletion(OFF = Set(), REC = false,
+    OPS = Set("create", "delete", "crash", "lvKill", "relFail"), SPECS = Set(1, 2, 3), NA = 3, NINC = 1, FB = 3).* from "./workload_deletion"
+}
