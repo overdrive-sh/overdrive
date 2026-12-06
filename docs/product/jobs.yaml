@@ -857,7 +857,52 @@ jobs:
       posture and a client that can reach the endpoint can use it; any
       operator can tunnel into any Service (per-service authorization is #269).
 
+  - id: J-OPS-008
+    title: "Delete a workload I no longer need and trust that everything it owned is gone, and that its name is mine to reuse"
+    relates_to: [J-OPS-003, J-OPS-004]
+    situation: >
+      When I, an Overdrive platform engineer, am finished with a workload I
+      deployed with `overdrive deploy` (a retired Service, a dev box whose
+      volume holds tens of GB, a Job I will redeclare under a new spec), and
+      today the only verbs are `job stop` (the declaration, its service
+      addresses and its volume all stay) and `workload restart`, so the
+      declaration, the service VIP and mesh frontend address, the node-local
+      volume and the dataplane entries stay on the node for good,
+    motivation: >
+      I want one verb that withdraws the declaration and drives the node to
+      release everything the workload owned (allocations, dataplane entries,
+      the mesh name, the VIP and frontend address, the volume), shows me that
+      it is in progress and when it is finished, refuses to let the same id be
+      redeployed onto half-removed state, and survives a restart of `serve` at
+      any point,
+    outcome: >
+      so I can reclaim space and addresses without wiping the data directory,
+      a deleted workload's data never reaches another workload, and a later
+      `overdrive deploy` of the same id behaves as a first deploy.
+    source: GH #211 (body and comments through the volume-reclaim entry contract E1-E3); GH #348 (volume deletion left to #211); docs/feature/node-local-persistent-volume/feature-delta.md § Entry contract; workload-deletion DISCUSS (2026-12-06), authored from the issues and the code, not external customer research
+    served_by_phase: workload-deletion
+    status: active
+    dimensions:
+      functional: The workload's declaration, allocations, dataplane entries, mesh name, VIP, frontend address and volume are gone, and the id is reusable
+      emotional: Confidence that an irreversible action is complete and safe, not half done; no fear that a redeploy attaches old data
+      social: A node an operator can hand back clean, without "wipe the data dir" as the cleanup procedure
+    four_forces:
+      push: No deletion path; stop keeps everything; the only cleanup is deleting the data directory, which also destroys every other workload and leaves volumes behind
+      pull: One verb, a visible Deleting state, a stated end, and the id and space back
+      anxiety: Deleting the wrong workload; a delete that stalls half way with the volume erased but the name still held, or the reverse; a redeploy attaching the old volume's data
+      habit: `job stop` and `workload restart` stay non-destructive and keep the declaration, the VIP and the frontend address
+
 changelog:
+  - date: 2026-12-06
+    change: >
+      Added J-OPS-008 for workload-deletion (GH #211), authored by the DISCUSS
+      wave from the issue thread, the volume feature's entry contract and the
+      code, not external customer research. Minted rather than elevated: the
+      progress (retire a workload completely and reuse its id) and the failure
+      modes (a half-deleted workload, residue on the node, a redeploy onto old
+      data) differ from J-OPS-003 (converge a declared workload), which already
+      names deletion (#211) as the verb it does not serve. No existing job
+      contract changed.
   - date: 2026-11-29
     change: >
       Added J-OPS-006 for nested-virtualization-for-vm-workloads (GH #347),

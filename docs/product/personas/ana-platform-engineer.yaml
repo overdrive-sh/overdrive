@@ -63,7 +63,9 @@ persona:
       - "Lifecycle (GH #249): replaces a declared workload's instance via the explicit lifecycle verb `overdrive workload restart <id>` (decided per ADR-0073; NOT `overdrive deploy`, which stays pure-declare) and confirms the fresh instance in `overdrive workload describe <id>`"
       - "Declares a VM-backed Service with HTTP or TCP probes and deploys it through the same `overdrive deploy <spec>` surface"
       - "Operator lens (GH #381): puts `ProxyCommand overdrive tunnel <service> 22` in ~/.ssh/config (working verb name; DESIGN owns it) and runs `ssh herdr-box`, `scp`, `herdr --remote`; see docs/product/journeys/tunnel-into-a-vm-service.yaml"
+      - "Retirement lens (GH #211): deletes a workload she is finished with via the explicit lifecycle verb (working name `overdrive workload delete <id>`; DESIGN owns the final shape), watches `overdrive workload describe <id>` show Deleting, and sees the id, the addresses and the volume space come back; see docs/product/journeys/retire-a-workload.yaml"
     triggers:
+      - "Retirement (GH #211): Ana is done with `herdr-box` and its 40 GB volume, or with a retired Service, and `job stop` leaves the declaration, the VIP, the mesh frontend address and the volume on the node; the only cleanup today is wiping the data directory, which destroys every other workload"
       - "Nested virtualization (GH #347): Ana deploys the herdr dev box and needs programs in the guest to run VMs of their own, but the guest has no working /dev/kvm and the spec cannot ask for one"
       - "Operator lens (GH #381): Ana has deployed a VM dev box (herdr-box) and has no way into the guest: no exec/attach/console, no guest NIC, and she refuses a public sshd port"
       - "Ana deploys a same-host DNS resolver service and runs `dig @<vip> example.com` to confirm it answers"
@@ -135,4 +137,6 @@ persona:
 
     - "Operator lens (GH #381): `ssh herdr-box` opens a shell through one ProxyCommand line, `scp` is byte-exact, a Service stop or serve restart ends an open tunnel with a stated cause, and `ss -ltn` shows no new listener"
 
-  related_jobs: [J-OPS-004, J-PLAT-004, J-OPS-003, J-OPS-005, J-OPS-006, J-OPS-007]
+    - "Retirement lens (GH #211): after the delete finishes, `workload describe <id>` no longer knows the id, a redeploy of the same id starts as a first deploy, the VIP, mesh frontend address and volume space are free, and a delete interrupted by a `serve` restart finishes on its own"
+
+  related_jobs: [J-OPS-004, J-PLAT-004, J-OPS-003, J-OPS-005, J-OPS-006, J-OPS-007, J-OPS-008]

@@ -1,0 +1,98 @@
+schema_version: 1
+
+# Product-level journey: retire a deployed workload completely.
+#
+# Feature origin: workload-deletion DISCUSS wave (2026-12-06), GH #211.
+# Authoritative detail: docs/feature/workload-deletion/feature-delta.md.
+# Verb `overdrive workload delete <id> [--volumes] [--detach]` is decided
+# (feature-delta R1, R2). A volume is erased only with `--volumes`; the volume
+# as its own object is GH #396.
+
+journey:
+  name: "Retire a workload"
+  goal: >
+    Ana deletes a workload she is finished with and ends with the id, the
+    service addresses, the mesh name and (when she asks with `--volumes`) the
+    volume space all back, without wiping the data directory and without
+    worrying that a redeploy of the same id attaches old data.
+  persona: >
+    Ana Moreno, Overdrive platform engineer
+    (`docs/product/personas/ana-platform-engineer.yaml`), retirement lens.
+  job: J-OPS-008
+  emotional_arc:
+    start: "Wary: delete is irreversible, the workload owns a volume, and she has no way to see what else it owns."
+    middle: "Watchful then reassured: describe shows Deleting with what is left to reclaim, and the id cannot be redeployed onto half-removed state."
+    end: "Settled and forgetful: describe says the workload was deleted, the space is back, a redeploy is a first deploy, and an interrupted delete finished by itself."
+  scope_note: >
+    Single-node Phase 1. Deletion is irreversible; there is no undelete.
+    Operator client certificates are not verified by the server today (#81), so
+    any client that reaches the endpoint can delete any workload (#269).
+
+steps:
+  - id: 1
+    name: "Decide to retire a workload"
+    command: "overdrive workload describe herdr-box"
+    summary: >
+      Ana reads what the workload owns: allocations, declared volume and size,
+      listeners. The same describe is how she later watches the delete.
+    emotional_state:
+      entry: "Wary: what exactly will go?"
+      exit: "Decided: she can name what the delete will remove."
+    shared_artifacts:
+      - "workload id `herdr-box` (from the spec; shown by describe; used by the delete verb and by a later redeploy)"
+      - "declared volume and size (from the spec; shown by describe; the refusal without `--volumes` names it)"
+
+  - id: 2
+    name: "Delete it"
+    command: "overdrive workload delete herdr-box --volumes"
+    summary: >
+      The verb is accepted, the workload shows Deleting, and the command
+      streams what is being reclaimed until the workload is deleted, or returns
+      at once with `--detach`. `--volumes` erases the volumes herdr-box used,
+      like `docker compose down -v`. A stopped workload, a running one and one
+      still launching are all deletable. Routes that name the workload are
+      listed in the output and left declared.
+    emotional_state:
+      entry: "Decided but tense: irreversible."
+      exit: "Watchful: it is in progress and she can see what is left."
+    error_paths:
+      - "never-declared id: names the id and lists declared workloads, non-zero exit, nothing changed"
+      - "already Deleting: a repeat delete is accepted and reports the same in-progress state"
+      - "a workload with a volume and no `--volumes`: refused, the error says to pass `--volumes`, nothing changed (#396 lifts this)"
+      - "`--volumes` on a workload without a volume: no-op"
+    shared_artifacts:
+      - "deleting state (from the control plane; shown by describe and by the verb's own output)"
+
+  - id: 3
+    name: "Watch it finish"
+    command: "overdrive workload describe herdr-box"
+    summary: >
+      Describe reports Deleting and what remains (allocations ending, address
+      release, volume erase) until the workload is deleted, then says it was
+      deleted. A restart of `serve` during this window changes nothing about
+      the outcome.
+    emotional_state:
+      entry: "Watchful"
+      exit: "Relieved: describe says it was deleted and the space is back."
+    error_paths:
+      - "volume still reclaiming: describe says so and a redeploy of the id is refused with that reason until it is done"
+      - "a release that failed is retried until the allocator reports the address free; describe keeps showing Deleting rather than gone"
+    shared_artifacts:
+      - "reclaim progress (from the node's observation of volume, VIP and frontend address; shown by describe)"
+
+  - id: 4
+    name: "Reuse the id"
+    command: "overdrive deploy herdr-box.toml"
+    summary: >
+      After the workload is deleted the same id deploys as a first deploy: fresh
+      restart budget, no old allocations, a new volume with zeroed extents
+      (if it was erased with `--volumes`), and
+      the mesh name resolves a frontend address from the free pool. During the
+      Deleting window the same deploy is refused and says why.
+    emotional_state:
+      entry: "Cautious: will it attach the old data?"
+      exit: "Trusting: it did not."
+    error_paths:
+      - "id still Deleting: refused naming the state, nothing written"
+    shared_artifacts:
+      - "workload id `herdr-box` (same artifact as step 1)"
