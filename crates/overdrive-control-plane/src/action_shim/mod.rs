@@ -3661,6 +3661,17 @@ mod tests {
             // contract.
             {
                 let mut stored = self.stored.lock();
+                // Guards are evaluated against the pre-batch state, before any
+                // write; one failure applies nothing.
+                let guards_hold = ops.iter().all(|op| match op {
+                    TxnOp::Require { key, expected } => {
+                        stored.get(key.as_ref()).map(Vec::as_slice) == expected.as_deref()
+                    }
+                    _ => true,
+                });
+                if !guards_hold {
+                    return Ok(TxnOutcome::Conflict);
+                }
                 for op in ops {
                     match op {
                         TxnOp::Put { key, value } => {
@@ -3669,12 +3680,8 @@ mod tests {
                         TxnOp::Delete { key } => {
                             stored.remove(key.as_ref());
                         }
-                        // SCAFFOLD: true
-                        TxnOp::Require { .. } => {
-                            panic!(
-                                "RED scaffold: TxnOp::Require is not implemented by this fake store"
-                            )
-                        }
+                        // Already evaluated before the first write.
+                        TxnOp::Require { .. } => {}
                         TxnOp::IncrementU64 { key } => {
                             // Length-guarded BE-u64 decode per development.md §
                             // "Safe byte-slice access": absent or non-8-byte

@@ -1014,8 +1014,8 @@ pub async fn restart_workload(
     //    delete. The increment happens inside the store's write transaction
     //    (ADR-0073 item 4 / `development.md` § "Check-and-act must be
     //    atomic") — the handler never reads-then-writes the generation, so
-    //    there is no call-site TOCTOU and no `Conflict` retry. Commits
-    //    atomically (`TxnOutcome::Committed`; no `Conflict` path).
+    //    there is no call-site TOCTOU. The batch carries no `Require`, so it
+    //    always commits (`TxnOutcome::Committed`).
     let gen_key = IntentKey::for_workload_generation(&workload_id);
     state
         .store

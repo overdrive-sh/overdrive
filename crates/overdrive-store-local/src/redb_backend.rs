@@ -333,6 +333,25 @@ impl IntentStore for LocalIntentStore {
             let mut emits: Vec<Option<(Bytes, Option<Bytes>)>> = Vec::with_capacity(ops.len());
             {
                 let mut table = write.open_table(ENTRIES_TABLE).map_err(map_table_error)?;
+                // Evaluate every `Require` before the first write, so a guard
+                // sees the state at transaction begin and never the batch's own
+                // writes. redb write transactions are serial, so the guards and
+                // the writes they protect are one atomic operation. A failed
+                // guard returns before `commit`: the dropped transaction rolls
+                // back and nothing is written or emitted.
+                for op in &ops {
+                    if let TxnOp::Require { key, expected } = op {
+                        let held = table.get(key.as_ref()).map_err(map_storage_error)?;
+                        let holds = match (held.as_ref(), expected) {
+                            (None, None) => true,
+                            (Some(value), Some(want)) => value.value() == want.as_ref(),
+                            _ => false,
+                        };
+                        if !holds {
+                            return Ok::<_, IntentStoreError>(None);
+                        }
+                    }
+                }
                 for op in &ops {
                     match op {
                         TxnOp::Put { key, value } => {
@@ -346,10 +365,8 @@ impl IntentStore for LocalIntentStore {
                                 table.remove(key.as_ref()).map_err(map_storage_error)?.is_some();
                             emits.push(removed.then(|| (key.clone(), None)));
                         }
-                        // SCAFFOLD: true
-                        TxnOp::Require { .. } => {
-                            panic!("RED scaffold: TxnOp::Require is not implemented by LocalIntentStore")
-                        }
+                        // Already evaluated before the first write.
+                        TxnOp::Require { .. } => emits.push(None),
                         TxnOp::IncrementU64 { key } => {
                             // Read-modify-write of the big-endian u64 at
                             // `key` inside THIS same begin_write/commit
@@ -387,10 +404,13 @@ impl IntentStore for LocalIntentStore {
                 }
             }
             write.commit().map_err(map_commit_error)?;
-            Ok::<_, IntentStoreError>(emits)
+            Ok::<_, IntentStoreError>(Some(emits))
         })
         .await
         .map_err(map_join_error)??;
+        let Some(emits) = emits else {
+            return Ok(TxnOutcome::Conflict);
+        };
 
         // Emit per-op events *after* the commit succeeds so subscribers
         // never see a phantom write — and only for ops that actually

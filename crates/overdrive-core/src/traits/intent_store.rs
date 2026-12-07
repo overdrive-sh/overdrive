@@ -142,10 +142,24 @@ pub enum TxnOp {
     /// Guard: the batch commits only if `key` holds exactly `expected` (`None` =
     /// absent) when the write transaction begins, before any write.
     ///
-    /// SCAFFOLD: true — RED scaffold; the contract is feature-delta
-    /// workload-deletion § "Interface contracts" (`TxnOp::Require`). No adapter
-    /// implements it yet.
-    // SCAFFOLD: true
+    /// # Contract
+    ///
+    /// * **Precondition.** None on `key`; it may name any key, present or
+    ///   absent, and need not be written by the batch.
+    /// * **Postcondition.** Every `Require` of a batch is evaluated against
+    ///   the state visible when the write transaction begins, before any op
+    ///   of the batch writes. A `Require` never observes the batch's own
+    ///   `Put`, `Delete` or `IncrementU64`, wherever it sits in `ops`. If
+    ///   every `Require` holds the batch commits as without them; if any one
+    ///   fails, [`txn`](IntentStore::txn) returns `Ok(TxnOutcome::Conflict)`,
+    ///   no op of the batch is applied and no watch event is emitted.
+    /// * **Edge cases.** `expected: None` holds only while `key` is absent;
+    ///   `expected: Some(v)` on an absent key conflicts; `Some(v)` holds only
+    ///   on a byte-equal value. A batch holding only `Require` ops commits
+    ///   nothing and reports `Committed` when they hold.
+    /// * **Observable invariant.** Of N concurrent batches each leading with
+    ///   `Require(key == v0)` and writing `key`, exactly one commits; the
+    ///   others report `Conflict` and leave no write.
     Require {
         key: Bytes,
         expected: Option<Bytes>,
@@ -315,7 +329,17 @@ pub trait IntentStore: Send + Sync + 'static {
     /// The supported ops are [`Put`](TxnOp::Put) (blind write),
     /// [`Delete`](TxnOp::Delete) (idempotent remove — deleting an absent
     /// key is a no-op, not an error), and [`IncrementU64`](TxnOp::IncrementU64)
-    /// (atomic-monotonic read-modify-write of a big-endian `u64`).
+    /// (atomic-monotonic read-modify-write of a big-endian `u64`), plus the
+    /// guard [`Require`](TxnOp::Require).
+    ///
+    /// # `Require` contract
+    ///
+    /// Every [`Require`](TxnOp::Require) is evaluated against the state
+    /// visible when the write transaction begins, before any write. If one
+    /// fails the call returns `Ok(TxnOutcome::Conflict)`: nothing is written
+    /// and no watch event is emitted. A batch without a `Require` never
+    /// returns `Conflict`. This is the check-and-act primitive: the guard and
+    /// the writes it protects are one atomic operation.
     ///
     /// # `IncrementU64` contract
     ///

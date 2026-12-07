@@ -98,7 +98,6 @@ fn is_conflict(outcome: &Result<TxnOutcome, IntentStoreError>) -> bool {
 /// THEN the outcome is `Committed` and the store holds exactly the expected
 ///      universe: every op landed together.
 #[tokio::test]
-#[should_panic(expected = "a batch whose Require is satisfied must commit every op")]
 async fn a_satisfied_require_commits_every_op_of_the_batch() {
     let (store, _tmp) = open();
     store.put(HEAD, b"H1").await.expect("seed head");
@@ -147,7 +146,6 @@ async fn a_satisfied_require_commits_every_op_of_the_batch() {
 /// THEN the outcome is `Ok(Conflict)` and the store universe is unchanged: no
 ///      op of the batch landed, including the ones listed before the Require.
 #[tokio::test]
-#[should_panic(expected = "a batch with one failed Require must return Ok(Conflict); got")]
 async fn a_failed_require_conflicts_and_writes_nothing() {
     let (store, _tmp) = open();
     store.put(HEAD, b"H1").await.expect("seed head");
@@ -182,7 +180,6 @@ async fn a_failed_require_conflicts_and_writes_nothing() {
 /// THEN the first event the watcher sees is the sentinel: the rejected batch
 ///      emitted no event (ordering, not timing, is the oracle).
 #[tokio::test]
-#[should_panic(expected = "before any event is judged")]
 async fn a_failed_require_emits_no_watch_event() {
     let (store, _tmp) = open();
     store.put(HEAD, b"H1").await.expect("seed head");
@@ -218,7 +215,6 @@ async fn a_failed_require_emits_no_watch_event() {
 /// THEN it commits, and a second identical create then conflicts with no write:
 ///      `None` requires the key to be absent.
 #[tokio::test]
-#[should_panic(expected = "Require(expected: None) on an absent key must commit")]
 async fn require_none_holds_only_while_the_key_is_absent() {
     let (store, _tmp) = open();
 
@@ -254,7 +250,6 @@ async fn require_none_holds_only_while_the_key_is_absent() {
 /// WHEN a batch requires it to hold a value
 /// THEN it conflicts with no write: `Some(v)` never matches an absent key.
 #[tokio::test]
-#[should_panic(expected = "Require(expected: Some) on an absent key must return Ok(Conflict)")]
 async fn require_some_conflicts_on_an_absent_key() {
     let (store, _tmp) = open();
     let outcome = store.txn(vec![require(HEAD, Some(b"H1")), put(REVISION, b"R1")]).await;
@@ -280,7 +275,6 @@ async fn require_some_conflicts_on_an_absent_key() {
 /// THEN it commits, because the Require sees the pre-batch state (absent)
 ///      whatever the batch writes before it.
 #[tokio::test]
-#[should_panic(expected = "Put(K) then Require(K == None)")]
 async fn a_require_sees_the_state_before_the_batch_writes_its_key() {
     let (store, _tmp) = open();
 
@@ -305,7 +299,6 @@ async fn a_require_sees_the_state_before_the_batch_writes_its_key() {
 /// THEN it conflicts with no write: the batch's own earlier write does not
 ///      satisfy a later Require.
 #[tokio::test]
-#[should_panic(expected = "a Require must not see the batch's own earlier write")]
 async fn a_require_is_not_satisfied_by_an_earlier_write_of_the_same_batch() {
     let (store, _tmp) = open();
 
@@ -327,7 +320,6 @@ async fn a_require_is_not_satisfied_by_an_earlier_write_of_the_same_batch() {
 /// THEN both commit: the Require reads the pre-batch value even after an
 ///      overwrite or a delete of its key.
 #[tokio::test]
-#[should_panic(expected = "Put(K, new) then Require(K == old) must commit")]
 async fn a_require_reads_the_pre_batch_value_after_an_overwrite_or_delete() {
     let (store, _tmp) = open();
     store.put(HEAD, b"H1").await.expect("seed head");
@@ -366,7 +358,6 @@ async fn a_require_reads_the_pre_batch_value_after_an_overwrite_or_delete() {
 ///      winner's value and only the winner's marker exists (counts are the
 ///      oracle; no timing is asserted).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "exactly one of")]
 async fn of_n_racing_transitions_exactly_one_commits() {
     struct Shape {
         head: &'static [u8],
