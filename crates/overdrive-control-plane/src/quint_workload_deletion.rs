@@ -1011,7 +1011,7 @@ impl WdDriver {
 
             let wiring = GuestNetworkExecWiring::new(Arc::clone(&clock) as Arc<dyn Clock>);
             let root = node.root().join(format!("serve-{boots}"));
-            std::fs::create_dir_all(&root).expect("per-process root");
+            tokio::fs::create_dir_all(&root).await.expect("per-process root");
             let beacon = Arc::new(SimBeaconIo::stepped(node.vmm.clone()));
             let intake = BeaconIntake::bind(
                 Arc::clone(&beacon) as Arc<dyn BeaconIo>,

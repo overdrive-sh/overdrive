@@ -8,6 +8,11 @@
 //! a production crate.
 
 #![cfg(target_os = "linux")]
+#![allow(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "a command-line tool reports its result and failure on the console"
+)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
