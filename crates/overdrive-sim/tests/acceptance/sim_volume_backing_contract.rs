@@ -411,7 +411,6 @@ fn reclaim_of(sim: &SimVolumeBacking, w: &WorkloadId) -> Result<(), VolumeBackin
 /// not, whatever the claim says) and `Absent` for the unknown workload.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "presence must answer from the pool's report for every workload")]
 fn presence_reports_present_for_active_and_inactive_volumes_and_absent_for_unknown() {
     let sim = pool(1024);
     let (active, inactive, ghost) =
@@ -437,7 +436,6 @@ fn presence_reports_present_for_active_and_inactive_volumes_and_absent_for_unkno
 /// the claim and the answer are the same before and after.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "presence must answer from the pool's report for every workload")]
 fn presence_is_read_only() {
     let sim = pool(1024);
     let w = workload("dev-box");
@@ -454,7 +452,6 @@ fn presence_is_read_only() {
 /// `PoolCommand { operation: Report }` and the very next call answers.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "a failing report command must be PoolCommand Report and one-shot")]
 fn a_failing_report_is_a_report_pool_command_error_and_the_next_presence_recovers() {
     let sim = pool(1024);
     let w = workload("dev-box");

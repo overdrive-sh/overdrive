@@ -453,10 +453,14 @@ impl Drop for UnparkReclaimOnDrop<'_> {
 
 #[async_trait]
 impl VolumeFacts for SimVolumeBacking {
-    // SCAFFOLD: true
     async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
-        let _ = workload;
-        panic!("RED scaffold: SimVolumeBacking::presence is not implemented")
+        let mut pool = self.pool.lock();
+        if std::mem::take(&mut pool.fail_next_command) {
+            return Err(command_failure(VolumeOperation::Report));
+        }
+        let listed = pool.volumes.contains_key(workload);
+        drop(pool);
+        Ok(if listed { VolumePresence::Present } else { VolumePresence::Absent })
     }
 }
 
