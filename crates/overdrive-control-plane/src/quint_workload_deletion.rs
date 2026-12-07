@@ -2011,7 +2011,7 @@ impl State<WdDriver> for WdState {
 
 /// Named run `delete_volume_less_job` of `workload_deletion.qnt`. Invariants it asserts:
 /// `Safety` (I_COMPLETE_LAST, I_NO_STRAY_STOP, I_FRESH_INCARNATION) at each `expect`.
-/// RED today: the head accessor `IntentKey::for_workload_head` is a scaffold.
+/// RED today: the volume accessor `VolumeFacts::presence` (`SimVolumeBacking::presence`) is a scaffold.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2020,7 +2020,7 @@ impl State<WdDriver> for WdState {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_volume_less_job] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run delete_volume_less_job] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
@@ -2036,7 +2036,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_service_with_volume] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run delete_service_with_volume] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
@@ -2052,7 +2052,7 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_during_launch_supersedes] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run delete_during_launch_supersedes] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
@@ -2068,7 +2068,7 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run crash_at_each_stage_resumes] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run crash_at_each_stage_resumes] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
@@ -2083,7 +2083,7 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run redeploy_refused_then_fresh] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run redeploy_refused_then_fresh] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
@@ -2099,7 +2099,7 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run release_failure_retried_until_free] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run release_failure_retried_until_free] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
@@ -2114,7 +2114,7 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run stop_racing_delete_conflicts] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run stop_racing_delete_conflicts] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
@@ -2129,7 +2129,7 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run present_inactive_volume_reclaimed] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run present_inactive_volume_reclaimed] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
@@ -2144,7 +2144,7 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run volume_held_by_draining_vmm_waits] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run volume_held_by_draining_vmm_waits] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
@@ -2158,7 +2158,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     seed = "1"
 )]
 #[should_panic(
-    expected = "[run randomized] the pinned accessor `IntentKey::for_workload_head` must answer the projection read"
+    expected = "[run randomized] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
 )]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
