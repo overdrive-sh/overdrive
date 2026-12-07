@@ -692,14 +692,14 @@ impl WdDriver {
         }
     }
 
-    fn at(step_no: usize, action: &'static str, outcome: Res) -> Res {
+    fn at(run: &str, step_no: usize, action: &'static str, outcome: Res) -> Res {
         outcome.map_err(|error| {
             let message = match error {
                 StepError::Production(message) => message,
                 StepError::NotEnabled { why, .. } => format!("the action is not enabled: {why}"),
                 other => other.to_string(),
             };
-            StepError::Production(format!("step {step_no} {action}: {message}"))
+            StepError::Production(format!("[run {run}] step {step_no} {action}: {message}"))
         })
     }
 
@@ -1765,48 +1765,49 @@ impl Driver for WdDriver {
     fn step(&mut self, step: &Step) -> Result {
         self.step_no += 1;
         let n = self.step_no;
+        let run = self.run;
         switch!(step {
-            Init => Self::at(n, "Init", self.init())?,
-            CreateRead(sp: i64) => Self::at(n, "CreateRead", self.create_read(sp))?,
-            CreateCommit => Self::at(n, "CreateCommit", self.commit_op("CreateCommit", K_CR))?,
-            CreateConflict => Self::at(n, "CreateConflict", self.conflict_op("CreateConflict", K_CR))?,
-            StopRead => Self::at(n, "StopRead", self.stop_read())?,
-            StopCommit => Self::at(n, "StopCommit", self.commit_op("StopCommit", K_ST))?,
-            StopConflict => Self::at(n, "StopConflict", self.conflict_op("StopConflict", K_ST))?,
-            RestartRead => Self::at(n, "RestartRead", self.restart_read())?,
-            RestartCommit => Self::at(n, "RestartCommit", self.commit_op("RestartCommit", K_RS))?,
+            Init => Self::at(run, n, "Init", self.init())?,
+            CreateRead(sp: i64) => Self::at(run, n, "CreateRead", self.create_read(sp))?,
+            CreateCommit => Self::at(run, n, "CreateCommit", self.commit_op("CreateCommit", K_CR))?,
+            CreateConflict => Self::at(run, n, "CreateConflict", self.conflict_op("CreateConflict", K_CR))?,
+            StopRead => Self::at(run, n, "StopRead", self.stop_read())?,
+            StopCommit => Self::at(run, n, "StopCommit", self.commit_op("StopCommit", K_ST))?,
+            StopConflict => Self::at(run, n, "StopConflict", self.conflict_op("StopConflict", K_ST))?,
+            RestartRead => Self::at(run, n, "RestartRead", self.restart_read())?,
+            RestartCommit => Self::at(run, n, "RestartCommit", self.commit_op("RestartCommit", K_RS))?,
             RestartConflict => {
-                Self::at(n, "RestartConflict", self.conflict_op("RestartConflict", K_RS))?;
+                Self::at(run, n, "RestartConflict", self.conflict_op("RestartConflict", K_RS))?;
             }
-            DeleteRead(vol: bool) => Self::at(n, "DeleteRead", self.delete_read(vol))?,
-            DeleteCommit => Self::at(n, "DeleteCommit", self.delete_commit())?,
-            DeleteConflict => Self::at(n, "DeleteConflict", self.conflict_op("DeleteConflict", K_DEL))?,
-            DeleteSupersede => Self::at(n, "DeleteSupersede", self.delete_supersede())?,
-            WlPlace => Self::at(n, "WlPlace", self.wl_place())?,
-            LaunchEnsure(a: i64) => Self::at(n, "LaunchEnsure", self.launch_ensure(a))?,
-            VmmSpawn(a: i64) => Self::at(n, "VmmSpawn", self.vmm_spawn(a))?,
-            GuestReady(a: i64) => Self::at(n, "GuestReady", self.guest_ready(a))?,
-            WlEnd(a: i64) => Self::at(n, "WlEnd", self.wl_end(a))?,
-            WorkerEnd(a: i64) => Self::at(n, "WorkerEnd", self.worker_end(a))?,
-            ServiceSync => Self::at(n, "ServiceSync", self.service_sync())?,
-            HydratorProgram => Self::at(n, "HydratorProgram", self.hydrator_program())?,
-            HydratorPurge => Self::at(n, "HydratorPurge", self.hydrator_purge())?,
-            TickEvict => Self::at(n, "TickEvict", self.tick_evict())?,
-            TickRelF => Self::at(n, "TickRelF", self.tick_rel_f())?,
-            TickRelVip => Self::at(n, "TickRelVip", self.tick_rel_vip())?,
-            TickRelVipFail => Self::at(n, "TickRelVipFail", self.tick_rel_vip_fail())?,
-            ReclaimBegin => Self::at(n, "ReclaimBegin", self.reclaim_begin())?,
-            ReclaimClaim => Self::at(n, "ReclaimClaim", self.reclaim_claim())?,
-            ReclaimHeld => Self::at(n, "ReclaimHeld", self.reclaim_held())?,
-            ReclaimZero => Self::at(n, "ReclaimZero", self.reclaim_zero())?,
-            ReclaimRelease => Self::at(n, "ReclaimRelease", self.reclaim_release())?,
-            ReclaimRemove => Self::at(n, "ReclaimRemove", self.reclaim_remove())?,
-            LvKill => Self::at(n, "LvKill", self.lv_kill())?,
-            TickComplete => Self::at(n, "TickComplete", self.tick_complete())?,
-            GuestWrite => Self::at(n, "GuestWrite", self.guest_write())?,
-            Drain => Self::at(n, "Drain", self.drain())?,
-            CpCrash => Self::at(n, "CpCrash", self.cp_crash())?,
-            Boot => Self::at(n, "Boot", self.boot())?,
+            DeleteRead(vol: bool) => Self::at(run, n, "DeleteRead", self.delete_read(vol))?,
+            DeleteCommit => Self::at(run, n, "DeleteCommit", self.delete_commit())?,
+            DeleteConflict => Self::at(run, n, "DeleteConflict", self.conflict_op("DeleteConflict", K_DEL))?,
+            DeleteSupersede => Self::at(run, n, "DeleteSupersede", self.delete_supersede())?,
+            WlPlace => Self::at(run, n, "WlPlace", self.wl_place())?,
+            LaunchEnsure(a: i64) => Self::at(run, n, "LaunchEnsure", self.launch_ensure(a))?,
+            VmmSpawn(a: i64) => Self::at(run, n, "VmmSpawn", self.vmm_spawn(a))?,
+            GuestReady(a: i64) => Self::at(run, n, "GuestReady", self.guest_ready(a))?,
+            WlEnd(a: i64) => Self::at(run, n, "WlEnd", self.wl_end(a))?,
+            WorkerEnd(a: i64) => Self::at(run, n, "WorkerEnd", self.worker_end(a))?,
+            ServiceSync => Self::at(run, n, "ServiceSync", self.service_sync())?,
+            HydratorProgram => Self::at(run, n, "HydratorProgram", self.hydrator_program())?,
+            HydratorPurge => Self::at(run, n, "HydratorPurge", self.hydrator_purge())?,
+            TickEvict => Self::at(run, n, "TickEvict", self.tick_evict())?,
+            TickRelF => Self::at(run, n, "TickRelF", self.tick_rel_f())?,
+            TickRelVip => Self::at(run, n, "TickRelVip", self.tick_rel_vip())?,
+            TickRelVipFail => Self::at(run, n, "TickRelVipFail", self.tick_rel_vip_fail())?,
+            ReclaimBegin => Self::at(run, n, "ReclaimBegin", self.reclaim_begin())?,
+            ReclaimClaim => Self::at(run, n, "ReclaimClaim", self.reclaim_claim())?,
+            ReclaimHeld => Self::at(run, n, "ReclaimHeld", self.reclaim_held())?,
+            ReclaimZero => Self::at(run, n, "ReclaimZero", self.reclaim_zero())?,
+            ReclaimRelease => Self::at(run, n, "ReclaimRelease", self.reclaim_release())?,
+            ReclaimRemove => Self::at(run, n, "ReclaimRemove", self.reclaim_remove())?,
+            LvKill => Self::at(run, n, "LvKill", self.lv_kill())?,
+            TickComplete => Self::at(run, n, "TickComplete", self.tick_complete())?,
+            GuestWrite => Self::at(run, n, "GuestWrite", self.guest_write())?,
+            Drain => Self::at(run, n, "Drain", self.drain())?,
+            CpCrash => Self::at(run, n, "CpCrash", self.cp_crash())?,
+            Boot => Self::at(run, n, "Boot", self.boot())?,
         })
     }
 }
@@ -2011,7 +2012,7 @@ impl State<WdDriver> for WdState {
 
 /// Named run `delete_volume_less_job` of `workload_deletion.qnt`. Invariants it asserts:
 /// `Safety` (I_COMPLETE_LAST, I_NO_STRAY_STOP, I_FRESH_INCARNATION) at each `expect`.
-/// RED today: the volume accessor `VolumeFacts::presence` (`SimVolumeBacking::presence`) is a scaffold.
+/// RED today: step 2 `CreateRead` does not reach a guarded commit (submit does not yet commit through `Require`).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2020,7 +2021,7 @@ impl State<WdDriver> for WdState {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_volume_less_job] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run delete_volume_less_job] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
@@ -2036,7 +2037,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_service_with_volume] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run delete_service_with_volume] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
@@ -2052,7 +2053,7 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_during_launch_supersedes] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run delete_during_launch_supersedes] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
@@ -2068,7 +2069,7 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run crash_at_each_stage_resumes] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run crash_at_each_stage_resumes] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
@@ -2083,7 +2084,7 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run redeploy_refused_then_fresh] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run redeploy_refused_then_fresh] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
@@ -2099,7 +2100,7 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run release_failure_retried_until_free] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run release_failure_retried_until_free] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
@@ -2114,7 +2115,7 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run stop_racing_delete_conflicts] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run stop_racing_delete_conflicts] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
@@ -2129,7 +2130,7 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run present_inactive_volume_reclaimed] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run present_inactive_volume_reclaimed] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
@@ -2144,7 +2145,7 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run volume_held_by_draining_vmm_waits] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run volume_held_by_draining_vmm_waits] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
@@ -2158,7 +2159,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     seed = "1"
 )]
 #[should_panic(
-    expected = "[run randomized] the pinned accessor `VolumeFacts::presence` must answer the projection read: RED scaffold: SimVolumeBacking::presence is not implemented"
+    expected = "[run randomized] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")

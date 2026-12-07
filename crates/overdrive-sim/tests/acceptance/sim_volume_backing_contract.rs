@@ -675,7 +675,7 @@ proptest! {
     /// claim was free or the volume inactive, unchanged and `Held` when another opener holds it.
     /// CONTRACT_SHAPE: bounded-change.
     #[test]
-    #[should_panic(expected = "presence must answer from the pool's report for every workload")]
+    #[should_panic(expected = "reclaim must answer a typed result, never unwind")]
     fn reclaim_changes_only_the_target_volume(
         states in prop::collection::vec(
             prop_oneof![
