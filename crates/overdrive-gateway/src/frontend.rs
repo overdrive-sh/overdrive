@@ -363,4 +363,82 @@ mod acceptance {
             "every frontend error preserves the complete intent universe",
         );
     }
+
+    /// Feature `workload-deletion`, DD-9 (user ruling 3): a Service whose head is
+    /// not `Declared` resolves `ServiceAbsent` even though its declaration still
+    /// stands (the body persists through `Deleting`) and its VIP is still held,
+    /// so new connections are refused cleanly during a delete instead of reaching
+    /// a purged VIP and, after the release, `ServiceVipUnavailable`. A `Declared`
+    /// head still resolves. The resolver reads; nothing is written.
+    ///
+    /// The head key constructor is a RED scaffold today; its panic becomes this
+    /// test's own contract message.
+    ///
+    /// CONTRACT_SHAPE: unbounded-preservation.
+    #[tokio::test]
+    #[should_panic(expected = "a Service whose head is not Declared must resolve ServiceAbsent")]
+    async fn a_service_whose_head_is_not_declared_resolves_absent_while_its_body_stands() {
+        use overdrive_core::aggregate::lineage::{
+            AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1,
+        };
+        use overdrive_core::codec::VersionedEnvelope;
+        use overdrive_core::wall_clock::UnixInstant;
+
+        const CONTRACT: &str = "a Service whose head is not Declared must resolve ServiceAbsent";
+        let root = tempfile::tempdir().expect("isolated resolver store");
+        let store = Arc::new(
+            overdrive_store_local::LocalIntentStore::open(root.path().join("intent.redb"))
+                .expect("real intent store"),
+        );
+        let id = WorkloadId::new("api").expect("Service ID");
+        let listener =
+            Listener { port: NonZeroU16::new(8080).expect("port"), protocol: Proto::Tcp };
+        let declared = service(&id, vec![listener]);
+        let digest: ContentHash = declared.spec_digest().expect("Service digest");
+        seed(store.as_ref(), &id, &declared).await;
+        let vips = Arc::new(overdrive_sim::adapters::read_ports::SimServiceVipView::new(
+            BTreeMap::from([(
+                digest,
+                ServiceVip::new("10.96.0.7".parse().expect("IPv4")).expect("Service VIP"),
+            )]),
+        ));
+        let resolver = IntentServiceFrontendResolver::new(store.clone(), vips);
+        let head_key = std::panic::catch_unwind(|| IntentKey::for_workload_head(&id))
+            .unwrap_or_else(|_| {
+                panic!("{CONTRACT}: the head key `IntentKey::for_workload_head` must exist")
+            });
+
+        for phase in [
+            LifecyclePhase::Declared,
+            LifecyclePhase::Deleting,
+            LifecyclePhase::Deleted {
+                deleted_at: UnixInstant::from_unix_duration(std::time::Duration::from_secs(1)),
+            },
+        ] {
+            let head = WorkloadHeadV1 {
+                generation: 2,
+                revision: ContentHash::from_bytes([0x22; 32]),
+                phase,
+                alloc_floor: AllocFloor::ZERO,
+            };
+            let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
+                .expect("archive the head");
+            store.put(head_key.as_bytes(), &bytes).await.expect("seed the head");
+            let before = universe(store.as_ref()).await;
+            let outcome = resolver.resolve(&reference(&id)).await;
+            if matches!(phase, LifecyclePhase::Declared) {
+                assert!(outcome.is_ok(), "a Declared head resolves: {outcome:?}");
+            } else {
+                assert!(
+                    matches!(
+                        &outcome,
+                        Err(ServiceFrontendResolveError::ServiceAbsent { service }) if *service == id
+                    ),
+                    "{CONTRACT} ({}): {outcome:?}",
+                    phase.as_str()
+                );
+            }
+            assert_eq!(universe(store.as_ref()).await, before, "resolution is read-only");
+        }
+    }
 }

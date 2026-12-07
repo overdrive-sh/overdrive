@@ -16,8 +16,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use overdrive_core::id::WorkloadId;
 use overdrive_core::traits::volume_backing::{
-    ClaimState, VolumeBacking, VolumeBackingError, VolumePoolProbe, VolumeProbeDetail,
-    VolumeProbeError, VolumeProbeScenario,
+    ClaimState, VolumeBacking, VolumeBackingError, VolumeFacts, VolumePoolProbe, VolumePresence,
+    VolumeProbeDetail, VolumeProbeError, VolumeProbeScenario,
 };
 use overdrive_core::volume::{ByteCount, VolumeOperation, VolumeSize};
 use tokio::process::{Child, Command};
@@ -291,6 +291,15 @@ impl LvmVolumeBacking {
 }
 
 #[async_trait]
+impl VolumeFacts for LvmVolumeBacking {
+    // SCAFFOLD: true
+    async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
+        let _ = workload;
+        panic!("RED scaffold: LvmVolumeBacking::presence is not implemented")
+    }
+}
+
+#[async_trait]
 impl VolumeBacking for LvmVolumeBacking {
     async fn ensure(
         &self,
@@ -339,6 +348,12 @@ impl VolumeBacking for LvmVolumeBacking {
             }
             Err(error) => Err(pool_command(VolumeOperation::Claim, error)),
         }
+    }
+
+    // SCAFFOLD: true
+    async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
+        let _ = workload;
+        panic!("RED scaffold: LvmVolumeBacking::reclaim is not implemented")
     }
 }
 

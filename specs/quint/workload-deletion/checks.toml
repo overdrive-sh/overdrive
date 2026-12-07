@@ -13,9 +13,9 @@ invariant = "Safety"
 backend = "tlc"
 expect = "holds"
 ci = true
-timeout_secs = 1200
-heap_mb = 6144
-workers = 8
+timeout_secs = 360
+heap_mb = 3072
+workers = 4
 
 [[check]]
 name = "wd-live-delete-completes"

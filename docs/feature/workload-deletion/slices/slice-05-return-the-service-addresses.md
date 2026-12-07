@@ -6,16 +6,16 @@
 A deleted Service's VIP and mesh frontend address `F` are free when the delete completes, a failed release is retried until the allocator says so, and stop and restart release nothing.
 
 ## IN scope
-- The release and the "still held?" check read the digest from the last live revision, which the deletion revision keeps; one mechanism for both addresses.
+- The release and the "still held?" check work after a delete however it was interrupted (the spec stays readable while Deleting, DD-1); one mechanism for both addresses.
 - Release decided from allocator state through `ServiceVipView` and `FrontendAddrAllocator`; retried until free; pacing inputs only in the View.
 - Deleting `released_for_deletion`; `FrontendAddrAllocator::release` gets its first production caller, on delete only.
-- Restart-safety across the boot rebuild of `F` (OQ3).
+- Restart-safety across the boot rebuild of `F` (DD-6).
 
 ## OUT of scope
 - Cluster-consistent `F` (#388); VIP pool resizing; dataplane purge (slice 04).
 
 ## Learning hypothesis
-Disproves: "the last live revision's digest serves both allocators and survives a restart between acceptance and release." If it fails, the VIP and `F` need separate release mechanisms and the delete record must carry more state.
+Disproves: "one source for the spec digest serves both allocators and survives a restart between acceptance and release." If it fails, the VIP and `F` need separate release mechanisms and the delete record must carry more state.
 Confirms: no View marker is needed for release.
 
 ## Acceptance criteria
@@ -26,7 +26,7 @@ Confirms: no View marker is needed for release.
 - A `serve` restart between acceptance and release still ends with both free.
 
 ## Dependencies
-US-WD-1, US-WD-4. Pinned at `vip_allocator_lifecycle.rs` ("design gap surfaced during #251 fix").
+Slice 01b, slice 04. Pinned at `vip_allocator_lifecycle.rs` ("design gap surfaced during #251 fix").
 
 ## Effort and reference class
 ~1.5 days. Reference class: ADR-0049 amendment (release-on-deletion), `release_service_vip` executor (`action_shim/mod.rs:3369`).

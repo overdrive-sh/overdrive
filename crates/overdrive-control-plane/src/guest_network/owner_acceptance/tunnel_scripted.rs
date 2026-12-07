@@ -166,7 +166,10 @@ async fn bytes_cross_both_ways_the_half_close_is_relayed_and_the_session_complet
         assert_eq!(data_of(&frames), down, "every guest byte reached the operator, in order");
         assert!(frames.contains(&TunnelFrame::HalfClose));
         assert_eq!(last_end(&frames), Some(TunnelEnd::Completed));
-        assert!(guest.host_closed(), "both halves are dropped at END: the guest receives the close");
+        assert!(
+            guest.host_closed(),
+            "both halves are dropped at END: the guest receives the close"
+        );
         assert_eq!(
             w.f.state.tunnels.live_count(),
             1,

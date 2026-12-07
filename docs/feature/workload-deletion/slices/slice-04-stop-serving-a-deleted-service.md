@@ -6,7 +6,8 @@
 Deleting a Service leaves no dataplane entry, no healthy backend row, no resolving mesh name and no listener fact behind.
 
 ## IN scope
-- `DataplaneUpdateService(vip, [])` and the resulting `SERVICE_MAP`, Maglev and `REVERSE_NAT_MAP` cleanup, observed on a real kernel.
+- `DataplaneUpdateService(vip, [])` and the resulting `SERVICE_MAP`, Maglev and `REVERSE_NAT_MAP` cleanup, asserted at Tier 1; real-kernel evidence is the finalize EDD capture (user ruling 2, 2026-12-07).
+- The public-ingress resolver answers service-absent for a workload that is not `declared` (resolver unit test in `overdrive-gateway`, ruling 3).
 - The stale `service_backends` row (empty or removed) and the in-memory name and backend indexes.
 - Listener-fact eviction after the purge lands; raw-TCP exposure disappears with the listeners.
 - Route handling per R3 (decided): the delete output names every Route that references the workload; Routes stay declared.
@@ -22,14 +23,14 @@ Disproves: "completing the delete last, with the hydrator still seeing its input
 Confirms: the stop-purge machinery (`stopped_service_dataplane_purge`) extends to delete.
 
 ## Acceptance criteria
-- After completion `bpftool map dump` shows no entry for the VIP in the service map, Maglev or reverse-NAT.
+- After completion the sim dataplane holds no entry for the VIP in the service map, Maglev or reverse-NAT (Tier 1); the finalize EDD capture shows the same with `bpftool map dump`.
 - The mesh name answers NXDOMAIN; the index holds no entry.
 - No `service_backends` row for the Service reports a healthy backend.
 - Listener facts are evicted only after the purge.
 - A Route naming the workload is named in the delete output and stays declared.
 
 ## Dependencies
-US-WD-1. Closest test model: `stopped_service_dataplane_purge.rs`.
+Slice 01b. Closest test model: `stopped_service_dataplane_purge.rs`.
 
 ## Effort and reference class
 ~1.5 days. Reference class: the stop-purge slice (ADR-0062 R-76), same hydrator path, one more terminal condition.

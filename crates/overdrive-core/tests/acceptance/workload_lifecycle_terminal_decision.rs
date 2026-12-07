@@ -690,7 +690,11 @@ fn action_terminal(action: &Action) -> Option<TerminalCondition> {
         | Action::DiscardStrandedArtifacts { .. }
         // netns-density-295 (D-295-R11): the row-neutral network reclaim
         // carries `alloc_id` only and writes no row — no terminal claim.
-        | Action::ReclaimAllocationNetwork { .. } => None,
+        | Action::ReclaimAllocationNetwork { .. }
+        // workload-deletion: teardown actions make no terminal claim.
+        | Action::ReleaseServiceFrontend { .. }
+        | Action::ReclaimWorkloadVolume { .. }
+        | Action::CompleteWorkloadDeletion { .. } => None,
     }
 }
 

@@ -361,6 +361,8 @@ mod integration {
     /// next submit. Owns S-VIP-06 (end-to-end) and S-VIP-07 (released-
     /// VIP reuse) per the DISTILL test-scenarios contract.
     mod vip_allocator_lifecycle;
+    // workload-deletion: the delete route, the lifecycle head and id reuse through `run_server`.
+    mod workload_deletion;
     mod backend_discovery_bridge {
         mod boot_composition;
     }

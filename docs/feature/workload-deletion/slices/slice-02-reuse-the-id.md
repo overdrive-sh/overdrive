@@ -7,9 +7,9 @@ A same-id deploy after a completed delete behaves as a first deploy, and the sam
 
 ## IN scope
 - Refusal of `deploy` for an id that is Deleting (D8), naming the state; nothing written.
-- A system-minted incarnation id per create scoping observation rows and reconciler Views (D15): fresh restart budget, no old allocations in describe, no inherited stop marker, no inherited crash facts after completion.
+- A same-id redeploy inherits nothing from the deleted incarnation (D15): fresh restart budget, no old allocations in describe, no inherited stop marker, no inherited crash facts after completion. The mechanism (the head's allocation floor) is DESIGN's.
 - Delete deletes no observation rows; reclaiming their space stays with #320.
-- Reconciling the spec `generation` with the restart `/generation` key (OQ5).
+- The spec `generation` never regresses below one already issued (DD-3).
 
 ## OUT of scope
 - Bounded growth or reclaim of terminal rows (#320, #337).
@@ -27,7 +27,7 @@ Confirms: slices 03-06 can rely on a clean id.
 - The new incarnation's spec generation does not regress below one already issued.
 
 ## Dependencies
-US-WD-1 (the deletion revision and `current` pointer).
+Slices 01a and 01b (the head, the deletion revision and Deleting).
 
 ## Effort and reference class
 ~1.5 days. Reference class: the `reopen_after_generation_bump` regression (`overdrive-store-local/tests/acceptance`), a restart-then-redeploy lock.

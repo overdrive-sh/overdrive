@@ -139,6 +139,17 @@ pub enum TxnOp {
     IncrementU64 {
         key: Bytes,
     },
+    /// Guard: the batch commits only if `key` holds exactly `expected` (`None` =
+    /// absent) when the write transaction begins, before any write.
+    ///
+    /// SCAFFOLD: true — RED scaffold; the contract is feature-delta
+    /// workload-deletion § "Interface contracts" (`TxnOp::Require`). No adapter
+    /// implements it yet.
+    // SCAFFOLD: true
+    Require {
+        key: Bytes,
+        expected: Option<Bytes>,
+    },
 }
 
 impl TxnOp {

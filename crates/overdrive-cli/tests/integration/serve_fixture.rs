@@ -157,7 +157,7 @@ pub async fn serve_with_volume_pool(
         let mut adapters = NodeAdapters::host(config, fs, Arc::new(SimKek::for_boot()), 1_048_576)?;
         adapters.boot.dataplane =
             Arc::new(SimDataplaneComposer::new(Arc::new(SimDataplane::new()), Ipv4Addr::LOCALHOST));
-        adapters.vm.volume_pool = volume_pool;
+        adapters.boot.volume_pool = volume_pool;
         Ok(adapters)
     })
     .await
@@ -188,7 +188,7 @@ pub async fn serve_with_vm_and_volume_pool(
         adapters.vm.vmm = vm.vmm;
         adapters.vm.beacon = vm.beacon;
         adapters.vm.capability = VmCapability::Required;
-        adapters.vm.volume_pool = volume_pool;
+        adapters.boot.volume_pool = volume_pool;
         Ok(adapters)
     })
     .await

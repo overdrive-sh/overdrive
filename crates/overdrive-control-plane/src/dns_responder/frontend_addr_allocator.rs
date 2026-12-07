@@ -250,6 +250,12 @@ impl FrontendAddrAllocator {
     }
 }
 
+impl overdrive_core::reconcilers::FrontendAddrView for FrontendAddrAllocator {
+    fn frontend_of(&self, name: &MeshServiceName) -> Option<Ipv4Addr> {
+        self.held.lock().get(name).copied()
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "test code: expect is the canonical assertion pattern")]
 mod tests {

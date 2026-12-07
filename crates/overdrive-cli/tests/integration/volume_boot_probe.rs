@@ -2,7 +2,7 @@
 //! boot gate of a real in-process `overdrive serve`, in a guest.
 //!
 //! Driving path: `serve::run_with_adapters` over the `NodeAdapters` bundle, whose
-//! `VmAdapters.volume_pool` (the driven probe port) is the only thing a test
+//! `BootAdapters.volume_pool` (the driven probe port) is the only thing a test
 //! replaces. A present-but-broken pool refuses startup whatever the node's VM
 //! capability is (the bundle's `Optional`, as `overdrive serve` runs); a node with
 //! no labelled partition boots and says so; a healthy pool boots without a refusal.

@@ -156,7 +156,10 @@ impl IntentStore for CountingIntentStore {
         // double counts writes, it does not apply them.
         for op in ops {
             match op {
-                TxnOp::Put { .. } | TxnOp::Delete { .. } | TxnOp::IncrementU64 { .. } => {}
+                TxnOp::Put { .. }
+                | TxnOp::Delete { .. }
+                | TxnOp::IncrementU64 { .. }
+                | TxnOp::Require { .. } => {}
             }
         }
         self.record_write();

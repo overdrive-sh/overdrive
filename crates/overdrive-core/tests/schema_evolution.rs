@@ -51,5 +51,8 @@ mod schema_evolution {
     // V1 archived layout of the durable `Action::StartWorkflow` start intent
     // (`WorkflowStartEnvelope` / `WorkflowStartV1`), created in
     // `overdrive-core::workflow` in DELIVER Slice 01 (step 01-02).
-    mod workflow_start; // NEW-3 / D5 / #217 — wired in DELIVER Slice 01 (step 01-02)
+    // workload-deletion (ADR-0381) — the revision-lineage head and revision envelopes.
+    mod workflow_start;
+    mod workload_head; // workload-deletion: golden bytes of the head envelope (slice 01a)
+    mod workload_revision; // workload-deletion: golden bytes of the revision envelope (slice 01a)
 }

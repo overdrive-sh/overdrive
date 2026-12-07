@@ -685,10 +685,8 @@ impl TunnelDriver {
         if matches!(wire.c_out.as_str(), "" | "lost") {
             return Err(not_enabled("CliCloseAfterEnd", "the client has not read an END").into());
         }
-        let client = wire
-            .client
-            .take()
-            .ok_or_else(|| not_enabled("CliCloseAfterEnd", "no connection"))?;
+        let client =
+            wire.client.take().ok_or_else(|| not_enabled("CliCloseAfterEnd", "no connection"))?;
         client.stall(false);
         client.vanish();
         wire.gone = true;

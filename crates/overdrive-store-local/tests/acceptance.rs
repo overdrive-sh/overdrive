@@ -31,6 +31,10 @@ mod acceptance {
     // atomic-monotonic bump-and-clear store primitive (ADR-0073 § item 4).
     mod txn_increment_u64;
 
+    // workload-deletion — `TxnOp::Require`, the conditional-transaction guard
+    // of every lifecycle transition (DD-2; ADR-0382).
+    mod txn_require;
+
     // Phase-1-control-plane-core — step 03-06 `LocalObservationStore`.
     mod local_observation_store;
 

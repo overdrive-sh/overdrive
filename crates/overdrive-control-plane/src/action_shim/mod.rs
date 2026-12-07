@@ -3369,6 +3369,13 @@ async fn dispatch_single(
         Action::ReleaseServiceVip { spec_digest, correlation } => {
             release_service_vip::dispatch(&spec_digest, &correlation, allocator).await
         }
+        // SCAFFOLD: true — workload-deletion executors; shapes pinned by the
+        // feature-delta, behaviour lands in DELIVER.
+        Action::ReleaseServiceFrontend { .. }
+        | Action::ReclaimWorkloadVolume { .. }
+        | Action::CompleteWorkloadDeletion { .. } => {
+            panic!("RED scaffold: workload-deletion action executors are not implemented")
+        }
         // The per-arm dispatch wrapper in
         // `crates/overdrive-control-plane/src/action_shim/
         // write_service_backend_row.rs` writes the row via
@@ -3661,6 +3668,12 @@ mod tests {
                         }
                         TxnOp::Delete { key } => {
                             stored.remove(key.as_ref());
+                        }
+                        // SCAFFOLD: true
+                        TxnOp::Require { .. } => {
+                            panic!(
+                                "RED scaffold: TxnOp::Require is not implemented by this fake store"
+                            )
                         }
                         TxnOp::IncrementU64 { key } => {
                             // Length-guarded BE-u64 decode per development.md §

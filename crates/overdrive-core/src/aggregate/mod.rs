@@ -62,6 +62,15 @@ mod workload_spec;
 // HTTP are the supported mechanics.
 pub mod probe_descriptor;
 
+// Workload revision lineage (head, revisions, allocation floor) — feature
+// `workload-deletion`.
+pub mod lineage;
+
+pub use self::lineage::{
+    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, WORKLOAD_REVISION_RETENTION,
+    WorkloadHead, WorkloadRevision, WorkloadRevisionBody,
+};
+
 // `ServiceSpec` parser-side aggregate. Carries the three
 // `Vec<ProbeDescriptor>` fields (ADR-0057).
 mod service_spec;
@@ -1759,6 +1768,56 @@ impl IntentKey {
             return false;
         };
         !suffix.is_empty() && !suffix.contains(&b'/')
+    }
+
+    /// The head key of a workload's revision lineage (`<workload key>/current`).
+    ///
+    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
+    /// § "Lineage types".
+    // SCAFFOLD: true
+    pub fn for_workload_head(id: &WorkloadId) -> Self {
+        let _ = id;
+        panic!("RED scaffold: IntentKey::for_workload_head is not implemented")
+    }
+
+    /// The key of one revision row of a workload's lineage
+    /// (`<workload key>/revisions/<lowercase hex>`).
+    ///
+    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
+    /// § "Lineage types".
+    // SCAFFOLD: true
+    pub fn for_workload_revision(id: &WorkloadId, hash: &ContentHash) -> Self {
+        let _ = (id, hash);
+        panic!("RED scaffold: IntentKey::for_workload_revision is not implemented")
+    }
+
+    /// The scan prefix of a workload's revision rows
+    /// (`<workload key>/revisions/`).
+    ///
+    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
+    /// § "Lineage types".
+    // SCAFFOLD: true
+    pub fn workload_revision_prefix(id: &WorkloadId) -> Self {
+        let _ = id;
+        panic!("RED scaffold: IntentKey::workload_revision_prefix is not implemented")
+    }
+
+    /// Whether the raw stored key `key` is the head (`workloads/<id>/current`) or a revision
+    /// row (`workloads/<id>/revisions/<non-empty>`) of a workload's lineage; false for the
+    /// body, every other sibling and any key outside `workloads/`. An associated fn over the
+    /// scan's raw key bytes, as `is_canonical_workload_record` is: no key constructor from
+    /// raw bytes exists.
+    ///
+    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
+    /// § "Lineage types".
+    // SCAFFOLD: true
+    #[allow(
+        clippy::missing_const_for_fn,
+        reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
+    )]
+    pub fn is_lineage_key(key: &[u8]) -> bool {
+        let _ = key;
+        panic!("RED scaffold: IntentKey::is_lineage_key is not implemented")
     }
 
     /// Derive the intent key for a workload's stop signal —

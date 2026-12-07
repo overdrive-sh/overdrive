@@ -346,6 +346,10 @@ impl IntentStore for LocalIntentStore {
                                 table.remove(key.as_ref()).map_err(map_storage_error)?.is_some();
                             emits.push(removed.then(|| (key.clone(), None)));
                         }
+                        // SCAFFOLD: true
+                        TxnOp::Require { .. } => {
+                            panic!("RED scaffold: TxnOp::Require is not implemented by LocalIntentStore")
+                        }
                         TxnOp::IncrementU64 { key } => {
                             // Read-modify-write of the big-endian u64 at
                             // `key` inside THIS same begin_write/commit

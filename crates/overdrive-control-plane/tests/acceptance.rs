@@ -490,6 +490,7 @@ mod acceptance {
     // service-allocation-readiness-and-ending D7 / D9 / D10 — pure-function obligations
     // of the Service deploy stream (S-26 projection, S-34 derivation).
     mod alloc_status_restart_budget_terminals;
+    mod completion_executor_late_success; // workload-deletion: late success on a non-Deleting head
     mod progress_deadline_derivation;
     mod service_stream_last_attempt_wire;
     mod service_stream_restartable_stop_projection;

@@ -203,6 +203,11 @@ mod quint_node_volume;
 // GH #348: the restart-generation protocol's conformance driver (spec specs/quint/restart-generation).
 #[cfg(all(test, feature = "integration-tests"))]
 mod quint_restart_generation;
+// Workload deletion: the conformance driver of `specs/quint/workload-deletion/workload_deletion.qnt`,
+// conformance main `wd_conf` — the delete route, the staged teardown and the incarnation floor,
+// driven through the production composition `run_server_with_obs_and_driver`.
+#[cfg(all(test, feature = "integration-tests"))]
+mod quint_workload_deletion;
 // GH #348: boundary scenarios 2 and 4 of the launch path beyond the Quint run (rows and the
 // restart authority's view), over the conformance driver's production composition.
 #[cfg(all(test, feature = "integration-tests"))]
@@ -1134,6 +1139,83 @@ pub struct ServerHandle {
     tunnels: Arc<tunnel::TunnelSupervisor>,
     /// The port the tunnels stage measures its elapsed time on.
     clock: Arc<dyn Clock>,
+    /// Read-only handles on the instances the boot composed for hydration
+    /// (test support; see [`HydrationReadPorts`]).
+    #[cfg(any(test, feature = "integration-tests"))]
+    read_ports: HydrationReadPorts,
+}
+
+/// Read-only handles on the instances the composition root built and hands to
+/// `HydrationContext`, so a conformance driver or an oracle projects state from
+/// the same `ServiceVipView`, `ListenerFacts`, `ProgrammedServiceView` and
+/// `FrontendAddrView` the reconcilers read, never from a second instance
+/// (feature-delta § "Test support (DISTILL's to shape)"). Cloned from `AppState`
+/// at boot; every method is a pure read.
+#[doc(hidden)]
+#[cfg(any(test, feature = "integration-tests"))]
+#[derive(Clone)]
+pub struct HydrationReadPorts {
+    allocator: Arc<tokio::sync::Mutex<PersistentServiceVipAllocator>>,
+    listener_facts: Arc<tokio::sync::Mutex<crate::listener_facts::ListenerFactStore>>,
+    programmed_services: Arc<dyn overdrive_core::traits::ProgrammedServiceView>,
+    frontend_addrs: crate::dns_responder::frontend_addr_allocator::FrontendAddrAllocator,
+}
+
+#[cfg(any(test, feature = "integration-tests"))]
+impl HydrationReadPorts {
+    fn of(state: &AppState) -> Self {
+        Self {
+            allocator: Arc::clone(&state.allocator),
+            listener_facts: Arc::clone(&state.listener_facts),
+            programmed_services: Arc::clone(state.dataplane.programmed_services()),
+            frontend_addrs: state.frontend_addr_allocator.clone(),
+        }
+    }
+
+    /// `ServiceVipView::assigned_vip`.
+    pub async fn assigned_vip(
+        &self,
+        spec_digest: &overdrive_core::id::ContentHash,
+    ) -> Option<overdrive_core::id::ServiceVip> {
+        use overdrive_core::traits::ServiceVipView;
+        let allocator = self.allocator.lock().await;
+        ServiceVipView::assigned_vip(&*allocator, spec_digest).await
+    }
+
+    /// `ListenerFacts::fact_for`.
+    pub async fn fact_for(
+        &self,
+        service_id: overdrive_core::id::ServiceId,
+    ) -> Option<overdrive_core::traits::observation_store::ListenerRow> {
+        use overdrive_core::traits::ListenerFacts;
+        let facts = self.listener_facts.lock().await;
+        ListenerFacts::fact_for(&*facts, service_id).await
+    }
+
+    /// `ProgrammedServiceView::programmed_fingerprint`.
+    ///
+    /// # Errors
+    ///
+    /// As the port.
+    pub async fn programmed_fingerprint(
+        &self,
+        frontend: &overdrive_core::dataplane::service_frontend::ServiceFrontend,
+    ) -> Result<
+        Option<overdrive_core::dataplane::fingerprint::BackendSetFingerprint>,
+        overdrive_core::traits::dataplane::DataplaneError,
+    > {
+        self.programmed_services.programmed_fingerprint(frontend).await
+    }
+
+    /// `FrontendAddrView::frontend_of`.
+    #[must_use]
+    pub fn frontend_of(
+        &self,
+        name: &overdrive_core::id::MeshServiceName,
+    ) -> Option<std::net::Ipv4Addr> {
+        use overdrive_core::reconcilers::FrontendAddrView as _;
+        self.frontend_addrs.frontend_of(name)
+    }
 }
 
 /// The node-global host vsock listener ports a running server bound
@@ -2902,6 +2984,15 @@ impl std::fmt::Debug for ServerHandle {
 }
 
 impl ServerHandle {
+    /// Read-only handles on the instances the boot passed to
+    /// `HydrationContext` (test support).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "integration-tests"))]
+    #[must_use]
+    pub fn hydration_read_ports(&self) -> HydrationReadPorts {
+        self.read_ports.clone()
+    }
+
     /// The running node's guest-flow owner's `flow_observation()` (D-15:
     /// R5-57, and the R5-41 / R5-54 / R5-63 cells through `serve`). `None`
     /// when the boot took the supplied-owner path
@@ -3004,6 +3095,7 @@ impl ServerHandle {
             gateway,
             tunnels: _,
             clock: _,
+            read_ports: _read_ports,
         } = self;
 
         // The axum server owns one `AppState` clone and each accepted
@@ -3431,7 +3523,7 @@ pub async fn run_server(
     // at dispatch (`driver.vm.not_composed`); `Required` — the boot refuses
     // (`health.startup.refused`, reason `vmm.probe`).
     let mut beacon_port = None;
-    let volumes = compose_volume_backing(vm.volume_pool.as_ref()).await?;
+    let volumes = compose_volume_backing(boot.volume_pool.as_ref()).await?;
     match compose_vm_driver(
         cgroup_root_path,
         overdrive_core::vm::config::clone_index_dir(&config.data_dir),
@@ -3705,8 +3797,7 @@ async fn compose_vm_driver(
     // (the root constructed the VMM and declares the capability present) →
     // `Refused`; `Optional` (capability may be absent) → `NotAvailable`.
     let injected = vm.capability == VmCapability::Required;
-    let VmAdapters { vmm, beacon: beacon_io, cgroup_accounting, capability: _, volume_pool: _ } =
-        vm;
+    let VmAdapters { vmm, beacon: beacon_io, cgroup_accounting, capability: _ } = vm;
     // Earned Trust is UNCONDITIONAL here: `.probe()` runs against
     // WHATEVER adapter is bound, production or injected — there is no
     // `if injected { skip probe }` branch anywhere in this function.
@@ -4061,6 +4152,11 @@ async fn boot_server(
         mtls: mtls_adapters,
         guest_dns,
         gateway: gateway_adapters,
+        // SCAFFOLD: true — probed and composed once in `run_server_with_boot`'s volume
+        // composition today; DELIVER delivers the one result to `HydrationContext.volumes`
+        // and the `ReclaimWorkloadVolume` executor (feature-delta § "Composition of the
+        // volume pool into the deletion path").
+        volume_pool: _,
     } = boot;
     // ND-10: the node's id is one resolved value (`[node] id`, default
     // `local`); every consumer below takes this value.
@@ -4623,6 +4719,8 @@ async fn boot_server(
         guest_alloc_dial,
     );
     let tunnels_for_shutdown = Arc::clone(&state.tunnels);
+    #[cfg(any(test, feature = "integration-tests"))]
+    let read_ports = HydrationReadPorts::of(&state);
 
     // microvm-driver-cloud-hypervisor step 02-02 (ADR-0083 §D7, brief.md
     // §105a.6/§105a.10 AC3, GH #42): the `VmReclamation` boot-epoch drive
@@ -5208,6 +5306,8 @@ async fn boot_server(
         gateway,
         tunnels: tunnels_for_shutdown,
         clock: Arc::clone(&clock),
+        #[cfg(any(test, feature = "integration-tests"))]
+        read_ports,
     })
 }
 
@@ -5963,7 +6063,6 @@ mod tests {
                     vmm: Arc::new(sim_vmm),
                     cgroup_accounting: Arc::new(SimCgroupAccounting::new()),
                     capability: VmCapability::Required,
-                    volume_pool: Arc::new(overdrive_sim::SimVolumePoolProbe::absent()),
                 },
                 None,
                 Arc::new(overdrive_sim::SimVmHostState::new()),
@@ -6041,7 +6140,6 @@ mod tests {
                     vmm: Arc::new(sim_vmm),
                     cgroup_accounting: Arc::new(SimCgroupAccounting::new()),
                     capability: VmCapability::Optional,
-                    volume_pool: Arc::new(overdrive_sim::SimVolumePoolProbe::absent()),
                 },
                 None,
                 Arc::new(overdrive_sim::SimVmHostState::new()),
@@ -6096,7 +6194,6 @@ mod tests {
                     vmm: Arc::new(sim_vmm),
                     cgroup_accounting: Arc::new(sim_cgroup_accounting),
                     capability: VmCapability::Required,
-                    volume_pool: Arc::new(overdrive_sim::SimVolumePoolProbe::absent()),
                 },
                 None,
                 Arc::new(overdrive_sim::SimVmHostState::new()),

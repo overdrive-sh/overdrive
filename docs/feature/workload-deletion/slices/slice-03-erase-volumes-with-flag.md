@@ -8,7 +8,7 @@
 ## IN scope
 - The `--volumes` flag (R2 = D, D14): erases only the deleted workload's own volumes, never another workload's unattached volumes; a no-op for a workload without a volume.
 - The refusal: `delete <id>` without `--volumes` on a workload that has a volume is refused, the error says to pass `--volumes`, nothing changes. #396 lifts it.
-- Entry contract E1-E3: Deleting ends only after the node reports the volume removed; same-id deploy refused meanwhile; exclusive claim, `reclaiming` before erase, whole-device zero, then remove; present-but-inactive volume is ordinary; no erase with a `Pending` or `Running` allocation.
+- Entry contract E1-E3: Deleting ends only after the node reports the volume removed; same-id deploy refused meanwhile; exclusive claim, whole-device zero, release, then remove (no persistent `reclaiming` marker: approved deviation from E2, DD-7); present-but-inactive volume is ordinary; no erase with a `Pending` or `Running` allocation.
 - The `--volumes` request recorded with the deletion revision so it survives a `serve` restart.
 
 ## OUT of scope
@@ -22,7 +22,7 @@ Confirms: deletion can be offered for stateful workloads.
 
 ## Acceptance criteria
 - Without `--volumes`, a workload with a volume is refused naming `--volumes`; nothing changes.
-- With `--volumes`, the workload is reported deleted only after the node reports the volume removed; describe shows the volume reclaiming meanwhile.
+- With `--volumes`, the workload is reported deleted only after the node reports the volume removed; describe shows `erasing_volume` among what remains meanwhile.
 - No other workload's volume is touched; with no volume the flag is a no-op.
 - A redeploy during erase is refused naming it.
 - A volume created over erased extents reads zero end to end (native metal).
@@ -32,7 +32,7 @@ Confirms: deletion can be offered for stateful workloads.
 - Quint specification and conformance driver for claim/erase/launch/crash; seeded sim invariant.
 
 ## Dependencies
-US-WD-1; #348 delivered (`VolumeBacking`, boot probe). #396 is a later, separate feature.
+Slice 01b; #348 delivered (`VolumeBacking`, boot probe). #396 is a later, separate feature.
 
 ## Effort and reference class
 ~2.5 days (smaller than first planned: no orphan reconciler, no volume discovery, the LV is derived from the workload id). DESIGN may split port/erase from the refusal. Reference class: the volume feature's launch-path `ensure` and its Quint model (`specs/quint`, `quint_node_volume.rs`).

@@ -1,0 +1,2158 @@
+//! Shared harness for the workload-deletion production-composition tests.
+//!
+//! One `Node` is one lifetime of the production composition
+//! (`run_server_with_obs_and_driver` over the host bundle every `serve` fixture
+//! uses, a `SimDriver` (or, for a node with a volume fixture, the production
+//! `VmDriver` over a `SimVmm`), the Sim shared guest-network owner, a `SimDataplane` the
+//! test keeps a handle to, and an injected `SimClock` the test advances). Every
+//! operator action goes through the public HTTPS surface with `reqwest`; the
+//! delete, describe and refusal bodies are decoded as `serde_json::Value`, so
+//! the helpers pin only the wire field names the feature-delta's operator
+//! surface fixes. Reads of stored state go through the ports the node was
+//! booted over: the same `IntentStore` and `ObservationStore` objects the
+//! server holds, so a read can happen while the node runs.
+//!
+//! Which slice uses which helper:
+//!
+//! - delete a volume-less workload (`delete_a_workload`, `delete_stream`,
+//!   `deleting_refusals`, `head_transitions`): `Node::boot`, `submit_job`,
+//!   `submit_service`, `delete`, `delete_stream`, `open_delete_stream`,
+//!   `describe_lifecycle`, `lifecycle_state`, `stop`, `restart`, `tunnel`,
+//!   `hold_allocation_stops` / `release_allocation_stops`, `tick_until`,
+//!   `universe`, `workload_keys`, `head`, `revisions`.
+//! - reuse the id (`reuse_the_id`): the same plus `alloc_rows`,
+//!   `allocation_rows_json`, `key_shape`, `restart_budget`.
+//! - `submit_vm_with_volume` and the `volumes` flag of `delete` are for the
+//!   volume slices; they are provided so every later package shares one harness.
+//!
+//! Deleted and deleting heads are never seeded by hand: every state is reached
+//! through the routes, the injected clock and the driver's own scripting.
+
+#![allow(dead_code, reason = "each scenario file uses the subset of the harness it needs")]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use futures::Stream;
+use hickory_proto::rr::RecordType;
+use overdrive_control_plane::api::SubmitWorkloadRequest;
+use overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAddrAllocator;
+use overdrive_control_plane::dns_responder::name_index::NameIndex;
+use overdrive_control_plane::dns_responder::{GuestDns, GuestDnsDeps, GuestDnsFactory};
+use overdrive_control_plane::node_adapters::IntentStoreAdapter;
+use overdrive_control_plane::{
+    BootAdapters, GatewayAdapters, ServerConfig, ServerHandle, run_server_with_obs_and_driver,
+};
+use overdrive_core::aggregate::lineage::{
+    WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionEnvelope,
+};
+use overdrive_core::aggregate::{
+    DriverInput, IntentKey, JobSpecInput, ResourcesInput, VmInput, VmVolumeInput,
+};
+use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
+use overdrive_core::byte_size::ByteSize;
+use overdrive_core::ca::kek::KEK_LEN;
+use overdrive_core::ca::root_key_envelope::KekId;
+use overdrive_core::codec::VersionedEnvelope;
+use overdrive_core::cpu_quantity::CpuQuantity;
+use overdrive_core::guest_network::GuestNetworkExecWiring;
+use overdrive_core::guest_transport::{GuestCid, LaunchToken, VsockListenPort};
+use overdrive_core::id::PublicCertifiedKeyId;
+use overdrive_core::id::{AllocationId, ContentHash, MeshServiceName, NameAnswer, WorkloadId};
+use overdrive_core::reconcilers::FrontendAddrView;
+use overdrive_core::traits::clock::Clock;
+use overdrive_core::traits::driver::{
+    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, ExitEvent,
+    LaunchSupersession, Resources,
+};
+use overdrive_core::traits::intent_store::{
+    IntentStore, IntentStoreError, IntentSubscriptionEvent, PutOutcome, StateSnapshot, TxnOp,
+    TxnOutcome,
+};
+use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationStore};
+use overdrive_core::traits::vmm::{
+    Result as VmmResult, VmControl, VmProcess, VmTermination, Vmm, VmmError, VmmProbeError,
+};
+use overdrive_core::traits::volume_backing::{
+    ClaimState, VolumeBacking, VolumeBackingError, VolumeFacts, VolumePoolProbe, VolumePresence,
+    VolumeProbeError,
+};
+use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo};
+use overdrive_core::vm::config::{
+    Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfig, VmConfinement, VmmIdentity, VsockPort,
+};
+use overdrive_core::volume::VolumeSize;
+use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
+use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
+use overdrive_sim::adapters::beacon_io::SimBeaconIo;
+use overdrive_sim::adapters::clock::SimClock;
+use overdrive_sim::adapters::dataplane::SimDataplane;
+use overdrive_sim::adapters::driver::SimDriver;
+use overdrive_sim::adapters::gateway::SimGatewayAdapters;
+use overdrive_sim::adapters::guest_network::SimSharedGuestNetworkOwner;
+use overdrive_sim::adapters::kek::SimKek;
+use overdrive_sim::adapters::probers::{SimHttpProber, SimTcpProber};
+use overdrive_sim::adapters::{SimDataplaneComposer, SimGuestDnsFactory};
+use overdrive_sim::{
+    SimCgroupAccounting, SimCgroupFs, SimVmHostState, SimVmm, SimVolumeBacking, SimVolumePoolProbe,
+};
+use overdrive_worker::probe_runner::ProbeRunner;
+use overdrive_worker::{BeaconIntake, GuestListenerBoard, VmDriver, VmHostLayout};
+use serde_json::Value;
+use tempfile::TempDir;
+
+use crate::integration::workload_lifecycle::wait::advance_and_settle;
+
+/// The convergence tick cadence the injected clock is advanced by.
+pub const TICK: Duration = Duration::from_millis(100);
+/// Upper bound on injected ticks any one wait may take (60 s of logical time).
+pub const MAX_TICKS: usize = 600;
+/// The message every "the delete was accepted" precondition carries.
+pub const DELETE_NOT_ACCEPTED: &str = "workload delete route did not accept the request";
+
+fn client_trusting(ca_pem: &str, timeout: Option<Duration>) -> reqwest::Client {
+    let cert = reqwest::Certificate::from_pem(ca_pem.as_bytes()).expect("parse CA PEM");
+    let builder =
+        reqwest::Client::builder().add_root_certificate(cert).https_only(true).use_rustls_tls();
+    let builder = match timeout {
+        Some(timeout) => builder.timeout(timeout),
+        None => builder,
+    };
+    builder.build().expect("build reqwest client")
+}
+
+fn read_ca_from_trust_triple(operator_config_dir: &std::path::Path) -> String {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+
+    let config_path = operator_config_dir.join(".overdrive").join("config");
+    let text = std::fs::read_to_string(&config_path)
+        .unwrap_or_else(|error| panic!("read trust triple at {}: {error}", config_path.display()));
+    let doc: toml::Value = toml::from_str(&text).expect("parse trust triple TOML");
+    let ca_b64 = doc
+        .get("contexts")
+        .and_then(toml::Value::as_array)
+        .and_then(|contexts| {
+            contexts
+                .iter()
+                .find(|context| context.get("name").and_then(toml::Value::as_str) == Some("local"))
+        })
+        .and_then(|context| context.get("ca"))
+        .and_then(toml::Value::as_str)
+        .expect("[[contexts]] with name=\"local\" must carry a ca field");
+    String::from_utf8(BASE64.decode(ca_b64).expect("base64 decode ca")).expect("ca PEM is UTF-8")
+}
+
+/// One HTTP answer: the status, the raw text, and the body decoded as JSON
+/// (`Null` when the body is empty or not JSON; `raw` always carries the text).
+#[derive(Debug, Clone)]
+pub struct Reply {
+    pub status: u16,
+    pub raw: String,
+    pub body: Value,
+}
+
+impl Reply {
+    /// A 2xx answer.
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// A top-level string field of the body.
+    #[must_use]
+    pub fn text(&self, field: &str) -> Option<&str> {
+        self.body.get(field).and_then(Value::as_str)
+    }
+
+    /// The `ErrorBody.error` code.
+    #[must_use]
+    pub fn error_code(&self) -> Option<&str> {
+        self.text("error")
+    }
+
+    /// The `ErrorBody.message`.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        self.text("message").unwrap_or("")
+    }
+}
+
+/// The answer of an NDJSON delete: the status, and every line decoded.
+#[derive(Debug, Clone)]
+pub struct StreamReply {
+    pub status: u16,
+    pub raw: String,
+    pub events: Vec<Value>,
+}
+
+impl StreamReply {
+    /// The `event` tags in order.
+    #[must_use]
+    pub fn tags(&self) -> Vec<String> {
+        self.events
+            .iter()
+            .map(|event| event.get("event").and_then(Value::as_str).unwrap_or("?").to_owned())
+            .collect()
+    }
+}
+
+/// The wire strings of `TeardownStage` (feature-delta § "Operator surface": serde
+/// `rename_all = "snake_case"`), in declaration order, the order every `remaining` list renders.
+pub const ENDING_ALLOCATIONS: &str = "ending_allocations";
+pub const PURGING_SERVICE: &str = "purging_service";
+pub const RELEASING_ADDRESSES: &str = "releasing_addresses";
+pub const ERASING_VOLUME: &str = "erasing_volume";
+const STAGES_IN_ORDER: [&str; 4] =
+    [ENDING_ALLOCATIONS, PURGING_SERVICE, RELEASING_ADDRESSES, ERASING_VOLUME];
+
+/// The `remaining` stage strings of a `progress` event or a `deleting` lifecycle, exactly as
+/// serialized.
+///
+/// # Panics
+///
+/// When an entry is not one of the four pinned `TeardownStage` strings or the list is not in
+/// declaration order (the pinned wire format is not met).
+#[must_use]
+pub fn remaining_of(value: &Value) -> Vec<String> {
+    let remaining: Vec<String> = value
+        .get("remaining")
+        .and_then(Value::as_array)
+        .map(|stages| stages.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let indices: Vec<usize> = remaining
+        .iter()
+        .map(|stage| {
+            STAGES_IN_ORDER.iter().position(|pinned| pinned == stage).unwrap_or_else(|| {
+                panic!(
+                    "`{stage}` is not a pinned TeardownStage string {STAGES_IN_ORDER:?}: {value}"
+                )
+            })
+        })
+        .collect();
+    assert!(
+        indices.windows(2).all(|pair| pair[0] < pair[1]),
+        "`remaining` must list stages in declaration order, once each: {remaining:?}"
+    );
+    remaining
+}
+
+/// The pinned 409 `workload_deleting` message for `id` with `remaining` stages (`none` when
+/// only completion is left).
+#[must_use]
+pub fn deleting_message(id: &str, remaining: &[&str]) -> String {
+    let stages = if remaining.is_empty() { "none".to_owned() } else { remaining.join(", ") };
+    format!("workload {id} is being deleted (remaining: {stages})")
+}
+
+/// Asserts `reply` is the pinned 409 `workload_deleting` body for `id`: `error` is
+/// `workload_deleting`, `field` is `null`, and `message` is the pinned template. With
+/// `remaining` it pins the stage list exactly; without it only the template's shape.
+///
+/// # Panics
+///
+/// When the reply is any other answer.
+pub fn assert_workload_deleting(reply: &Reply, id: &str, what: &str, remaining: Option<&[&str]>) {
+    assert!(
+        reply.status == 409 && reply.error_code() == Some("workload_deleting"),
+        "{what} on a Deleting workload must be refused 409 workload_deleting: status {} body {}",
+        reply.status,
+        reply.raw
+    );
+    assert_eq!(
+        reply.body.get("field"),
+        Some(&Value::Null),
+        "the workload_deleting body carries `field: null`: {}",
+        reply.raw
+    );
+    if let Some(stages) = remaining {
+        assert_eq!(
+            reply.message(),
+            deleting_message(id, stages),
+            "{what}: the pinned workload_deleting message: {}",
+            reply.raw
+        );
+    } else {
+        let prefix = format!("workload {id} is being deleted (remaining: ");
+        let stages = reply
+            .message()
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or_else(|| {
+                panic!("{what}: message does not follow the pinned template: {}", reply.raw)
+            });
+        assert!(
+            stages == "none" || stages.split(", ").all(|stage| STAGES_IN_ORDER.contains(&stage)),
+            "{what}: `remaining` names only pinned stage strings: {stages}"
+        );
+    }
+}
+
+/// Asserts the JSON `DeleteWorkloadResponse` of an accepted delete carries exactly the pinned
+/// fields: `workload_id`, `outcome`, `volumes`, and `routes` (the Route ids, deduplicated and
+/// sorted ascending bytewise).
+///
+/// # Panics
+///
+/// When a field is missing, mistyped or `routes` is not sorted and deduplicated.
+#[must_use]
+pub fn delete_response_routes(reply: &Reply, id: &str, volumes: bool) -> Vec<String> {
+    assert_eq!(
+        reply.text("workload_id"),
+        Some(id),
+        "the response names the workload: {}",
+        reply.raw
+    );
+    assert_eq!(
+        reply.body.get("volumes").and_then(Value::as_bool),
+        Some(volumes),
+        "the response reports the recorded `volumes`: {}",
+        reply.raw
+    );
+    let routes: Vec<String> = reply
+        .body
+        .get("routes")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("the response carries a `routes` array: {}", reply.raw))
+        .iter()
+        .map(|route| {
+            route
+                .as_str()
+                .unwrap_or_else(|| panic!("a `routes` entry is a Route id string: {}", reply.raw))
+                .to_owned()
+        })
+        .collect();
+    let mut sorted = routes.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(routes, sorted, "`routes` is deduplicated and sorted ascending: {}", reply.raw);
+    routes
+}
+
+/// The declared-state universe a bounded-change or unbounded-preservation
+/// assertion compares: every intent-store entry, and every allocation row the
+/// observation store holds, reached through the same ports the node serves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Universe {
+    /// Intent key (UTF-8) to stored bytes.
+    pub intent: BTreeMap<String, Bytes>,
+    /// Allocation id to `(workload id, state)`.
+    pub allocs: BTreeMap<String, (String, String)>,
+}
+
+impl Universe {
+    /// The universe with one workload's own entries removed: its body, every
+    /// key under `<body>/`, and its allocation rows.
+    #[must_use]
+    pub fn without_workload(&self, id: &str) -> Self {
+        let body = body_key(id);
+        let under = format!("{body}/");
+        Self {
+            intent: self
+                .intent
+                .iter()
+                .filter(|(key, _)| **key != body && !key.starts_with(&under))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+            allocs: self
+                .allocs
+                .iter()
+                .filter(|(_, (workload, _))| workload != id)
+                .map(|(alloc, value)| (alloc.clone(), value.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// The set difference of two key-to-bytes maps.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct KeyDiff {
+    pub added: BTreeSet<String>,
+    pub removed: BTreeSet<String>,
+    pub changed: BTreeSet<String>,
+}
+
+impl KeyDiff {
+    /// No key was added, removed or changed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+    }
+}
+
+/// `before` to `after`.
+#[must_use]
+pub fn key_diff(before: &BTreeMap<String, Bytes>, after: &BTreeMap<String, Bytes>) -> KeyDiff {
+    let mut diff = KeyDiff::default();
+    for (key, value) in after {
+        match before.get(key) {
+            None => {
+                diff.added.insert(key.clone());
+            }
+            Some(old) if old != value => {
+                diff.changed.insert(key.clone());
+            }
+            Some(_) => {}
+        }
+    }
+    for key in before.keys() {
+        if !after.contains_key(key) {
+            diff.removed.insert(key.clone());
+        }
+    }
+    diff
+}
+
+/// Collapse revision-row names to `revisions/*` so a key set can be compared
+/// without knowing the content hashes.
+#[must_use]
+pub fn key_shape(keys: impl IntoIterator<Item = String>) -> BTreeSet<String> {
+    keys.into_iter()
+        .map(|key| if key.starts_with("revisions/") { "revisions/*".to_owned() } else { key })
+        .collect()
+}
+
+/// Assert two universes are identical; `what` names the claim.
+///
+/// # Panics
+///
+/// When any intent entry or allocation row differs.
+pub fn assert_same_universe(before: &Universe, after: &Universe, what: &str) {
+    let intent = key_diff(&before.intent, &after.intent);
+    assert!(intent.is_empty(), "{what}: the intent store changed: {intent:?}");
+    assert_eq!(before.allocs, after.allocs, "{what}: the allocation rows changed");
+}
+
+/// The UTF-8 body key of a workload id (`IntentKey::for_workload`).
+///
+/// # Panics
+///
+/// When `id` is not a valid workload id.
+#[must_use]
+pub fn body_key(id: &str) -> String {
+    let workload = WorkloadId::new(id).expect("a valid workload id");
+    String::from_utf8(IntentKey::for_workload(&workload).as_bytes().to_vec())
+        .expect("workload keys are UTF-8")
+}
+
+/// A VM Job spec with one replica that runs until stopped.
+#[must_use]
+pub fn job_spec(id: &str) -> SubmitSpecInput {
+    SubmitSpecInput::Job(JobSpecInput {
+        id: id.to_owned(),
+        replicas: 1,
+        resources: ResourcesInput {
+            cpu: CpuQuantity::from_millis(100),
+            memory: ByteSize::new(134_217_728),
+        },
+        driver: DriverInput::Vm(VmInput {
+            volume: None,
+            command: "/bin/sleep".to_owned(),
+            args: vec!["3600".to_owned()],
+            kernel: "/kernel".to_owned(),
+            rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
+        }),
+    })
+}
+
+/// The same Job id with different bytes (two replicas).
+#[must_use]
+pub fn other_job_spec(id: &str) -> SubmitSpecInput {
+    match job_spec(id) {
+        SubmitSpecInput::Job(mut job) => {
+            job.replicas = 2;
+            SubmitSpecInput::Job(job)
+        }
+        other => other,
+    }
+}
+
+/// A VM Service spec with one replica and one tcp listener.
+#[must_use]
+pub fn service_spec(id: &str, port: u16) -> SubmitSpecInput {
+    SubmitSpecInput::Service(ServiceSpecInput {
+        id: id.to_owned(),
+        replicas: 1,
+        resources: ResourcesInput {
+            cpu: CpuQuantity::from_millis(100),
+            memory: ByteSize::new(134_217_728),
+        },
+        driver: DriverInput::Vm(VmInput {
+            volume: None,
+            command: "/bin/sleep".to_owned(),
+            args: vec!["3600".to_owned()],
+            kernel: "/kernel".to_owned(),
+            rootfs: "/rootfs".to_owned(),
+            nested_virtualization: false,
+        }),
+        listeners: vec![ListenerInput { port, protocol: "tcp".to_owned() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
+    })
+}
+
+/// A VM Service spec with one replica and the given `(port, protocol)` listeners.
+#[must_use]
+pub fn service_spec_with(id: &str, listeners: &[(u16, &str)]) -> SubmitSpecInput {
+    match service_spec(id, 0) {
+        SubmitSpecInput::Service(mut service) => {
+            service.listeners = listeners
+                .iter()
+                .map(|(port, protocol)| ListenerInput {
+                    port: *port,
+                    protocol: (*protocol).to_owned(),
+                })
+                .collect();
+            SubmitSpecInput::Service(service)
+        }
+        other => other,
+    }
+}
+
+/// A VM Job spec declaring one node-local volume of `size` (`<n>GiB`).
+#[must_use]
+pub fn volume_job_spec(id: &str, size: &str) -> SubmitSpecInput {
+    match job_spec(id) {
+        SubmitSpecInput::Job(mut job) => {
+            let DriverInput::Vm(vm) = &mut job.driver;
+            vm.volume = Some(VmVolumeInput { size: size.to_owned() });
+            SubmitSpecInput::Job(job)
+        }
+        other => other,
+    }
+}
+
+/// One lifetime of the production composition over a data directory that may
+/// outlive it.
+pub struct Node {
+    handle: ServerHandle,
+    /// The injected clock the convergence loop runs on.
+    pub clock: Arc<SimClock>,
+    /// The dataplane port's simulation, kept so a restart can reuse it.
+    pub dataplane: Arc<SimDataplane>,
+    /// The driver, for scripting (`hold_allocation_stops`, exits) and its call log.
+    pub driver: Arc<SimDriver>,
+    intent: Arc<dyn IntentStore>,
+    obs: Arc<dyn ObservationStore>,
+    client: reqwest::Client,
+    stream_client: reqwest::Client,
+    base: String,
+    /// The allocator-delete fault at the intent-store port.
+    pub faults: Arc<AllocatorFaultStore>,
+    /// The frontend allocator and observation store the node's DNS owner was
+    /// built over (captured at the guest-DNS port).
+    pub dns: Arc<CapturingGuestDns>,
+    /// The node-local volume pool this lifetime launches against.
+    pub volumes: VolumeNode,
+    /// The simulated machine the production `VmDriver` launches on (a node with a volume
+    /// fixture); `None` for the plain `SimDriver` node.
+    machine: Option<Arc<VmMachine>>,
+    /// Where the node's staged VM artifacts live, when it launches on the simulated VMM.
+    vm_artifacts: Option<std::path::PathBuf>,
+}
+
+/// Boot options beyond the default composition.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeOptions {
+    /// Enable the public-ingress gateway on `127.<octet>.0.1` (Route admission
+    /// through `POST /v1/routes`).
+    pub gateway_octet: Option<u8>,
+}
+
+impl Node {
+    /// Boot over `dir`'s data and operator-config directories with a fresh
+    /// `SimDataplane`.
+    pub async fn boot(dir: &TempDir) -> Self {
+        Self::boot_over(dir, Arc::new(SimDataplane::new())).await
+    }
+
+    /// Boot over `dir` with the given dataplane handle (a restart passes the
+    /// first lifetime's, standing in for the kernel maps that outlive the
+    /// process). A second boot over the same `dir` reads the first lifetime's
+    /// intent and observation stores from disk.
+    pub async fn boot_over(dir: &TempDir, dataplane: Arc<SimDataplane>) -> Self {
+        Self::boot_with(dir, dataplane, NodeOptions::default()).await
+    }
+
+    /// Boot over `dir` with the given dataplane handle and options.
+    pub async fn boot_with(
+        dir: &TempDir,
+        dataplane: Arc<SimDataplane>,
+        options: NodeOptions,
+    ) -> Self {
+        Self::boot_inner(dir, dataplane, options, VolumeNode::None).await
+    }
+
+    /// Boot over `dir` with a node-local volume pool (or the node without one)
+    /// and a fresh `SimDataplane`.
+    pub async fn boot_with_volumes(dir: &TempDir, volumes: VolumeNode) -> Self {
+        Self::boot_inner(dir, Arc::new(SimDataplane::new()), NodeOptions::default(), volumes).await
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one composition of the production boot over every adapter the node supplies"
+    )]
+    async fn boot_inner(
+        dir: &TempDir,
+        dataplane: Arc<SimDataplane>,
+        options: NodeOptions,
+        volumes: VolumeNode,
+    ) -> Self {
+        let data_dir = dir.path().join("data");
+        let operator_config_dir = dir.path().join("conf");
+        std::fs::create_dir_all(&data_dir).expect("create data dir");
+        std::fs::create_dir_all(&operator_config_dir).expect("create operator config dir");
+        let clock = Arc::new(SimClock::new());
+        let clock_port: Arc<dyn Clock> = clock.clone();
+        let gateway = options.gateway_octet.map(|octet| {
+            let (chain_path, key_path) = write_public_key_files(dir.path());
+            GatewayConfig::new(
+                Ipv4Addr::new(127, octet, 0, 1),
+                ManualCertifiedKeyConfig::new(
+                    PublicCertifiedKeyId::new(GATEWAY_CERTIFIED_KEY_ID).expect("key id"),
+                    chain_path,
+                    key_path,
+                ),
+            )
+        });
+        let config = ServerConfig {
+            tick_cadence: TICK,
+            gateway,
+            ..crate::integration::node_adapters::test_config(data_dir, operator_config_dir.clone())
+        };
+        let mut boot: BootAdapters = crate::integration::node_adapters::boot_adapters(&config);
+        boot.dataplane =
+            Arc::new(SimDataplaneComposer::new(Arc::clone(&dataplane), Ipv4Addr::LOCALHOST));
+        let dns = Arc::new(CapturingGuestDns::default());
+        boot.guest_dns = Arc::clone(&dns) as Arc<dyn GuestDnsFactory>;
+        boot.clock = Arc::clone(&clock_port);
+        if options.gateway_octet.is_some() {
+            let sim = SimGatewayAdapters::new(Arc::clone(&clock_port));
+            boot.gateway = GatewayAdapters {
+                certified_key_codec: Arc::new(PublicCertifiedKeyAeadCodec::new(Arc::new(
+                    SimKek::new().with(
+                        &KekId::new("overdrive-public-certified-key").expect("custody KEK id"),
+                        [0x5a; KEK_LEN],
+                    ),
+                ))),
+                client_mtls: sim.client_mtls(),
+                relay: sim.relay(),
+            };
+        }
+        let faults = Arc::new(AllocatorFaultStore::over(Arc::clone(boot.stores.intent.store())));
+        boot.stores.intent = IntentStoreAdapter::new(
+            Arc::clone(&faults) as Arc<dyn IntentStore>,
+            boot.stores.intent.path().to_path_buf(),
+        );
+        let intent = Arc::clone(boot.stores.intent.store());
+        let obs = Arc::clone(&boot.observation);
+        let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::clone(&clock_port)));
+        // The node's volume pool is delivered through `BootAdapters.volume_pool`, exactly as
+        // production supplies `LvmVolumePoolProbe` (feature-delta § "Composition of the volume
+        // pool into the deletion path"): the composition root composes it once for the driver,
+        // `HydrationContext.volumes` and the `ReclaimWorkloadVolume` executor. The test's
+        // `VolumeDriver` below keeps its own recording handle over the same `SimVolumeBacking`,
+        // as the pin allows for a driver the test builds by hand.
+        boot.volume_pool = match &volumes {
+            VolumeNode::Pool(fixture) => fixture.probe(),
+            VolumeNode::None | VolumeNode::NoPool => Arc::new(SimVolumePoolProbe::absent()),
+        };
+        let wiring = GuestNetworkExecWiring::new(Arc::clone(&clock_port));
+        let vm_root = dir.path().join("vm");
+        let (driver_port, machine, vm_artifacts): (Arc<dyn Driver>, _, _) = match &volumes {
+            VolumeNode::None => (driver.clone(), None, None),
+            VolumeNode::Pool(fixture) => {
+                stage_vm_artifacts(&vm_root);
+                let (port, machine) = compose_vm_driver(
+                    &vm_root,
+                    &clock_port,
+                    &boot.observation,
+                    &wiring,
+                    Some(fixture.recording_pool()),
+                    fixture.process_alive(),
+                )
+                .await;
+                (port, Some(machine), Some(vm_root))
+            }
+            VolumeNode::NoPool => {
+                stage_vm_artifacts(&vm_root);
+                let (port, machine) = compose_vm_driver(
+                    &vm_root,
+                    &clock_port,
+                    &boot.observation,
+                    &wiring,
+                    None,
+                    Arc::new(AtomicBool::new(true)),
+                )
+                .await;
+                (port, Some(machine), Some(vm_root))
+            }
+        };
+        let handle = run_server_with_obs_and_driver(
+            config,
+            boot,
+            driver_port,
+            Arc::new(SimSharedGuestNetworkOwner::default()),
+            wiring,
+        )
+        .await
+        .expect("production boot");
+        let bound = handle.local_addr().await.expect("server bound address");
+        let ca = read_ca_from_trust_triple(&operator_config_dir);
+        Self {
+            handle,
+            clock,
+            dataplane,
+            driver,
+            intent,
+            obs,
+            client: client_trusting(&ca, Some(Duration::from_secs(5))),
+            stream_client: client_trusting(&ca, None),
+            base: format!("https://localhost:{}", bound.port()),
+            faults,
+            dns,
+            volumes,
+            machine,
+            vm_artifacts,
+        }
+    }
+
+    /// Take the node down with the injected clock frozen: no convergence tick
+    /// can fire during the shutdown.
+    pub async fn shutdown_frozen(self) {
+        let Self { handle, volumes, machine, .. } = self;
+        volumes.process_ended();
+        if let Some(machine) = &machine {
+            machine.end();
+        }
+        if let Err(error) = handle.shutdown(Duration::from_secs(2)).await {
+            eprintln!("diagnostic=node_shutdown_error error={error}");
+        }
+    }
+
+    /// Take the node down with the clock frozen and boot a new lifetime over
+    /// the same data directory and the same dataplane handle (the service map
+    /// stands in for the kernel maps that outlive the process).
+    pub async fn reboot_frozen(self, dir: &TempDir) -> Self {
+        let dataplane = Arc::clone(&self.dataplane);
+        self.shutdown_frozen().await;
+        Self::boot_over(dir, dataplane).await
+    }
+
+    /// As [`Node::reboot_frozen`], keeping the node's volume pool: the pool and
+    /// its event log outlive the process, every volume-holding VMM of the first
+    /// lifetime is gone with it.
+    pub async fn reboot_frozen_keeping_volumes(self, dir: &TempDir) -> Self {
+        let dataplane = Arc::clone(&self.dataplane);
+        let volumes = self.volumes.next_process();
+        self.shutdown_frozen().await;
+        Self::boot_inner(dir, dataplane, NodeOptions::default(), volumes).await
+    }
+
+    /// Take the node down, advancing the clock while it drains.
+    pub async fn shutdown(self) {
+        let Self { handle, clock, volumes, machine, .. } = self;
+        volumes.process_ended();
+        if let Some(machine) = &machine {
+            machine.end();
+        }
+        let mut shutdown = std::pin::pin!(handle.shutdown(Duration::from_secs(2)));
+        let result = loop {
+            tokio::select! {
+                biased;
+                result = &mut shutdown => break result,
+                () = tokio::time::sleep(Duration::from_millis(5)) => clock.tick(TICK),
+            }
+        };
+        if let Err(error) = result {
+            eprintln!("diagnostic=node_shutdown_error error={error}");
+        }
+    }
+
+    // ---- time -----------------------------------------------------------
+
+    /// One injected tick, then a real pause for the convergence task to run.
+    pub async fn tick(&self) {
+        advance_and_settle(&self.clock, TICK).await;
+    }
+
+    /// `ticks` injected ticks.
+    pub async fn settle(&self, ticks: usize) {
+        for _ in 0..ticks {
+            self.tick().await;
+        }
+    }
+
+    /// Advance the injected clock tick by tick until `pred` holds.
+    ///
+    /// # Panics
+    ///
+    /// When `pred` does not hold within [`MAX_TICKS`] ticks.
+    pub async fn tick_until<F, Fut>(&self, label: &str, mut pred: F)
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = bool>,
+    {
+        for _ in 0..MAX_TICKS {
+            if pred().await {
+                return;
+            }
+            self.tick().await;
+        }
+        panic!("{label}: not reached within {MAX_TICKS} ticks");
+    }
+
+    // ---- operator surface -----------------------------------------------
+
+    async fn reply(request: reqwest::RequestBuilder) -> Reply {
+        let response = request.send().await.expect("the request reaches the public API");
+        let status = response.status().as_u16();
+        let raw = response.text().await.expect("the response body reads");
+        let body = serde_json::from_str(&raw).unwrap_or(Value::Null);
+        Reply { status, raw, body }
+    }
+
+    /// `POST /v1/workloads`.
+    pub async fn submit(&self, spec: SubmitSpecInput) -> Reply {
+        let spec = match &self.vm_artifacts {
+            Some(root) => with_vm_artifacts(spec, root),
+            None => spec,
+        };
+        Self::reply(
+            self.client
+                .post(format!("{}/v1/workloads", self.base))
+                .json(&SubmitWorkloadRequest { spec }),
+        )
+        .await
+    }
+
+    /// Submit [`job_spec`].
+    pub async fn submit_job(&self, id: &str) -> Reply {
+        self.submit(job_spec(id)).await
+    }
+
+    /// Submit [`service_spec`] with one listener on `port`.
+    pub async fn submit_service(&self, id: &str, port: u16) -> Reply {
+        self.submit(service_spec(id, port)).await
+    }
+
+    /// Submit a Service with the given `(port, protocol)` listeners and tick
+    /// until its replica is Running; returns the submit response.
+    ///
+    /// # Panics
+    ///
+    /// When the submit is refused or the replica does not reach Running.
+    pub async fn deploy_running_service_with(&self, id: &str, listeners: &[(u16, &str)]) -> Reply {
+        let reply = self.submit(service_spec_with(id, listeners)).await;
+        assert!(reply.ok(), "submit {id}: {}", reply.raw);
+        self.tick_until(&format!("{id} is Running"), || async {
+            self.running_count(id).await == 1
+        })
+        .await;
+        reply
+    }
+
+    /// Submit a VM Job declaring a volume of `size`.
+    pub async fn submit_vm_with_volume(&self, id: &str, size: &str) -> Reply {
+        self.submit(volume_job_spec(id, size)).await
+    }
+
+    /// `DELETE /v1/workloads/:id?volumes=<bool>` answered as JSON.
+    pub async fn delete(&self, id: &str, volumes: bool) -> Reply {
+        Self::reply(
+            self.client
+                .delete(format!("{}/v1/workloads/{id}?volumes={volumes}", self.base))
+                .header("Accept", "application/json"),
+        )
+        .await
+    }
+
+    /// `DELETE` answered as NDJSON, with the injected clock advanced until the
+    /// stream ends (the stream's terminal event is the end of the body).
+    ///
+    /// # Panics
+    ///
+    /// When the stream does not end within [`MAX_TICKS`] ticks.
+    pub async fn delete_stream(&self, id: &str, volumes: bool) -> StreamReply {
+        let request = self
+            .stream_client
+            .delete(format!("{}/v1/workloads/{id}?volumes={volumes}", self.base))
+            .header("Accept", "application/x-ndjson");
+        let reader = tokio::spawn(async move {
+            let response = request.send().await.expect("the stream request reaches the API");
+            let status = response.status().as_u16();
+            let raw = response.text().await.expect("the stream body reads");
+            (status, raw)
+        });
+        for _ in 0..MAX_TICKS {
+            if reader.is_finished() {
+                break;
+            }
+            self.tick().await;
+        }
+        assert!(reader.is_finished(), "the delete stream did not end within {MAX_TICKS} ticks");
+        let (status, raw) = reader.await.expect("the stream reader joins");
+        let events = raw
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        StreamReply { status, raw, events }
+    }
+
+    /// Open an NDJSON delete and return the live response; the caller reads
+    /// chunks and may drop it to disconnect.
+    pub async fn open_delete_stream(&self, id: &str, volumes: bool) -> reqwest::Response {
+        self.stream_client
+            .delete(format!("{}/v1/workloads/{id}?volumes={volumes}", self.base))
+            .header("Accept", "application/x-ndjson")
+            .send()
+            .await
+            .expect("the stream request reaches the API")
+    }
+
+    /// `GET /v1/allocs?job=<id>`.
+    pub async fn describe_lifecycle(&self, id: &str) -> Reply {
+        Self::reply(self.client.get(format!("{}/v1/allocs?job={id}", self.base))).await
+    }
+
+    /// The `lifecycle` object of `GET /v1/allocs?job=<id>`, when the call answers
+    /// 2xx and carries one.
+    pub async fn lifecycle(&self, id: &str) -> Option<Value> {
+        let reply = self.describe_lifecycle(id).await;
+        if !reply.ok() {
+            return None;
+        }
+        reply.body.get("lifecycle").cloned()
+    }
+
+    /// `lifecycle.state` (`declared` | `deleting` | `deleted`).
+    pub async fn lifecycle_state(&self, id: &str) -> Option<String> {
+        self.lifecycle(id)
+            .await
+            .and_then(|lifecycle| lifecycle.get("state").and_then(Value::as_str).map(str::to_owned))
+    }
+
+    /// `GET /v1/workloads/:id`.
+    pub async fn describe_workload(&self, id: &str) -> Reply {
+        Self::reply(self.client.get(format!("{}/v1/workloads/{id}", self.base))).await
+    }
+
+    /// `POST /v1/workloads/:id/stop`.
+    pub async fn stop(&self, id: &str) -> Reply {
+        Self::reply(self.client.post(format!("{}/v1/workloads/{id}/stop", self.base))).await
+    }
+
+    /// `POST /v1/workloads/:id/restart`.
+    pub async fn restart(&self, id: &str) -> Reply {
+        Self::reply(self.client.post(format!("{}/v1/workloads/{id}/restart", self.base))).await
+    }
+
+    /// `GET /v1/workloads/:id/tunnel` (a plain request, no upgrade).
+    pub async fn tunnel(&self, id: &str) -> Reply {
+        Self::reply(self.client.get(format!("{}/v1/workloads/{id}/tunnel", self.base))).await
+    }
+
+    /// Submit [`job_spec`] and tick until its replica is Running.
+    ///
+    /// # Panics
+    ///
+    /// When the submit is refused or the replica does not reach Running.
+    pub async fn deploy_running_job(&self, id: &str) {
+        let reply = self.submit_job(id).await;
+        assert!(reply.ok(), "submit {id}: {}", reply.raw);
+        self.tick_until(&format!("{id} is Running"), || async {
+            self.running_count(id).await == 1
+        })
+        .await;
+    }
+
+    /// Submit [`service_spec`] and tick until its replica is Running.
+    ///
+    /// # Panics
+    ///
+    /// When the submit is refused or the replica does not reach Running.
+    pub async fn deploy_running_service(&self, id: &str, port: u16) {
+        let reply = self.submit_service(id, port).await;
+        assert!(reply.ok(), "submit {id}: {}", reply.raw);
+        self.tick_until(&format!("{id} is Running"), || async {
+            self.running_count(id).await == 1
+        })
+        .await;
+    }
+
+    /// Stop `id` and tick until every one of its rows is Terminated.
+    ///
+    /// # Panics
+    ///
+    /// When the stop is refused or the rows do not all end.
+    pub async fn stop_until_terminated(&self, id: &str) {
+        let reply = self.stop(id).await;
+        assert!(reply.ok(), "stop {id}: {}", reply.raw);
+        self.tick_until(&format!("{id} is Terminated"), || async {
+            let rows = self.alloc_rows(id).await;
+            !rows.is_empty() && rows.iter().all(|row| row.state == AllocState::Terminated)
+        })
+        .await;
+    }
+
+    /// Tick until `lifecycle.state` of `id` reads `deleted`.
+    ///
+    /// # Panics
+    ///
+    /// With a message naming the missing lifecycle when it never does.
+    pub async fn tick_until_deleted(&self, id: &str) {
+        self.tick_until("lifecycle must read deleted once teardown completes", || async {
+            self.lifecycle_state(id).await.as_deref() == Some("deleted")
+        })
+        .await;
+    }
+
+    // ---- driver scripting -----------------------------------------------
+
+    /// Every `Driver::stop` fails from now on, so an allocation the workload
+    /// lifecycle tries to end stays alive and a delete stays in
+    /// `EndingAllocations`. The scripted failure is the driven-port fault;
+    /// nothing is written to the stores by hand.
+    pub fn hold_allocation_stops(&self) {
+        match &self.machine {
+            Some(machine) => machine.hold_stops(true),
+            None => self.driver.script_stop_failure(Some("held by the test")),
+        }
+    }
+
+    /// Let stops succeed again.
+    pub fn release_allocation_stops(&self) {
+        match &self.machine {
+            Some(machine) => machine.hold_stops(false),
+            None => self.driver.script_stop_failure(None),
+        }
+    }
+
+    /// The simulated machine of a node with a volume fixture.
+    ///
+    /// # Panics
+    ///
+    /// When the node launches on the plain `SimDriver`.
+    #[must_use]
+    pub const fn machine(&self) -> &Arc<VmMachine> {
+        self.machine.as_ref().expect("the node launches on the simulated VMM")
+    }
+
+    // ---- stored state, through the node's own ports ---------------------
+
+    /// Every allocation row the observation store holds.
+    pub async fn all_alloc_rows(&self) -> Vec<AllocStatusRow> {
+        self.obs.alloc_status_rows().await.expect("the observation store reads")
+    }
+
+    /// Every allocation row of `id`, in every incarnation.
+    pub async fn alloc_rows(&self, id: &str) -> Vec<AllocStatusRow> {
+        self.all_alloc_rows()
+            .await
+            .into_iter()
+            .filter(|row| row.workload_id.as_str() == id)
+            .collect()
+    }
+
+    /// How many rows of `id` are `Running`.
+    pub async fn running_count(&self, id: &str) -> usize {
+        self.alloc_rows(id).await.iter().filter(|row| row.state == AllocState::Running).count()
+    }
+
+    /// The `rows` array of `GET /v1/allocs?job=<id>` (the in-scope rows).
+    pub async fn allocation_rows_json(&self, id: &str) -> Vec<Value> {
+        self.describe_lifecycle(id)
+            .await
+            .body
+            .get("rows")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The restart budget block of `GET /v1/allocs?job=<id>` as `(used, exhausted)`.
+    pub async fn restart_budget(&self, id: &str) -> Option<(u64, bool)> {
+        let reply = self.describe_lifecycle(id).await;
+        let budget = reply.body.get("restart_budget")?;
+        Some((
+            budget.get("used").and_then(Value::as_u64)?,
+            budget.get("exhausted").and_then(Value::as_bool)?,
+        ))
+    }
+
+    /// Every entry of the intent store.
+    pub async fn intent_entries(&self) -> BTreeMap<String, Bytes> {
+        self.intent
+            .scan_prefix(b"")
+            .await
+            .expect("the intent store scans")
+            .into_iter()
+            .map(|(key, value)| (String::from_utf8_lossy(&key).into_owned(), value))
+            .collect()
+    }
+
+    /// The universe a bounded-change or preservation assertion compares.
+    pub async fn universe(&self) -> Universe {
+        Universe {
+            intent: self.intent_entries().await,
+            allocs: self
+                .all_alloc_rows()
+                .await
+                .into_iter()
+                .map(|row| {
+                    (
+                        row.alloc_id.to_string(),
+                        (row.workload_id.to_string(), format!("{:?}", row.state)),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Every key of one workload's family: the body under the name `<body>`,
+    /// every sibling by its suffix (`stop`, `kind`, `generation`, `current`,
+    /// `revisions/<hex>`).
+    pub async fn workload_keys(&self, id: &str) -> BTreeMap<String, Bytes> {
+        let body = body_key(id);
+        let under = format!("{body}/");
+        self.intent_entries()
+            .await
+            .into_iter()
+            .filter_map(|(key, value)| {
+                if key == body {
+                    Some(("<body>".to_owned(), value))
+                } else {
+                    key.strip_prefix(&under).map(|suffix| (suffix.to_owned(), value))
+                }
+            })
+            .collect()
+    }
+
+    /// The decoded head of `id`, when one is stored.
+    ///
+    /// # Panics
+    ///
+    /// When the stored head does not decode through its envelope.
+    pub async fn head(&self, id: &str) -> Option<WorkloadHead> {
+        let bytes = self.workload_keys(id).await.remove("current")?;
+        let envelope = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
+            .expect("the head decodes through its envelope");
+        Some(envelope.into_latest().expect("the head envelope projects to its latest payload"))
+    }
+
+    /// The decoded revision rows of `id` as `(key hash hex, revision)`, in
+    /// generation order.
+    ///
+    /// # Panics
+    ///
+    /// When a stored revision does not decode through its envelope.
+    pub async fn revisions(&self, id: &str) -> Vec<(String, WorkloadRevision)> {
+        let mut rows: Vec<(String, WorkloadRevision)> = self
+            .workload_keys(id)
+            .await
+            .into_iter()
+            .filter_map(|(suffix, bytes)| {
+                let hash = suffix.strip_prefix("revisions/")?.to_owned();
+                let envelope =
+                    rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&bytes)
+                        .expect("the revision decodes through its envelope");
+                Some((hash, envelope.into_latest().expect("the revision projects")))
+            })
+            .collect();
+        rows.sort_by_key(|(_, revision)| revision.generation);
+        rows
+    }
+}
+
+/// Assert the delete was accepted (2xx, `outcome` `accepted`).
+///
+/// # Panics
+///
+/// With [`DELETE_NOT_ACCEPTED`] naming `test` (the test's own function name, so a
+/// pending test's `#[should_panic(expected = ...)]` is its own string and a test
+/// that fails for another reason does not match) when the reply is not an
+/// accepted delete.
+pub fn assert_delete_accepted(reply: &Reply, test: &str) {
+    assert!(
+        reply.ok() && reply.text("outcome") == Some("accepted"),
+        "{DELETE_NOT_ACCEPTED} ({test}): status {} body {}",
+        reply.status,
+        reply.raw
+    );
+}
+
+// ---- the allocator fault, at the intent-store port ----------------------
+
+/// The redb-key prefix of the persistent service-VIP allocator's entries.
+pub const VIP_ALLOCATOR_PREFIX: &[u8] = b"alloc/v\x01";
+
+/// A delegating `IntentStore`: every call reaches the node's own store, except
+/// that while armed a `delete` (or a `txn` holding a `Delete`) of a service-VIP
+/// allocator entry fails with `Busy` and is counted. The fault enters at the
+/// driven port the allocator persists through; nothing is written by hand.
+pub struct AllocatorFaultStore {
+    inner: Arc<dyn IntentStore>,
+    fail_deletes: AtomicBool,
+    failed_deletes: AtomicUsize,
+    /// While armed, the next `txn` holding a `Require` (a guarded lifecycle commit) parks
+    /// before it runs until [`Self::release_parked_commit`].
+    arm_park: AtomicBool,
+    parked: std::sync::Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl AllocatorFaultStore {
+    /// Wrap `inner`, disarmed.
+    #[must_use]
+    pub fn over(inner: Arc<dyn IntentStore>) -> Self {
+        Self {
+            inner,
+            fail_deletes: AtomicBool::new(false),
+            failed_deletes: AtomicUsize::new(0),
+            arm_park: AtomicBool::new(false),
+            parked: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Park the next guarded lifecycle commit (a `txn` holding a `Require`) before it runs:
+    /// the handler's read-then-commit gap becomes a real interleaving with another request.
+    /// The park is at the driven port the handler persists through; nothing is written by hand.
+    /// Only the first guarded commit parks: the arm is consumed by that commit's `swap`, so every
+    /// later guarded commit runs straight through.
+    pub fn park_next_guarded_commit(&self) {
+        self.arm_park.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a guarded commit is parked.
+    ///
+    /// # Panics
+    ///
+    /// When the park slot's mutex is poisoned.
+    #[must_use]
+    pub fn has_parked_commit(&self) -> bool {
+        self.parked.lock().expect("the park slot locks").is_some()
+    }
+
+    /// Let the parked guarded commit run.
+    ///
+    /// # Panics
+    ///
+    /// When the park slot's mutex is poisoned.
+    pub fn release_parked_commit(&self) {
+        let parked = self.parked.lock().expect("the park slot locks").take();
+        if let Some(flag) = parked {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Arm or disarm the allocator-delete failure.
+    pub fn fail_allocator_deletes(&self, armed: bool) {
+        self.fail_deletes.store(armed, Ordering::SeqCst);
+    }
+
+    /// How many allocator deletes the armed fault has failed so far.
+    #[must_use]
+    pub fn failed_allocator_deletes(&self) -> usize {
+        self.failed_deletes.load(Ordering::SeqCst)
+    }
+
+    fn refuses(&self, key: &[u8]) -> bool {
+        if key.starts_with(VIP_ALLOCATOR_PREFIX) && self.fail_deletes.load(Ordering::SeqCst) {
+            self.failed_deletes.fetch_add(1, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
+}
+
+#[async_trait]
+impl IntentStore for AllocatorFaultStore {
+    async fn get(&self, key: &[u8]) -> Result<Option<Bytes>, IntentStoreError> {
+        self.inner.get(key).await
+    }
+
+    async fn put(&self, key: &[u8], value: &[u8]) -> Result<(), IntentStoreError> {
+        self.inner.put(key, value).await
+    }
+
+    async fn put_if_absent(
+        &self,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<PutOutcome, IntentStoreError> {
+        self.inner.put_if_absent(key, value).await
+    }
+
+    async fn delete(&self, key: &[u8]) -> Result<(), IntentStoreError> {
+        if self.refuses(key) {
+            return Err(IntentStoreError::Busy);
+        }
+        self.inner.delete(key).await
+    }
+
+    async fn txn(&self, ops: Vec<TxnOp>) -> Result<TxnOutcome, IntentStoreError> {
+        for op in &ops {
+            if let TxnOp::Delete { key } = op
+                && self.refuses(key)
+            {
+                return Err(IntentStoreError::Busy);
+            }
+        }
+        let guarded = ops.iter().any(|op| matches!(op, TxnOp::Require { .. }));
+        if guarded && self.arm_park.swap(false, Ordering::SeqCst) {
+            let released = Arc::new(AtomicBool::new(false));
+            *self.parked.lock().expect("the park slot locks") = Some(Arc::clone(&released));
+            while !released.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        self.inner.txn(ops).await
+    }
+
+    async fn watch(
+        &self,
+        prefix: &[u8],
+    ) -> Result<Box<dyn Stream<Item = IntentSubscriptionEvent> + Send + Unpin>, IntentStoreError>
+    {
+        self.inner.watch(prefix).await
+    }
+
+    async fn scan_prefix(&self, prefix: &[u8]) -> Result<Vec<(Bytes, Bytes)>, IntentStoreError> {
+        self.inner.scan_prefix(prefix).await
+    }
+
+    async fn export_snapshot(&self) -> Result<StateSnapshot, IntentStoreError> {
+        self.inner.export_snapshot().await
+    }
+
+    async fn bootstrap_from(&self, snapshot: StateSnapshot) -> Result<(), IntentStoreError> {
+        self.inner.bootstrap_from(snapshot).await
+    }
+}
+
+// ---- the DNS owner's inputs, captured at the guest-DNS port -------------
+
+/// A `GuestDnsFactory` over the Sim factory that keeps the observation store
+/// and the shared frontend-address allocator the node handed its DNS owner, so
+/// a test reads `F` through the allocator's read port and asks the same name
+/// index the production responder builds whether a mesh name resolves.
+#[derive(Default)]
+pub struct CapturingGuestDns {
+    inner: SimGuestDnsFactory,
+    captured: Mutex<Option<(Arc<dyn ObservationStore>, FrontendAddrAllocator)>>,
+}
+
+impl GuestDnsFactory for CapturingGuestDns {
+    fn responder(&self, deps: GuestDnsDeps) -> Arc<dyn GuestDns> {
+        *self.captured.lock().expect("capture lock") =
+            Some((Arc::clone(&deps.store), deps.frontend.clone()));
+        self.inner.responder(deps)
+    }
+}
+
+impl CapturingGuestDns {
+    fn captured(&self) -> (Arc<dyn ObservationStore>, FrontendAddrAllocator) {
+        self.captured
+            .lock()
+            .expect("capture lock")
+            .clone()
+            .expect("the node built its DNS owner at boot")
+    }
+}
+
+/// The mesh name `<id>.<suffix>` the frontend allocator and the name index key on.
+///
+/// # Panics
+///
+/// When `id` is not a valid single-label mesh name.
+#[must_use]
+pub fn mesh_name(id: &str) -> MeshServiceName {
+    MeshServiceName::new(&format!("{id}.{}", MeshServiceName::SUFFIX)).expect("a mesh name")
+}
+
+/// The allocator's persisted key for a spec digest (as the submit response
+/// echoes it).
+///
+/// # Panics
+///
+/// When `spec_digest` is not a content hash.
+#[must_use]
+pub fn vip_entry_key(spec_digest: &str) -> Vec<u8> {
+    let digest = ContentHash::from_hex(spec_digest).expect("the submit response digest");
+    let mut key = VIP_ALLOCATOR_PREFIX.to_vec();
+    key.extend_from_slice(digest.as_bytes());
+    key
+}
+
+const GATEWAY_CERTIFIED_KEY_ID: &str = "api-origin";
+/// The hostname the Route fixtures serve.
+pub const ROUTE_HOSTNAME: &str = "api.example.com";
+
+fn write_public_key_files(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let chain_path = dir.join("api-origin-chain.pem");
+    let key_path = dir.join("api-origin-key.pem");
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("test key");
+    let mut params =
+        rcgen::CertificateParams::new(vec![ROUTE_HOSTNAME.to_owned()]).expect("certificate params");
+    params.is_ca = rcgen::IsCa::NoCa;
+    params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+    params.not_after = rcgen::date_time_ymd(2100, 1, 1);
+    let cert = params.self_signed(&key).expect("test certificate");
+    std::fs::write(&chain_path, cert.pem()).expect("write certificate");
+    std::fs::write(&key_path, key.serialize_pem()).expect("write private key");
+    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+        .expect("private-key mode");
+    (chain_path, key_path)
+}
+
+impl Node {
+    /// `F` the frontend allocator holds for the workload's mesh name.
+    #[must_use]
+    pub fn frontend_of(&self, id: &str) -> Option<Ipv4Addr> {
+        let (_, frontend) = self.dns.captured();
+        FrontendAddrView::frontend_of(&frontend, &mesh_name(id))
+    }
+
+    /// Every mesh name the frontend allocator holds, with its `F`.
+    #[must_use]
+    pub fn frontend_snapshot(&self) -> BTreeMap<String, Ipv4Addr> {
+        let (_, frontend) = self.dns.captured();
+        frontend.snapshot().into_iter().map(|(name, addr)| (name.to_string(), addr)).collect()
+    }
+
+    /// The dataplane port's whole content, rendered for set comparison.
+    #[must_use]
+    pub fn dataplane_snapshot(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for vip in self.dataplane.service_vip_keys() {
+            out.insert(
+                format!("service/{vip}"),
+                format!("{:?}", self.dataplane.service_backends(vip)),
+            );
+        }
+        for (key, vip) in self.dataplane.reverse_nat_entries() {
+            out.insert(format!("reverse-nat/{key:?}"), vip.to_string());
+        }
+        out
+    }
+
+    /// Whether the mesh name answers NXDOMAIN, asked of a name index built
+    /// over the node's own observation store and frontend allocator.
+    ///
+    /// # Panics
+    ///
+    /// When the index cannot be probed.
+    pub async fn name_is_nxdomain(&self, id: &str) -> bool {
+        let (store, frontend) = self.dns.captured();
+        let index = NameIndex::new(store, frontend);
+        index.probe().await.expect("the name index probes");
+        matches!(
+            overdrive_control_plane::dns_responder::answer::answer_for(
+                &mesh_name(id),
+                RecordType::A,
+                &index
+            ),
+            NameAnswer::NxDomain
+        )
+    }
+
+    /// Whether the allocator entry for the spec digest (as the submit response
+    /// echoes it) is held, read from the allocator's own persisted entries.
+    ///
+    /// # Panics
+    ///
+    /// When `spec_digest` is not a content hash.
+    pub async fn vip_held(&self, spec_digest: &str) -> bool {
+        self.intent
+            .get(&vip_entry_key(spec_digest))
+            .await
+            .expect("the intent store reads")
+            .is_some()
+    }
+
+    /// Every persisted service-VIP allocator entry.
+    pub async fn allocator_entries(&self) -> BTreeMap<String, Bytes> {
+        self.intent
+            .scan_prefix(VIP_ALLOCATOR_PREFIX)
+            .await
+            .expect("the intent store scans")
+            .into_iter()
+            .map(|(key, value)| (hex_of(&key), value))
+            .collect()
+    }
+
+    /// Every VIP the dataplane port holds a service-map entry for.
+    #[must_use]
+    pub fn programmed_vips(&self) -> Vec<Ipv4Addr> {
+        self.dataplane.service_vip_keys()
+    }
+
+    /// Whether the dataplane port still holds anything for `vip`: a service-map
+    /// entry (which carries the Maglev table) or a reverse-NAT entry that maps
+    /// back to it.
+    #[must_use]
+    pub fn dataplane_holds(&self, vip: Ipv4Addr) -> bool {
+        self.dataplane.service_vip_keys().contains(&vip)
+            || self.dataplane.service_backends(vip).is_some()
+            || self.dataplane.reverse_nat_entries().iter().any(|(_, mapped)| *mapped == vip)
+    }
+
+    /// Every `service_backends` row the observation store holds.
+    pub async fn service_backend_rows(
+        &self,
+    ) -> Vec<overdrive_core::traits::observation_store::ServiceBackendRow> {
+        self.obs.all_service_backends_rows().await.expect("the observation store reads")
+    }
+
+    /// `POST /v1/routes` for a Route named `route_id` serving `service`:`port`.
+    pub async fn submit_route(&self, route_id: &str, service: &str, port: u16) -> Reply {
+        Self::reply(self.client.post(format!("{}/v1/routes", self.base)).json(&serde_json::json!({
+            "id": route_id,
+            "hostname": ROUTE_HOSTNAME,
+            "path": "/",
+            "path_match": "segment_prefix",
+            "certified_key": GATEWAY_CERTIFIED_KEY_ID,
+            "target": { "service": service, "port": port, "protocol": "tcp" },
+        })))
+        .await
+    }
+
+    /// The `public-ingress/route-set` entry of the intent store, when any.
+    pub async fn route_set_bytes(&self) -> Option<Bytes> {
+        self.intent_entries()
+            .await
+            .into_iter()
+            .find(|(key, _)| key.contains("route-set"))
+            .map(|(_, value)| value)
+    }
+}
+
+/// Lowercase hex of `bytes`.
+#[must_use]
+pub fn hex_of(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
+}
+
+// ---- the node-local volume pool ------------------------------------------
+
+/// What the node's volume pool saw, in order, for the oracles that judge the
+/// order of a VMM's open and a reclaim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PoolEvent {
+    /// A launch ensured the workload's volume.
+    Ensured(String),
+    /// A VMM opened the workload's device exclusively (its claim is held while
+    /// the VMM lives).
+    VmmOpened(String),
+    /// `reclaim` was called for the workload.
+    ReclaimCalled(String),
+    /// `reclaim` returned.
+    ReclaimReturned { workload: String, ok: bool },
+}
+
+/// The node-local volume pool a test node launches against: the Sim pool (the
+/// kernel's claim table and the pool's report) plus the log of what the pool
+/// saw. Cheap to clone; clones share the pool and the log. Each process
+/// lifetime of a node has its own liveness flag: a VMM's claim ends with the
+/// process that launched it (boot reclamation ends the orphan before any tick).
+#[derive(Clone)]
+pub struct VolumePoolFixture {
+    backing: SimVolumeBacking,
+    log: Arc<Mutex<Vec<PoolEvent>>>,
+    process_alive: Arc<AtomicBool>,
+}
+
+impl VolumePoolFixture {
+    /// A composed pool with `capacity_gib` GiB of free extents.
+    ///
+    /// # Panics
+    ///
+    /// When the size does not parse (it always does).
+    #[must_use]
+    pub fn with_capacity_gib(capacity_gib: u64) -> Self {
+        let size: VolumeSize =
+            format!("{capacity_gib}GiB").parse().expect("a whole number of GiB parses");
+        Self {
+            backing: SimVolumeBacking::with_capacity(size),
+            log: Arc::new(Mutex::new(Vec::new())),
+            process_alive: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// The Sim pool, for its public fault and claim hooks (`hold_claim`,
+    /// `drain`, `fail_next_command`) and its inspection (`volumes_created`).
+    #[must_use]
+    pub const fn sim(&self) -> &SimVolumeBacking {
+        &self.backing
+    }
+
+    /// The pool as a port: every call is logged.
+    #[must_use]
+    pub fn recording_pool(&self) -> Arc<RecordingPool> {
+        Arc::new(RecordingPool { inner: self.backing.clone(), log: Arc::clone(&self.log) })
+    }
+
+    /// The probe a composition hands the node's pool through.
+    #[must_use]
+    pub fn probe(&self) -> Arc<dyn VolumePoolProbe> {
+        Arc::new(RecordingPoolProbe { pool: self.recording_pool() })
+    }
+
+    /// Whether the pool's report lists the workload's volume (`presence`).
+    ///
+    /// # Panics
+    ///
+    /// When the pool's report fails.
+    pub async fn presence(&self, id: &str) -> VolumePresence {
+        let workload = WorkloadId::new(id).expect("a valid workload id");
+        self.backing.presence(&workload).await.expect("the pool reports presence")
+    }
+
+    /// Whether the volume has a device node (`claim_state` is not `NotFound`):
+    /// the part of presence that does not read the pool's report.
+    ///
+    /// # Panics
+    ///
+    /// When the claim probe fails with anything but `NotFound`.
+    pub async fn has_device_node(&self, id: &str) -> bool {
+        let workload = WorkloadId::new(id).expect("a valid workload id");
+        match self.backing.claim_state(&workload).await {
+            Ok(_) => true,
+            Err(VolumeBackingError::NotFound { .. }) => false,
+            Err(error) => panic!("claim_state of {id} failed: {error}"),
+        }
+    }
+
+    /// Every event the pool saw, in order.
+    ///
+    /// # Panics
+    ///
+    /// When the log mutex is poisoned.
+    #[must_use]
+    pub fn events(&self) -> Vec<PoolEvent> {
+        self.log.lock().expect("the pool log locks").clone()
+    }
+
+    /// How many times `reclaim` was called for `id`.
+    #[must_use]
+    pub fn reclaim_calls(&self, id: &str) -> usize {
+        self.events()
+            .iter()
+            .filter(|event| matches!(event, PoolEvent::ReclaimCalled(workload) if workload == id))
+            .count()
+    }
+
+    /// Whether a VMM opened `id`'s device after `reclaim` was first called for
+    /// it (a launch overlapping a reclaim).
+    #[must_use]
+    pub fn vmm_opened_after_reclaim_started(&self, id: &str) -> bool {
+        let events = self.events();
+        let Some(first_reclaim) = events.iter().position(
+            |event| matches!(event, PoolEvent::ReclaimCalled(workload) if workload == id),
+        ) else {
+            return false;
+        };
+        events[first_reclaim..]
+            .iter()
+            .any(|event| matches!(event, PoolEvent::VmmOpened(workload) if workload == id))
+    }
+
+    /// The liveness flag of the current process lifetime.
+    #[must_use]
+    pub fn process_alive(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.process_alive)
+    }
+
+    /// The same pool for the next process lifetime.
+    #[must_use]
+    pub fn next_process(&self) -> Self {
+        Self {
+            backing: self.backing.clone(),
+            log: Arc::clone(&self.log),
+            process_alive: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    fn process_ended(&self) {
+        self.process_alive.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The volume pool a node lifetime is booted with.
+#[derive(Clone)]
+pub enum VolumeNode {
+    /// No volume fixture: the driver is the plain `SimDriver`.
+    None,
+    /// A composed pool.
+    Pool(VolumePoolFixture),
+    /// A node with no volume pool: a launch that declares a volume fails
+    /// `PoolAbsent`, and presence is `PoolUnavailable`.
+    NoPool,
+}
+
+impl VolumeNode {
+    fn process_ended(&self) {
+        if let Self::Pool(fixture) = self {
+            fixture.process_ended();
+        }
+    }
+
+    /// The same node's pool for the next process lifetime.
+    #[must_use]
+    pub fn next_process(&self) -> Self {
+        match self {
+            Self::None => Self::None,
+            Self::Pool(fixture) => Self::Pool(fixture.next_process()),
+            Self::NoPool => Self::NoPool,
+        }
+    }
+
+    /// The pool fixture of a composed node.
+    ///
+    /// # Panics
+    ///
+    /// When the node has no composed pool.
+    #[must_use]
+    pub fn pool(&self) -> &VolumePoolFixture {
+        match self {
+            Self::Pool(fixture) => fixture,
+            Self::None | Self::NoPool => panic!("the node has no composed volume pool"),
+        }
+    }
+}
+
+/// The Sim pool behind the port, logging what the oracles judge.
+#[derive(Clone)]
+pub struct RecordingPool {
+    inner: SimVolumeBacking,
+    log: Arc<Mutex<Vec<PoolEvent>>>,
+}
+
+impl RecordingPool {
+    fn record(&self, event: PoolEvent) {
+        self.log.lock().expect("the pool log locks").push(event);
+    }
+}
+
+#[async_trait]
+impl VolumeFacts for RecordingPool {
+    async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
+        self.inner.presence(workload).await
+    }
+}
+
+#[async_trait]
+impl VolumeBacking for RecordingPool {
+    async fn ensure(
+        &self,
+        workload: &WorkloadId,
+        size: VolumeSize,
+    ) -> Result<std::path::PathBuf, VolumeBackingError> {
+        let result = self.inner.ensure(workload, size).await;
+        if result.is_ok() {
+            self.record(PoolEvent::Ensured(workload.to_string()));
+        }
+        result
+    }
+
+    async fn claim_state(&self, workload: &WorkloadId) -> Result<ClaimState, VolumeBackingError> {
+        self.inner.claim_state(workload).await
+    }
+
+    async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
+        self.record(PoolEvent::ReclaimCalled(workload.to_string()));
+        let result = self.inner.reclaim(workload).await;
+        self.record(PoolEvent::ReclaimReturned {
+            workload: workload.to_string(),
+            ok: result.is_ok(),
+        });
+        result
+    }
+}
+
+struct RecordingPoolProbe {
+    pool: Arc<RecordingPool>,
+}
+
+#[async_trait]
+impl VolumePoolProbe for RecordingPoolProbe {
+    async fn probe(&self) -> Result<Option<Arc<dyn VolumeBacking>>, VolumeProbeError> {
+        Ok(Some(Arc::clone(&self.pool) as Arc<dyn VolumeBacking>))
+    }
+}
+
+// ---- the production VM driver over a simulated VMM -------------------------
+
+/// One lifetime's simulated machine: the `SimVmm` the production `VmDriver` launches on, the
+/// pid of each allocation's VMM, and the scripting the tests use (a held `terminate`, a
+/// parked `create`, a VMM crash). Nothing here reimplements a driver step: the volume
+/// ensure, the claim wait and the supersession are the production `VmDriver`'s.
+pub struct VmMachine {
+    vmm: SimVmm,
+    beacon: Arc<SimBeaconIo>,
+    pids: Mutex<BTreeMap<AllocationId, u32>>,
+    /// While set, `Vmm::terminate` waits: the worker cannot end the allocation yet.
+    stops_held: AtomicBool,
+    /// While armed, the next `Vmm::create` parks before the VMM exists.
+    park_next_create: AtomicBool,
+    parked: Mutex<Option<Arc<LaunchPark>>>,
+    /// The machine's process lifetime: false once the `serve` process ended.
+    alive: Arc<AtomicBool>,
+}
+
+/// A `create` held before the VMM exists.
+pub struct LaunchPark {
+    entered: AtomicBool,
+    released: AtomicBool,
+}
+
+impl LaunchPark {
+    /// Whether a launch reached the parked `create`.
+    #[must_use]
+    pub fn has_entered(&self) -> bool {
+        self.entered.load(Ordering::SeqCst)
+    }
+}
+
+impl VmMachine {
+    fn new(clock: Arc<dyn Clock>, alive: Arc<AtomicBool>) -> Arc<Self> {
+        let vmm = SimVmm::new(clock);
+        Arc::new(Self {
+            beacon: Arc::new(SimBeaconIo::new(vmm.clone())),
+            vmm,
+            pids: Mutex::new(BTreeMap::new()),
+            stops_held: AtomicBool::new(false),
+            park_next_create: AtomicBool::new(false),
+            parked: Mutex::new(None),
+            alive,
+        })
+    }
+
+    /// The worker cannot end allocations until [`Self::hold_stops`] is called with `false`.
+    pub fn hold_stops(&self, held: bool) {
+        self.stops_held.store(held, Ordering::SeqCst);
+    }
+
+    /// The next launch parks in `Vmm::create` (after the volume claim check).
+    pub fn park_next_launch(&self) -> Arc<LaunchPark> {
+        let park = Arc::new(LaunchPark {
+            entered: AtomicBool::new(false),
+            released: AtomicBool::new(false),
+        });
+        *self.parked.lock().expect("the park slot locks") = Some(Arc::clone(&park));
+        self.park_next_create.store(true, Ordering::SeqCst);
+        park
+    }
+
+    /// The VMM of `alloc` dies on its own (a crash).
+    ///
+    /// # Panics
+    ///
+    /// When the allocation has no live VMM.
+    pub fn crash(&self, alloc: &AllocationId) {
+        let pid = *self
+            .pids
+            .lock()
+            .expect("the pid map locks")
+            .get(alloc)
+            .unwrap_or_else(|| panic!("{alloc} has no VMM"));
+        assert!(self.vmm.exit_process(pid, None, Some(9)), "{alloc}'s VMM was live");
+        self.beacon.observe_vm_exits();
+    }
+
+    /// The `serve` process ended: its VMMs die with it (boot reclamation of the next lifetime
+    /// finds none), so a VMM's kernel claim lapses.
+    fn end(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+        for pid in self.vmm.live_pids() {
+            let _ = self.vmm.kill(pid);
+        }
+        self.beacon.observe_vm_exits();
+    }
+}
+
+/// The `Vmm` the node composes: `SimVmm` underneath, taking the kernel's claim on the
+/// workload's volume as Cloud Hypervisor's `O_EXCL` open does and logging what the oracles
+/// judge.
+struct PoolVmm {
+    machine: Arc<VmMachine>,
+    pool: Option<Arc<RecordingPool>>,
+}
+
+fn workload_of(alloc: &AllocationId) -> WorkloadId {
+    let raw = alloc.as_str();
+    let inner = raw.strip_prefix("alloc-").unwrap_or(raw);
+    let inner = inner.rsplit_once('-').map_or(inner, |(workload, _)| workload);
+    WorkloadId::new(inner).expect("a minted allocation id names a valid workload")
+}
+
+#[async_trait]
+impl Vmm for PoolVmm {
+    fn kind(&self) -> &'static str {
+        self.machine.vmm.kind()
+    }
+
+    async fn probe(&self) -> Result<(), VmmProbeError> {
+        self.machine.vmm.probe().await
+    }
+
+    async fn create(&self, config: &VmConfig, cid: GuestCid) -> VmmResult<VmProcess> {
+        if self.machine.park_next_create.swap(false, Ordering::SeqCst) {
+            let park = self.machine.parked.lock().expect("the park slot locks").clone();
+            if let Some(park) = park {
+                park.entered.store(true, Ordering::SeqCst);
+                while !park.released.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+        }
+        let workload = workload_of(&config.alloc);
+        if let (Some(_), Some(pool)) = (&config.volume, &self.pool) {
+            match pool.claim_state(&workload).await {
+                Ok(ClaimState::Free) => {}
+                Ok(ClaimState::Held) => {
+                    return Err(VmmError::Create {
+                        detail: "the volume's exclusive claim is held (EBUSY)".to_owned(),
+                    });
+                }
+                Err(error) => {
+                    return Err(VmmError::Create { detail: format!("no device node: {error}") });
+                }
+            }
+        }
+        let process = self.machine.vmm.create(config, cid).await?;
+        let pid = process.control.pid;
+        self.machine.pids.lock().expect("the pid map locks").insert(config.alloc.clone(), pid);
+        if let (Some(_), Some(pool)) = (&config.volume, &self.pool) {
+            let alive = Arc::clone(&self.machine.alive);
+            let vmm = self.machine.vmm.clone();
+            pool.inner.hold_claim_while_live(&workload, move || {
+                alive.load(Ordering::SeqCst) && vmm.is_live(pid)
+            });
+            pool.record(PoolEvent::VmmOpened(workload.to_string()));
+        }
+        Ok(process)
+    }
+
+    async fn terminate(&self, control: &VmControl, grace: Duration) -> VmmResult<VmTermination> {
+        while self.machine.stops_held.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        self.machine.vmm.terminate(control, grace).await
+    }
+}
+
+/// `Driver` decorator over the production `VmDriver`: records the transport handoff (guest CID
+/// and launch token) of each `start`, which is what the guest's READY must carry.
+struct RecordingDriver {
+    inner: VmDriver,
+    launches: Arc<Mutex<BTreeMap<AllocationId, (GuestCid, LaunchToken)>>>,
+}
+
+#[async_trait]
+impl Driver for RecordingDriver {
+    fn r#type(&self) -> DriverType {
+        self.inner.r#type()
+    }
+
+    async fn start(
+        &self,
+        spec: &AllocationSpec,
+        supersession: &dyn LaunchSupersession,
+    ) -> Result<AllocationHandle, DriverError> {
+        if let Some(transport) = spec.transport.as_ref() {
+            self.launches
+                .lock()
+                .expect("the launch book locks")
+                .insert(spec.alloc.clone(), (transport.cid(), transport.launch()));
+        }
+        self.inner.start(spec, supersession).await
+    }
+
+    async fn release_for_exit_emission(&self, handle: &AllocationHandle) {
+        self.inner.release_for_exit_emission(handle).await;
+    }
+
+    async fn stop(&self, handle: &AllocationHandle) -> Result<(), DriverError> {
+        self.inner.stop(handle).await
+    }
+
+    async fn status(&self, handle: &AllocationHandle) -> Result<AllocationState, DriverError> {
+        self.inner.status(handle).await
+    }
+
+    async fn resize(
+        &self,
+        handle: &AllocationHandle,
+        resources: Resources,
+    ) -> Result<(), DriverError> {
+        self.inner.resize(handle, resources).await
+    }
+
+    fn take_exit_receiver(&self) -> Option<tokio::sync::mpsc::Receiver<ExitEvent>> {
+        self.inner.take_exit_receiver()
+    }
+
+    fn on_alloc_running(&self, spec: &AllocationSpec) {
+        self.inner.on_alloc_running(spec);
+    }
+
+    fn on_alloc_terminal(&self, alloc_id: &AllocationId) {
+        self.inner.on_alloc_terminal(alloc_id);
+    }
+
+    fn on_alloc_stable(&self, alloc_id: &AllocationId) {
+        self.inner.on_alloc_stable(alloc_id);
+    }
+
+    fn live_allocations(&self) -> Option<Vec<AllocationId>> {
+        self.inner.live_allocations()
+    }
+
+    fn try_begin_reclamation(&self, alloc: &AllocationId) -> bool {
+        self.inner.try_begin_reclamation(alloc)
+    }
+
+    fn release_supervision(&self, alloc: &AllocationId) {
+        self.inner.release_supervision(alloc);
+    }
+}
+
+/// The artifacts a launch on the simulated VMM stages: the kernel image header and the
+/// master rootfs the clone copies.
+fn stage_vm_artifacts(root: &std::path::Path) {
+    std::fs::create_dir_all(root).expect("the VM artifact directory");
+    std::fs::write(root.join("master.img"), b"deterministic-fixture-rootfs-bytes")
+        .expect("write the synthetic master rootfs");
+    let mut header = vec![0_u8; KERNEL_MAGIC_WINDOW];
+    header[..4].copy_from_slice(b"\x7fELF");
+    std::fs::write(root.join("vmlinuz"), &header).expect("stage the synthetic kernel image");
+}
+
+/// The spec with its kernel and rootfs pointed at the staged artifacts.
+fn with_vm_artifacts(spec: SubmitSpecInput, root: &std::path::Path) -> SubmitSpecInput {
+    let kernel = root.join("vmlinuz").display().to_string();
+    let rootfs = root.join("master.img").display().to_string();
+    match spec {
+        SubmitSpecInput::Job(mut job) => {
+            let DriverInput::Vm(vm) = &mut job.driver;
+            vm.kernel = kernel;
+            vm.rootfs = rootfs;
+            SubmitSpecInput::Job(job)
+        }
+        SubmitSpecInput::Service(mut service) => {
+            let DriverInput::Vm(vm) = &mut service.driver;
+            vm.kernel = kernel;
+            vm.rootfs = rootfs;
+            SubmitSpecInput::Service(service)
+        }
+        other @ SubmitSpecInput::Schedule(_) => other,
+    }
+}
+
+/// The guest side of every launch of one lifetime: when the production driver has started a
+/// VMM, the guest writes its READY line over the simulated beacon (the conformance driver
+/// steps the same exchange by hand). Stops with the `serve` process.
+async fn answer_guests(
+    machine: Arc<VmMachine>,
+    beacon: Arc<SimBeaconIo>,
+    beacon_port: VsockPort,
+    launches: Arc<Mutex<BTreeMap<AllocationId, (GuestCid, LaunchToken)>>>,
+) {
+    let mut answered = BTreeSet::new();
+    let mut next_port = 49_152_u32;
+    while machine.alive.load(Ordering::SeqCst) {
+        let book: Vec<_> = launches
+            .lock()
+            .expect("the launch book locks")
+            .iter()
+            .map(|(alloc, (cid, token))| (alloc.clone(), *cid, *token))
+            .collect();
+        for (alloc, cid, token) in book {
+            if answered.contains(&alloc) {
+                continue;
+            }
+            let pid = machine.pids.lock().expect("the pid map locks").get(&alloc).copied();
+            let Some(pid) = pid.filter(|pid| machine.vmm.is_live(*pid)) else { continue };
+            next_port += 1;
+            let key = BeaconConnKey { peer_cid: cid, peer_port: VsockPort::new(next_port) };
+            let ready = format!("READY pid=1 port={beacon_port} launch={token}");
+            if beacon.queue_connection(key, pid, &[ready.as_str()]).is_ok() {
+                answered.insert(alloc);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+/// The production `VmDriver` over a `SimVmm`, composed as the conformance driver composes it
+/// (the volume pool as the node's `VolumeBacking`, or none for a node without a pool).
+async fn compose_vm_driver(
+    root: &std::path::Path,
+    clock: &Arc<dyn Clock>,
+    observation: &Arc<dyn ObservationStore>,
+    wiring: &GuestNetworkExecWiring,
+    pool: Option<Arc<RecordingPool>>,
+    alive: Arc<AtomicBool>,
+) -> (Arc<dyn Driver>, Arc<VmMachine>) {
+    let machine = VmMachine::new(Arc::clone(clock), alive);
+    let beacon = Arc::clone(&machine.beacon);
+    let intake = BeaconIntake::bind(
+        Arc::clone(&beacon) as Arc<dyn BeaconIo>,
+        VsockListenPort::KernelAssigned,
+    )
+    .await
+    .expect("the sim beacon listener binds");
+    let beacon_port = intake.bound_port();
+    let board = Arc::new(GuestListenerBoard::new());
+    let probe_runner = Arc::new(ProbeRunner::new(
+        Arc::new(SimTcpProber::new()),
+        Arc::new(SimHttpProber::new()),
+        Arc::clone(clock),
+        Arc::clone(observation),
+        Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
+        Arc::clone(&board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,
+    ));
+    let vmm = Arc::new(PoolVmm { machine: Arc::clone(&machine), pool: pool.clone() });
+    let vm_driver = VmDriver::new(
+        vmm as Arc<dyn Vmm>,
+        Arc::clone(clock),
+        Arc::new(SimCgroupFs::new()),
+        Arc::new(SimCgroupAccounting::new()),
+        probe_runner,
+        wiring.gate(),
+        VmHostLayout {
+            cgroup_root: root.join("cgroup"),
+            run_dir_root: root.join("run"),
+            clone_index_dir: root.join("clone-index"),
+            clone_staging_dir: root.join("clone-staging"),
+            arch: HostArch::X86_64,
+            confinement: VmConfinement::confined(
+                VmmIdentity { uid: 1000, gid: Gid::new(994), supplementary: vec![] },
+                1024,
+            ),
+        },
+        intake,
+        board,
+        pool.map(|pool| pool as Arc<dyn VolumeBacking>),
+        Arc::new(SimVmHostState::new()),
+        false,
+    );
+    let launches = Arc::new(Mutex::new(BTreeMap::new()));
+    tokio::spawn(answer_guests(Arc::clone(&machine), beacon, beacon_port, Arc::clone(&launches)));
+    (Arc::new(RecordingDriver { inner: vm_driver, launches }), machine)
+}

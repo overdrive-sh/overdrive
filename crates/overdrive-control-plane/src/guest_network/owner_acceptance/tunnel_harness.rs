@@ -20,9 +20,9 @@
 
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "integration-tests")]
 use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
 
 use bytes::Bytes;
@@ -71,7 +71,7 @@ impl Stall {
     /// Lets exactly the next write through the stall and keeps the stall
     /// otherwise: the held response head reaches a stalled client, and
     /// nothing the server writes after it does.
-#[cfg(feature = "integration-tests")]
+    #[cfg(feature = "integration-tests")]
     fn pass_one_write(&self) {
         self.pass_one.store(true, Ordering::SeqCst);
         let waker = self.waker.lock().take();
@@ -81,7 +81,7 @@ impl Stall {
     }
 
     /// Starts or ends the stall.
-#[cfg(feature = "integration-tests")]
+    #[cfg(feature = "integration-tests")]
     pub(crate) fn set(&self, on: bool) {
         self.stalled.store(on, Ordering::SeqCst);
         if !on {

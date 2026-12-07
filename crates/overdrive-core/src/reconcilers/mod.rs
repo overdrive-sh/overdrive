@@ -192,7 +192,7 @@ use crate::wall_clock::UnixInstant;
 // depend on them via `overdrive_reconcilers::*`, NOT this module.
 pub mod hydration;
 
-pub use hydration::{HydrateError, HydrationContext};
+pub use hydration::{FrontendAddrView, HydrateError, HydrationContext};
 
 // ---------------------------------------------------------------------------
 // TickContext — time as injected input state
@@ -554,6 +554,40 @@ pub enum Action {
     ReleaseServiceVip {
         /// Content-addressed spec digest.
         spec_digest: ContentHash,
+        /// Cause-to-response linkage.
+        correlation: CorrelationKey,
+    },
+
+    /// Release a workload's in-memory frontend address and listener facts
+    /// (`FrontendAddrAllocator::release` and `ListenerFactStore::remove_workload`);
+    /// idempotent. SCAFFOLD: true — shape pinned by feature-delta
+    /// workload-deletion § "Actions".
+    // SCAFFOLD: true
+    ReleaseServiceFrontend {
+        /// The workload whose frontend address and listener facts are released.
+        workload_id: WorkloadId,
+        /// Cause-to-response linkage.
+        correlation: CorrelationKey,
+    },
+
+    /// Erase and remove the workload's volume (`VolumeBacking::reclaim`).
+    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
+    /// § "Actions".
+    // SCAFFOLD: true
+    ReclaimWorkloadVolume {
+        /// The workload whose volume is reclaimed.
+        workload_id: WorkloadId,
+        /// Cause-to-response linkage.
+        correlation: CorrelationKey,
+    },
+
+    /// Complete a deletion: head `Deleting` to `Deleted`; a no-op on a head
+    /// that is not `Deleting`. SCAFFOLD: true — shape pinned by feature-delta
+    /// workload-deletion § "Actions".
+    // SCAFFOLD: true
+    CompleteWorkloadDeletion {
+        /// The workload being deleted.
+        workload_id: WorkloadId,
         /// Cause-to-response linkage.
         correlation: CorrelationKey,
     },

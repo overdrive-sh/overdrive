@@ -8,16 +8,16 @@ Feature `workload-deletion`. Decisions, as recorded in `docs/feature/workload-de
 
 | Owner | Modelled as |
 |---|---|
-| intent head (DD-1, DD-2, DD-4) | `ph` (none / Declared / Deleting / Deleted), `hv` (byte version: every head write bumps it; `Require(head == bytes read)` is `hv == hv read`), `inc`, `floor`, the declaration `body` and `/stop` (`stopF`), the deletion request `dreq` (`--volumes`). Restart's `/generation` is not modelled (DD-3) |
+| intent head (DD-1, DD-2, DD-4) | `ph` (none / Declared / Deleting / Deleted), `hv` (byte version: every head write bumps it; `Require(head == bytes read)` is `hv == hv read`), `floor`, the declaration `body` and `/stop` (`stopF`), the deletion request `dreq` (`--volumes`). Restart's `/generation` is not modelled (DD-3) |
 | operator handlers (DD-2) | submit, stop, restart, delete, each a **read** (decision taken on the phase read; refusals and `Unchanged` write nothing and are not actions) and a later **commit** or **Conflict**: the read-then-commit gap is a real interleaving (`hp`, the version a pending handler read). The delete handler's `supersede_workload_lane` is a separate step after its commit (`supDue`), so WL ticks and launch steps interleave between them |
-| workload-lifecycle (DD-5) | places only while Declared and unstopped (`WlPlace`: Pending row, mint index never below the floor), stops Running rows when stopped or Deleting (`WlEnd`), and in the Deleting branch runs each stage action from observed state (`TickEvict`, `TickRelF`, `TickRelVip`, the reclaim steps, `TickComplete`), one atomic step each: tick decision and executor effect; a crash between them equals a crash before. Stage predicates `endSat`, `purgeSat`, `addrSat`, `volSat`; nothing records "done" |
+| workload-lifecycle (DD-5) | places only while Declared and unstopped (`WlPlace`: Pending row, mint index never below the floor), stops Running rows when stopped or Deleting (`WlEnd`), and in the Deleting branch runs each stage action from observed state (`TickEvict`, `TickRelF`, `TickRelVip` (requires the listener facts gone, so the VIP can be held while the facts are gone, and facts held implies the VIP held), the reclaim steps, `TickComplete`), one atomic step each: tick decision and executor effect; a crash between them equals a crash before. Stage predicates `endSat`, `purgeSat`, `addrSat`, `volSat`; nothing records "done" |
 | launch lane / worker | `LaunchEnsure` (create-if-absent and activate the volume), `VmmSpawn` (takes the kernel claim), `GuestReady` (`Running`); `WorkerEnd` (`Draining` to `Ended`, the VMM is killed, its claim lingers until `Drain`); the delete supersession abandons every launch in flight (row `Ended`, VMM killed) |
 | service owners | `ServiceSync` (backend row), `HydratorProgram` / `HydratorPurge` (dataplane entry; both need the listener fact and the VIP, which is why the purge precedes the release, G-4) |
-| address owners (DD-6) | VIP durable; `F` and listener facts in memory (lost by a control-plane crash, rebuilt at boot while the head is Declared or Deleting, assumption M3) |
-| volume pool (DD-7) | `vol` absent / active / inactive; `claim` (0 free, `a` a VMM, `RC` the reclaimer); `dirty` (model-only: a VMM wrote since the last full zero); reclaim is a multi-step call `rph`: begin (activate if inactive), claim, zero, release, remove. A held claim returns `Held` and the call ends; a busy `lvremove` returns an error and the call ends; the planner re-emits from scratch |
+| address owners (DD-6) | VIP durable; `F` and listener facts in memory (lost by a control-plane crash; at boot `F` is rebuilt for every Service body of a Declared or Deleting head and the facts only while the VIP is held, assumption M3) |
+| volume pool (DD-7) | `vol` absent / active / inactive; `claim` (0 free, `a` a VMM, `RC` the reclaimer); `dirty` (model-only: a VMM wrote since the last full zero); reclaim is a multi-step call `rph`: begin (activate if inactive), claim, zero, release, remove. A held claim returns `Held` and the call ends; the planner re-emits from scratch |
 | environment (finite budget `FB`) | `CpCrash` (handlers, lanes and the reclaim call lost, the reclaimer's claim closes, facts and `F` lost, spawned VMMs stay as strays), `LvKill` (a killed `lvremove` leaves the volume present and inactive), `TickRelVipFail` (a failing allocator write). `Boot` is boot reclamation (A4): atomic, before any tick. `Drain` (a dead VMM's in-flight I/O finishes) and `GuestWrite` are the kernel and guest: no fairness |
 
-Not modelled: a node with no volume pool (`PoolUnavailable`: a declared volume with `--volumes` keeps the stage unsatisfied and the workload Deleting; the model's volume pool is always composed, so `vol` is never unobservable), revision kinds and the completion time on the head, restart's effect on rows (owned by `specs/quint/restart-generation/` and `node-local-volume/`), stop and restart lane supersession (ADR-0334, `node-local-volume/`), the restart budget, launch failures (the delete path only needs `Pending -> Running` and abandonment), the `CompleteWorkloadDeletion` correlation hash (a stale action of an older deletion: the executor's head check is by construction in the model since an action is one atomic step), pacing (time is abstracted), multiple workloads, observation rows other than allocation rows, the HTTP surface and the CLI.
+Not modelled: a node with no volume pool (`PoolUnavailable`: a declared volume with `--volumes` keeps the stage unsatisfied and the workload Deleting; the model's volume pool is always composed, so `vol` is never unobservable), revision kinds and the completion time on the head, restart's effect on rows (owned by `specs/quint/restart-generation/` and `node-local-volume/`), stop and restart lane supersession (ADR-0334, `node-local-volume/`), the restart budget, launch failures (the delete path only needs `Pending -> Running` and abandonment), the Conflict rollback of a failed create (see M5), pacing (time is abstracted), multiple workloads, observation rows other than allocation rows, the HTTP surface and the CLI.
 
 ## Instances
 
@@ -45,9 +45,27 @@ Liveness (`wd-live-delete-completes`, `L_DELETE_COMPLETES`): an accepted delete 
 
 All on `wd_conf` (the `#[quint_test]` pins), all in `checks.toml` with `run = "<name>"`: `delete_volume_less_job`, `delete_service_with_volume`, `delete_during_launch_supersedes`, `crash_at_each_stage_resumes`, `redeploy_refused_then_fresh`, `release_failure_retried_until_free`, `stop_racing_delete_conflicts`, `present_inactive_volume_reclaimed`, `volume_held_by_draining_vmm_waits`. The crash run crashes with a stray VMM and the supersession lost, mid-purge, mid-release, and after each of the claim, zero and release reclaim steps.
 
-## Projection for the conformance driver
+## Conformance projection
 
-From the feature delta § "Formal protocol model" (authoritative). Head and phase: `IntentStore::get(IntentKey::for_workload_head)` (`ph`, `floor`, `inc`; `hv` is the head's bytes); `body` and `stopF`: the existence of `workloads/<id>` and `workloads/<id>/stop`; allocation rows (`row`): `ObservationStore::alloc_status_rows()`; volume presence (`vol` absent / present): `VolumeFacts::presence`; claim held: `VolumeBacking::claim_state` with `SimVolumeBacking` the named arbiter (paired Tier-3 S-VOL-T3-04); VIP: `ServiceVipView::assigned_vip`; `F`: `FrontendAddrView::frontend_of`; facts: `ListenerFacts::fact_for`; dataplane entry: `ProgrammedServiceView::programmed_fingerprint`; backend row: `ObservationStore::service_backends_rows`. Model-only (not projected): `dirty`, `leaked`, `stray`, `redeploy`, `rinc`, `alive`, `lp`, `rph`, `hp`, `hpArg`, `supDue`, `latch`, `faults`, `down`, `dreq` beyond the head's `DeletionRequested` revision, `conf_step`. `vol` active versus inactive is not observable through `presence` (both `Present`); the run `present_inactive_volume_reclaimed` reaches the inactive state and its reclaim is observed at Tier 3.
+The driver projects each spec variable from a production owner's observable accessor (`// projection:` comment beside the field in type `S`); model-only variables are not projected.
+
+| Variable | Projected from | Notes |
+|---|---|---|
+| `ph`, `floor`, `body`, `stopF`, `spec`, `dreq` | `IntentStore::get` on `IntentKey::for_workload_head`, the declared revision, the body and `/stop` keys | |
+| `row` | `ObservationStore::alloc_status_rows` | |
+| `vol` | `VolumeFacts::presence` | active vs inactive is not observable (both `Present`) |
+| `claim` | `VolumeBacking::claim_state` | `SimVolumeBacking` is the named arbiter, paired Tier-3 S-VOL-T3-04 |
+| `vip` | `ServiceVipView::assigned_vip(spec digest)` | |
+| `fr` | `FrontendAddrView::frontend_of(<id>.svc name)` | |
+| `facts` | `ListenerFacts::fact_for(service id)` | |
+| `backends` | `ObservationStore::service_backends_rows(service id)` | true iff a row exists with at least one backend |
+| `prog` | `ProgrammedServiceView::programmed_fingerprint(frontend)` is `Some` | `SimDataplane` is the named arbiter, paired Tier-3 `programmed_service_view_equivalence.rs` |
+| `alive` | model-only | a VMM process running; its counterpart `VmHostState::observe` is read by Tier-1 oracles, not by the projection |
+| `dirty`, `leaked`, `stray`, `redeploy`, `cbase`, `creates`, `lp`, `hp`, `hpArg`, `supDue`, `down`, `faults` | model-only | ghosts, in-flight handler and lane state, environment budget |
+| `hv` | model-only | a version counter; the head bytes are the observable |
+| `nxt` | model-only | next index to mint; the floor and rows are projected |
+| `rph` | model-only | the reclaim call's phase: in-flight call state, not an owner accessor |
+| `conf_step` | model-only | |
 
 ## Assumptions
 
@@ -55,8 +73,8 @@ Feature-delta assumptions:
 
 | Assumption | In the model | Discharged by |
 |---|---|---|
-| A1 a second exclusive open of the dm node gets `EBUSY` | `ReclaimClaim` needs `claim == 0`; `VmmSpawn` needs `claim == 0` | `block/fops.c:679-680`, `bdev.c:558-568,608-610 @ v7.0`; spike B2b |
-| A2 `lvremove` is refused while any opener holds the device | `ReclaimRemove` needs `claim == 0`, else `ReclaimRemoveBusy` | `dm.c:371-372`, `dm-ioctl.c:998-1010 @ v7.0`; Tier-3 `reclaim` test |
+| A1 a second exclusive open of the dm node gets `EBUSY` | `ReclaimClaim` needs `claim == 0`; `VmmSpawn` needs `claim == 0` | `block/fops.c:656-659,682-683` and `block/bdev.c:563-573,608-610 @ v7.0`; spike B2b |
+| A2 `lvremove` is refused while any opener holds the device | the reclaimer holds the exclusive claim from `ReclaimClaim` to `ReclaimRelease` and nothing else can take it (`st.rph == RP_RELEASED implies st.claim == 0`, model-checked on `wd_ok`), so `lvremove` only sees the reclaimer's own closed fd; a transient busy from a concurrent probe is a retry of the same call, i.e. the planner's pacing, not a protocol state | `dm.c:371-372`, `dm-ioctl.c:998-1010 @ v7.0`; Tier-3 `reclaim` test |
 | A3 `BLKZEROOUT` success means the range reads zero | `ReclaimZero` clears `dirty` in one step | `ioctl.c:224-251`, `blk-lib.c:285-324 @ v7.0`; Tier-3 read-back (K5) |
 | A4 boot reclamation completes before the first tick | `Boot` is atomic and the only way out of `down` | `lib.rs` boot order; Tier-1 sim `boot_serve` ordering test |
 | A5 one lane per target serialises dispatch and next hydration | each tick is one atomic decision and effect; `WlPlace` reads the head and creates the Pending row in one step | ADR-0334/0102, `reconciler_runtime.rs:175-196,1585` |
@@ -68,9 +86,9 @@ Modelling assumptions of this spec:
 |---|---|---|
 | M1 | a control-plane crash closes the reclaimer's fd, so its claim is released (`CpCrash` clears `claim == RC`) | `exit_files(tsk)`, `kernel/exit.c:971 @ v7.0` runs at process exit; Tier-3 `reclaim` test killed mid-zero |
 | M2 | a dead VMM's in-flight I/O drains eventually (`Drain`), with no Overdrive deadline: the reclaim waits by pacing | spike B2b (2.4 s); stated as the `always(stuckDrain)` disjunct of `L_DELETE_COMPLETES`, not as fairness |
-| M3 | listener facts and `F` are rebuilt from the body at boot for a Declared **or Deleting** Service workload | the feature delta pins the boot rebuild of facts and `F` for a Declared or Deleting head (`Boot` in the model); Tier-1 sim `boot_serve` test |
+| M3 | at boot `F` is rebuilt for every Service body of a Declared **or Deleting** head, and the listener facts only while the VIP is held (the allocator no longer holding it skips the Service); after the VIP release a crash and boot leaves `F` held with no facts, which is why `TickEvict` and `TickRelF` are separate actions | the feature delta pins the boot rebuild (`listener_facts.rs:278-284` facts only while the VIP is held, `dns_responder/boot_rebuild.rs:122-154` `F` for every Service body) for a Declared or Deleting head (`Boot` in the model); Tier-1 sim `boot_serve` test |
 | M4 | the VIP, the backend rows and the dataplane entry survive a control-plane crash; facts and `F` do not | `PersistentServiceVipAllocator` durable, `FrontendAddrAllocator` / `ListenerFactStore` in memory (feature delta, reuse table); bpffs-pinned maps |
-| M5 | Service addresses (VIP, `F`, facts) are acquired in one step while the head is Declared (`Acquire`) | the feature delta pins the acquirer and its head-Declared guard (`Acquire` in the model) |
+| M5 | the submit handler (the only acquirer) allocates `F` and the VIP before the guarded create transaction and upserts the listener facts after the commit; the model abstracts the pre-commit allocation, the post-commit upsert and the Conflict rollback into `CreateCommit` (a Service create commits holding VIP, `F` and facts); the window and the rollback are not read by the deletion protocol. A crash between commit and upsert is repaired by `Boot` (M3). The rollback rule (release this call's VIP only when the re-read head is absent or Deleted or names a different spec digest, never when a re-read Declared or Deleting head names the same digest; release `F` only when the re-read head is absent or Deleted) is outside this abstraction; its obligation is a seeded-sim test in the feature delta (two identical submits, a delete, a conflict then a refusal) | the feature delta pins the submit handler as the acquirer and its ordering (`CreateCommit` in the model); Tier-1 sim `boot_serve` test for the crash repair; the seeded-sim rollback test |
 | M6 | a second concurrent reclaim call on the same volume is equivalent to none: it gets `Held` on the kernel claim (K1) | A1 |
 | M7 | the allocator write failure budget `FB` is finite: a persistent failure stalls the stage visibly | environment assumption (this file); the persistent case is the existing exposure of DD-6 |
 | M8 | the delete handler's supersession abandons a launch in the same step as the signal (every launch step is one atomic step; `ensure` and the VMM create are never interrupted) | ADR-0334 and `specs/quint/node-local-volume/` (SD-1 to SD-5) |

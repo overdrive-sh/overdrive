@@ -213,6 +213,22 @@ define_label_newtype!(
     /// Identifier for a scheduled [`Allocation`](super).
     AllocationId, "AllocationId"
 );
+impl AllocationId {
+    /// The numeric attempt suffix `<N>` of a minted `alloc-<workload>-<N>` id.
+    ///
+    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
+    /// § "Lineage types"; behaviour lands in DELIVER.
+    // SCAFFOLD: true
+    #[allow(
+        clippy::unused_self,
+        reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
+    )]
+    #[must_use]
+    pub fn attempt_index(&self) -> Option<u32> {
+        panic!("RED scaffold: AllocationId::attempt_index is not implemented")
+    }
+}
+
 define_label_newtype!(
     /// Identifier for a worker / control-plane [`Node`](super).
     NodeId, "NodeId"
@@ -402,7 +418,21 @@ const CONTENT_HASH_HEX_LEN: usize = 64;
 /// Used for every piece of content-addressed data: WASM modules, chunks
 /// in `overdrive-fs`, VM images, Raft-log snapshots, diagnostic-probe
 /// catalogue entries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct ContentHash([u8; 32]);
 

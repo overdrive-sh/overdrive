@@ -49,6 +49,61 @@ pub enum VolumeBackingError {
         #[source]
         source: std::io::Error,
     },
+    /// The kernel claim on the volume is held by another opener.
+    #[error("volume for workload {workload} is held by another opener")]
+    Held {
+        /// The workload whose volume is held.
+        workload: WorkloadId,
+    },
+}
+
+/// Whether a workload's volume exists in the pool, as the pool itself reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VolumePresence {
+    /// The pool's report does not list the volume.
+    Absent,
+    /// The pool's report lists the volume, active or not.
+    Present,
+    /// This node has no volume pool, so presence cannot be observed.
+    PoolUnavailable,
+}
+
+/// The read-only hydration port over the volume pool.
+///
+/// Implemented by both pool adapters and by [`NoVolumePool`] when no pool is
+/// composed.
+#[async_trait]
+pub trait VolumeFacts: Send + Sync {
+    /// Whether the workload's volume exists in the pool.
+    ///
+    /// SCAFFOLD: true — the adapters' bodies are RED scaffolds.
+    ///
+    /// Preconditions: none; the volume need not exist.
+    ///
+    /// Postconditions on `Ok`: the answer comes from the pool's own report
+    /// (`lvs`), never from a device node (a node can outlive its volume). A
+    /// volume that is present but inactive is `Present`. `PoolUnavailable` is
+    /// returned only by [`NoVolumePool`], composed when no pool partition is
+    /// found, so a node without a pool never reports a volume `Absent` that it
+    /// cannot see.
+    ///
+    /// Edge cases: a failing report command is
+    /// `Err(PoolCommand { operation: Report, .. })`.
+    ///
+    /// Invariant: read-only; no effect on the pool.
+    async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError>;
+}
+
+/// The [`VolumeFacts`] of a node with no volume pool: always `PoolUnavailable`,
+/// never `Absent`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoVolumePool;
+
+#[async_trait]
+impl VolumeFacts for NoVolumePool {
+    async fn presence(&self, _workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
+        Ok(VolumePresence::PoolUnavailable)
+    }
 }
 
 /// The volume pool port: one volume per workload, named `ovd-<hash>` where
@@ -56,7 +111,7 @@ pub enum VolumeBackingError {
 /// the workload id (ADR-0312). The device path every method uses is the
 /// device-mapper node `/dev/mapper/overdrive-ovd--<hash>`.
 #[async_trait]
-pub trait VolumeBacking: Send + Sync {
+pub trait VolumeBacking: VolumeFacts {
     /// Create-if-absent and activate the workload's volume; return its device path.
     ///
     /// Preconditions: none beyond a backing that exists (a node with no pool has
@@ -117,6 +172,31 @@ pub trait VolumeBacking: Send + Sync {
     /// The launch path treats any `Err` as the end of the launch; only
     /// `Ok(Held)` is polled again.
     async fn claim_state(&self, workload: &WorkloadId) -> Result<ClaimState, VolumeBackingError>;
+
+    /// Erase and remove the workload's volume (the one volume's blocks only).
+    ///
+    /// SCAFFOLD: true — the adapters' bodies are RED scaffolds.
+    ///
+    /// Preconditions: none beyond the pool being composed.
+    ///
+    /// Postconditions on `Ok`: the volume is absent from the pool's report, and
+    /// every block of the extents it held read zero before the extents were
+    /// released.
+    ///
+    /// Edge cases:
+    /// - Absent volume: `Ok`, no effect.
+    /// - Present but inactive volume: activated first.
+    /// - The exclusive claim held by anyone else: `Err(Held { workload })` with
+    ///   no zeroing and no removal.
+    /// - A failed lvm or zeroing step: `Err(PoolCommand { operation })`.
+    /// - A crash at any point leaves the volume present (or absent); the next
+    ///   call restarts from the beginning (the whole device is re-zeroed; no
+    ///   progress is persisted).
+    ///
+    /// Invariants: idempotent. No extent is released unzeroed. The claim is held
+    /// from before the first zero range until after the last, and while it is
+    /// held no other opener can open the device exclusively.
+    async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError>;
 }
 
 /// The driven port the composition root calls to discover and probe the pool.

@@ -10,12 +10,13 @@ A same-id redeploy must not inherit the earlier incarnation's rows or reconciler
 
 ## Decision
 
-The head holds the incarnation: an id (the generation of the Declared revision that began it) and an allocation floor. A row belongs to the current incarnation iff its allocation index is at or above the floor; every reader that selects rows by workload id goes through one scoped accessor that applies that predicate. Completion raises the floor above every row of the deleted incarnation; the next create copies the head's floor. A newly minted allocation index is never below the floor (the mint takes the maximum of the floor and the indexes already issued). Reconciler Views are neither reset nor deleted: their entries are keyed by allocation id, so an entry below the floor is never read.
+The head holds an allocation floor, and the floor alone identifies the current incarnation: there is no incarnation id (nothing reads one; the floor is what scopes rows). A row belongs to the current incarnation iff its allocation index is at or above the floor; every reader that selects rows by workload id goes through one scoped accessor that applies that predicate. Completion raises the floor above every row of the deleted incarnation; the next create copies the head's floor. A newly minted allocation index is never below the floor (the mint takes the maximum of the floor and the indexes already issued). Reconciler Views are neither reset nor deleted: their entries are keyed by allocation id, so an entry below the floor is never read.
 
 ## Alternatives considered
 
 - **An `incarnation` field on `AllocStatusRow`, the lifecycle-occurrence rows and every other row family.** Rejected: an ADR-0048 envelope bump per family, every row writer (shim, exit observer) must stamp it, and probe rows are keyed by allocation id anyway. The suffix floor reuses the monotonicity the restart design already relies on.
 - **Reset the View at completion or call `ViewStore::delete`.** Rejected: unnecessary once rows are scoped, and it introduces the unused-pruning mechanism #320 will design.
+- **An incarnation id beside the floor in the head.** Rejected: no reader or writer uses it; the floor already distinguishes every incarnation, and an unread field is a second copy of what the floor says.
 - **Time-based scoping (rows older than the create).** Rejected: depends on clocks across nodes and crash timing.
 
 ## Consequences

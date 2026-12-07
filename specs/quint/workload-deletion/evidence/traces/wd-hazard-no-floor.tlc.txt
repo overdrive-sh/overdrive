@@ -2,8 +2,7 @@ State 1: <Initial predicate>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
-  inc |-> 0,
-  incN |-> 0,
+  creates |-> 0,
   floor |-> 0,
   body |-> FALSE,
   stopF |-> FALSE,
@@ -15,8 +14,8 @@ State 1: <Initial predicate>
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<0, 0, 0>>,
   nxt |-> 1,
+  cbase |-> 0,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -26,19 +25,17 @@ State 1: <Initial predicate>
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 474, col 3 to line 492, col 50 of module wd_bugNoFloor>
+State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 469, col 3 to line 487, col 50 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
-  inc |-> 0,
-  incN |-> 0,
+  creates |-> 0,
   floor |-> 0,
   body |-> FALSE,
   stopF |-> FALSE,
@@ -50,8 +47,8 @@ State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 474, col 3 to line 492
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<0, 0, 0>>,
   nxt |-> 1,
+  cbase |-> 0,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -61,19 +58,17 @@ State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 474, col 3 to line 492
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 498, col 3 to line 546, col 49 of module wd_bugNoFloor>
+State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 493, col 3 to line 563, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
-  inc |-> 1,
-  incN |-> 1,
+  creates |-> 1,
   floor |-> 0,
   body |-> TRUE,
   stopF |-> FALSE,
@@ -85,8 +80,8 @@ State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 498, col 3 to line 5
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<0, 0, 0>>,
   nxt |-> 1,
+  cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -96,19 +91,17 @@ State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 498, col 3 to line 5
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 679, col 3 to line 695, col 56 of module wd_bugNoFloor>
+State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 696, col 3 to line 712, col 56 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
-  inc |-> 1,
-  incN |-> 1,
+  creates |-> 1,
   floor |-> 0,
   body |-> TRUE,
   stopF |-> FALSE,
@@ -120,8 +113,8 @@ State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 679, col 3 to line 695
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<0, 0, 0>>,
   nxt |-> 1,
+  cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -131,19 +124,17 @@ State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 679, col 3 to line 695
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1293, col 3 to line 1327, col 44 of module wd_bugNoFloor>
+State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1276, col 3 to line 1302, col 44 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
-  inc |-> 1,
-  incN |-> 1,
+  creates |-> 1,
   floor |-> 0,
   body |-> TRUE,
   stopF |-> FALSE,
@@ -155,8 +146,8 @@ State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1293, col 3 to line 1327,
   row |-> <<1, 0, 0>>,
   lp |-> <<1, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<1, 0, 0>>,
   nxt |-> 2,
+  cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -166,19 +157,17 @@ State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1293, col 3 to line 1327,
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 701, col 3 to line 735, col 49 of module wd_bugNoFloor>
+State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 718, col 3 to line 752, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
-  inc |-> 1,
-  incN |-> 1,
+  creates |-> 1,
   floor |-> 0,
   body |-> TRUE,
   stopF |-> FALSE,
@@ -190,8 +179,8 @@ State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 701, col 3 to line 7
   row |-> <<1, 0, 0>>,
   lp |-> <<1, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<1, 0, 0>>,
   nxt |-> 2,
+  cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -201,19 +190,17 @@ State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 701, col 3 to line 7
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1281, col 3 to line 1287, col 52 of module wd_bugNoFloor>
+State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1264, col 3 to line 1270, col 52 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
-  inc |-> 1,
-  incN |-> 1,
+  creates |-> 1,
   floor |-> 0,
   body |-> TRUE,
   stopF |-> FALSE,
@@ -225,8 +212,8 @@ State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1281, col 3 to li
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<1, 0, 0>>,
   nxt |-> 2,
+  cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -236,19 +223,17 @@ State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1281, col 3 to li
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 8: <wd_bugNoFloor_workload_deletion_TickComplete line 1388, col 3 to line 1417, col 49 of module wd_bugNoFloor>
+State 8: <wd_bugNoFloor_workload_deletion_TickComplete line 1363, col 3 to line 1392, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
-  inc |-> 1,
-  incN |-> 1,
+  creates |-> 1,
   floor |-> 0,
   body |-> FALSE,
   stopF |-> FALSE,
@@ -260,8 +245,8 @@ State 8: <wd_bugNoFloor_workload_deletion_TickComplete line 1388, col 3 to line 
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<1, 0, 0>>,
   nxt |-> 2,
+  cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -271,19 +256,17 @@ State 8: <wd_bugNoFloor_workload_deletion_TickComplete line 1388, col 3 to line 
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 9: <wd_bugNoFloor_workload_deletion_CreateRead line 474, col 3 to line 492, col 50 of module wd_bugNoFloor>
+State 9: <wd_bugNoFloor_workload_deletion_CreateRead line 469, col 3 to line 487, col 50 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
-  inc |-> 1,
-  incN |-> 1,
+  creates |-> 1,
   floor |-> 0,
   body |-> FALSE,
   stopF |-> FALSE,
@@ -295,8 +278,8 @@ State 9: <wd_bugNoFloor_workload_deletion_CreateRead line 474, col 3 to line 492
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<1, 0, 0>>,
   nxt |-> 2,
+  cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -306,19 +289,17 @@ State 9: <wd_bugNoFloor_workload_deletion_CreateRead line 474, col 3 to line 492
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 10: <wd_bugNoFloor_workload_deletion_CreateCommit line 498, col 3 to line 546, col 49 of module wd_bugNoFloor>
+State 10: <wd_bugNoFloor_workload_deletion_CreateCommit line 493, col 3 to line 563, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 4,
-  inc |-> 2,
-  incN |-> 2,
+  creates |-> 2,
   floor |-> 0,
   body |-> TRUE,
   stopF |-> FALSE,
@@ -330,8 +311,8 @@ State 10: <wd_bugNoFloor_workload_deletion_CreateCommit line 498, col 3 to line 
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  rinc |-> <<1, 0, 0>>,
   nxt |-> 2,
+  cbase |-> 2,
   vol |-> 0,
   claim |-> 0,
   dirty |-> FALSE,
@@ -341,7 +322,6 @@ State 10: <wd_bugNoFloor_workload_deletion_CreateCommit line 498, col 3 to line 
   facts |-> FALSE,
   backends |-> FALSE,
   prog |-> FALSE,
-  latch |-> FALSE,
   down |-> FALSE,
   faults |-> 0,
   leaked |-> FALSE,

@@ -112,6 +112,8 @@ mod integration {
 
     // node-local-persistent-volume (GH #348, ADR-0314) — the volume pool boot probe.
     mod volume_pool_backing;
+    // workload-deletion — `presence` and `reclaim` on the real pool.
+    mod volume_pool_reclaim;
     // node-local-persistent-volume (GH #348, ADR-0349) — `kill_scope` never removes a populated scope.
     mod vm_host_state_scope_kill;
     // node-local-persistent-volume (GH #348, E23) — a refused blocking-pool thread is an `io::Error`, never a panic.

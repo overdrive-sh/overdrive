@@ -75,7 +75,7 @@ steps:
       entry: "Watchful"
       exit: "Relieved: describe says it was deleted and the space is back."
     error_paths:
-      - "volume still reclaiming: describe says so and a redeploy of the id is refused with that reason until it is done"
+      - "volume still being erased: describe lists `erasing_volume` among what remains and a redeploy of the id is refused with that reason until it is done"
       - "a release that failed is retried until the allocator reports the address free; describe keeps showing Deleting rather than gone"
     shared_artifacts:
       - "reclaim progress (from the node's observation of volume, VIP and frontend address; shown by describe)"

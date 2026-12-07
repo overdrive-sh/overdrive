@@ -634,13 +634,26 @@ impl GuestDns for TestGuestDns {
 pub struct TestDataplaneComposer {
     host_ipv4: std::net::Ipv4Addr,
     refusal: Mutex<Option<crate::error::ControlPlaneError>>,
+    /// A dataplane that outlives the boot (the kernel maps a restart keeps);
+    /// `None` composes a fresh one per `compose`.
+    shared: Option<Arc<overdrive_sim::adapters::dataplane::SimDataplane>>,
 }
 
 impl TestDataplaneComposer {
     /// Every `compose` succeeds over a fresh `SimDataplane`, reporting
     /// `host_ipv4` as the node's address.
     pub fn new(host_ipv4: std::net::Ipv4Addr) -> Self {
-        Self { host_ipv4, refusal: Mutex::new(None) }
+        Self { host_ipv4, refusal: Mutex::new(None), shared: None }
+    }
+
+    /// As [`Self::new`], but every `compose` hands out `dataplane`, the one
+    /// instance a restarted boot finds again (maps pinned in bpffs outlive the
+    /// process).
+    pub fn with_dataplane(
+        dataplane: Arc<overdrive_sim::adapters::dataplane::SimDataplane>,
+        host_ipv4: std::net::Ipv4Addr,
+    ) -> Self {
+        Self { host_ipv4, refusal: Mutex::new(None), shared: Some(dataplane) }
     }
 
     /// The next `compose` returns `refusal` (one of the boot's
@@ -660,7 +673,10 @@ impl crate::DataplaneComposer for TestDataplaneComposer {
         if let Some(refusal) = scripted {
             return Err(refusal);
         }
-        let dataplane = Arc::new(overdrive_sim::adapters::dataplane::SimDataplane::new());
+        let dataplane = self
+            .shared
+            .clone()
+            .unwrap_or_else(|| Arc::new(overdrive_sim::adapters::dataplane::SimDataplane::new()));
         Ok(crate::ComposedDataplane {
             gateway_connect: Arc::new(
                 overdrive_sim::adapters::gateway::SimGatewayConnectDataplane::new(Arc::clone(
@@ -820,8 +836,7 @@ pub mod composed {
     };
     use overdrive_core::guest_transport::wire::{ControlOpen, FlowId, FlowOrigin, FlowRequest};
     use overdrive_core::guest_transport::{
-        GUEST_NODE_GATEWAY, GUEST_NODE_PREFIX, GuestFlowPorts, LaunchToken,
-        NodeVsockPortConfig,
+        GUEST_NODE_GATEWAY, GUEST_NODE_PREFIX, GuestFlowPorts, LaunchToken, NodeVsockPortConfig,
     };
     use overdrive_core::id::{AllocationId, NodeId};
     use overdrive_core::net::ListenPort;
@@ -1124,6 +1139,7 @@ pub mod composed {
                     Arc::new(SimKek::for_boot()),
                     self.clock.clone(),
                 ),
+                volume_pool: Arc::new(overdrive_sim::SimVolumePoolProbe::absent()),
             })
         }
 

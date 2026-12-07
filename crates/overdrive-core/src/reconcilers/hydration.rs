@@ -31,6 +31,17 @@ use crate::traits::{
     WorkflowLiveSet,
 };
 
+/// Read-only view of the stable per-workload frontend address `F`
+/// (workload-deletion hydration port).
+///
+/// SCAFFOLD: true — pinned by feature-delta workload-deletion § "Hydration
+/// ports"; not yet a [`HydrationContext`] field.
+pub trait FrontendAddrView: Send + Sync {
+    /// The frontend address currently held for `name`, or `None` when none is
+    /// held. Read-only; never assigns.
+    fn frontend_of(&self, name: &crate::id::MeshServiceName) -> Option<std::net::Ipv4Addr>;
+}
+
 /// The borrow-bundle a reconciler's `hydrate_desired` / `hydrate_actual` reads
 /// its facts through (ADR-0086 D5).
 ///

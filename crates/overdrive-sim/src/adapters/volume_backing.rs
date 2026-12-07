@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use async_trait::async_trait;
 use overdrive_core::id::WorkloadId;
 use overdrive_core::traits::volume_backing::{
-    ClaimState, VolumeBacking, VolumeBackingError, VolumePoolProbe, VolumeProbeDetail,
-    VolumeProbeError,
+    ClaimState, VolumeBacking, VolumeBackingError, VolumeFacts, VolumePoolProbe, VolumePresence,
+    VolumeProbeDetail, VolumeProbeError,
 };
 use overdrive_core::volume::{ByteCount, VolumeOperation, VolumeSize};
 use parking_lot::Mutex;
@@ -62,6 +62,31 @@ enum PauseState {
     Parked,
 }
 
+/// The phase a stepped `reclaim` has completed and is parked after.
+///
+/// The conformance driver's `ReclaimBegin`, `ReclaimClaim`, `ReclaimZero` and `ReclaimRelease`
+/// steps. The removal is the last phase and has no park: it ends the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReclaimPhase {
+    /// `reclaim` was called and has taken nothing yet (the planner emitted it).
+    Begun,
+    /// The reclaimer holds the exclusive claim.
+    Claimed,
+    /// The device was zeroed under the claim.
+    Zeroed,
+    /// The claim is released; the removal has not run.
+    Released,
+}
+
+/// Where a workload's stepped `reclaim` stands (test support; no entry means no gate).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReclaimGate {
+    /// `reclaim` parks after each phase until released.
+    Armed,
+    /// `reclaim` is parked after this phase.
+    Parked(ReclaimPhase),
+}
+
 /// The modelled pool.
 #[derive(Debug)]
 struct Pool {
@@ -70,6 +95,8 @@ struct Pool {
     volumes_created: usize,
     /// Per-workload pause: armed for the next `ensure`, or parked before activation.
     pauses: BTreeMap<WorkloadId, PauseState>,
+    /// Per-workload step gate on `reclaim`; absent by default (production-shaped: no pause).
+    reclaim_gates: BTreeMap<WorkloadId, ReclaimGate>,
     fail_next_command: bool,
     fail_next_claim_state: bool,
 }
@@ -80,6 +107,7 @@ pub struct SimVolumeBacking {
     pool: Arc<Mutex<Pool>>,
     support: Arc<CallSupport>,
     ensure_resume: Arc<tokio::sync::Notify>,
+    reclaim_resume: Arc<tokio::sync::Notify>,
 }
 
 /// Test support (launch supersession acceptance tests): counts the port calls the driver makes,
@@ -117,6 +145,7 @@ impl SimVolumeBacking {
             volumes: BTreeMap::new(),
             volumes_created: 0,
             pauses: BTreeMap::new(),
+            reclaim_gates: BTreeMap::new(),
             fail_next_command: false,
             fail_next_claim_state: false,
         };
@@ -124,6 +153,7 @@ impl SimVolumeBacking {
             pool: Arc::new(Mutex::new(pool)),
             support: Arc::new(CallSupport::default()),
             ensure_resume: Arc::new(tokio::sync::Notify::new()),
+            reclaim_resume: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -244,6 +274,44 @@ impl SimVolumeBacking {
         self.pool.lock().pauses.get(workload) == Some(&PauseState::Parked)
     }
 
+    /// Test support (user-approved 2026-12-07, H1 option a): arm the step gate on `reclaim` for
+    /// `workload`. Every `reclaim` of the workload then parks after each phase (`Begun`,
+    /// `Claimed`, `Zeroed`, `Released`) until `release_reclaim_phase`, and the removal runs when
+    /// the `Released` park is released. The gate stays armed across calls until
+    /// `ungate_reclaim`. The default is no gate: an unarmed workload's `reclaim` runs straight
+    /// through. No port method and no production type carries it (the conformance driver steps
+    /// the spec's `ReclaimBegin` .. `ReclaimRemove` and `LvKill` one phase at a time).
+    pub fn step_reclaim(&self, workload: &WorkloadId) {
+        self.pool.lock().reclaim_gates.insert(workload.clone(), ReclaimGate::Armed);
+    }
+
+    /// Test support: the phase a stepped `reclaim` of `workload` has completed and is parked
+    /// after; `None` when no `reclaim` is parked (no gate, none in flight, or the call ended).
+    #[must_use]
+    pub fn reclaim_parked_at(&self, workload: &WorkloadId) -> Option<ReclaimPhase> {
+        match self.pool.lock().reclaim_gates.get(workload) {
+            Some(ReclaimGate::Parked(phase)) => Some(*phase),
+            _ => None,
+        }
+    }
+
+    /// Test support: release the parked `reclaim` so it runs exactly the next phase, then parks
+    /// again (or, from `Released`, runs the removal and returns). A no-op when none is parked.
+    pub fn release_reclaim_phase(&self, workload: &WorkloadId) {
+        if let Some(gate @ ReclaimGate::Parked(_)) =
+            self.pool.lock().reclaim_gates.get_mut(workload)
+        {
+            *gate = ReclaimGate::Armed;
+        }
+        self.reclaim_resume.notify_waiters();
+    }
+
+    /// Test support: remove the step gate; a parked `reclaim` runs on to its end.
+    pub fn ungate_reclaim(&self, workload: &WorkloadId) {
+        self.pool.lock().reclaim_gates.remove(workload);
+        self.reclaim_resume.notify_waiters();
+    }
+
     fn set_holder(&self, workload: &WorkloadId, holder: Holder) {
         if let Some(volume) = self.pool.lock().volumes.get_mut(workload).filter(|v| v.active) {
             let held = match &volume.holder {
@@ -324,6 +392,30 @@ impl SimVolumeBacking {
     fn disarm(&self, workload: &WorkloadId) {
         self.pool.lock().pauses.remove(workload);
     }
+
+    /// SCAFFOLD: the `reclaim` body (a DELIVER step) calls this after each phase. When a step
+    /// gate is armed for `workload` it parks after `phase` until released; with no gate it
+    /// returns at once, so an ungated `reclaim` is unchanged.
+    #[expect(dead_code, reason = "SCAFFOLD: called by the reclaim body, which DELIVER writes")]
+    async fn park_after(&self, workload: &WorkloadId, phase: ReclaimPhase) {
+        {
+            let mut pool = self.pool.lock();
+            match pool.reclaim_gates.get_mut(workload) {
+                Some(gate @ ReclaimGate::Armed) => *gate = ReclaimGate::Parked(phase),
+                _ => return,
+            }
+        }
+        let _unpark = UnparkReclaimOnDrop { pool: &self.pool, workload };
+        loop {
+            let resumed = self.reclaim_resume.notified();
+            tokio::pin!(resumed);
+            resumed.as_mut().enable();
+            if self.reclaim_parked_at(workload).is_none() {
+                return;
+            }
+            resumed.await;
+        }
+    }
 }
 
 /// Clears a parked entry when the parked `ensure` future is dropped, so a dropped `ensure` reads
@@ -339,6 +431,32 @@ impl Drop for UnparkOnDrop<'_> {
         if pool.pauses.get(self.workload) == Some(&PauseState::Parked) {
             pool.pauses.remove(self.workload);
         }
+    }
+}
+
+/// Re-arms a parked reclaim gate when the parked `reclaim` future is dropped (the control plane
+/// crashed mid-reclaim), so the dropped call reads as not parked and the next call parks afresh.
+struct UnparkReclaimOnDrop<'a> {
+    pool: &'a Mutex<Pool>,
+    workload: &'a WorkloadId,
+}
+
+impl Drop for UnparkReclaimOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(gate @ ReclaimGate::Parked(_)) =
+            self.pool.lock().reclaim_gates.get_mut(self.workload)
+        {
+            *gate = ReclaimGate::Armed;
+        }
+    }
+}
+
+#[async_trait]
+impl VolumeFacts for SimVolumeBacking {
+    // SCAFFOLD: true
+    async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
+        let _ = workload;
+        panic!("RED scaffold: SimVolumeBacking::presence is not implemented")
     }
 }
 
@@ -389,6 +507,14 @@ impl VolumeBacking for SimVolumeBacking {
             Holder::WhileLive(live) => live(),
         };
         Ok(if held { ClaimState::Held } else { ClaimState::Free })
+    }
+
+    // SCAFFOLD: true — DELIVER writes the body: claim, zero, release, remove, calling
+    // `park_after` after `Begun`, `Claimed`, `Zeroed` and `Released`. A scripted command failure
+    // that lands on the removal (the model's `LvKill`) leaves the volume present and inactive.
+    async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
+        let _ = workload;
+        panic!("RED scaffold: SimVolumeBacking::reclaim is not implemented")
     }
 }
 

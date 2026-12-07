@@ -412,4 +412,6 @@ mod acceptance {
     mod beacon_listen_wire_form;
     // ADR-0355 — the abandoned-launch predicate and its two reasons.
     mod launch_abandoned_predicates;
+    // workload-deletion (ADR-0381, ADR-0384) — revision-lineage keys, floor, envelopes.
+    mod workload_lineage_contract;
 }

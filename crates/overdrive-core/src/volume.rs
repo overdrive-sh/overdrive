@@ -165,6 +165,10 @@ pub enum VolumeOperation {
     /// The `O_EXCL` open of the device node in `claim_state` (a failure other
     /// than `EBUSY` and `ENOENT`).
     Claim,
+    /// The `BLKZEROOUT` zeroing of the device node in `reclaim`.
+    Zero,
+    /// `lvremove`.
+    Remove,
 }
 
 impl VolumeOperation {
@@ -176,6 +180,8 @@ impl VolumeOperation {
             Self::Create => "create",
             Self::Activate => "activate",
             Self::Claim => "claim",
+            Self::Zero => "zero",
+            Self::Remove => "remove",
         }
     }
 }
