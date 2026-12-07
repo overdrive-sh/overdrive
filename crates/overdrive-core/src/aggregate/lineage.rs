@@ -11,7 +11,8 @@
 //! `*Latest`, codec-internal enums `WorkloadHeadEnvelope` /
 //! `WorkloadRevisionEnvelope`.
 //!
-//! SCAFFOLD: true — `AllocFloor::owns` and `AllocFloor::raised_above` panic.
+//! SCAFFOLD: true — `AllocFloor::owns`, `AllocFloor::raised_above` and
+//! `in_scope_alloc_rows` panic.
 
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
@@ -20,7 +21,8 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{EnvelopeError, VersionedEnvelope};
-use crate::id::{AllocationId, ContentHash, IdParseError};
+use crate::id::{AllocationId, ContentHash, IdParseError, WorkloadId};
+use crate::traits::observation_store::AllocStatusRow;
 use crate::wall_clock::UnixInstant;
 
 /// The retained-row bound of a workload's revision lineage (#180 owns the
@@ -109,6 +111,30 @@ impl From<AllocFloor> for String {
     fn from(v: AllocFloor) -> Self {
         v.to_string()
     }
+}
+
+/// The `alloc_status` rows of `workload` that belong to the incarnation `head`
+/// scopes: exactly the input rows whose `workload_id` equals `workload` and
+/// whose allocation id `head.alloc_floor` owns, in input order. Pure; never
+/// adds, clones or reorders a row; idempotent. A row whose allocation id has no
+/// parseable attempt index is not owned, so it is out of scope. A workload id
+/// with no head has no incarnation and no in-scope rows: the caller decides what
+/// an absent head means and never passes a made-up head.
+///
+/// SCAFFOLD: true
+// SCAFFOLD: true
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
+)]
+#[must_use]
+pub fn in_scope_alloc_rows<'a>(
+    head: &WorkloadHead,
+    workload: &WorkloadId,
+    rows: impl IntoIterator<Item = &'a AllocStatusRow>,
+) -> Vec<&'a AllocStatusRow> {
+    let _ = (head, workload, rows);
+    panic!("RED scaffold: in_scope_alloc_rows is not implemented")
 }
 
 /// Where a workload id is in its lifecycle.

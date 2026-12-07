@@ -20,6 +20,7 @@ Because every pending test's first assertion that can fail today is that precond
 - the_head_key_is_the_workload_key_plus_current | MISSING_FUNCTIONALITY | "the head key must be workloads/<id>/current" | `IntentKey::for_workload_head` scaffold
 - revision_keys_live_under_their_workloads_revision_prefix | MISSING_FUNCTIONALITY | "the revision key must be workloads/<id>/revisions/<lowercase hex>" | `IntentKey::for_workload_revision` scaffold
 - lineage_keys_are_classified_structurally | MISSING_FUNCTIONALITY | "head and revision keys must be lineage keys and invisible to the canonical-record scan" | `IntentKey::for_workload_head` / `is_lineage_key` scaffold
+- in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns (proptest; user-approved addition 2026-12-07 for the contract DESIGN pinned after DISTILL, feature-delta § "Allocation-id scope for every reader") | MISSING_FUNCTIONALITY | "in_scope_alloc_rows must return exactly the workload's rows the floor owns, in input order" | `in_scope_alloc_rows` scaffold panic (new scaffold in `aggregate/lineage.rs`, pinned signature), re-panicked with the contract message
 - head_envelope_roundtrips_through_rkyv, revision_envelope_roundtrips_through_rkyv | GUARD | n/a | real types; the head generator no longer carries an incarnation id (the head is `{generation, revision, phase, alloc_floor}`)
 - the_canonical_record_classifier_already_rejects_lineage_key_shapes, lifecycle_phase_labels_are_distinct_and_stable | GUARD | n/a | structural `/` exclusion; real `as_str`
 
@@ -101,6 +102,9 @@ Not authored (`DeletionFacts` and the planner signature are internal, not DESIGN
 
 ### overdrive-gateway `src/frontend.rs` (slice 04; new, ruling 3)
 - a_service_whose_head_is_not_declared_resolves_absent_while_its_body_stands | MISSING_FUNCTIONALITY | "a Service whose head is not Declared must resolve ServiceAbsent" | the head key constructor is a scaffold (the resolver reads no head yet). A `Declared` head resolves, a `Deleting` or `Deleted` head answers `ServiceAbsent`, the intent universe is unchanged.
+
+### overdrive-cli `tests/acceptance/workload_describe_lifecycle.rs` (slice 02-08; user-approved addition 2026-12-07)
+- describe_renders_the_declared_deleting_and_deleted_lifecycle_exactly | MISSING_FUNCTIONALITY | "describe must render the deleting lifecycle as two lines" | the `declared` assertions pass today (the unknown `lifecycle` key is ignored, output is byte-identical); it stops at the first `deleting` case because `render::workload_describe` renders no lifecycle lines. Driven through `WorkloadDescribeOutput` built from the wire JSON; no scaffold needed.
 
 ## T3a — volume port: `presence` and `reclaim` on the Sim and on real LVM (slice 03)
 

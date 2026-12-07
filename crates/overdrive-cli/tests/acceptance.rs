@@ -85,6 +85,8 @@ mod acceptance {
     // node-local-persistent-volume (GH #348): the volume section of describe.
     mod workload_describe_capacity_wait;
     mod workload_describe_volume;
+    // workload-deletion — the lifecycle block of describe.
+    mod workload_describe_lifecycle;
     // ADR-0355 — describe shows a launch that ended before it ran.
     mod workload_describe_abandoned_launch;
     // service-kind-vm-workloads (GH #257) — both existing Service deploy

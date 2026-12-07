@@ -29,11 +29,12 @@ use std::time::Duration;
 use bytes::Bytes;
 use overdrive_core::aggregate::lineage::{
     DeletionActor, DeletionRequest, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1,
-    WorkloadRevisionBody, WorkloadRevisionEnvelope, WorkloadRevisionV1,
+    WorkloadRevisionBody, WorkloadRevisionEnvelope, WorkloadRevisionV1, in_scope_alloc_rows,
 };
-use overdrive_core::aggregate::{AllocFloor, IntentKey};
+use overdrive_core::aggregate::{AllocFloor, IntentKey, WorkloadKind};
 use overdrive_core::codec::VersionedEnvelope;
-use overdrive_core::id::{AllocationId, ContentHash, WorkloadId};
+use overdrive_core::id::{AllocationId, ContentHash, NodeId, WorkloadId};
+use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, LogicalTimestamp};
 use overdrive_core::wall_clock::UnixInstant;
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
@@ -479,6 +480,126 @@ proptest! {
         prop_assert!(!IntentKey::is_canonical_workload_record(head.as_bytes()));
         prop_assert!(!IntentKey::is_canonical_workload_record(revision.as_bytes()));
         prop_assert!(IntentKey::is_canonical_workload_record(body.as_bytes()));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// in_scope_alloc_rows — RED until the accessor lands (feature-delta
+// § "Allocation-id scope for every reader"; approved 2026-12-07)
+// ---------------------------------------------------------------------------
+
+/// The three workloads the generated rows are drawn from, so a generated set
+/// holds several rows of the asked workload and several of the others.
+const SCOPE_WORKLOADS: [&str; 3] = ["alpha", "beta", "gamma"];
+
+fn scope_workload(index: usize) -> WorkloadId {
+    WorkloadId::new(SCOPE_WORKLOADS[index]).expect("a fixed workload id is valid")
+}
+
+/// A row of `workload` carrying `alloc_id`; every other field is inert.
+fn scope_row(workload: &WorkloadId, alloc_id: AllocationId) -> AllocStatusRow {
+    let node = NodeId::new("local").expect("a fixed node id is valid");
+    AllocStatusRow {
+        alloc_id,
+        workload_id: workload.clone(),
+        node_id: node.clone(),
+        state: AllocState::Pending,
+        updated_at: LogicalTimestamp { counter: 1, writer: node },
+        reason: None,
+        detail: None,
+        terminal: None,
+        stderr_tail: None,
+        kind: WorkloadKind::Job,
+        listeners: Vec::new(),
+        started_at: None,
+        workload_addr: None,
+        last_terminated: None,
+        restart_count: 0,
+    }
+}
+
+/// An allocation id with a parseable attempt index `0..12`, or one without any
+/// (a non-numeric suffix, or a number beyond `u32`).
+fn arb_scope_alloc_id(workload: &WorkloadId) -> impl Strategy<Value = AllocationId> + use<> {
+    prop_oneof![
+        8 => (0u32..12).prop_map({
+            let workload = workload.clone();
+            move |attempt| alloc(&workload, attempt)
+        }),
+        1 => Just(
+            AllocationId::new(&format!("alloc-{}-abc", workload.as_str()))
+                .expect("a non-numeric suffix is a valid allocation id"),
+        ),
+        1 => Just(
+            AllocationId::new(&format!("alloc-{}-99999999999", workload.as_str()))
+                .expect("an out-of-range suffix is a valid allocation id"),
+        ),
+    ]
+}
+
+fn arb_scope_rows() -> impl Strategy<Value = Vec<AllocStatusRow>> {
+    prop::collection::vec(
+        (0usize..SCOPE_WORKLOADS.len()).prop_flat_map(|w| {
+            let workload = scope_workload(w);
+            arb_scope_alloc_id(&workload).prop_map(move |id| scope_row(&workload, id))
+        }),
+        0..16,
+    )
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    /// CONTRACT_SHAPE: pure-function.
+    ///
+    /// GIVEN any set of allocation rows (several workloads, attempt indexes
+    ///       below and above the floor, ids with no parseable attempt index)
+    ///       and any head whose floor is arbitrary
+    /// WHEN the in-scope rows of one workload are asked
+    /// THEN the result is exactly the input rows of that workload whose
+    ///      allocation id the floor owns, in input order, each the very row
+    ///      that was passed in (none added, cloned or reordered); a row with
+    ///      no parseable attempt index is not in it; and filtering the
+    ///      result again returns it unchanged.
+    #[test]
+    #[should_panic(
+        expected = "in_scope_alloc_rows must return exactly the workload's rows the floor owns, in input order"
+    )]
+    fn in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns(
+        rows in arb_scope_rows(),
+        workload_index in 0usize..SCOPE_WORKLOADS.len(),
+        floor in 0u32..14,
+        head in arb_head(),
+    ) {
+        const CONTRACT: &str =
+            "in_scope_alloc_rows must return exactly the workload's rows the floor owns, in input order";
+        let workload = scope_workload(workload_index);
+        let head = WorkloadHeadV1 { alloc_floor: floor_of(floor), ..head };
+
+        let result = red(CONTRACT, || in_scope_alloc_rows(&head, &workload, rows.iter()));
+        let expected: Vec<&AllocStatusRow> = red(CONTRACT, || {
+            rows.iter()
+                .filter(|r| r.workload_id == workload && head.alloc_floor.owns(&r.alloc_id))
+                .collect()
+        });
+
+        prop_assert_eq!(result.len(), expected.len(), "{}", CONTRACT);
+        for (got, want) in result.iter().zip(&expected) {
+            prop_assert!(std::ptr::eq(*got, *want), "{}", CONTRACT);
+        }
+
+        for row in &result {
+            prop_assert!(
+                row.alloc_id.attempt_index().is_some(),
+                "an allocation id without a parseable attempt index must be out of scope"
+            );
+        }
+
+        let again = in_scope_alloc_rows(&head, &workload, result.iter().copied());
+        prop_assert_eq!(again.len(), result.len(), "in_scope_alloc_rows must be idempotent");
+        for (a, b) in again.iter().zip(&result) {
+            prop_assert!(std::ptr::eq(*a, *b), "in_scope_alloc_rows must be idempotent");
+        }
     }
 }
 

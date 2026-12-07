@@ -1,0 +1,837 @@
+{
+  "roadmap": {
+    "project_id": "workload-deletion",
+    "created_at": "2026-12-07T00:00:00Z",
+    "total_steps": 33
+  },
+  "test_paradigm": "Rust, per .claude/rules/testing.md. Every acceptance body is PRE-AUTHORED by DISTILL (feature-delta.md DISTILL sections, distill/red-classification.md); crafters only confirm the semantic RED named by the test's should_panic expected text, implement to the pinned contract (feature-delta.md DESIGN Interface contracts, ADR-0381 to ADR-0389), and confirm GREEN. Crafters never write, replace, weaken or complete an acceptance body, and never invent public API: a missing shape is a blocker surfaced to the orchestrator (CLAUDE.md 'Implement to the design'). Test files listed in files_to_modify are edited only by the acceptance designer, via the orchestrator, never by the crafter. Pure functions get proptest; DST invariants are seeded (seed printed); quint-connect conformance replays the in-place specs under specs/quint/workload-deletion. Every command runs on metal (cargo xtask metal run -- ...), never Lima, never --exclusive for tests; tests that need a guest or a VMM carry kvm-tests on top of integration-tests. Mutation testing is disabled (CLAUDE.md). Each step activates exactly the tests it names: it removes their pending should_panic marker (an acceptance-designer edit performed by the orchestrator at activation) and the test must then be GREEN. ACTIVATION CHECK (every step): after the step's code lands, the orchestrator runs the whole lane (cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(workload_deletion) or test(quint_wd) or test(completion_executor_late_success)'). A later-step test that now passes incidentally is reported by should_panic failing with 'did not panic'; the acceptance designer moves its activation into the current step and records that in the execution log, and a later-step test whose first failure changed is retargeted. 'Markers that move' in each step names the retargets the acceptance designer owns; the new expected text is recorded from the observed failure, never predicted. Every step ends with: cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests; cargo xtask metal run -- cargo clippy --workspace --all-targets --features integration-tests,kvm-tests -- -D warnings; cargo xtask metal run -- cargo xtask placement-lint; cargo xtask metal run -- cargo xtask conformance-lint; cargo xtask metal run -- cargo xtask dst-lint; doctests for touched crates (cargo xtask metal run -- cargo test --doc -p <crate>); and, when a wire type changes, cargo xtask metal run -- cargo run -p overdrive-control-plane --bin openapi -- check. Every step is drivable through the production entry points (real serve composition and the operator surface); no integration test installs state that production does not install. No roadmap step id or issue number appears in any new identifier, filename, test name or log message (.claude/rules/domain-naming.md). Validator length warnings are cosmetic. A step whose named tests were all activated earlier by the ACTIVATION CHECK has nothing left to activate: the orchestrator records 'activated earlier' in the execution log and closes the step with no commit; 07-04 remains the closing gate. TEST GAPS: a step that finds a pinned contract with no authored acceptance test surfaces it to the orchestrator and does not write a test itself. Today this applies to in_scope_alloc_rows (01-01, 02-03, 03-01), the describe lifecycle rendering (02-08), a concurrent stop through the handler (01-05) and the readers of 03-03. The finalize items (EDD captures, website docs, blog post, issue closure) are outside this roadmap.",
+  "phases": [
+    {
+      "id": "01",
+      "name": "Slice 01a: record the lifecycle and guard its transitions",
+      "description": "A deployed workload has a recorded head and revision lineage that describe reports as declared; deploy, stop and restart change it through guarded transactions.",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "AllocFloor and AllocationId attempt index",
+          "description": "Fill the AllocFloor::owns and raised_above scaffold bodies and AllocationId::attempt_index exactly as pinned (DD-4), and land the pinned pure function aggregate::lineage::in_scope_alloc_rows(head, workload, rows) beside AllocFloor. alloc_attempt_index moves from the reconciler crate to AllocationId::attempt_index so every reader applies one floor predicate.",
+          "criteria": [
+            "in_scope_alloc_rows returns exactly the input rows of the given workload whose allocation id the head's floor owns, in input order, without adding, cloning or reordering a row, and is idempotent",
+            "A floor owns exactly the allocation ids whose attempt index is at or above it, and the zero floor owns every minted id",
+            "raised_above puts the floor above every given row, never lowers it, and is idempotent over the same rows",
+            "attempt_index reads the numeric suffix of a minted id and is None for an id without one",
+            "The reconciler crate keeps no private copy of the suffix parser"
+          ],
+          "test_file": "crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs",
+          "scenario_name": "a_floor_owns_exactly_the_allocations_at_or_above_it; the_zero_floor_owns_every_minted_allocation; raising_a_floor_puts_it_above_every_row_without_lowering_it; raising_a_floor_twice_over_the_same_rows_changes_nothing; attempt_index_reads_the_numeric_suffix_of_a_minted_id; attempt_index_is_none_without_a_numeric_suffix; in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns",
+          "implementation_notes": "Contract shape pure-function. Implement only the pinned AllocFloor, AllocationId::attempt_index and in_scope_alloc_rows (feature-delta 'Allocation-id scope for every reader'); no other public item. The in_scope_alloc_rows proptest is authored (user-approved 2026-12-07) against a scaffold with the pinned signature in aggregate/lineage.rs (SCAFFOLD: true, panics); replace the scaffold body, remove only the should_panic marker, and do not write or weaken the test. Newtype completeness (Display/FromStr/serde per rust.md) is already scaffolded; do not add constructors. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-core -p overdrive-reconcilers --features integration-tests. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-core/src/aggregate/lineage.rs",
+            "crates/overdrive-core/src/id.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs"
+          ],
+          "depends_on": [],
+          "effort_hours": 2
+        },
+        {
+          "id": "01-02",
+          "name": "Head and revision keys with structural lineage classifier",
+          "description": "Fill IntentKey::for_workload_head, for_workload_revision, workload_revision_prefix and the associated fn IntentKey::is_lineage_key(key: &[u8]) as pinned. The prefix literals stay in the one file the intent_key_canonical test names. This is the step that makes the head key real, so every conformance driver moves off its shared Init RED; each then stops at the SimVolumeBacking::presence scaffold that from_driver calls on every projection, until 01-07 lands.",
+          "criteria": [
+            "The head key is workloads/<id>/current and a revision key is workloads/<id>/revisions/<lowercase hex>",
+            "is_lineage_key is true for head and revision keys and false for the body, every other sibling and any key outside workloads/",
+            "Head and revision keys are invisible to the canonical-record scan",
+            "No hand-enumerated sibling list appears anywhere"
+          ],
+          "test_file": "crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs",
+          "scenario_name": "the_head_key_is_the_workload_key_plus_current; revision_keys_live_under_their_workloads_revision_prefix; lineage_keys_are_classified_structurally",
+          "implementation_notes": "Contract shape pure-function. No IntentKey constructor from raw bytes is added (feature-delta Lineage types). Gates: cargo xtask metal run -- cargo nextest run -p overdrive-core --features integration-tests. Markers that move (acceptance designer, observed not predicted): landing for_workload_head flips ALL TEN conformance drivers in crates/overdrive-control-plane/src/quint_workload_deletion.rs (quint_wd_delete_volume_less_job, _delete_service_with_volume, _delete_during_launch_supersedes, _crash_at_each_stage_resumes, _redeploy_refused_then_fresh, _release_failure_retried_until_free, _stop_racing_delete_conflicts, _present_inactive_volume_reclaimed, _volume_held_by_draining_vmm_waits, _randomized) off their shared Init RED at the same moment. In this step the acceptance designer runs each driver, re-records each run's real first failing step as its new should_panic expected text (still labelled [run <spec run name>]), and removes a marker only if that run passes end to end. The expected first failure of every driver here is the SimVolumeBacking::presence scaffold reached from from_driver (driver.presence(\"project\")); that is a prediction, not the recorded text. No driver can pass or reach CreateRead before 01-07. Any driver defect found goes back to the acceptance designer, never the crafter.",
+          "files_to_modify": [
+            "crates/overdrive-core/src/aggregate/mod.rs",
+            "crates/overdrive-core/tests/acceptance/workload_lineage_contract.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "01-01"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "01-07",
+          "name": "Sim volume presence from the pool's report",
+          "description": "Fill SimVolumeBacking::presence: answers from the pool's report for every workload, a present-but-inactive volume is Present, a failing report is PoolCommand Report and one-shot, and presence is read-only. NoVolumePool stays PoolUnavailable. Moved from phase 04 because the conformance drivers' from_driver calls presence on every projection, so no driver can progress past the scaffold until this lands.",
+          "criteria": [
+            "presence reports Present for active and inactive volumes and Absent for an unknown workload",
+            "presence changes nothing",
+            "A failing report is a PoolCommand Report error and the next presence recovers"
+          ],
+          "test_file": "crates/overdrive-sim/tests/acceptance/sim_volume_backing_contract.rs",
+          "scenario_name": "presence_reports_present_for_active_and_inactive_volumes_and_absent_for_unknown; presence_is_read_only; a_failing_report_is_a_report_pool_command_error_and_the_next_presence_recovers",
+          "implementation_notes": "Contract shape bounded-change (read only). Implement exactly the pinned VolumeFacts::presence contract. Lands directly after 01-02 and before 01-04, so the 02-06 and 03-03 conformance activations (which depend on 01-04) come after it. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-sim -p overdrive-core --features integration-tests. Markers that move (acceptance designer, observed not predicted): (1) the ten conformance drivers in crates/overdrive-control-plane/src/quint_workload_deletion.rs (quint_wd_delete_volume_less_job, _delete_service_with_volume, _delete_during_launch_supersedes, _crash_at_each_stage_resumes, _redeploy_refused_then_fresh, _release_failure_retried_until_free, _stop_racing_delete_conflicts, _present_inactive_volume_reclaimed, _volume_held_by_draining_vmm_waits, _randomized) leave the presence scaffold and are re-recorded at their next observed failing step (expected: the create handler at CreateRead not reaching a guarded commit, or a Reclaim handler for the volume runs); a marker is removed only if the run passes end to end. (2) reclaim_changes_only_the_target_volume in sim_volume_backing_contract.rs, whose first failure was the presence scaffold, is retargeted to its next observed failure (the SimVolumeBacking::reclaim scaffold until 04-02).",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/adapters/volume_backing.rs",
+            "crates/overdrive-sim/tests/acceptance/sim_volume_backing_contract.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "01-02"
+          ],
+          "effort_hours": 2
+        },
+        {
+          "id": "01-03",
+          "name": "IntentStore Require op commits or conflicts atomically",
+          "description": "Implement TxnOp::Require { key, expected } in LocalIntentStore::txn and the other TxnOp matches: every Require is evaluated against the state visible when the write transaction begins, before any write; one failure returns Ok(TxnOutcome::Conflict) with no write and no watch event. Update the txn rustdoc and the restart handler's 'no Conflict path' comment. @sizing-review-needed (9 tests; all exercise one match arm of one function and one trait contract, so no intermediate split ends GREEN).",
+          "criteria": [
+            "A batch whose Requires hold commits every op; one failed Require returns Ok(Conflict), writes nothing and emits no watch event",
+            "Require with expected None holds only while the key is absent; expected Some on an absent key conflicts",
+            "A Require sees the pre-batch state, never the batch's own earlier writes or deletes",
+            "Of N racing transitions on one stale head exactly one commits",
+            "A batch without a Require commits exactly as before"
+          ],
+          "test_file": "crates/overdrive-store-local/tests/acceptance/txn_require.rs",
+          "scenario_name": "a_satisfied_require_commits_every_op_of_the_batch; a_failed_require_conflicts_and_writes_nothing; a_failed_require_emits_no_watch_event; require_none_holds_only_while_the_key_is_absent; require_some_conflicts_on_an_absent_key; a_require_sees_the_state_before_the_batch_writes_its_key; a_require_is_not_satisfied_by_an_earlier_write_of_the_same_batch; a_require_reads_the_pre_batch_value_after_an_overwrite_or_delete; of_n_racing_transitions_exactly_one_commits",
+          "implementation_notes": "Contract shape bounded-change. redb write transactions are serial (A6), so Require plus writes are one transaction. Replace the scaffold panic arms in redb_backend.rs, the action_shim fake store and the two test matches. This is the first producer of TxnOutcome::Conflict. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-store-local -p overdrive-core --features integration-tests; cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'not test(workload_deletion)'. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-core/src/traits/intent_store.rs",
+            "crates/overdrive-store-local/src/redb_backend.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-store-local/tests/acceptance/txn_require.rs"
+          ],
+          "depends_on": [],
+          "effort_hours": 4
+        },
+        {
+          "id": "01-04",
+          "name": "Create is one guarded transaction writing head and revision",
+          "description": "submit_workload decides before any allocation (refuse, unchanged, conflict, or create), assigns F and allocates the VIP before the guarded create, commits one transaction (body, kind, head {generation 1, Declared, floor ZERO}, Declared revision, eviction beyond WORKLOAD_REVISION_RETENTION) under Require(head == None), upserts listener facts after the commit, and on Conflict re-reads the head and rolls back by the Acquirers table. The head and revision rows are persisted in their V1 envelopes; the existing FIXTURE_V1_* schema-evolution fixtures are never touched from this commit on. The head-Deleting refusal and the create over a Deleted head arrive in phase 02.",
+          "criteria": [
+            "A first submit writes the body, the kind, the head (generation 1, Declared, zero floor) and one Declared revision together",
+            "A lost create race re-reads the head and re-decides; a second conflict answers 409 conflict",
+            "A different-spec conflict releases only the losing call's own VIP and never the committed Service's F",
+            "Identical bytes still answer unchanged and another spec still answers 409 conflict, with no key written"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs",
+          "scenario_name": "creating_a_workload_writes_the_body_the_kind_the_head_and_a_declared_revision; (acquirers_rollback.rs) a_conflicting_submit_of_another_spec_releases_only_its_own_vip; guards that stay green: resubmitting_the_same_bytes_to_a_declared_workload_writes_nothing, submitting_another_spec_to_a_declared_workload_conflicts_and_writes_nothing",
+          "implementation_notes": "Contract shape bounded-change; universe = every key under workloads/<this id>/ plus this id's allocator entries. Read the declared spec only through the pinned two-hop read; a Declared head names the Declared revision directly. Revision identity: key hash is SHA-256 of the archived WorkloadRevision bytes (generation included). The test a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload needs the delete and the address stages and activates in phase 06. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -p overdrive-core --features integration-tests,kvm-tests -E 'test(workload_deletion)'; the whole control-plane default and integration lanes (existing submit tests stay green). Markers that move (acceptance designer, observed not predicted): the ten conformance drivers (names under 01-07) were stopped at the create handler after 01-07 (presence is already implemented); their first failing step now moves past CreateRead (the handler reaches a guarded commit) and each is re-recorded from the observed failure. a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload (acquirers_rollback.rs) is retargeted to its next observed failure (it still stops at the delete precondition 405). Every delete-bearing pending test still stops at the delete precondition (405).",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-core/src/aggregate/lineage.rs",
+            "crates/overdrive-core/src/aggregate/mod.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/acquirers_rollback.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "01-02",
+            "01-03",
+            "01-07"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "01-05",
+          "name": "Stop and restart commit through the guarded head",
+          "description": "stop and restart each lead their transaction with Require(head == bytes read). stop also Requires /stop == None; a /stop present at the read answers AlreadyStopped with no transaction; a Conflict re-reads and re-decides so two concurrent stops report Stopped once. restart keeps today's writes (IncrementU64 /generation, delete /stop).",
+          "criteria": [
+            "stop writes exactly the stop marker and restart exactly the restart counter bump and stop-marker removal, as before",
+            "Two overlapping stops report one stopped and one already stopped, with no stray marker",
+            "A stop or restart whose head changed between read and commit re-reads and decides again; a second conflict answers 409 conflict"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs",
+          "scenario_name": "No pending test is activated. Guards that must stay green: stopping_a_declared_workload_writes_only_the_stop_marker; restarting_a_stopped_workload_bumps_the_restart_counter_and_clears_the_stop_marker; alloc_status_of_a_never_declared_id_is_not_found",
+          "implementation_notes": "Contract shape bounded-change. TEST GAP FOR ORCHESTRATOR: no authored test drives two concurrent stops through the handler (the store-level racing test of 01-03 covers Require itself); the crafter surfaces this and writes no test; it is a proposal for the user. Verification for this step is the guard tests plus the existing stop and restart acceptance tests. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs"
+          ],
+          "depends_on": [
+            "01-04"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "01-06",
+          "name": "Alloc-status response carries the lifecycle block",
+          "description": "Add lifecycle: WorkloadLifecycleBody (tag state, snake_case: declared; deleting { requested_at, volumes, remaining }; deleted { deleted_at }) to the GET /v1/allocs?job=<id> response, read from the head. This step populates declared; a never-declared id still answers 404. Regenerate api/openapi.yaml for these types only.",
+          "criteria": [
+            "alloc-status of a declared workload carries lifecycle.state = declared",
+            "A never-declared id still answers 404 not_found",
+            "The wire type is exactly the pinned DD-9 shape and the OpenAPI check passes"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs",
+          "scenario_name": "alloc_status_of_a_declared_workload_carries_the_declared_lifecycle; guard that stays green: alloc_status_of_a_never_declared_id_is_not_found",
+          "implementation_notes": "Contract shape pure-function. The deleting and deleted bodies are part of the same pinned type but are populated in phase 02. The CLI rendering of the lifecycle (render::workload_describe) is pinned in feature-delta (Operator surface, CLI paragraph) and is delivered in 02-08; this step changes the wire only. Gates: cargo xtask metal run -- cargo run -p overdrive-control-plane --bin openapi -- check; control-plane nextest as in 01-04. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/api.rs",
+            "api/openapi.yaml",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs"
+          ],
+          "depends_on": [
+            "01-04"
+          ],
+          "effort_hours": 3
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Slice 01b: delete a volume-less Job and watch it go (walking skeleton)",
+      "description": "DELETE /v1/workloads/:id and overdrive workload delete append a deletion revision, drive allocations to an end and report the workload deleted, restart-safe and idempotent.",
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "Delete route appends the deletion revision and moves the head",
+          "description": "DELETE /v1/workloads/:id?volumes=<bool> (JSON response DeleteWorkloadResponse { workload_id, outcome, volumes, routes }). One guarded transaction under Require(head == bytes read) appends the DeletionRequested revision (actor Unattributed, requested_at, volumes, the declared revision's key hash), moves the head to Deleting with the same floor, evicts beyond the bound, then calls supersede_workload_lane. Repeat while Deleting answers already_deleting reporting the first request's volumes and writes nothing; Deleted answers already_deleted; a never-declared id answers 404 not_found listing the declared ids; routes lists the Route ids naming the workload (read from the route-set row, none withdrawn). The volumes value is recorded; the volume_requires_flag refusal arrives in phase 04.",
+          "criteria": [
+            "Deleting a declared Job adds exactly one DeletionRequested revision, moves the head to Deleting and removes nothing",
+            "A repeat delete while Deleting answers already_deleting with the first request's volumes and writes nothing",
+            "An unknown id answers 404 not_found naming the declared ids and changes nothing",
+            "The guard that the route answers 405 is removed with the route landing"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+          "scenario_name": "deleting_an_unknown_id_is_not_found_lists_declared_ids_and_changes_nothing; a_repeat_delete_while_deleting_starts_no_second_teardown; (head_transitions.rs) deleting_a_declared_workload_appends_the_deletion_revision_and_moves_the_head_to_deleting; removal: the_delete_route_reaches_the_router_and_is_answered_405_today",
+          "implementation_notes": "Contract shape bounded-change (G-1 DeleteAdmission). Wire formats exactly as pinned in DD-9 (DeleteOutcome accepted/already_deleting/already_deleted; routes sorted, deduplicated Route ids). Disconnect never cancels. Do not add any field to ErrorBody. Regenerate OpenAPI for the new types only. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(workload_deletion)'; openapi check. Markers that move: the guard the_delete_route_reaches_the_router_and_is_answered_405_today is deleted by the acceptance designer in this step. Every pending test that stopped at 'workload delete route did not accept the request (<test>)' is retargeted to its next observed failure (most now stop at a missing completion, lifecycle body or refusal); volume tests stop at the missing volume_requires_flag refusal; the ten conformance drivers (names under 01-07) are re-recorded where their first failing step moved (the presence scaffold is no longer a failure since 01-07); a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload is retargeted to its next observed failure (it now reaches a Deleting head and stops at the missing VIP release stage). Observed text only.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/router.rs",
+            "crates/overdrive-control-plane/src/api.rs",
+            "crates/overdrive-core/src/aggregate/lineage.rs",
+            "api/openapi.yaml",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs"
+          ],
+          "depends_on": [
+            "01-05",
+            "01-06"
+          ],
+          "effort_hours": 5
+        },
+        {
+          "id": "02-02",
+          "name": "Completion executor moves a Deleting head to Deleted",
+          "description": "Action::CompleteWorkloadDeletion { workload_id, correlation } and its action-shim executor. Read the head; if its phase is not Deleting, no-op Ok with no key changed. Otherwise compute the next floor as floor.raised_above(rows of this workload) from the observation store at execution time and commit the completion transaction under Require(head == bytes read): head {generation+1, revision unchanged, Deleted { deleted_at }, floor raised}, delete the body and every non-lineage sibling (scan classified by is_lineage_key), evict beyond the bound.",
+          "criteria": [
+            "A completion dispatched against a Deleted, a Declared or an absent head answers Ok and changes no key",
+            "Against a Deleting head it removes the body and every non-lineage sibling of this id and nothing of any other id",
+            "The head ends Deleted with a deleted_at and a floor above every row of the deleted incarnation"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs",
+          "scenario_name": "a_late_completion_on_a_deleted_head_is_a_no_op; a_late_completion_on_a_redeployed_head_is_a_no_op; a_completion_for_an_id_without_a_head_is_a_no_op",
+          "implementation_notes": "Contract shape bounded-change; universe = the intent store, diff limited to workloads/<this id>/. The executor re-checks only the head, by design; the action carries no deletion hash. The sibling set is never listed by hand. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(completion_executor_late_success)'. Markers that move: none beyond the 02-01 retargets.",
+          "files_to_modify": [
+            "crates/overdrive-core/src/reconcilers/mod.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/tests/acceptance/completion_executor_late_success.rs"
+          ],
+          "depends_on": [
+            "02-01"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "02-03",
+          "name": "Deleting branch ends allocations then emits completion",
+          "description": "In WorkloadLifecycle: hydrate_desired reads the head and, for Deleting, hydrates desired.job = None and carries the DeletionRequest and declared spec (two-hop read); hydrate_actual selects this workload's rows by calling aggregate::lineage::in_scope_alloc_rows with the head it read once for the phase decision (never by filtering with alloc_floor.owns directly); the pure planner and remaining_stages (the single decider of what is left, in declaration order) implement EndingAllocations (StopAllocation Stopped{SystemGc} for each Running row; Pending and Draining rows emit nothing) and emit CompleteWorkloadDeletion with a correlation derived from (workload, the head's deletion revision hash, purpose). managed_targets keeps a Deleting workload and drops a Deleted one from the rows-derived half.",
+          "criteria": [
+            "A Deleting Job whose allocation has ended is completed: body and kind removed, head Deleted, no revision row added or removed by completion",
+            "A stopped Job with a Terminated allocation completes and its retained revisions carry the DeletionRequested record with actor Unattributed, volumes false, a request time and the Declared revision's key hash",
+            "A repeat delete after completion answers already_deleted and writes nothing",
+            "describe of the workload returns the spec while Deleting and 404 not_found once Deleted",
+            "reconcile and plan_teardown stay pure; nothing places or restarts a Deleting workload",
+            "hydrate_actual reads the workload's rows only through in_scope_alloc_rows, with the same head used for the phase decision"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs",
+          "scenario_name": "completing_a_deletion_removes_the_live_keys_and_moves_the_head_to_deleted; (delete_a_workload.rs) deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion; a_repeat_delete_after_completion_reports_already_deleted; (deleting_refusals.rs) describe_returns_the_spec_while_deleting_and_not_found_once_deleted",
+          "implementation_notes": "Contract shape pure-function for reconcile, plan_teardown and remaining_stages. The planner signature and DeletionFacts are internal (the crafter decides them; they are not a DESIGN contract). Only the EndingAllocations stage and completion are planned here; the Service and volume stages arrive in later phases, so a deleted Service completes without purging or releasing until phases 05 and 06 (the feature is not released before phase 07). The pure property tests for plan_teardown and remaining_stages (idempotent re-plan, a satisfied stage never re-emits) are written WITH the planner by the crafter as non-acceptance unit tests. No View field records 'done'. Gates: workload_deletion lane plus cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers -p overdrive-core --features integration-tests; dst-lint (reconcile stays pure). Markers that move: pending tests stopping at the missing completion are retargeted or, if they now pass, activated here per the ACTIVATION CHECK; the acceptance designer records which.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-core/src/reconcilers/mod.rs",
+            "crates/overdrive-core/src/reconcilers/hydration.rs",
+            "crates/overdrive-control-plane/src/reconciler_runtime.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs"
+          ],
+          "depends_on": [
+            "02-02"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "02-04",
+          "name": "Describe reports deleting with what remains, then deleted",
+          "description": "Populate the deleting { requested_at, volumes, remaining } and deleted { deleted_at } bodies of the alloc-status lifecycle from the head and remaining_stages. A Deleted workload answers 200 with that body and no rows, never 404; a never-declared id still answers 404.",
+          "criteria": [
+            "While a Job's allocation is ending describe reads deleting with ending_allocations among remaining; once it ends describe reads deleted",
+            "A deleted workload answers 200 with lifecycle deleted, a deleted_at and no rows",
+            "Everything that is not the deleted Job's, the intent store and the neighbouring Service's allocation rows, is unchanged"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+          "scenario_name": "a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched; (deleting_refusals.rs) alloc_status_of_a_deleted_workload_is_ok_with_a_deleted_lifecycle_and_no_rows",
+          "implementation_notes": "Walking-skeleton capstone for a Job: real run_server composition, nothing written by hand (D12). remaining is rendered by TeardownStage::as_str snake_case strings in declaration order. Gates: workload_deletion lane; openapi check if the wire type changes. Markers that move: per ACTIVATION CHECK only.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/api.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs"
+          ],
+          "depends_on": [
+            "02-03"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "02-05",
+          "name": "Submit, stop, restart and tunnel refuse a Deleting id",
+          "description": "submit, stop, restart and tunnel_workload on a Deleting id answer 409 workload_deleting with message 'workload <id> is being deleted (remaining: <stages>)' (stages joined by ', ', or none) and write nothing; stop, restart and tunnel on a Deleted id answer 404 not_found, as for any undeclared id. A stop or restart racing a delete either succeeds or is refused with workload_deleting, never conflict.",
+          "criteria": [
+            "All four verbs on a Deleting id answer 409 workload_deleting naming the state and the remaining stages, and write nothing",
+            "stop, restart and tunnel on a Deleted id answer 404 not_found",
+            "A redeploy during Deleting is refused naming the state and writes nothing",
+            "On the Deleting refusal path of submit the rollback releases nothing: the VIP and F the committed workload holds stay held (the same-digest row of the Acquirers table)",
+            "A stop or a restart racing a delete leaves exactly one outcome, no stray stop marker, no new allocation, and nothing of the id after completion"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs",
+          "scenario_name": "submit_stop_restart_and_tunnel_of_a_deleting_workload_are_refused_and_write_nothing; stop_restart_and_tunnel_of_a_deleted_workload_answer_not_found; (reuse_the_id.rs) redeploying_during_deleting_is_refused_naming_the_state_and_writes_nothing; (head_transitions.rs) a_stop_or_a_restart_racing_a_delete_leaves_exactly_one_outcome_and_no_stray_marker",
+          "implementation_notes": "Contract shape bounded-change (G-2 RedeployRefusal; ErrorBody { error, message, field } unchanged). tunnel_workload lives in handlers.rs; the tunnel module is a directory (src/tunnel/mod.rs, select.rs), and no tunnel file changes here. The no-release criterion is proven by the acquirers test activated in 06-01; if no authored test covers the Deleting-refusal rollback before then, surface that to the orchestrator and write none. The redeploy-during-Deleting test belongs to story US-WD-2 but passes as soon as submit refuses; it is activated here, not in phase 03. Gates: workload_deletion lane. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/head_transitions.rs"
+          ],
+          "depends_on": [
+            "02-04"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "02-06",
+          "name": "Create over a Deleted head is a fresh declare",
+          "description": "The create transition for a Deleted head: under Require(head == read bytes) write the body, kind, head {generation+1, Declared, alloc_floor = the head's floor}, a new Declared revision (a distinct row even for byte-identical specs) and eviction beyond WORKLOAD_REVISION_RETENTION. Identical bytes after completion answer inserted, never unchanged, and the workload is not pre-stopped.",
+          "criteria": [
+            "Identical bytes after completion are a fresh declare: head Declared with a higher generation and the raised floor, and a new revision row distinct from the first",
+            "A workload id created and deleted 13 times keeps at most WORKLOAD_REVISION_RETENTION revision rows, an intact head naming a retained revision, and a generation that grew every cycle",
+            "The conformance runs delete_volume_less_job and stop_racing_delete_conflicts pass end to end against production"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+          "scenario_name": "redeploying_identical_bytes_after_completion_is_a_fresh_declare; (delete_a_workload.rs) revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles; (quint_workload_deletion.rs) quint_wd_delete_volume_less_job; quint_wd_stop_racing_delete_conflicts",
+          "implementation_notes": "Contract shape bounded-change. Eviction never removes the row the head names or the Declared revision a DeletionRequested row names. CONFORMANCE: the two runs are assigned here by prediction from the spec; if a run fails at a step belonging to a later phase (for example its in-scope row projection before the shared accessor of phase 03) the acceptance designer re-records it and moves its activation to the step that makes it pass, recording the move. Gates: workload_deletion and quint_wd lanes on metal. Markers that move: per ACTIVATION CHECK; remaining drivers re-recorded from observed failures.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-core/src/aggregate/lineage.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "02-05"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "02-07",
+          "name": "Delete streams NDJSON progress and survives a disconnect",
+          "description": "With Accept: application/x-ndjson the route streams DeleteEvent (tag event, snake_case): accepted { workload_id, volumes, routes }, progress { remaining } on every change (the same value describe shows), deleted { workload_id } terminal. Disconnecting never cancels the delete.",
+          "criteria": [
+            "The first event is accepted, each later event but the last is a progress whose remaining differs from the previous, and the last is deleted",
+            "A client that disconnects after accepted does not cancel the delete; describe later reads deleted"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_stream.rs",
+          "scenario_name": "the_delete_stream_reports_accepted_then_progress_on_change_then_deleted; a_disconnected_delete_stream_does_not_cancel_the_delete",
+          "implementation_notes": "Contract shape bounded-change. Follow the wire format pinned in DD-9; the stream reads remaining_stages, it owns no teardown state. Gates: workload_deletion lane; openapi check. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/streaming.rs",
+            "crates/overdrive-control-plane/src/api.rs",
+            "api/openapi.yaml",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_stream.rs"
+          ],
+          "depends_on": [
+            "02-06"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "02-08",
+          "name": "overdrive workload delete verb with volumes and detach flags",
+          "description": "WorkloadCommand::Delete { id, volumes, detach } in the operator CLI, ApiClient::delete_workload and delete_workload_streaming, the commands handler, render::workload_delete_*, and the lifecycle rendering of render::workload_describe (feature-delta Operator surface, CLI paragraph). The default waits and streams progress; --detach returns once accepted; every error status exits non-zero and the output names the Routes that stay declared.",
+          "criteria": [
+            "overdrive workload delete <id> parses with --volumes and --detach",
+            "The default form streams until deleted; --detach returns after accepted",
+            "Each error (unknown id, workload_deleting, volume_requires_flag, conflict) exits non-zero with its message",
+            "describe of a declared workload renders byte-identical to today",
+            "describe of a Deleting workload renders the lifecycle as two lines",
+            "describe of a Deleted workload renders exactly one lifecycle line and suppresses the empty-state signpost"
+          ],
+          "test_file": "crates/overdrive-cli/tests/acceptance/workload_delete_cli_surface.rs",
+          "scenario_name": "workload_delete_parses_the_id_with_volumes_and_detach; describe_renders_the_declared_deleting_and_deleted_lifecycle_exactly",
+          "implementation_notes": "Add only the CLI surface pinned in DD-9 (WorkloadCommand::Delete, ApiClient::delete_workload, delete_workload_streaming, render::workload_delete_*). The describe rendering is pinned in feature-delta (render::workload_describe lives in render.rs). The describe lifecycle rendering test is authored (user-approved 2026-12-07) in crates/overdrive-cli/tests/acceptance/workload_describe_lifecycle.rs; add the lifecycle field to the snapshot and the rendering, remove only the should_panic marker, and do not write or weaken the test. Tests never spawn the overdrive binary; the CLI-binary evidence is an EDD capture at finalize. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests; cargo xtask metal run -- cargo xtask yaml-free-cli. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-cli/src/cli.rs",
+            "crates/overdrive-cli/src/main.rs",
+            "crates/overdrive-cli/src/http_client.rs",
+            "crates/overdrive-cli/src/commands/workload.rs",
+            "crates/overdrive-cli/src/render.rs",
+            "crates/overdrive-cli/tests/acceptance/workload_delete_cli_surface.rs",
+            "crates/overdrive-cli/tests/acceptance/workload_describe_lifecycle.rs"
+          ],
+          "depends_on": [
+            "02-07"
+          ],
+          "effort_hours": 4
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "name": "Slice 02: reuse the id as a first deploy",
+      "description": "A same-id redeploy inherits nothing from the deleted incarnation: every reader scopes allocation rows by the head's allocation floor; no observation row is deleted.",
+      "steps": [
+        {
+          "id": "03-01",
+          "name": "Floor-aware minting and ServiceLifecycle hydration",
+          "description": "The pinned in_scope_alloc_rows (landed in 01-01, used by WorkloadLifecycle hydration since 02-03) is now also used by ServiceLifecycle hydration, and mint_alloc_id numbers max(floor, in-scope row index + 1, issued-ledger index + 1) so a minted id is never below the floor. No observation row is deleted by the delete or the redeploy.",
+          "criteria": [
+            "After a delete and redeploy the one in-scope allocation is new, at or above the raised floor, with restart count 0, and the id is not pre-stopped",
+            "Every allocation row of the old incarnation is still in the observation store, unchanged",
+            "Neither WorkloadLifecycle nor ServiceLifecycle hydration filters alloc_status_rows by workload id directly; both go through in_scope_alloc_rows"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+          "scenario_name": "a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor; deletion_and_redeploy_delete_no_observation_row_of_the_old_incarnation",
+          "implementation_notes": "The accessor's signature is pinned (feature-delta 'Allocation-id scope for every reader'); this step adds no public item. TEST GAP: no authored test drives in_scope_alloc_rows directly or proves ServiceLifecycle scopes by floor beyond the redeploy tests; the crafter surfaces it and writes none. Contract shape: bounded-change; views stay inert because their entries are keyed by allocation id (DD-4); ViewStore::delete gains no caller. The second test may already pass at the end of phase 02; the ACTIVATION CHECK then activates it there. Gates: workload_deletion lane; cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers -p overdrive-core --features integration-tests. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-reconcilers/src/service_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs"
+          ],
+          "depends_on": [
+            "02-06"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "03-02",
+          "name": "Describe reads only the current incarnation's rows",
+          "description": "The alloc_status handler and restart_budget_from_rows read allocation rows through the in-scope accessor, so describe shows no old crash facts, no restart count or last-terminated record, and a full restart budget after a redeploy.",
+          "criteria": [
+            "After a redeploy no in-scope row is the old crash and none carries a restart count or last-terminated record of the old incarnation",
+            "A restart budget exhausted before the delete reads zero used and not exhausted after the redeploy"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs",
+          "scenario_name": "old_crash_facts_are_not_visible_after_a_redeploy; an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workload",
+          "implementation_notes": "Contract shape bounded-change. old_crash_facts_are_not_visible_after_a_redeploy deletes a Service; until phases 05 and 06 land the Service delete completes without purging or releasing, which this test does not assert on. Gates: workload_deletion lane. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/reuse_the_id.rs"
+          ],
+          "depends_on": [
+            "03-01"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "03-03",
+          "name": "Remaining readers scope rows by floor; redeploy conformance run",
+          "description": "tunnel_workload, tunnel/select.rs, streaming.rs (deploy streams must not replay an old incarnation's terminal rows), svid_lifecycle and vm_reclamation select a workload's rows only through the in-scope accessor, so no raw workload-id filter over alloc_status_rows remains.",
+          "criteria": [
+            "No site outside the accessor filters alloc_status_rows by workload id directly",
+            "The conformance run redeploy_refused_then_fresh passes end to end against production",
+            "Existing tunnel, streaming, svid and reclamation tests stay green"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/quint_workload_deletion.rs",
+          "scenario_name": "quint_wd_redeploy_refused_then_fresh. No other authored test drives the tunnel, select, streaming, svid or reclamation readers; they are kept green by their existing tests and reviewed by grep for any remaining raw filter.",
+          "implementation_notes": "Reported DISTILL gap: no test proves these five readers scope by floor; a proposal for the user, not added here. CONFORMANCE: assigned by prediction; per ACTIVATION CHECK the acceptance designer re-records if the run fails at a later phase's step. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -p overdrive-reconcilers --features integration-tests,kvm-tests; dst-lint.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/src/tunnel/select.rs",
+            "crates/overdrive-control-plane/src/streaming.rs",
+            "crates/overdrive-reconcilers/src/svid_lifecycle.rs",
+            "crates/overdrive-reconcilers/src/vm_reclamation.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "03-02"
+          ],
+          "effort_hours": 3
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "name": "Slice 03: erase a workload's volumes with --volumes",
+      "description": "The volume port gains presence and reclaim; --volumes erases only the deleted workload's own volumes (claim, zero, release, remove) before the workload is reported deleted; without it a workload with a volume is refused.",
+      "steps": [
+        {
+          "id": "04-02",
+          "name": "Sim volume reclaim with the step gate pause points",
+          "description": "Fill SimVolumeBacking::reclaim (absent is Ok; present-inactive is activated first; claim held by another opener is Err(Held) with no zeroing and no removal; a failing step is a typed PoolCommand error and the next call restarts; idempotent; changes only the target volume) and the park_after calls of the approved test-support step gate (Begun, Claimed, Zeroed, Released), landing together per the DISTILL handoff. @sizing-review-needed (12 tests: the gate's pause points are calls inside the reclaim body and cannot be activated without it; all tests exercise one method of one adapter against one shared fixture).",
+          "criteria": [
+            "reclaim removes an active or present-inactive volume, is Ok and a no-op for an absent one, and is idempotent",
+            "A claim held by another opener fails Held with nothing zeroed or removed; a claim that dies with its VMM no longer blocks",
+            "A failing step is a typed PoolCommand error and the next reclaim restarts from the beginning",
+            "Reclaim changes only the target volume (proptest)",
+            "A stepped reclaim parks after each phase and resumes one phase per release; with no gate armed nothing parks"
+          ],
+          "test_file": "crates/overdrive-sim/tests/acceptance/sim_volume_backing_contract.rs",
+          "scenario_name": "reclaiming_an_active_volume_removes_it_and_releases_its_extents; reclaiming_an_absent_volume_is_ok_and_changes_nothing; reclaiming_a_present_but_inactive_volume_removes_it; reclaiming_a_volume_whose_claim_is_held_fails_held_and_removes_nothing; a_claim_that_dies_with_its_vmm_no_longer_blocks_the_reclaim; a_failing_reclaim_step_is_a_pool_command_error_and_the_next_reclaim_restarts; reclaim_is_idempotent; reclaim_changes_only_the_target_volume; a_stepped_reclaim_parks_after_each_phase_and_resumes_one_phase_per_release; a_stepped_reclaim_released_from_begun_ends_held_when_another_opener_holds_the_claim; a_killed_removal_leaves_the_volume_present_and_inactive; a_dropped_stepped_reclaim_reads_as_not_parked_and_the_gate_stays_armed",
+          "implementation_notes": "Contract shape bounded-change over one volume. Observable invariant: no extent is released unzeroed; the claim is held from before the first zero range to after the last. The step gate's items (step_reclaim, reclaim_parked_at, release_reclaim_phase, ungate_reclaim, ReclaimPhase) are already approved test support; the crafter only writes the pause-point calls in the reclaim body and adds no port method. Reported count discrepancy: the inventory table says 11 R / 1 G for this file while red-classification lists 15 R / 2 G (3 + 12 here across 01-07 and 04-02). Gates: cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests. Markers that move: the conformance drivers' Reclaim* handlers become runnable; the acceptance designer re-records observed failures.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/adapters/volume_backing.rs",
+            "crates/overdrive-sim/tests/acceptance/sim_volume_backing_contract.rs"
+          ],
+          "depends_on": [
+            "01-07"
+          ],
+          "effort_hours": 5
+        },
+        {
+          "id": "04-03",
+          "name": "LVM volume presence read from lvs",
+          "description": "Fill LvmVolumeBacking::presence from the pool's own report (lvs), never a device node; a failing lvs is PoolCommand Report. Proves the host adapter reports the same facts as the Sim for every volume state.",
+          "criteria": [
+            "presence and the claim report the same facts as the Sim for every volume state",
+            "A failing lvs is a PoolCommand Report error"
+          ],
+          "test_file": "crates/overdrive-host/tests/integration/volume_pool_reclaim.rs",
+          "scenario_name": "presence_and_the_claim_report_the_same_facts_as_the_sim_for_every_volume_state; a_failing_lvs_is_a_report_pool_command_error",
+          "implementation_notes": "Tier 3, guest = cgroup-default, profile = volume-pool on native metal. Reuse the existing lvs/run_until plumbing. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-host --features integration-tests,kvm-tests -E 'binary(integration) and test(volume_pool_reclaim)'. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-host/src/volume_backing.rs",
+            "crates/overdrive-host/tests/integration/volume_pool_reclaim.rs"
+          ],
+          "depends_on": [
+            "01-07"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "04-04",
+          "name": "LVM volume reclaim zeroes the whole device under the claim",
+          "description": "Fill LvmVolumeBacking::reclaim: activate if inactive, open the dm node O_RDWR|O_EXCL (a second exclusive opener gets Held), zero the whole device with BLKZEROOUT in bounded ranges while the claim is held, release the fd, then lvremove -f; a busy removal is a typed Remove error retried by the caller, never by an in-adapter loop; shutdown cancels at a range boundary through a cooperative flag.",
+          "criteria": [
+            "A volume created over reclaimed extents reads zero across head, middle and tail",
+            "A present-but-inactive volume is activated, zeroed and removed; a held claim fails Held and zeroes nothing",
+            "A reclaim killed mid-zero drops its claim and the next reclaim restarts and succeeds",
+            "A busy removal is a Remove pool-command error and the next reclaim succeeds",
+            "Reclaiming one volume changes only that logical volume and an absent volume is Ok"
+          ],
+          "test_file": "crates/overdrive-host/tests/integration/volume_pool_reclaim.rs",
+          "scenario_name": "reclaiming_an_active_volume_zeroes_every_block_before_its_extents_are_reused; reclaiming_a_present_but_inactive_volume_activates_zeroes_and_removes_it; reclaiming_a_volume_whose_claim_is_held_fails_held_and_zeroes_nothing; a_busy_removal_is_a_remove_pool_command_error_and_the_next_reclaim_succeeds; reclaiming_one_volume_changes_only_that_logical_volume; reclaiming_an_absent_volume_is_ok_and_changes_nothing; a_reclaim_killed_mid_zero_leaves_the_volume_and_the_next_reclaim_restarts",
+          "implementation_notes": "Tier 3 (K5 read-back, A1 to A3, A8). Contract shape bounded-change; universe = every LV in the pool, assertion = the lvs diff is exactly one name. Kernel facts are cited in feature-delta 'Mechanism bound' (path:line @ v7.0). No async fs in async fn without tokio::fs or spawn_blocking; no abort() as shutdown. A hung block device leaves the delete in ErasingVolume with no cancel path by design. Gates: the 04-03 command; cargo xtask metal run -- cargo xtask placement-lint. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-host/src/volume_backing.rs",
+            "crates/overdrive-host/tests/integration/volume_pool_reclaim.rs"
+          ],
+          "depends_on": [
+            "04-03"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "04-05",
+          "name": "Delete without the volumes flag is refused for a volume",
+          "description": "DELETE on a workload whose declared spec declares a volume and volumes != true answers 409 volume_requires_flag naming --volumes and writes nothing. The flag on a workload with no volume is a no-op and touches no other workload's volume.",
+          "criteria": [
+            "Delete without the flag on a volume workload is refused naming --volumes and changes nothing",
+            "A refused workload keeps its volume across a serve restart",
+            "The flag on a volume-less workload deletes it as without the flag and touches no other volume"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs",
+          "scenario_name": "a_delete_without_the_flag_is_refused_naming_the_flag_and_changes_nothing; a_workload_refused_without_the_flag_keeps_its_volume_across_a_restart; the_flag_on_a_volume_less_workload_deletes_it_and_touches_no_other_volume",
+          "implementation_notes": "Contract shape bounded-change (D14, K6). Until this step the delete handler accepts a volume workload without the flag; the feature is not released before phase 07. The declared volume is read from the declared revision's spec by the two-hop read. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests -E 'test(erase_volumes)'. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs"
+          ],
+          "depends_on": [
+            "02-04"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "04-06",
+          "name": "ErasingVolume stage reclaims through the one composed pool",
+          "description": "BootAdapters.volume_pool is probed once in boot_server by compose_volume_backing and the one result is delivered to the VmDriver composition, to AppState's Arc<dyn VolumeFacts> (HydrationContext.volumes; the NoVolumePool unit when no pool exists) and to the ReclaimWorkloadVolume executor as Option<Arc<dyn VolumeBacking>>. The planner gains ErasingVolume (applies iff request.volumes and the declared spec declares a volume; emits Action::ReclaimWorkloadVolume while presence is Present after EndingAllocations; PoolUnavailable never satisfies). A None executor receiving the action fails it with the existing typed action-failure result.",
+          "criteria": [
+            "A workload is reported deleted only after the pool reports its volume absent, and describe lists erasing_volume meanwhile",
+            "Erasing never touches another workload's attached or detached volume",
+            "reclaim is never called while an allocation of the workload is Pending, Running or Draining",
+            "The volumes request survives a serve restart with the deletion revision and the erase still happens",
+            "A node with no volume pool never completes a volumes delete and stays at erasing_volume"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs",
+          "scenario_name": "a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_absent; erasing_a_volume_never_touches_another_workloads_attached_or_detached_volume; reclaim_is_never_called_while_an_allocation_is_still_live; the_volumes_request_survives_a_serve_restart_with_the_deletion_revision; a_node_without_a_volume_pool_never_completes_a_volumes_delete",
+          "implementation_notes": "Contract shape bounded-change; G-3 ReclaimStart. run_server_with_obs_and_driver and _drivers gain no parameter; no second pool handle exists. VmAdapters.volume_pool is already removed (single cut). Add the pinned VolumeFacts read port to HydrationContext, nothing else. The planner property test (PoolUnavailable never satisfies, no emission with a live row) is written with the planner. Gates: erase_volumes lane; cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers -p overdrive-control-plane --features integration-tests,kvm-tests. Markers that move: the tests whose first failure was the missing flag refusal or the delete precondition are re-recorded or activated per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-core/src/reconcilers/hydration.rs",
+            "crates/overdrive-control-plane/src/lib.rs",
+            "crates/overdrive-control-plane/src/node_adapters.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs"
+          ],
+          "depends_on": [
+            "04-02",
+            "04-05"
+          ],
+          "effort_hours": 6
+        },
+        {
+          "id": "04-07",
+          "name": "Reclaim failures are retried with pacing from observed state",
+          "description": "For stages that emit an action the WorkloadLifecycle View carries attempts and last_attempt_at per action; the retry deadline last_attempt_at + backoff_for_attempt(attempts) is recomputed each tick and returned from next_evaluation_at, so a Held or PoolCommand reclaim is not re-emitted at tick cadence. No field records 'erased'; the erase stage is decided from presence only.",
+          "criteria": [
+            "A held claim keeps the workload at erasing_volume with bounded attempts and the delete completes after the claim drains",
+            "No View field records that a volume was erased",
+            "The conformance runs present_inactive_volume_reclaimed and volume_held_by_draining_vmm_waits pass end to end against production"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs",
+          "scenario_name": "a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_pacing; (quint_workload_deletion.rs) quint_wd_present_inactive_volume_reclaimed; quint_wd_volume_held_by_draining_vmm_waits",
+          "implementation_notes": "Persist inputs not derived state (development.md); reconcilers.md 'A View decides when to act'. The pacing mechanism is generic and is reused by the address release in phase 06. The stages that only wait are woken by the AllocStatus interest and the 30 s resync pass; add no timer or poll. CONFORMANCE: assigned by prediction; per ACTIVATION CHECK the acceptance designer re-records if a run fails at a later phase's step. Gates: erase_volumes and quint_wd lanes; the spec checks are not re-run (the spec is unchanged). Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "04-06"
+          ],
+          "effort_hours": 4
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "name": "Slice 04: stop serving a deleted Service",
+      "description": "The dataplane entries, mesh name and healthy backend of a deleted Service are purged before completion, listener facts and F are evicted only after the purge, and the gateway stops resolving a non-declared head.",
+      "steps": [
+        {
+          "id": "05-01",
+          "name": "PurgingService stage waits for the dataplane purge",
+          "description": "The planner gains PurgingService (Service kind): satisfied for every declared listener's ServiceId when the service_backends row is absent or has no backends and programmed_fingerprint is None; it emits nothing (ServiceLifecycle and ServiceMapHydrator converge) and gates completion on EndingAllocations. The hydrator's managed_targets enumerates service_backends rows only while a listener fact exists. DeletionFacts reads through ListenerFacts, ProgrammedServiceView and ObservationStore only.",
+          "criteria": [
+            "After a TCP or UDP Service delete completes the service map, Maglev and reverse-NAT entries for its VIP are gone, the mesh name answers NXDOMAIN and no backend row is healthy",
+            "describe lists purging_service while the dataplane still holds the entry",
+            "The delete response routes names a Route that references the Service, and the Route stays declared and byte-identical"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/stop_serving_a_deleted_service.rs",
+          "scenario_name": "a_deleted_tcp_service_leaves_no_dataplane_entry_name_or_healthy_backend; a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend; a_route_naming_the_deleted_service_is_reported_and_stays_declared; guard that stays green: stop_and_restart_keep_the_vip_the_frontend_address_and_the_listener",
+          "implementation_notes": "Contract shape bounded-change; real-kernel evidence is the finalize EDD capture (ruling 2), not a Tier-3 test here. G-4 ordering: purge before release. Gates: stop_serving lane; cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers -p overdrive-core --features integration-tests. Markers that move: the tests may pass incidentally earlier (the stop path already purges once allocations end); the ACTIVATION CHECK handles that.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-reconcilers/src/service_map_hydrator.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/stop_serving_a_deleted_service.rs"
+          ],
+          "depends_on": [
+            "04-07"
+          ],
+          "effort_hours": 5
+        },
+        {
+          "id": "05-02",
+          "name": "Listener facts and F released only after the purge",
+          "description": "Add FrontendAddrView (read port, implemented by FrontendAddrAllocator; HydrationContext field) and Action::ReleaseServiceFrontend { workload_id, correlation }; its executor calls FrontendAddrAllocator::release(<id>.svc...) and ListenerFactStore::remove_workload, both idempotent in-memory removes. The planner emits it while a listener fact or F is held and PurgingService is satisfied; the ReleasingAddresses stage is satisfied only when fact_for is None for every listener, frontend_of is None and the VIP is free.",
+          "criteria": [
+            "While the dataplane holds an entry for the VIP the VIP allocator entry and the frontend address stay held",
+            "After the purge failures stop the delete completes with every dataplane entry gone",
+            "F is read through its own port, so a boot that rebuilds F with no facts still releases it"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/stop_serving_a_deleted_service.rs",
+          "scenario_name": "addresses_and_listener_facts_are_released_only_after_the_dataplane_purge_landed",
+          "implementation_notes": "Contract shape bounded-change; universe = all allocator entries and facts, assertion = the set difference is exactly this workload's. Only the VIP is not released here; the VIP release arrives in phase 06, so ReleasingAddresses cannot yet be satisfied for a held VIP: the crafter implements the frontend half and the stage predicate exactly as pinned and the VIP half in 06-01. No second FrontendAddrAllocator instance may exist. Gates: stop_serving lane; cargo xtask metal run -- cargo nextest run -p overdrive-core -p overdrive-reconcilers -p overdrive-control-plane --features integration-tests,kvm-tests. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-core/src/reconcilers/mod.rs",
+            "crates/overdrive-core/src/reconcilers/hydration.rs",
+            "crates/overdrive-control-plane/src/frontend_addr_allocator.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/stop_serving_a_deleted_service.rs"
+          ],
+          "depends_on": [
+            "05-01"
+          ],
+          "effort_hours": 5
+        },
+        {
+          "id": "05-03",
+          "name": "Gateway resolver answers ServiceAbsent for a non-declared head",
+          "description": "IntentServiceFrontendResolver answers ServiceAbsent for a workload whose head is not Declared, while its body and VIP stand; a Declared head resolves.",
+          "criteria": [
+            "A Service whose head is Deleting or Deleted resolves ServiceAbsent while its body and VIP stand",
+            "A Declared head resolves; the intent universe is unchanged"
+          ],
+          "test_file": "crates/overdrive-gateway/src/frontend.rs",
+          "scenario_name": "a_service_whose_head_is_not_declared_resolves_absent_while_its_body_stands",
+          "implementation_notes": "Unit test only, no end-to-end test (ruling 3). Contract shape unbounded-preservation. Route admission is unchanged. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-gateway --features integration-tests. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-gateway/src/frontend.rs"
+          ],
+          "depends_on": [
+            "01-04"
+          ],
+          "effort_hours": 2
+        }
+      ]
+    },
+    {
+      "id": "06",
+      "name": "Slice 05: return the Service addresses, even through a failed release",
+      "description": "The VIP and F are released on delete, decided from allocator state and retried with pacing until the allocator reports them free; stop and restart release nothing.",
+      "steps": [
+        {
+          "id": "06-01",
+          "name": "VIP released after the facts, decided from allocator state",
+          "description": "The planner emits ReleaseServiceVip only on a tick that observes fact_for None for every listener and the VIP still held (assigned_vip(digest) with digest = spec_digest of the declared revision's intent, read by the two-hop read); the frontend release goes first. Delete released_for_deletion, service_vip_release_emission and the act-once View marker. After a refused conflicting submit the Deleting workload's VIP and F stay held until this stage frees them.",
+          "criteria": [
+            "Neither the VIP nor F is held by the allocators once the delete completes, and the neighbouring Service holds exactly what it held",
+            "A same-spec redeploy then a second delete releases both again, with no stale released marker",
+            "A refused conflicting submit never frees the VIP of a Deleting workload; only the delete's own stage frees the VIP and F",
+            "released_for_deletion no longer exists anywhere"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/return_the_service_addresses.rs",
+          "scenario_name": "both_addresses_are_free_when_the_delete_completes; a_second_delete_after_a_same_spec_redeploy_releases_again; (acquirers_rollback.rs) a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload",
+          "implementation_notes": "Contract shape bounded-change (G-4). The acquirers test is assigned here, not to phase 01 or 02, because its final oracle (VIP and F free at completion) needs the release stage. PersistentServiceVipAllocator::release and Action::ReleaseServiceVip are reused unchanged. Gates: return_the_service_addresses and acquirers_rollback lanes; cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers -p overdrive-control-plane --features integration-tests,kvm-tests. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/return_the_service_addresses.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/acquirers_rollback.rs"
+          ],
+          "depends_on": [
+            "05-02"
+          ],
+          "effort_hours": 4
+        },
+        {
+          "id": "06-02",
+          "name": "Failed address release is retried with pacing until free",
+          "description": "Extend the generic pacing from the erase stage to ReleaseServiceFrontend and ReleaseServiceVip: attempts and last_attempt_at per action in the View, deadline recomputed each tick, next_evaluation_at returned. A failing durable allocator delete keeps the delete Deleting at releasing_addresses and is retried until the allocator reports the address free.",
+          "criteria": [
+            "While the allocator's durable delete fails describe reads deleting with releasing_addresses remaining and the VIP stays held",
+            "Allocator delete attempts are paced, fewer than one attempt in four ticks over a fixed span",
+            "Once the fault clears both addresses are free and describe reads deleted",
+            "The conformance runs release_failure_retried_until_free and delete_service_with_volume pass end to end against production"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/return_the_service_addresses.rs",
+          "scenario_name": "a_failed_allocator_delete_keeps_the_delete_deleting_and_is_retried_paced_until_free; (quint_workload_deletion.rs) quint_wd_release_failure_retried_until_free; quint_wd_delete_service_with_volume",
+          "implementation_notes": "Contract shape bounded-change; no View field says 'released'. CONFORMANCE: assigned by prediction; per ACTIVATION CHECK the acceptance designer re-records if a run fails at phase 07's step. Gates: return_the_service_addresses and quint_wd lanes. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/return_the_service_addresses.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "06-01",
+            "04-07"
+          ],
+          "effort_hours": 4
+        }
+      ]
+    },
+    {
+      "id": "07",
+      "name": "Slice 06: delete at any moment, including mid-launch and across a serve restart",
+      "description": "Delete is safe against in-flight launches, crash-loop backoff, a worker that has not ended an allocation, a volume-claim wait and a serve restart at any stage. Most behaviors already exist from earlier phases; this phase activates the tests that prove them and fixes any defect they expose.",
+      "steps": [
+        {
+          "id": "07-01",
+          "name": "In-flight launch, slow worker and lost launch",
+          "description": "A delete during an in-flight launch supersedes the launch through supersede_workload_lane; Pending and Draining rows are waited on, not stopped; boot reclamation ends a Pending row lost with the control plane before the first tick and teardown then proceeds.",
+          "criteria": [
+            "A delete during an in-flight launch supersedes it, nothing is left Pending or Running, and the workload is eventually deleted",
+            "While the worker has not ended an allocation describe keeps reading deleting with ending_allocations and no early completion happens",
+            "After a restart with a lost Pending launch no allocation is Pending before the first tick and the delete finishes without operator action"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_at_any_moment.rs",
+          "scenario_name": "a_delete_during_an_in_flight_launch_supersedes_the_launch; a_delete_waits_for_the_worker_to_end_the_allocation; boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_proceeds",
+          "implementation_notes": "Contract shape bounded-change (G-3, A4, A5). Likely few or no production lines change; any failure other than the marker's own is a production defect to fix in the named files, or a test defect to route back to the acceptance designer, never weakened. Gates: delete_at_any_moment lane. Markers that move: per ACTIVATION CHECK (any of these may already pass and be activated earlier).",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_at_any_moment.rs"
+          ],
+          "depends_on": [
+            "06-02"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "07-02",
+          "name": "Crash-looping Service is deleted and no restart is placed",
+          "description": "A Service in crash-loop backoff with restart budget used is deleted: no restart is placed after the delete, nothing is left Pending or Running, and the workload is reported deleted. The restart budget is untouched by the Deleting branch.",
+          "criteria": [
+            "No restart is placed after the delete is accepted",
+            "Nothing is left Pending or Running and the workload is reported deleted"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_at_any_moment.rs",
+          "scenario_name": "a_crash_looping_service_is_deleted_and_no_restart_is_placed",
+          "implementation_notes": "Contract shape bounded-change. Same rule as 07-01 for any failure. Gates: delete_at_any_moment lane. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_at_any_moment.rs"
+          ],
+          "depends_on": [
+            "07-01"
+          ],
+          "effort_hours": 2
+        },
+        {
+          "id": "07-03",
+          "name": "Erase never overlaps a launch, across a crash",
+          "description": "A delete accepted while a launch is waiting for or passing the volume claim check supersedes the launch and erases the volume; after a control-plane crash no VMM attaches the volume while the erase holds the exclusive claim. Relies on boot reclamation preceding the first tick and the planner's E3 gate.",
+          "criteria": [
+            "A delete during a volume claim wait supersedes the launch and erases the volume",
+            "After a crash while a launch passes the claim check no VMM overlaps the reclaim and the delete completes",
+            "The conformance run delete_during_launch_supersedes passes end to end against production"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs",
+          "scenario_name": "a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_the_volume; a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim; (quint_workload_deletion.rs) quint_wd_delete_during_launch_supersedes",
+          "implementation_notes": "Contract shape bounded-change (G-3, I_NO_LEAK, I_ZERO_ONLY_WITHOUT_LIVE_ALLOC). These two erase_volumes tests belong to story US-WD-6 and are deliberately not in phase 04. Same defect rule as 07-01. Gates: erase_volumes and quint_wd lanes. Markers that move: per ACTIVATION CHECK.",
+          "files_to_modify": [
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/erase_volumes.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs"
+          ],
+          "depends_on": [
+            "07-01",
+            "04-07"
+          ],
+          "effort_hours": 3
+        },
+        {
+          "id": "07-04",
+          "name": "Crash at every stage and nothing of another workload touched",
+          "description": "Seeded invariants over a Service delete: a serve crash at each stage is finished on the next boot without repeating the verb and never reads deleted while anything is held; deleting one workload touches nothing another workload owns at any tick. The conformance runs crash_at_each_stage_resumes and the randomized trace replay the whole protocol against production.",
+          "criteria": [
+            "A serve crash at every stage of a Service delete is finished on the next boot, and nothing is left held",
+            "At every tick of a teardown, everything the other workloads own equals what it was before the delete",
+            "The conformance runs crash_at_each_stage_resumes and randomized pass end to end with seeds printed, and no marker remains on any of the ten drivers"
+          ],
+          "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/deletion_invariants.rs",
+          "scenario_name": "a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot; deleting_one_workload_touches_nothing_another_workload_owns_at_any_stage; (quint_workload_deletion.rs) quint_wd_crash_at_each_stage_resumes; quint_wd_randomized",
+          "implementation_notes": "Contract shape unbounded-preservation (D13, K1, K4). Seeds are printed; a failing seed reproduces. This is the closing step: the orchestrator confirms no should_panic remains in workload_deletion, quint_workload_deletion or the files of this roadmap, and that no D13 or Safety failure was weakened. Gates: the whole lane (cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -p overdrive-core -p overdrive-reconcilers -p overdrive-store-local -p overdrive-sim -p overdrive-cli -p overdrive-gateway --features integration-tests,kvm-tests), cargo xtask metal run -- cargo nextest run -p overdrive-host --features integration-tests,kvm-tests, cargo xtask metal run -- cargo run -p overdrive-sim --bin dst, and cargo xtask metal run -- cargo xtask quint verify-evidence. Markers that move: none.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/deletion_invariants.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs"
+          ],
+          "depends_on": [
+            "07-02",
+            "07-03",
+            "03-03"
+          ],
+          "effort_hours": 4
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "approved",
+    "reviewer": "nw-acceptance-designer-reviewer",
+    "approved_at": "2026-12-07",
+    "notes": "Round 1 needs_revision (F1-F9) resolved in revision; two user-approved tests added."
+  }
+}
