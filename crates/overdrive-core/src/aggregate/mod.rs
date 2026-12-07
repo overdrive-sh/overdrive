@@ -1771,35 +1771,20 @@ impl IntentKey {
     }
 
     /// The head key of a workload's revision lineage (`<workload key>/current`).
-    ///
-    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
-    /// § "Lineage types".
-    // SCAFFOLD: true
     pub fn for_workload_head(id: &WorkloadId) -> Self {
-        let _ = id;
-        panic!("RED scaffold: IntentKey::for_workload_head is not implemented")
+        Self(format!("workloads/{id}/current").into_bytes())
     }
 
     /// The key of one revision row of a workload's lineage
     /// (`<workload key>/revisions/<lowercase hex>`).
-    ///
-    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
-    /// § "Lineage types".
-    // SCAFFOLD: true
     pub fn for_workload_revision(id: &WorkloadId, hash: &ContentHash) -> Self {
-        let _ = (id, hash);
-        panic!("RED scaffold: IntentKey::for_workload_revision is not implemented")
+        Self(format!("workloads/{id}/revisions/{hash}").into_bytes())
     }
 
     /// The scan prefix of a workload's revision rows
     /// (`<workload key>/revisions/`).
-    ///
-    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
-    /// § "Lineage types".
-    // SCAFFOLD: true
     pub fn workload_revision_prefix(id: &WorkloadId) -> Self {
-        let _ = id;
-        panic!("RED scaffold: IntentKey::workload_revision_prefix is not implemented")
+        Self(format!("workloads/{id}/revisions/").into_bytes())
     }
 
     /// Whether the raw stored key `key` is the head (`workloads/<id>/current`) or a revision
@@ -1808,16 +1793,23 @@ impl IntentKey {
     /// scan's raw key bytes, as `is_canonical_workload_record` is: no key constructor from
     /// raw bytes exists.
     ///
-    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
-    /// § "Lineage types".
-    // SCAFFOLD: true
-    #[allow(
-        clippy::missing_const_for_fn,
-        reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
-    )]
+    /// Structural: the `<id>` segment carries no `/` (the id grammar forbids it), so the
+    /// segment after the first `/` alone decides; no sibling list is enumerated.
     pub fn is_lineage_key(key: &[u8]) -> bool {
-        let _ = key;
-        panic!("RED scaffold: IntentKey::is_lineage_key is not implemented")
+        let Some(suffix) = key.strip_prefix(Self::workload_prefix()) else {
+            return false;
+        };
+        let Some(split) = suffix.iter().position(|byte| *byte == b'/') else {
+            return false;
+        };
+        let (id, rest) = suffix.split_at(split);
+        let Some(rest) = rest.strip_prefix(b"/") else {
+            return false;
+        };
+        if id.is_empty() {
+            return false;
+        }
+        rest == b"current" || rest.strip_prefix(b"revisions/").is_some_and(|hash| !hash.is_empty())
     }
 
     /// Derive the intent key for a workload's stop signal —

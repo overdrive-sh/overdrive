@@ -340,7 +340,6 @@ proptest! {
     /// WHEN its head key is derived
     /// THEN it is `workloads/<id>/current`.
     #[test]
-    #[should_panic(expected = "the head key must be workloads/<id>/current")]
     fn the_head_key_is_the_workload_key_plus_current(id in arb_workload()) {
         let key = red("the head key must be workloads/<id>/current", || IntentKey::for_workload_head(&id));
         prop_assert_eq!(
@@ -358,7 +357,6 @@ proptest! {
     ///      is `workloads/<id>/revisions/` and is a prefix of the key, and one
     ///      workload's prefix is never a prefix of another workload's key.
     #[test]
-    #[should_panic(expected = "the revision key must be workloads/<id>/revisions/<lowercase hex>")]
     fn revision_keys_live_under_their_workloads_revision_prefix(
         id in arb_workload(),
         other in arb_workload(),
@@ -414,7 +412,6 @@ proptest! {
     ///      and `/generation` keys are not lineage keys, and the body alone is
     ///      canonical.
     #[test]
-    #[should_panic(expected = "head and revision keys must be lineage keys and invisible to the canonical-record scan")]
     fn lineage_keys_are_classified_structurally(id in arb_workload(), hash in arb_hash()) {
         let property =
             "head and revision keys must be lineage keys and invisible to the canonical-record scan";
