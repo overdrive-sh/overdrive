@@ -216,16 +216,10 @@ define_label_newtype!(
 impl AllocationId {
     /// The numeric attempt suffix `<N>` of a minted `alloc-<workload>-<N>` id.
     ///
-    /// SCAFFOLD: true — shape pinned by feature-delta workload-deletion
-    /// § "Lineage types"; behaviour lands in DELIVER.
-    // SCAFFOLD: true
-    #[allow(
-        clippy::unused_self,
-        reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
-    )]
+    /// `None` when the text after the last `-` is not a base-10 `u32`.
     #[must_use]
     pub fn attempt_index(&self) -> Option<u32> {
-        panic!("RED scaffold: AllocationId::attempt_index is not implemented")
+        self.as_str().rsplit_once('-').and_then(|(_, suffix)| suffix.parse::<u32>().ok())
     }
 }
 

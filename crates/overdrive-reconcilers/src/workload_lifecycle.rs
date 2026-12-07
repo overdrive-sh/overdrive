@@ -1212,20 +1212,6 @@ fn mint_alloc_id(workload_id: &WorkloadId, attempt: u32) -> AllocationId {
     AllocationId::new(&raw).expect("derived alloc id format is valid")
 }
 
-/// Parse the numeric attempt suffix `<N>` out of a minted alloc id of
-/// the form `alloc-<workload>-<N>` (the [`mint_alloc_id`] grammar). A
-/// suffix that fails to parse — a non-`mint_alloc_id`-shaped id, or one
-/// whose suffix is not a base-10 `u32` — yields `None`.
-///
-/// Co-located with [`mint_alloc_id`] so the parse and the mint stay in
-/// lockstep: the suffix grammar (`-<N>` at the tail) is
-/// `mint_alloc_id`-internal, and a future change to the mint format
-/// would break this parse loudly at the same site rather than silently
-/// elsewhere.
-fn alloc_attempt_index(alloc_id: &AllocationId) -> Option<u32> {
-    alloc_id.as_str().rsplit_once('-').and_then(|(_, suffix)| suffix.parse::<u32>().ok())
-}
-
 /// Select the checked successor attempt above every accepted allocation row
 /// and every durably reserved allocation key in the workload View.
 fn next_allocation_attempt(
@@ -1234,8 +1220,8 @@ fn next_allocation_attempt(
 ) -> Option<u32> {
     let greatest = allocs
         .iter()
-        .filter_map(|row| alloc_attempt_index(&row.alloc_id))
-        .chain(view.restart_counts.keys().filter_map(alloc_attempt_index))
+        .filter_map(|row| row.alloc_id.attempt_index())
+        .chain(view.restart_counts.keys().filter_map(AllocationId::attempt_index))
         .max();
     greatest.map_or(Some(0), |attempt| attempt.checked_add(1))
 }
@@ -1252,7 +1238,7 @@ fn next_allocation_attempt(
 /// `alloc-payments-2`), so "last in iteration" is WRONG once the attempt
 /// index reaches double digits (backend-instance-replacement step 01-02,
 /// ADR-0073 § 5 / DDD-13). A row whose suffix fails to parse
-/// ([`alloc_attempt_index`] → `None`) is excluded (never the current instance
+/// ([`AllocationId::attempt_index`] → `None`) is excluded (never the current instance
 /// when a parseable row exists).
 ///
 /// Needs no new per-row field (no `generation` on `AllocStatusRow` ⇒ no
@@ -1263,7 +1249,7 @@ fn next_allocation_attempt(
 pub fn current_alloc<'a>(allocs: &[&'a AllocStatusRow]) -> Option<&'a AllocStatusRow> {
     allocs
         .iter()
-        .filter_map(|row| alloc_attempt_index(&row.alloc_id).map(|attempt| (attempt, *row)))
+        .filter_map(|row| row.alloc_id.attempt_index().map(|attempt| (attempt, *row)))
         .max_by_key(|(attempt, _)| *attempt)
         .map(|(_, row)| row)
 }

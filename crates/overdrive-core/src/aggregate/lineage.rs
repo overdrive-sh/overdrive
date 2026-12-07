@@ -3,16 +3,13 @@
 //! The head (`workloads/<id>/current`) and the revision rows
 //! (`workloads/<id>/revisions/<hash>`) that record a workload's lifecycle.
 //! The data types are real (rkyv layout is pinned by the feature-delta
-//! § "Lineage types"); the behaviour-bearing functions are RED scaffolds.
+//! § "Lineage types").
 //!
 //! The persistence envelopes follow ADR-0048 (`.claude/rules/development.md`
 //! § "rkyv schema evolution"): payloads `WorkloadHeadV1` / `WorkloadRevisionV1`,
 //! public aliases `WorkloadHead` / `WorkloadRevision`, documentation aliases
 //! `*Latest`, codec-internal enums `WorkloadHeadEnvelope` /
 //! `WorkloadRevisionEnvelope`.
-//!
-//! SCAFFOLD: true — `AllocFloor::owns`, `AllocFloor::raised_above` and
-//! `in_scope_alloc_rows` panic.
 
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
@@ -53,34 +50,25 @@ impl AllocFloor {
     /// The floor of a workload that has never completed a deletion.
     pub const ZERO: Self = Self(0);
 
-    /// Whether `id` belongs to the incarnation this floor scopes.
-    ///
-    /// SCAFFOLD: true
-    // SCAFFOLD: true
-    #[allow(
-        clippy::unused_self,
+    /// Whether `id` belongs to the incarnation this floor scopes: its attempt
+    /// index is at or above the floor. An id with no attempt index is not owned.
+    #[expect(
         clippy::trivially_copy_pass_by_ref,
-        reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
+        reason = "the receiver is pinned as `&self` by the feature-delta interface contract"
     )]
     #[must_use]
     pub fn owns(&self, id: &AllocationId) -> bool {
-        let _ = id;
-        panic!("RED scaffold: AllocFloor::owns is not implemented")
+        id.attempt_index().is_some_and(|attempt| attempt >= self.0)
     }
 
-    /// The floor raised above every allocation row of `rows`.
-    ///
-    /// SCAFFOLD: true
-    // SCAFFOLD: true
-    #[allow(
-        clippy::unused_self,
-        clippy::needless_pass_by_value,
-        reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
-    )]
+    /// The floor raised above every allocation row of `rows`: never lower than
+    /// `self`, and one above the greatest attempt index among `rows`. Rows with
+    /// no attempt index are ignored.
     #[must_use]
     pub fn raised_above<'a>(self, rows: impl Iterator<Item = &'a AllocationId>) -> Self {
-        let _ = rows;
-        panic!("RED scaffold: AllocFloor::raised_above is not implemented")
+        rows.filter_map(AllocationId::attempt_index)
+            .max()
+            .map_or(self, |greatest| Self(self.0.max(greatest.saturating_add(1))))
     }
 }
 
@@ -120,21 +108,15 @@ impl From<AllocFloor> for String {
 /// parseable attempt index is not owned, so it is out of scope. A workload id
 /// with no head has no incarnation and no in-scope rows: the caller decides what
 /// an absent head means and never passes a made-up head.
-///
-/// SCAFFOLD: true
-// SCAFFOLD: true
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "RED scaffold: the pinned signature is kept; the body lands in DELIVER"
-)]
 #[must_use]
 pub fn in_scope_alloc_rows<'a>(
     head: &WorkloadHead,
     workload: &WorkloadId,
     rows: impl IntoIterator<Item = &'a AllocStatusRow>,
 ) -> Vec<&'a AllocStatusRow> {
-    let _ = (head, workload, rows);
-    panic!("RED scaffold: in_scope_alloc_rows is not implemented")
+    rows.into_iter()
+        .filter(|row| row.workload_id == *workload && head.alloc_floor.owns(&row.alloc_id))
+        .collect()
 }
 
 /// Where a workload id is in its lifecycle.

@@ -180,7 +180,6 @@ proptest! {
     /// WHEN ownership is asked
     /// THEN the floor owns the id exactly when `N` is at or above the floor.
     #[test]
-    #[should_panic(expected = "AllocFloor::owns must hold exactly for attempt indexes at or above the floor")]
     fn a_floor_owns_exactly_the_allocations_at_or_above_it(
         workload in arb_workload(),
         floor in 0u32..1_000,
@@ -203,7 +202,6 @@ proptest! {
     /// WHEN ownership of any minted allocation id is asked
     /// THEN every id is owned.
     #[test]
-    #[should_panic(expected = "the zero floor must own every minted allocation")]
     fn the_zero_floor_owns_every_minted_allocation(
         workload in arb_workload(),
         attempt in any::<u32>(),
@@ -224,7 +222,6 @@ proptest! {
     ///      rows (`greatest + 1`), so the next incarnation's first allocation
     ///      is its own.
     #[test]
-    #[should_panic(expected = "raised_above must put the floor above every given row")]
     fn raising_a_floor_puts_it_above_every_row_without_lowering_it(
         workload in arb_workload(),
         floor in 0u32..50,
@@ -258,7 +255,6 @@ proptest! {
     /// THEN the second raise changes nothing (idempotent), and raising above
     ///      no rows leaves the floor as it was.
     #[test]
-    #[should_panic(expected = "raised_above must be idempotent for the same rows")]
     fn raising_a_floor_twice_over_the_same_rows_changes_nothing(
         workload in arb_workload(),
         floor in 0u32..50,
@@ -294,7 +290,6 @@ proptest! {
     /// WHEN the attempt index is read
     /// THEN it is `Some(N)`.
     #[test]
-    #[should_panic(expected = "attempt_index must read the numeric suffix of a minted allocation id")]
     fn attempt_index_reads_the_numeric_suffix_of_a_minted_id(
         workload in arb_workload(),
         attempt in any::<u32>(),
@@ -318,7 +313,6 @@ proptest! {
 /// WHEN the attempt index is read
 /// THEN it is `None`, not a guess.
 #[test]
-#[should_panic(expected = "an id without a numeric attempt suffix must have no attempt index")]
 fn attempt_index_is_none_without_a_numeric_suffix() {
     for raw in ["alloc-payments-abc", "alloc-payments-4294967296", "alloc-payments-"] {
         let Ok(id) = AllocationId::new(raw) else { continue };
@@ -562,9 +556,6 @@ proptest! {
     ///      no parseable attempt index is not in it; and filtering the
     ///      result again returns it unchanged.
     #[test]
-    #[should_panic(
-        expected = "in_scope_alloc_rows must return exactly the workload's rows the floor owns, in input order"
-    )]
     fn in_scope_alloc_rows_returns_exactly_the_workloads_rows_the_floor_owns(
         rows in arb_scope_rows(),
         workload_index in 0usize..SCOPE_WORKLOADS.len(),
