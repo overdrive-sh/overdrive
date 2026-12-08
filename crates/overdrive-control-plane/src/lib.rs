@@ -475,6 +475,11 @@ pub struct AppState {
     /// from the declared-Service intent SSOT.
     pub frontend_addr_allocator:
         crate::dns_responder::frontend_addr_allocator::FrontendAddrAllocator,
+    /// The create calls of this process that hold the Service frontend address
+    /// and VIP entry of an id with no committed owner yet; a failed create
+    /// releases an entry only as its last holder (feature-delta § "Acquirers",
+    /// holder rule). In-process, never persisted.
+    pub(crate) create_holders: Arc<handlers::CreateHolders>,
     /// The public-ingress gateway composition: the identity read the
     /// hydration boundary lends to `GatewaySvidLifecycle`, the identity action
     /// composition every action dispatcher consumes, and the optional
@@ -849,6 +854,7 @@ impl AppState {
             // (ripple-free). It self-shares on clone, so a `.clone()` shares the
             // same held map.
             frontend_addr_allocator,
+            create_holders: Arc::default(),
             gateway,
             nested_virtualization,
             guest_alloc_dial,

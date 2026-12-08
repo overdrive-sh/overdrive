@@ -212,9 +212,6 @@ async fn failed_create_beside_a_committing_create(
 ///      Service.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "a failed create must not free the VIP entry of the identical create that committed"
-)]
 async fn a_failed_create_never_frees_the_addresses_an_identical_create_still_holds() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -266,9 +263,6 @@ async fn a_failed_create_never_frees_the_addresses_an_identical_create_still_hol
 ///      winner keeps `F` (the id is shared and the winner still held it).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "a failed create must not free the frontend address of the create that committed"
-)]
 async fn a_failed_create_frees_only_its_own_vip_and_leaves_the_addresses_of_the_create_that_commits()
  {
     let dir = TempDir::new().expect("tempdir");

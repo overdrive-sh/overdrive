@@ -432,10 +432,16 @@ pub async fn submit_workload(
         SubmitDecision::Deleting { .. } => return Err(deleting_refusal(&workload_id)),
         SubmitDecision::Deleted => return Err(deleted_redeclare_refusal(&key)),
         SubmitDecision::Create { head_bytes } => {
-            // 4a. Assign the Service frontend address `F` (idempotent per
-            //     `<workload>`; in-memory), then 4b. allocate the VIP (durable).
-            //     Both precede the guarded create so an exhausted `F` block or a
-            //     failed VIP write fails the submit before anything commits.
+            // 4a. Register as a holder of `F` and the VIP, assign `F`
+            //     (idempotent per `<workload>`; in-memory), then 4b. allocate
+            //     the VIP (durable), in one exclusion with the registration
+            //     (feature-delta § "Acquirers", holder rule). Both precede the
+            //     guarded create so an exhausted `F` block or a failed VIP
+            //     write fails the submit before anything commits. The
+            //     exclusion is released before the guarded commit.
+            let ledger = Arc::clone(&state.create_holders);
+            let exclusion = ledger.exclusion.lock().await;
+            let holding = Holding::register(&ledger, &workload_id, digest_bytes);
             if let Some(job) = &frontend_name {
                 state.frontend_addr_allocator.assign(job).map_err(|source| {
                     ControlPlaneError::FrontendRebuild(
@@ -446,29 +452,41 @@ pub async fn submit_workload(
                     )
                 })?;
             }
-            if matches!(intent, WorkloadIntent::Service(_)) {
+            let allocated = if matches!(intent, WorkloadIntent::Service(_)) {
                 let mut guard = state.allocator.lock().await;
                 let allocated = guard.allocate(digest_bytes).await;
                 drop(guard);
-                match allocated {
-                    Ok(vip) => service_vip = Some(vip),
-                    Err(e) => {
-                        let held = Acquired {
-                            frontend: frontend_name.as_ref(),
-                            vip: None,
-                            digest_bytes: &digest_bytes,
-                        };
-                        let cause = ControlPlaneError::from(e);
-                        return Err(held
-                            .abandon(&state, &workload_id, archived.as_ref(), cause)
-                            .await);
+                Some(allocated)
+            } else {
+                None
+            };
+            drop(exclusion);
+            let held = match allocated {
+                Some(Err(e)) => {
+                    let held = Acquired {
+                        frontend: frontend_name.as_ref(),
+                        vip: None,
+                        digest_bytes: &digest_bytes,
+                        holding,
+                    };
+                    let cause = ControlPlaneError::from(e);
+                    return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
+                }
+                Some(Ok(vip)) => {
+                    service_vip = Some(vip);
+                    Acquired {
+                        frontend: frontend_name.as_ref(),
+                        vip: service_vip.as_ref(),
+                        digest_bytes: &digest_bytes,
+                        holding,
                     }
                 }
-            }
-            let held = Acquired {
-                frontend: frontend_name.as_ref(),
-                vip: service_vip.as_ref(),
-                digest_bytes: &digest_bytes,
+                None => Acquired {
+                    frontend: frontend_name.as_ref(),
+                    vip: None,
+                    digest_bytes: &digest_bytes,
+                    holding,
+                },
             };
 
             // 5. One guarded transaction: body, kind, head and the Declared
@@ -516,6 +534,7 @@ pub async fn submit_workload(
             };
             match committed {
                 TxnOutcome::Committed => {
+                    held.settle_committed();
                     // Listener facts follow the commit (they need the VIP and are
                     // in memory); a crash between the two is repaired by the next
                     // boot's `rebuild_from_intent`.
@@ -532,17 +551,12 @@ pub async fn submit_workload(
                 TxnOutcome::Conflict => {
                     // A racing call moved the head: re-read, re-decide, and roll
                     // back by the Acquirers table. A second conflict is 409.
-                    let decision =
-                        match decide_submit(&state, &workload_id, archived.as_ref()).await {
-                            Ok(decision) => decision,
-                            Err(cause) => {
-                                return Err(held
-                                    .abandon(&state, &workload_id, archived.as_ref(), cause)
-                                    .await);
-                            }
-                        };
-                    held.release_for(&state, &decision).await?;
-                    match decision {
+                    let rolled_back =
+                        held.roll_back(&state, &workload_id, archived.as_ref()).await?;
+                    if let Err(error) = &rolled_back.release {
+                        log_rollback_failure(&workload_id, error);
+                    }
+                    match rolled_back.decision {
                         SubmitDecision::Unchanged => {
                             workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
                             enqueue_workload_lifecycle_eval(&state, &workload_id)?;
@@ -776,16 +790,95 @@ async fn decide_submit(
     }
 }
 
+/// The create calls of this process that hold, or are about to hold, the
+/// Service frontend address `F` (keyed by workload id) and the VIP entry
+/// (keyed by digest) of an id that has no committed owner yet.
+///
+/// `assign` and `allocate` are idempotent, so two creates of one new id share
+/// `F` and, with identical bytes, one VIP entry; neither the head nor either
+/// allocator records that sharing. A rollback therefore releases an entry only
+/// as its last holder (feature-delta § "Acquirers", holder rule). In-process
+/// and never persisted.
+#[derive(Default)]
+pub(crate) struct CreateHolders {
+    /// Registration with the acquisitions that follow it, and a rollback's
+    /// unregister, last-holder test, head re-read and release, are mutually
+    /// exclusive under this lock. It is never held across the guarded commit.
+    /// Lock order: this, then the VIP allocator.
+    exclusion: tokio::sync::Mutex<()>,
+    /// Holders per (workload id, digest). Never held across an `.await`.
+    holders: parking_lot::Mutex<BTreeMap<(WorkloadId, [u8; 32]), usize>>,
+}
+
+impl CreateHolders {
+    fn unregister(&self, id: &WorkloadId, digest: &[u8; 32]) {
+        let mut holders = self.holders.lock();
+        let key = (id.clone(), *digest);
+        if let Some(count) = holders.get_mut(&key) {
+            *count -= 1;
+            if *count == 0 {
+                holders.remove(&key);
+            }
+        }
+    }
+
+    fn holds_digest(&self, digest: &[u8; 32]) -> bool {
+        self.holders.lock().keys().any(|(_, held)| held == digest)
+    }
+
+    fn holds_id(&self, id: &WorkloadId) -> bool {
+        self.holders.lock().keys().any(|(held, _)| held == id)
+    }
+}
+
+/// One registered holder; unregisters on drop, so a cancelled request future
+/// and an early return both give the registration back.
+struct Holding {
+    ledger: Arc<CreateHolders>,
+    id: WorkloadId,
+    digest: [u8; 32],
+}
+
+impl Holding {
+    /// Register `id` and `digest`. The caller holds `ledger.exclusion`.
+    fn register(ledger: &Arc<CreateHolders>, id: &WorkloadId, digest: [u8; 32]) -> Self {
+        *ledger.holders.lock().entry((id.clone(), digest)).or_default() += 1;
+        Self { ledger: Arc::clone(ledger), id: id.clone(), digest }
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        self.ledger.unregister(&self.id, &self.digest);
+    }
+}
+
 /// What a create call holds before its guarded commit: the Service frontend
-/// address `F` and the VIP it assigned or allocated.
+/// address `F` and the VIP it assigned or allocated, and its registration as
+/// a holder of both.
 struct Acquired<'a> {
     frontend: Option<&'a MeshServiceName>,
     vip: Option<&'a ServiceVip>,
     digest_bytes: &'a [u8; 32],
+    holding: Holding,
+}
+
+/// The outcome of a rollback: the re-read decision and the release result.
+struct RolledBack {
+    decision: SubmitDecision,
+    release: Result<(), ControlPlaneError>,
 }
 
 impl Acquired<'_> {
-    /// Roll back by the Acquirers table, following the re-read `decision`.
+    /// The head now owns the entries: unregister, release nothing.
+    fn settle_committed(self) {
+        drop(self.holding);
+    }
+
+    /// Roll back by the Acquirers table: unregister, test whether this call
+    /// was the last holder, re-read the head and release, all under the
+    /// holders' exclusion. A failed head re-read is the `Err` (nothing is
+    /// released); a failed release is reported beside the decision.
     ///
     /// The VIP is keyed by digest: this call's entry is its own alone only
     /// when the owner of the id names a different digest, or nothing owns the
@@ -794,45 +887,65 @@ impl Acquired<'_> {
     /// nothing owns the id (absent or `Deleted` head); releasing it under a
     /// `Declared` or `Deleting` owner, including on the different-digest row,
     /// would evict the owner's live `F` (the corruption ASSIGN-02 forbids).
-    async fn release_for(
-        &self,
+    /// Either entry is released only as the last holder.
+    async fn roll_back(
+        self,
         state: &AppState,
-        decision: &SubmitDecision,
-    ) -> Result<(), ControlPlaneError> {
-        match decision {
-            SubmitDecision::Unchanged | SubmitDecision::Deleting { same_spec: true } => Ok(()),
+        id: &WorkloadId,
+        archived: &[u8],
+    ) -> Result<RolledBack, ControlPlaneError> {
+        let Self { frontend, vip, digest_bytes, holding } = self;
+        let ledger = Arc::clone(&state.create_holders);
+        let _exclusion = ledger.exclusion.lock().await;
+        drop(holding);
+        let last_vip_holder = !ledger.holds_digest(digest_bytes);
+        let last_frontend_holder = !ledger.holds_id(id);
+        let decision = decide_submit(state, id, archived).await?;
+        let (own_vip, own_frontend) = match decision {
+            SubmitDecision::Unchanged | SubmitDecision::Deleting { same_spec: true } => {
+                (false, false)
+            }
             SubmitDecision::Conflict | SubmitDecision::Deleting { same_spec: false } => {
-                release_own_vip(state, self.vip, self.digest_bytes).await
+                (true, false)
             }
-            SubmitDecision::Create { .. } | SubmitDecision::Deleted => {
-                release_own_vip(state, self.vip, self.digest_bytes).await?;
-                if let Some(job) = self.frontend {
-                    state.frontend_addr_allocator.release(job);
-                }
-                Ok(())
-            }
+            SubmitDecision::Create { .. } | SubmitDecision::Deleted => (true, true),
+        };
+        // Both releases are attempted; the first error is kept.
+        let release = if own_vip && last_vip_holder {
+            release_own_vip(state, vip, digest_bytes).await
+        } else {
+            Ok(())
+        };
+        if let Some(job) = frontend
+            && own_frontend
+            && last_frontend_holder
+        {
+            state.frontend_addr_allocator.release(job);
         }
+        Ok(RolledBack { decision, release })
     }
 
-    /// A hard error after acquisition: re-read the head, release by the same
-    /// table, and hand back `cause`. A failed rollback is logged, never
-    /// allowed to replace the cause.
+    /// A hard error after acquisition: roll back and hand back `cause`. A
+    /// failed rollback is logged, never allowed to replace the cause.
     async fn abandon(
-        &self,
+        self,
         state: &AppState,
         id: &WorkloadId,
         archived: &[u8],
         cause: ControlPlaneError,
     ) -> ControlPlaneError {
-        let rolled_back = match decide_submit(state, id, archived).await {
-            Ok(decision) => self.release_for(state, &decision).await,
-            Err(e) => Err(e),
-        };
-        if let Err(error) = rolled_back {
-            tracing::warn!(name: "workload.create.rollback_failed", workload = %id, error = %error);
+        match self.roll_back(state, id, archived).await {
+            Ok(RolledBack { release: Err(error), .. }) | Err(error) => {
+                log_rollback_failure(id, &error);
+            }
+            Ok(RolledBack { release: Ok(()), .. }) => {}
         }
         cause
     }
+}
+
+fn log_rollback_failure(id: &WorkloadId, error: &ControlPlaneError) {
+    tracing::warn!(name: "workload.create.rollback_failed", workload = %id, error = %error);
 }
 
 /// The revision key, the revision row bytes and the head bytes of the first
@@ -1139,6 +1252,7 @@ pub async fn stop_workload(
     let mut outcome = None;
     for _attempt in 0..GUARDED_TRANSITION_ATTEMPTS {
         let head_bytes = read_declared_head(&state, &workload_id).await?;
+        let head_bytes_read = head_bytes.clone();
         if state.store.get(stop_key.as_bytes()).await?.is_some() {
             outcome = Some(StopOutcome::AlreadyStopped);
             break;
@@ -1159,6 +1273,14 @@ pub async fn stop_workload(
             .await?;
         if matches!(committed, TxnOutcome::Committed) {
             outcome = Some(StopOutcome::Stopped);
+            break;
+        }
+        // A conflict that left the head alone moved only `/stop`: when it is
+        // present now, a racing stop won and this one is `AlreadyStopped`.
+        if read_declared_head(&state, &workload_id).await? == head_bytes_read
+            && state.store.get(stop_key.as_bytes()).await?.is_some()
+        {
+            outcome = Some(StopOutcome::AlreadyStopped);
             break;
         }
     }
