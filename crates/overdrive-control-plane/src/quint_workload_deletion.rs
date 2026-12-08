@@ -21,10 +21,10 @@
 //! | `StopRead` / `StopCommit` / `StopConflict`, `RestartRead` / `RestartCommit` / `RestartConflict` | the same, through `POST .../stop` and `POST .../restart` |
 //! | `DeleteRead(vol)` / `DeleteConflict` | the same, through `DELETE /v1/workloads/:id?volumes=<bool>` |
 //! | `DeleteCommit` / `DeleteSupersede` | **one** `DELETE` call. `DeleteCommit` releases the request's guarded commit; the intent-store wrapper then holds the *return* of the committed transaction (a post-commit park, at the same driven port), so the head has left `Declared` while the handler has not yet reached its lane supersession. `DeleteSupersede` releases that return: the handler supersedes the lane and answers `accepted`. The trace's steps between the two (a launch step, a crash that loses the supersession) interleave exactly as the spec says; no spec change and no production gate |
-//! | `WlPlace` | the convergence loop (`WorkloadLifecycle` places), advanced one injected tick at a time until the next `Pending` row |
-//! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | `SimVolumeBacking::resume_ensure` / the `VmDriver`'s parked `Vmm::create` released and the VMM's claim taken / the guest's READY through `SimBeaconIo` |
+//! | `WlPlace` | the convergence loop (`WorkloadLifecycle` places), advanced one injected tick at a time until the next `Pending` row; the row's write is held at the observation port (`GatedObs`, a driven-port wrapper) until this step's ticks |
+//! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the `VmDriver`'s `start` held before its ensure and released / its parked `Vmm::create` released and the VMM's claim taken / the guest's READY through `SimBeaconIo` |
 //! | `WlEnd(a)` / `WorkerEnd(a)` | the convergence loop (stop dispatch, exit observer), advanced until the row reaches the named state |
-//! | `ServiceSync` / `HydratorProgram` / `HydratorPurge` | the convergence loop, advanced until the backend rows / the dataplane port change |
+//! | `ServiceSync` / `HydratorProgram` / `HydratorPurge` | the convergence loop, advanced until the backend rows / the dataplane port change; the backend row write (`GatedObs`) and the dataplane `update_service` (`GatedDataplane`) are each held until the ticks of the step that owns them |
 //! | `TickEvict` / `TickRelF` / `TickRelVip` / `TickRelVipFail` | the convergence loop, advanced until `F` (`FrontendAddrView`) / the allocator's persisted entries change; the failing write is `ScriptedStore::fail_allocator_deletes` at the intent-store port |
 //! | `ReclaimBegin` .. `ReclaimRemove`, `LvKill` | the convergence loop (`ReclaimWorkloadVolume` through the pool): each step checks its guard in production first (a guard production does not show is `not enabled`, never a silent pass). The Sim's step gate (`SimVolumeBacking::step_reclaim`, user-approved test support, 2026-12-07) parks the one `reclaim` call after each phase: `ReclaimBegin` advances injected ticks until the planner's reclaim is parked after `Begun`, and each later step releases exactly one phase (`release_reclaim_phase`) and waits for the park after the next phase (`ReclaimClaim` → `Claimed`, `ReclaimZero` → `Zeroed`, `ReclaimRelease` → `Released`), then checks the claim the spec names; `ReclaimHeld` releases from `Begun` and the call ends `Err(Held)`; `ReclaimRemove` releases from `Released` and waits for the report to read absent; `LvKill` arms `SimVolumeBacking::fail_next_command` and releases from `Released`, so the removal fails and the volume is left present and inactive |
 //! | `TickComplete` | the convergence loop, advanced (at least one tick) until the head reads `Deleted` |
@@ -108,17 +108,27 @@ use overdrive_core::aggregate::{
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::byte_size::ByteSize;
+use overdrive_core::ca::issue_failure::SvidIssueFailure;
+use overdrive_core::ca::issued_certificate_row::IssuedCertificateRow;
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::dataplane::backend_key::Proto;
+use overdrive_core::dataplane::fingerprint::BackendSetFingerprint;
 use overdrive_core::dataplane::service_frontend::ServiceFrontend;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::guest_transport::{GuestCid, LaunchToken, VsockListenPort};
 use overdrive_core::id::{
-    AllocationId, ContentHash, MeshServiceName, NodeId, ServiceId, ServiceVip, WorkloadId,
+    AllocationId, ContentHash, CorrelationKey, IssuanceOrdinal, MeshServiceName, NodeId, ServiceId,
+    ServiceVip, WorkloadId,
 };
-use overdrive_core::traits::ServiceVipView;
+use overdrive_core::observation::ProbeResultRow;
+use overdrive_core::public_ingress::{
+    GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
+};
 use overdrive_core::traits::clock::Clock;
+use overdrive_core::traits::dataplane::{
+    Backend, Dataplane, DataplaneError, FlowEvent, PolicyKey, Verdict,
+};
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver as ProductionDriver, DriverError,
     DriverType, ExitEvent, LaunchSupersession, Resources,
@@ -127,15 +137,21 @@ use overdrive_core::traits::intent_store::{
     IntentStore, IntentStoreError, IntentSubscriptionEvent, PutOutcome, StateSnapshot, TxnOp,
     TxnOutcome,
 };
-use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationStore};
+use overdrive_core::traits::observation_store::{
+    AllocLifecycleOccurrenceRow, AllocState, AllocStatusRow, LagAwareSubscription, NodeHealthRow,
+    ObservationStore, ObservationStoreError, ObservationWrite, ServiceBackendRow, TransitionSource,
+    WorkloadSvidIssueStatusRowV1,
+};
 use overdrive_core::traits::vmm::{
     Result as VmmResult, VmControl, VmProcess, VmTermination, Vmm, VmmProbeError,
 };
 use overdrive_core::traits::volume_backing::{
     ClaimState, VolumeBacking, VolumeBackingError, VolumeFacts, VolumePoolProbe, VolumePresence,
 };
+use overdrive_core::traits::{ProgrammedServiceView, ServiceVipView};
 use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo};
 use overdrive_core::vm::config::{Gid, HostArch, VmConfig, VmConfinement, VmmIdentity, VsockPort};
+use overdrive_core::workflow::{SignalKey, SignalValue, WorkflowStatus};
 use overdrive_dataplane::allocators::PersistentServiceVipAllocator;
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
 use overdrive_sim::adapters::dataplane::SimDataplane;
@@ -152,6 +168,7 @@ use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+use crate::error::ControlPlaneError;
 use crate::guest_network::quint_itf::{self, ItfError, Qualified};
 use crate::node_adapters::IntentStoreAdapter;
 use crate::quint_node_volume::Node as VolumeNode;
@@ -160,7 +177,10 @@ use crate::shared_network_test_ports::{
     TestDataplaneComposer, TestGuestDnsFactory, shared_guest_network_owner,
 };
 use crate::vm_reclamation_boot::sim_vm_host::RecordingVmm;
-use crate::{HydrationReadPorts, ServerHandle, run_server_with_obs_and_driver};
+use crate::{
+    ComposedDataplane, DataplaneComposer, DataplanePlan, DataplanePorts, HydrationReadPorts,
+    ServerHandle, run_server_with_obs_and_driver,
+};
 
 placement!(host_pure);
 
@@ -452,6 +472,11 @@ impl Vmm for GatedVmm {
 struct RecordingDriver {
     inner: VmDriver,
     launches: Mutex<BTreeMap<AllocationId, (GuestCid, LaunchToken)>>,
+    /// While armed, each `start` parks before the driver's first effect (the volume's ensure)
+    /// until the driver releases it: the spec's `LaunchEnsure` creates and activates the volume
+    /// as one step, so nothing of the launch beyond its `Pending` row is visible before it.
+    hold_start: AtomicBool,
+    start_gate: CreateGate,
 }
 
 #[async_trait]
@@ -467,6 +492,9 @@ impl ProductionDriver for RecordingDriver {
     ) -> std::result::Result<AllocationHandle, DriverError> {
         if let Some(transport) = spec.transport.as_ref() {
             self.launches.lock().insert(spec.alloc.clone(), (transport.cid(), transport.launch()));
+        }
+        if self.hold_start.load(Ordering::SeqCst) {
+            self.start_gate.park(&spec.alloc).await;
         }
         self.inner.start(spec, supersession).await
     }
@@ -626,6 +654,277 @@ fn declaration(sp: i64, root: &str) -> serde_json::Value {
         .expect("the submit request serialises")
 }
 
+/// The projected address and dataplane variables of the declared Service.
+#[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools, reason = "one field per compared spec variable")]
+struct Addresses {
+    fr: bool,
+    vip: bool,
+    facts: bool,
+    backends: bool,
+    prog: bool,
+}
+
+/// Holds one observable effect of the loop until the driver advances time for the spec step that
+/// owns it. The loop is woken by broker submissions and observation changes as well as by the
+/// clock, so without these gates an effect lands the moment its cause does, between two spec
+/// steps. A gate sits on the effect (a launch's `Pending` row, the backend row write, the
+/// dataplane update), never inside hydration: a hydration parked on a gate would hold the
+/// allocator and listener-fact locks the driver's projection reads need. A gate is open only
+/// while the driver ticks for the step that owns the effect (and while a process boots).
+#[derive(Default)]
+struct LoopGate {
+    open: AtomicBool,
+}
+
+impl LoopGate {
+    fn set(&self, open: bool) {
+        self.open.store(open, Ordering::SeqCst);
+    }
+
+    async fn pass(&self) {
+        while !self.open.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+/// The three effect gates and the spec step that opens each.
+#[derive(Clone, Default)]
+struct Gates {
+    /// A launch's `Pending` row (`WlPlace`).
+    place: Arc<LoopGate>,
+    /// The Service's backend row write (`ServiceSync`).
+    backends: Arc<LoopGate>,
+    /// The dataplane's `update_service`, program and purge (`HydratorProgram`, `HydratorPurge`).
+    dataplane: Arc<LoopGate>,
+}
+
+impl Gates {
+    fn owned_by(&self, action: &str) -> Option<&LoopGate> {
+        match action {
+            "WlPlace" => Some(&self.place),
+            "ServiceSync" => Some(&self.backends),
+            "HydratorProgram" | "HydratorPurge" => Some(&self.dataplane),
+            _ => None,
+        }
+    }
+
+    fn set_all(&self, open: bool) {
+        self.place.set(open);
+        self.backends.set(open);
+        self.dataplane.set(open);
+    }
+}
+
+/// The node's observation store as the serve process holds it: the write of a launch's `Pending`
+/// row and of a backend row wait for their gates; everything else delegates. The driver's own
+/// projection reads the node's store directly and never waits.
+struct GatedObs {
+    inner: Arc<SimObservationStore>,
+    gates: Gates,
+}
+
+#[async_trait]
+impl ObservationStore for GatedObs {
+    async fn write(&self, row: ObservationWrite) -> std::result::Result<(), ObservationStoreError> {
+        if matches!(row, ObservationWrite::ServiceBackend(_)) {
+            self.gates.backends.pass().await;
+        }
+        self.inner.write(row).await
+    }
+
+    async fn public_certified_key_status_row(
+        &self,
+        id: &PublicCertifiedKeyId,
+    ) -> std::result::Result<Option<PublicCertifiedKeyStatusRowV1>, ObservationStoreError> {
+        self.inner.public_certified_key_status_row(id).await
+    }
+
+    async fn gateway_application_status_row(
+        &self,
+        node_id: &NodeId,
+    ) -> std::result::Result<Option<GatewayApplicationStatusRowV1>, ObservationStoreError> {
+        self.inner.gateway_application_status_row(node_id).await
+    }
+
+    async fn record_workload_svid_issue_failure(
+        &self,
+        alloc_id: &AllocationId,
+        node_id: &NodeId,
+        failure: SvidIssueFailure,
+    ) -> std::result::Result<(), ObservationStoreError> {
+        self.inner.record_workload_svid_issue_failure(alloc_id, node_id, failure).await
+    }
+
+    async fn workload_svid_issue_status_row(
+        &self,
+        alloc_id: &AllocationId,
+    ) -> std::result::Result<Option<WorkloadSvidIssueStatusRowV1>, ObservationStoreError> {
+        self.inner.workload_svid_issue_status_row(alloc_id).await
+    }
+
+    async fn write_alloc_lifecycle(
+        &self,
+        current: AllocStatusRow,
+        source: TransitionSource,
+    ) -> std::result::Result<Option<AllocLifecycleOccurrenceRow>, ObservationStoreError> {
+        if current.state == AllocState::Pending {
+            self.gates.place.pass().await;
+        }
+        self.inner.write_alloc_lifecycle(current, source).await
+    }
+
+    async fn alloc_lifecycle_occurrences(
+        &self,
+        alloc_id: &AllocationId,
+    ) -> std::result::Result<Vec<AllocLifecycleOccurrenceRow>, ObservationStoreError> {
+        self.inner.alloc_lifecycle_occurrences(alloc_id).await
+    }
+
+    async fn subscribe_all_events(
+        &self,
+    ) -> std::result::Result<LagAwareSubscription, ObservationStoreError> {
+        self.inner.subscribe_all_events().await
+    }
+
+    async fn alloc_status_rows(
+        &self,
+    ) -> std::result::Result<Vec<AllocStatusRow>, ObservationStoreError> {
+        self.inner.alloc_status_rows().await
+    }
+
+    async fn alloc_status_row(
+        &self,
+        alloc_id: &AllocationId,
+    ) -> std::result::Result<Option<AllocStatusRow>, ObservationStoreError> {
+        self.inner.alloc_status_row(alloc_id).await
+    }
+
+    async fn node_health_rows(
+        &self,
+    ) -> std::result::Result<Vec<NodeHealthRow>, ObservationStoreError> {
+        self.inner.node_health_rows().await
+    }
+
+    async fn issued_certificate_rows(
+        &self,
+    ) -> std::result::Result<Vec<IssuedCertificateRow>, ObservationStoreError> {
+        self.inner.issued_certificate_rows().await
+    }
+
+    async fn next_issuance_ordinal(
+        &self,
+    ) -> std::result::Result<IssuanceOrdinal, ObservationStoreError> {
+        self.inner.next_issuance_ordinal().await
+    }
+
+    async fn service_backends_rows(
+        &self,
+        service_id: &ServiceId,
+    ) -> std::result::Result<Vec<ServiceBackendRow>, ObservationStoreError> {
+        self.inner.service_backends_rows(service_id).await
+    }
+
+    async fn all_service_backends_rows(
+        &self,
+    ) -> std::result::Result<Vec<ServiceBackendRow>, ObservationStoreError> {
+        self.inner.all_service_backends_rows().await
+    }
+
+    async fn write_probe_result(
+        &self,
+        row: ProbeResultRow,
+    ) -> std::result::Result<(), ObservationStoreError> {
+        self.inner.write_probe_result(row).await
+    }
+
+    async fn list_probe_results_for_alloc(
+        &self,
+        alloc_id: &AllocationId,
+    ) -> std::result::Result<Vec<ProbeResultRow>, ObservationStoreError> {
+        self.inner.list_probe_results_for_alloc(alloc_id).await
+    }
+
+    async fn workflow_terminal_rows(
+        &self,
+    ) -> std::result::Result<Vec<(CorrelationKey, WorkflowStatus)>, ObservationStoreError> {
+        self.inner.workflow_terminal_rows().await
+    }
+
+    async fn workflow_signal(
+        &self,
+        key: &SignalKey,
+    ) -> std::result::Result<Option<SignalValue>, ObservationStoreError> {
+        self.inner.workflow_signal(key).await
+    }
+}
+
+/// The node's dataplane as the serve process composes it: `update_service` waits for its gate;
+/// the read port and the rest delegate to the one `SimDataplane` the node keeps.
+struct GatedDataplane {
+    inner: Arc<SimDataplane>,
+    gate: Arc<LoopGate>,
+}
+
+#[async_trait]
+impl Dataplane for GatedDataplane {
+    async fn update_policy(
+        &self,
+        key: PolicyKey,
+        verdict: Verdict,
+    ) -> std::result::Result<(), DataplaneError> {
+        self.inner.update_policy(key, verdict).await
+    }
+
+    async fn update_service(
+        &self,
+        frontend: ServiceFrontend,
+        backends: Vec<Backend>,
+    ) -> std::result::Result<(), DataplaneError> {
+        self.gate.pass().await;
+        self.inner.update_service(frontend, backends).await
+    }
+
+    async fn drain_flow_events(&self) -> std::result::Result<Vec<FlowEvent>, DataplaneError> {
+        self.inner.drain_flow_events().await
+    }
+}
+
+#[async_trait]
+impl ProgrammedServiceView for GatedDataplane {
+    async fn programmed_fingerprint(
+        &self,
+        frontend: &ServiceFrontend,
+    ) -> std::result::Result<Option<BackendSetFingerprint>, DataplaneError> {
+        ProgrammedServiceView::programmed_fingerprint(self.inner.as_ref(), frontend).await
+    }
+}
+
+/// Composes the node's one `SimDataplane` behind the gated write port.
+struct GatedComposer {
+    inner: TestDataplaneComposer,
+    dataplane: Arc<SimDataplane>,
+    gate: Arc<LoopGate>,
+}
+
+#[async_trait]
+impl DataplaneComposer for GatedComposer {
+    async fn compose(
+        &self,
+        plan: DataplanePlan<'_>,
+    ) -> std::result::Result<ComposedDataplane, ControlPlaneError> {
+        let composed = self.inner.compose(plan).await?;
+        Ok(ComposedDataplane {
+            dataplane: DataplanePorts::new(Arc::new(GatedDataplane {
+                inner: Arc::clone(&self.dataplane),
+                gate: Arc::clone(&self.gate),
+            })),
+            ..composed
+        })
+    }
+}
+
 struct WdDriver {
     /// The named run (or `randomized`) this driver replays: it labels every projection failure.
     run: &'static str,
@@ -654,6 +953,10 @@ struct WdDriver {
     alloc_of: BTreeMap<AllocationId, i64>,
     /// The operator requests parked at their guarded commit, by class.
     held: BTreeMap<i64, Held>,
+    /// The addresses as projected just before the parked create's request started.
+    pre_create: Option<Addresses>,
+    /// Hold the loop's effects between the ticks of the steps that own them.
+    gates: Gates,
     /// Parks each `Vmm::create` until the driver releases it; outlives a `serve` process.
     gate: Arc<CreateGate>,
     next_beacon_port: u32,
@@ -686,6 +989,8 @@ impl WdDriver {
             spec: 0,
             alloc_of: BTreeMap::new(),
             held: BTreeMap::new(),
+            pre_create: None,
+            gates: Gates::default(),
             gate: Arc::new(CreateGate::default()),
             next_beacon_port: BEACON_PORT_BASE,
             step_no: 0,
@@ -723,9 +1028,17 @@ impl WdDriver {
 
     /// One injected convergence tick, then a real pause for the loop's tasks to run.
     fn tick(&self, action: &'static str) -> Res {
-        self.node(action)?.clock.tick(TICK);
+        let node = self.node(action)?;
+        let gate = self.gates.owned_by(action);
+        if let Some(gate) = gate {
+            gate.set(true);
+        }
+        node.clock.tick(TICK);
         for _ in 0..5 {
             self.pump();
+        }
+        if let Some(gate) = gate {
+            gate.set(false);
         }
         Ok(())
     }
@@ -955,6 +1268,29 @@ impl WdDriver {
         self.assigned_vip("TickRelVip", &digest).is_ok_and(|vip| vip.is_none())
     }
 
+    /// `fr`, `vip`, `facts`, `backends` and `prog`. The Service's addresses and dataplane state
+    /// are keyed by the declared spec's VIP: a head none holds none; otherwise the digest is read
+    /// from the revision the head names.
+    fn addresses(&self, head: Option<&WorkloadHead>) -> Res<Addresses> {
+        let fr = self.frontend_held();
+        let (vip, facts, backends, prog) = match head {
+            None => (false, self.facts_through_port()?, false, false),
+            Some(head) => {
+                let digest = self.declared_digest("project", head)?;
+                match self.assigned_vip("project", &digest)? {
+                    None => (false, self.facts_through_port()?, false, false),
+                    Some(vip) => (
+                        true,
+                        self.fact_held(&vip)?,
+                        self.backends_held(&vip)?,
+                        self.programmed(&vip)?,
+                    ),
+                }
+            }
+        };
+        Ok(Addresses { fr, vip, facts, backends, prog })
+    }
+
     /// The allocation ids production minted that the model has not labelled yet.
     fn fresh_allocs(&self, action: &'static str) -> Res<Vec<AllocationId>> {
         Ok(self
@@ -977,8 +1313,11 @@ impl WdDriver {
         let boots = self.boots;
         let gate = Arc::clone(&self.gate);
         let dataplane = Arc::clone(&self.dataplane);
+        let gates = self.gates.clone();
         let node = self.node.as_ref().ok_or_else(|| not_enabled("Boot", "no node"))?;
         let composed = self.composed.as_ref().ok_or_else(|| not_enabled("Boot", "no node"))?;
+        // Boot reclamation reads the rows before the first step: the loop runs while it boots.
+        self.gates.set_all(true);
         let process = self.rt.block_on(async {
             let clock = Arc::clone(&node.clock);
             let mut config = composed.config();
@@ -987,13 +1326,19 @@ impl WdDriver {
                 .boot_adapters(&config, Arc::new(TestGuestDnsFactory::default()))
                 .map_err(|error| production(format!("open the node's stores: {error}")))?;
             boot.clock = Arc::clone(&clock) as Arc<dyn Clock>;
-            boot.observation = Arc::clone(&node.obs) as Arc<dyn ObservationStore>;
+            boot.observation =
+                Arc::new(GatedObs { inner: Arc::clone(&node.obs), gates: gates.clone() })
+                    as Arc<dyn ObservationStore>;
             boot.vm_host_state = Arc::clone(&node.host)
                 as Arc<dyn overdrive_core::traits::vm_host_state::VmHostState>;
-            boot.dataplane = Arc::new(TestDataplaneComposer::with_dataplane(
-                Arc::clone(&dataplane),
-                std::net::Ipv4Addr::LOCALHOST,
-            ));
+            boot.dataplane = Arc::new(GatedComposer {
+                inner: TestDataplaneComposer::with_dataplane(
+                    Arc::clone(&dataplane),
+                    std::net::Ipv4Addr::LOCALHOST,
+                ),
+                dataplane: Arc::clone(&dataplane),
+                gate: Arc::clone(&gates.dataplane),
+            });
             // The pool the node supplies through `BootAdapters.volume_pool`, as production
             // supplies `LvmVolumePoolProbe`; the hand-built `VmDriver` below is over the same
             // `SimVolumeBacking`.
@@ -1065,6 +1410,8 @@ impl WdDriver {
             let recorder = Arc::new(RecordingDriver {
                 inner: vm_driver,
                 launches: Mutex::new(BTreeMap::new()),
+                hold_start: AtomicBool::new(false),
+                start_gate: CreateGate::default(),
             });
             let operator_config_dir = config.operator_config_dir.clone();
             let server = run_server_with_obs_and_driver(
@@ -1087,7 +1434,9 @@ impl WdDriver {
                 beacon_port,
                 recorder,
             })
-        })?;
+        });
+        self.gates.set_all(false);
+        let process = process?;
         *self.intent.lock() = Arc::clone(&process.view);
         self.process = Some(process);
         Ok(())
@@ -1198,6 +1547,8 @@ impl WdDriver {
     fn create_read(&mut self, sp: i64) -> Res {
         let root = self.node("CreateRead")?.root().display().to_string();
         let body = declaration(sp, &root);
+        let head = self.head("CreateRead")?;
+        self.pre_create = Some(self.addresses(head.as_ref())?);
         self.spec = sp;
         self.read_op("CreateRead", K_CR, move |client, base| {
             client.post(format!("{base}/v1/workloads")).json(&body)
@@ -1268,9 +1619,9 @@ impl WdDriver {
     // ----- placement and launch ----------------------------------------------------------------
 
     fn wl_place(&mut self) -> Res {
-        if self.has_volume() {
-            self.node("WlPlace")?.backing.pause_ensure_after_create(&workload_id());
-        }
+        // A volume launch holds before its ensure until `LaunchEnsure`; a volume-less one has
+        // no effect of its own before `VmmSpawn`.
+        self.process("WlPlace")?.recorder.hold_start.store(self.has_volume(), Ordering::SeqCst);
         self.tick_until("WlPlace", "the loop places an allocation", |driver| {
             driver.fresh_allocs("WlPlace").is_ok_and(|fresh| !fresh.is_empty())
         })?;
@@ -1291,11 +1642,17 @@ impl WdDriver {
         if !self.has_volume() {
             return Err(not_enabled("LaunchEnsure", "the spec declares no volume"));
         }
-        let node = self.node("LaunchEnsure")?;
-        self.settle("the launch's ensure parks after its create effect", |driver| {
-            driver.node.as_ref().is_some_and(|node| node.backing.ensure_parked(&workload_id()))
+        let alloc = self
+            .alloc_id(a)
+            .ok_or_else(|| not_enabled("LaunchEnsure", format!("{a} has no allocation")))?;
+        let recorder = Arc::clone(&self.process("LaunchEnsure")?.recorder);
+        self.settle("the launch parks before its ensure", |_| {
+            recorder.start_gate.is_parked(&alloc)
+        })
+        .map_err(|_| {
+            not_enabled("LaunchEnsure", format!("{a}'s launch is not before its ensure"))
         })?;
-        node.backing.resume_ensure(&workload_id());
+        recorder.start_gate.release(&alloc);
         self.settle("the launch's ensure activates the volume", |driver| {
             matches!(driver.claim("LaunchEnsure"), Ok(Ok(ClaimState::Held | ClaimState::Free)))
         })
@@ -1733,6 +2090,7 @@ impl WdDriver {
         self.crash_process()?;
         self.alloc_of.clear();
         self.held.clear();
+        self.pre_create = None;
         self.spec = 0;
         self.boots = 0;
         let node = VolumeNode::new();
@@ -1970,24 +2328,16 @@ impl State<WdDriver> for WdState {
                     _ => 1,
                 },
             };
-            let fr = driver.frontend_held();
-            // The Service's addresses and dataplane state are keyed by the declared spec's VIP: a
-            // head none holds none; otherwise the digest is read from the revision the head names.
-            let (vip, facts, backends, prog) = match &head {
-                None => (false, driver.facts_through_port()?, false, false),
-                Some(head) => {
-                    let digest = driver.declared_digest("project", head)?;
-                    match driver.assigned_vip("project", &digest)? {
-                        None => (false, driver.facts_through_port()?, false, false),
-                        Some(vip) => (
-                            true,
-                            driver.fact_held(&vip)?,
-                            driver.backends_held(&vip)?,
-                            driver.programmed(&vip)?,
-                        ),
-                    }
-                }
-            };
+            // The addresses a create acquires before its guarded commit are outside the model
+            // while the create is parked (`CreateCommit` takes them as held; the pre-commit window
+            // holds them only for a create that is committed or released): a parked create's
+            // projection is the one read before its request started, so a leak of the previous
+            // incarnation still shows.
+            let Addresses { fr, vip, facts, backends, prog } =
+                match driver.pre_create.as_ref().filter(|_| driver.held.contains_key(&K_CR)) {
+                    Some(before) => *before,
+                    None => driver.addresses(head.as_ref())?,
+                };
             Ok(Self {
                 ph,
                 floor,
@@ -2012,7 +2362,7 @@ impl State<WdDriver> for WdState {
 
 /// Named run `delete_volume_less_job` of `workload_deletion.qnt`. Invariants it asserts:
 /// `Safety` (I_COMPLETE_LAST, I_NO_STRAY_STOP, I_FRESH_INCARNATION) at each `expect`.
-/// RED today: step 2 `CreateRead` does not reach a guarded commit (submit does not yet commit through `Require`).
+/// RED today: step 7 `DeleteRead` does not reach a guarded commit (the delete route does not exist).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2021,7 +2371,7 @@ impl State<WdDriver> for WdState {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_volume_less_job] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run delete_volume_less_job] step 7 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
@@ -2037,7 +2387,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_service_with_volume] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run delete_service_with_volume] step 11 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
@@ -2053,7 +2403,7 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_during_launch_supersedes] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run delete_during_launch_supersedes] step 6 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
@@ -2069,7 +2419,7 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run crash_at_each_stage_resumes] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run crash_at_each_stage_resumes] step 11 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
@@ -2084,7 +2434,7 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run redeploy_refused_then_fresh] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run redeploy_refused_then_fresh] step 7 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
@@ -2100,7 +2450,7 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run release_failure_retried_until_free] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run release_failure_retried_until_free] step 9 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
@@ -2115,7 +2465,7 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run stop_racing_delete_conflicts] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run stop_racing_delete_conflicts] step 7 StopRead: the step did not settle within the settle bound: StopRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
@@ -2130,7 +2480,7 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run present_inactive_volume_reclaimed] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run present_inactive_volume_reclaimed] step 6 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
@@ -2145,7 +2495,7 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run volume_held_by_draining_vmm_waits] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run volume_held_by_draining_vmm_waits] step 9 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
@@ -2159,7 +2509,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     seed = "1"
 )]
 #[should_panic(
-    expected = "[run randomized] step 2 CreateRead: the step did not settle within the settle bound: CreateRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run randomized] step 4 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
