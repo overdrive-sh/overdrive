@@ -1925,6 +1925,44 @@ done. If you catch yourself opening the diff to judge whether the code
 is *correct* (not merely whether the *right files* changed), stop and
 dispatch the reviewer instead.
 
+## Every code review round runs four reviewers
+
+**A review of delivered code dispatches four independent reviewers in
+parallel, each with one lens.** Each reviewer reads the same diff and has to
+refute it from its own angle. A single reviewer covering every concern drifts
+toward its strongest lens and skims the others, so one reviewer is not enough.
+
+| Reviewer | Question it answers | Looks for |
+|---|---|---|
+| **Adversarial** | Is this faithful to the design and honestly tested? | Invented API surface, contract drift, testing theater, vacuous passes, unwired code, scaffold leftovers |
+| **Subtractive** (simplifier) | What can be removed or narrowed without losing correctness? | Dead code, duplication, over-wide test support, defences against unreachable states, process narration in code (`design.md` § "No unrequested scope") |
+| **Bug hunter** | Where does this do the wrong thing? | Races and interleavings on the same id, check-and-act gaps, resource leaks on every error and cancellation path, wrong status codes, panics on persisted data, off-by-one and overflow, regressions in existing behaviour |
+| **Security** | What can an untrusted input or a failure turn into? | Trust boundaries (operator API, guest, network peer), input validation at the boundary, authorization gaps, secret or key material in logs, errors or persisted rows, unsafe and FFI, file and path handling, resource exhaustion from one caller, cleanup that leaves data reachable by another workload |
+
+The two hunting reviewers report concrete findings, not concerns:
+
+- **Bug hunter.** Each finding gives a trace: inputs or interleaving, the
+  line-by-line path, and the wrong result. A finding without a trace is a
+  hypothesis. The reviewer may confirm it with a scoped test run.
+- **Security.** Each finding names the attacker or failing component, what it
+  can reach, and the consequence. It applies the threat model in CLAUDE.md
+  § "Overdrive runs on its own appliance OS": defend against workloads,
+  network peers and Overdrive's own failures, not against foreign software on
+  the node or a root-level compromise.
+
+Every reviewer also lists the areas it checked and found clean, with one line
+on how it checked each. A clean area without evidence is a skipped area.
+
+Findings route to the owning agent: production code to the crafter, tests and
+conformance drivers to the acceptance designer, contract gaps to the architect.
+The orchestrator does not fix them itself (§ "Delegate code scrutiny to the
+review agent"). A fix that adds a test or a mechanism still follows
+`design.md` § "No unrequested scope".
+
+**Symptoms during review:** a review round with one reviewer; a "LGTM" that
+lists no checked areas; a security review that defends against an actor the
+appliance OS rules out; a bug report with no trace.
+
 ## Deletion discipline
 
 When production code becomes unused — typically after a refactor that
