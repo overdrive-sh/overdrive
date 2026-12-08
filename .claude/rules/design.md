@@ -195,12 +195,14 @@ counterexample) and confirm the reason is unreal on Overdrive. Removing
 something whose reason is real only defers the complexity until it is added
 back, which is the circle this rule exists to prevent.
 
-**The DESIGN reviewer checks both counts.** Alongside correctness, the
-reviewer asks of every mechanism: which reachable failure does it prevent,
-and is there a simpler mechanism that is still correct? A mechanism that
-defends an unreachable failure, duplicates an existing guarantee, or has a
-simpler correct alternative the design never evaluated is a review finding,
-with the same weight as a correctness defect.
+**The DESIGN review round checks both counts.** Alongside correctness, the
+subtractive lens (§ "Every DESIGN review round runs four reviewers") asks of
+every mechanism: which reachable failure does it prevent, and is there a
+simpler mechanism that is still correct? A mechanism that defends an
+unreachable failure, duplicates an existing guarantee, or has a simpler
+correct alternative the design never evaluated is a review finding, with the
+same weight as a correctness defect, and the adversarial reviewer blocks on it
+while it is open.
 
 **Symptoms during review:** a defence against a binary, image or kernel
 Overdrive never runs; a recovery path for a state that boot reclamation or
@@ -239,7 +241,9 @@ re-entering through the side door.
   surface is never a small decision and never passes on reviewer agreement
   alone.
 - **Every review round includes a subtractive review** (a simplifier)
-  alongside the adversarial one, with equal weight. It flags mechanism, tests,
+  alongside the adversarial one, with equal weight — at DESIGN per § "Every
+  DESIGN review round runs four reviewers", at DELIVER per `development.md`
+  § "Every code review round runs five reviewers". It flags mechanism, tests,
   checks and text that defend an unreachable failure, duplicate a guarantee, or
   exceed what the contract requires. A gate that only hunts for gaps ratchets
   complexity: each round can add and none removes.
@@ -707,3 +711,53 @@ The DESIGN reviewer blocks approval when any of the following is true:
 This is enforced first as a DESIGN artifact and blocking review contract, then
 as executable state-boundary scenarios in DISTILL/DELIVER. Do not claim that
 prose alone makes the invariant structurally enforced in production.
+
+## Every DESIGN review round runs four reviewers
+
+**Independent design review dispatches four reviewers in parallel, each with
+one lens, on the same artifacts** — the ADR(s), the feature-delta's DESIGN
+sections and interface contracts, `design/wave-decisions.md`, the Quint
+specification and the spike findings — before the user is asked to accept the
+design. Each reviewer reads the same artifacts and has to refute them from its
+own angle; one reviewer covering every concern drifts toward its strongest lens
+and skims the others. Dispatch every reviewer with an explicit `model: sonnet`,
+and name DESIGN mode in the dispatch prompt: the subtractive, security and
+performance reviewers also run in code rounds (`development.md` § "Every code
+review round runs five reviewers") and read the mode from the prompt.
+
+| Reviewer | Agent | Question it answers | Looks for at DESIGN |
+|---|---|---|---|
+| **Adversarial** | `nw-solution-architect-reviewer` | Is this design correct, complete, and surfaced to the user? | The blocking list in § "Orchestrator and reviewer enforcement": gate ownership, state meaning, the `Formal protocol model` section and its checks, hazards and counterexamples, pinned projections, open contract-shaping items, kernel citations, material decisions not surfaced |
+| **Subtractive** (simplifier) | `subtractive-reviewer` | Which mechanism here defends nothing Overdrive can reach? | A mechanism, protocol step, state, variant, port, validation item, Quint check or test lane with no reachable failure, duplicating a guarantee, or with a simpler correct alternative unevaluated (§ "Correct, and no more than correct"); scope with no user ruling; several hazards per decision, a witness a named run already reaches, a bounded copy of an exhaustive check; validation cost with no budget line |
+| **Security** | `security-reviewer` | Which attacker reaches what through this design? | STRIDE per trust boundary the design introduces or changes, within the appliance threat model; authentication and authorization on new surfaces and which CA backs them; identity material placement; input validation pinned in the contract; exhaustion of shared capacity by one untrusted actor, with a bound; cleanup ownership on every exit; secrets in rows, logs and errors; what a failing component leaves exposed; external input with no named boundary |
+| **Performance** | `performance-reviewer` | What does this design cost on a path that matters, and is that measured? | A hot-path and a validation budget for everything added; kernel-versus-userspace and competing-mechanism choices backed by same-host, same-load spike numbers for every serious candidate, the losing one included; complexity at a cardinality from a named production producer; per-unit cost on per-packet, per-evaluation, per-request and lifecycle paths; a missing measurement filed as a spike request |
+
+There is no bug hunter at DESIGN. There is no code to trace, and the
+ordering, interleaving and crash defects a design can carry are what the
+model checker enumerates (§ "Concurrent protocols carry a model-checked Quint
+specification") and what the adversarial reviewer verifies through the
+`Lifecycle Gate Ownership` and `Formal protocol model` sections. A bug hunter
+at DESIGN would re-derive by imagination what the checker enumerates. The
+code round adds that lens once there is code.
+
+Findings cite the artifact and its section, decision id or row rather than a
+code line, and each carries a reasoning chain from the cited clause to its
+consequence. Findings route to the architect, who revises the design; a
+finding whose fix is a user decision — a scope addition, a scope limitation
+needing an issue, a benchmark that takes exclusive host admission — routes to
+the orchestrator, who surfaces it (§ "Surface material design decisions to
+the user before they become accepted"). The subtractive lens's finding is the
+last bullet of the adversarial reviewer's blocking list: the architect
+reviewer blocks on an open one rather than re-deriving it. Each reviewer also
+lists the sections and boundaries it checked and found clean, with one line on
+how; a clean area without evidence is a skipped area. Review history stays in
+the review artifact, never in the ADR (§ "Do not manufacture amendment history
+before implementation").
+
+**Symptoms during review:** a design round without the subtractive or the
+security lens; a design reviewer dispatched without an explicit model or
+without the mode named; a security review that defends against an actor the
+appliance OS rules out; a performance finding that demands a timing assertion
+in a test; a subtractive finding with no trace to why the mechanism was added;
+a "clean" lens that names no section it checked; a design round that dispatches
+a bug hunter over prose.
