@@ -19,3 +19,8 @@ pub mod workflow;
 /// Fixtures for the node-local persistent volume value types (GH #348): a
 /// `VolumeSize` built without its grammar, for tests that are not about it.
 pub mod volume;
+
+/// Fixture that declares a workload the way the submit handler does: body,
+/// kind, `Declared` revision and head in one transaction, for tests that seed
+/// an `IntentStore` below the handler boundary.
+pub mod workload;

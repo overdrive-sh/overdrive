@@ -39,6 +39,7 @@ use overdrive_core::guest_transport::dial::GuestStreamDial;
 use overdrive_core::id::{AllocationId, NodeId, ServiceId, ServiceVip, WorkloadId};
 use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -67,7 +68,7 @@ use overdrive_worker::{BeaconIntake, VmDriver, VmHostLayout};
 use tempfile::TempDir;
 
 use super::probe_count_fixture::{
-    PROBE_INTERVAL, ProbeSet, RunOutcome, WORKLOAD, WORKLOAD_ADDR, persist_intent, settle, vm_spec,
+    PROBE_INTERVAL, ProbeSet, RunOutcome, WORKLOAD, WORKLOAD_ADDR, settle, vm_spec,
 };
 use super::{ConvergenceError, ReconcilerRuntime, run_convergence_tick};
 use crate::AppState;
@@ -292,7 +293,7 @@ impl LivenessWorld {
                 probed_intent(probes, liveness_threshold, &kernel_path, &rootfs_path)
             }
         };
-        persist_intent(store.as_ref(), &workload, &intent).await;
+        declare_workload(store.as_ref(), &intent).await;
 
         let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
         let clock = Arc::new(SimClock::new());

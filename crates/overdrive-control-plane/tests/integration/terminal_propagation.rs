@@ -31,10 +31,14 @@ use overdrive_control_plane::reconciler_runtime::{
     ReconcilerRuntime, run_convergence_tick_with_guest_network_provisioner_for_test,
 };
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{
+    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, Service, WorkloadIntent,
+};
+use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::guest_network::GuestNetworkExecSupervisor;
 use overdrive_core::id::NodeId;
 use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{AllocState, ObservationStore};
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
@@ -164,12 +168,12 @@ async fn terminal_backoff_exhausted_appears_on_alloc_status_and_streaming() {
         }
     });
 
-    // A job spec whose binary does not exist — every start attempt
+    // A service spec whose binary does not exist — every start attempt
     // fails with `StartRejected`, the reconciler increments
     // `restart_counts`, and after `RESTART_BACKOFF_CEILING (5)` the
     // WorkloadLifecycle emits `Action::FinalizeFailed { terminal:
     // BackoffExhausted { attempts: 5 } }`.
-    let job = Job::from_submit(JobSpecInput {
+    let service = Service::from_submit(ServiceSpecInput {
         id: "backoff-exhaust".to_string(),
         replicas: 1,
         resources: ResourcesInput {
@@ -184,13 +188,13 @@ async fn terminal_backoff_exhausted_appears_on_alloc_status_and_streaming() {
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+        listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
     })
-    .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    .expect("valid service spec");
+    declare_workload(&*state.store, &WorkloadIntent::Service(service.clone())).await;
 
     let target = TargetResource::new("workload/backoff-exhaust").expect("valid target");
     let workload_lifecycle_name =
@@ -216,7 +220,7 @@ async fn terminal_backoff_exhausted_appears_on_alloc_status_and_streaming() {
         .expect("tick");
         let rows = state.obs.alloc_status_rows().await.expect("read rows");
         if let Some(row) = rows.iter().find(|r| {
-            r.workload_id == job.id
+            r.workload_id == service.id
                 && matches!(r.terminal, Some(TerminalCondition::BackoffExhausted { .. }))
         }) {
             terminal_row = Some(row.clone());
@@ -290,11 +294,7 @@ async fn terminal_stopped_appears_on_both_surfaces() {
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
     let target = TargetResource::new("workload/term-stop").expect("valid target");
     let workload_lifecycle_name =
@@ -416,11 +416,7 @@ async fn non_terminal_transitions_emit_none() {
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
     let target = TargetResource::new("workload/non-term").expect("valid target");
     let workload_lifecycle_name =

@@ -44,6 +44,7 @@ use overdrive_core::observation::{
     ProbeIdx, ProbeResultRow, ProbeRole, ProbeRunSeq, ProbeStatus, SameStatusRuns,
 };
 use overdrive_core::reconcilers::{Action, Reconciler, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, Resources,
@@ -647,9 +648,7 @@ async fn seeded_probe_result_wake_converges_vm_readiness_without_restart() {
         .allocate(*digest.as_bytes())
         .await
         .expect("allocator-issued Service VIP");
-    let intent_key = IntentKey::for_workload(&workload_id);
-    let archived = intent.archive_for_store().expect("archive intent");
-    state.store.put(intent_key.as_bytes(), archived.as_ref()).await.expect("persist intent");
+    declare_workload(&*state.store, &intent).await;
     *state.listener_facts.lock().await =
         overdrive_control_plane::listener_facts::ListenerFactStore::rebuild_from_intent(
             &state.store,

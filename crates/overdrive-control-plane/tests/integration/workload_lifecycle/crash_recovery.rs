@@ -26,9 +26,11 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_control_plane::worker::exit_observer;
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, WorkloadIntent};
+use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{AllocationId, NodeId};
 use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType, ExitKind};
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationStore};
 use overdrive_core::transition_reason::TransitionReason;
@@ -105,7 +107,7 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
 
     // Use a distinct workload ID so this fixture's allocation remains
     // distinguishable from the other lifecycle fixtures.
-    let job = Job::from_submit(JobSpecInput {
+    let service = Service::from_submit(ServiceSpecInput {
         id: "recovery".to_string(),
         replicas: 1,
         resources: ResourcesInput {
@@ -120,13 +122,13 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+        listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
     })
-    .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    .expect("valid service spec");
+    declare_workload(&*state.store, &WorkloadIntent::Service(service.clone())).await;
 
     let target = TargetResource::new("workload/recovery").expect("valid target");
     let workload_lifecycle_name =

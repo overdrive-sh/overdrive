@@ -36,10 +36,11 @@ use overdrive_control_plane::reconciler_runtime::{
     ReconcilerRuntime, run_convergence_tick_with_guest_network_provisioner_for_test,
 };
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput, WorkloadIntent};
 use overdrive_core::guest_network::GuestNetworkExecSupervisor;
 use overdrive_core::id::{AllocationId, NodeId};
 use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{AllocationHandle, Driver, DriverType, ExitEvent, ExitKind};
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationStore};
 use overdrive_sim::adapters::clock::SimClock;
@@ -174,11 +175,7 @@ async fn build_harness(tmp: &TempDir) -> Harness {
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
     let target = TargetResource::new("workload/exitobs").expect("valid target");
     // Phase 1 alloc id derivation per ADR-0023 — `alloc-{workload_id}-0`.
@@ -740,11 +737,7 @@ async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exi
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
     let target = TargetResource::new("workload/exitobs").expect("valid target");
     let alloc_id = AllocationId::new("alloc-exitobs-0").expect("alloc id");

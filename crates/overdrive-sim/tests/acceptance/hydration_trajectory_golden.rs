@@ -66,10 +66,11 @@ use overdrive_control_plane::reconciler_runtime::{
     ReconcilerRuntime, hydrate_actual_for_test, hydrate_desired_for_test,
 };
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent, WorkloadKind,
+    DriverInput, Job, JobSpecInput, ResourcesInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{TargetResource, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -160,20 +161,7 @@ async fn seed_job_intent(state: &AppState, wid: &WorkloadId) {
         }),
     })
     .expect("valid job spec");
-    let archived = WorkloadIntent::Job(job).archive_for_store().expect("rkyv archive");
-    state
-        .store
-        .put(IntentKey::for_workload(wid).as_bytes(), archived.as_ref())
-        .await
-        .expect("put job intent");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(wid).as_bytes(),
-            &[WorkloadKind::Job.discriminator_byte()],
-        )
-        .await
-        .expect("put kind");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
 }
 
 /// One scripted observation mutation the trajectory applies before a tick.

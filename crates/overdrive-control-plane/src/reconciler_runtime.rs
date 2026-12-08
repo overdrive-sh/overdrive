@@ -2137,6 +2137,7 @@ mod tests {
         use overdrive_core::id::{AllocationId, NodeId, ServiceId, ServiceVip, WorkloadId};
         use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus};
         use overdrive_core::reconcilers::TargetResource;
+        use overdrive_core::testing::workload::declare_workload;
         use overdrive_core::traits::driver::{Driver, DriverType};
         use overdrive_core::traits::intent_store::IntentStore;
         use overdrive_core::traits::observation_store::{
@@ -2211,31 +2212,12 @@ mod tests {
             let obs: Arc<dyn ObservationStore> =
                 Arc::new(SimObservationStore::single_peer(writer_node(), 0));
 
-            // Persist the intent (and its kind discriminator) BEFORE
+            // Declare the workload (body, kind, revision and head) BEFORE
             // building AppState — `state.allocator.allocate` reads
             // from `store` indirectly via spec_digest and we'd race
-            // ourselves otherwise. Persist via the byte-level store
-            // surface, mirroring `submit_workload` handler shape.
+            // ourselves otherwise.
             if let Some(intent_val) = intent {
-                let workload_id = match &intent_val {
-                    WorkloadIntent::Service(s) => s.id.clone(),
-                    WorkloadIntent::Job(j) => j.id.clone(),
-                    WorkloadIntent::Schedule(s) => s.id.clone(),
-                };
-                let key = overdrive_core::aggregate::IntentKey::for_workload(&workload_id);
-                let archived = intent_val.archive_for_store().expect("rkyv archive");
-                store.put(key.as_bytes(), archived.as_ref()).await.expect("put intent");
-                let kind_key =
-                    overdrive_core::aggregate::IntentKey::for_workload_kind(&workload_id);
-                let kind = match &intent_val {
-                    WorkloadIntent::Job(_) => WorkloadKind::Job,
-                    WorkloadIntent::Service(_) => WorkloadKind::Service,
-                    WorkloadIntent::Schedule(_) => WorkloadKind::Schedule,
-                };
-                store
-                    .put(kind_key.as_bytes(), &[kind.discriminator_byte()])
-                    .await
-                    .expect("put kind");
+                declare_workload(&*store, &intent_val).await;
             }
 
             let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
@@ -2796,12 +2778,13 @@ mod tests {
         use overdrive_core::UnixInstant;
         use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
         use overdrive_core::aggregate::{
-            DriverInput, IntentKey, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
+            DriverInput, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
         };
         use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
         use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
         use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus};
         use overdrive_core::reconcilers::{Action, Reconciler, TargetResource, TickContext};
+        use overdrive_core::testing::workload::declare_workload;
         use overdrive_core::traits::driver::DriverType;
         use overdrive_core::traits::intent_store::IntentStore;
         use overdrive_core::traits::observation_store::{
@@ -2910,14 +2893,7 @@ mod tests {
                     .expect("open observation store"),
             );
 
-            let key = IntentKey::for_workload(&workload_id());
-            let archived = intent.archive_for_store().expect("rkyv archive");
-            store.put(key.as_bytes(), archived.as_ref()).await.expect("put intent");
-            let kind_key = IntentKey::for_workload_kind(&workload_id());
-            store
-                .put(kind_key.as_bytes(), &[WorkloadKind::Service.discriminator_byte()])
-                .await
-                .expect("put kind");
+            declare_workload(&*store, intent).await;
 
             let allocator =
                 crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);

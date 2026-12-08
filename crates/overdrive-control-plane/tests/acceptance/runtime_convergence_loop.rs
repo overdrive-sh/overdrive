@@ -38,11 +38,14 @@ use overdrive_control_plane::reconciler_runtime::{
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadKind,
+    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, Service, WorkloadIntent,
+    WorkloadKind,
 };
+use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::eval_broker::Evaluation;
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{
@@ -158,11 +161,8 @@ async fn noop_heartbeat_against_converged_target_does_not_re_enqueue() {
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &overdrive_core::aggregate::WorkloadIntent::Job(job.clone()))
+        .await;
 
     // --- Preload ObservationStore: one Running alloc against the same
     //     job (so `WorkloadLifecycle::reconcile` sees `desired ≈ actual` and
@@ -366,11 +366,8 @@ async fn eval_dispatch_runs_only_the_named_reconciler() {
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let payments_intent_key = IntentKey::for_workload(&job.id);
-    state.store.put(payments_intent_key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &overdrive_core::aggregate::WorkloadIntent::Job(job.clone()))
+        .await;
 
     // --- Preload ObservationStore: one Running alloc against the same
     //     job so `WorkloadLifecycle::reconcile` sees `desired ≈ actual` and
@@ -596,7 +593,7 @@ async fn stop_after_failed_alloc_drains_broker() {
     //     start, the action shim writes `AllocState::Failed`, the
     //     reconciler emits one `RestartAllocation` then sits on the
     //     1-second backoff (`RESTART_BACKOFF_DURATION`).
-    let job = Job::from_submit(JobSpecInput {
+    let service = Service::from_submit(ServiceSpecInput {
         id: "payments".to_string(),
         replicas: 1,
         resources: ResourcesInput {
@@ -611,20 +608,17 @@ async fn stop_after_failed_alloc_drains_broker() {
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+        listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
     })
-    .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let workload_key = IntentKey::for_workload(&job.id);
-    state.store.put(workload_key.as_bytes(), archived.as_ref()).await.expect("put job");
+    .expect("valid service spec");
+    declare_workload(&*state.store, &WorkloadIntent::Service(service.clone())).await;
 
-    // NOTE: this test deliberately does NOT persist a workload-kind
-    // discriminator. `read_workload_kind` therefore defaults to
-    // `WorkloadKind::Service` (the absent-byte forward-compat fallback),
-    // which gives the alloc Service-kind restart-on-failure semantics —
-    // the Failed-mid-backoff behaviour the warm-up below depends on (a
-    // Job kind would natural-exit to FinalizeFailed instead of
+    // The workload is declared as a Service: a Service restarts a failed
+    // alloc, which is the Failed-mid-backoff behaviour the warm-up below
+    // depends on (a Job would natural-exit to FinalizeFailed instead of
     // RestartAllocation, and `restart_counts` would never increment).
     // Post GAP-9 each Service-kind RestartAllocation also dual-emits a
     // bounded `service-lifecycle` EnqueueEvaluation (Shape C); assertion
@@ -653,7 +647,7 @@ async fn stop_after_failed_alloc_drains_broker() {
     //     `RESTART_BACKOFF_DURATION = 1 s`, so the alloc stays
     //     mid-backoff for the rest of the test.
     let setup_target = target.clone();
-    let workload_id = job.id.clone();
+    let workload_id = service.id.clone();
     let mut warm_up_ticks = 0_u64;
     while warm_up_ticks < 30 {
         let now = clock.now();
@@ -785,9 +779,8 @@ async fn stop_after_failed_alloc_drains_broker() {
     //     Service-kind RestartAllocation dual-emits a `service-lifecycle`
     //     EnqueueEvaluation (Shape C) that is still pending when the
     //     stop snapshot is taken; the post-stop ticks drain it exactly
-    //     once (the intent is a `WorkloadIntent::Job`, so the
-    //     service-lifecycle hydrate is an empty Service state → 0 actions
-    //     → no re-enqueue). ADR-0067 D5b raises it again from 3 to 4: the
+    //     once (`service-lifecycle` is not registered in this test's
+    //     runtime, so its drain is a no-op dispatch → no re-enqueue). ADR-0067 D5b raises it again from 3 to 4: the
     //     same alloc-mutating tick now ALSO emits a `svid-lifecycle`
     //     EnqueueEvaluation (ungated by kind), pending at the stop
     //     snapshot, drained exactly once post-stop. `svid-lifecycle` is
@@ -927,7 +920,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
     // --- Preload a Job that the SimDriver will reject — this drives
     //     the alloc into Failed and exercises the restart-with-backoff
     //     branch where `WorkloadLifecycleView` accumulates state.
-    let job = Job::from_submit(JobSpecInput {
+    let service = Service::from_submit(ServiceSpecInput {
         id: "payments".to_string(),
         replicas: 1,
         resources: ResourcesInput {
@@ -942,18 +935,17 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+        listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
     })
-    .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let workload_key = IntentKey::for_workload(&job.id);
-    state.store.put(workload_key.as_bytes(), archived.as_ref()).await.expect("put job");
+    .expect("valid service spec");
+    declare_workload(&*state.store, &WorkloadIntent::Service(service.clone())).await;
 
-    // NOTE: no workload-kind discriminator persisted — the kind defaults
-    // to Service (see the note in `stop_after_failed_alloc_drains_broker`
-    // above), giving the alloc the restart-on-failure semantics this
-    // warm-up depends on.
+    // Declared as a Service (see the note in
+    // `stop_after_failed_alloc_drains_broker` above), giving the alloc the
+    // restart-on-failure semantics this warm-up depends on.
 
     // --- Submit the seed evaluation.
     let target = TargetResource::new("workload/payments").expect("valid target");
@@ -972,7 +964,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
     //     above. Logical time advances by 100 ms per tick — well below
     //     `RESTART_BACKOFF_DURATION = 1 s`, so the alloc stays mid-backoff
     //     across the warm-up.
-    let workload_id = job.id.clone();
+    let workload_id = service.id.clone();
     let mut warm_up_ticks = 0_u64;
     while warm_up_ticks < 30 {
         let now = sim_clock.now();
@@ -1071,10 +1063,18 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
         Resources { cpu: CpuQuantity::from_millis(100), memory: ByteSize::new(256 * 1024 * 1024) }; // type used by job spec
     nodes.insert(local_node.id.clone(), local_node);
 
+    // The Job-shaped projection of the declared Service, as hydrate-desired
+    // builds it (field-for-field over id, replicas, resources, driver).
+    let job = Job {
+        id: service.id.clone(),
+        replicas: service.replicas,
+        resources: service.resources,
+        driver: service.driver.clone(),
+    };
     let desired = AnyState::WorkloadLifecycle(WorkloadLifecycleState {
         current_startup_probe: None,
         workload_id: WorkloadId::new("payments").expect("valid WorkloadId"),
-        job: Some(job.clone()),
+        job: Some(job),
         desired_to_stop: false,
         generation: 0,
         nodes: nodes.clone(),
@@ -1269,7 +1269,7 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
     crate::acceptance::vm_dispatch::start_shared_mtls_owner(&state).await;
 
     // Seed Job (intent) so hydrate_desired returns Some(job).
-    let job = Job::from_submit(JobSpecInput {
+    let service = Service::from_submit(ServiceSpecInput {
         id: "payments".to_string(),
         replicas: 1,
         resources: ResourcesInput {
@@ -1284,13 +1284,13 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+        listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
     })
-    .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    .expect("valid service spec");
+    declare_workload(&*state.store, &WorkloadIntent::Service(service.clone())).await;
 
     // Seed Failed alloc (observation) so hydrate_actual sees a Failed
     // alloc that needs restarting.
@@ -1316,7 +1316,7 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
     };
     let alloc_row = AllocStatusRow {
         alloc_id: alloc_id.clone(),
-        workload_id: job.id.clone(),
+        workload_id: service.id.clone(),
         node_id: writer.clone(),
         state: AllocState::Failed,
         updated_at: LogicalTimestamp { counter: 1, writer: writer.clone() },

@@ -38,14 +38,14 @@ use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, Service, WorkloadIntent,
-    WorkloadKind,
+    DriverInput, Job, JobSpecInput, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::observation::probe_result_row::{
     ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus,
 };
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore,
@@ -160,22 +160,7 @@ async fn install_service(state: &AppState) -> Service {
         )],
     };
     let svc = Service::from_submit(spec).expect("Service::from_submit");
-    let id = WorkloadId::new(SERVICE_ID).expect("valid workload id");
-    let archived =
-        WorkloadIntent::Service(svc.clone()).archive_for_store().expect("rkyv archive Service");
-    state
-        .store
-        .put(IntentKey::for_workload(&id).as_bytes(), archived.as_ref())
-        .await
-        .expect("IntentStore put Service");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(&id).as_bytes(),
-            &[WorkloadKind::Service.discriminator_byte()],
-        )
-        .await
-        .expect("IntentStore put kind");
+    declare_workload(&*state.store, &WorkloadIntent::Service(svc.clone())).await;
     svc
 }
 
@@ -198,20 +183,7 @@ async fn install_job(state: &AppState) -> Job {
         }),
     })
     .expect("Job::from_submit");
-    let archived = WorkloadIntent::Job(job.clone()).archive_for_store().expect("rkyv archive Job");
-    state
-        .store
-        .put(IntentKey::for_workload(&job.id).as_bytes(), archived.as_ref())
-        .await
-        .expect("IntentStore put Job");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(&job.id).as_bytes(),
-            &[WorkloadKind::Job.discriminator_byte()],
-        )
-        .await
-        .expect("IntentStore put kind");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
     job
 }
 

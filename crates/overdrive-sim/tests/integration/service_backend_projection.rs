@@ -52,6 +52,7 @@ use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::id::{AllocationId, MeshServiceName, NodeId, ServiceId, ServiceVip};
 use overdrive_core::observation::{ProbeIdx, ProbeRole};
 use overdrive_core::reconcilers::{Action, ReconcilerName, TargetResource, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, Resources,
@@ -292,7 +293,6 @@ impl World {
         let declared = svc.listeners.clone();
         let name = MeshServiceName::new(&format!("{WORKLOAD}.svc.overdrive.local")).unwrap();
         let frontend = state.frontend_addr_allocator.assign(&name).unwrap();
-        let key = IntentKey::for_workload(&svc.id);
         let intent = WorkloadIntent::Service(svc);
         let mut listeners = Vec::new();
         let assigned_vip = if allocate {
@@ -318,8 +318,7 @@ impl World {
         } else {
             None
         };
-        let bytes = intent.archive_for_store().unwrap();
-        state.store.put(key.as_bytes(), bytes.as_ref()).await.unwrap();
+        declare_workload(&*state.store, &intent).await;
         *state.listener_facts.lock().await = ListenerFactStore::rebuild_from_intent(
             &state.store,
             &state.intent_redb_path,

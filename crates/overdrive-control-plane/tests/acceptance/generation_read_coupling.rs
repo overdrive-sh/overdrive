@@ -58,10 +58,11 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent, WorkloadKind,
+    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent,
 };
 use overdrive_core::id::{NodeId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::{IntentStore, TxnOp, TxnOutcome};
@@ -157,20 +158,7 @@ async fn reconciler_observes_generation_written_at_for_workload_generation_key()
         }),
     })
     .expect("valid job spec");
-    let archived = WorkloadIntent::Job(job).archive_for_store().expect("rkyv archive");
-    state
-        .store
-        .put(IntentKey::for_workload(&workload_id).as_bytes(), archived.as_ref())
-        .await
-        .expect("seed job aggregate");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(&workload_id).as_bytes(),
-            &[WorkloadKind::Job.discriminator_byte()],
-        )
-        .await
-        .expect("seed workload kind");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
 
     // AND the desired-run generation bumped to 1 through the production
     // write contract — one atomic `IncrementU64` at the constructor key,

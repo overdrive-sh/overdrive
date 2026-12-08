@@ -26,7 +26,7 @@ use overdrive_control_plane::reconciler_runtime::{
 use overdrive_control_plane::worker::exit_observer;
 use overdrive_control_plane::{AppState, service_lifecycle, workload_lifecycle};
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
-use overdrive_core::aggregate::{DriverInput, IntentKey, ResourcesInput, Service, WorkloadIntent};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, WorkloadIntent};
 use overdrive_core::api::{ListenerInput, ServiceSpecInput};
 use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::guest_transport::GUEST_NODE_PREFIX;
@@ -35,6 +35,7 @@ use overdrive_core::observation::{
     ProbeIdx, ProbeResultRow, ProbeRole, ProbeRunSeq, ProbeStatus, SameStatusRuns,
 };
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -144,9 +145,7 @@ async fn drive(seed: u64) {
     })
     .unwrap();
     let intent = WorkloadIntent::Service(svc.clone());
-    let key = IntentKey::for_workload(&svc.id);
-    let bytes = intent.archive_for_store().unwrap();
-    state.store.put(key.as_bytes(), bytes.as_ref()).await.unwrap();
+    declare_workload(&*state.store, &intent).await;
     // The VIP the Service's listener is published behind, through the production allocator.
     let vip = {
         let digest = intent.spec_digest().expect("spec digest");

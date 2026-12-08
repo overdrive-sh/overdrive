@@ -35,8 +35,7 @@ use axum::http::{Request, StatusCode, Version, header};
 use axum::response::Response;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, Service, VmInput, WorkloadIntent,
-    WorkloadKind,
+    DriverInput, Job, JobSpecInput, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::byte_size::ByteSize;
@@ -46,6 +45,7 @@ use overdrive_core::guest_transport::wire::{
     ControlMessage, FlowRefusal, GUEST_DIAL_PAIRING_DEADLINE, KernelErrno,
 };
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -164,9 +164,7 @@ pub(crate) async fn seed_service(f: &Fixture, id: &str, ports: &[u16]) {
         liveness_probes: vec![],
     })
     .expect("a valid service spec");
-    let archived = WorkloadIntent::Service(service).archive_for_store().expect("archive");
-    let key = IntentKey::for_workload(&WorkloadId::new(id).expect("workload id"));
-    f.state.store.put(key.as_bytes(), archived.as_ref()).await.expect("seed the service");
+    declare_workload(&*f.state.store, &WorkloadIntent::Service(service)).await;
 }
 
 pub(crate) async fn seed_job(f: &Fixture, id: &str) {
@@ -177,9 +175,7 @@ pub(crate) async fn seed_job(f: &Fixture, id: &str) {
         driver: DriverInput::Vm(vm_input()),
     })
     .expect("a valid job spec");
-    let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive");
-    let key = IntentKey::for_workload(&WorkloadId::new(id).expect("workload id"));
-    f.state.store.put(key.as_bytes(), archived.as_ref()).await.expect("seed the job");
+    declare_workload(&*f.state.store, &WorkloadIntent::Job(job)).await;
 }
 
 pub(crate) async fn seed_row(

@@ -39,9 +39,7 @@ use overdrive_control_plane::reconciler_runtime::{
 use overdrive_control_plane::streaming::{ServiceSubmitEvent, build_service_accepted};
 use overdrive_control_plane::{AppState, service_lifecycle, workload_lifecycle};
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
-use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
-};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::guest_transport::dial::GuestDialError;
@@ -52,6 +50,7 @@ use overdrive_core::guest_transport::{
 use overdrive_core::id::{AllocationId, NodeId, ServiceId, ServiceVip, SpiffeId, WorkloadId};
 use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::Backend;
 use overdrive_core::traits::driver::{Driver, DriverType, ExitEvent, ExitKind, OomFacts};
@@ -217,18 +216,7 @@ impl RestartWorld {
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
         let workload = WorkloadId::new(WORKLOAD).expect("workload id");
         let intent = intent_of(shape);
-        let archived = intent.archive_for_store().expect("rkyv archive");
-        store
-            .put(IntentKey::for_workload(&workload).as_bytes(), archived.as_ref())
-            .await
-            .expect("put intent");
-        store
-            .put(
-                IntentKey::for_workload_kind(&workload).as_bytes(),
-                &[WorkloadKind::Service.discriminator_byte()],
-            )
-            .await
-            .expect("put kind");
+        declare_workload(&*store, &intent).await;
 
         let node = NodeId::new("local").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node, SEED));

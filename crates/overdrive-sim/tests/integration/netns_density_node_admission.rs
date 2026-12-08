@@ -179,7 +179,6 @@ use overdrive_control_plane::worker::exit_observer;
 use overdrive_control_plane::{AppState, workload_lifecycle};
 use overdrive_core::aggregate::{
     DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, Service, VmInput, WorkloadIntent,
-    WorkloadKind,
 };
 use overdrive_core::api::{ListenerInput, ServiceSpecInput};
 use overdrive_core::guest_network::{
@@ -191,10 +190,11 @@ use overdrive_core::guest_transport::dial::{
 };
 use overdrive_core::id::{AllocationId, MeshServiceName, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::IdentityRead;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{DriverType, ExitKind};
-use overdrive_core::traits::intent_store::{IntentStore, PutOutcome, TxnOp};
+use overdrive_core::traits::intent_store::{IntentStore, TxnOp};
 use overdrive_core::traits::mtls_enforcement::{MtlsEnforcement, MtlsLimits};
 use overdrive_core::traits::mtls_resolve::{MtlsResolution, MtlsResolve};
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationStore};
@@ -1062,24 +1062,7 @@ impl SimNode {
             }),
         })
         .expect("valid job spec");
-        let archived =
-            WorkloadIntent::Job(job.clone()).archive_for_store().expect("archive workload intent");
-        let key = IntentKey::for_workload(&job.id);
-        let outcome = self
-            .state
-            .store
-            .put_if_absent(key.as_bytes(), archived.as_ref())
-            .await
-            .expect("intent write");
-        if !matches!(outcome, PutOutcome::Inserted) {
-            self.harness_failure(&format!("workload {workload} was not fresh"));
-        }
-        let kind_key = IntentKey::for_workload_kind(&job.id);
-        self.state
-            .store
-            .put(kind_key.as_bytes(), &[WorkloadKind::Job.discriminator_byte()])
-            .await
-            .expect("kind write");
+        declare_workload(&*self.state.store, &WorkloadIntent::Job(job)).await;
     }
 
     /// Store and allocator effects of `handlers::submit_workload` for a fresh
@@ -1110,7 +1093,6 @@ impl SimNode {
         })
         .expect("valid service spec");
         let intent = WorkloadIntent::Service(service.clone());
-        let archived = intent.archive_for_store().expect("archive workload intent");
         let digest = intent.spec_digest().expect("spec digest");
         if let Ok(name) =
             MeshServiceName::new(&format!("{}.{}", service.id.as_str(), MeshServiceName::SUFFIX))
@@ -1121,22 +1103,7 @@ impl SimNode {
             let mut guard = self.state.allocator.lock().await;
             guard.allocate(*digest.as_bytes()).await.expect("service vip")
         };
-        let key = IntentKey::for_workload(&service.id);
-        let outcome = self
-            .state
-            .store
-            .put_if_absent(key.as_bytes(), archived.as_ref())
-            .await
-            .expect("intent write");
-        if !matches!(outcome, PutOutcome::Inserted) {
-            self.harness_failure(&format!("service {workload} was not fresh"));
-        }
-        let kind_key = IntentKey::for_workload_kind(&service.id);
-        self.state
-            .store
-            .put(kind_key.as_bytes(), &[WorkloadKind::Service.discriminator_byte()])
-            .await
-            .expect("kind write");
+        declare_workload(&*self.state.store, &intent).await;
         let mut facts = self.state.listener_facts.lock().await;
         facts.upsert(service.id.clone(), &vip, &service.listeners);
         drop(facts);

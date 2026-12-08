@@ -155,6 +155,7 @@ fn status_fixture(kind: WorkloadKind, spec_digest: &str) -> WorkloadDescribeOutp
         probe_results: vec![],
         capacity_wait: None,
         volume: None,
+        lifecycle: None,
     };
     WorkloadDescribeOutput {
         workload_id: "test-wl".to_string(),

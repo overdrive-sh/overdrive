@@ -356,16 +356,15 @@ impl GuestStreamDial for ScriptedDial {
                 tokio::time::sleep(*delay).await;
                 let (host, guest) = tokio::io::duplex(64 * 1024);
                 *self.guest.lock() = Some(guest);
-                let io =
-                    PipeIo {
-                        pipe: host,
-                        end: None,
-                        shut: false,
-                        hold: Arc::new(PipeHold {
-                            record: Arc::clone(&self.record),
-                            host_shut: std::sync::atomic::AtomicBool::new(false),
-                        }),
-                    };
+                let io = PipeIo {
+                    pipe: host,
+                    end: None,
+                    shut: false,
+                    hold: Arc::new(PipeHold {
+                        record: Arc::clone(&self.record),
+                        host_shut: std::sync::atomic::AtomicBool::new(false),
+                    }),
+                };
                 Ok(GuestStream::new(target, Box::new(io)))
             }
         }

@@ -612,6 +612,13 @@ components:
             description: |-
               Workload-kind discriminator per ADR-0047 §1 / step 02-02 [D4].
               The CLI render layer branches on this field.
+        lifecycle:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/WorkloadLifecycleBody'
+            description: |-
+              The workload's lifecycle, read from its head. Absent from a
+              response whose server predates the lifecycle record.
         listeners:
           type: array
           items:
@@ -2934,6 +2941,16 @@ components:
       enum:
       - ca
       - audit
+    TeardownStage:
+      type: string
+      description: |-
+        A stage of a workload's teardown that has not yet finished. Declared in
+        the order every `remaining` list renders them.
+      enum:
+      - ending_allocations
+      - purging_service
+      - releasing_addresses
+      - erasing_volume
     TerminalCondition:
       oneOf:
       - type: object
@@ -4308,6 +4325,50 @@ components:
       - Service
       - Job
       - Schedule
+    WorkloadLifecycleBody:
+      oneOf:
+      - type: object
+        description: The workload is declared and not being deleted.
+        required:
+        - state
+        properties:
+          state:
+            type: string
+            enum:
+            - declared
+      - type: object
+        description: A delete was accepted and teardown has not finished.
+        required:
+        - requested_at
+        - volumes
+        - remaining
+        - state
+        properties:
+          remaining:
+            type: array
+            items:
+              $ref: '#/components/schemas/TeardownStage'
+          requested_at:
+            type: string
+          state:
+            type: string
+            enum:
+            - deleting
+          volumes:
+            type: boolean
+      - type: object
+        description: The delete finished.
+        required:
+        - deleted_at
+        - state
+        properties:
+          deleted_at:
+            type: string
+          state:
+            type: string
+            enum:
+            - deleted
+      description: A workload's lifecycle as the alloc-status response reports it.
 tags:
 - name: workloads
   description: Workload lifecycle endpoints

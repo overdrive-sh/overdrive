@@ -49,13 +49,13 @@ use overdrive_control_plane::reconciler_runtime::{
 use overdrive_control_plane::{AppState, noop_heartbeat, svid_lifecycle};
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, VmInput, WorkloadIntent,
-    WorkloadKind,
+    DriverInput, Job, JobSpecInput, ResourcesInput, VmInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::ca::issue_failure::{SvidIssueFailure, SvidIssueFailureCause};
 use overdrive_core::eval_broker::{Evaluation, EvaluationEligibility};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::ca::{
     Ca, CaError, IntermediateHandle, RootCaHandle, SvidMaterial, SvidRequest, TrustBundle,
 };
@@ -246,21 +246,7 @@ impl World {
             }),
         })
         .expect("Job::from_submit");
-        let archived =
-            WorkloadIntent::Job(job.clone()).archive_for_store().expect("archive the Job");
-        state
-            .store
-            .put(IntentKey::for_workload(&job.id).as_bytes(), archived.as_ref())
-            .await
-            .expect("persist the Job");
-        state
-            .store
-            .put(
-                IntentKey::for_workload_kind(&job.id).as_bytes(),
-                &[WorkloadKind::Job.discriminator_byte()],
-            )
-            .await
-            .expect("persist the Job kind");
+        declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
         let alloc = aid("payments-0");
         state

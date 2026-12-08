@@ -137,7 +137,6 @@ async fn describe_returns_the_spec_while_deleting_and_not_found_once_deleted() {
 /// Then the answer carries `lifecycle.state = declared`.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "alloc-status must carry a declared lifecycle")]
 async fn alloc_status_of_a_declared_workload_carries_the_declared_lifecycle() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

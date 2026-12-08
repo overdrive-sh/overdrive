@@ -28,10 +28,9 @@ use overdrive_control_plane::handlers::{AllocStatusQuery, alloc_status};
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::TransitionReason;
 use overdrive_core::UnixInstant;
-use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadKind,
-};
+use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput, WorkloadKind};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore,
@@ -106,11 +105,8 @@ async fn install_workload(state: &AppState) -> WorkloadId {
         }),
     })
     .expect("a valid spec");
-    let key = IntentKey::for_workload(&job.id);
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("archive");
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("intent put");
+    declare_workload(&*state.store, &overdrive_core::aggregate::WorkloadIntent::Job(job.clone()))
+        .await;
     job.id
 }
 

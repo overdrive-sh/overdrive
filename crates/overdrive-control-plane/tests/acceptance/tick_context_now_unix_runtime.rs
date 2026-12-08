@@ -33,10 +33,11 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use overdrive_control_plane::reconciler_runtime::{ReconcilerRuntime, run_convergence_tick};
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput};
 use overdrive_core::eval_broker::Evaluation;
 use overdrive_core::id::NodeId;
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::ObservationStore;
@@ -172,11 +173,8 @@ async fn run_convergence_tick_populates_now_unix_from_state_clock() {
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &overdrive_core::aggregate::WorkloadIntent::Job(job.clone()))
+        .await;
 
     let calls_before = probe.unix_now_call_count();
     let now = probe.now();

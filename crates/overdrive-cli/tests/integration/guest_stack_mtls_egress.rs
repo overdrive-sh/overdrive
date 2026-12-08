@@ -1519,6 +1519,7 @@ async fn genuine_pre_change_contract(
             probe_results: Vec::new(),
             capacity_wait: None,
             volume: None,
+            lifecycle: None,
         },
     }
 }

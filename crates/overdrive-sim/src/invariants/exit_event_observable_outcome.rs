@@ -102,11 +102,10 @@ use overdrive_control_plane::reconciler_runtime::{
 use overdrive_control_plane::worker::exit_observer;
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
 use overdrive_core::TransitionReason;
-use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, VmInput,
-};
+use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput, VmInput};
 use overdrive_core::id::{AllocationId, NodeId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType, ExitKind};
 use overdrive_core::traits::observation_store::{
     AllocState, ObservationStore, ObservationStoreError,
@@ -535,17 +534,7 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
         }),
     })
     .map_err(|e| format!("valid job spec: {e:?}"))?;
-    // Per ADR-0050 single-cut migration: wrap into the kind-agnostic
-    // `WorkloadIntent` aggregate before archival; persist at
-    // `workloads/<id>` keying.
-    let intent = overdrive_core::aggregate::WorkloadIntent::Job(job.clone());
-    let archived = intent.archive_for_store().map_err(|e| format!("rkyv archive: {e:?}"))?;
-    let key = IntentKey::for_workload(&job.id);
-    state
-        .store
-        .put(key.as_bytes(), archived.as_ref())
-        .await
-        .map_err(|e| format!("put job: {e:?}"))?;
+    declare_workload(&*state.store, &overdrive_core::aggregate::WorkloadIntent::Job(job)).await;
 
     let target = TargetResource::new("workload/exit-event-observable-outcome")
         .map_err(|e| format!("valid target: {e:?}"))?;

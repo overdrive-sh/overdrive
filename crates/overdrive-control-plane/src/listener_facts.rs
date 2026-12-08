@@ -357,12 +357,11 @@ mod tests {
     use std::str::FromStr;
     use std::sync::Arc;
 
-    use overdrive_core::aggregate::{
-        DriverInput, IntentKey, Listener, ResourcesInput, WorkloadIntent, WorkloadKind,
-    };
+    use overdrive_core::aggregate::{DriverInput, Listener, ResourcesInput, WorkloadIntent};
     use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
     use overdrive_core::dataplane::backend_key::Proto;
     use overdrive_core::id::{NodeId, ServiceId, ServiceVip, WorkloadId};
+    use overdrive_core::testing::workload::declare_workload;
     use overdrive_core::traits::intent_store::IntentStore;
     use overdrive_core::traits::observation_store::{ListenerRow, ObservationStore};
     use overdrive_sim::adapters::clock::SimClock;
@@ -491,13 +490,7 @@ mod tests {
             liveness_probes: vec![],
         })
         .expect("valid service spec");
-        persist_intent_and_kind(
-            state,
-            WorkloadIntent::Service(svc.clone()),
-            &svc.id,
-            WorkloadKind::Service,
-        )
-        .await;
+        declare_workload(&*state.store, &WorkloadIntent::Service(svc.clone())).await;
 
         let digest = WorkloadIntent::Service(svc).spec_digest().expect("spec_digest");
         let bytes: [u8; 32] = *digest.as_bytes();
@@ -528,21 +521,7 @@ mod tests {
                 }),
             })
             .expect("valid job spec");
-        let wid = job.id.clone();
-        persist_intent_and_kind(state, WorkloadIntent::Job(job), &wid, WorkloadKind::Job).await;
-    }
-
-    async fn persist_intent_and_kind(
-        state: &AppState,
-        intent: WorkloadIntent,
-        id: &WorkloadId,
-        kind: WorkloadKind,
-    ) {
-        let key = IntentKey::for_workload(id);
-        let archived = intent.archive_for_store().expect("rkyv archive");
-        state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put intent");
-        let kind_key = IntentKey::for_workload_kind(id);
-        state.store.put(kind_key.as_bytes(), &[kind.discriminator_byte()]).await.expect("put kind");
+        declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
     }
 
     // -----------------------------------------------------------------
@@ -828,14 +807,7 @@ mod tests {
                 liveness_probes: vec![],
             })
             .expect("valid service");
-            let wid = svc.id.clone();
-            persist_intent_and_kind(
-                &state,
-                WorkloadIntent::Service(svc),
-                &wid,
-                WorkloadKind::Service,
-            )
-            .await;
+            declare_workload(&*state.store, &WorkloadIntent::Service(svc)).await;
         }
         // (c) Job intent → contributes nothing.
         persist_job(&state, "batch").await;
@@ -1171,14 +1143,7 @@ mod tests {
                 liveness_probes: vec![],
             })
             .expect("valid service");
-            let wid = svc.id.clone();
-            persist_intent_and_kind(
-                &state,
-                WorkloadIntent::Service(svc.clone()),
-                &wid,
-                WorkloadKind::Service,
-            )
-            .await;
+            let wid = declare_workload(&*state.store, &WorkloadIntent::Service(svc.clone())).await;
             let digest = WorkloadIntent::Service(svc.clone()).spec_digest().expect("digest");
             let bytes: [u8; 32] = *digest.as_bytes();
             let mut guard = state.allocator.lock().await;

@@ -85,7 +85,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
+    DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::ca::issue_failure::SvidIssueFailure;
@@ -104,6 +104,7 @@ use overdrive_core::public_ingress::{
     GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
 };
 use overdrive_core::reconcilers::{Action, ReconcilerName, TargetResource, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::IdentityRead;
 use overdrive_core::traits::ca::{
     Ca, CaError, IntermediateHandle, RootCaHandle, SvidMaterial, SvidRequest, TrustBundle,
@@ -929,22 +930,7 @@ impl Rig {
             liveness_probes: Vec::new(),
         })
         .expect("valid service spec");
-        let id = service.id.clone();
-        let archived =
-            WorkloadIntent::Service(service).archive_for_store().expect("archive the service");
-        self.state
-            .store
-            .put(IntentKey::for_workload(&id).as_bytes(), archived.as_ref())
-            .await
-            .expect("put the service intent");
-        self.state
-            .store
-            .put(
-                IntentKey::for_workload_kind(&id).as_bytes(),
-                &[WorkloadKind::Service.discriminator_byte()],
-            )
-            .await
-            .expect("put the workload kind");
+        declare_workload(&*self.state.store, &WorkloadIntent::Service(service)).await;
     }
 }
 
@@ -2262,26 +2248,7 @@ impl Rig {
                 }),
             })
             .expect("valid job spec");
-        let id = job.id.clone();
-        let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive the job");
-        self.state
-            .store
-            .put(IntentKey::for_workload(&id).as_bytes(), archived.as_ref())
-            .await
-            .expect("put the job intent");
-        // The production submit path writes the kind sentinel once, beside the
-        // intent (`handlers.rs`, `submit_workload`: `IntentKey::for_workload_kind`
-        // put of `workload_kind.discriminator_byte()` after `put_if_absent`
-        // returns `Inserted`). A workload with no sentinel is not a Job to
-        // production, so the fixture writes it exactly as submit does.
-        self.state
-            .store
-            .put(
-                IntentKey::for_workload_kind(&id).as_bytes(),
-                &[WorkloadKind::Job.discriminator_byte()],
-            )
-            .await
-            .expect("put the workload kind");
+        declare_workload(&*self.state.store, &WorkloadIntent::Job(job)).await;
     }
 }
 

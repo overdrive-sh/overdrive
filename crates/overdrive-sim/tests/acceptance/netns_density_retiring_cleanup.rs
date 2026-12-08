@@ -116,7 +116,7 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_control_plane::{AppState, workload_lifecycle};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
+    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent,
 };
 use overdrive_core::api::{ListenerInput, ServiceSpecInput};
 use overdrive_core::guest_network::{
@@ -124,9 +124,10 @@ use overdrive_core::guest_network::{
 };
 use overdrive_core::id::{AllocationId, MeshServiceName, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
-use overdrive_core::traits::intent_store::{IntentStore, PutOutcome};
+use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::mtls_enforcement::MtlsLimits;
 use overdrive_core::traits::mtls_resolve::MtlsResolution;
 use overdrive_core::traits::observation_store::ObservationStore;
@@ -730,7 +731,6 @@ impl Fixture {
         })
         .setup(self.seed, "valid service spec");
         let intent = WorkloadIntent::Service(service.clone());
-        let archived = intent.archive_for_store().setup(self.seed, "archive workload intent");
         let digest = intent.spec_digest().setup(self.seed, "spec digest");
         if let Ok(name) =
             MeshServiceName::new(&format!("{}.{}", service.id.as_str(), MeshServiceName::SUFFIX))
@@ -741,22 +741,7 @@ impl Fixture {
             let mut guard = self.state.allocator.lock().await;
             guard.allocate(*digest.as_bytes()).await.setup(self.seed, "service vip")
         };
-        let key = IntentKey::for_workload(&service.id);
-        let outcome = self
-            .state
-            .store
-            .put_if_absent(key.as_bytes(), archived.as_ref())
-            .await
-            .setup(self.seed, "intent write");
-        if !matches!(outcome, PutOutcome::Inserted) {
-            self.harness_failure(&format!("service {workload} was not fresh"));
-        }
-        let kind_key = IntentKey::for_workload_kind(&service.id);
-        self.state
-            .store
-            .put(kind_key.as_bytes(), &[WorkloadKind::Service.discriminator_byte()])
-            .await
-            .setup(self.seed, "kind write");
+        declare_workload(&*self.state.store, &intent).await;
         self.state.listener_facts.lock().await.upsert(service.id.clone(), &vip, &service.listeners);
         self.note(format!("operator deploys service {workload}"));
     }

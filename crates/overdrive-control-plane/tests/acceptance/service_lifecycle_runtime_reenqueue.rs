@@ -33,13 +33,14 @@ use overdrive_control_plane::reconciler_runtime::{ReconcilerRuntime, run_converg
 use overdrive_control_plane::{AppState, service_lifecycle, workload_lifecycle};
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
+    DriverInput, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::eval_broker::Evaluation;
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -128,22 +129,7 @@ fn startup_probe(port: u16) -> ProbeDescriptor {
 }
 
 async fn persist_service(state: &AppState, svc: &Service) {
-    let w = svc.id.clone();
-    let intent = WorkloadIntent::Service(svc.clone());
-    let archived = intent.archive_for_store().expect("rkyv archive");
-    state
-        .store
-        .put(IntentKey::for_workload(&w).as_bytes(), archived.as_ref())
-        .await
-        .expect("put service intent");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(&w).as_bytes(),
-            &[WorkloadKind::Service.discriminator_byte()],
-        )
-        .await
-        .expect("put workload kind");
+    declare_workload(&*state.store, &WorkloadIntent::Service(svc.clone())).await;
 }
 
 async fn write_running_alloc(state: &AppState, w: &WorkloadId, a: &AllocationId) {

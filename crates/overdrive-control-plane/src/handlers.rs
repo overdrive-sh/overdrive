@@ -910,10 +910,7 @@ const GUARDED_TRANSITION_ATTEMPTS: usize = 2;
 
 /// The head bytes of a declared `id`, to lead a transition's `Require`.
 /// An id with no head was never declared: 404 with `resource = workloads/<id>`.
-async fn read_declared_head(
-    state: &AppState,
-    id: &WorkloadId,
-) -> Result<Bytes, ControlPlaneError> {
+async fn read_declared_head(state: &AppState, id: &WorkloadId) -> Result<Bytes, ControlPlaneError> {
     let head_key = IntentKey::for_workload_head(id);
     let Some(head_bytes) = state.store.get(head_key.as_bytes()).await? else {
         return Err(ControlPlaneError::NotFound {
@@ -1006,10 +1003,7 @@ pub async fn stop_workload(
                     key: Bytes::copy_from_slice(head_key.as_bytes()),
                     expected: Some(head_bytes),
                 },
-                TxnOp::Require {
-                    key: Bytes::copy_from_slice(stop_key.as_bytes()),
-                    expected: None,
-                },
+                TxnOp::Require { key: Bytes::copy_from_slice(stop_key.as_bytes()), expected: None },
                 TxnOp::Put {
                     key: Bytes::copy_from_slice(stop_key.as_bytes()),
                     value: Bytes::new(),
@@ -1239,6 +1233,10 @@ pub async fn alloc_status(
         field: Some("job".to_owned()),
     })?;
 
+    // The head answers whether the id was ever declared (404 if not) and
+    // names its lifecycle; only a Declared head is readable here.
+    read_declared_head(&state, &workload_id).await?;
+
     // Read the workload aggregate — 404 if absent.
     let key = IntentKey::for_workload(&workload_id);
     let bytes = state
@@ -1457,6 +1455,7 @@ pub async fn alloc_status(
         probe_results,
         capacity_wait,
         volume: declared_volume(&intent),
+        lifecycle: Some(api::WorkloadLifecycleBody::Declared),
     }))
 }
 

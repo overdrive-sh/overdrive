@@ -39,7 +39,7 @@ use std::time::Duration;
 use overdrive_control_plane::AppState;
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Listener, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
+    DriverInput, IntentKey, Listener, ResourcesInput, Service, WorkloadIntent,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::dataplane::backend_key::Proto;
@@ -48,6 +48,7 @@ use overdrive_core::id::{
 };
 use overdrive_core::identity::HeldSvidFacts;
 use overdrive_core::reconcilers::{Action, HydrationContext, TargetResource, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::dataplane::Backend;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -212,15 +213,7 @@ async fn persist_and_allocate(
 ) -> ServiceVip {
     let svc = service_intent(workload, listeners);
     let intent = WorkloadIntent::Service(svc.clone());
-    let key = IntentKey::for_workload(&svc.id);
-    let archived = intent.archive_for_store().expect("rkyv archive");
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put intent");
-    let kind_key = IntentKey::for_workload_kind(&svc.id);
-    state
-        .store
-        .put(kind_key.as_bytes(), &[WorkloadKind::Service.discriminator_byte()])
-        .await
-        .expect("put kind");
+    declare_workload(&*state.store, &intent).await;
 
     let digest = intent.spec_digest().expect("spec_digest");
     let bytes: [u8; 32] = *digest.as_bytes();

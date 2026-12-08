@@ -59,10 +59,11 @@ use overdrive_control_plane::handlers::submit_workload;
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, JobSpecInput, ResourcesInput, Service, WorkloadIntent,
+    DriverInput, JobSpecInput, ResourcesInput, Service, WorkloadIntent,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::id::{MeshServiceName, NameAnswer, NodeId, ServiceId, SpiffeId};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::dataplane::Backend;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -186,20 +187,13 @@ fn job_name(id: &str) -> MeshServiceName {
 }
 
 /// Seed the intent store with a declared Service (as a prior boot's
-/// `submit_workload` left it): write the `WorkloadIntent::Service` envelope at
-/// `IntentKey::for_workload(<id>)`. Does NOT touch the allocator — that is the
-/// rebuild's job.
+/// `submit_workload` left it): declare the `WorkloadIntent::Service` (body, kind,
+/// revision and head). Does NOT touch the allocator — that is the rebuild's job.
 async fn seed_declared_service(store: &Arc<dyn IntentStore>, id: &str) {
     let service =
         Service::from_submit(service_spec(id, vec![(8080, "tcp")])).expect("valid service spec");
     let intent = WorkloadIntent::Service(service);
-    let archived = intent.archive_for_store().expect("archive Service intent");
-    let key = IntentKey::for_workload(&workload_id(id));
-    store.put(key.as_bytes(), archived.as_ref()).await.expect("seed declared Service intent");
-}
-
-fn workload_id(id: &str) -> overdrive_core::id::WorkloadId {
-    overdrive_core::id::WorkloadId::new(id).expect("valid workload id")
+    declare_workload(&**store, &intent).await;
 }
 
 /// Seed a VALID archived `WorkloadIntent::Service` payload at a literal

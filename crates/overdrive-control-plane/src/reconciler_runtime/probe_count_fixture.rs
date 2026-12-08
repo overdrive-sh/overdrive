@@ -60,6 +60,7 @@ use overdrive_core::guest_transport::{
 use overdrive_core::id::{AllocationId, NodeId, ServiceId, ServiceVip, SpiffeId, WorkloadId};
 use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeRunSeq};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, Driver, DriverError, DriverPayload, DriverType,
@@ -372,7 +373,7 @@ impl ProbeWorld {
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
         let workload = WorkloadId::new(WORKLOAD).expect("workload id");
         let intent = service_intent(probes);
-        persist_intent(store.as_ref(), &workload, &intent).await;
+        declare_workload(store.as_ref(), &intent).await;
 
         let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
         let clock = Arc::new(SimClock::new());
@@ -694,35 +695,30 @@ impl ProbeWorld {
             .expect("delete intent");
     }
 
-    /// Persist the workload's intent again (the operator resubmits it).
+    /// Persist the workload's intent again (the operator resubmits it): the body and kind
+    /// rows `delete_intent` removed or left, rewritten in place under the head the original
+    /// declaration wrote.
     pub(super) async fn resubmit_intent(&self) {
-        persist_intent(self.state.store.as_ref(), &self.workload, &service_intent(self.probes))
-            .await;
+        let archived = service_intent(self.probes).archive_for_store().expect("rkyv archive");
+        self.state
+            .store
+            .put(IntentKey::for_workload(&self.workload).as_bytes(), archived.as_ref())
+            .await
+            .expect("put intent");
+        self.state
+            .store
+            .put(
+                IntentKey::for_workload_kind(&self.workload).as_bytes(),
+                &[WorkloadKind::Service.discriminator_byte()],
+            )
+            .await
+            .expect("put kind");
     }
 
     /// The Service intent this world declares.
     pub(super) fn intent(&self) -> WorkloadIntent {
         service_intent(self.probes)
     }
-}
-
-pub(super) async fn persist_intent(
-    store: &dyn IntentStore,
-    workload: &WorkloadId,
-    intent: &WorkloadIntent,
-) {
-    let archived = intent.archive_for_store().expect("rkyv archive");
-    store
-        .put(IntentKey::for_workload(workload).as_bytes(), archived.as_ref())
-        .await
-        .expect("put intent");
-    store
-        .put(
-            IntentKey::for_workload_kind(workload).as_bytes(),
-            &[WorkloadKind::Service.discriminator_byte()],
-        )
-        .await
-        .expect("put kind");
 }
 
 // ---------------------------------------------------------------------

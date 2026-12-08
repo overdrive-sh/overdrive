@@ -26,15 +26,14 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_control_plane::{AppState, service_lifecycle, workload_lifecycle};
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
-use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent,
-};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent};
 use overdrive_core::api::{ListenerInput, ServiceSpecInput};
 use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::guest_transport::GuestCid;
 use overdrive_core::id::{AllocationId, NodeId};
 use overdrive_core::observation::{ProbeIdx, ProbeRole};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{AllocationHandle, Driver, DriverError};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -373,9 +372,7 @@ async fn drive(seed: u64) {
         liveness_probes: vec![],
     })
     .unwrap();
-    let key = IntentKey::for_workload(&svc.id);
-    let bytes = WorkloadIntent::Service(svc).archive_for_store().unwrap();
-    state.store.put(key.as_bytes(), bytes.as_ref()).await.unwrap();
+    declare_workload(&*state.store, &WorkloadIntent::Service(svc)).await;
     let alloc = AllocationId::new("alloc-vm-finalize-ownership-0").unwrap();
     let target = TargetResource::new("workload/vm-finalize-ownership").unwrap();
     let workload = ReconcilerName::new("workload-lifecycle").unwrap();

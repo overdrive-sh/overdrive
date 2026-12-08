@@ -481,12 +481,13 @@ mod service_vm_boot_redrive {
     use overdrive_control_plane::dataplane_config::DataplaneConfig;
     use overdrive_control_plane::{NodeAdapters, ServerConfig, run_server_with_obs_and_driver};
     use overdrive_core::aggregate::{
-        DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
+        DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
     };
     use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
     use overdrive_core::guest_network::GuestNetworkExecWiring;
     use overdrive_core::guest_transport::NodeVsockPortConfig;
     use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+    use overdrive_core::testing::workload::declare_workload;
     use overdrive_core::traits::driver::{Driver, DriverType};
     use overdrive_core::traits::intent_store::IntentStore;
     use overdrive_core::traits::observation_store::{
@@ -556,19 +557,7 @@ mod service_vm_boot_redrive {
                 LocalIntentStore::open(&intent_redb_path)
                     .map_err(|error| format!("seed={seed}: open intent store: {error}"))?,
             );
-            let key = IntentKey::for_workload(&workload_id);
-            let archived = intent
-                .archive_for_store()
-                .map_err(|error| format!("seed={seed}: archive Service intent: {error}"))?;
-            store
-                .put(key.as_bytes(), archived.as_ref())
-                .await
-                .map_err(|error| format!("seed={seed}: persist Service intent: {error}"))?;
-            let kind_key = IntentKey::for_workload_kind(&workload_id);
-            store
-                .put(kind_key.as_bytes(), &[WorkloadKind::Service.discriminator_byte()])
-                .await
-                .map_err(|error| format!("seed={seed}: persist workload kind: {error}"))?;
+            declare_workload(&*store, &intent).await;
             let allocator = overdrive_control_plane::test_default_allocator(
                 Arc::clone(&store) as Arc<dyn IntentStore>
             );

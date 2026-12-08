@@ -575,11 +575,10 @@ mod tests {
     #[tokio::test]
     async fn boot_reclamation_executor_persists_one_platform_claim_and_one_lifecycle_redrive() {
         use overdrive_core::TransitionReason;
-        use overdrive_core::aggregate::{
-            IntentKey, Job, Vm, WorkloadDriver, WorkloadIntent, WorkloadKind,
-        };
+        use overdrive_core::aggregate::{Job, Vm, WorkloadDriver, WorkloadIntent, WorkloadKind};
         use overdrive_core::id::{AllocationId, WorkloadId};
         use overdrive_core::reconcilers::{Action, TargetResource, TickContext};
+        use overdrive_core::testing::workload::declare_workload;
         use overdrive_core::traits::driver::Resources;
         use overdrive_core::traits::observation_store::{
             AllocState, AllocStatusRow, LogicalTimestamp,
@@ -620,10 +619,7 @@ mod tests {
                 nested_virtualization: false,
             }),
         };
-        let intent = WorkloadIntent::Job(job);
-        let key = IntentKey::for_workload(&workload_id);
-        let archived = intent.archive_for_store().expect("rkyv archive");
-        state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put intent");
+        declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
 
         // Seed a NON-TERMINAL AllocStatusRow for `alloc` under
         // `workload_id` — the observation-side surface of the join.
@@ -2107,12 +2103,11 @@ mod launches_lost_with_the_control_plane {
     use std::num::NonZeroU32;
     use std::sync::Arc;
 
-    use overdrive_core::aggregate::{
-        IntentKey, Job, Vm, WorkloadDriver, WorkloadIntent, WorkloadKind,
-    };
+    use overdrive_core::aggregate::{Job, Vm, WorkloadDriver, WorkloadIntent, WorkloadKind};
     use overdrive_core::byte_size::ByteSize;
     use overdrive_core::cpu_quantity::CpuQuantity;
     use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+    use overdrive_core::testing::workload::declare_workload;
     use overdrive_core::traits::driver::{Driver, DriverType, Resources};
     use overdrive_core::traits::guest_attachment_view::GuestAttachmentLease;
     use overdrive_core::traits::intent_store::IntentStore;
@@ -2188,9 +2183,8 @@ mod launches_lost_with_the_control_plane {
 
     /// The Vm-driven Job intent the desired-side join reads.
     async fn put_vm_job(state: &AppState) {
-        let id = WorkloadId::new(WORKLOAD).expect("workload id");
         let job = Job {
-            id: id.clone(),
+            id: WorkloadId::new(WORKLOAD).expect("workload id"),
             replicas: NonZeroU32::new(1).expect("nonzero"),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(500),
@@ -2205,12 +2199,7 @@ mod launches_lost_with_the_control_plane {
                 nested_virtualization: false,
             }),
         };
-        let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive");
-        state
-            .store
-            .put(IntentKey::for_workload(&id).as_bytes(), archived.as_ref())
-            .await
-            .expect("put intent");
+        declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
     }
 
     /// A row of `name` as the shim authors it: `Pending` (before `Vmm::create`,
@@ -2522,15 +2511,14 @@ mod stuck_vm_boot {
 
     use async_trait::async_trait;
     use ipnet::Ipv4Net;
-    use overdrive_core::aggregate::{
-        IntentKey, Job, Vm, WorkloadDriver, WorkloadIntent, WorkloadKind,
-    };
+    use overdrive_core::aggregate::{Job, Vm, WorkloadDriver, WorkloadIntent, WorkloadKind};
     use overdrive_core::byte_size::ByteSize;
     use overdrive_core::cgroup::CgroupPath;
     use overdrive_core::cpu_quantity::CpuQuantity;
     use overdrive_core::guest_transport::{GUEST_CID_BASE, GuestCid};
     use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
     use overdrive_core::reconcilers::{Action, ReconcilerName, TargetResource, TickContext};
+    use overdrive_core::testing::workload::declare_workload;
     use overdrive_core::traits::driver::{Driver, DriverType, Resources};
     use overdrive_core::traits::guest_attachment_view::GuestAttachmentLease;
     use overdrive_core::traits::intent_store::IntentStore;
@@ -2709,9 +2697,8 @@ mod stuck_vm_boot {
 
     /// The Vm-driven Job intent the desired-side join reads.
     async fn put_vm_job(state: &AppState) {
-        let id = WorkloadId::new(WORKLOAD).expect("workload id");
         let job = Job {
-            id: id.clone(),
+            id: WorkloadId::new(WORKLOAD).expect("workload id"),
             replicas: NonZeroU32::new(1).expect("nonzero"),
             resources: Resources {
                 cpu: CpuQuantity::from_millis(500),
@@ -2726,12 +2713,7 @@ mod stuck_vm_boot {
                 nested_virtualization: false,
             }),
         };
-        let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive");
-        state
-            .store
-            .put(IntentKey::for_workload(&id).as_bytes(), archived.as_ref())
-            .await
-            .expect("put intent");
+        declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
     }
 
     /// A row of `name` as the shim authors it, with the address it recorded.

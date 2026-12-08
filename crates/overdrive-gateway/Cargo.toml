@@ -52,6 +52,10 @@ overdrive-testing.workspace = true
 # `SimServiceVipView`) and, for the integration binary only, the gateway Sim
 # adapters. The in-crate quint driver imports core-trait Sims only (DG-7).
 overdrive-sim = { path = "../overdrive-sim" }
+# `test-utils` exposes `overdrive_core::testing::workload::declare_workload`,
+# the fixture that declares a workload (body, kind, revision and head) the
+# way the submit handler does. Dev-only.
+overdrive-core = { workspace = true, features = ["test-utils"] }
 tokio    = { workspace = true, features = ["test-util"] }
 proptest.workspace  = true
 tempfile.workspace  = true

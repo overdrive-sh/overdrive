@@ -1224,6 +1224,7 @@ async fn view_fsync_failure_prevents_dispatch_and_recovers() {
 /// and resulting allocation; no stored/hot View or allocation row is seeded.
 async fn runtime_job_input(state: &overdrive_control_plane::AppState, id: &str) {
     use overdrive_core::aggregate::{IntentKey, Job, WorkloadIntent};
+    use overdrive_core::testing::workload::declare_workload;
     use overdrive_core::traits::intent_store::{TxnOp, TxnOutcome};
     let job = Job::from_submit(JobSpecInput {
         id: id.to_owned(),
@@ -1242,19 +1243,12 @@ async fn runtime_job_input(state: &overdrive_control_plane::AppState, id: &str) 
         }),
     })
     .unwrap();
-    let key = IntentKey::for_workload(&job.id);
     let generation = IntentKey::for_workload_generation(&job.id);
-    let body = WorkloadIntent::Job(job).archive_for_store().unwrap();
+    declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
     assert!(matches!(
         state
             .store
-            .txn(vec![
-                TxnOp::Put {
-                    key: key.as_bytes().to_vec().into(),
-                    value: body.as_ref().to_vec().into()
-                },
-                TxnOp::IncrementU64 { key: generation.as_bytes().to_vec().into() },
-            ])
+            .txn(vec![TxnOp::IncrementU64 { key: generation.as_bytes().to_vec().into() }])
             .await
             .unwrap(),
         TxnOutcome::Committed

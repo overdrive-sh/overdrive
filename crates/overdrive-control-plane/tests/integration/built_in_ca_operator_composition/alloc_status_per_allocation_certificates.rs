@@ -24,11 +24,12 @@ use overdrive_control_plane::api::AllocStatusResponse;
 use overdrive_control_plane::handlers::{AllocStatusQuery, alloc_status};
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::UnixInstant;
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput, WorkloadIntent};
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::ca::issued_certificate_row::{IssuedCertificateRow, IssuedFor};
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::id::{AllocationId, CertSerial, IssuanceOrdinal, NodeId, SpiffeId, WorkloadId};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -103,11 +104,7 @@ fn sample_spec() -> JobSpecInput {
 
 async fn install_job(state: &AppState, spec: JobSpecInput) -> Job {
     let job = Job::from_submit(spec).expect("Job::from_submit must succeed for fixture");
-    let key = IntentKey::for_workload(&job.id);
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("IntentStore put");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
     job
 }
 

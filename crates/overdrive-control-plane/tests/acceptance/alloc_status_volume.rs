@@ -21,9 +21,10 @@ use axum::extract::{Query, State};
 use overdrive_control_plane::AppState;
 use overdrive_control_plane::handlers::{AllocStatusQuery, alloc_status};
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
-use overdrive_core::aggregate::{IntentKey, Service, WorkloadIntent, WorkloadKind};
+use overdrive_core::aggregate::{Service, WorkloadIntent};
 use overdrive_core::api::submit::ServiceSpecInput;
-use overdrive_core::id::{NodeId, WorkloadId};
+use overdrive_core::id::NodeId;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_sim::adapters::clock::SimClock;
@@ -92,22 +93,7 @@ async fn install_volume_service(state: &AppState) {
     }))
     .expect("a [vm.volume] declaration must be part of the service wire spec");
     let service = Service::from_submit(spec).expect("a one-replica volume service is valid");
-    let id = WorkloadId::new(WORKLOAD).expect("valid workload id");
-    let archived =
-        WorkloadIntent::Service(service).archive_for_store().expect("rkyv archive Service");
-    state
-        .store
-        .put(IntentKey::for_workload(&id).as_bytes(), archived.as_ref())
-        .await
-        .expect("IntentStore put Service");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(&id).as_bytes(),
-            &[WorkloadKind::Service.discriminator_byte()],
-        )
-        .await
-        .expect("IntentStore put kind");
+    declare_workload(&*state.store, &WorkloadIntent::Service(service)).await;
 }
 
 /// The handler fills `AllocStatusResponse.volume` from the persisted intent: the declared size,

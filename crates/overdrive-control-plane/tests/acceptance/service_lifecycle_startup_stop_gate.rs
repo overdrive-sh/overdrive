@@ -33,7 +33,7 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
+    DriverInput, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
@@ -41,6 +41,7 @@ use overdrive_core::observation::{
     ProbeIdx, ProbeResultRow, ProbeRole, ProbeRunSeq, ProbeStatus, SameStatusRuns,
 };
 use overdrive_core::reconcilers::{Action, Reconciler, TargetResource, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -189,20 +190,7 @@ async fn stop_emitted(mechanic: Mechanic, latest: Latest, elapsed_secs: u64) -> 
 
     let wid = WorkloadId::new("startup-gate").expect("workload id");
     let svc = service_with(&wid, mechanic.descriptor());
-    let archived = WorkloadIntent::Service(svc).archive_for_store().expect("rkyv archive");
-    state
-        .store
-        .put(IntentKey::for_workload(&wid).as_bytes(), archived.as_ref())
-        .await
-        .expect("put");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(&wid).as_bytes(),
-            &[WorkloadKind::Service.discriminator_byte()],
-        )
-        .await
-        .expect("put kind");
+    declare_workload(&*state.store, &WorkloadIntent::Service(svc)).await;
 
     let aid = AllocationId::new("startup-gate-0").expect("alloc id");
     let expected_alloc = aid.clone();

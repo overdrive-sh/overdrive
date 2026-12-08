@@ -50,12 +50,13 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
+    DriverInput, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus};
 use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -183,18 +184,7 @@ fn build_service_spec(wid: &WorkloadId, startup_probes: Vec<ProbeDescriptor>) ->
 }
 
 async fn persist_service_intent(state: &AppState, svc: &Service) {
-    let wid = svc.id.clone();
-    let intent = WorkloadIntent::Service(svc.clone());
-    let archived = intent.archive_for_store().expect("rkyv archive");
-    let key = IntentKey::for_workload(&wid);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put service intent");
-
-    let kind_key = IntentKey::for_workload_kind(&wid);
-    state
-        .store
-        .put(kind_key.as_bytes(), &[WorkloadKind::Service.discriminator_byte()])
-        .await
-        .expect("put workload kind");
+    declare_workload(&*state.store, &WorkloadIntent::Service(svc.clone())).await;
 }
 
 /// The fixture workload address of a Running row, inside the guest prefix the

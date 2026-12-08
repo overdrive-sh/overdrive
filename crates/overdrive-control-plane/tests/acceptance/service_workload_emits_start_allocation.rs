@@ -36,11 +36,12 @@ use overdrive_control_plane::reconciler_runtime::{
     ReconcilerRuntime, run_convergence_tick_with_guest_network_provisioner_for_test,
 };
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, ResourcesInput, WorkloadKind};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, WorkloadKind};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::eval_broker::Evaluation;
 use overdrive_core::id::NodeId;
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -143,18 +144,8 @@ async fn service_workload_convergence_emits_start_allocation_and_running_row() {
     })
     .expect("valid service spec");
 
-    let workload_id = svc.id.clone();
     let intent = overdrive_core::aggregate::WorkloadIntent::Service(svc);
-    let archived = intent.archive_for_store().expect("rkyv archive");
-    let key = IntentKey::for_workload(&workload_id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put service intent");
-
-    let kind_key = IntentKey::for_workload_kind(&workload_id);
-    state
-        .store
-        .put(kind_key.as_bytes(), &[WorkloadKind::Service.discriminator_byte()])
-        .await
-        .expect("put workload kind");
+    let workload_id = declare_workload(&*state.store, &intent).await;
 
     let target = TargetResource::new("workload/web-frontend").expect("valid target");
     state.runtime.submit_evaluation(

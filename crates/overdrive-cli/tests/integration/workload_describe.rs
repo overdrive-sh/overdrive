@@ -102,6 +102,7 @@ fn fixture_response(
         probe_results: vec![],
         capacity_wait: None,
         volume: None,
+        lifecycle: None,
     }
 }
 

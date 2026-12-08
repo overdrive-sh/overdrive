@@ -39,10 +39,11 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_control_plane::worker::exit_observer;
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput};
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::id::{AllocationId, NodeId};
 use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, ExitEvent,
     ExitKind, LaunchSupersession, Resources,
@@ -268,11 +269,8 @@ async fn build_harness(tmp: &TempDir, workload_id: &str, driver_type: DriverType
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &overdrive_core::aggregate::WorkloadIntent::Job(job.clone()))
+        .await;
 
     let target = TargetResource::new(&format!("workload/{workload_id}")).expect("valid target");
 

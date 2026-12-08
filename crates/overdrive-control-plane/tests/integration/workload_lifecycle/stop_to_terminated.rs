@@ -15,9 +15,12 @@ use overdrive_control_plane::reconciler_runtime::{
     ReconcilerRuntime, run_convergence_tick_with_guest_network_provisioner_for_test,
 };
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{
+    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent,
+};
 use overdrive_core::id::NodeId;
 use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{AllocState, ObservationStore};
 use overdrive_sim::adapters::driver::SimDriver;
@@ -113,11 +116,7 @@ async fn job_stop_drives_running_to_terminated() {
         }),
     })
     .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    declare_workload(&*state.store, &WorkloadIntent::Job(job.clone())).await;
 
     let target = TargetResource::new("workload/stopper").expect("valid target");
     let workload_lifecycle_name =

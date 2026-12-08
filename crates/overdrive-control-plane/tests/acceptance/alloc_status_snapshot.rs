@@ -34,8 +34,9 @@ use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_core::TerminalCondition;
 use overdrive_core::TransitionReason;
 use overdrive_core::UnixInstant;
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{DriverInput, Job, JobSpecInput, ResourcesInput};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::ConfinementControl;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{
@@ -127,11 +128,8 @@ fn sample_spec() -> JobSpecInput {
 /// precondition for a 200 response (S-AS-09 vacuum-base for non-404 paths).
 async fn install_job(state: &AppState, spec: JobSpecInput) -> Job {
     let job = Job::from_submit(spec).expect("Job::from_submit must succeed for fixture");
-    let key = IntentKey::for_workload(&job.id);
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("IntentStore put");
+    declare_workload(&*state.store, &overdrive_core::aggregate::WorkloadIntent::Job(job.clone()))
+        .await;
     job
 }
 

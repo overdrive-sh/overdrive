@@ -385,6 +385,54 @@ pub struct AllocStatusResponse {
     /// persisted. Additive: absent when the workload declares no volume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<VolumeBody>,
+    /// The workload's lifecycle, read from its head. Absent from a
+    /// response whose server predates the lifecycle record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<WorkloadLifecycleBody>,
+}
+
+/// A stage of a workload's teardown that has not yet finished. Declared in
+/// the order every `remaining` list renders them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TeardownStage {
+    EndingAllocations,
+    PurgingService,
+    ReleasingAddresses,
+    ErasingVolume,
+}
+
+impl TeardownStage {
+    /// The snake_case wire literal of this stage.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EndingAllocations => "ending_allocations",
+            Self::PurgingService => "purging_service",
+            Self::ReleasingAddresses => "releasing_addresses",
+            Self::ErasingVolume => "erasing_volume",
+        }
+    }
+}
+
+/// A workload's lifecycle as the alloc-status response reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum WorkloadLifecycleBody {
+    /// The workload is declared and not being deleted.
+    Declared,
+    /// A delete was accepted and teardown has not finished.
+    Deleting {
+        #[schema(value_type = String)]
+        requested_at: UnixInstant,
+        volumes: bool,
+        remaining: Vec<TeardownStage>,
+    },
+    /// The delete finished.
+    Deleted {
+        #[schema(value_type = String)]
+        deleted_at: UnixInstant,
+    },
 }
 
 /// The declared volume of a workload, with its size in the canonical form.

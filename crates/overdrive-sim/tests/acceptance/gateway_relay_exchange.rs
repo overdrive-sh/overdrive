@@ -41,9 +41,7 @@ use std::time::Duration;
 
 use overdrive_core::SpiffeId;
 use overdrive_core::UnixInstant;
-use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
-};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::ca::kek::KEK_LEN;
 use overdrive_core::ca::root_key_envelope::KekId;
@@ -56,6 +54,7 @@ use overdrive_core::public_ingress::{
     ServiceListenerReferenceInput,
 };
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::ca::{Ca, SvidRequest};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::{Backend, Dataplane};
@@ -388,21 +387,9 @@ async fn persist_api_service(intent: &LocalIntentStore, vip: Ipv4Addr) -> Arc<Si
         liveness_probes: Vec::new(),
     })
     .expect("valid api Service input");
-    let workload_id = service.id.clone();
     let service_intent = WorkloadIntent::Service(service);
     let digest = service_intent.spec_digest().expect("digest");
-    let archived = service_intent.archive_for_store().expect("archive");
-    intent
-        .put(IntentKey::for_workload(&workload_id).as_bytes(), archived.as_ref())
-        .await
-        .expect("persist api Service");
-    intent
-        .put(
-            IntentKey::for_workload_kind(&workload_id).as_bytes(),
-            &[WorkloadKind::Service.discriminator_byte()],
-        )
-        .await
-        .expect("persist api Service kind");
+    declare_workload(intent, &service_intent).await;
     Arc::new(SimServiceVipView::new(BTreeMap::<ContentHash, ServiceVip>::from([(
         digest,
         ServiceVip::new(vip.into()).expect("Service VIP"),

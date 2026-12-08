@@ -89,13 +89,13 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, Service, WorkloadIntent,
-    WorkloadKind,
+    DriverInput, Job, JobSpecInput, ResourcesInput, Service, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::observation::{ProbeIdx, ProbeResultRow, ProbeRole, ProbeStatus};
 use overdrive_core::reconcilers::TargetResource;
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -228,23 +228,9 @@ fn service_with_startup_probe(id: &str) -> Service {
     .expect("valid service spec")
 }
 
-async fn persist_intent(state: &AppState, intent: &WorkloadIntent, kind: WorkloadKind) {
-    let wid = match intent {
-        WorkloadIntent::Job(j) => j.id.clone(),
-        WorkloadIntent::Service(s) => s.id.clone(),
-        WorkloadIntent::Schedule(_) => panic!("fixture uses no Schedule"),
-    };
-    let archived = intent.archive_for_store().expect("rkyv archive");
-    state
-        .store
-        .put(IntentKey::for_workload(&wid).as_bytes(), archived.as_ref())
-        .await
-        .expect("put intent");
-    state
-        .store
-        .put(IntentKey::for_workload_kind(&wid).as_bytes(), &[kind.discriminator_byte()])
-        .await
-        .expect("put kind");
+async fn persist_intent(state: &AppState, intent: &WorkloadIntent) {
+    assert!(!matches!(intent, WorkloadIntent::Schedule(_)), "fixture uses no Schedule");
+    declare_workload(&*state.store, intent).await;
 }
 
 async fn write_running_alloc(state: &AppState, wid: &WorkloadId, aid: &str, kind: WorkloadKind) {
@@ -428,13 +414,8 @@ async fn drive_characterization(mode: GoldenMode) {
     // --- seed the fixed representative row set ---
     let job = workload_id("job-app");
     let svc = workload_id("svc-app");
-    persist_intent(&state, &WorkloadIntent::Job(exec_job("job-app")), WorkloadKind::Job).await;
-    persist_intent(
-        &state,
-        &WorkloadIntent::Service(service_with_startup_probe("svc-app")),
-        WorkloadKind::Service,
-    )
-    .await;
+    persist_intent(&state, &WorkloadIntent::Job(exec_job("job-app"))).await;
+    persist_intent(&state, &WorkloadIntent::Service(service_with_startup_probe("svc-app"))).await;
     write_running_alloc(&state, &job, "job-app-0", WorkloadKind::Job).await;
     write_running_alloc(&state, &svc, "svc-app-0", WorkloadKind::Service).await;
     // Pass startup probe for the service alloc (LWW winner).

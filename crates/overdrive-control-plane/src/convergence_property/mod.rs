@@ -55,12 +55,12 @@ use std::time::{Duration, Instant};
 
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, Service, VmInput, WorkloadIntent,
-    WorkloadKind,
+    DriverInput, Job, JobSpecInput, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{AllocationId, NodeId, ServiceId, ServiceVip, WorkloadId};
 use overdrive_core::reconcilers::{HydrateError, ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::ca::Ca;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
@@ -315,7 +315,7 @@ impl Composed {
             }),
         })
         .expect("valid job spec");
-        self.persist(&workload_id(id), &WorkloadIntent::Job(job), WorkloadKind::Job).await;
+        declare_workload(&*self.state.store, &WorkloadIntent::Job(job)).await;
     }
 
     /// Persist a Service intent with one TCP listener, allocate its VIP through
@@ -344,7 +344,7 @@ impl Composed {
         })
         .expect("valid service spec");
         let intent = WorkloadIntent::Service(svc.clone());
-        self.persist(&svc.id, &intent, WorkloadKind::Service).await;
+        declare_workload(&*self.state.store, &intent).await;
         let digest = *intent.spec_digest().expect("spec_digest").as_bytes();
         let vip = self.state.allocator.lock().await.allocate(digest).await.expect("allocate vip");
         self.state.listener_facts.lock().await.upsert(svc.id.clone(), &vip, &svc.listeners);
@@ -356,20 +356,6 @@ impl Composed {
             "service-map",
         );
         (sid, vip)
-    }
-
-    async fn persist(&self, id: &WorkloadId, intent: &WorkloadIntent, kind: WorkloadKind) {
-        let archived = intent.archive_for_store().expect("rkyv archive");
-        self.state
-            .store
-            .put(IntentKey::for_workload(id).as_bytes(), archived.as_ref())
-            .await
-            .expect("put intent");
-        self.state
-            .store
-            .put(IntentKey::for_workload_kind(id).as_bytes(), &[kind.discriminator_byte()])
-            .await
-            .expect("put kind");
     }
 
     /// Write an allocation row as the owning node writes it (a scenario

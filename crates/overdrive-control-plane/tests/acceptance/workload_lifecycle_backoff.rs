@@ -23,8 +23,10 @@ use async_trait::async_trait;
 
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
 use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
-use overdrive_core::aggregate::{DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, WorkloadIntent};
+use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{NodeId, WorkloadId};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
     LaunchSupersession, Resources,
@@ -157,9 +159,9 @@ async fn repeatedly_crashing_workload_exhausts_backoff_and_stops_retrying() {
     let driver_dyn: Arc<dyn Driver> = driver.clone();
     let state = build_state_with_driver(&tmp, driver_dyn).await;
 
-    // Submit a 1-replica job. The submit goes through the IntentStore
+    // Submit a 1-replica service. The submit goes through the IntentStore
     // directly (the test does not need the HTTP boundary here).
-    let job = Job::from_submit(JobSpecInput {
+    let service = Service::from_submit(ServiceSpecInput {
         id: "payments".to_string(),
         replicas: 1,
         resources: ResourcesInput {
@@ -174,13 +176,13 @@ async fn repeatedly_crashing_workload_exhausts_backoff_and_stops_retrying() {
             rootfs: "/rootfs".to_owned(),
             nested_virtualization: false,
         }),
+        listeners: vec![ListenerInput { port: 8080, protocol: "tcp".to_string() }],
+        startup_probes: vec![],
+        readiness_probes: vec![],
+        liveness_probes: vec![],
     })
-    .expect("valid job spec");
-    let archived = overdrive_core::aggregate::WorkloadIntent::Job(job.clone())
-        .archive_for_store()
-        .expect("rkyv archive");
-    let key = IntentKey::for_workload(&job.id);
-    state.store.put(key.as_bytes(), archived.as_ref()).await.expect("put job");
+    .expect("valid service spec");
+    declare_workload(&*state.store, &WorkloadIntent::Service(service.clone())).await;
 
     // Drive the convergence tick loop M+1 times. The current ceiling
     // is 5 attempts (per `WorkloadLifecycle::reconcile`'s

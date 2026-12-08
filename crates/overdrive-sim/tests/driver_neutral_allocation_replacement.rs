@@ -40,7 +40,7 @@ use overdrive_control_plane::view_store::{
 use overdrive_control_plane::{AppState, workload_lifecycle};
 use overdrive_core::SpiffeId;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
+    DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::{ListenerInput, ServiceSpecInput};
 use overdrive_core::ca::issue_failure::SvidIssueFailure;
@@ -56,6 +56,7 @@ use overdrive_core::public_ingress::{
     GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
 };
 use overdrive_core::reconcilers::{Action, ReconcilerName, TargetResource, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverPayload,
@@ -235,23 +236,7 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
         false,
     );
     let desired = service_intent(&workload);
-    let workload_id = wid(&workload);
-    state
-        .store
-        .put(
-            IntentKey::for_workload(&workload_id).as_bytes(),
-            desired.archive_for_store().expect("archive Service intent").as_ref(),
-        )
-        .await
-        .expect("persist Service intent");
-    state
-        .store
-        .put(
-            IntentKey::for_workload_kind(&workload_id).as_bytes(),
-            &[WorkloadKind::Service.discriminator_byte()],
-        )
-        .await
-        .expect("persist Service kind");
+    declare_workload(&*state.store, &desired).await;
     let target = TargetResource::new(&format!("workload/{workload}")).expect("target");
     let owner = ReconcilerName::new("workload-lifecycle").expect("owner name");
 

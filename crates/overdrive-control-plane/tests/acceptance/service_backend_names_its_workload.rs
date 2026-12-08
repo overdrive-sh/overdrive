@@ -25,7 +25,7 @@ use overdrive_control_plane::reconciler_runtime::{
 };
 use overdrive_control_plane::{AppState, service_lifecycle, workload_lifecycle};
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
-use overdrive_core::aggregate::{DriverInput, IntentKey, ResourcesInput, Service, WorkloadIntent};
+use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, WorkloadIntent};
 use overdrive_core::api::{ListenerInput, ServiceSpecInput};
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
@@ -33,6 +33,7 @@ use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::id::{NodeId, ServiceId, SpiffeId};
 use overdrive_core::observation::{ProbeIdx, ProbeRole};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::Backend;
 use overdrive_core::traits::driver::DriverType;
@@ -143,14 +144,7 @@ async fn a_running_allocation_is_published_behind_its_workloads_identity() {
     })
     .expect("a valid service");
     let intent = WorkloadIntent::Service(service.clone());
-    state
-        .store
-        .put(
-            IntentKey::for_workload(&service.id).as_bytes(),
-            intent.archive_for_store().expect("archive").as_ref(),
-        )
-        .await
-        .expect("put the intent");
+    declare_workload(&*state.store, &intent).await;
     let vip = {
         let digest = intent.spec_digest().expect("spec digest");
         let mut guard = state.allocator.lock().await;
