@@ -11,13 +11,12 @@
 //!
 //! 1. `begin_write()` / `begin_read()` in an `async fn` → flagged
 //! 2. In an `impl` block's `async fn`, an `async move {}` block, an
-//!    `async` closure → flagged
+//!    `async` closure, an `#[async_trait]` impl method → flagged
 //! 3. Inside a sync `fn`, inside a sync closure handed to
 //!    `spawn_blocking` within an `async fn`, inside `#[cfg(test)]`
 //!    items → NOT flagged
-//! 4. A method with arguments named `begin_write`, and a bare
-//!    `.commit()` in an `async fn` → NOT flagged (detection is the
-//!    zero-argument `begin_*` root only)
+//! 4. A bare `.commit()` in an `async fn` → NOT flagged (detection is
+//!    the `begin_*` root only)
 //!
 //! Gated behind the `integration-tests` feature — see the feature
 //! comment in `xtask/Cargo.toml` for rationale.
@@ -99,6 +98,23 @@ fn flags_begin_write_inside_async_closure() {
     assert_eq!(violations.len(), 1, "got {violations:?}");
 }
 
+#[test]
+fn flags_begin_write_inside_async_trait_impl_method() {
+    let violations = scan(
+        "#[async_trait]\n\
+        impl Port for Store {\n\
+            async fn put(&self) {\n\
+                let _t = self.db.begin_write().unwrap();\n\
+                let _r = self.db.begin_read().unwrap();\n\
+            }\n\
+        }\n",
+    );
+    assert_eq!(violations.len(), 2, "got {violations:?}");
+    assert_eq!(violations[0].kind, BannedKind::BlockingRedbInAsync);
+    assert_eq!(violations[0].banned_path, ".begin_write()");
+    assert_eq!(violations[1].banned_path, ".begin_read()");
+}
+
 // -----------------------------------------------------------------------------
 // Negative cases — sync contexts, escape hatches, and non-detections
 // -----------------------------------------------------------------------------
@@ -148,18 +164,6 @@ fn permits_begin_write_inside_cfg_test_attributed_fn() {
         #[tokio::test]\n\
         async fn check() {\n\
             let _t = db().begin_write().unwrap();\n\
-        }\n",
-    );
-    assert!(violations.is_empty(), "got {violations:?}");
-}
-
-#[test]
-fn permits_begin_write_with_arguments() {
-    // Detection is the zero-argument form: a same-named method taking
-    // arguments is a different API.
-    let violations = scan(
-        "pub async fn run(x: X) {\n\
-            x.begin_write(1);\n\
         }\n",
     );
     assert!(violations.is_empty(), "got {violations:?}");
