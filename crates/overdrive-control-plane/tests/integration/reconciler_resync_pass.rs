@@ -48,7 +48,7 @@ use overdrive_control_plane::node_adapters::IntentStoreAdapter;
 use overdrive_control_plane::{
     BootAdapters, ServerConfig, ServerHandle, run_server_with_obs_and_driver,
 };
-use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput, VmInput};
+use overdrive_core::aggregate::{DriverInput, IntentKey, JobSpecInput, ResourcesInput, VmInput};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::id::NodeId;
@@ -162,7 +162,10 @@ fn read_ca_from_trust_triple(operator_config_dir: &std::path::Path) -> String {
 }
 
 /// The node's intent store behind the `IntentStore` port: every call goes to
-/// the real store, except that `get` fails while the fault is armed. The wrapper
+/// the real store, except that `get` of a canonical workload record
+/// (`workloads/<id>`, the key the reconciler hydrates its intent from) fails
+/// while the fault is armed. The operator submit path reads the workload's head
+/// and revision keys, which are not canonical records, so it is unaffected. The wrapper
 /// is the intent-read fault (`IntentRead` hydrate error) delivered at the
 /// existing driven port, the way `GatedIntentStore` interposes in the gateway
 /// boot tests.
@@ -174,7 +177,7 @@ struct IntentReadFaultStore {
 #[async_trait]
 impl IntentStore for IntentReadFaultStore {
     async fn get(&self, key: &[u8]) -> Result<Option<Bytes>, IntentStoreError> {
-        if self.armed.load(Ordering::SeqCst) {
+        if self.armed.load(Ordering::SeqCst) && IntentKey::is_canonical_workload_record(key) {
             return Err(IntentStoreError::Io(std::io::Error::other(
                 "scripted intent read failure",
             )));

@@ -113,9 +113,6 @@ async fn a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload
 ///      and the committed Service keeps its `F`.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the submit handler did not reach a guarded create commit (a_conflicting_submit_of_another_spec_releases_only_its_own_vip)"
-)]
 async fn a_conflicting_submit_of_another_spec_releases_only_its_own_vip() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

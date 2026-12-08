@@ -24,16 +24,22 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
+use overdrive_core::aggregate::lineage::{
+    AllocFloor, LifecyclePhase, WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision,
+    WorkloadRevisionBody, WorkloadRevisionEnvelope,
+};
 use overdrive_core::aggregate::{
     AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind, scan_workload_intents,
 };
 use overdrive_core::api::describe::DescribeSpecOutput;
 use overdrive_core::ca::issued_certificate_row::{IssuedCertificateRow, IssuedFor};
+use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::dataplane::Proto;
+use overdrive_core::id::ContentHash;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::net::ListenPort;
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
-use overdrive_core::traits::intent_store::{PutOutcome, TxnOp};
+use overdrive_core::traits::intent_store::{PutOutcome, TxnOp, TxnOutcome};
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::observation_store::AllocStatusRow;
 use overdrive_core::transition_reason::{ServiceFailureReason, TerminalCondition};
@@ -396,250 +402,137 @@ pub async fn submit_workload(
         .map_err(|e| ControlPlaneError::internal("spec_digest of WorkloadIntent", e))?;
     let spec_digest = spec_digest_hash.to_string();
 
-    // 4a. Service-arm frontend-address assignment (dial-by-name-responder
-    //     step 01-05; ADR-0072 REV-3, GH #243). This is the WRITER seam: the
-    //     deploy-time `assign(<workload>)` at Service declaration that binds the
-    //     stable per-`<workload>` frontend address `F` the `name_index` (01-03)
-    //     reader answers with. Service-only, mirroring the `service_vip`
-    //     allocate's `matches!(intent, WorkloadIntent::Service(_))` guard — a
-    //     Job / Schedule submit assigns NO frontend addr (frontends are a
-    //     Service-name concern).
-    //
-    //     ORDERING (D5 review fix): the frontend assign runs BEFORE the VIP
-    //     allocate below, NOT after. The frontend allocator is purely in-memory
-    //     (empty-on-boot, idempotent, rebuilt from declared intent), so its only
-    //     fallible exit is frontend-block EXHAUSTION. By placing it first, an
-    //     exhaustion early-return precedes any DURABLE VIP commit — so it can
-    //     never leak a fsync'd VIP that has no `WorkloadIntent` (and thus no
-    //     `Action::ReleaseServiceVip`) to release it. A later VIP-allocate
-    //     failure leaves only a benign in-memory `<workload> → F` frontend binding
-    //     with no persisted intent: empty-on-boot, idempotent on retry, unread
-    //     by any reader for a `<workload>` that has no declared Service.
-    //
-    //     IDEMPOTENT per `<workload>` at the allocator layer (FRONTEND-02): an
-    //     already-held `<workload>` (a byte-identical resubmit reaching the
-    //     KeyExists path, OR the boot rebuild having already assigned it)
-    //     returns its EXISTING `F` unchanged, consuming no new address. So the
-    //     handler adds NO idempotency logic here — calling `assign` on every
-    //     Service submit is correct, and a resubmit never consumes a second
-    //     address nor changes the binding.
-    //
-    //     OQ-1: the `<workload>` key is derived
-    //     `MeshServiceName::new("<id>.<SUFFIX>")` — byte-identical to the
-    //     `name_index` reader's `workload_of` derivation, so the WRITER's key is the
-    //     SAME key the READER looks up (DDN-2 single-owner). An exhausted
-    //     frontend block fails the submit CLOSED via the typed
-    //     `ControlPlaneError::FrontendRebuild` (HTTP 503; never a silent
-    //     reuse). A Service id that is not a valid v1 single-label mesh name is
-    //     not mesh-dialable by name (the reader skips it too) — assigning no
-    //     frontend addr is the design's intended scope, not a submit failure.
-    //
-    //     The assigned `F` is held by the `frontend_addr_allocator` value on
-    //     `AppState` (the ONE shared instance the readers observe). NOT
-    //     released on the happy KeyExists path; the conflict-rollback path below
-    //     follows the SAME release-on-conflict-ONLY discipline as the VIP.
-    if let WorkloadIntent::Service(service_v1) = &intent
-        && let Ok(job) = overdrive_core::id::MeshServiceName::new(&format!(
-            "{}.{}",
-            service_v1.id.as_str(),
-            overdrive_core::id::MeshServiceName::SUFFIX
-        ))
-    {
-        state.frontend_addr_allocator.assign(&job).map_err(|source| {
-            ControlPlaneError::FrontendRebuild(
-                crate::dns_responder::boot_rebuild::FrontendRebuildError::Exhausted { job, source },
-            )
-        })?;
-    }
-
-    // 4b. Service-arm VIP allocation per ADR-0049 (amended 2026-05-15)
-    //     / service-vip-allocator step 02-03d.
-    //
-    //     Runs AFTER the in-memory frontend assign above (D5 review fix) so the
-    //     DURABLE VIP commit is the LAST fallible allocation before the
-    //     admission `put_if_absent` — no fsync'd VIP can be stranded by a
-    //     subsequent frontend-exhaustion early-return.
-    //
-    //     Concurrency contract per `.claude/rules/development.md` §
-    //     "Concurrency & async" → "Never hold a lock across `.await`":
-    //     the allocator lock IS the serialisation point — the
-    //     content-addressed memo lookup + the inner store write happen
-    //     under one guard so that two concurrent submits for the SAME
-    //     spec_digest both see the same VIP (one wins the lock and
-    //     issues; the other hits the memo). The guard is dropped
-    //     EXPLICITLY before any further `.await` (the admission
-    //     `put_if_absent` below); the next `.await` therefore does NOT
-    //     hold the allocator mutex.
-    //
-    //     `PersistentServiceVipAllocator::allocate` itself fsyncs the
-    //     allocator entry through the byte-level `IntentStore` before
-    //     returning Ok, so the durable allocator memo is committed
-    //     before this handler returns the VIP to the client. On
-    //     byte-identical resubmit the memo hit short-circuits without
-    //     a store write — that is the property S-VIP-04 pins.
-    let service_vip = if matches!(intent, WorkloadIntent::Service(_)) {
-        let digest_bytes: [u8; 32] = *spec_digest_hash.as_bytes();
-        let mut guard = state.allocator.lock().await;
-        let vip = guard.allocate(digest_bytes).await?;
-        drop(guard);
-        Some(vip)
-    } else {
-        None
-    };
-
-    // 5a. Per ADR-0047 §1 / slice 02 of `workload-kind-discriminator`:
-    //     persist the workload-kind discriminator at
-    //     `IntentKey::for_workload_kind` so the streaming endpoint can
-    //     dispatch on per-kind sibling-event enums (ADR-0047 §3 [D7])
-    //     and the reconciler runtime's `hydrate_desired` can populate
-    //     `WorkloadLifecycleState.workload_kind` for the natural-exit
-    //     emission path (ADR-0037 Amendment 2026-05-10).
-    //
-    //     Step 02-03d: the discriminator is derived from the
-    //     `WorkloadIntent` variant. `mut` is preserved because the
-    //     `KeyExists` idempotency path below may re-read a previously-
-    //     persisted discriminator to keep streaming dispatch stable
-    //     across resubmits.
+    // 4. Decide BEFORE any allocation (feature-delta § "Acquirers"): read the
+    //    head and the declared spec it names, then refuse / answer
+    //    `Unchanged` / conflict / create. A decision that writes nothing never
+    //    takes a VIP or a frontend address.
+    let frontend_name = frontend_name_of(&intent);
     let mut workload_kind = match &intent {
         WorkloadIntent::Job(_) => WorkloadKind::Job,
         WorkloadIntent::Service(_) => WorkloadKind::Service,
         WorkloadIntent::Schedule(_) => WorkloadKind::Schedule,
     };
     let kind_key = IntentKey::for_workload_kind(&workload_id);
+    let head_key = IntentKey::for_workload_head(&workload_id);
+    let digest_bytes: [u8; 32] = *spec_digest_hash.as_bytes();
 
-    // 5. Atomic idempotency / conflict detection via `put_if_absent`.
-    //    The existence check and the insert happen in a single store
-    //    transaction — this closes the TOCTOU window that would open
-    //    under a naive `get` (read txn) + `put` (write txn) pair,
-    //    where two concurrent submitters for the same key could both
-    //    see `None` on the read and both fall through to the write,
-    //    silently clobbering the first spec.
-    let outcome = match state.store.put_if_absent(key.as_bytes(), archived.as_ref()).await? {
-        PutOutcome::Inserted => {
-            // Persist the kind discriminator alongside the job.
-            // Use `put` (overwrite-OK) rather than `put_if_absent` —
-            // a workload at the same key cannot have a different kind by
-            // construction (idempotency check on the spec above
-            // requires byte-identical re-submission), so writing the
-            // discriminator unconditionally is safe and survives a
-            // crashed-mid-submit retry that wrote the spec but not
-            // the kind on the prior attempt.
-            state
-                .store
-                .put(kind_key.as_bytes(), &[workload_kind.discriminator_byte()])
-                .await
-                .map_err(|e| ControlPlaneError::internal("persist workload kind", e))?;
-            // Maintain the in-memory `ListenerFactStore` on the
-            // intent-change write edge per ADR-0062 § Decision (2) /
-            // feature-delta sub-decision 2 ("writer-bumped
-            // invalidation"). The upsert runs AFTER the intent
-            // `put_if_absent` returned `Inserted` AND after the
-            // kind-discriminator persist — the intent SSOT is committed
-            // first, so a crash between intent-commit and fact-insert is
-            // repaired by the next boot's `rebuild_from_intent`
-            // re-projection (ADR-0062 crash-consistency).
-            //
-            // Only `WorkloadIntent::Service(_)` with an allocated VIP
-            // contributes listener facts; Job / Schedule intents allocate
-            // no VIP (`service_vip` is `None`) and upsert nothing.
-            //
-            // Lock discipline (`.claude/rules/development.md` §
-            // "Concurrency & async" → "Never hold a lock across
-            // `.await`"): acquire the `listener_facts` guard, perform the
-            // synchronous `upsert`, and DROP it before the subsequent
-            // `enqueue_workload_lifecycle_eval` (which is itself sync, but
-            // dropping eagerly keeps the no-guard-across-`.await` shape
-            // local and future-proof). Mirrors the allocator-guard
-            // pattern at step 4a above.
-            if let (WorkloadIntent::Service(service_v1), Some(vip)) = (&intent, &service_vip) {
-                let mut facts_guard = state.listener_facts.lock().await;
-                facts_guard.upsert(workload_id.clone(), vip, &service_v1.listeners);
-                drop(facts_guard);
-            }
-            // Edge-triggered ingress per whitepaper §18: enqueue an
-            // evaluation for the workload-lifecycle reconciler so the
-            // convergence-loop spawn picks it up on the next tick.
-            // Per `fix-convergence-loop-not-spawned` Step 01-02.
+    let mut service_vip = None;
+    let outcome = match decide_submit(&state, &workload_id, archived.as_ref()).await? {
+        SubmitDecision::Unchanged => {
+            service_vip = unchanged_vip(&state, &intent, &spec_digest_hash).await;
+            workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
             enqueue_workload_lifecycle_eval(&state, &workload_id)?;
-            api::IdempotencyOutcome::Inserted
+            api::IdempotencyOutcome::Unchanged
         }
-        PutOutcome::KeyExists { existing } => {
-            if existing.as_ref() == archived.as_ref() {
-                // Byte-identical re-submission: 200 OK with
-                // `outcome = Unchanged`; the `spec_digest` is stable
-                // across N retries by construction (rkyv archival is
-                // canonical). Enqueue an evaluation anyway: the
-                // resubmit is operator intent to re-converge against
-                // any drift, and the broker collapses duplicates per
-                // §18 evaluation-broker semantics so a flapping
-                // resubmit produces one pending eval, not N.
-                //
-                // Read the stored kind discriminator so streaming
-                // dispatch matches the reconciler's view. The first
-                // submit wrote the authoritative kind; a re-submit
-                // re-reads the persisted byte rather than re-deriving
-                // from the wire (Step 02-03b: wire always carries Job
-                // until 02-03c lands the Service arm, but the read-
-                // back keeps the path identical to its pre-02-03b
-                // semantics).
-                if let Some(stored_kind_bytes) =
-                    state.store.get(kind_key.as_bytes()).await.map_err(|e| {
-                        ControlPlaneError::internal("read workload kind (unchanged path)", e)
-                    })?
-                    && let Some(b) = stored_kind_bytes.first().copied()
-                {
-                    workload_kind = WorkloadKind::from_discriminator_byte(b);
+        SubmitDecision::Conflict => {
+            return Err(ControlPlaneError::Conflict {
+                message: format!("a different spec is already registered at {}", key.as_str()),
+            });
+        }
+        SubmitDecision::Create { head_bytes } => {
+            // 4a. Assign the Service frontend address `F` (idempotent per
+            //     `<workload>`; in-memory), then 4b. allocate the VIP (durable).
+            //     Both precede the guarded create so an exhausted `F` block or a
+            //     failed VIP write fails the submit before anything commits.
+            if let Some(job) = &frontend_name {
+                state.frontend_addr_allocator.assign(job).map_err(|source| {
+                    ControlPlaneError::FrontendRebuild(
+                        crate::dns_responder::boot_rebuild::FrontendRebuildError::Exhausted {
+                            job: job.clone(),
+                            source,
+                        },
+                    )
+                })?;
+            }
+            if matches!(intent, WorkloadIntent::Service(_)) {
+                let mut guard = state.allocator.lock().await;
+                let vip = guard.allocate(digest_bytes).await?;
+                drop(guard);
+                service_vip = Some(vip);
+            }
+
+            // 5. One guarded transaction: body, kind, head and the Declared
+            //    revision, led by `Require(head == the bytes read)`.
+            let (revision_key, revision_bytes, head_value) =
+                first_declaration(&workload_id, archived.as_ref())?;
+            let committed = state
+                .store
+                .txn(vec![
+                    TxnOp::Require {
+                        key: Bytes::copy_from_slice(head_key.as_bytes()),
+                        expected: head_bytes,
+                    },
+                    TxnOp::Put {
+                        key: Bytes::copy_from_slice(key.as_bytes()),
+                        value: Bytes::copy_from_slice(archived.as_ref()),
+                    },
+                    TxnOp::Put {
+                        key: Bytes::copy_from_slice(kind_key.as_bytes()),
+                        value: Bytes::copy_from_slice(&[workload_kind.discriminator_byte()]),
+                    },
+                    TxnOp::Put {
+                        key: Bytes::copy_from_slice(revision_key.as_bytes()),
+                        value: revision_bytes,
+                    },
+                    TxnOp::Put {
+                        key: Bytes::copy_from_slice(head_key.as_bytes()),
+                        value: head_value,
+                    },
+                ])
+                .await
+                .map_err(|e| ControlPlaneError::internal("commit workload create", e))?;
+            match committed {
+                TxnOutcome::Committed => {
+                    // Listener facts follow the commit (they need the VIP and are
+                    // in memory); a crash between the two is repaired by the next
+                    // boot's `rebuild_from_intent`.
+                    if let (WorkloadIntent::Service(service_v1), Some(vip)) =
+                        (&intent, &service_vip)
+                    {
+                        let mut facts_guard = state.listener_facts.lock().await;
+                        facts_guard.upsert(workload_id.clone(), vip, &service_v1.listeners);
+                        drop(facts_guard);
+                    }
+                    enqueue_workload_lifecycle_eval(&state, &workload_id)?;
+                    api::IdempotencyOutcome::Inserted
                 }
-                enqueue_workload_lifecycle_eval(&state, &workload_id)?;
-                api::IdempotencyOutcome::Unchanged
-            } else {
-                // Different spec at the same key — 409 Conflict.
-                // Conflict is HTTP-status, never a wire `outcome`
-                // value (ADR-0015 §4 amended by ADR-0020). No
-                // evaluation enqueued — the intent did not change.
-                //
-                // Release any VIP that was allocated for the rejected
-                // spec before returning the error. The allocation at
-                // step 4a runs before `put_if_absent`; without this
-                // cleanup the VIP leaks permanently — no downstream
-                // `Action::ReleaseServiceVip` will fire because the
-                // rejected spec never gets a persisted WorkloadIntent.
-                if service_vip.is_some() {
-                    let digest_bytes: [u8; 32] = *spec_digest_hash.as_bytes();
-                    let mut guard = state.allocator.lock().await;
-                    guard
-                        .release(&digest_bytes)
-                        .await
-                        .map_err(|e| ControlPlaneError::internal("release VIP on conflict", e))?;
-                    drop(guard);
+                TxnOutcome::Conflict => {
+                    // A racing call moved the head: re-read, re-decide, and roll
+                    // back by the Acquirers table. A second conflict is 409.
+                    match decide_submit(&state, &workload_id, archived.as_ref()).await? {
+                        SubmitDecision::Unchanged => {
+                            // Same digest: the VIP entry is the live owner's.
+                            workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
+                            enqueue_workload_lifecycle_eval(&state, &workload_id)?;
+                            api::IdempotencyOutcome::Unchanged
+                        }
+                        SubmitDecision::Conflict => {
+                            // Different digest: this call's VIP is its own; `F`
+                            // belongs to the id's owner and stays.
+                            release_own_vip(&state, service_vip.as_ref(), &digest_bytes).await?;
+                            return Err(ControlPlaneError::Conflict {
+                                message: format!(
+                                    "a different spec is already registered at {}",
+                                    key.as_str()
+                                ),
+                            });
+                        }
+                        SubmitDecision::Create { .. } => {
+                            // Nothing owns the id any more: release this call's
+                            // VIP and `F`, refuse.
+                            release_own_vip(&state, service_vip.as_ref(), &digest_bytes).await?;
+                            if let Some(job) = &frontend_name {
+                                state.frontend_addr_allocator.release(job);
+                            }
+                            return Err(ControlPlaneError::Conflict {
+                                message: format!(
+                                    "the create of {} lost a race and nothing owns it now",
+                                    key.as_str()
+                                ),
+                            });
+                        }
+                    }
                 }
-                // `ListenerFactStore` is a deliberate NO-OP on this
-                // branch (ADR-0062 § Decision (2)): the rejected spec
-                // never had its facts upserted — the upsert lives only on
-                // the `Inserted` arm above, which this branch did not
-                // take. There is nothing to remove (symmetric with the
-                // VIP, which was allocated-then-released for the rejected
-                // spec). Evicting here would drop the EXISTING
-                // workload's facts on a conflicting resubmit.
-                //
-                // The FRONTEND allocator is ALSO a deliberate NO-OP here
-                // (dial-by-name-responder step 01-05) — but for a DIFFERENT
-                // reason than the VIP's allocate-then-release. The VIP is keyed
-                // by `spec_digest`, so a conflicting (different-spec) resubmit
-                // allocates a SECOND, distinct VIP that leaks unless released.
-                // The frontend allocator is keyed by the logical `<workload>` (the
-                // workload id), which is IDENTICAL on a conflicting resubmit, so
-                // the step-4a `assign(<workload>)` above was an idempotent no-op that
-                // returned the EXISTING `F` — it consumed no new address and
-                // left the binding unchanged. There is nothing to release.
-                // Calling `release(<workload>)` here would EVICT the live workload's
-                // frontend `F` on a rejected resubmit — the exact
-                // stale-`F`/eviction corruption ASSIGN-02 + U6 forbid. The
-                // binding survives the conflict untouched precisely BECAUSE the
-                // allocator is `<workload>`-keyed and idempotent.
-                return Err(ControlPlaneError::Conflict {
-                    message: format!("a different spec is already registered at {}", key.as_str()),
-                });
             }
         }
     };
@@ -709,6 +602,161 @@ pub async fn submit_workload(
         };
         Ok(Json(body).into_response())
     }
+}
+
+/// The mesh service name a Service's frontend address `F` is keyed by; `None`
+/// for a Job or Schedule, or a Service id that is not a valid single-label
+/// mesh name (not mesh-dialable by name, so it takes no `F`).
+fn frontend_name_of(intent: &WorkloadIntent) -> Option<overdrive_core::id::MeshServiceName> {
+    let WorkloadIntent::Service(service) = intent else {
+        return None;
+    };
+    overdrive_core::id::MeshServiceName::new(&format!(
+        "{}.{}",
+        service.id.as_str(),
+        overdrive_core::id::MeshServiceName::SUFFIX
+    ))
+    .ok()
+}
+
+/// What a submit does once it has read the head.
+enum SubmitDecision {
+    /// Identical bytes to the declared spec: write nothing.
+    Unchanged,
+    /// Other bytes than the declared spec: 409, write nothing.
+    Conflict,
+    /// Nothing owns the id: create, led by `Require(head == head_bytes)`.
+    Create { head_bytes: Option<Bytes> },
+}
+
+/// Read the head of `id` and decide the submit of `archived` against the
+/// declared spec it names. Writes nothing and allocates nothing.
+async fn decide_submit(
+    state: &AppState,
+    id: &WorkloadId,
+    archived: &[u8],
+) -> Result<SubmitDecision, ControlPlaneError> {
+    let head_key = IntentKey::for_workload_head(id);
+    let Some(head_bytes) = state
+        .store
+        .get(head_key.as_bytes())
+        .await
+        .map_err(|e| ControlPlaneError::internal("read workload head", e))?
+    else {
+        return Ok(SubmitDecision::Create { head_bytes: None });
+    };
+    let head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&head_bytes)
+        .map_err(|e| ControlPlaneError::internal("decode workload head", e))?
+        .into_latest()
+        .map_err(|e| ControlPlaneError::internal("project workload head", e))?;
+    match head.phase {
+        LifecyclePhase::Declared => {}
+        LifecyclePhase::Deleting | LifecyclePhase::Deleted { .. } => {
+            unreachable!("no writer of a Deleting or Deleted head exists before the delete handler")
+        }
+    }
+    // A Declared head names the Declared revision directly.
+    let revision_key = IntentKey::for_workload_revision(id, &head.revision);
+    let revision_bytes = state
+        .store
+        .get(revision_key.as_bytes())
+        .await
+        .map_err(|e| ControlPlaneError::internal("read workload revision", e))?
+        .ok_or_else(|| {
+            ControlPlaneError::internal("read workload revision", "the head names a missing row")
+        })?;
+    let revision =
+        rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&revision_bytes)
+            .map_err(|e| ControlPlaneError::internal("decode workload revision", e))?
+            .into_latest()
+            .map_err(|e| ControlPlaneError::internal("project workload revision", e))?;
+    let WorkloadRevisionBody::Declared { intent } = revision.body else {
+        return Err(ControlPlaneError::internal(
+            "read workload revision",
+            "a Declared head names a deletion revision",
+        ));
+    };
+    Ok(if intent.as_ref() == archived {
+        SubmitDecision::Unchanged
+    } else {
+        SubmitDecision::Conflict
+    })
+}
+
+/// The revision key, the revision row bytes and the head bytes of the first
+/// declaration of `id`: generation 1, `Declared`, the allocation floor zero.
+fn first_declaration(
+    id: &WorkloadId,
+    archived: &[u8],
+) -> Result<(IntentKey, Bytes, Bytes), ControlPlaneError> {
+    let revision = WorkloadRevision {
+        generation: 1,
+        body: WorkloadRevisionBody::Declared { intent: Bytes::copy_from_slice(archived) },
+    };
+    let revision_bytes =
+        rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadRevisionEnvelope::latest(revision))
+            .map_err(|e| ControlPlaneError::internal("archive workload revision", e))?;
+    let revision_hash = ContentHash::of(revision_bytes.as_ref());
+    let head = WorkloadHead {
+        generation: 1,
+        revision: revision_hash,
+        phase: LifecyclePhase::Declared,
+        alloc_floor: AllocFloor::ZERO,
+    };
+    let head_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
+        .map_err(|e| ControlPlaneError::internal("archive workload head", e))?;
+    Ok((
+        IntentKey::for_workload_revision(id, &revision_hash),
+        Bytes::copy_from_slice(revision_bytes.as_ref()),
+        Bytes::copy_from_slice(head_bytes.as_ref()),
+    ))
+}
+
+/// The VIP an `Unchanged` Service answer reports: the digest's memoised entry.
+async fn unchanged_vip(
+    state: &AppState,
+    intent: &WorkloadIntent,
+    spec_digest: &ContentHash,
+) -> Option<overdrive_core::id::ServiceVip> {
+    if !matches!(intent, WorkloadIntent::Service(_)) {
+        return None;
+    }
+    let allocator = state.allocator.lock().await;
+    overdrive_core::traits::ServiceVipView::assigned_vip(&*allocator, spec_digest).await
+}
+
+/// The persisted kind discriminator, or `fallback` when none is stored.
+async fn stored_kind(
+    state: &AppState,
+    kind_key: &IntentKey,
+    fallback: WorkloadKind,
+) -> Result<WorkloadKind, ControlPlaneError> {
+    let stored = state
+        .store
+        .get(kind_key.as_bytes())
+        .await
+        .map_err(|e| ControlPlaneError::internal("read workload kind (unchanged path)", e))?;
+    Ok(stored
+        .and_then(|bytes| bytes.first().copied())
+        .map_or(fallback, WorkloadKind::from_discriminator_byte))
+}
+
+/// Release the VIP this call allocated (a no-op for a call that holds none).
+async fn release_own_vip(
+    state: &AppState,
+    vip: Option<&overdrive_core::id::ServiceVip>,
+    digest_bytes: &[u8; 32],
+) -> Result<(), ControlPlaneError> {
+    if vip.is_none() {
+        return Ok(());
+    }
+    let mut guard = state.allocator.lock().await;
+    guard
+        .release(digest_bytes)
+        .await
+        .map_err(|e| ControlPlaneError::internal("release VIP on conflict", e))?;
+    drop(guard);
+    Ok(())
 }
 
 /// Returns `true` when the `Accept` header signals the

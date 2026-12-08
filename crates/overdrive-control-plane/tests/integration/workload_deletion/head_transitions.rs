@@ -29,7 +29,6 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 ///      together; the head is generation 1, Declared, the allocation floor is zero.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "create must write the head and the Declared revision")]
 async fn creating_a_workload_writes_the_body_the_kind_the_head_and_a_declared_revision() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
