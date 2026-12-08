@@ -141,121 +141,134 @@ impl JournalStore for RedbJournalStore {
         // Encode BEFORE the write txn so an encode failure surfaces
         // cleanly without touching the store.
         let bytes = Self::encode(entry)?;
-
-        // Synchronous redb call inside an async fn — same rationale as
-        // `RedbViewStore::write_through_bytes`: redb's begin_write +
-        // commit are ~ms on a single-node store; routing through
-        // `spawn_blocking` would add an `.await` round-trip per append
-        // that throws off DST-style yield-counting tests.
-        let mut write = self.db.begin_write().map_err(map_transaction_error)?;
-        // `Durability::Immediate` forces fsync on commit per ADR-0066 §4
-        // — the entry is on disk before this returns Ok.
-        write.set_durability(Durability::Immediate);
-        {
-            let mut table = write.open_table(JOURNAL_TABLE).map_err(map_table_error)?;
-            // Assign the step by append position within the SAME txn so
-            // the count and the insert see one consistent view.
-            let step = Self::next_step(&table, workflow_id)?;
-            table
-                .insert((workflow_id.as_str(), step), bytes.as_slice())
-                .map_err(map_storage_error)?;
-        }
-        write.commit().map_err(map_commit_error)?;
-        Ok(())
+        let db = Arc::clone(&self.db);
+        let workflow_id = workflow_id.clone();
+        // The caller awaits the join handle, so the `Durability::Immediate`
+        // commit (fsync) has completed before `Ok` returns — ADR-0066 §4.
+        rejoin(
+            tokio::task::spawn_blocking(move || append_blocking(&db, &workflow_id, &bytes)).await,
+        )
     }
 
     async fn load_journal(&self, workflow_id: &WorkflowId) -> JsResult<Vec<LoadedEntry>> {
-        let read = self.db.begin_read().map_err(map_transaction_error)?;
-        let table = match read.open_table(JOURNAL_TABLE) {
-            Ok(t) => t,
-            // No journal table yet means no instance has ever appended —
-            // an unknown / fresh instance loads as an empty run per the
-            // trait contract, never an error.
-            Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
-            Err(e) => return Err(map_table_error(e)),
-        };
-        let id = workflow_id.as_str();
-        // Range scan `(id, 0)..=(id, u32::MAX)` yields keys in ascending
-        // `(id, step)` order; filtered to this instance, that IS ascending
-        // step order (ADR-0066 §3).
-        let iter = table.range((id, 0u32)..=(id, u32::MAX)).map_err(map_storage_error)?;
-        let mut out = Vec::new();
-        for entry in iter {
-            let (_key, value) = entry.map_err(map_storage_error)?;
-            out.push(Self::decode(value.value())?);
-        }
-        Ok(out)
+        let db = Arc::clone(&self.db);
+        let workflow_id = workflow_id.clone();
+        let raw = rejoin(
+            tokio::task::spawn_blocking(move || load_raw_blocking(&db, &workflow_id)).await,
+        )?;
+        raw.iter().map(|bytes| Self::decode(bytes)).collect()
     }
 
     async fn probe(&self) -> std::result::Result<(), ProbeError> {
-        let probe_id = WorkflowId::new(PROBE_WORKFLOW_ID)
-            .unwrap_or_else(|_| unreachable!("PROBE_WORKFLOW_ID is a valid instance id"));
-        let key = (probe_id.as_str(), 0u32);
-
-        // Step 1: write the sentinel + commit (fsync). Failure surfaces
-        // as `WriteFailed`.
-        {
-            let mut write = self
-                .db
-                .begin_write()
-                .map_err(|e| ProbeError::WriteFailed { source: map_transaction_error(e) })?;
-            write.set_durability(Durability::Immediate);
-            {
-                let mut table = write
-                    .open_table(JOURNAL_TABLE)
-                    .map_err(|e| ProbeError::WriteFailed { source: map_table_error(e) })?;
-                table
-                    .insert(key, PROBE_PAYLOAD)
-                    .map_err(|e| ProbeError::WriteFailed { source: map_storage_error(e) })?;
-            }
-            write.commit().map_err(|e| ProbeError::CommitFailed { source: map_commit_error(e) })?;
-        }
-
-        // Step 2: read back byte-equal. Mismatch = engine corruption.
-        let got = {
-            let read = self
-                .db
-                .begin_read()
-                .map_err(|e| ProbeError::ReadFailed { source: map_transaction_error(e) })?;
-            let table = read
-                .open_table(JOURNAL_TABLE)
-                .map_err(|e| ProbeError::ReadFailed { source: map_table_error(e) })?;
-            let entry = table
-                .get(key)
-                .map_err(|e| ProbeError::ReadFailed { source: map_storage_error(e) })?
-                .ok_or_else(|| ProbeError::RoundTripMismatch {
-                    wrote: PROBE_PAYLOAD.to_vec(),
-                    got: Vec::new(),
-                })?;
-            entry.value().to_vec()
-        };
-        if got.as_slice() != PROBE_PAYLOAD {
-            return Err(ProbeError::RoundTripMismatch { wrote: PROBE_PAYLOAD.to_vec(), got });
-        }
-
-        // Step 3: delete the sentinel + commit so the probe leaves no
-        // residue. Failure surfaces as `CleanupFailed`.
-        {
-            let mut write = self
-                .db
-                .begin_write()
-                .map_err(|e| ProbeError::CleanupFailed { source: map_transaction_error(e) })?;
-            write.set_durability(Durability::Immediate);
-            {
-                let mut table = write
-                    .open_table(JOURNAL_TABLE)
-                    .map_err(|e| ProbeError::CleanupFailed { source: map_table_error(e) })?;
-                let _ = table
-                    .remove(key)
-                    .map_err(|e| ProbeError::CleanupFailed { source: map_storage_error(e) })?;
-            }
-            write
-                .commit()
-                .map_err(|e| ProbeError::CleanupFailed { source: map_commit_error(e) })?;
-        }
-
-        Ok(())
+        let db = Arc::clone(&self.db);
+        rejoin(tokio::task::spawn_blocking(move || probe_blocking(&db)).await)
     }
+}
+
+fn append_blocking(db: &Database, workflow_id: &WorkflowId, bytes: &[u8]) -> JsResult<()> {
+    let mut write = db.begin_write().map_err(map_transaction_error)?;
+    // `Durability::Immediate` forces fsync on commit per ADR-0066 §4
+    // — the entry is on disk before this returns Ok.
+    write.set_durability(Durability::Immediate);
+    {
+        let mut table = write.open_table(JOURNAL_TABLE).map_err(map_table_error)?;
+        // Assign the step by append position within the SAME txn so
+        // the count and the insert see one consistent view.
+        let step = RedbJournalStore::next_step(&table, workflow_id)?;
+        table.insert((workflow_id.as_str(), step), bytes).map_err(map_storage_error)?;
+    }
+    write.commit().map_err(map_commit_error)?;
+    Ok(())
+}
+
+/// Read the raw stored blobs for `workflow_id` in ascending step order;
+/// CBOR decode happens after the blocking read, on the caller's task.
+fn load_raw_blocking(db: &Database, workflow_id: &WorkflowId) -> JsResult<Vec<Vec<u8>>> {
+    let read = db.begin_read().map_err(map_transaction_error)?;
+    let table = match read.open_table(JOURNAL_TABLE) {
+        Ok(t) => t,
+        // No journal table yet means no instance has ever appended —
+        // an unknown / fresh instance loads as an empty run per the
+        // trait contract, never an error.
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+        Err(e) => return Err(map_table_error(e)),
+    };
+    let id = workflow_id.as_str();
+    // Range scan `(id, 0)..=(id, u32::MAX)` yields keys in ascending
+    // `(id, step)` order; filtered to this instance, that IS ascending
+    // step order (ADR-0066 §3).
+    let iter = table.range((id, 0u32)..=(id, u32::MAX)).map_err(map_storage_error)?;
+    let mut out = Vec::new();
+    for entry in iter {
+        let (_key, value) = entry.map_err(map_storage_error)?;
+        out.push(value.value().to_vec());
+    }
+    Ok(out)
+}
+
+fn probe_blocking(db: &Database) -> std::result::Result<(), ProbeError> {
+    let probe_id = WorkflowId::new(PROBE_WORKFLOW_ID)
+        .unwrap_or_else(|_| unreachable!("PROBE_WORKFLOW_ID is a valid instance id"));
+    let key = (probe_id.as_str(), 0u32);
+
+    // Step 1: write the sentinel + commit (fsync). Failure surfaces
+    // as `WriteFailed`.
+    {
+        let mut write = db
+            .begin_write()
+            .map_err(|e| ProbeError::WriteFailed { source: map_transaction_error(e) })?;
+        write.set_durability(Durability::Immediate);
+        {
+            let mut table = write
+                .open_table(JOURNAL_TABLE)
+                .map_err(|e| ProbeError::WriteFailed { source: map_table_error(e) })?;
+            table
+                .insert(key, PROBE_PAYLOAD)
+                .map_err(|e| ProbeError::WriteFailed { source: map_storage_error(e) })?;
+        }
+        write.commit().map_err(|e| ProbeError::CommitFailed { source: map_commit_error(e) })?;
+    }
+
+    // Step 2: read back byte-equal. Mismatch = engine corruption.
+    let got = {
+        let read = db
+            .begin_read()
+            .map_err(|e| ProbeError::ReadFailed { source: map_transaction_error(e) })?;
+        let table = read
+            .open_table(JOURNAL_TABLE)
+            .map_err(|e| ProbeError::ReadFailed { source: map_table_error(e) })?;
+        let entry = table
+            .get(key)
+            .map_err(|e| ProbeError::ReadFailed { source: map_storage_error(e) })?
+            .ok_or_else(|| ProbeError::RoundTripMismatch {
+                wrote: PROBE_PAYLOAD.to_vec(),
+                got: Vec::new(),
+            })?;
+        entry.value().to_vec()
+    };
+    if got.as_slice() != PROBE_PAYLOAD {
+        return Err(ProbeError::RoundTripMismatch { wrote: PROBE_PAYLOAD.to_vec(), got });
+    }
+
+    // Step 3: delete the sentinel + commit so the probe leaves no
+    // residue. Failure surfaces as `CleanupFailed`.
+    {
+        let mut write = db
+            .begin_write()
+            .map_err(|e| ProbeError::CleanupFailed { source: map_transaction_error(e) })?;
+        write.set_durability(Durability::Immediate);
+        {
+            let mut table = write
+                .open_table(JOURNAL_TABLE)
+                .map_err(|e| ProbeError::CleanupFailed { source: map_table_error(e) })?;
+            let _ = table
+                .remove(key)
+                .map_err(|e| ProbeError::CleanupFailed { source: map_storage_error(e) })?;
+        }
+        write.commit().map_err(|e| ProbeError::CleanupFailed { source: map_commit_error(e) })?;
+    }
+
+    Ok(())
 }
 
 // -----------------------------------------------------------------------------
@@ -279,6 +292,22 @@ fn map_storage_error(err: redb::StorageError) -> JournalStoreError {
 
 fn map_commit_error(err: redb::CommitError) -> JournalStoreError {
     JournalStoreError::Io(std::io::Error::other(err))
+}
+
+/// Unwrap the join result of a `spawn_blocking` redb closure.
+///
+/// A closure panic is re-raised with its original payload, exactly as a
+/// direct call would have panicked the awaiting task; folding it into an
+/// I/O error would let a caller retry a deterministic panic forever.
+fn rejoin<T>(joined: Result<T, tokio::task::JoinError>) -> T {
+    match joined {
+        Ok(value) => value,
+        Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+        Err(_) => unreachable!(
+            "a blocking task is cancelled only when the blocking pool shuts down before the \
+             closure starts, and by then the awaiting caller task has already been dropped"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -331,6 +360,16 @@ mod tests {
             value_digest: ContentHash::of(b"signal-value"),
             value: SignalValue::new("signal-value"),
         })
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "redb-closure-panic-marker")]
+    async fn panicking_blocking_task_is_reraised_with_original_payload() {
+        let joined = tokio::task::spawn_blocking(|| -> () {
+            panic!("redb-closure-panic-marker");
+        })
+        .await;
+        rejoin(joined);
     }
 
     #[tokio::test]
