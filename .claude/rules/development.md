@@ -1925,43 +1925,68 @@ done. If you catch yourself opening the diff to judge whether the code
 is *correct* (not merely whether the *right files* changed), stop and
 dispatch the reviewer instead.
 
-## Every code review round runs four reviewers
+## Every code review round runs five reviewers
 
-**A review of delivered code dispatches four independent reviewers in
-parallel, each with one lens.** Each reviewer reads the same diff and has to
-refute it from its own angle. A single reviewer covering every concern drifts
-toward its strongest lens and skims the others, so one reviewer is not enough.
+**A review of delivered code dispatches five independent reviewers in
+parallel, each with one lens.** Each reviewer reviews the same change and has
+to refute it from its own angle. A single reviewer covering every concern
+drifts toward its strongest lens and skims the others, so one reviewer is not
+enough. Dispatch every reviewer with an explicit `model: sonnet`.
 
-| Reviewer | Question it answers | Looks for |
-|---|---|---|
-| **Adversarial** | Is this faithful to the design and honestly tested? | Invented API surface, contract drift, testing theater, vacuous passes, unwired code, scaffold leftovers |
-| **Subtractive** (simplifier) | What can be removed or narrowed without losing correctness? | Dead code, duplication, over-wide test support, defences against unreachable states, process narration in code (`design.md` § "No unrequested scope") |
-| **Bug hunter** | Where does this do the wrong thing? | Races and interleavings on the same id, check-and-act gaps, resource leaks on every error and cancellation path, wrong status codes, panics on persisted data, off-by-one and overflow, regressions in existing behaviour |
-| **Security** | What can an untrusted input or a failure turn into? | Trust boundaries (operator API, guest, network peer), input validation at the boundary, authorization gaps, secret or key material in logs, errors or persisted rows, unsafe and FFI, file and path handling, resource exhaustion from one caller, cleanup that leaves data reachable by another workload |
+| Reviewer | Agent | Question it answers | Looks for |
+|---|---|---|---|
+| **Adversarial** | `nw-software-crafter-reviewer` | Is this faithful to the design and honestly tested? | Invented API surface, contract drift, testing theater, vacuous passes, unwired code, scaffold leftovers |
+| **Subtractive** (simplifier) | `subtractive-reviewer` | What can be removed or narrowed without losing correctness? | Dead code, duplication, over-wide test support, defences against unreachable states, process narration in code (`design.md` § "No unrequested scope") |
+| **Bug hunter** | `bug-hunter` | Where does this do the wrong thing? | Races and interleavings on the same id, check-and-act gaps, resource leaks on every error and cancellation path, wrong status codes, panics on persisted data, off-by-one and overflow, regressions in existing behaviour |
+| **Security** | `security-reviewer` | What can an untrusted input or a failure turn into? | Trust boundaries (operator API, guest, network peer), input validation at the boundary, authorization gaps, secret or key material in logs, errors or persisted rows, unsafe and FFI, file and path handling, resource exhaustion from one caller, cleanup that leaves data reachable by another workload |
+| **Performance** | `performance-reviewer` | Does this do avoidable work on a path that matters? | Allocations, copies, syscalls, fsyncs and lock acquisitions per unit of work on a hot path, complexity at realistic cardinality, blocking work in async code, unbounded growth in Overdrive's own state, hot-path additions with no stated budget |
 
-The two hunting reviewers report concrete findings, not concerns:
+The adversarial lens runs on the nWave crafter reviewer because the checks
+specific to Overdrive (implement to the design, vertical slices, pending-test
+scaffolds, Quint conformance, ground the premise) already live in `CLAUDE.md`
+and `.claude/rules/`, which every reviewer reads. Its Haiku default is
+overridden at dispatch; the orchestrator routes its `defects[]` by owner.
+
+**Read broadly, file narrowly.** Every reviewer reads beyond the changed
+lines: the callers of each changed function, what it calls, the owners of the
+state it touches, and the pinned design. A finding may sit outside the diff
+when its trace starts from a changed line, such as an unedited caller the
+change now breaks. A pre-existing defect the change does not make reachable is
+not a finding.
+
+The three hunting reviewers report concrete findings, not concerns:
 
 - **Bug hunter.** Each finding gives a trace: inputs or interleaving, the
   line-by-line path, and the wrong result. A finding without a trace is a
-  hypothesis. The reviewer may confirm it with a scoped test run.
+  hypothesis. The reviewer may confirm it with a scoped run of an existing
+  test.
 - **Security.** Each finding names the attacker or failing component, what it
   can reach, and the consequence. It applies the threat model in CLAUDE.md
   § "Overdrive runs on its own appliance OS": defend against workloads,
   network peers and Overdrive's own failures, not against foreign software on
   the node or a root-level compromise.
+- **Performance.** Each finding names the path class from its caller chain
+  (per packet, per evaluation, per request, lifecycle) and gives either a
+  per-unit count or complexity argument with the source of its cardinality,
+  or a benchmark record with its commit and command. A cold one-shot path is
+  not a finding. The reviewer never runs a benchmark; it requests one, and
+  the orchestrator puts the request to the user (`testing.md` § "Classify
+  external execution before writing it").
 
 Every reviewer also lists the areas it checked and found clean, with one line
 on how it checked each. A clean area without evidence is a skipped area.
 
 Findings route to the owning agent: production code to the crafter, tests and
-conformance drivers to the acceptance designer, contract gaps to the architect.
-The orchestrator does not fix them itself (§ "Delegate code scrutiny to the
-review agent"). A fix that adds a test or a mechanism still follows
-`design.md` § "No unrequested scope".
+conformance drivers to the acceptance designer, contract gaps and missing
+performance budgets to the architect. The orchestrator does not fix them
+itself (§ "Delegate code scrutiny to the review agent"). A fix that adds a
+test or a mechanism still follows `design.md` § "No unrequested scope".
 
-**Symptoms during review:** a review round with one reviewer; a "LGTM" that
-lists no checked areas; a security review that defends against an actor the
-appliance OS rules out; a bug report with no trace.
+**Symptoms during review:** a review round with fewer than five reviewers; a
+"LGTM" that lists no checked areas; a review that read only the changed lines;
+a security review that defends against an actor the appliance OS rules out; a
+bug report with no trace; a performance finding with no cardinality or
+measurement, or one on a cold path.
 
 ## Deletion discipline
 
