@@ -406,17 +406,15 @@ pub async fn submit_workload(
     //    head and the declared spec it names, then refuse / answer
     //    `Unchanged` / conflict / create. A decision that writes nothing never
     //    takes a VIP or a frontend address.
-    let frontend_name = frontend_name_of(&intent);
     let mut workload_kind = match &intent {
         WorkloadIntent::Job(_) => WorkloadKind::Job,
         WorkloadIntent::Service(_) => WorkloadKind::Service,
         WorkloadIntent::Schedule(_) => WorkloadKind::Schedule,
     };
     let kind_key = IntentKey::for_workload_kind(&workload_id);
-    let head_key = IntentKey::for_workload_head(&workload_id);
     let digest_bytes: [u8; 32] = *spec_digest_hash.as_bytes();
 
-    let mut service_vip = None;
+    let service_vip;
     let outcome = match decide_submit(&state, &workload_id, archived.as_ref()).await? {
         SubmitDecision::Unchanged => {
             service_vip = unchanged_vip(&state, &intent, &spec_digest_hash).await;
@@ -432,158 +430,25 @@ pub async fn submit_workload(
         SubmitDecision::Deleting { .. } => return Err(deleting_refusal(&workload_id)),
         SubmitDecision::Deleted => return Err(deleted_redeclare_refusal(&key)),
         SubmitDecision::Create { head_bytes } => {
-            // 4a. Register as a holder of `F` and the VIP, assign `F`
-            //     (idempotent per `<workload>`; in-memory), then 4b. allocate
-            //     the VIP (durable), in one exclusion with the registration
-            //     (feature-delta § "Acquirers", holder rule). Both precede the
-            //     guarded create so an exhausted `F` block or a failed VIP
-            //     write fails the submit before anything commits. The
-            //     exclusion is released before the guarded commit.
-            let ledger = Arc::clone(&state.create_holders);
-            let exclusion = ledger.exclusion.lock().await;
-            let holding = Holding::register(&ledger, &workload_id, digest_bytes);
-            if let Some(job) = &frontend_name {
-                state.frontend_addr_allocator.assign(job).map_err(|source| {
-                    ControlPlaneError::FrontendRebuild(
-                        crate::dns_responder::boot_rebuild::FrontendRebuildError::Exhausted {
-                            job: job.clone(),
-                            source,
-                        },
-                    )
-                })?;
-            }
-            let allocated = if matches!(intent, WorkloadIntent::Service(_)) {
-                let mut guard = state.allocator.lock().await;
-                let allocated = guard.allocate(digest_bytes).await;
-                drop(guard);
-                Some(allocated)
-            } else {
-                None
-            };
-            drop(exclusion);
-            let held = match allocated {
-                Some(Err(e)) => {
-                    let held = Acquired {
-                        frontend: frontend_name.as_ref(),
-                        vip: None,
-                        digest_bytes: &digest_bytes,
-                        holding,
-                    };
-                    let cause = ControlPlaneError::from(e);
-                    return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
-                }
-                Some(Ok(vip)) => {
-                    service_vip = Some(vip);
-                    Acquired {
-                        frontend: frontend_name.as_ref(),
-                        vip: service_vip.as_ref(),
-                        digest_bytes: &digest_bytes,
-                        holding,
-                    }
-                }
-                None => Acquired {
-                    frontend: frontend_name.as_ref(),
-                    vip: None,
-                    digest_bytes: &digest_bytes,
-                    holding,
-                },
-            };
-
-            // 5. One guarded transaction: body, kind, head and the Declared
-            //    revision, led by `Require(head == the bytes read)`.
-            let (revision_key, revision_bytes, head_value) =
-                match first_declaration(&workload_id, archived.as_ref()) {
-                    Ok(declaration) => declaration,
-                    Err(cause) => {
-                        return Err(held
-                            .abandon(&state, &workload_id, archived.as_ref(), cause)
-                            .await);
-                    }
-                };
-            let committed = state
-                .store
-                .txn(vec![
-                    TxnOp::Require {
-                        key: Bytes::copy_from_slice(head_key.as_bytes()),
-                        expected: head_bytes,
-                    },
-                    TxnOp::Put {
-                        key: Bytes::copy_from_slice(key.as_bytes()),
-                        value: Bytes::copy_from_slice(archived.as_ref()),
-                    },
-                    TxnOp::Put {
-                        key: Bytes::copy_from_slice(kind_key.as_bytes()),
-                        value: Bytes::copy_from_slice(&[workload_kind.discriminator_byte()]),
-                    },
-                    TxnOp::Put {
-                        key: Bytes::copy_from_slice(revision_key.as_bytes()),
-                        value: revision_bytes,
-                    },
-                    TxnOp::Put {
-                        key: Bytes::copy_from_slice(head_key.as_bytes()),
-                        value: head_value,
-                    },
-                ])
-                .await;
-            let committed = match committed {
-                Ok(outcome) => outcome,
-                Err(e) => {
-                    let cause = ControlPlaneError::internal("commit workload create", e);
-                    return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
-                }
-            };
-            match committed {
-                TxnOutcome::Committed => {
-                    held.settle_committed();
-                    // Listener facts follow the commit (they need the VIP and are
-                    // in memory); a crash between the two is repaired by the next
-                    // boot's `rebuild_from_intent`.
-                    if let (WorkloadIntent::Service(service_v1), Some(vip)) =
-                        (&intent, &service_vip)
-                    {
-                        let mut facts_guard = state.listener_facts.lock().await;
-                        facts_guard.upsert(workload_id.clone(), vip, &service_v1.listeners);
-                        drop(facts_guard);
-                    }
-                    enqueue_workload_lifecycle_eval(&state, &workload_id)?;
-                    api::IdempotencyOutcome::Inserted
-                }
-                TxnOutcome::Conflict => {
-                    // A racing call moved the head: re-read, re-decide, and roll
-                    // back by the Acquirers table. A second conflict is 409.
-                    let rolled_back =
-                        held.roll_back(&state, &workload_id, archived.as_ref()).await?;
-                    if let Err(error) = &rolled_back.release {
-                        log_rollback_failure(&workload_id, error);
-                    }
-                    match rolled_back.decision {
-                        SubmitDecision::Unchanged => {
-                            workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
-                            enqueue_workload_lifecycle_eval(&state, &workload_id)?;
-                            api::IdempotencyOutcome::Unchanged
-                        }
-                        SubmitDecision::Conflict => {
-                            return Err(ControlPlaneError::Conflict {
-                                message: format!(
-                                    "a different spec is already registered at {}",
-                                    key.as_str()
-                                ),
-                            });
-                        }
-                        SubmitDecision::Deleting { .. } => {
-                            return Err(deleting_refusal(&workload_id));
-                        }
-                        SubmitDecision::Create { .. } | SubmitDecision::Deleted => {
-                            return Err(ControlPlaneError::Conflict {
-                                message: format!(
-                                    "the create of {} lost a race and nothing owns it now",
-                                    key.as_str()
-                                ),
-                            });
-                        }
-                    }
-                }
-            }
+            // 4a-5. The whole create (holder registration, `F` and VIP
+            //     acquisition, guarded commit, settle) runs as a task that
+            //     finishes even if this request future is dropped, so a
+            //     cancelled submit never strands what it acquired.
+            let task = tokio::spawn(create_workload(
+                state.clone(),
+                workload_id.clone(),
+                intent.clone(),
+                Bytes::copy_from_slice(archived.as_ref()),
+                head_bytes,
+                workload_kind,
+                digest_bytes,
+            ));
+            let created = task
+                .await
+                .map_err(|e| ControlPlaneError::internal("workload create task", e))??;
+            service_vip = created.service_vip;
+            workload_kind = created.workload_kind;
+            created.outcome
         }
     };
 
@@ -662,6 +527,183 @@ fn frontend_name_of(intent: &WorkloadIntent) -> Option<MeshServiceName> {
         return None;
     };
     MeshServiceName::new(&format!("{}.{}", service.id.as_str(), MeshServiceName::SUFFIX)).ok()
+}
+
+/// What a completed create reports to the handler.
+struct Created {
+    outcome: api::IdempotencyOutcome,
+    workload_kind: WorkloadKind,
+    service_vip: Option<ServiceVip>,
+}
+
+/// The Create arm's critical section: holder registration, acquisition of `F`
+/// and the VIP, the guarded commit, and the settle (committed, or rolled back
+/// by the Acquirers table). It owns everything it needs and runs as its own
+/// task, so the settle is reached whatever happens to the request future that
+/// awaits it (a client disconnect or a request timeout).
+// One linear acquire -> commit -> settle sequence; splitting it would scatter the
+// settle-exactly-once reasoning (same precedent as `submit_workload`).
+#[allow(clippy::too_many_lines)]
+async fn create_workload(
+    state: AppState,
+    workload_id: WorkloadId,
+    intent: WorkloadIntent,
+    archived: Bytes,
+    head_bytes: Option<Bytes>,
+    mut workload_kind: WorkloadKind,
+    digest_bytes: [u8; 32],
+) -> Result<Created, ControlPlaneError> {
+    let frontend_name = frontend_name_of(&intent);
+    let key = IntentKey::for_workload(&workload_id);
+    let kind_key = IntentKey::for_workload_kind(&workload_id);
+    let head_key = IntentKey::for_workload_head(&workload_id);
+    let mut service_vip = None;
+
+    // 4a. Register as a holder of `F` and the VIP, assign `F`
+    //     (idempotent per `<workload>`; in-memory), then 4b. allocate
+    //     the VIP (durable), in one exclusion with the registration
+    //     (feature-delta § "Acquirers", holder rule). Both precede the
+    //     guarded create so an exhausted `F` block or a failed VIP
+    //     write fails the submit before anything commits. The
+    //     exclusion is released before the guarded commit.
+    let ledger = Arc::clone(&state.create_holders);
+    let exclusion = ledger.exclusion.lock().await;
+    let holding = Holding::register(&ledger, &workload_id, digest_bytes);
+    if let Some(job) = &frontend_name {
+        state.frontend_addr_allocator.assign(job).map_err(|source| {
+            ControlPlaneError::FrontendRebuild(
+                crate::dns_responder::boot_rebuild::FrontendRebuildError::Exhausted {
+                    job: job.clone(),
+                    source,
+                },
+            )
+        })?;
+    }
+    let allocated = if matches!(intent, WorkloadIntent::Service(_)) {
+        let mut guard = state.allocator.lock().await;
+        let allocated = guard.allocate(digest_bytes).await;
+        drop(guard);
+        Some(allocated)
+    } else {
+        None
+    };
+    drop(exclusion);
+    let held = match allocated {
+        Some(Err(e)) => {
+            let held = Acquired {
+                frontend: frontend_name.as_ref(),
+                vip: None,
+                digest_bytes: &digest_bytes,
+                holding,
+            };
+            let cause = ControlPlaneError::from(e);
+            return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
+        }
+        Some(Ok(vip)) => {
+            service_vip = Some(vip);
+            Acquired {
+                frontend: frontend_name.as_ref(),
+                vip: service_vip.as_ref(),
+                digest_bytes: &digest_bytes,
+                holding,
+            }
+        }
+        None => Acquired {
+            frontend: frontend_name.as_ref(),
+            vip: None,
+            digest_bytes: &digest_bytes,
+            holding,
+        },
+    };
+
+    // 5. One guarded transaction: body, kind, head and the Declared
+    //    revision, led by `Require(head == the bytes read)`.
+    let (revision_key, revision_bytes, head_value) =
+        match first_declaration(&workload_id, archived.as_ref()) {
+            Ok(declaration) => declaration,
+            Err(cause) => {
+                return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
+            }
+        };
+    let committed = state
+        .store
+        .txn(vec![
+            TxnOp::Require {
+                key: Bytes::copy_from_slice(head_key.as_bytes()),
+                expected: head_bytes,
+            },
+            TxnOp::Put {
+                key: Bytes::copy_from_slice(key.as_bytes()),
+                value: Bytes::copy_from_slice(archived.as_ref()),
+            },
+            TxnOp::Put {
+                key: Bytes::copy_from_slice(kind_key.as_bytes()),
+                value: Bytes::copy_from_slice(&[workload_kind.discriminator_byte()]),
+            },
+            TxnOp::Put {
+                key: Bytes::copy_from_slice(revision_key.as_bytes()),
+                value: revision_bytes,
+            },
+            TxnOp::Put { key: Bytes::copy_from_slice(head_key.as_bytes()), value: head_value },
+        ])
+        .await;
+    let committed = match committed {
+        Ok(outcome) => outcome,
+        Err(e) => {
+            let cause = ControlPlaneError::internal("commit workload create", e);
+            return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
+        }
+    };
+    let outcome = match committed {
+        TxnOutcome::Committed => {
+            held.settle_committed();
+            // Listener facts follow the commit (they need the VIP and are
+            // in memory); a crash between the two is repaired by the next
+            // boot's `rebuild_from_intent`.
+            if let (WorkloadIntent::Service(service_v1), Some(vip)) = (&intent, &service_vip) {
+                let mut facts_guard = state.listener_facts.lock().await;
+                facts_guard.upsert(workload_id.clone(), vip, &service_v1.listeners);
+                drop(facts_guard);
+            }
+            enqueue_workload_lifecycle_eval(&state, &workload_id)?;
+            api::IdempotencyOutcome::Inserted
+        }
+        TxnOutcome::Conflict => {
+            // A racing call moved the head: re-read, re-decide, and roll
+            // back by the Acquirers table. A second conflict is 409.
+            let rolled_back = held.roll_back(&state, &workload_id, archived.as_ref()).await?;
+            if let Err(error) = &rolled_back.release {
+                log_rollback_failure(&workload_id, error);
+            }
+            match rolled_back.decision {
+                SubmitDecision::Unchanged => {
+                    workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
+                    enqueue_workload_lifecycle_eval(&state, &workload_id)?;
+                    api::IdempotencyOutcome::Unchanged
+                }
+                SubmitDecision::Conflict => {
+                    return Err(ControlPlaneError::Conflict {
+                        message: format!(
+                            "a different spec is already registered at {}",
+                            key.as_str()
+                        ),
+                    });
+                }
+                SubmitDecision::Deleting { .. } => {
+                    return Err(deleting_refusal(&workload_id));
+                }
+                SubmitDecision::Create { .. } | SubmitDecision::Deleted => {
+                    return Err(ControlPlaneError::Conflict {
+                        message: format!(
+                            "the create of {} lost a race and nothing owns it now",
+                            key.as_str()
+                        ),
+                    });
+                }
+            }
+        }
+    };
+    Ok(Created { outcome, workload_kind, service_vip })
 }
 
 /// What a submit does once it has read the head.
