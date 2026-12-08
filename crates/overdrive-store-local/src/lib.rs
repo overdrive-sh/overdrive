@@ -15,6 +15,7 @@
 
 #![warn(missing_docs)]
 
+mod blocking;
 mod observation_backend;
 mod redb_backend;
 pub mod snapshot_frame;

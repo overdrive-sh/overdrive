@@ -60,6 +60,7 @@ use tokio_stream::StreamExt as _;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 
+use crate::blocking::Rejoin as _;
 use crate::snapshot_frame;
 
 /// Single redb table holding every key/value pair written by the store.
@@ -195,7 +196,7 @@ impl IntentStore for LocalIntentStore {
             Ok(got.map(|v| Bytes::copy_from_slice(v.value())))
         })
         .await
-        .map_err(map_join_error)?
+        .rejoin()
     }
 
     async fn put(&self, key: &[u8], value: &[u8]) -> Result<(), IntentStoreError> {
@@ -218,7 +219,7 @@ impl IntentStore for LocalIntentStore {
             Ok::<_, IntentStoreError>((key_vec, value_vec))
         })
         .await
-        .map_err(map_join_error)??;
+        .rejoin()?;
 
         self.emit(Bytes::from(emit_key), Some(Bytes::from(emit_value)));
         Ok(())
@@ -268,7 +269,7 @@ impl IntentStore for LocalIntentStore {
             Ok::<_, IntentStoreError>((outcome, emit))
         })
         .await
-        .map_err(map_join_error)??;
+        .rejoin()?;
 
         // Watch events only fire on the insert branch — a `KeyExists`
         // return is a no-op commit, semantically.
@@ -298,7 +299,7 @@ impl IntentStore for LocalIntentStore {
             Ok::<_, IntentStoreError>(removed.then_some(key_vec))
         })
         .await
-        .map_err(map_join_error)??;
+        .rejoin()?;
 
         // Delete events carry an empty value per the trait docstring.
         // Emit only when the row actually existed pre-delete — a
@@ -407,7 +408,7 @@ impl IntentStore for LocalIntentStore {
             Ok::<_, IntentStoreError>(Some(emits))
         })
         .await
-        .map_err(map_join_error)??;
+        .rejoin()?;
         let Some(emits) = emits else {
             return Ok(TxnOutcome::Conflict);
         };
@@ -489,7 +490,7 @@ impl IntentStore for LocalIntentStore {
             Ok::<_, IntentStoreError>(rows)
         })
         .await
-        .map_err(map_join_error)?
+        .rejoin()
     }
 
     /// Export a full-state snapshot of this `LocalIntentStore`.
@@ -532,7 +533,7 @@ impl IntentStore for LocalIntentStore {
             ))
         })
         .await
-        .map_err(map_join_error)?
+        .rejoin()
     }
 
     /// Replay a snapshot as the initial state of this `LocalIntentStore`.
@@ -613,7 +614,7 @@ impl IntentStore for LocalIntentStore {
             Ok::<_, IntentStoreError>(())
         })
         .await
-        .map_err(map_join_error)?
+        .rejoin()
     }
 }
 
@@ -656,9 +657,5 @@ fn map_storage_error(err: redb::StorageError) -> IntentStoreError {
 }
 
 fn map_commit_error(err: redb::CommitError) -> IntentStoreError {
-    IntentStoreError::Io(std::io::Error::other(err))
-}
-
-fn map_join_error(err: tokio::task::JoinError) -> IntentStoreError {
     IntentStoreError::Io(std::io::Error::other(err))
 }

@@ -73,6 +73,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use crate::blocking::Rejoin as _;
 use async_trait::async_trait;
 use futures::Stream;
 use overdrive_core::ca::issue_failure::SvidIssueFailure;
@@ -439,7 +440,7 @@ impl LocalObservationStore {
             Ok::<_, ObservationStoreError>(stored.map(|value| value.value().to_vec()))
         })
         .await
-        .map_err(map_to_io)?
+        .rejoin()
     }
 
     fn emit(&self, row: ObservationRow) {
@@ -631,7 +632,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>(undecodable_prior)
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
         if let Some(error) = undecodable_prior {
             log_row_skipped(WORKLOAD_SVID_ISSUE_STATUS_TABLE_NAME, alloc_id.as_str(), &error);
         }
@@ -730,7 +731,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>(accepted)
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         // `WorkflowTerminal` (ADR-0064 §2): record the terminal in the
         // in-memory index so `workflow_terminal_rows` (the
@@ -781,7 +782,7 @@ impl ObservationStore for LocalObservationStore {
             write_alloc_lifecycle_transaction(&inner, &current_for_commit, source, None)
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         if accepted.is_some() {
             self.emit(ObservationRow::AllocStatus(Box::new(current)));
@@ -812,7 +813,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>((rows, failures))
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
         log_decode_failures(
             "alloc_lifecycle_occurrences",
             "skipping allocation lifecycle occurrence that failed envelope decode",
@@ -859,7 +860,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>((out, failures))
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         // Per ADR-0048 § 3 (observation layer): log + skip rows
         // whose envelope decode failed. Convergence proceeds on
@@ -894,7 +895,7 @@ impl ObservationStore for LocalObservationStore {
             }
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         match outcome {
             Ok(opt) => Ok(opt),
@@ -933,7 +934,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>((out, failures))
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         log_decode_failures(
             "observation_node_health",
@@ -969,7 +970,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>(out)
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
         Ok(rows)
     }
 
@@ -1002,7 +1003,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>(allocated)
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
         Ok(IssuanceOrdinal::new(allocated))
     }
 
@@ -1013,7 +1014,7 @@ impl ObservationStore for LocalObservationStore {
             write_probe_result_transaction(&inner, &row_for_commit, None)
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
         // The live event is published only after the redb transaction has
         // committed. LWW losers therefore remain silent, and a failed
         // transaction cannot produce a phantom wake.
@@ -1053,7 +1054,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>((out, failures))
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         // Per ADR-0048 § 3 (observation layer): log + skip rows whose
         // envelope decode failed. Convergence proceeds on surviving
@@ -1093,7 +1094,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>((rows, failures))
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         log_decode_failures(
             "observation_service_backends",
@@ -1131,7 +1132,7 @@ impl ObservationStore for LocalObservationStore {
             Ok::<_, ObservationStoreError>((out, failures))
         })
         .await
-        .map_err(map_to_io)??;
+        .rejoin()?;
 
         log_decode_failures(
             "observation_service_backends",
@@ -1555,16 +1556,16 @@ impl Stream for SubscriptionEventStream {
 }
 
 // -----------------------------------------------------------------------------
-// Error mapping helper — collapses every redb / rkyv / tokio error class
+// Error mapping helper — collapses every redb / rkyv error class
 // onto `ObservationStoreError::Io`. The outer trait only distinguishes
 // `Unreachable` (gossip) from `Io` — Phase 2's Corrosion impl will grow
 // the error surface as needed; Phase 1 folds low-level failures into
 // `Io`.
 //
 // Generic over any `std::error::Error + Send + Sync + 'static` source
-// so the eight distinct concrete error types (`redb::DatabaseError`,
+// so the seven distinct concrete error types (`redb::DatabaseError`,
 // `redb::TransactionError`, `redb::TableError`, `redb::StorageError`,
-// `redb::CommitError`, `tokio::task::JoinError`, and the two
+// `redb::CommitError`, and the two
 // `rkyv::rancor::Error` lanes) route through one definition instead of
 // eight type-specialised stubs. The function-pointer coercion
 // (`map_err(map_to_io)`) requires a concrete fn type at each call
@@ -1633,7 +1634,7 @@ mod tests {
             )
         })
         .await
-        .map_err(map_to_io)?
+        .rejoin()
     }
 
     /// Outcome anchor: DISCUSS Elevator Pitch
@@ -1794,7 +1795,7 @@ mod probe_merge_tests {
             write_probe_result_transaction(&inner, &row, Some(ProbeResultWriteFault::BeforeCommit))
         })
         .await
-        .map_err(map_to_io)?
+        .rejoin()
     }
 
     /// A probe-row write whose transaction aborts before commit returns
