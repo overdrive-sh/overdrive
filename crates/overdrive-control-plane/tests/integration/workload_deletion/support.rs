@@ -1198,17 +1198,24 @@ pub const VIP_ALLOCATOR_PREFIX: &[u8] = b"alloc/v\x01";
 
 /// A delegating `IntentStore`: every call reaches the node's own store, except
 /// that while armed a `delete` (or a `txn` holding a `Delete`) of a service-VIP
-/// allocator entry fails with `Busy` and is counted. The fault enters at the
+/// allocator entry fails with `Busy` and is counted, and that guarded commits can be parked
+/// and released or failed one by one. The fault enters at the
 /// driven port the allocator persists through; nothing is written by hand.
 pub struct AllocatorFaultStore {
     inner: Arc<dyn IntentStore>,
     fail_deletes: AtomicBool,
     failed_deletes: AtomicUsize,
-    /// While armed, the next `txn` holding a `Require` (a guarded lifecycle commit) parks
-    /// before it runs until [`Self::release_parked_commit`].
-    arm_park: AtomicBool,
-    parked: std::sync::Mutex<Option<Arc<AtomicBool>>>,
+    /// How many of the next `txn`s holding a `Require` (guarded lifecycle commits) still park
+    /// before they run, each until it is released or failed.
+    arm_park: AtomicUsize,
+    /// The commits parked now, oldest first: each gate holds [`PARK_WAITING`] until the commit
+    /// is released ([`PARK_RUN`]) or failed ([`PARK_FAIL`]).
+    parked: std::sync::Mutex<std::collections::VecDeque<Arc<std::sync::atomic::AtomicU8>>>,
 }
+
+const PARK_WAITING: u8 = 0;
+const PARK_RUN: u8 = 1;
+const PARK_FAIL: u8 = 2;
 
 impl AllocatorFaultStore {
     /// Wrap `inner`, disarmed.
@@ -1218,8 +1225,8 @@ impl AllocatorFaultStore {
             inner,
             fail_deletes: AtomicBool::new(false),
             failed_deletes: AtomicUsize::new(0),
-            arm_park: AtomicBool::new(false),
-            parked: std::sync::Mutex::new(None),
+            arm_park: AtomicUsize::new(0),
+            parked: std::sync::Mutex::new(std::collections::VecDeque::new()),
         }
     }
 
@@ -1229,7 +1236,38 @@ impl AllocatorFaultStore {
     /// Only the first guarded commit parks: the arm is consumed by that commit's `swap`, so every
     /// later guarded commit runs straight through.
     pub fn park_next_guarded_commit(&self) {
-        self.arm_park.store(true, Ordering::SeqCst);
+        self.park_next_guarded_commits(1);
+    }
+
+    /// Park the next `count` guarded lifecycle commits, each at its own gate. They are released
+    /// (or failed) oldest first, so two creates in flight together both stand between their
+    /// acquisitions and their commit while a third request or a release runs.
+    pub fn park_next_guarded_commits(&self, count: usize) {
+        self.arm_park.store(count, Ordering::SeqCst);
+    }
+
+    /// How many guarded commits are parked now.
+    ///
+    /// # Panics
+    ///
+    /// When the park slot's mutex is poisoned.
+    #[must_use]
+    pub fn parked_commit_count(&self) -> usize {
+        self.parked.lock().expect("the park slot locks").len()
+    }
+
+    /// Fail the oldest parked guarded commit with a hard store error (an I/O error, not a
+    /// retryable `Busy`): the commit never reaches the store. Every other call, parked or not,
+    /// proceeds.
+    ///
+    /// # Panics
+    ///
+    /// When the park slot's mutex is poisoned.
+    pub fn fail_parked_commit(&self) {
+        let parked = self.parked.lock().expect("the park slot locks").pop_front();
+        if let Some(gate) = parked {
+            gate.store(PARK_FAIL, Ordering::SeqCst);
+        }
     }
 
     /// Whether a guarded commit is parked.
@@ -1239,18 +1277,18 @@ impl AllocatorFaultStore {
     /// When the park slot's mutex is poisoned.
     #[must_use]
     pub fn has_parked_commit(&self) -> bool {
-        self.parked.lock().expect("the park slot locks").is_some()
+        !self.parked.lock().expect("the park slot locks").is_empty()
     }
 
-    /// Let the parked guarded commit run.
+    /// Let the oldest parked guarded commit run.
     ///
     /// # Panics
     ///
     /// When the park slot's mutex is poisoned.
     pub fn release_parked_commit(&self) {
-        let parked = self.parked.lock().expect("the park slot locks").take();
-        if let Some(flag) = parked {
-            flag.store(true, Ordering::SeqCst);
+        let parked = self.parked.lock().expect("the park slot locks").pop_front();
+        if let Some(gate) = parked {
+            gate.store(PARK_RUN, Ordering::SeqCst);
         }
     }
 
@@ -1308,11 +1346,21 @@ impl IntentStore for AllocatorFaultStore {
             }
         }
         let guarded = ops.iter().any(|op| matches!(op, TxnOp::Require { .. }));
-        if guarded && self.arm_park.swap(false, Ordering::SeqCst) {
-            let released = Arc::new(AtomicBool::new(false));
-            *self.parked.lock().expect("the park slot locks") = Some(Arc::clone(&released));
-            while !released.load(Ordering::SeqCst) {
+        if guarded
+            && self
+                .arm_park
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+                .is_ok()
+        {
+            let gate = Arc::new(std::sync::atomic::AtomicU8::new(PARK_WAITING));
+            self.parked.lock().expect("the park slot locks").push_back(Arc::clone(&gate));
+            while gate.load(Ordering::SeqCst) == PARK_WAITING {
                 tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            if gate.load(Ordering::SeqCst) == PARK_FAIL {
+                return Err(IntentStoreError::Io(std::io::Error::other(
+                    "the parked guarded commit failed with a hard store error",
+                )));
             }
         }
         self.inner.txn(ops).await
