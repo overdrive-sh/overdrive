@@ -43,6 +43,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use redb::{Database, Durability, ReadableTable, TableDefinition};
 
+use crate::blocking::rejoin;
+
 use super::{
     JournalStore, JournalStoreError, LoadedEntry, ProbeError, Result as JsResult, WorkflowId,
 };
@@ -153,10 +155,7 @@ impl JournalStore for RedbJournalStore {
     async fn load_journal(&self, workflow_id: &WorkflowId) -> JsResult<Vec<LoadedEntry>> {
         let db = Arc::clone(&self.db);
         let workflow_id = workflow_id.clone();
-        let raw = rejoin(
-            tokio::task::spawn_blocking(move || load_raw_blocking(&db, &workflow_id)).await,
-        )?;
-        raw.iter().map(|bytes| Self::decode(bytes)).collect()
+        rejoin(tokio::task::spawn_blocking(move || load_blocking(&db, &workflow_id)).await)
     }
 
     async fn probe(&self) -> std::result::Result<(), ProbeError> {
@@ -181,9 +180,9 @@ fn append_blocking(db: &Database, workflow_id: &WorkflowId, bytes: &[u8]) -> JsR
     Ok(())
 }
 
-/// Read the raw stored blobs for `workflow_id` in ascending step order;
-/// CBOR decode happens after the blocking read, on the caller's task.
-fn load_raw_blocking(db: &Database, workflow_id: &WorkflowId) -> JsResult<Vec<Vec<u8>>> {
+/// Read and decode the stored entries for `workflow_id` in ascending step
+/// order, decoding each entry as it is read.
+fn load_blocking(db: &Database, workflow_id: &WorkflowId) -> JsResult<Vec<LoadedEntry>> {
     let read = db.begin_read().map_err(map_transaction_error)?;
     let table = match read.open_table(JOURNAL_TABLE) {
         Ok(t) => t,
@@ -201,7 +200,7 @@ fn load_raw_blocking(db: &Database, workflow_id: &WorkflowId) -> JsResult<Vec<Ve
     let mut out = Vec::new();
     for entry in iter {
         let (_key, value) = entry.map_err(map_storage_error)?;
-        out.push(value.value().to_vec());
+        out.push(RedbJournalStore::decode(value.value())?);
     }
     Ok(out)
 }
@@ -294,22 +293,6 @@ fn map_commit_error(err: redb::CommitError) -> JournalStoreError {
     JournalStoreError::Io(std::io::Error::other(err))
 }
 
-/// Unwrap the join result of a `spawn_blocking` redb closure.
-///
-/// A closure panic is re-raised with its original payload, exactly as a
-/// direct call would have panicked the awaiting task; folding it into an
-/// I/O error would let a caller retry a deterministic panic forever.
-fn rejoin<T>(joined: Result<T, tokio::task::JoinError>) -> T {
-    match joined {
-        Ok(value) => value,
-        Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
-        Err(_) => unreachable!(
-            "a blocking task is cancelled only when the blocking pool shuts down before the \
-             closure starts, and by then the awaiting caller task has already been dropped"
-        ),
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -360,16 +343,6 @@ mod tests {
             value_digest: ContentHash::of(b"signal-value"),
             value: SignalValue::new("signal-value"),
         })
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "redb-closure-panic-marker")]
-    async fn panicking_blocking_task_is_reraised_with_original_payload() {
-        let joined = tokio::task::spawn_blocking(|| -> () {
-            panic!("redb-closure-panic-marker");
-        })
-        .await;
-        rejoin(joined);
     }
 
     #[tokio::test]

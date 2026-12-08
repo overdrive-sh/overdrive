@@ -35,6 +35,8 @@ use redb::{Database, Durability, ReadableTable, TableDefinition};
 
 use overdrive_core::reconcilers::TargetResource;
 
+use crate::blocking::rejoin;
+
 use super::{ProbeError, Result as VsResult, ViewStore, ViewStoreError};
 
 /// Reserved table name for the Earned-Trust probe sentinel row. The
@@ -122,8 +124,10 @@ impl ViewStore for RedbViewStore {
         // The caller awaits the join handle, so the `Durability::Immediate`
         // commit (fsync) has completed before `Ok` returns — ADR-0035 §4.
         rejoin(
-            tokio::task::spawn_blocking(move || write_through_blocking(&db, reconciler, &key, &cbor))
-                .await,
+            tokio::task::spawn_blocking(move || {
+                write_through_blocking(&db, reconciler, &key, &cbor)
+            })
+            .await,
         )
     }
 
@@ -311,22 +315,6 @@ fn map_commit_error(err: redb::CommitError) -> ViewStoreError {
     ViewStoreError::Io(std::io::Error::other(err))
 }
 
-/// Unwrap the join result of a `spawn_blocking` redb closure.
-///
-/// A closure panic is re-raised with its original payload, exactly as a
-/// direct call would have panicked the awaiting task; folding it into an
-/// I/O error would let the resync pass retry a deterministic panic forever.
-fn rejoin<T>(joined: Result<T, tokio::task::JoinError>) -> T {
-    match joined {
-        Ok(value) => value,
-        Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
-        Err(_) => unreachable!(
-            "a blocking task is cancelled only when the blocking pool shuts down before the \
-             closure starts, and by then the awaiting caller task has already been dropped"
-        ),
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -351,16 +339,6 @@ mod tests {
 
     fn target(s: &str) -> TargetResource {
         TargetResource::new(s).expect("valid target resource")
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "redb-closure-panic-marker")]
-    async fn panicking_blocking_task_is_reraised_with_original_payload() {
-        let joined = tokio::task::spawn_blocking(|| -> () {
-            panic!("redb-closure-panic-marker");
-        })
-        .await;
-        rejoin(joined);
     }
 
     #[test]
