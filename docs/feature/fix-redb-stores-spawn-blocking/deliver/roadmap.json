@@ -1,0 +1,93 @@
+{
+  "roadmap": {
+    "project_id": "fix-redb-stores-spawn-blocking",
+    "created_at": "2026-12-08T00:00:00Z",
+    "total_steps": 3,
+    "phases": 1
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "Move the Redb view and journal stores off the tokio workers",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "RedbViewStore runs redb inside spawn_blocking",
+          "criteria": [
+            "Implement exactly feature-delta.md 'Interface contract' (D1, D2); add no API, error variant or constructor.",
+            "In view_store/redb.rs, bulk_load_bytes, write_through_bytes, delete and probe run their redb work in tokio::task::spawn_blocking (owned Arc<Database> clone and owned inputs), awaited before return, so the Durability::Immediate commit and fsync complete before Ok (ADR-0035 section 4 unchanged).",
+            "probe is ONE closure returning Result<(), ProbeError>; its three legs and ProbeError variants are unchanged.",
+            "JoinError handling per D2: is_panic re-raises via std::panic::resume_unwind(err.into_panic()); the cancelled arm is unreachable! with the invariant message. No .expect(), no Io folding.",
+            "The 'Synchronous redb call inside an async fn' comments and the yield-counting rationale (including the module-header text) are deleted. RedbViewStore::open stays sync.",
+            "A cfg(test) unit test asserts a panicking spawn_blocking join result is re-raised with its original payload (should_panic expected = marker string).",
+            "Existing tests pass unchanged in behaviour: redb.rs unit tests, tests/integration/redb_view_store.rs, redb_view_store_no_leak.rs, restart_generation_invariant.rs, and the reconciler_runtime unit tests.",
+            "Tests using tokio paused time (start_paused / time::pause) that could reach a Redb store still pass (feature-delta 'Test obligations'); name the ones found. Candidates: quint_quiescence.rs, shared_network_recovery_acceptance.rs and guest_network/** in overdrive-control-plane/src (none names RedbViewStore directly).",
+            "Run: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --lib -E 'test(/view_store::redb/) | test(/reconciler_runtime/)'",
+            "Run: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'binary(integration) & (test(/redb_view_store/) | test(/restart_generation_invariant/) | test(/workflow_e2e/))'",
+            "Run: cargo xtask metal run -- cargo clippy -p overdrive-control-plane --all-targets --features integration-tests. Do not touch overdrive-store-local."
+          ],
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/view_store/redb.rs"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/view_store/redb.rs",
+          "scenario_name": "panicking_blocking_task_is_reraised_with_original_payload"
+        },
+        {
+          "id": "01-02",
+          "name": "RedbJournalStore runs redb inside spawn_blocking",
+          "criteria": [
+            "Implement exactly feature-delta.md 'Interface contract' (D1, D2); add no API, error variant or constructor.",
+            "In journal/redb.rs, append, load_journal and probe run their redb work in tokio::task::spawn_blocking closures awaited before return. CBOR encode stays before the write transaction, outside the closure; decode stays after the read; error taxonomy unchanged.",
+            "append keeps ONE write transaction with Durability::Immediate and step assignment by next_step inside it (ADR-0066 section 4 unchanged). probe is ONE closure with its legs and ProbeError variants unchanged.",
+            "JoinError handling identical to the view store (D2): re-raise a panic, unreachable! on cancellation. A shared private helper with the view store is acceptable; the shape is the crafter's.",
+            "The 'Synchronous redb call inside an async fn' comment and the yield-counting rationale are deleted.",
+            "A cfg(test) unit test asserts a panic is re-raised with its original payload (should_panic expected = marker string), unless covered by a shared helper's test.",
+            "Existing tests pass unchanged in behaviour: append_then_load_round_trips_in_step_order, next_step_assigns_contiguous_non_colliding_steps_across_a_long_run, per_instance_isolation_in_shared_table, probe_*, workflow_journal/journal_writes_to_redb.rs, workflow_e2e/*.",
+            "Tests using tokio paused time that could reach RedbJournalStore still pass (same check and candidate list as 01-01); name the ones found.",
+            "Run: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --lib -E 'test(/journal::redb/) | test(/workflow_runtime/)'",
+            "Run: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'binary(integration) & (test(/journal_writes_to_redb/) | test(/workflow_e2e/))'",
+            "Run: cargo xtask metal run -- cargo clippy -p overdrive-control-plane --all-targets --features integration-tests. Do not touch overdrive-store-local."
+          ],
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/journal/redb.rs"
+          ],
+          "test_file": "crates/overdrive-control-plane/src/journal/redb.rs",
+          "scenario_name": "panicking_blocking_task_is_reraised_with_original_payload"
+        },
+        {
+          "id": "01-03",
+          "name": "dst_lint flags blocking redb transactions in async context",
+          "criteria": [
+            "Implement exactly feature-delta.md 'Lint rule contract' (D3); xtask gains no overdrive-* dependency (cargo tree -p xtask -e normal,build | rg overdrive- is empty).",
+            "xtask/src/dst_lint.rs adds BannedKind::BlockingRedbInAsync and scan_source_async_redb, called from scan_workspace in the adapter-host src/ loop; diagnostic text, exemptions and no-escape-hatch as specified there. Scanner rustdoc points to the rust.md bullet for the known limits.",
+            "The std::fs diagnostic text at ~dst_lint.rs:4035 cites .claude/rules/rust.md (\"Concurrency & async\") instead of development.md.",
+            "The rust.md 'No blocking std::fs::* inside async fn' bullet is extended to cover redb transactions and names scan_source_async_redb and the known limits (timeless wording, no ADR/feature/status text).",
+            "xtask/tests/dst_lint_async_redb_self_test.rs (integration-tests gate, overdrive_test_default!(host_pure)) covers the flagged and not-flagged cases listed in feature-delta.md 'Test obligations', with a bare .commit() as the single non-detection case.",
+            "cargo xtask metal run -- cargo xtask dst-lint is green on the tree after 01-01 and 01-02; a site outside the two stores is a blocker, not an exemption.",
+            "Run: cargo xtask metal run -- cargo nextest run -p xtask --features integration-tests, and cargo xtask metal run -- cargo clippy -p xtask --all-targets --features integration-tests."
+          ],
+          "files_to_modify": [
+            "xtask/src/dst_lint.rs",
+            "xtask/tests/dst_lint_async_redb_self_test.rs",
+            ".claude/rules/rust.md"
+          ],
+          "test_file": "xtask/tests/dst_lint_async_redb_self_test.rs",
+          "scenario_name": "permits_begin_write_inside_spawn_blocking_sync_closure_inside_async_fn"
+        }
+      ]
+    }
+  ],
+  "implementation_scope": {
+    "source_directories": [
+      "crates/overdrive-control-plane/src/view_store/",
+      "crates/overdrive-control-plane/src/journal/",
+      "xtask/src/dst_lint.rs"
+    ],
+    "test_directories": [
+      "crates/overdrive-control-plane/src/view_store/",
+      "crates/overdrive-control-plane/src/journal/",
+      "xtask/tests/"
+    ],
+    "excluded_patterns": []
+  }
+}
