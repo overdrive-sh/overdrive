@@ -14,6 +14,7 @@ use overdrive_cli::render::{
 };
 use overdrive_control_plane::api::{
     AllocStateWire, AllocStatusResponse, AllocStatusRowBody, ResourcesBody, RestartBudget,
+    WorkloadLifecycleBody,
 };
 use overdrive_core::aggregate::WorkloadKind;
 
@@ -155,7 +156,7 @@ fn status_fixture(kind: WorkloadKind, spec_digest: &str) -> WorkloadDescribeOutp
         probe_results: vec![],
         capacity_wait: None,
         volume: None,
-        lifecycle: None,
+        lifecycle: WorkloadLifecycleBody::Declared,
     };
     WorkloadDescribeOutput {
         workload_id: "test-wl".to_string(),

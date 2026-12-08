@@ -29,7 +29,7 @@ use overdrive_cli::render::{
 };
 use overdrive_control_plane::api::{
     AllocStateWire, AllocStatusResponse, AllocStatusRowBody, IssuedCertSummary, ProbeResultRowJson,
-    ProbeStatusJson,
+    ProbeStatusJson, WorkloadLifecycleBody,
 };
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{Listener, WorkloadKind};
@@ -102,7 +102,7 @@ fn fixture_response(
         probe_results: vec![],
         capacity_wait: None,
         volume: None,
-        lifecycle: None,
+        lifecycle: WorkloadLifecycleBody::Declared,
     }
 }
 

@@ -46,7 +46,7 @@ use overdrive_cli::commands::serve::ServeHandle;
 use overdrive_cli::commands::workload::{DescribeArgs, WorkloadDescribeOutput, describe};
 use overdrive_control_plane::api::{
     AllocStateWire, AllocStatusResponse, AllocStatusRowBody, IssuedCertSummary, ResourcesBody,
-    RestartBudget, TransitionRecord, TransitionSource,
+    RestartBudget, TransitionRecord, TransitionSource, WorkloadLifecycleBody,
 };
 use overdrive_control_plane::veth_provisioner::WORKLOAD_SUBNET_BASE;
 use overdrive_core::guest_transport::GuestCid;
@@ -1519,7 +1519,7 @@ async fn genuine_pre_change_contract(
             probe_results: Vec::new(),
             capacity_wait: None,
             volume: None,
-            lifecycle: None,
+            lifecycle: WorkloadLifecycleBody::Declared,
         },
     }
 }

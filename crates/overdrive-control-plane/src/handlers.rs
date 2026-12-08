@@ -35,10 +35,10 @@ use overdrive_core::api::describe::DescribeSpecOutput;
 use overdrive_core::ca::issued_certificate_row::{IssuedCertificateRow, IssuedFor};
 use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::dataplane::Proto;
-use overdrive_core::id::ContentHash;
-use overdrive_core::id::{AllocationId, WorkloadId};
+use overdrive_core::id::{AllocationId, ContentHash, MeshServiceName, ServiceVip, WorkloadId};
 use overdrive_core::net::ListenPort;
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
+use overdrive_core::traits::ServiceVipView;
 use overdrive_core::traits::intent_store::{TxnOp, TxnOutcome};
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::observation_store::AllocStatusRow;
@@ -429,6 +429,8 @@ pub async fn submit_workload(
                 message: format!("a different spec is already registered at {}", key.as_str()),
             });
         }
+        SubmitDecision::Deleting { .. } => return Err(deleting_refusal(&workload_id)),
+        SubmitDecision::Deleted => return Err(deleted_redeclare_refusal(&key)),
         SubmitDecision::Create { head_bytes } => {
             // 4a. Assign the Service frontend address `F` (idempotent per
             //     `<workload>`; in-memory), then 4b. allocate the VIP (durable).
@@ -446,15 +448,40 @@ pub async fn submit_workload(
             }
             if matches!(intent, WorkloadIntent::Service(_)) {
                 let mut guard = state.allocator.lock().await;
-                let vip = guard.allocate(digest_bytes).await?;
+                let allocated = guard.allocate(digest_bytes).await;
                 drop(guard);
-                service_vip = Some(vip);
+                match allocated {
+                    Ok(vip) => service_vip = Some(vip),
+                    Err(e) => {
+                        let held = Acquired {
+                            frontend: frontend_name.as_ref(),
+                            vip: None,
+                            digest_bytes: &digest_bytes,
+                        };
+                        let cause = ControlPlaneError::from(e);
+                        return Err(held
+                            .abandon(&state, &workload_id, archived.as_ref(), cause)
+                            .await);
+                    }
+                }
             }
+            let held = Acquired {
+                frontend: frontend_name.as_ref(),
+                vip: service_vip.as_ref(),
+                digest_bytes: &digest_bytes,
+            };
 
             // 5. One guarded transaction: body, kind, head and the Declared
             //    revision, led by `Require(head == the bytes read)`.
             let (revision_key, revision_bytes, head_value) =
-                first_declaration(&workload_id, archived.as_ref())?;
+                match first_declaration(&workload_id, archived.as_ref()) {
+                    Ok(declaration) => declaration,
+                    Err(cause) => {
+                        return Err(held
+                            .abandon(&state, &workload_id, archived.as_ref(), cause)
+                            .await);
+                    }
+                };
             let committed = state
                 .store
                 .txn(vec![
@@ -479,8 +506,14 @@ pub async fn submit_workload(
                         value: head_value,
                     },
                 ])
-                .await
-                .map_err(|e| ControlPlaneError::internal("commit workload create", e))?;
+                .await;
+            let committed = match committed {
+                Ok(outcome) => outcome,
+                Err(e) => {
+                    let cause = ControlPlaneError::internal("commit workload create", e);
+                    return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
+                }
+            };
             match committed {
                 TxnOutcome::Committed => {
                     // Listener facts follow the commit (they need the VIP and are
@@ -499,17 +532,23 @@ pub async fn submit_workload(
                 TxnOutcome::Conflict => {
                     // A racing call moved the head: re-read, re-decide, and roll
                     // back by the Acquirers table. A second conflict is 409.
-                    match decide_submit(&state, &workload_id, archived.as_ref()).await? {
+                    let decision =
+                        match decide_submit(&state, &workload_id, archived.as_ref()).await {
+                            Ok(decision) => decision,
+                            Err(cause) => {
+                                return Err(held
+                                    .abandon(&state, &workload_id, archived.as_ref(), cause)
+                                    .await);
+                            }
+                        };
+                    held.release_for(&state, &decision).await?;
+                    match decision {
                         SubmitDecision::Unchanged => {
-                            // Same digest: the VIP entry is the live owner's.
                             workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
                             enqueue_workload_lifecycle_eval(&state, &workload_id)?;
                             api::IdempotencyOutcome::Unchanged
                         }
                         SubmitDecision::Conflict => {
-                            // Different digest: this call's VIP is its own; `F`
-                            // belongs to the id's owner and stays.
-                            release_own_vip(&state, service_vip.as_ref(), &digest_bytes).await?;
                             return Err(ControlPlaneError::Conflict {
                                 message: format!(
                                     "a different spec is already registered at {}",
@@ -517,13 +556,10 @@ pub async fn submit_workload(
                                 ),
                             });
                         }
-                        SubmitDecision::Create { .. } => {
-                            // Nothing owns the id any more: release this call's
-                            // VIP and `F`, refuse.
-                            release_own_vip(&state, service_vip.as_ref(), &digest_bytes).await?;
-                            if let Some(job) = &frontend_name {
-                                state.frontend_addr_allocator.release(job);
-                            }
+                        SubmitDecision::Deleting { .. } => {
+                            return Err(deleting_refusal(&workload_id));
+                        }
+                        SubmitDecision::Create { .. } | SubmitDecision::Deleted => {
                             return Err(ControlPlaneError::Conflict {
                                 message: format!(
                                     "the create of {} lost a race and nothing owns it now",
@@ -607,16 +643,11 @@ pub async fn submit_workload(
 /// The mesh service name a Service's frontend address `F` is keyed by; `None`
 /// for a Job or Schedule, or a Service id that is not a valid single-label
 /// mesh name (not mesh-dialable by name, so it takes no `F`).
-fn frontend_name_of(intent: &WorkloadIntent) -> Option<overdrive_core::id::MeshServiceName> {
+fn frontend_name_of(intent: &WorkloadIntent) -> Option<MeshServiceName> {
     let WorkloadIntent::Service(service) = intent else {
         return None;
     };
-    overdrive_core::id::MeshServiceName::new(&format!(
-        "{}.{}",
-        service.id.as_str(),
-        overdrive_core::id::MeshServiceName::SUFFIX
-    ))
-    .ok()
+    MeshServiceName::new(&format!("{}.{}", service.id.as_str(), MeshServiceName::SUFFIX)).ok()
 }
 
 /// What a submit does once it has read the head.
@@ -625,8 +656,97 @@ enum SubmitDecision {
     Unchanged,
     /// Other bytes than the declared spec: 409, write nothing.
     Conflict,
+    /// The head is `Deleting`: refuse, write nothing. `same_spec` is whether
+    /// the submitted bytes equal the declared spec the deletion names.
+    Deleting { same_spec: bool },
+    /// The head is `Deleted`: the id is free to be declared again.
+    Deleted,
     /// Nothing owns the id: create, led by `Require(head == head_bytes)`.
     Create { head_bytes: Option<Bytes> },
+}
+
+/// A decoded workload head and the bytes it was decoded from.
+struct HeadRead {
+    bytes: Bytes,
+    head: WorkloadHead,
+}
+
+/// Read and decode the head of `id`; `None` when the id was never declared.
+async fn read_head(
+    state: &AppState,
+    id: &WorkloadId,
+) -> Result<Option<HeadRead>, ControlPlaneError> {
+    let head_key = IntentKey::for_workload_head(id);
+    let Some(bytes) = state.store.get(head_key.as_bytes()).await? else {
+        return Ok(None);
+    };
+    let head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
+        .map_err(|e| ControlPlaneError::internal("decode workload head", e))?
+        .into_latest()
+        .map_err(|e| ControlPlaneError::internal("project workload head", e))?;
+    Ok(Some(HeadRead { bytes, head }))
+}
+
+/// Read and decode the revision row of `id` keyed by `hash`.
+async fn read_revision(
+    state: &AppState,
+    id: &WorkloadId,
+    hash: &ContentHash,
+) -> Result<WorkloadRevision, ControlPlaneError> {
+    let revision_key = IntentKey::for_workload_revision(id, hash);
+    let revision_bytes = state
+        .store
+        .get(revision_key.as_bytes())
+        .await
+        .map_err(|e| ControlPlaneError::internal("read workload revision", e))?
+        .ok_or_else(|| {
+            ControlPlaneError::internal("read workload revision", "the head names a missing row")
+        })?;
+    rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&revision_bytes)
+        .map_err(|e| ControlPlaneError::internal("decode workload revision", e))?
+        .into_latest()
+        .map_err(|e| ControlPlaneError::internal("project workload revision", e))
+}
+
+/// The declared spec bytes `head` names: a `Declared` head names the
+/// `Declared` revision, a `Deleting` head names the deletion revision whose
+/// `declared` field names it (the two-hop read).
+async fn declared_intent(
+    state: &AppState,
+    id: &WorkloadId,
+    head: &WorkloadHead,
+) -> Result<Bytes, ControlPlaneError> {
+    let named = read_revision(state, id, &head.revision).await?;
+    let declared = match named.body {
+        WorkloadRevisionBody::Declared { .. } => named,
+        WorkloadRevisionBody::DeletionRequested { declared, .. } => {
+            read_revision(state, id, &declared).await?
+        }
+    };
+    match declared.body {
+        WorkloadRevisionBody::Declared { intent } => Ok(intent),
+        WorkloadRevisionBody::DeletionRequested { .. } => Err(ControlPlaneError::internal(
+            "read workload revision",
+            "the declared revision of a head is a deletion revision",
+        )),
+    }
+}
+
+/// The 409 for a workload whose head is `Deleting`. The remaining-stage list
+/// has no source until the teardown planner lands, so it is empty (`none`).
+fn deleting_refusal(id: &WorkloadId) -> ControlPlaneError {
+    ControlPlaneError::WorkloadDeleting { workload_id: id.to_string(), remaining: Vec::new() }
+}
+
+/// The refusal of a submit over a `Deleted` head: declaring an id again after
+/// its deletion is not implemented yet.
+fn deleted_redeclare_refusal(key: &IntentKey) -> ControlPlaneError {
+    ControlPlaneError::Conflict {
+        message: format!(
+            "{} was deleted; declaring it again after a deletion is not implemented",
+            key.as_str()
+        ),
+    }
 }
 
 /// Read the head of `id` and decide the submit of `archived` against the
@@ -636,51 +756,83 @@ async fn decide_submit(
     id: &WorkloadId,
     archived: &[u8],
 ) -> Result<SubmitDecision, ControlPlaneError> {
-    let head_key = IntentKey::for_workload_head(id);
-    let Some(head_bytes) = state
-        .store
-        .get(head_key.as_bytes())
-        .await
-        .map_err(|e| ControlPlaneError::internal("read workload head", e))?
-    else {
+    let Some(read) = read_head(state, id).await? else {
         return Ok(SubmitDecision::Create { head_bytes: None });
     };
-    let head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&head_bytes)
-        .map_err(|e| ControlPlaneError::internal("decode workload head", e))?
-        .into_latest()
-        .map_err(|e| ControlPlaneError::internal("project workload head", e))?;
-    match head.phase {
-        LifecyclePhase::Declared => {}
-        LifecyclePhase::Deleting | LifecyclePhase::Deleted { .. } => {
-            unreachable!("no writer of a Deleting or Deleted head exists before the delete handler")
+    match read.head.phase {
+        LifecyclePhase::Declared => {
+            let intent = declared_intent(state, id, &read.head).await?;
+            Ok(if intent.as_ref() == archived {
+                SubmitDecision::Unchanged
+            } else {
+                SubmitDecision::Conflict
+            })
+        }
+        LifecyclePhase::Deleting => {
+            let intent = declared_intent(state, id, &read.head).await?;
+            Ok(SubmitDecision::Deleting { same_spec: intent.as_ref() == archived })
+        }
+        LifecyclePhase::Deleted { .. } => Ok(SubmitDecision::Deleted),
+    }
+}
+
+/// What a create call holds before its guarded commit: the Service frontend
+/// address `F` and the VIP it assigned or allocated.
+struct Acquired<'a> {
+    frontend: Option<&'a MeshServiceName>,
+    vip: Option<&'a ServiceVip>,
+    digest_bytes: &'a [u8; 32],
+}
+
+impl Acquired<'_> {
+    /// Roll back by the Acquirers table, following the re-read `decision`.
+    ///
+    /// The VIP is keyed by digest: this call's entry is its own alone only
+    /// when the owner of the id names a different digest, or nothing owns the
+    /// id; with the same digest the entry is the live owner's and is never
+    /// released. `F` is keyed by the workload id, so it is released only when
+    /// nothing owns the id (absent or `Deleted` head); releasing it under a
+    /// `Declared` or `Deleting` owner, including on the different-digest row,
+    /// would evict the owner's live `F` (the corruption ASSIGN-02 forbids).
+    async fn release_for(
+        &self,
+        state: &AppState,
+        decision: &SubmitDecision,
+    ) -> Result<(), ControlPlaneError> {
+        match decision {
+            SubmitDecision::Unchanged | SubmitDecision::Deleting { same_spec: true } => Ok(()),
+            SubmitDecision::Conflict | SubmitDecision::Deleting { same_spec: false } => {
+                release_own_vip(state, self.vip, self.digest_bytes).await
+            }
+            SubmitDecision::Create { .. } | SubmitDecision::Deleted => {
+                release_own_vip(state, self.vip, self.digest_bytes).await?;
+                if let Some(job) = self.frontend {
+                    state.frontend_addr_allocator.release(job);
+                }
+                Ok(())
+            }
         }
     }
-    // A Declared head names the Declared revision directly.
-    let revision_key = IntentKey::for_workload_revision(id, &head.revision);
-    let revision_bytes = state
-        .store
-        .get(revision_key.as_bytes())
-        .await
-        .map_err(|e| ControlPlaneError::internal("read workload revision", e))?
-        .ok_or_else(|| {
-            ControlPlaneError::internal("read workload revision", "the head names a missing row")
-        })?;
-    let revision =
-        rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&revision_bytes)
-            .map_err(|e| ControlPlaneError::internal("decode workload revision", e))?
-            .into_latest()
-            .map_err(|e| ControlPlaneError::internal("project workload revision", e))?;
-    let WorkloadRevisionBody::Declared { intent } = revision.body else {
-        return Err(ControlPlaneError::internal(
-            "read workload revision",
-            "a Declared head names a deletion revision",
-        ));
-    };
-    Ok(if intent.as_ref() == archived {
-        SubmitDecision::Unchanged
-    } else {
-        SubmitDecision::Conflict
-    })
+
+    /// A hard error after acquisition: re-read the head, release by the same
+    /// table, and hand back `cause`. A failed rollback is logged, never
+    /// allowed to replace the cause.
+    async fn abandon(
+        &self,
+        state: &AppState,
+        id: &WorkloadId,
+        archived: &[u8],
+        cause: ControlPlaneError,
+    ) -> ControlPlaneError {
+        let rolled_back = match decide_submit(state, id, archived).await {
+            Ok(decision) => self.release_for(state, &decision).await,
+            Err(e) => Err(e),
+        };
+        if let Err(error) = rolled_back {
+            tracing::warn!(name: "workload.create.rollback_failed", workload = %id, error = %error);
+        }
+        cause
+    }
 }
 
 /// The revision key, the revision row bytes and the head bytes of the first
@@ -717,12 +869,12 @@ async fn unchanged_vip(
     state: &AppState,
     intent: &WorkloadIntent,
     spec_digest: &ContentHash,
-) -> Option<overdrive_core::id::ServiceVip> {
+) -> Option<ServiceVip> {
     if !matches!(intent, WorkloadIntent::Service(_)) {
         return None;
     }
     let allocator = state.allocator.lock().await;
-    overdrive_core::traits::ServiceVipView::assigned_vip(&*allocator, spec_digest).await
+    ServiceVipView::assigned_vip(&*allocator, spec_digest).await
 }
 
 /// The persisted kind discriminator, or `fallback` when none is stored.
@@ -744,7 +896,7 @@ async fn stored_kind(
 /// Release the VIP this call allocated (a no-op for a call that holds none).
 async fn release_own_vip(
     state: &AppState,
-    vip: Option<&overdrive_core::id::ServiceVip>,
+    vip: Option<&ServiceVip>,
     digest_bytes: &[u8; 32],
 ) -> Result<(), ControlPlaneError> {
     if vip.is_none() {
@@ -909,23 +1061,18 @@ pub async fn describe_workload(
 const GUARDED_TRANSITION_ATTEMPTS: usize = 2;
 
 /// The head bytes of a declared `id`, to lead a transition's `Require`.
-/// An id with no head was never declared: 404 with `resource = workloads/<id>`.
+/// An id with no head was never declared, and a `Deleted` id answers as one:
+/// 404 with `resource = workloads/<id>`. A `Deleting` id is refused 409
+/// `workload_deleting`.
 async fn read_declared_head(state: &AppState, id: &WorkloadId) -> Result<Bytes, ControlPlaneError> {
-    let head_key = IntentKey::for_workload_head(id);
-    let Some(head_bytes) = state.store.get(head_key.as_bytes()).await? else {
-        return Err(ControlPlaneError::NotFound {
-            resource: IntentKey::for_workload(id).as_str().to_owned(),
-        });
+    let undeclared = || ControlPlaneError::NotFound {
+        resource: IntentKey::for_workload(id).as_str().to_owned(),
     };
-    let head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&head_bytes)
-        .map_err(|e| ControlPlaneError::internal("decode workload head", e))?
-        .into_latest()
-        .map_err(|e| ControlPlaneError::internal("project workload head", e))?;
-    match head.phase {
-        LifecyclePhase::Declared => Ok(head_bytes),
-        LifecyclePhase::Deleting | LifecyclePhase::Deleted { .. } => {
-            unreachable!("no writer of a Deleting or Deleted head exists before the delete handler")
-        }
+    let read = read_head(state, id).await?.ok_or_else(undeclared)?;
+    match read.head.phase {
+        LifecyclePhase::Declared => Ok(read.bytes),
+        LifecyclePhase::Deleting => Err(deleting_refusal(id)),
+        LifecyclePhase::Deleted { .. } => Err(undeclared()),
     }
 }
 
@@ -1234,8 +1381,37 @@ pub async fn alloc_status(
     })?;
 
     // The head answers whether the id was ever declared (404 if not) and
-    // names its lifecycle; only a Declared head is readable here.
-    read_declared_head(&state, &workload_id).await?;
+    // names its lifecycle. A Deleted workload answers 200 with that body and
+    // no rows; a Deleting one carries its body alongside its rows.
+    let head =
+        read_head(&state, &workload_id).await?.ok_or_else(|| ControlPlaneError::NotFound {
+            resource: IntentKey::for_workload(&workload_id).as_str().to_owned(),
+        })?;
+    let lifecycle = match head.head.phase {
+        LifecyclePhase::Declared => api::WorkloadLifecycleBody::Declared,
+        LifecyclePhase::Deleting => {
+            let named = read_revision(&state, &workload_id, &head.head.revision).await?;
+            let WorkloadRevisionBody::DeletionRequested { request, .. } = named.body else {
+                return Err(ControlPlaneError::internal(
+                    "read workload revision",
+                    "a Deleting head names a declared revision",
+                ));
+            };
+            // The remaining stages have no source until the teardown planner lands.
+            api::WorkloadLifecycleBody::Deleting {
+                requested_at: request.requested_at,
+                volumes: request.volumes,
+                remaining: Vec::new(),
+            }
+        }
+        LifecyclePhase::Deleted { deleted_at } => {
+            return Ok(Json(api::AllocStatusResponse {
+                workload_id: Some(workload_id.to_string()),
+                lifecycle: api::WorkloadLifecycleBody::Deleted { deleted_at },
+                ..api::AllocStatusResponse::default()
+            }));
+        }
+    };
 
     // Read the workload aggregate — 404 if absent.
     let key = IntentKey::for_workload(&workload_id);
@@ -1455,7 +1631,7 @@ pub async fn alloc_status(
         probe_results,
         capacity_wait,
         volume: declared_volume(&intent),
-        lifecycle: Some(api::WorkloadLifecycleBody::Declared),
+        lifecycle,
     }))
 }
 

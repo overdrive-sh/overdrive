@@ -24,7 +24,7 @@
 use overdrive_control_plane::api::{
     AllocStatusResponse, AllocStatusRowBody, BrokerCountersBody, ClusterStatus, ErrorBody,
     IdempotencyOutcome, NodeList, NodeRowBody, SubmitWorkloadRequest, SubmitWorkloadResponse,
-    WorkloadDescription,
+    WorkloadDescription, WorkloadLifecycleBody,
 };
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput, VmInput};
 use overdrive_core::api::describe::DescribeSpecOutput;
@@ -286,7 +286,7 @@ fn alloc_status_response_round_trips_with_empty_and_populated_rows() {
         probe_results: vec![],
         capacity_wait: None,
         volume: None,
-        lifecycle: None,
+        lifecycle: WorkloadLifecycleBody::Declared,
     };
     let wire = serde_json::to_string(&populated).expect("serialise populated AllocStatusResponse");
     let round_tripped: AllocStatusResponse =

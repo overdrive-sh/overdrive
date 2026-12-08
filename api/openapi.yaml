@@ -580,6 +580,7 @@ components:
         `wave-decisions.md` [D2].
       required:
       - rows
+      - lifecycle
       properties:
         capacity_wait:
           oneOf:
@@ -613,12 +614,11 @@ components:
               Workload-kind discriminator per ADR-0047 §1 / step 02-02 [D4].
               The CLI render layer branches on this field.
         lifecycle:
-          oneOf:
-          - type: 'null'
-          - $ref: '#/components/schemas/WorkloadLifecycleBody'
-            description: |-
-              The workload's lifecycle, read from its head. Absent from a
-              response whose server predates the lifecycle record.
+          $ref: '#/components/schemas/WorkloadLifecycleBody'
+          description: |-
+            The workload's lifecycle, read from its head. Always populated by the
+            server; a response without it reads as `declared` (the pinned
+            describe rendering treats an absent lifecycle as declared).
         listeners:
           type: array
           items:

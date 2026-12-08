@@ -424,6 +424,12 @@ pub enum ControlPlaneError {
     #[error("conflict: {message}")]
     Conflict { message: String },
 
+    /// A submit, stop or restart named a workload whose head is `Deleting`.
+    /// Maps to 409 `workload_deleting`; `remaining` lists the teardown stages
+    /// still outstanding, in declaration order (empty renders as `none`).
+    #[error("workload {workload_id} is being deleted")]
+    WorkloadDeleting { workload_id: String, remaining: Vec<crate::api::TeardownStage> },
+
     /// A Route POST or DELETE reached a node whose public ingress gateway is
     /// disabled. Raised before any parse, owner or store access; maps to 409
     /// `gateway_disabled`.
@@ -923,6 +929,23 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
         ),
         ControlPlaneError::Conflict { message } => {
             (StatusCode::CONFLICT, ErrorBody { error: "conflict".into(), message, field: None })
+        }
+        ControlPlaneError::WorkloadDeleting { workload_id, remaining } => {
+            let stages = if remaining.is_empty() {
+                "none".to_owned()
+            } else {
+                remaining.iter().map(|stage| stage.as_str()).collect::<Vec<_>>().join(", ")
+            };
+            (
+                StatusCode::CONFLICT,
+                ErrorBody {
+                    error: "workload_deleting".into(),
+                    message: format!(
+                        "workload {workload_id} is being deleted (remaining: {stages})"
+                    ),
+                    field: None,
+                },
+            )
         }
         ControlPlaneError::GatewayDisabled => (
             StatusCode::CONFLICT,

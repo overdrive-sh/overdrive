@@ -385,10 +385,12 @@ pub struct AllocStatusResponse {
     /// persisted. Additive: absent when the workload declares no volume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<VolumeBody>,
-    /// The workload's lifecycle, read from its head. Absent from a
-    /// response whose server predates the lifecycle record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lifecycle: Option<WorkloadLifecycleBody>,
+    /// The workload's lifecycle, read from its head. Always populated by the
+    /// server; a response without it reads as `declared` (the pinned
+    /// describe rendering treats an absent lifecycle as declared).
+    #[serde(default)]
+    #[schema(required = true)]
+    pub lifecycle: WorkloadLifecycleBody,
 }
 
 /// A stage of a workload's teardown that has not yet finished. Declared in
@@ -416,10 +418,11 @@ impl TeardownStage {
 }
 
 /// A workload's lifecycle as the alloc-status response reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum WorkloadLifecycleBody {
     /// The workload is declared and not being deleted.
+    #[default]
     Declared,
     /// A delete was accepted and teardown has not finished.
     Deleting {
