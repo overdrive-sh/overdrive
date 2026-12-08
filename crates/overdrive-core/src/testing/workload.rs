@@ -32,8 +32,7 @@ use crate::id::{ContentHash, WorkloadId};
 use crate::traits::intent_store::{IntentStore, TxnOp, TxnOutcome};
 
 /// The id a workload intent declares itself under.
-#[must_use]
-pub fn workload_id_of(intent: &WorkloadIntent) -> WorkloadId {
+fn workload_id_of(intent: &WorkloadIntent) -> WorkloadId {
     match intent {
         WorkloadIntent::Job(job) => job.id.clone(),
         WorkloadIntent::Service(service) => service.id.clone(),
@@ -58,13 +57,6 @@ pub fn workload_id_of(intent: &WorkloadIntent) -> WorkloadId {
 /// the same id goes through the submit handler's conflict path), when the
 /// intent does not archive, or when the store refuses the write.
 pub async fn declare_workload<S>(store: &S, intent: &WorkloadIntent) -> WorkloadId
-where
-    S: IntentStore + ?Sized,
-{
-    declare(store, intent).await
-}
-
-async fn declare<S>(store: &S, intent: &WorkloadIntent) -> WorkloadId
 where
     S: IntentStore + ?Sized,
 {
@@ -127,6 +119,19 @@ where
         assert!(
             stored.as_deref() == Some(archived.as_ref()),
             "workload {id} is already declared with a different spec",
+        );
+        let named = store
+            .get(head_key.as_bytes())
+            .await
+            .expect("read the declared head")
+            .expect("an id that refused the guarded declaration has a head");
+        let named = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&named)
+            .expect("decode the declared head")
+            .into_latest()
+            .expect("project the declared head");
+        assert!(
+            named.revision == revision_hash,
+            "workload {id} is already declared and its head does not name the Declared revision of this spec",
         );
     }
     id

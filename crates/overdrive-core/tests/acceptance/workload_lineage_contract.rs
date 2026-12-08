@@ -7,12 +7,6 @@
 //! `AllocFloor::{ZERO, owns, raised_above}`, `LifecyclePhase::as_str`, and the
 //! head / revision envelopes through `VersionedEnvelope` and rkyv.
 //!
-//! The behaviour-bearing pinned functions are RED scaffolds today. A test that
-//! needs one catches the scaffold's unwind and re-panics with its own contract
-//! message, so its `#[should_panic(expected = ...)]` names the property that
-//! fails, never the scaffold's text. Tests over the real data types are plain
-//! guards.
-//!
 //! Strategies live in this file: the repository has no shared `Arbitrary`
 //! convention for core types, and these types are only generated here.
 
@@ -22,7 +16,6 @@
     reason = "DISTILL test support: fixtures assert their preconditions and docs quote key shapes"
 )]
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -39,19 +32,13 @@ use overdrive_core::wall_clock::UnixInstant;
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
 
-/// Default case count; failure persistence is off so a pending (RED) test never
+/// Default case count; failure persistence is off so a failing test never
 /// writes a regression file.
 fn config() -> ProptestConfig {
     ProptestConfig {
         failure_persistence: Some(Box::new(FileFailurePersistence::Off)),
         ..ProptestConfig::default()
     }
-}
-
-/// Run `f`; if a not-yet-implemented pinned function unwinds, fail with the
-/// contract `property` instead of the scaffold's own text.
-fn red<T>(property: &str, f: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| panic!("{property}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +155,7 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// AllocFloor — RED until `owns` / `raised_above` land
+// AllocFloor — `owns` / `raised_above`
 // ---------------------------------------------------------------------------
 
 proptest! {
@@ -185,10 +172,7 @@ proptest! {
         floor in 0u32..1_000,
         attempt in 0u32..2_000,
     ) {
-        let owned = red(
-            "AllocFloor::owns must hold exactly for attempt indexes at or above the floor",
-            || floor_of(floor).owns(&alloc(&workload, attempt)),
-        );
+        let owned = floor_of(floor).owns(&alloc(&workload, attempt));
         prop_assert_eq!(
             owned,
             attempt >= floor,
@@ -206,10 +190,7 @@ proptest! {
         workload in arb_workload(),
         attempt in any::<u32>(),
     ) {
-        let owned = red(
-            "the zero floor must own every minted allocation",
-            || AllocFloor::ZERO.owns(&alloc(&workload, attempt)),
-        );
+        let owned = AllocFloor::ZERO.owns(&alloc(&workload, attempt));
         prop_assert!(owned, "the zero floor must own every minted allocation");
     }
 
@@ -228,22 +209,16 @@ proptest! {
         attempts in prop::collection::vec(0u32..100, 1..8),
     ) {
         let rows: Vec<AllocationId> = attempts.iter().map(|a| alloc(&workload, *a)).collect();
-        let raised = red(
-            "raised_above must put the floor above every given row",
-            || floor_of(floor).raised_above(rows.iter()),
-        );
+        let raised = floor_of(floor).raised_above(rows.iter());
         for row in &rows {
-            let owned = red("raised_above must put the floor above every given row", || raised.owns(row));
+            let owned = raised.owns(row);
             prop_assert!(!owned, "raised_above must put the floor above every given row");
         }
         prop_assert!(raised >= floor_of(floor), "raised_above must never lower a floor");
 
         let greatest = attempts.iter().copied().max().unwrap_or(0);
         if floor <= greatest + 1 {
-            let owned = red(
-                "raised_above must not skip past the first index above the rows",
-                || raised.owns(&alloc(&workload, greatest + 1)),
-            );
+            let owned = raised.owns(&alloc(&workload, greatest + 1));
             prop_assert!(owned, "raised_above must not skip past the first index above the rows");
         }
     }
@@ -261,14 +236,8 @@ proptest! {
         attempts in prop::collection::vec(0u32..100, 0..8),
     ) {
         let rows: Vec<AllocationId> = attempts.iter().map(|a| alloc(&workload, *a)).collect();
-        let once = red(
-            "raised_above must be idempotent for the same rows",
-            || floor_of(floor).raised_above(rows.iter()),
-        );
-        let twice = red(
-            "raised_above must be idempotent for the same rows",
-            || once.raised_above(rows.iter()),
-        );
+        let once = floor_of(floor).raised_above(rows.iter());
+        let twice = once.raised_above(rows.iter());
         prop_assert_eq!(once, twice, "raised_above must be idempotent for the same rows");
         if rows.is_empty() {
             prop_assert_eq!(once, floor_of(floor), "raised_above no rows must leave the floor unchanged");
@@ -277,7 +246,7 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// AllocationId::attempt_index — RED until it lands
+// AllocationId::attempt_index
 // ---------------------------------------------------------------------------
 
 proptest! {
@@ -295,10 +264,7 @@ proptest! {
         attempt in any::<u32>(),
     ) {
         let id = alloc(&workload, attempt);
-        let index = red(
-            "attempt_index must read the numeric suffix of a minted allocation id",
-            || id.attempt_index(),
-        );
+        let index = id.attempt_index();
         prop_assert_eq!(
             index,
             Some(attempt),
@@ -316,10 +282,7 @@ proptest! {
 fn attempt_index_is_none_without_a_numeric_suffix() {
     for raw in ["alloc-payments-abc", "alloc-payments-4294967296", "alloc-payments-"] {
         let Ok(id) = AllocationId::new(raw) else { continue };
-        let index =
-            red("an id without a numeric attempt suffix must have no attempt index", || {
-                id.attempt_index()
-            });
+        let index = id.attempt_index();
         assert_eq!(
             index, None,
             "an id without a numeric attempt suffix must have no attempt index ({raw})"
@@ -341,7 +304,7 @@ proptest! {
     /// THEN it is `workloads/<id>/current`.
     #[test]
     fn the_head_key_is_the_workload_key_plus_current(id in arb_workload()) {
-        let key = red("the head key must be workloads/<id>/current", || IntentKey::for_workload_head(&id));
+        let key = IntentKey::for_workload_head(&id);
         prop_assert_eq!(
             key.as_str(),
             format!("workloads/{}/current", id.as_str()),
@@ -362,10 +325,7 @@ proptest! {
         other in arb_workload(),
         hash in arb_hash(),
     ) {
-        let key = red(
-            "the revision key must be workloads/<id>/revisions/<lowercase hex>",
-            || IntentKey::for_workload_revision(&id, &hash),
-        );
+        let key = IntentKey::for_workload_revision(&id, &hash);
         let hex = hash.to_string();
         prop_assert_eq!(
             key.as_str(),
@@ -377,10 +337,7 @@ proptest! {
             "the revision key must be workloads/<id>/revisions/<lowercase hex>"
         );
 
-        let prefix = red(
-            "the revision prefix must be workloads/<id>/revisions/",
-            || IntentKey::workload_revision_prefix(&id),
-        );
+        let prefix = IntentKey::workload_revision_prefix(&id);
         prop_assert_eq!(
             prefix.as_str(),
             format!("workloads/{}/revisions/", id.as_str()),
@@ -392,10 +349,7 @@ proptest! {
         );
 
         if other != id {
-            let other_key = red(
-                "the revision key must be workloads/<id>/revisions/<lowercase hex>",
-                || IntentKey::for_workload_revision(&other, &hash),
-            );
+            let other_key = IntentKey::for_workload_revision(&other, &hash);
             prop_assert!(
                 !other_key.as_bytes().starts_with(prefix.as_bytes()),
                 "one workload's revision prefix must never cover another workload's revision key"
@@ -415,12 +369,12 @@ proptest! {
     fn lineage_keys_are_classified_structurally(id in arb_workload(), hash in arb_hash()) {
         let property =
             "head and revision keys must be lineage keys and invisible to the canonical-record scan";
-        let head = red(property, || IntentKey::for_workload_head(&id));
-        let revision = red(property, || IntentKey::for_workload_revision(&id, &hash));
+        let head = IntentKey::for_workload_head(&id);
+        let revision = IntentKey::for_workload_revision(&id, &hash);
 
-        prop_assert!(red(property, || IntentKey::is_lineage_key(head.as_bytes())), "{}", property);
+        prop_assert!(IntentKey::is_lineage_key(head.as_bytes()), "{}", property);
         prop_assert!(
-            red(property, || IntentKey::is_lineage_key(revision.as_bytes())),
+            IntentKey::is_lineage_key(revision.as_bytes()),
             "{}",
             property
         );
@@ -445,7 +399,7 @@ proptest! {
             b"public-ingress/route-set".as_slice(),
         ] {
             prop_assert!(
-                !red(property, || IntentKey::is_lineage_key(sibling)),
+                !IntentKey::is_lineage_key(sibling),
                 "the body, every other sibling and any foreign key must not be a lineage key: {:?}",
                 String::from_utf8_lossy(sibling)
             );
@@ -475,7 +429,7 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// in_scope_alloc_rows — RED until the accessor lands (feature-delta
+// in_scope_alloc_rows (feature-delta
 // § "Allocation-id scope for every reader"; approved 2026-12-07)
 // ---------------------------------------------------------------------------
 
@@ -564,12 +518,10 @@ proptest! {
         let workload = scope_workload(workload_index);
         let head = WorkloadHeadV1 { alloc_floor: floor_of(floor), ..head };
 
-        let result = red(CONTRACT, || in_scope_alloc_rows(&head, &workload, rows.iter()));
-        let expected: Vec<&AllocStatusRow> = red(CONTRACT, || {
-            rows.iter()
+        let result = in_scope_alloc_rows(&head, &workload, rows.iter());
+        let expected: Vec<&AllocStatusRow> = rows.iter()
                 .filter(|r| r.workload_id == workload && head.alloc_floor.owns(&r.alloc_id))
-                .collect()
-        });
+                .collect();
 
         prop_assert_eq!(result.len(), expected.len(), "{}", CONTRACT);
         for (got, want) in result.iter().zip(&expected) {

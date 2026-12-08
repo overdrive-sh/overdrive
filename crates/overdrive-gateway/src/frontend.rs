@@ -371,8 +371,9 @@ mod acceptance {
     /// a purged VIP and, after the release, `ServiceVipUnavailable`. A `Declared`
     /// head still resolves. The resolver reads; nothing is written.
     ///
-    /// The head key constructor is a RED scaffold today; its panic becomes this
-    /// test's own contract message.
+    /// Pending on the resolver: it does not yet read the head's phase, so a
+    /// `Deleting` or `Deleted` head still resolves and the contract assertion
+    /// below fails.
     ///
     /// CONTRACT_SHAPE: unbounded-preservation.
     #[tokio::test]
@@ -403,10 +404,7 @@ mod acceptance {
             )]),
         ));
         let resolver = IntentServiceFrontendResolver::new(store.clone(), vips);
-        let head_key = std::panic::catch_unwind(|| IntentKey::for_workload_head(&id))
-            .unwrap_or_else(|_| {
-                panic!("{CONTRACT}: the head key `IntentKey::for_workload_head` must exist")
-            });
+        let head_key = IntentKey::for_workload_head(&id);
 
         for phase in [
             LifecyclePhase::Declared,

@@ -173,6 +173,14 @@ async fn terminal_backoff_exhausted_appears_on_alloc_status_and_streaming() {
     // `restart_counts`, and after `RESTART_BACKOFF_CEILING (5)` the
     // WorkloadLifecycle emits `Action::FinalizeFailed { terminal:
     // BackoffExhausted { attempts: 5 } }`.
+    //
+    // The kind is a Service on purpose. A Job is run-to-completion: its first
+    // terminal row is a natural exit (`start_rules`'s `NaturalExit` arm runs
+    // before the restart budget is consulted), so a Job whose start is
+    // rejected finalises `Failed { exit_code: Some(0) }` on its first row and
+    // never spends a restart budget into `BackoffExhausted`. This test has
+    // always run the Service path (the fixture it replaced wrote no kind row,
+    // which reads as a Service); the declaration now names that kind.
     let service = Service::from_submit(ServiceSpecInput {
         id: "backoff-exhaust".to_string(),
         replicas: 1,

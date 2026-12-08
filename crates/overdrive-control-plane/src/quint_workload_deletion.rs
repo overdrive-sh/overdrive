@@ -89,7 +89,6 @@
 )]
 
 use std::collections::BTreeMap;
-use std::panic::AssertUnwindSafe;
 use std::path::Path as FsPath;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -97,7 +96,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use futures::{FutureExt, Stream};
+use futures::Stream;
 use itf::Value;
 use overdrive_core::aggregate::lineage::{
     WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionBody,
@@ -227,8 +226,6 @@ enum StepError {
     NoPreImage(String),
     #[error("a production call failed: {0}")]
     Production(String),
-    #[error("the pinned accessor `{what}` must answer the projection read: {why}")]
-    Accessor { what: &'static str, why: String },
     #[error("ITF: {0}")]
     Itf(#[from] ItfError),
 }
@@ -249,19 +246,6 @@ fn workload_id() -> WorkloadId {
 
 fn mesh_name() -> MeshServiceName {
     MeshServiceName::new(&format!("{WORKLOAD}.{}", MeshServiceName::SUFFIX)).expect("a mesh name")
-}
-
-/// Runs a read of a pinned accessor whose body is still a RED scaffold: the panic becomes the
-/// typed accessor error, so the comparison reports which pinned accessor cannot answer.
-fn guarded<T>(what: &'static str, read: impl FnOnce() -> T) -> Res<T> {
-    std::panic::catch_unwind(AssertUnwindSafe(read)).map_err(|payload| StepError::Accessor {
-        what,
-        why: payload
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-            .unwrap_or_else(|| "the accessor panicked".to_owned()),
-    })
 }
 
 // ----- the intent-store port, scripted ----------------------------------------------
@@ -696,7 +680,7 @@ struct Gates {
     place: Arc<LoopGate>,
     /// The Service's backend row write (`ServiceSync`).
     backends: Arc<LoopGate>,
-    /// The dataplane's `update_service`, program and purge (`HydratorProgram`, `HydratorPurge`).
+    /// The dataplane's `update_service`, program (`HydratorProgram`).
     dataplane: Arc<LoopGate>,
 }
 
@@ -705,7 +689,7 @@ impl Gates {
         match action {
             "WlPlace" => Some(&self.place),
             "ServiceSync" => Some(&self.backends),
-            "HydratorProgram" | "HydratorPurge" => Some(&self.dataplane),
+            "HydratorProgram" => Some(&self.dataplane),
             _ => None,
         }
     }
@@ -953,7 +937,8 @@ struct WdDriver {
     alloc_of: BTreeMap<AllocationId, i64>,
     /// The operator requests parked at their guarded commit, by class.
     held: BTreeMap<i64, Held>,
-    /// The addresses as projected just before the parked create's request started.
+    /// The baseline a parked create's live address reads are checked against (read just before
+    /// its request started); never the projected value.
     pre_create: Option<Addresses>,
     /// Hold the loop's effects between the ticks of the steps that own them.
     gates: Gates,
@@ -1092,9 +1077,7 @@ impl WdDriver {
 
     /// The head, read through `IntentStore::get(IntentKey::for_workload_head)`.
     fn head(&self, action: &'static str) -> Res<Option<WorkloadHead>> {
-        let key = guarded("IntentKey::for_workload_head", || {
-            IntentKey::for_workload_head(&workload_id())
-        })?;
+        let key = IntentKey::for_workload_head(&workload_id());
         let Some(bytes) = self.get_key(action, key.as_bytes())? else { return Ok(None) };
         let envelope = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
             .map_err(|error| production(format!("the head does not decode: {error}")))?;
@@ -1134,21 +1117,7 @@ impl WdDriver {
     fn presence(&self, action: &'static str) -> Res<VolumePresence> {
         let node = self.node(action)?;
         let backing = node.backing.clone();
-        let outcome = self
-            .rt
-            .block_on(async move {
-                AssertUnwindSafe(async move { backing.presence(&workload_id()).await })
-                    .catch_unwind()
-                    .await
-            })
-            .map_err(|payload| StepError::Accessor {
-                what: "VolumeFacts::presence",
-                why: payload
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                    .unwrap_or_else(|| "the accessor panicked".to_owned()),
-            })?;
+        let outcome = self.rt.block_on(async move { backing.presence(&workload_id()).await });
         outcome.map_err(|error| production(format!("presence: {error}")))
     }
 
@@ -1165,9 +1134,7 @@ impl WdDriver {
 
     /// One revision of the workload's lineage, through `IntentStore::get`.
     fn revision(&self, action: &'static str, hash: &ContentHash) -> Res<WorkloadRevision> {
-        let key = guarded("IntentKey::for_workload_revision", || {
-            IntentKey::for_workload_revision(&workload_id(), hash)
-        })?;
+        let key = IntentKey::for_workload_revision(&workload_id(), hash);
         let bytes = self.get_key(action, key.as_bytes())?.ok_or_else(|| {
             production(format!("the head names revision {hash}, which is absent"))
         })?;
@@ -2237,6 +2204,46 @@ impl<'de> Deserialize<'de> for WdState {
     }
 }
 
+impl WdState {
+    /// The one-sided check of a create parked before its guarded commit, `baseline` read before
+    /// the request started and `live` read now. `facts`, `backends` and `prog` are written
+    /// only after the commit, so they must equal the baseline. `fr` and `vip` are acquired by
+    /// this call before the commit (README M5), so each may rise from false to true, and a true
+    /// baseline must never fall. A permitted rise is outside the model's pre-commit window: it
+    /// is projected as the baseline, which is the value the uncommitted model holds; every
+    /// other read is projected live.
+    fn check_parked_create(baseline: Addresses, live: Addresses) -> Res<Addresses> {
+        let same = |name: &str, before: bool, now: bool| -> Res {
+            if before == now {
+                Ok(())
+            } else {
+                Err(production(format!(
+                    "a parked create changed `{name}` before its guarded commit: {before} -> {now}"
+                )))
+            }
+        };
+        same("facts", baseline.facts, live.facts)?;
+        same("backends", baseline.backends, live.backends)?;
+        same("prog", baseline.prog, live.prog)?;
+        let one_sided = |name: &str, before: bool, now: bool| -> Res<bool> {
+            if before && !now {
+                Err(production(format!("a parked create released `{name}`: true -> false")))
+            } else if !before && now {
+                Ok(before)
+            } else {
+                Ok(now)
+            }
+        };
+        Ok(Addresses {
+            fr: one_sided("fr", baseline.fr, live.fr)?,
+            vip: one_sided("vip", baseline.vip, live.vip)?,
+            facts: live.facts,
+            backends: live.backends,
+            prog: live.prog,
+        })
+    }
+}
+
 impl State<WdDriver> for WdState {
     fn from_spec(value: Value) -> Result<Self> {
         Ok(Self::from_value(&value)?)
@@ -2328,15 +2335,15 @@ impl State<WdDriver> for WdState {
                     _ => 1,
                 },
             };
-            // The addresses a create acquires before its guarded commit are outside the model
-            // while the create is parked (`CreateCommit` takes them as held; the pre-commit window
-            // holds them only for a create that is committed or released): a parked create's
-            // projection is the one read before its request started, so a leak of the previous
-            // incarnation still shows.
+            // A create parked at its guarded commit has not committed, so the model has not moved
+            // (README M5 abstracts the pre-commit window). Every address variable is read live
+            // from its pinned accessor; the pre-create baseline only bounds what the read may
+            // show (`check_parked_create`).
+            let live = driver.addresses(head.as_ref())?;
             let Addresses { fr, vip, facts, backends, prog } =
                 match driver.pre_create.as_ref().filter(|_| driver.held.contains_key(&K_CR)) {
-                    Some(before) => *before,
-                    None => driver.addresses(head.as_ref())?,
+                    Some(baseline) => Self::check_parked_create(*baseline, live)?,
+                    None => live,
                 };
             Ok(Self {
                 ph,
@@ -2362,7 +2369,6 @@ impl State<WdDriver> for WdState {
 
 /// Named run `delete_volume_less_job` of `workload_deletion.qnt`. Invariants it asserts:
 /// `Safety` (I_COMPLETE_LAST, I_NO_STRAY_STOP, I_FRESH_INCARNATION) at each `expect`.
-/// RED today: step 7 `DeleteRead` does not reach a guarded commit (the delete route does not exist).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
