@@ -39,7 +39,7 @@ use overdrive_core::id::ContentHash;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::net::ListenPort;
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
-use overdrive_core::traits::intent_store::{PutOutcome, TxnOp, TxnOutcome};
+use overdrive_core::traits::intent_store::{TxnOp, TxnOutcome};
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::observation_store::AllocStatusRow;
 use overdrive_core::transition_reason::{ServiceFailureReason, TerminalCondition};
@@ -905,6 +905,40 @@ pub async fn describe_workload(
     Ok(Json(api::WorkloadDescription { spec, spec_digest }))
 }
 
+/// Reads of the head a guarded stop or restart makes before answering 409.
+const GUARDED_TRANSITION_ATTEMPTS: usize = 2;
+
+/// The head bytes of a declared `id`, to lead a transition's `Require`.
+/// An id with no head was never declared: 404 with `resource = workloads/<id>`.
+async fn read_declared_head(
+    state: &AppState,
+    id: &WorkloadId,
+) -> Result<Bytes, ControlPlaneError> {
+    let head_key = IntentKey::for_workload_head(id);
+    let Some(head_bytes) = state.store.get(head_key.as_bytes()).await? else {
+        return Err(ControlPlaneError::NotFound {
+            resource: IntentKey::for_workload(id).as_str().to_owned(),
+        });
+    };
+    let head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&head_bytes)
+        .map_err(|e| ControlPlaneError::internal("decode workload head", e))?
+        .into_latest()
+        .map_err(|e| ControlPlaneError::internal("project workload head", e))?;
+    match head.phase {
+        LifecyclePhase::Declared => Ok(head_bytes),
+        LifecyclePhase::Deleting | LifecyclePhase::Deleted { .. } => {
+            unreachable!("no writer of a Deleting or Deleted head exists before the delete handler")
+        }
+    }
+}
+
+/// The 409 for a transition whose head moved twice between read and commit.
+fn conflicting_transition(id: &WorkloadId) -> ControlPlaneError {
+    ControlPlaneError::Conflict {
+        message: format!("the head of {id} changed while the transition was being committed"),
+    }
+}
+
 /// `POST /v1/workloads/{id}/stop` — record a stop intent for a previously-
 /// submitted workload. Per ADR-0027.
 ///
@@ -950,26 +984,44 @@ pub async fn stop_workload(
     //    field-naming discipline as `describe_workload` — see `parse_workload_id_path`.
     let workload_id = parse_workload_id_path(&job_id_str)?;
 
-    // 2. The workload must exist before a stop can be recorded. Reading
-    //    the canonical workload key is the cheapest 404 check — if the
-    //    row is absent we have no stop target, so 404 surfaces with
-    //    the same `resource = workloads/<id>` shape as describe_workload's
-    //    NotFound path.
-    let workload_key = IntentKey::for_workload(&workload_id);
-    let workload_exists = state.store.get(workload_key.as_bytes()).await?.is_some();
-    if !workload_exists {
-        return Err(ControlPlaneError::NotFound { resource: workload_key.as_str().to_owned() });
-    }
-
-    // 3. Atomic put_if_absent on the stop key. The empty value is
-    //    deliberate — the key's existence IS the signal. A second
-    //    stop call lands on the KeyExists branch and reports
-    //    AlreadyStopped without a second write.
+    // 2. Read the head (absent ⇒ 404, the same `resource = workloads/<id>`
+    //    shape as `describe_workload`) and decide: a `/stop` present at the
+    //    read is `AlreadyStopped` with no transaction. Otherwise commit the
+    //    marker in ONE `txn` led by `Require(head == bytes read)` and
+    //    `Require(/stop == None)`; a `Conflict` re-reads and re-decides, and a
+    //    second `Conflict` answers 409.
+    let head_key = IntentKey::for_workload_head(&workload_id);
     let stop_key = IntentKey::for_workload_stop(&workload_id);
-    let outcome = match state.store.put_if_absent(stop_key.as_bytes(), b"").await? {
-        PutOutcome::Inserted => StopOutcome::Stopped,
-        PutOutcome::KeyExists { .. } => StopOutcome::AlreadyStopped,
-    };
+    let mut outcome = None;
+    for _attempt in 0..GUARDED_TRANSITION_ATTEMPTS {
+        let head_bytes = read_declared_head(&state, &workload_id).await?;
+        if state.store.get(stop_key.as_bytes()).await?.is_some() {
+            outcome = Some(StopOutcome::AlreadyStopped);
+            break;
+        }
+        let committed = state
+            .store
+            .txn(vec![
+                TxnOp::Require {
+                    key: Bytes::copy_from_slice(head_key.as_bytes()),
+                    expected: Some(head_bytes),
+                },
+                TxnOp::Require {
+                    key: Bytes::copy_from_slice(stop_key.as_bytes()),
+                    expected: None,
+                },
+                TxnOp::Put {
+                    key: Bytes::copy_from_slice(stop_key.as_bytes()),
+                    value: Bytes::new(),
+                },
+            ])
+            .await?;
+        if matches!(committed, TxnOutcome::Committed) {
+            outcome = Some(StopOutcome::Stopped);
+            break;
+        }
+    }
+    let outcome = outcome.ok_or_else(|| conflicting_transition(&workload_id))?;
 
     supersede_workload_lane(&state, &workload_id)?;
 
@@ -1037,41 +1089,42 @@ pub async fn restart_workload(
     //    field-naming discipline as `stop_workload` (400 on a malformed id).
     let workload_id = parse_workload_id_path(&job_id_str)?;
 
-    // 2. Check-exists → 404, AND classify the cosmetic outcome label, in a
-    //    single point-in-time window. The aggregate must be declared before
-    //    a restart can be recorded — restarting a never-deployed workload is
-    //    operator error, not a silent no-op (byte-identical 404 shape to
-    //    `stop_workload`: `resource = workloads/<id>`).
-    let workload_key = IntentKey::for_workload(&workload_id);
-    if state.store.get(workload_key.as_bytes()).await?.is_none() {
-        return Err(ControlPlaneError::NotFound { resource: workload_key.as_str().to_owned() });
-    }
-    // The `/stop` lookup classifies the RestartOutcome label ONLY (present
-    // ⇒ Resumed, absent ⇒ Restarted) — it does NOT gate placement, which is
-    // the reconciler's generation gate. The handler never reads the
-    // generation value (the increment is store-side; step 3).
+    // 2. Read the head (absent ⇒ 404, byte-identical shape to
+    //    `stop_workload`) and classify the cosmetic outcome label from the
+    //    `/stop` presence (present ⇒ Resumed, absent ⇒ Restarted); the label
+    //    does NOT gate placement, which is the reconciler's generation gate.
+    //    The bump and the sentinel clear commit in ONE `txn` led by
+    //    `Require(head == bytes read)`; the increment is store-side, so the
+    //    handler never reads the generation value. A `Conflict` re-reads and
+    //    re-decides; a second `Conflict` answers 409.
+    let head_key = IntentKey::for_workload_head(&workload_id);
     let stop_key = IntentKey::for_workload_stop(&workload_id);
-    let outcome = if state.store.get(stop_key.as_bytes()).await?.is_some() {
-        RestartOutcome::Resumed
-    } else {
-        RestartOutcome::Restarted
-    };
-
-    // 3. Atomic bump + clear: ONE `IntentStore::txn` carrying the
-    //    read-modify-write generation increment AND the stop-sentinel
-    //    delete. The increment happens inside the store's write transaction
-    //    (ADR-0073 item 4 / `development.md` § "Check-and-act must be
-    //    atomic") — the handler never reads-then-writes the generation, so
-    //    there is no call-site TOCTOU. The batch carries no `Require`, so it
-    //    always commits (`TxnOutcome::Committed`).
     let gen_key = IntentKey::for_workload_generation(&workload_id);
-    state
-        .store
-        .txn(vec![
-            TxnOp::IncrementU64 { key: Bytes::copy_from_slice(gen_key.as_bytes()) },
-            TxnOp::Delete { key: Bytes::copy_from_slice(stop_key.as_bytes()) },
-        ])
-        .await?;
+    let mut outcome = None;
+    for _attempt in 0..GUARDED_TRANSITION_ATTEMPTS {
+        let head_bytes = read_declared_head(&state, &workload_id).await?;
+        let label = if state.store.get(stop_key.as_bytes()).await?.is_some() {
+            RestartOutcome::Resumed
+        } else {
+            RestartOutcome::Restarted
+        };
+        let committed = state
+            .store
+            .txn(vec![
+                TxnOp::Require {
+                    key: Bytes::copy_from_slice(head_key.as_bytes()),
+                    expected: Some(head_bytes),
+                },
+                TxnOp::IncrementU64 { key: Bytes::copy_from_slice(gen_key.as_bytes()) },
+                TxnOp::Delete { key: Bytes::copy_from_slice(stop_key.as_bytes()) },
+            ])
+            .await?;
+        if matches!(committed, TxnOutcome::Committed) {
+            outcome = Some(label);
+            break;
+        }
+    }
+    let outcome = outcome.ok_or_else(|| conflicting_transition(&workload_id))?;
     supersede_workload_lane(&state, &workload_id)?;
 
     // 4. Edge-triggered ingress per whitepaper §18: enqueue an evaluation

@@ -2465,7 +2465,7 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run stop_racing_delete_conflicts] step 7 StopRead: the step did not settle within the settle bound: StopRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run stop_racing_delete_conflicts] step 8 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
 )]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")

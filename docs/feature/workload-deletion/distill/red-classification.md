@@ -147,7 +147,7 @@ Observed on metal after step 01-04 (the guarded create), each run's first failin
 | `crash_at_each_stage_resumes` | 11 `DeleteRead` | as `delete_service_with_volume` (02-01) |
 | `redeploy_refused_then_fresh` | 7 `DeleteRead` | create, place, spawn, ready, then the delete (02-01) |
 | `release_failure_retried_until_free` | 9 `DeleteRead` | Service: create, place, spawn, ready, sync, program, then the delete (02-01) |
-| `stop_racing_delete_conflicts` | 7 `StopRead` | the stop handler does not yet commit through `Require` (step 01-05) |
+| `stop_racing_delete_conflicts` | 8 `DeleteRead` | the stop handler now commits through `Require` (step 01-05); the run now fails at the delete (02-01) |
 | `present_inactive_volume_reclaimed` | 6 `DeleteRead` | create, place, ensure, then the delete (02-01) |
 | `volume_held_by_draining_vmm_waits` | 9 `DeleteRead` | create, place, ensure, spawn, ready, guest write, then the delete (02-01) |
 | `randomized` | 4 `DeleteRead` | seed 1, first trace: the delete (02-01); the later traces move with the delete route |
@@ -162,7 +162,7 @@ What the 01-04 retarget found, and fixed in the driver (class b; no production d
 
 Handlers (review F1, F6). No handler succeeds in zero ticks: every step that moves an observable checks its guard in production first (a guard production does not show is `not enabled`, never a silent pass), advances the injected clock at least one tick, and waits for the named observable: `HydratorProgram` (the dataplane programs the frontend), `HydratorPurge` (it purges), `TickEvict` (the listener facts are gone), `TickRelF` (`F` released), `TickRelVip` (the allocator reports the VIP free), `ServiceSync` (the backend row's membership changes), `WlEnd`/`WorkerEnd` (the row reaches the named state), `TickComplete` (the head reads Deleted), the reclaim steps release exactly one phase of the Sim's step gated `reclaim` (step gate on SimVolumeBacking, user-approved test support 2026-12-07, H1 option a) and wait for the park after the next phase: `ReclaimBegin`, `ReclaimClaim`, `ReclaimZero`, `ReclaimRelease`, `ReclaimRemove`, `ReclaimHeld`, `LvKill`. `TickRelVip` and `TickRelVipFail` also require the listener facts gone (the VIP is released last, DD-6 order pin); the facts are read through the listener-fact port keyed by the held or last-held VIP, never inferred from the VIP. `GuestWrite` has no owner port (a guest fact, `dirty` is model-only); its only production-facing check is the claim guard.
 
-**DELIVER handoff condition.** Each of the later delete-bearing steps moves its runs: when the delete route lands (02-01) the ten `DeleteRead` markers move together to the runs' next failing steps, and `stop_racing_delete_conflicts` moves when 01-05 lands. The crafter re-records each run's real first failing step (still labelled `[run <spec run name>]`) and removes a marker only when that run passes end to end.
+**DELIVER handoff condition.** Each of the later delete-bearing steps moves its runs: when the delete route lands (02-01) the eleven `DeleteRead` markers move together to the runs' next failing steps (`stop_racing_delete_conflicts` already moved from step 7 `StopRead` to step 8 `DeleteRead` when 01-05 landed). The crafter re-records each run's real first failing step (still labelled `[run <spec run name>]`) and removes a marker only when that run passes end to end.
 
 ## Verification (metal, 2026-12-07, after this revision)
 

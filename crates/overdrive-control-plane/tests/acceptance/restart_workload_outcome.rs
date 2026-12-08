@@ -31,14 +31,17 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use axum::Json;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use overdrive_control_plane::api::SubmitWorkloadRequest;
+use overdrive_control_plane::handlers::submit_workload;
+use overdrive_core::api::submit::SubmitSpecInput;
 use overdrive_control_plane::AppState;
 use overdrive_control_plane::api::{RestartOutcome, RestartWorkloadResponse};
 use overdrive_control_plane::handlers::restart_workload;
 use overdrive_control_plane::reconciler_runtime::ReconcilerRuntime;
-use overdrive_core::aggregate::{
-    DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, WorkloadIntent,
-};
+use overdrive_core::aggregate::{DriverInput, IntentKey, JobSpecInput, ResourcesInput};
 use overdrive_core::id::{NodeId, WorkloadId};
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -106,14 +109,16 @@ fn spec_for(id: &str) -> JobSpecInput {
     }
 }
 
-/// Seed a declared `workloads/<id>` aggregate by writing the same rkyv
-/// archive bytes `submit_workload` would persist.
+/// Declare `workloads/<id>` through the production submit handler (body,
+/// kind, head and revision).
 async fn seed_declared(state: &AppState, id: &str) {
-    let workload_id = WorkloadId::new(id).expect("parse id");
-    let job = Job::from_submit(spec_for(id)).expect("Job::from_submit");
-    let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive");
-    let workload_key = IntentKey::for_workload(&workload_id);
-    state.store.put(workload_key.as_bytes(), archived.as_ref()).await.expect("seed aggregate");
+    submit_workload(
+        State(state.clone()),
+        HeaderMap::new(),
+        Json(SubmitWorkloadRequest { spec: SubmitSpecInput::Job(spec_for(id)) }),
+    )
+    .await
+    .expect("declare workload through submit_workload");
 }
 
 async fn restart_outcome(state: &AppState, id: &str) -> RestartOutcome {

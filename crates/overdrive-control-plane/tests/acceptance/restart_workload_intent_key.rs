@@ -54,7 +54,12 @@ use overdrive_sim::adapters::observation_store::SimObservationStore;
 use overdrive_store_local::LocalIntentStore;
 use tempfile::TempDir;
 
+use axum::Json;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use overdrive_control_plane::api::SubmitWorkloadRequest;
+use overdrive_control_plane::handlers::submit_workload;
+use overdrive_core::api::submit::SubmitSpecInput;
 
 use overdrive_testing::placement;
 
@@ -113,15 +118,19 @@ fn payments_spec() -> JobSpecInput {
     }
 }
 
-/// Seed a declared `workloads/payments` aggregate by writing the same
-/// rkyv archive bytes `submit_workload` would persist. Returns the
-/// archived bytes so the caller can assert byte-identical retention.
+/// Declare `workloads/payments` through the production submit handler (body,
+/// kind, head and revision). Returns the archive bytes the aggregate must hold
+/// so the caller can assert byte-identical retention.
 async fn seed_declared_payments(state: &AppState) -> Vec<u8> {
-    let workload_id = WorkloadId::new("payments").expect("parse id");
+    submit_workload(
+        State(state.clone()),
+        HeaderMap::new(),
+        Json(SubmitWorkloadRequest { spec: SubmitSpecInput::Job(payments_spec()) }),
+    )
+    .await
+    .expect("declare payments through submit_workload");
     let job = Job::from_submit(payments_spec()).expect("Job::from_submit");
     let archived = WorkloadIntent::Job(job).archive_for_store().expect("archive");
-    let workload_key = IntentKey::for_workload(&workload_id);
-    state.store.put(workload_key.as_bytes(), archived.as_ref()).await.expect("seed aggregate");
     archived.as_ref().to_vec()
 }
 
@@ -139,6 +148,18 @@ async fn restart_commits_one_bump_clear_txn_retains_intent_and_enqueues_one_eval
     // stopped-origin restart shape; the bump+clear must remove it).
     let expected_aggregate_bytes = seed_declared_payments(&state).await;
     state.store.put(stop_key.as_bytes(), b"").await.expect("seed stop sentinel");
+    // Declaring the workload through submit enqueued its own lifecycle
+    // evaluation; drain it so the count below isolates the restart's enqueue
+    // (a still-pending evaluation for the same target would collapse with it).
+    {
+        let mut broker = state.runtime.broker();
+        let _ = broker.drain_pending(
+            usize::MAX,
+            &std::collections::BTreeSet::new(),
+            std::time::Instant::now(),
+            overdrive_core::UnixInstant::from_unix_duration(std::time::Duration::ZERO),
+        );
+    }
     let pending_before = state.runtime.broker().counters().queued;
 
     // When: the operator restarts the declared workload.
