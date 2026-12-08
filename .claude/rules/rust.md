@@ -813,25 +813,43 @@ path structurally impossible.
   + `process::exit()` patterns. `expect` already prints and panics;
   wrapping `process::exit` around fallible constructors adds noise with
   no benefit.
-- **No blocking `std::fs::*` inside `async fn`.** Filesystem I/O inside
-  an `async fn` body in an `adapter-host`-class crate goes through
-  `tokio::fs::*` (preferred — same syscall surface, async API) or
-  `tokio::task::spawn_blocking` (escape hatch — the sync closure runs
-  on the blocking pool). Sync `std::fs::*` blocks the tokio worker
-  thread and stalls every other future scheduled on it until the
-  syscall returns. The dst-lint gate enforces this at PR time:
+- **No blocking `std::fs::*` or redb transactions inside `async fn`.**
+  Filesystem I/O inside an `async fn` body in an `adapter-host`-class
+  crate goes through `tokio::fs::*` (preferred — same syscall surface,
+  async API) or `tokio::task::spawn_blocking` (escape hatch — the sync
+  closure runs on the blocking pool). Sync `std::fs::*` blocks the tokio
+  worker thread and stalls every other future scheduled on it until the
+  syscall returns. A redb transaction is the same hazard: `begin_write` /
+  `begin_read` block the calling thread, and `commit` fsyncs. Redb work
+  goes inside `tokio::task::spawn_blocking`, with the join handle awaited
+  by the caller. The dst-lint gate enforces both at PR time:
   `xtask/src/dst_lint.rs::scan_source_async_fs` walks every `async fn`
   body (plus `async {}` blocks and `async fn` inside `#[async_trait]`
   impls) in `adapter-host` crate `src/` and flags any path under
-  `std::fs::*`. Two exemptions:
-  - **Sync helper fns** are allowed to use `std::fs::*` directly. The
-    lint only fires when the *enclosing* fn / closure / async block
-    is async — sync helpers called from an `async fn` are still a
-    smell, but if you genuinely cannot make the helper async, wrap
-    its call site in `tokio::task::spawn_blocking`.
-  - **`#[cfg(test)]` items.** Tests may use sync `std::fs` for fixture
-    setup without penalty. The lint detects `#[cfg(test)]` on modules
-    and on individual fns and skips both.
+  `std::fs::*`; `scan_source_async_redb` walks the same contexts (plus
+  `async` closures) and flags a zero-argument `begin_write()` /
+  `begin_read()` method call. Two exemptions, identical for both rules:
+  - **Sync helper fns** are allowed to use `std::fs::*` or open a redb
+    transaction directly. The lint only fires when the *enclosing* fn /
+    closure / async block is async — a sync closure handed to
+    `spawn_blocking` resets the context. Sync helpers called from an
+    `async fn` are still a smell, but if you genuinely cannot make the
+    helper async, wrap its call site in `tokio::task::spawn_blocking`.
+  - **`#[cfg(test)]` items.** Tests may use sync `std::fs` or open redb
+    transactions for fixture setup without penalty. The lint detects
+    `#[cfg(test)]` on modules and on individual fns and skips both.
+
+  There is no escape-hatch marker for the redb rule: the sync closure and
+  the sync helper are the escape.
+
+  **Known limits of the redb scan.** It is untyped: it matches the method
+  name, so a non-redb type with a zero-argument `begin_write` or
+  `begin_read` called in async context would be flagged. It misses a
+  transaction handed into an async fn as a parameter, a sync helper that
+  opens a transaction and is called from async, `Database::create` /
+  `open`, and trait default `async fn` bodies (not visited, the same gap as
+  the `std::fs` rule). Review for these by hand.
+
   Note: `tokio::fs::*` itself dispatches each call onto the blocking
   pool internally — the *kernel* still does blocking I/O. The
   difference is that the `async fn` body is never the one blocked.

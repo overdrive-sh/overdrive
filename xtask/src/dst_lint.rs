@@ -48,7 +48,7 @@ pub const BANNED_APIS: &[(&str, &str)] = &[
 /// blocking I/O on the tokio executor. Production code must use
 /// `tokio::fs::*` (preferred — same syscall, async API) or
 /// `tokio::task::spawn_blocking` (escape hatch — sync closure runs on
-/// the blocking pool). Mirrors `.claude/rules/development.md` §
+/// the blocking pool). Mirrors `.claude/rules/rust.md` §
 /// Concurrency & async.
 ///
 /// The set is matched as a *path prefix*: any source path that, after
@@ -133,8 +133,12 @@ pub enum BannedKind {
     OrderedCollection,
     /// Sync `std::fs::*` inside an `async fn` body — banned in
     /// `adapter-host`-class crates per
-    /// `.claude/rules/development.md` § Concurrency & async.
+    /// `.claude/rules/rust.md` § Concurrency & async.
     BlockingIoInAsync,
+    /// A redb transaction opened (`begin_write()` / `begin_read()`) in
+    /// async context — banned in `adapter-host`-class crates per
+    /// `.claude/rules/rust.md` § Concurrency & async.
+    BlockingRedbInAsync,
     /// `"live"` literal in CLI render or command source — banned per
     /// the `workload-kind-discriminator` Slice 01 regression guard
     /// (US-06). The literal `"live"` was used as a hard-coded
@@ -647,6 +651,8 @@ fn has_cfg_test_attr(attrs: &[syn::Attribute]) -> bool {
 /// look like a regular `async fn` to the syntactic walk.
 struct AsyncBlockingIoCollector<'a> {
     file: &'a Path,
+    /// Which blocking-call rule this walk enforces.
+    rule: AsyncBlockingRule,
     violations: Vec<Violation>,
     /// Whether the closest enclosing fn / closure / `async {}` block is
     /// an async context.
@@ -656,9 +662,19 @@ struct AsyncBlockingIoCollector<'a> {
     cfg_test_depth: usize,
 }
 
+/// The blocking-call rule an [`AsyncBlockingIoCollector`] walk enforces.
+/// Both rules share the async-context tracking; only the detection differs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AsyncBlockingRule {
+    /// `std::fs::*` paths.
+    StdFs,
+    /// Zero-argument `begin_write` / `begin_read` method calls.
+    Redb,
+}
+
 impl<'a> AsyncBlockingIoCollector<'a> {
-    const fn new(file: &'a Path) -> Self {
-        Self { file, violations: Vec::new(), inside_async: false, cfg_test_depth: 0 }
+    const fn new(file: &'a Path, rule: AsyncBlockingRule) -> Self {
+        Self { file, rule, violations: Vec::new(), inside_async: false, cfg_test_depth: 0 }
     }
 
     /// Does `attrs` carry a `#[cfg(test)]` attribute? Recognises the
@@ -730,8 +746,30 @@ impl<'ast> Visit<'ast> for AsyncBlockingIoCollector<'_> {
         self.inside_async = was;
     }
 
+    fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+        if self.rule == AsyncBlockingRule::Redb
+            && self.inside_async
+            && self.cfg_test_depth == 0
+            && node.args.is_empty()
+        {
+            let name = node.method.to_string();
+            if REDB_TRANSACTION_OPENERS.contains(&name.as_str()) {
+                let start = node.method.span().start();
+                self.violations.push(Violation {
+                    file: self.file.to_path_buf(),
+                    line: start.line,
+                    column: start.column + 1,
+                    banned_path: format!(".{name}()"),
+                    replacement_trait: BANNED_REDB_REPLACEMENT.to_owned(),
+                    kind: BannedKind::BlockingRedbInAsync,
+                });
+            }
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+
     fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
-        if self.inside_async && self.cfg_test_depth == 0 {
+        if self.rule == AsyncBlockingRule::StdFs && self.inside_async && self.cfg_test_depth == 0 {
             let segments: Vec<String> =
                 node.path.segments.iter().map(|s| s.ident.to_string()).collect();
             if let Some(first) = node.path.segments.first() {
@@ -743,7 +781,7 @@ impl<'ast> Visit<'ast> for AsyncBlockingIoCollector<'_> {
     }
 
     fn visit_type_path(&mut self, node: &'ast syn::TypePath) {
-        if self.inside_async && self.cfg_test_depth == 0 {
+        if self.rule == AsyncBlockingRule::StdFs && self.inside_async && self.cfg_test_depth == 0 {
             let segments: Vec<String> =
                 node.path.segments.iter().map(|s| s.ident.to_string()).collect();
             if let Some(first) = node.path.segments.first() {
@@ -834,7 +872,39 @@ fn blocking_io_path_matches(source: &str, prefix: &str) -> bool {
 pub fn scan_source_async_fs(source: &str, file: impl AsRef<Path>) -> Result<Vec<Violation>> {
     let file = file.as_ref().to_path_buf();
     let parsed = syn::parse_file(source).with_context(|| format!("parse {}", file.display()))?;
-    let mut collector = AsyncBlockingIoCollector::new(&file);
+    let mut collector = AsyncBlockingIoCollector::new(&file, AsyncBlockingRule::StdFs);
+    collector.visit_file(&parsed);
+    Ok(collector.violations)
+}
+
+/// Method names that open a redb transaction. Every blocking redb cost
+/// (`open_table`, `commit`, fsync) follows from the transaction one of
+/// these returns, so flagging the root covers the chain.
+const REDB_TRANSACTION_OPENERS: &[&str] = &["begin_write", "begin_read"];
+
+/// Replacement rendered for a [`BannedKind::BlockingRedbInAsync`] violation.
+const BANNED_REDB_REPLACEMENT: &str = "tokio::task::spawn_blocking";
+
+/// Scan a single source file for blocking redb transactions in async context.
+///
+/// Flags a zero-argument `begin_write()` / `begin_read()` method call in an
+/// `async fn`, `async {}` block or `async` closure. A sync closure (the
+/// `spawn_blocking` shape) resets the async context; sync fns and
+/// `#[cfg(test)]` items are skipped. There is no escape-hatch marker.
+///
+/// [`scan_workspace`] applies this beside [`scan_source_async_fs`] to every
+/// `.rs` file under each `adapter-host`-class crate's `src/` directory. The
+/// rule's known limits are named in `.claude/rules/rust.md` § "Concurrency &
+/// async".
+///
+/// # Errors
+///
+/// Propagates `syn::parse_file` failures so callers can distinguish
+/// parse errors from "file was clean".
+pub fn scan_source_async_redb(source: &str, file: impl AsRef<Path>) -> Result<Vec<Violation>> {
+    let file = file.as_ref().to_path_buf();
+    let parsed = syn::parse_file(source).with_context(|| format!("parse {}", file.display()))?;
+    let mut collector = AsyncBlockingIoCollector::new(&file, AsyncBlockingRule::Redb);
     collector.visit_file(&parsed);
     Ok(collector.violations)
 }
@@ -3815,7 +3885,7 @@ pub fn scan_workspace(manifest_path: &Path) -> Result<Vec<Violation>> {
     // `adapter-host` exclusively because that is where async fn impls
     // of the port traits live and where the tokio executor would be
     // blocked by sync std::fs calls. See
-    // `.claude/rules/development.md` § Concurrency & async.
+    // `.claude/rules/rust.md` § Concurrency & async.
     let adapter_host_crates: Vec<_> =
         classes.iter().filter(|(_, _, c)| c.as_deref() == Some("adapter-host")).collect();
     for (_name, root, _class) in adapter_host_crates {
@@ -3828,6 +3898,9 @@ pub fn scan_workspace(manifest_path: &Path) -> Result<Vec<Violation>> {
             let source =
                 std::fs::read_to_string(&rs).with_context(|| format!("read {}", rs.display()))?;
             if let Ok(found) = scan_source_async_fs(&source, &rel) {
+                violations.extend(found);
+            }
+            if let Ok(found) = scan_source_async_redb(&source, &rel) {
                 violations.extend(found);
             }
         }
@@ -4032,7 +4105,16 @@ fn violation_message(v: &Violation) -> (&'static str, String, &'static str) {
                  inside async fn in adapter-host crates",
                 v.replacement_trait,
             ),
-            "see .claude/rules/development.md (\"Concurrency & async\")",
+            "see .claude/rules/rust.md (\"Concurrency & async\")",
+        ),
+        BannedKind::BlockingRedbInAsync => (
+            "error: blocking redb transaction inside async fn (adapter-host crate)",
+            format!(
+                "wrap the redb work in {} and await the join handle — begin_write / \
+                 begin_read / commit block the tokio executor (commit fsyncs)",
+                v.replacement_trait,
+            ),
+            "see .claude/rules/rust.md (\"Concurrency & async\")",
         ),
         BannedKind::LiveLiteralBanned => (
             "error: `\"live\"` literal in CLI render or command source",
