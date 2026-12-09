@@ -713,9 +713,11 @@ waiting, almost all of it re-proving code no step touched.
 
 1. Run the step's activated tests: confirm each RED before the change and
    GREEN after it.
-2. Run clippy `-D warnings` on the touched crates, plus `placement-lint`,
-   `conformance-lint` and `dst-lint`. When a wire type changed, also run the
-   openapi check.
+2. Run `cargo fmt` on the touched crates, and clippy `-D warnings` on them
+   with `--all-targets --features integration-tests,kvm-tests`, so their test
+   files are linted too. Then run `placement-lint`, `conformance-lint` and
+   `dst-lint`. When a wire type changed, also run the openapi check. Skipping
+   the hook skips its formatting and linting too, so these are not optional.
 3. Commit with the pre-commit hooks skipped, through `des-commit` with
    `LEFTHOOK=0`. Pass the step's owned paths as usual (`development.md`
    § "Committing a focused subset").

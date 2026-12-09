@@ -81,9 +81,7 @@ async fn both_addresses_are_free_when_the_delete_completes() {
 ///      describe reads `deleted`.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the first failed allocator delete: not reached within 600 ticks"
-)]
+#[should_panic(expected = "the first failed allocator delete: not reached within 600 ticks")]
 async fn a_failed_allocator_delete_keeps_the_delete_deleting_and_is_retried_paced_until_free() {
     const SPAN_TICKS: usize = 300;
     let dir = TempDir::new().expect("tempdir");

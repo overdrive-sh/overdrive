@@ -17,9 +17,7 @@ use super::support::{Node, remaining_of};
 ///      last is `deleted`.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "accepted comes first"
-)]
+#[should_panic(expected = "accepted comes first")]
 async fn the_delete_stream_reports_accepted_then_progress_on_change_then_deleted() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

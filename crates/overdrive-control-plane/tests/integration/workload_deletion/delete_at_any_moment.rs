@@ -135,9 +135,7 @@ async fn a_crash_looping_service_is_deleted_and_no_restart_is_placed() {
 ///      happens early, and once the worker can end it the delete completes.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the allocation-ending stage stays remaining"
-)]
+#[should_panic(expected = "the allocation-ending stage stays remaining")]
 async fn a_delete_waits_for_the_worker_to_end_the_allocation() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

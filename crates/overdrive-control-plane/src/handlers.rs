@@ -37,12 +37,12 @@ use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::dataplane::Proto;
 use overdrive_core::id::{AllocationId, ContentHash, MeshServiceName, ServiceVip, WorkloadId};
 use overdrive_core::net::ListenPort;
+use overdrive_core::public_ingress::PublicRouteSetV1;
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
 use overdrive_core::traits::ServiceVipView;
 use overdrive_core::traits::intent_store::{TxnOp, TxnOutcome};
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::observation_store::AllocStatusRow;
-use overdrive_core::public_ingress::PublicRouteSetV1;
 use overdrive_core::transition_reason::{ServiceFailureReason, TerminalCondition};
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
@@ -52,8 +52,9 @@ use serde::Deserialize;
 
 use crate::api::TunnelQuery;
 use crate::api::{
-    AllocStateWire, DeleteOutcome, DeleteWorkloadQuery, DeleteWorkloadResponse, RestartBudget, RestartOutcome, RestartWorkloadResponse, StopOutcome,
-    StopWorkloadResponse, TransitionRecord, TransitionSource,
+    AllocStateWire, DeleteOutcome, DeleteWorkloadQuery, DeleteWorkloadResponse, RestartBudget,
+    RestartOutcome, RestartWorkloadResponse, StopOutcome, StopWorkloadResponse, TransitionRecord,
+    TransitionSource,
 };
 
 use crate::AppState;
