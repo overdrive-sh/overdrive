@@ -271,12 +271,15 @@
           ],
           "test_file": "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
           "scenario_name": "a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched; (deleting_refusals.rs) alloc_status_of_a_deleted_workload_is_ok_with_a_deleted_lifecycle_and_no_rows",
-          "implementation_notes": "Walking-skeleton capstone for a Job: real run_server composition, nothing written by hand (D12). remaining is rendered by TeardownStage::as_str snake_case strings in declaration order. Gates: workload_deletion lane; openapi check if the wire type changes. Markers that move: per ACTIVATION CHECK only.",
+          "implementation_notes": "Walking-skeleton capstone for a Job: real run_server composition, nothing written by hand (D12). remaining is rendered by TeardownStage::as_str snake_case strings in declaration order. Gates: workload_deletion lane; openapi check if the wire type changes. Markers that move: per ACTIVATION CHECK only. Pinned during delivery (feature-delta \"Where remaining is decided and how the handler reaches it\", P1-P3): move TeardownStage to overdrive_core::aggregate::lineage (api.rs re-exports it; delete the private planner enum and the api.rs definition); export remaining_teardown_stages(desired, actual) from overdrive-reconcilers; the handler builds the HydrationContext, runs the registered workload-lifecycle hydrate_desired/hydrate_actual and calls it for alloc_status of a Deleting head and the workload_deleting 409 bodies; add ControlPlaneError::Hydrate(#[from] HydrateError) answered as 500.",
           "files_to_modify": [
-            "crates/overdrive-control-plane/src/handlers.rs",
             "crates/overdrive-control-plane/src/api.rs",
+            "crates/overdrive-control-plane/src/error.rs",
+            "crates/overdrive-control-plane/src/handlers.rs",
             "crates/overdrive-control-plane/tests/integration/workload_deletion/delete_a_workload.rs",
-            "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs"
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/deleting_refusals.rs",
+            "crates/overdrive-core/src/aggregate/lineage.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs"
           ],
           "depends_on": [
             "02-03"
