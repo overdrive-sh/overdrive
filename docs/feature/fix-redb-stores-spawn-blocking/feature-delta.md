@@ -36,6 +36,16 @@ both stores unconditionally (`node_adapters.rs` `open`); every reconcile tick ca
 - **D3 — approved by the user, 2026-12-08.** `dst_lint` gains a rule flagging a
   blocking redb transaction inside async context in `adapter-host` crates. See
   "Lint rule contract".
+- **D4 — approved by the user, 2026-12-08, as a follow-up after the three roadmap
+  steps; delivered outside the DES roadmap in commit `2c8031abc`.**
+  `overdrive-store-local` follows D2. Every `spawn_blocking` join site in
+  `redb_backend.rs` and `observation_backend.rs` uses a private `Rejoin` helper
+  (`crates/overdrive-store-local/src/blocking.rs`) in place of the former
+  `map_join_error` / `map_to_io` fold. Behaviour change: a closure panic previously
+  surfaced as an `Io` error the caller could retry; it now unwinds the awaiting task,
+  as a direct call would. Rationale is D2's: a panic is a bug, not an I/O failure, and
+  retrying a deterministic panic loops. No error variant is added or removed;
+  `IntentStoreError::Io` and `ObservationStoreError::Io` remain for real I/O failures.
 
 ## Wave: DESIGN / [REF] Interface contract
 
@@ -77,9 +87,10 @@ structure and the crafter's call.
 Doc updates in the same steps: the `redb.rs` module headers lose the direct-call
 rationale; the trait-method `# Errors` text is unchanged.
 
-**store-local (out of scope, open item).** `map_join_error` / `map_to_io` in
-`overdrive-store-local` fold a `JoinError` (panic included) into `Io`. It is NOT
-changed here; it is listed for the user as an open item (below).
+**store-local (D4).** `overdrive-store-local` applies the same contract through its
+private `Rejoin` helper: panic → `resume_unwind(into_panic())`, cancelled →
+`unreachable!`. A follow-up (in progress) makes the control-plane stores and
+store-local share one helper instead of two.
 
 ## Wave: DESIGN / [REF] Lint rule contract (D3)
 
@@ -191,8 +202,3 @@ cancellation path is added.
 - Tree gate: `cargo xtask dst-lint` is green on the tree after steps 01-01 and 01-02.
   If it flags a site outside the two stores, the crafter surfaces it as a blocker;
   it does not add an exemption.
-
-## Open items for the user
-
-1. `overdrive-store-local` folds `JoinError` (including panics) into `Io` in
-   `map_join_error` / `map_to_io`. Out of scope here; say if you want a follow-up.
