@@ -8,31 +8,31 @@ State 1
   runs = << [ p |-> 0, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 0, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
   observed = <<-2, -2>>
 
-State 2 [Maintain]
-  maintenance = 1
+State 2 [Register]
+  runs = << [ p |-> 0, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
 
-State 3 [Register]
-  runs = << [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 0, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
-
-State 4 [Sync]
+State 3 [Sync]
   source_revision = <<0, 1>>
 
-State 5 [Register]
+State 4 [Register]
   runs = << [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
 
-State 6 [SupervisorLost]
-  runs = << [ p |-> 5, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
+State 5 [Checkout]
+  runs = << [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 2, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
 
-State 7 [StopOwner]
-  runs = << [ p |-> 6, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
+State 6 [Barrier]
+  runs = << [ p |-> 1, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 3, ctl |-> TRUE, checked |-> FALSE, ever |-> TRUE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> TRUE, receipt |-> 0 ] >>
 
-State 8 [AdmissionTimeout]
-  runs = << [ p |-> 6, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 5, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> 75, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
+State 7 [AdmissionTimeout]
+  runs = << [ p |-> 5, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> 75, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 3, ctl |-> TRUE, checked |-> FALSE, ever |-> TRUE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> TRUE, receipt |-> 0 ] >>
 
-State 9 [StopOwner]
-  runs = << [ p |-> 6, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 6, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> 75, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ] >>
+State 8 [Prepare]
+  runs = << [ p |-> 5, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> 75, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 3, ctl |-> TRUE, checked |-> TRUE, ever |-> TRUE, starts |-> 0, term |-> -1, desc |-> FALSE, roots |-> TRUE, receipt |-> 0 ] >>
 
-State 10 [Collect]
-  observed = <<-2, 74>>
+State 9 [Start]
+  runs = << [ p |-> 5, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> 75, desc |-> FALSE, roots |-> FALSE, receipt |-> 0 ], [ p |-> 4, ctl |-> TRUE, checked |-> TRUE, ever |-> TRUE, starts |-> 1, term |-> -1, desc |-> TRUE, roots |-> TRUE, receipt |-> 0 ] >>
+
+State 10 [StopOwner]
+  runs = << [ p |-> 6, ctl |-> TRUE, checked |-> FALSE, ever |-> FALSE, starts |-> 0, term |-> 75, desc |-> FALSE, roots |-> FALSE, receipt |-> 2 ], [ p |-> 4, ctl |-> TRUE, checked |-> TRUE, ever |-> TRUE, starts |-> 1, term |-> -1, desc |-> TRUE, roots |-> TRUE, receipt |-> 0 ] >>
 
 -> stutters forever in State 10

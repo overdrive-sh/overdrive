@@ -1,24 +1,24 @@
 {
   "schema": 1,
   "subsystem": "metal-run-isolation",
-  "run_id": "516752-1796120757.599",
-  "started": "2026-12-01T10:25:57.598774016Z",
-  "finished": "2026-12-01T10:27:35.006077952Z",
+  "run_id": "3739657-1796818615.311",
+  "started": "2026-12-09T12:16:55.310999296Z",
+  "finished": "2026-12-09T12:18:28.62362624Z",
   "jobs": 16,
   "tools": {
     "quint": "0.32.0",
     "apalache": "0.56.1 | build: 70cdaf4",
     "java": "openjdk version \"21.0.12.1\" 2026-08-18 LTS",
-    "kernel": "7.0.0-38-generic"
+    "kernel": "7.0.0-44-generic"
   },
   "git": {
-    "head": "82b5bcafe95e2812a361cc288e159b6787bbf421",
+    "head": "2c8031abcaffef4d6ebc8afdc943a9bf5d70e3e9",
     "dirty": true
   },
   "inputs": {
     "checks.toml": "3d7e9f50cd6243cd77cfed3fc3acc1e42373d3b7b1a0097b24be599d3ad59dca",
     "hazard/runner_hazards.qnt": "3b2867d35f94727feaba22c20b4b9fc5e6d4268096f082693cb546e539324f56",
-    "runner_protocol.qnt": "77959bf6a29e055bac45de52f7c1f8ebb93836a4197fe6728e397719d4c658dd"
+    "runner_protocol.qnt": "5a0cbec29c6c1ec48bcc8d23cc36fd661184e486ccffbc98f593bc86c252c665"
   },
   "checks": [
     {
@@ -33,16 +33,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 33.276,
+      "seconds": 39.034,
       "retry_seconds": 0.0,
-      "wall_seconds": 33.277,
+      "wall_seconds": 39.034,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "bae4884b8ee3db2a8fc0d75b5b3206d4d873fdf72e245758506b1659073cbff0",
-      "run_id": "516752-1796120757.599"
+      "input_key": "bb2eb59da3b572636048f9ec9ff5066f007d470bcd1ce961dea6269ba91c1e6a",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-owners-reach-command-or-end",
@@ -56,16 +56,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 84.582,
+      "seconds": 74.974,
       "retry_seconds": 0.0,
-      "wall_seconds": 84.582,
+      "wall_seconds": 74.975,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e2033751d8e819738b2bbb9eb20edd17678c7bcd87d9758d4cd1a668a5383b18",
-      "run_id": "516752-1796120757.599"
+      "input_key": "c7b830a9322d296233de2329de623c2d3cd00d9b1a45a6e5437441e5cd1dfb99",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-owners-progress",
@@ -79,16 +79,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 83.308,
+      "seconds": 76.736,
       "retry_seconds": 0.0,
-      "wall_seconds": 83.308,
+      "wall_seconds": 76.737,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "1385acea5ad0d8a99862161c13440d250cf82a5f32453530232976b27e11a3e4",
-      "run_id": "516752-1796120757.599"
+      "input_key": "83675a55a4799810f0961a026ef926a6c22b2afa74aa44fc30a01edeafb5ca6d",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-maintenance-wait-ends",
@@ -102,16 +102,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 63.782,
+      "seconds": 58.278,
       "retry_seconds": 0.0,
-      "wall_seconds": 63.783,
+      "wall_seconds": 58.279,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "6edc4f6e2b5919f1cb66f7a01a12d9f864cbea979a8992ecff296d990c00c65e",
-      "run_id": "516752-1796120757.599"
+      "input_key": "a26dc12d3d71aca184299104d9830b3d808dd33c97ba7d008d76df4f4f7bbba0",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-maintenance-progress",
@@ -125,16 +125,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 66.328,
+      "seconds": 53.933,
       "retry_seconds": 0.0,
-      "wall_seconds": 66.328,
+      "wall_seconds": 53.933,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "1a7870649ff87795ebcfea48f00965aab68df281299a6927e9047ddeaf37d1a9",
-      "run_id": "516752-1796120757.599"
+      "input_key": "ece18dd75b638c2191ca73b071a548582f2804fb39ee40de9988ae6861e027bb",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-hazard-no-maintenance-deadline",
@@ -148,16 +148,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 12.165,
+      "seconds": 11.638,
       "retry_seconds": 0.0,
-      "wall_seconds": 12.165,
+      "wall_seconds": 11.638,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/runner-hazard-no-maintenance-deadline.tlc.txt",
       "condensed": "traces/runner-hazard-no-maintenance-deadline.txt",
       "failure_log": null,
-      "input_key": "8c27087de2a64b7fe871fc892163f9a597a98ab55315e99c7154ddcba34f3f57",
-      "run_id": "516752-1796120757.599"
+      "input_key": "d825d52bfb10403c66321dbc656f7350d215f75e66be9590a7218b334c41c015",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-hazard-exclusive-ordinary",
@@ -171,16 +171,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.193,
+      "seconds": 8.108,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.194,
+      "wall_seconds": 8.108,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/runner-hazard-exclusive-ordinary.tlc.txt",
       "condensed": "traces/runner-hazard-exclusive-ordinary.txt",
       "failure_log": null,
-      "input_key": "c4314d5f3029fb8aee51950b23ffaf899fc41b80550c4870001457325948968d",
-      "run_id": "516752-1796120757.599"
+      "input_key": "1f74754c206d28fbd12a078a578774b93ffd194789dc4413687c499173e383e0",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-hazard-collect-at-terminal",
@@ -194,16 +194,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.669,
+      "seconds": 8.639,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.669,
+      "wall_seconds": 8.639,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/runner-hazard-collect-at-terminal.tlc.txt",
       "condensed": "traces/runner-hazard-collect-at-terminal.txt",
       "failure_log": null,
-      "input_key": "668c7bd40c2a8dd177357f9c8d9d0ccdd1ce88930196d73ebdf25d8bfa141c28",
-      "run_id": "516752-1796120757.599"
+      "input_key": "ec7d94c0aa5b9b7e08154bd8cee4b753d0faf1dcf5f90d9cbe2bf925e9b03dba",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-independent-worktrees",
@@ -217,16 +217,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.557,
+      "seconds": 2.306,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.557,
+      "wall_seconds": 2.306,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "c6e7891113ad2f1aeec00934b8f73989fcefaf0feff43e491bb458fbb94e6fc1",
-      "run_id": "516752-1796120757.599"
+      "input_key": "6b7340e5e1c5cbfa98cadb6d34c98236d1378edc2b83fe96a33711f76d3641d3",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-same-checkout-excludes-sync",
@@ -240,16 +240,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.309,
+      "seconds": 2.305,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.309,
+      "wall_seconds": 2.306,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "75d6b8347422a2d303bc3e20e920289e40db0ab132ee43c19b256a9dabe3bf04",
-      "run_id": "516752-1796120757.599"
+      "input_key": "54c932ab3e98c7f2e0471f4beffae98710dd594aec0c01cd121be8e3c4246170",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-controller-eof-before-start",
@@ -263,16 +263,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.309,
+      "seconds": 2.305,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.309,
+      "wall_seconds": 2.305,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "3057fb721325432b704b5753c5b8ed1352f639af01ac1fbcbe3e241f82e03c17",
-      "run_id": "516752-1796120757.599"
+      "input_key": "8e3d7e0cb5c4fef881b269669cfd4a3d3448952270f80a8e5ec641742ca9e2d8",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-controller-loss-after-start",
@@ -286,16 +286,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.309,
+      "seconds": 2.305,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.309,
+      "wall_seconds": 2.305,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "031c0e1be2d060d808f028249e8b70a49de0ef6d7a0d4033a65f364db1edca19",
-      "run_id": "516752-1796120757.599"
+      "input_key": "f0f2467b4c722f2da30581d706bbfaf3b3d2ebda934c8b476ce0ffafa7a566b9",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-supervisor-loss-is-not-a-result",
@@ -309,16 +309,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.569,
+      "seconds": 2.55,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.569,
+      "wall_seconds": 2.55,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "35f96c82273a88cd6384042eaa49c24042979295259d0171f63f3e945c30636a",
-      "run_id": "516752-1796120757.599"
+      "input_key": "40d4100fc6e765fbf387da78f65f9a19d21df3250f4497bcd75ab8d4d189715d",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-cleanup-failure-keeps-command",
@@ -332,16 +332,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.565,
+      "seconds": 2.55,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.566,
+      "wall_seconds": 2.55,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "47d1acb0baeb2f24d3fc6f56a477011e380ce432901fee0c88b54c770f015734",
-      "run_id": "516752-1796120757.599"
+      "input_key": "7a7872a6fa9896a40259788d35b451b1c428283bbda1dad90cb2c8836e1d8c2e",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-missing-completion-refuses",
@@ -355,16 +355,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.559,
+      "seconds": 2.549,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.559,
+      "wall_seconds": 2.549,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "d1b82dd5e1ae7419f318b7af719225b303e53353f284c18486b536a314ed4d17",
-      "run_id": "516752-1796120757.599"
+      "input_key": "d03174255296d4eb9b3190cd434bc262a3ebeeffa8489e8b949d0db324d9d868",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-maintenance-waits-for-stop",
@@ -378,16 +378,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.308,
+      "seconds": 2.549,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.308,
+      "wall_seconds": 2.549,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "8e0308a9fe18ebcded3bb462f6838079695fed3e9bf2cb305ac077d40be053b2",
-      "run_id": "516752-1796120757.599"
+      "input_key": "4970cae15132e691ab31617a3f06a250e24ba5c168748963f551e62802440cfd",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-no-sync-mismatch-refuses",
@@ -401,16 +401,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.559,
+      "seconds": 2.294,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.559,
+      "wall_seconds": 2.294,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "7d0c3f3b5ff57aaa414783b706aa076b6aadc405a99b0f4edf92eabd35b12f49",
-      "run_id": "516752-1796120757.599"
+      "input_key": "c4924f4694beb1f4698e03ab00fa901205ee5f39cefa1d340c182b2454dc11fe",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-repeat-collection-agrees",
@@ -424,16 +424,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.567,
+      "seconds": 2.293,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.567,
+      "wall_seconds": 2.293,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "4db1e0fba468dfab6962bd46452f194b2f1060082f42a26b328c5df01f367458",
-      "run_id": "516752-1796120757.599"
+      "input_key": "6cba37e678f204a156bbd20950b85a85040a4abe76326d10856e702d6f83eb3a",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-admission-timeout",
@@ -447,16 +447,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.56,
+      "seconds": 2.542,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.56,
+      "wall_seconds": 2.543,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e6c63582eb4b0096453584376a4369903eb3ceb89eb2b91f3b40ad21aaff8ab2",
-      "run_id": "516752-1796120757.599"
+      "input_key": "4157d4ac91c0c38ff5c4bdcea19049aafcbbf272f68fc3c1ecc4b7d52ca008d6",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-preflight-aborts-before-start",
@@ -470,16 +470,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.568,
+      "seconds": 2.29,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.568,
+      "wall_seconds": 2.29,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "909450f701ba41a4ba1378c3752ac2d54f731a442d2b9d7d6f65d2abb4907000",
-      "run_id": "516752-1796120757.599"
+      "input_key": "ddd23d7021b698305c075196861f2d28fd0ab53e01cceed57e7944cbcb35aebc",
+      "run_id": "3739657-1796818615.311"
     },
     {
       "name": "runner-run-missing-rsync-aborts-before-start",
@@ -493,16 +493,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 2.297,
+      "seconds": 1.774,
       "retry_seconds": 0.0,
-      "wall_seconds": 2.297,
+      "wall_seconds": 1.774,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "535050b1bf1b51f2cd469d10b1bc0ec1497e0264f3299742f5f8f7bbd1e9cf44",
-      "run_id": "516752-1796120757.599"
+      "input_key": "ded5932bebfd5b382d976c34046d777f3568e533add2b87b3059993b4f5ac3aa",
+      "run_id": "3739657-1796818615.311"
     }
   ]
 }

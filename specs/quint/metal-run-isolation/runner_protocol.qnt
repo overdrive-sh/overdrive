@@ -139,9 +139,12 @@ module runner_protocol {
   // The maintainer's deadline (lease-holder.sh: `wait_for_prestart_lock -x` and
   // `wait_for_admitted_ordinary_units`, both bounded by the lease deadline, ending in
   // `maintenance_timeout`, status 75): an Overdrive timer, fair. It ends the wait at 0
-  // (barrier) or 1 (barrier held, admitted owners draining) without mutating.
+  // (barrier) or at 1 (barrier held) only while a live admitted ordinary unit exists:
+  // `wait_for_admitted_ordinary_units` returns at once when none does, so no timeout is
+  // possible there and the wait ends by the maintainer proceeding (Maintain(2)).
   action MaintenanceTimeout = all {
-    Set(0, 1).contains(maintenance), not(OFF.contains("noMaintDeadline")),
+    maintenance == 0 or (maintenance == 1 and IDS.exists(r => liveAdmitted(r))),
+    not(OFF.contains("noMaintDeadline")),
     maintenance' = 3,
     runs' = runs, second_tree' = second_tree, observed' = observed,
     source_revision' = source_revision,
@@ -186,8 +189,12 @@ module runner_protocol {
     weakFair(Start(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
     weakFair(Finish(r), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
   })
-  temporal FairMaintenanceDeadline =
-    weakFair(MaintenanceTimeout, (runs, second_tree, maintenance, source_revision, observed, conf_step))
+  // The maintainer's own steps: its deadline, and its proceeding once the barrier is held and
+  // no admitted ordinary unit is live (Maintain(2); lease-holder.sh returns from the wait at once).
+  temporal FairMaintenanceDeadline = and {
+    weakFair(MaintenanceTimeout, (runs, second_tree, maintenance, source_revision, observed, conf_step)),
+    weakFair(Maintain(2), (runs, second_tree, maintenance, source_revision, observed, conf_step)),
+  }
   // Premises about the environment, used only as the antecedent of a conditional property.
   temporal CommandEnds = IDS.forall(r =>
     weakFair(MainExit(r, 0), (runs, second_tree, maintenance, source_revision, observed, conf_step)))

@@ -69,10 +69,10 @@ maintainer's deadline. Two actions that were fair no longer are, because the run
   `OwnersEventuallyEnd` = `(FairOwners and CommandEnds) => every admitted run reaches the stopped phase`, i.e. **if the command ends,
   the owner ends**. Unconditionally the runner promises less, and says so in `OwnersReachCommandOrEnd`: every registered run reaches
   its command or ends (an admission that waits ends at `AdmissionTimeout`).
-- `Maintain(1..3)`, the operator's maintenance steps. The maintainer's wait for the barrier and for admitted ordinary runs to stop
+- `Maintain(1..3)`, the operator's maintenance steps (except `Maintain(2)`, the maintainer proceeding after its wait, which is fair). The maintainer's wait for the barrier and for admitted ordinary runs to stop
   is bounded in code (`wait_for_prestart_lock -x` and `wait_for_admitted_ordinary_units`, both on the lease deadline, ending in
   `maintenance_timeout`, status 75: `infra/metal/lease-holder.sh:1088-1125`). That deadline is the new action `MaintenanceTimeout`
-  (fair; maintenance 0 or 1 to 3, no mutation). `MaintenanceWaitEnds` (unconditional): the wait ends, entering the mutation or timing
+  (fair; guard `maintenance == 0 or (maintenance == 1 and a live admitted ordinary run exists)`, to 3, no mutation: at maintenance 1 with no live admitted run `wait_for_admitted_ordinary_units` (`lease-holder.sh:482-531`) returns at once and the maintainer proceeds, so no timeout exists there and the wait ends by `Maintain(2)`, which `FairMaintenanceDeadline` makes fair as the maintainer's own step). `MaintenanceWaitEnds` (unconditional): the wait ends, entering the mutation or timing
   out. `MaintenanceEventuallyResolves` is conditional on the operator finishing a started mutation (`Maintain(3)`).
   Hazard `runner_bugNoMaintDeadline` (`runner-hazard-no-maintenance-deadline`): without the deadline a command that never ends holds
   the shared barrier and the maintainer waits for ever (`MaintenanceWaitEnds` violated).
