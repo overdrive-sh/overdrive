@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. 2026-04-21.
+Accepted. 2026-04-21. **Amended** by ADR-0387 (feature `dst-seed-exploration`, 2026-12-01); see "Amendment" at the end. The text above the amendment is the original decision; where the amendment contradicts it, the amendment governs.
 
 ## Context
 
@@ -202,6 +202,20 @@ See Decision above.
 
 - Artifact retention defaults to 30 days. Longer retention or a separate
   archive location is a platform-architect call.
+
+## Amendment — 2026-12-01 (ADR-0387, feature `dst-seed-exploration`)
+
+This ADR was implemented, and the implementation diverged from it. The amendment records what is now true and what changes. Each item quotes the superseded contract.
+
+1. **`OVERDRIVE_DST_SEED` is dropped.** Superseded: "Otherwise read `OVERDRIVE_DST_SEED` environment variable." It was never implemented; the seed sources are `--seed` and OS entropy only.
+2. **`--nodes <N>` is dropped.** Superseded: `cargo dst [--seed <u64>] [--only <INVARIANT_NAME>] [--nodes <N>]`. It was never implemented. The surface is now the one ADR-0387 defines (`--seed`, `--seeds`, `--budget`, `--replay`, `--jobs`, `--only`, `--twin-every`, `--validate-every`).
+3. **Sweeps.** A sweep prints its sweep root seed first and derives each seed from it; "the seed is printed on the very first line" holds for sweeps (the sweep root) and for single runs (the seed).
+4. **Artifact path.** Superseded: "written by `xtask dst` to `$CARGO_TARGET_DIR/xtask/`". The producer is the `dst` binary and the directory is `$CARGO_TARGET_DIR/dst/` (the CI sketch in this ADR already uploads `target/dst/`). Failure files are written under `target/dst/failures/` (ADR-0388).
+5. **Invocation.** Superseded: "Invoke the DST harness via `cargo test --package overdrive-sim --features dst --test dst`." The harness is the `dst` binary of `overdrive-sim`; there is no `dst` test target or feature. `cargo dst` is the alias `run -p overdrive-sim --bin dst --`; on metal the accepted form is `cargo run -p overdrive-sim --bin dst -- …`. There is no `xtask dst` subcommand (the original text's `xtask dst` is superseded). The workspace builds with `--cfg tokio_unstable` through `.cargo/config.toml` (ADR-0381).
+6. **Harness is not turmoil.** "runs the turmoil DST harness" is superseded by ADR-0380.
+7. **Summary schema.** The JSON schema above is extended, not replaced; the additions are in feature-delta § "`summary.json` and artifacts". Existing top-level fields are unchanged.
+8. **Exit status.** "Exit with the harness's exit code" becomes: 0 on pass, 1 on any DST failure (the kind is recorded in `summary.json`), 2 on a usage error.
+9. **Unchanged:** the seed is the one place real entropy enters the stack; the failure block with a reproduction line; the `dst-lint` half of this ADR; artifact upload with `if: always()`; the K1 under-60-s per-push bound (ADR-0390).
 
 ## References
 

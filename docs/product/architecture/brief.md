@@ -2776,23 +2776,56 @@ scope will lock the mechanism.
 ### 7. DST harness architecture
 
 The harness is the integration point for every Phase 1 invariant. It is
-hosted in a dedicated crate (`overdrive-sim`) and invoked from `xtask dst`.
+hosted in a dedicated crate (`overdrive-sim`) and invoked as the `dst` binary.
 
 See the C4 component diagram below; the short form:
 
-- `xtask dst` parses the seed (random if unspecified), invokes
-  `cargo test --features dst --package overdrive-sim`.
-- `overdrive-sim` depends on `turmoil` and `overdrive-core`; it owns
-  `SimClock`, `SimTransport`, `SimEntropy`, `SimDataplane`, `SimDriver`,
-  `SimLlm`, `SimObservationStore`.
-- The harness composes **real** `LocalStore` (`overdrive-store-local`) with
-  all Sim* adapters in a `turmoil::Sim` — matching US-06 AC.
+- `cargo dst` is the `dst` binary of `overdrive-sim` (alias
+  `run -p overdrive-sim --bin dst --`; metal runs `cargo run -p overdrive-sim --bin dst`).
+  The workspace builds with `--cfg tokio_unstable` through
+  `target.'cfg(unix)'.rustflags` in `.cargo/config.toml`, and DST seeds tokio's
+  runtime RNG from the schedule stream
+  ([ADR-0381](adr-0381-dst-seeds-the-tokio-runtime-rng-from-the-schedule-stream-and-the-workspace-builds-with-tokio-unstable.md)).
+  It sweeps seeds from a printed sweep root seed
+  ([ADR-0387](adr-0387-cargo-dst-sweeps-seeds-derived-from-a-printed-sweep-root-seed-in-parallel.md),
+  amending ADR-0006).
+- `overdrive-sim` depends on `overdrive-core`; it owns the `Sim*` adapters
+  (`SimClock`, `SimTransport`, `SimEntropy`, `SimDataplane`, `SimDriver`,
+  `SimLlm`, `SimObservationStore`, …) and the timeline driver.
+- Each scenario runs on an own seeded timeline driver over a paused-clock
+  `current_thread` runtime, with only `Sim*` adapters at the ports and no real
+  time or real I/O
+  ([ADR-0380](adr-0380-dst-scenarios-run-on-an-own-seeded-timeline-driver-over-a-paused-clock-with-no-real-time-or-real-io.md)).
+  One root seed yields per-scenario schedule, fault, workload and id streams
+  ([ADR-0382](adr-0382-dst-randomness-comes-from-label-derived-seed-streams-one-per-scenario-and-purpose.md)).
+- The catalogue holds only scenarios with a schedule; static checks live in
+  their owning crates
+  ([ADR-0383](adr-0383-the-dst-catalogue-holds-only-scenarios-with-a-schedule-and-static-checks-move-to-their-owning-crates.md)).
+  Each seed swarm-picks fault classes, heals, and must satisfy liveness within
+  a bound
+  ([ADR-0384](adr-0384-each-seed-swarm-picks-its-fault-classes-then-heals-everything-and-liveness-must-hold-within-a-bound.md),
+  gossip hooks [ADR-0385](adr-0385-the-sim-observation-gossip-router-gains-message-loss-reorder-and-node-stall-hooks.md)).
 - Invariants live in `overdrive-sim::invariants::Invariant` (an enum). The
   enum name IS the canonical invariant name; `--only <NAME>` resolves to an
   enum variant via `FromStr`. This prevents printed-vs-flag name drift (the
   `shared-artifacts-registry` `invariant_name` HIGH risk).
+- Every scenario emits an ordered trace; its digests are twin-checked and
+  sensitivity-checked
+  ([ADR-0386](adr-0386-every-scenario-emits-an-ordered-trace-whose-digest-is-twin-checked-and-sweep-checked-for-seed-sensitivity.md)).
+  A failing seed becomes a self-contained typed schedule file, shrunk, and a
+  promoted file joins the replayed corpus
+  ([ADR-0388](adr-0388-a-failing-seed-becomes-a-typed-schedule-file-and-a-promoted-file-becomes-a-regression-scenario.md),
+  [ADR-0389](adr-0389-a-failing-schedule-is-shrunk-by-greedy-step-removal-before-it-is-written.md)).
+- Traces of scenarios whose owner has a Quint spec are validated against it by
+  the `dst` binary
+  ([ADR-0391](adr-0391-dst-traces-of-spec-covered-scenarios-are-validated-against-their-quint-spec-through-generated-runs.md),
+  [ADR-0392](adr-0392-the-dst-binary-runs-quint-itself-and-no-test-ever-does.md)).
+- Pre-push is the per-push gate; the CI `dst` job runs the same command on
+  dispatch; a scheduled nightly job runs a long sweep
+  ([ADR-0390](adr-0390-pre-push-is-the-per-push-dst-gate-the-ci-dst-job-runs-it-on-dispatch-and-a-scheduled-nightly-job-runs-a-long-sweep.md)).
 - Seed is printed on every run; failure output prints invariant name, seed,
-  tick, turmoil host, and a reproduction command (matching the US-06 AC).
+  tick, host, and a reproduction command (matching the US-06 AC). Interface
+  contracts: `docs/feature/dst-seed-exploration/feature-delta.md`.
 
 See **ADR-0004** for why `overdrive-sim` is one crate, not three.
 

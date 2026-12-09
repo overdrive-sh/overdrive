@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "dst-paused-runtime-determinism"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+overdrive-sim = { path = "../../crates/overdrive-sim" }
+overdrive-core = { path = "../../crates/overdrive-core", features = ["test-utils"] }
+overdrive-control-plane = { path = "../../crates/overdrive-control-plane" }
+overdrive-reconcilers = { path = "../../crates/overdrive-reconcilers" }
+tokio = { version = "1", features = ["full", "test-util"] }
+tokio-util = "0.7"
+futures = "0.3"
+async-trait = "0.1"
+sha2 = "0.10"
+hex = "0.4"
+tempfile = "3"
+parking_lot = "0.12"

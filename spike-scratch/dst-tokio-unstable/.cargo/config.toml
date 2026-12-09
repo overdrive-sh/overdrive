@@ -1,0 +1,4 @@
+[alias]
+# aliases that carry --config before the subcommand
+dst-a = ["--config", "target.'cfg(unix)'.rustflags=['--cfg','tokio_unstable']", "run", "--manifest-path", "probe/Cargo.toml", "--target-dir", "target-dst", "--"]
+dst-b = ["--config", "build.rustflags=['--cfg','tokio_unstable']", "run", "--manifest-path", "probe/Cargo.toml", "--target-dir", "target-dst-b", "--"]

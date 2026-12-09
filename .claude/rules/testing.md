@@ -217,6 +217,14 @@ against the implementation and compares state after every step.
   machine whose actions are the production-reachable configuration
   transitions, and the driver drives the production owner through those
   transitions and reads the resulting kernel or owner state at each step.
+- **Trace validation by a runtime tool is not conformance.** A runtime tool
+  that is not test code (a binary target such as `dst`) may spawn `quint test`
+  over runs it generates from the recorded trace of a seeded simulation of a
+  production owner, to accept or reject that trace against the owner's spec.
+  The exception covers the binary target's own modules only. It never covers a
+  `#[test]`, any code nextest runs, a conformance driver, `tests/conformance`,
+  or a library module those link; those still may not spawn `quint` or its
+  REPL, and quint-connect remains the only conformance mechanism.
 - **The driver drives production, not a copy.** Each Quint action maps to a
   call on the production owner through its driving ports, with `Sim*` adapters
   at the driven ports. A driver that re-implements the protocol in test code
@@ -1867,7 +1875,7 @@ refuses before START with a stable diagnostic and status 64.
 | `env` keys | `OVERDRIVE_BPF_NATIVE` (value `1` only); `RUST_BACKTRACE`, `RUST_LOG`, `NEXTEST_PROFILE`, `QUINT_SEED`, `QUINT_VERBOSE`, and the `PROPTEST_` keys `CASES`, `DISABLE_FAILURE_PERSISTENCE`, `FORK`, `MAX_DEFAULT_SIZE_RANGE`, `MAX_FLAT_MAP_REGENS`, `MAX_GLOBAL_REJECTS`, `MAX_LOCAL_REJECTS`, `MAX_SHRINK_ITERS`, `MAX_SHRINK_TIME`, `RNG_ALGORITHM`, `RNG_SEED`, `TIMEOUT`, `VERBOSE` (free-form values must be valid UTF-8). Any other key refuses. |
 | Cargo subcommand | `build`, `check`, `clippy`, `fmt`; `test` only with `--doc` before any `--`; `nextest run`; `xtask`; `run`. Cargo aliases and `+toolchain` forms are not subcommands and refuse. |
 | `xtask` subcommand | `guest-kit-prepare`, `bpf-build`, `bpf-clippy`, `bpf-unit`, `kmod-build`, `dst-lint`, `cloexec-lint`, `conformance-lint`, `placement-lint`, `yaml-free-cli`, `quint`, `mutants` |
-| `run` package and bin | `-p/--package` and `--bin` must name exactly `overdrive-sim`/`dst` or `overdrive-control-plane`/`openapi` |
+| `run` package and bin | `-p/--package` and `--bin` must name exactly `overdrive-sim`/`dst` or `overdrive-control-plane`/`openapi`. |
 | Refused flags (before `--`) | `--config`, `--config-file`, `--tool-config-file`, `--user-config-file`, `--debugger`, `--tracer`: `execution_override_refused`. `--archive-file`, `--archive-format`, `--extract-to`, `--extract-overwrite`, `--persist-extract-tempdir`, `--cargo-metadata`, `--binaries-metadata`, `--workspace-remap`, `--target-dir-remap`, `--build-dir-remap`: `artifact_scope_mismatch`. A `--manifest-path` or `--target-dir` that resolves outside the bound checkout and the run's scratch directory: `artifact_scope_mismatch`. |
 | `nextest run` extra check | `.config/nextest.toml` must still carry the Metal wrapper, `target-runner = "within-wrapper"` and `run-wrapper = "metal"`, and no `.cargo/config*` may set a `runner`; otherwise `execution_override_refused`. |
 
