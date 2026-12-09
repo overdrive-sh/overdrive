@@ -701,6 +701,52 @@ foreground.
 
 ---
 
+## DELIVER test cadence — the step's tests per step, the full suite per slice
+
+**A DELIVER step runs only its own tests. The full suite runs once per slice,
+before that slice's review round.** One run of a crate's full integration
+suite on metal takes close to an hour. Running it in every step, and again in
+the pre-commit hook, makes a slice of seven steps cost more than ten hours of
+waiting, almost all of it re-proving code no step touched.
+
+**Per step:**
+
+1. Run the step's activated tests: confirm each RED before the change and
+   GREEN after it.
+2. Run clippy `-D warnings` on the touched crates, plus `placement-lint`,
+   `conformance-lint` and `dst-lint`. When a wire type changed, also run the
+   openapi check.
+3. Commit with the pre-commit hooks skipped, through `des-commit` with
+   `LEFTHOOK=0`. Pass the step's owned paths as usual (`development.md`
+   § "Committing a focused subset").
+
+**Per slice, before the review round:**
+
+1. Run the full suite of every crate the slice touched with
+   `--features integration-tests,kvm-tests --no-fail-fast`. Run the
+   activation-check lane as well, so a later-step pending test whose first
+   failure moved is caught and retargeted.
+2. Run workspace `cargo check` and `clippy -D warnings`
+   (`--all-targets --features integration-tests,kvm-tests`), and the doctests
+   of the touched crates.
+3. Do not start the review round until this run is green. A failure here is
+   fixed in the slice: route it to the owning agent, re-run the affected
+   lane, then review.
+
+What this trades: a regression introduced by one step surfaces at the end of
+its slice rather than in the next step. That is the only cost. The slice
+boundary still gates every review and the next slice, and pre-push still runs
+the full suite before anything leaves the machine.
+
+**Symptoms during review:**
+
+- a step that runs a crate's whole suite;
+- a step commit that waits on the pre-commit hook;
+- a slice review round started without a green full-suite run for the slice;
+- a slice whose full-suite failure was retargeted or skipped instead of fixed.
+
+---
+
 ## RED acceptance scaffolds and activation
 
 The acceptance designer owns every acceptance-test body, including fixtures,
