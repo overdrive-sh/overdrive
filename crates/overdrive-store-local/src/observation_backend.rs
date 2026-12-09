@@ -1562,14 +1562,10 @@ impl Stream for SubscriptionEventStream {
 // the error surface as needed; Phase 1 folds low-level failures into
 // `Io`.
 //
-// Generic over any `std::error::Error + Send + Sync + 'static` source
-// so the seven distinct concrete error types (`redb::DatabaseError`,
-// `redb::TransactionError`, `redb::TableError`, `redb::StorageError`,
-// `redb::CommitError`, and the two
-// `rkyv::rancor::Error` lanes) route through one definition instead of
-// eight type-specialised stubs. The function-pointer coercion
-// (`map_err(map_to_io)`) requires a concrete fn type at each call
-// site; turbofishing the generic parameter pins it.
+// Generic over any `std::error::Error + Send + Sync + 'static` source so
+// every redb / rkyv error class routes through one definition. The
+// function-pointer coercion (`map_err(map_to_io)`) requires a concrete fn
+// type at each call site; turbofishing the generic parameter pins it.
 // -----------------------------------------------------------------------------
 
 fn map_to_io<E>(err: E) -> ObservationStoreError
