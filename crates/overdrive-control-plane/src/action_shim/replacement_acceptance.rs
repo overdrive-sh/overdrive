@@ -408,7 +408,7 @@ async fn dispatch_one(
     let intent: Arc<dyn IntentStore> = Arc::new(
         LocalIntentStore::open(tmp.path().join("intent.redb")).expect("open intent store"),
     );
-    let allocator = crate::test_default_allocator(intent);
+    let allocator = crate::test_default_allocator(Arc::clone(&intent));
     let mut registry = overdrive_core::traits::driver::DriverRegistry::new();
     let driver_dyn: Arc<dyn Driver> = driver;
     registry.insert(driver_dyn);
@@ -444,6 +444,7 @@ async fn dispatch_one(
         vec![action],
         &registry,
         alloc_drivers,
+        intent.as_ref(),
         obs,
         &SimDataplane::new(),
         &SimCa::new(Arc::new(SimEntropy::new(SEED))),

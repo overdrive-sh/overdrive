@@ -151,9 +151,6 @@ async fn complete(state: &AppState, case: &str) -> Result<(), String> {
 /// Then it answers `Ok` and no key of the store changed, so the completed
 ///      deletion is neither overwritten nor resurrected.
 #[tokio::test]
-#[should_panic(
-    expected = "completion executor on a non-Deleting head must be a no-op that answers Ok (deleted head)"
-)]
 async fn a_late_completion_on_a_deleted_head_is_a_no_op() {
     let tmp = TempDir::new().expect("tempdir");
     let state = app_state(&tmp);
@@ -182,9 +179,6 @@ async fn a_late_completion_on_a_deleted_head_is_a_no_op() {
 /// Then it answers `Ok` and writes nothing: the redeployed workload keeps its
 ///      declaration.
 #[tokio::test]
-#[should_panic(
-    expected = "completion executor on a non-Deleting head must be a no-op that answers Ok (redeployed head)"
-)]
 async fn a_late_completion_on_a_redeployed_head_is_a_no_op() {
     let tmp = TempDir::new().expect("tempdir");
     let state = app_state(&tmp);
@@ -204,9 +198,6 @@ async fn a_late_completion_on_a_redeployed_head_is_a_no_op() {
 /// When a `CompleteWorkloadDeletion` for it is dispatched
 /// Then it answers `Ok` and writes nothing (an absent head is not `Deleting`).
 #[tokio::test]
-#[should_panic(
-    expected = "completion executor on a non-Deleting head must be a no-op that answers Ok (head absent)"
-)]
 async fn a_completion_for_an_id_without_a_head_is_a_no_op() {
     let tmp = TempDir::new().expect("tempdir");
     let state = app_state(&tmp);

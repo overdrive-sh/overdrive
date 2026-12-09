@@ -582,9 +582,8 @@ pub enum Action {
     },
 
     /// Complete a deletion: head `Deleting` to `Deleted`; a no-op on a head
-    /// that is not `Deleting`. SCAFFOLD: true — shape pinned by feature-delta
-    /// workload-deletion § "Actions".
-    // SCAFFOLD: true
+    /// that is not `Deleting`. Shape pinned by feature-delta workload-deletion
+    /// § "Actions".
     CompleteWorkloadDeletion {
         /// The workload being deleted.
         workload_id: WorkloadId,

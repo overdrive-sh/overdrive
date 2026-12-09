@@ -35,6 +35,7 @@ use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, Driver, DriverError, DriverRegistry, DriverStartClass,
     DriverStartFailure, DriverType, LaunchSupersession, VmStartFailure,
 };
+use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
     AllocLifecycleOccurrenceRow, AllocLifecyclePredecessor, AllocState, AllocStatusRow, CrashFacts,
     LogicalTimestamp, ObservationStore, ObservationStoreError,
@@ -442,6 +443,11 @@ pub(crate) mod gateway_svid;
 /// See the module docstring on [`reclamation::execute_discard_stranded_artifacts`]
 /// for the scope of what this step implements.
 pub mod reclamation;
+
+/// Executor for `Action::CompleteWorkloadDeletion` (feature
+/// `workload-deletion`, ADR-0389): one guarded transaction moves a `Deleting`
+/// head to `Deleted`; any other head is a no-op.
+pub mod complete_workload_deletion;
 
 /// Reconcile-output invariant validator — rejects post-`reconcile`
 /// `Vec<Action>` returns that name one allocation in a
@@ -1061,6 +1067,7 @@ async fn dispatch_with_guest_network(
     actions: Vec<Action>,
     drivers: &DriverRegistry,
     alloc_drivers: &AllocDriverIndex,
+    intent: &dyn IntentStore,
     obs: &dyn ObservationStore,
     dataplane: &dyn Dataplane,
     ca: &dyn Ca,
@@ -1087,6 +1094,7 @@ async fn dispatch_with_guest_network(
             action,
             drivers,
             alloc_drivers,
+            intent,
             obs,
             dataplane,
             ca,
@@ -1270,6 +1278,7 @@ async fn dispatch_with_network_owner(
         actions,
         state.drivers.as_ref(),
         &state.alloc_drivers,
+        state.store.as_ref(),
         state.obs.as_ref(),
         state.dataplane.dataplane().as_ref(),
         state.ca.as_ref(),
@@ -1316,6 +1325,7 @@ pub async fn dispatch_with_guest_network_provisioner_for_test(
         dispatchable,
         state.drivers.as_ref(),
         &state.alloc_drivers,
+        state.store.as_ref(),
         state.obs.as_ref(),
         state.dataplane.dataplane().as_ref(),
         state.ca.as_ref(),
@@ -1658,6 +1668,7 @@ async fn dispatch_single(
     action: Action,
     drivers: &DriverRegistry,
     alloc_drivers: &AllocDriverIndex,
+    intent: &dyn IntentStore,
     obs: &dyn ObservationStore,
     dataplane: &dyn Dataplane,
     ca: &dyn Ca,
@@ -3371,10 +3382,13 @@ async fn dispatch_single(
         }
         // SCAFFOLD: true — workload-deletion executors; shapes pinned by the
         // feature-delta, behaviour lands in DELIVER.
-        Action::ReleaseServiceFrontend { .. }
-        | Action::ReclaimWorkloadVolume { .. }
-        | Action::CompleteWorkloadDeletion { .. } => {
+        Action::ReleaseServiceFrontend { .. } | Action::ReclaimWorkloadVolume { .. } => {
             panic!("RED scaffold: workload-deletion action executors are not implemented")
+        }
+        Action::CompleteWorkloadDeletion { workload_id, .. } => {
+            complete_workload_deletion::dispatch(&workload_id, intent, obs, clock)
+                .await
+                .map_err(ShimError::from)
         }
         // The per-arm dispatch wrapper in
         // `crates/overdrive-control-plane/src/action_shim/
@@ -3570,6 +3584,11 @@ pub enum ShimError {
     /// refused race, which returns `Ok(())` by design.
     #[error("VmReclamation executor failed")]
     Reclamation(#[from] reclamation::ReclamationError),
+
+    /// The `CompleteWorkloadDeletion` executor failed on a store read or on a
+    /// persisted lineage row; nothing was written.
+    #[error("workload deletion completion failed")]
+    CompleteWorkloadDeletion(#[from] complete_workload_deletion::CompleteWorkloadDeletionError),
 }
 
 #[cfg(test)]
