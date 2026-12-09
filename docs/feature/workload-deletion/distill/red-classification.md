@@ -2,6 +2,8 @@
 
 One line per test: name | class | expected substring | where it stops today. Class key: MISSING_FUNCTIONALITY (pending, proven RED by `#[should_panic(expected = "...")]` naming the failure the body produces today) / GUARD (green today). Current as of 2026-12-08 (one statement of today's state; earlier re-recordings are folded in); stories are US-WD-1a (head, revisions, guarded transitions; slice 01a), US-WD-1b (delete verb, stream, describe-after-delete; slice 01b), US-WD-2 to US-WD-6.
 
+> **Superseded in part (2026-12-08, after DELIVER step 02-01).** The delete route exists. The sections below describe the pending tests as they stood before it; every `"workload delete route did not accept the request ..."` and `DeleteRead` expectation named there was retargeted to the failure each test now reaches. The current expectations are in § "Retarget after the delete route (02-01)" at the end of this file.
+
 ## How the control-plane pending tests are told apart (review F2)
 
 The delete route does not exist today: `DELETE /v1/workloads/:id` is answered 405. The guard `the_delete_route_reaches_the_router_and_is_answered_405_today` pins that exact status, so a pending test stopping at "workload delete route did not accept the request" stops because the route is absent, not because of a transport, trust or boot failure. DELIVER slice 01b removes the guard when it lands the route.
@@ -30,7 +32,8 @@ Not authored (`DeletionFacts` and the planner signature are internal, not DESIGN
 ### delete_a_workload.rs (slice 01b)
 - the_delete_route_reaches_the_router_and_is_answered_405_today | GUARD | n/a | removed by DELIVER slice 01b with the route (review F2)
 - a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched (walking skeleton) | MISSING_FUNCTIONALITY | "workload delete route did not accept the request (<test>)" | stops at the delete precondition
-- deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion, revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles, a_repeat_delete_while_deleting_starts_no_second_teardown, a_repeat_delete_after_completion_reports_already_deleted | MISSING_FUNCTIONALITY | same, each with its own name | stops at the first delete
+- deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion, revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles, a_repeat_delete_after_completion_reports_already_deleted | MISSING_FUNCTIONALITY | same, each with its own name | stops at the first delete
+- a_repeat_delete_while_deleting_starts_no_second_teardown | MISSING_FUNCTIONALITY | "lifecycle must read deleted once teardown completes: not reached within 600 ticks" | the delete route (02-01) and the repeat's `already_deleting` pass; stops at `tick_until_deleted` because deletion completion lands in 02-03 (activates there)
 - deleting_an_unknown_id_is_not_found_lists_declared_ids_and_changes_nothing | MISSING_FUNCTIONALITY | "workload delete route did not answer 404 not_found for an unknown id" | 405 from the missing route
 
 ### delete_stream.rs (slice 01b)
@@ -154,3 +157,56 @@ Handlers (review F1, F6). No handler succeeds in zero ticks: every step that mov
 - `overdrive-core` and `overdrive-gateway` `--features integration-tests`: 1222 of 1222.
 - Clippy `-D warnings` on `overdrive-{core,gateway,control-plane}` (`--all-targets --features integration-tests,kvm-tests`) and `cargo xtask conformance-lint`: clean.
 - Shared guests (review S10): tried and not adopted; see feature-delta § "Contract gaps and proposals".
+
+## Retarget after the delete route (02-01)
+
+Run on metal (`cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests,kvm-tests --no-fail-fast`): 1724 passed, 4 skipped, 0 failed. Every pending test runs and fails on the text its `should_panic(expected = ...)` names; each text was read from that test's own output.
+
+Counts: 41 integration tests and 10 conformance runs retargeted (51); 0 markers removed by this pass (the markers 02-01 itself removed, `a_repeat_delete_while_deleting...` and `deleting_a_declared_workload_appends...`, stay removed). Every test that matched an old route-answer text now stops at a later step.
+
+### Integration tests (`tests/integration/workload_deletion/`)
+
+Most tests share one first failure: the delete is accepted and the head moves to `Deleting`, then the wait for `Deleted` runs out, because nothing ends allocations or completes the deletion. Expected text: `lifecycle must read deleted once teardown completes: not reached within 600 ticks` (support helper `tick_until_deleted`). Later step: 02-03 (teardown) and 02-02 (completion). Tests: a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload, a_repeat_delete_after_completion_reports_already_deleted, deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion, revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles, a_crash_looping_service_is_deleted_and_no_restart_is_placed, a_delete_during_an_in_flight_launch_supersedes_the_launch, boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_proceeds, a_disconnected_delete_stream_does_not_cancel_the_delete, alloc_status_of_a_deleted_workload_is_ok_with_a_deleted_lifecycle_and_no_rows, describe_returns_the_spec_while_deleting_and_not_found_once_deleted, stop_restart_and_tunnel_of_a_deleted_workload_answer_not_found, deleting_one_workload_touches_nothing_another_workload_owns_at_any_stage, the_flag_on_a_volume_less_workload_deletes_it_and_touches_no_other_volume, a_node_without_a_volume_pool_never_completes_a_volumes_delete, a_stop_or_a_restart_racing_a_delete_leaves_exactly_one_outcome_and_no_stray_marker, completing_a_deletion_removes_the_live_keys_and_moves_the_head_to_deleted, a_second_delete_after_a_same_spec_redeploy_releases_again, both_addresses_are_free_when_the_delete_completes, a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor, an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workload, deletion_and_redeploy_delete_no_observation_row_of_the_old_incarnation, old_crash_facts_are_not_visible_after_a_redeploy, redeploying_identical_bytes_after_completion_is_a_fresh_declare, a_deleted_tcp_service_leaves_no_dataplane_entry_name_or_healthy_backend, a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend, a_route_naming_the_deleted_service_is_reported_and_stays_declared.
+
+Tests with a distinct first failure:
+- a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched | "describe must list the allocation stage as remaining while the allocation is still ending" | describe answers `deleting` with `remaining: []` (02-04, with the teardown 02-03)
+- a_delete_waits_for_the_worker_to_end_the_allocation | "the allocation-ending stage stays remaining" | same
+- the_delete_stream_reports_accepted_then_progress_on_change_then_deleted | "accepted comes first" | the stream route is not yet an NDJSON stream (02-07)
+- submit_stop_restart_and_tunnel_of_a_deleting_workload_are_refused_and_write_nothing | `tunnel on a Deleting workload must be refused 409 workload_deleting: status 409 body {"error":"tunnel_not_vm_service"` | submit, stop and restart already refuse; the tunnel answers the VM-service refusal before any lifecycle check (02-05). Test defect fixed first, see below.
+- redeploying_during_deleting_is_refused_naming_the_state_and_writes_nothing | "a redeploy: the pinned workload_deleting message" | the refusal is `workload_deleting` with `(remaining: none)`; the stage list lands with 02-03/02-04
+- a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot | "the restarted node did not finish the delete within 1500 ticks without operator action" | no teardown, nothing finishes (02-03)
+- a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_the_volume | "the launch was superseded: not reached within 600 ticks" | superseding the launch is 07-01
+- a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_pacing | "a held claim is retried: 0 reclaim attempts over 1200 ticks" | the erase stage (04-06, 04-07)
+- a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_absent | "describe lists the volume-erasing stage as remaining while the volume is present" | 04-06
+- erasing_a_volume_never_touches_another_workloads_attached_or_detached_volume | `assertion left == right failed: left Some("deleting") right Some("deleted")` | no erase, the head stays `deleting` (04-06)
+- reclaim_is_never_called_while_an_allocation_is_still_live | "after the worker ended the allocation: herdr-box did not read deleted within 1800 ticks" | 04-06
+- a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim | "after the crash: herdr-box did not read deleted within 1800 ticks" | the lost-launch assertion before it passes (boot reclamation already ends the Pending row); the erase is 04-06 and 07-03
+- the_volumes_request_survives_a_serve_restart_with_the_deletion_revision | "after the restart: herdr-box did not read deleted within 1800 ticks" | 04-06
+- a_failed_allocator_delete_keeps_the_delete_deleting_and_is_retried_paced_until_free | "the first failed allocator delete: not reached within 600 ticks" | address release (06-01, 06-02)
+- addresses_and_listener_facts_are_released_only_after_the_dataplane_purge_landed | "the delete completes once the purge failures stop" | the purge stage (05-01)
+
+### Test defects found while retargeting (fixed; all mine)
+
+1. A crash with a launch in flight hung to the nextest slow-timeout (`boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_proceeds`, `a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim`). Cause: both tests took the node down with `reboot_frozen*`, a graceful `ServerHandle::shutdown(2s)` that waits for in-flight work, and the parked launch never finishes while the injected clock is frozen (a trace showed `shutdown_frozen` begin and never done). A graceful drain is the wrong model for a crash, and the route lets these tests reach it for the first time. Fix: `Node::crash_frozen`, `reboot_after_crash` and `reboot_after_crash_keeping_volumes` kill the process with `ServerHandle::kill_for_test` (the way the conformance driver crashes `serve`); the two tests use them. Not a production defect: the production shutdown is bounded by its injected clock.
+2. `Node::tunnel` sent a plain GET with no `port` query, no upgrade headers and the default ALPN, so the route answered 400 (`missing field port`, then `needs HTTP/1.1 with Connection: Upgrade`) before any lifecycle check, and both tunnel refusal assertions could never observe a refusal. Now it sends `?port=8080`, `Connection: Upgrade`, `Upgrade: overdrive-tunnel/1` over an HTTP/1.1-only client.
+
+### Conformance driver (`src/quint_workload_deletion.rs`)
+
+| Run | Class | Expected text | Reason |
+|---|---|---|---|
+| delete_volume_less_job | (a) | step 10 WlEnd: "the Deleting branch stops the Running row (Draining) within 600 ticks" | teardown, 02-03 |
+| delete_service_with_volume | (a) | step 14 WlEnd, same text | 02-03 |
+| redeploy_refused_then_fresh | (a) | step 10 WlEnd, same text | 02-03 |
+| release_failure_retried_until_free | (a) | step 12 WlEnd, same text | 02-03 |
+| stop_racing_delete_conflicts | (a) | step 12 WlEnd, same text | 02-03 |
+| volume_held_by_draining_vmm_waits | (a) | step 12 WlEnd, same text | 02-03 |
+| delete_during_launch_supersedes | (a) | step 12 ReclaimBegin: "the planner emits the reclaim and it parks after Begun within 600 ticks" | erase stage 04-06 (supersession and the dead VMM's drain already match the model) |
+| randomized | (a) | step 12 TickComplete: "the head reads Deleted within 600 ticks" | completion 02-02/02-03 |
+| crash_at_each_stage_resumes | (b) then (a) | step 15 ServiceSync: "the backend row's membership changes within 600 ticks" | the first run hung: see below; now stops at the purge of a Deleting Service (05-01) |
+| present_inactive_volume_reclaimed | (a) | "State invariant failed" | the comparison after `DeleteSupersede` diverges: the model ends the Pending launch (row 4), production leaves it `Pending` (row 1) because the launch is parked inside `Vmm::create` and runs to its bound. Launch supersession is 07-01. quint-connect prints no diff, so this text is weak; the divergence was confirmed by a temporary projection trace (spec row 4, production row 1), removed. |
+
+Driver defect (b), `crash_at_each_stage_resumes` (the third timeout): `Boot` ran `run_server` inside a bare `block_on`. Boot reclamation kills each stray VMM through the node's gated host (`SimVmmHost` built `gated`), which holds every kill until the driver grants it, so the boot never returned. Before the route no run reached a `Boot` over strays. Fix: `Boot` now runs the boot beside a loop that grants the kills of live strays (the spec's `Boot` carries them, its post-state has the strays dead) and fails the step with `Boot: the production boot did not complete: boot reclamation did not return within the settle bound` after `SETTLE_BOUND` instead of hanging. The same bound guards every boot.
+
+### Class (c): 02-01 production defects
+
+None found. The `openapi_gate` subprocess test the crafter listed as failing passed in every run of this pass (the full run included).

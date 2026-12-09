@@ -1285,7 +1285,7 @@ impl WdDriver {
         let composed = self.composed.as_ref().ok_or_else(|| not_enabled("Boot", "no node"))?;
         // Boot reclamation reads the rows before the first step: the loop runs while it boots.
         self.gates.set_all(true);
-        let process = self.rt.block_on(async {
+        let boot_fut = async {
             let clock = Arc::clone(&node.clock);
             let mut config = composed.config();
             config.tick_cadence = TICK;
@@ -1401,6 +1401,33 @@ impl WdDriver {
                 beacon_port,
                 recorder,
             })
+        };
+        // Boot reclamation kills each stray VMM through the node's gated host, which holds every
+        // kill until the driver grants it (the spec's `Boot` carries the kills: its post-state has
+        // the strays dead). The driver grants them while the boot runs, and a boot that does not
+        // return within the settle bound fails the step instead of hanging the test.
+        let host = Arc::clone(&node.host);
+        let vmm = node.vmm.clone();
+        let process = self.rt.block_on(async move {
+            tokio::pin!(boot_fut);
+            let deadline = tokio::time::Instant::now() + SETTLE_BOUND;
+            loop {
+                tokio::select! {
+                    booted = &mut boot_fut => break booted,
+                    () = tokio::time::sleep(Duration::from_millis(1)) => {
+                        for pid in host.kills_requested() {
+                            if vmm.is_live(pid) {
+                                host.grant_kill(pid);
+                            }
+                        }
+                        if tokio::time::Instant::now() > deadline {
+                            break Err(StepError::Unsettled(
+                                "Boot: the production boot did not complete: boot reclamation did not return within the settle bound".to_owned(),
+                            ));
+                        }
+                    }
+                }
+            }
         });
         self.gates.set_all(false);
         let process = process?;
@@ -2377,7 +2404,7 @@ impl State<WdDriver> for WdState {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_volume_less_job] step 7 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run delete_volume_less_job] step 10 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
 )]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
@@ -2393,7 +2420,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_service_with_volume] step 11 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run delete_service_with_volume] step 14 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
 )]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
@@ -2409,7 +2436,7 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run delete_during_launch_supersedes] step 6 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run delete_during_launch_supersedes] step 12 ReclaimBegin: the step did not settle within the settle bound: ReclaimBegin: the planner emits the reclaim and it parks after Begun within 600 ticks"
 )]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
@@ -2425,7 +2452,7 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run crash_at_each_stage_resumes] step 11 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run crash_at_each_stage_resumes] step 15 ServiceSync: the step did not settle within the settle bound: ServiceSync: the backend row's membership changes within 600 ticks"
 )]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
@@ -2440,7 +2467,7 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run redeploy_refused_then_fresh] step 7 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run redeploy_refused_then_fresh] step 10 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
 )]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
@@ -2456,7 +2483,7 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run release_failure_retried_until_free] step 9 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run release_failure_retried_until_free] step 12 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
 )]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
@@ -2471,7 +2498,7 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run stop_racing_delete_conflicts] step 8 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run stop_racing_delete_conflicts] step 12 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
 )]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
@@ -2486,7 +2513,7 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run present_inactive_volume_reclaimed] step 6 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "State invariant failed"
 )]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
@@ -2501,7 +2528,7 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     max_samples = 1
 )]
 #[should_panic(
-    expected = "[run volume_held_by_draining_vmm_waits] step 9 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run volume_held_by_draining_vmm_waits] step 12 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
 )]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
@@ -2515,7 +2542,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     seed = "1"
 )]
 #[should_panic(
-    expected = "[run randomized] step 4 DeleteRead: the step did not settle within the settle bound: DeleteRead: the handler did not reach a guarded commit (a transaction holding a Require)"
+    expected = "[run randomized] step 12 TickComplete: the step did not settle within the settle bound: TickComplete: the head reads Deleted within 600 ticks"
 )]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")

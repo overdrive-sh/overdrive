@@ -112,6 +112,26 @@ async fn nothing_live(node: &Node, id: &str) -> bool {
     })
 }
 
+/// How many consecutive ticks nothing may be live before the launch counts as ended for good.
+const STEADY_TICKS: usize = 20;
+
+/// Tick until no allocation of `id` is live on [`STEADY_TICKS`] consecutive ticks.
+///
+/// One tick with nothing live is not an end: a superseded launch leaves a gap before a workload
+/// that is still declared is launched again, and a wait that accepted the gap would race it.
+async fn tick_until_steadily_nothing_live(node: &Node, id: &str, label: &str) {
+    let quiet = std::cell::Cell::new(0_usize);
+    node.tick_until(label, || async {
+        if nothing_live(node, id).await {
+            quiet.set(quiet.get() + 1);
+        } else {
+            quiet.set(0);
+        }
+        quiet.get() >= STEADY_TICKS
+    })
+    .await;
+}
+
 async fn assert_nothing_live(node: &Node, id: &str, what: &str) {
     let rows = node.alloc_rows(id).await;
     assert!(
@@ -226,7 +246,7 @@ async fn a_delete_without_the_flag_is_refused_naming_the_flag_and_changes_nothin
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (the_flag_on_a_volume_less_workload_deletes_it_and_touches_no_other_volume)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn the_flag_on_a_volume_less_workload_deletes_it_and_touches_no_other_volume() {
     let dir = TempDir::new().expect("tempdir");
@@ -269,7 +289,7 @@ async fn the_flag_on_a_volume_less_workload_deletes_it_and_touches_no_other_volu
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_absent)"
+    expected = "describe lists the volume-erasing stage as remaining while the volume is present"
 )]
 async fn a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_absent() {
     let dir = TempDir::new().expect("tempdir");
@@ -345,7 +365,7 @@ async fn a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_a
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (erasing_a_volume_never_touches_another_workloads_attached_or_detached_volume)"
+    expected = "assertion `left == right` failed\n  left: Some(\"deleting\")\n right: Some(\"deleted\")"
 )]
 async fn erasing_a_volume_never_touches_another_workloads_attached_or_detached_volume() {
     let dir = TempDir::new().expect("tempdir");
@@ -393,7 +413,7 @@ async fn erasing_a_volume_never_touches_another_workloads_attached_or_detached_v
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (reclaim_is_never_called_while_an_allocation_is_still_live)"
+    expected = "after the worker ended the allocation: herdr-box did not read deleted within 1800 ticks"
 )]
 async fn reclaim_is_never_called_while_an_allocation_is_still_live() {
     let dir = TempDir::new().expect("tempdir");
@@ -432,7 +452,7 @@ async fn reclaim_is_never_called_while_an_allocation_is_still_live() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim)"
+    expected = "after the crash: herdr-box did not read deleted within 1800 ticks"
 )]
 async fn a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim() {
     let dir = TempDir::new().expect("tempdir");
@@ -454,7 +474,7 @@ async fn a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_
         &accepted,
         "a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim",
     );
-    let rebooted = node.reboot_frozen_keeping_volumes(&dir).await;
+    let rebooted = node.reboot_after_crash_keeping_volumes(&dir).await;
     assert!(
         rebooted.alloc_rows(ID).await.iter().all(|row| row.state != AllocState::Pending),
         "boot reclamation must end the lost launch's Pending row before the first tick"
@@ -484,7 +504,7 @@ async fn a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_the_volume)"
+    expected = "the launch was superseded: not reached within 600 ticks"
 )]
 async fn a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_the_volume() {
     let dir = TempDir::new().expect("tempdir");
@@ -509,7 +529,7 @@ async fn a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_th
         &accepted,
         "a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_the_volume",
     );
-    node.tick_until("the launch was superseded", || async { nothing_live(&node, ID).await }).await;
+    tick_until_steadily_nothing_live(&node, ID, "the launch was superseded").await;
     node.settle(50).await;
     assert_eq!(
         node.lifecycle_state(ID).await.as_deref(),
@@ -547,7 +567,7 @@ async fn a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_th
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_pacing)"
+    expected = "a held claim is retried: 0 reclaim attempts over 1200 ticks"
 )]
 async fn a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_pacing() {
     let dir = TempDir::new().expect("tempdir");
@@ -596,7 +616,7 @@ async fn a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_paci
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (the_volumes_request_survives_a_serve_restart_with_the_deletion_revision)"
+    expected = "after the restart: herdr-box did not read deleted within 1800 ticks"
 )]
 async fn the_volumes_request_survives_a_serve_restart_with_the_deletion_revision() {
     let dir = TempDir::new().expect("tempdir");
@@ -705,7 +725,7 @@ async fn a_data_directory_restart_over_a_volume_with_no_declared_workload_erases
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_node_without_a_volume_pool_never_completes_a_volumes_delete)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_node_without_a_volume_pool_never_completes_a_volumes_delete() {
     let dir = TempDir::new().expect("tempdir");

@@ -28,7 +28,7 @@ async fn deleting_node(dir: &TempDir, test: &str) -> Node {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (submit_stop_restart_and_tunnel_of_a_deleting_workload_are_refused_and_write_nothing)"
+    expected = "tunnel on a Deleting workload must be refused 409 workload_deleting: status 409 body {\"error\":\"tunnel_not_vm_service\""
 )]
 async fn submit_stop_restart_and_tunnel_of_a_deleting_workload_are_refused_and_write_nothing() {
     let dir = TempDir::new().expect("tempdir");
@@ -62,7 +62,7 @@ async fn submit_stop_restart_and_tunnel_of_a_deleting_workload_are_refused_and_w
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (stop_restart_and_tunnel_of_a_deleted_workload_answer_not_found)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn stop_restart_and_tunnel_of_a_deleted_workload_answer_not_found() {
     let dir = TempDir::new().expect("tempdir");
@@ -100,7 +100,7 @@ async fn stop_restart_and_tunnel_of_a_deleted_workload_answer_not_found() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (describe_returns_the_spec_while_deleting_and_not_found_once_deleted)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn describe_returns_the_spec_while_deleting_and_not_found_once_deleted() {
     let dir = TempDir::new().expect("tempdir");
@@ -159,7 +159,7 @@ async fn alloc_status_of_a_declared_workload_carries_the_declared_lifecycle() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (alloc_status_of_a_deleted_workload_is_ok_with_a_deleted_lifecycle_and_no_rows)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn alloc_status_of_a_deleted_workload_is_ok_with_a_deleted_lifecycle_and_no_rows() {
     let dir = TempDir::new().expect("tempdir");

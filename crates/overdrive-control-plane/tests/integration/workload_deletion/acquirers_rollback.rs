@@ -72,7 +72,7 @@ fn not_guarded(test: &str) -> String {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload): status 405"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload() {
     let dir = TempDir::new().expect("tempdir");

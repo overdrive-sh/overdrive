@@ -340,6 +340,62 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
+    delete:
+      tags:
+      - workloads
+      summary: '`DELETE /v1/workloads/{id}?volumes=<bool>` — withdraw a declared workload.'
+      description: |-
+        A `Declared` head moves to `Deleting` in one guarded transaction that
+        appends the `DeletionRequested` revision (ADR-0381, ADR-0382); the body and
+        live siblings stay until completion. A repeat while `Deleting` answers
+        `already_deleting` with the first request's `volumes` and writes nothing;
+        a `Deleted` head answers `already_deleted`; a never-declared id is 404.
+        Disconnecting never cancels the delete.
+      operationId: delete_workload
+      parameters:
+      - name: id
+        in: path
+        description: Canonical WorkloadId
+        required: true
+        schema:
+          type: string
+      - name: volumes
+        in: query
+        description: Also erase the workload's volume (default false)
+        required: false
+        schema:
+          type: boolean
+      responses:
+        '200':
+          description: Delete accepted, or already in progress or finished
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteWorkloadResponse'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '404':
+          description: Workload not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: A second lifecycle conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /v1/workloads/{id}/restart:
     post:
       tags:
@@ -1018,6 +1074,36 @@ components:
       - rlimit_fsize
       - rlimit_nofile
       - kvm_access
+    DeleteOutcome:
+      type: string
+      description: Outcome of `DELETE /v1/workloads/{id}`.
+      enum:
+      - accepted
+      - already_deleting
+      - already_deleted
+    DeleteWorkloadResponse:
+      type: object
+      description: Response for `DELETE /v1/workloads/{id}`.
+      required:
+      - workload_id
+      - outcome
+      - volumes
+      - routes
+      properties:
+        outcome:
+          $ref: '#/components/schemas/DeleteOutcome'
+        routes:
+          type: array
+          items:
+            type: string
+          description: |-
+            The Route ids naming the workload, sorted bytewise and deduplicated.
+            None is withdrawn by the delete.
+        volumes:
+          type: boolean
+          description: The `volumes` value the first accepted request recorded.
+        workload_id:
+          type: string
     DescribeSpecOutput:
       oneOf:
       - allOf:

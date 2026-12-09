@@ -105,7 +105,7 @@ async fn deleted_service_is_not_served(protocol: &str, test: &str) {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_deleted_tcp_service_leaves_no_dataplane_entry_name_or_healthy_backend)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_deleted_tcp_service_leaves_no_dataplane_entry_name_or_healthy_backend() {
     deleted_service_is_not_served(
@@ -126,7 +126,7 @@ async fn a_deleted_tcp_service_leaves_no_dataplane_entry_name_or_healthy_backend
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend() {
     deleted_service_is_not_served(
@@ -150,7 +150,7 @@ async fn a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (addresses_and_listener_facts_are_released_only_after_the_dataplane_purge_landed)"
+    expected = "the delete completes once the purge failures stop"
 )]
 async fn addresses_and_listener_facts_are_released_only_after_the_dataplane_purge_landed() {
     let dir = TempDir::new().expect("tempdir");
@@ -214,7 +214,7 @@ async fn addresses_and_listener_facts_are_released_only_after_the_dataplane_purg
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_route_naming_the_deleted_service_is_reported_and_stays_declared)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_route_naming_the_deleted_service_is_reported_and_stays_declared() {
     let dir = TempDir::new().expect("tempdir");

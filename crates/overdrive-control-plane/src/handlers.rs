@@ -25,8 +25,8 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use overdrive_core::aggregate::lineage::{
-    AllocFloor, LifecyclePhase, WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision,
-    WorkloadRevisionBody, WorkloadRevisionEnvelope,
+    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, WorkloadHead, WorkloadHeadEnvelope,
+    WorkloadRevision, WorkloadRevisionBody, WorkloadRevisionEnvelope,
 };
 use overdrive_core::aggregate::{
     AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind, scan_workload_intents,
@@ -42,7 +42,9 @@ use overdrive_core::traits::ServiceVipView;
 use overdrive_core::traits::intent_store::{TxnOp, TxnOutcome};
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_core::traits::observation_store::AllocStatusRow;
+use overdrive_core::public_ingress::PublicRouteSetV1;
 use overdrive_core::transition_reason::{ServiceFailureReason, TerminalCondition};
+use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
     RESTART_BACKOFF_CEILING, WorkloadLifecycle, start_blocked_only_by_capacity,
 };
@@ -50,7 +52,7 @@ use serde::Deserialize;
 
 use crate::api::TunnelQuery;
 use crate::api::{
-    AllocStateWire, RestartBudget, RestartOutcome, RestartWorkloadResponse, StopOutcome,
+    AllocStateWire, DeleteOutcome, DeleteWorkloadQuery, DeleteWorkloadResponse, RestartBudget, RestartOutcome, RestartWorkloadResponse, StopOutcome,
     StopWorkloadResponse, TransitionRecord, TransitionSource,
 };
 
@@ -1238,6 +1240,172 @@ fn conflicting_transition(id: &WorkloadId) -> ControlPlaneError {
     }
 }
 
+/// The first deletion request recorded for `head`'s workload: the revision a
+/// `Deleting` or `Deleted` head names.
+async fn recorded_deletion_request(
+    state: &AppState,
+    id: &WorkloadId,
+    head: &WorkloadHead,
+) -> Result<DeletionRequest, ControlPlaneError> {
+    match read_revision(state, id, &head.revision).await?.body {
+        WorkloadRevisionBody::DeletionRequested { request, .. } => Ok(request),
+        WorkloadRevisionBody::Declared { .. } => Err(ControlPlaneError::internal(
+            "read workload revision",
+            "the head of a deleted workload names a declared revision",
+        )),
+    }
+}
+
+/// The deletion revision key, its bytes and the `Deleting` head bytes that
+/// withdraw the declared revision `read` names.
+fn deletion_rows(
+    state: &AppState,
+    id: &WorkloadId,
+    read: &HeadRead,
+    volumes: bool,
+) -> Result<(IntentKey, Bytes, Bytes), ControlPlaneError> {
+    let generation = read.head.generation + 1;
+    let revision = WorkloadRevision {
+        generation,
+        body: WorkloadRevisionBody::DeletionRequested {
+            declared: read.head.revision,
+            request: DeletionRequest {
+                actor: DeletionActor::Unattributed,
+                requested_at: UnixInstant::from_unix_duration(state.clock.unix_now()),
+                volumes,
+            },
+        },
+    };
+    let revision_bytes =
+        rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadRevisionEnvelope::latest(revision))
+            .map_err(|e| ControlPlaneError::internal("archive workload revision", e))?;
+    let revision_hash = ContentHash::of(revision_bytes.as_ref());
+    let head = WorkloadHead {
+        generation,
+        revision: revision_hash,
+        phase: LifecyclePhase::Deleting,
+        alloc_floor: read.head.alloc_floor,
+    };
+    let head_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
+        .map_err(|e| ControlPlaneError::internal("archive workload head", e))?;
+    Ok((
+        IntentKey::for_workload_revision(id, &revision_hash),
+        Bytes::copy_from_slice(revision_bytes.as_ref()),
+        Bytes::copy_from_slice(head_bytes.as_ref()),
+    ))
+}
+
+/// Decide a delete from the head and, for a `Declared` head, commit it in ONE
+/// `txn` led by `Require(head == bytes read)`. A `Conflict` re-reads and
+/// re-decides; a second one answers 409.
+async fn decide_and_commit_delete(
+    state: &AppState,
+    id: &WorkloadId,
+    volumes: bool,
+) -> Result<(DeleteOutcome, bool), ControlPlaneError> {
+    for _attempt in 0..GUARDED_TRANSITION_ATTEMPTS {
+        let Some(read) = read_head(state, id).await? else {
+            return Err(undeclared_workload(state, id).await);
+        };
+        match read.head.phase {
+            LifecyclePhase::Declared => {
+                let (revision_key, revision_bytes, head_bytes) =
+                    deletion_rows(state, id, &read, volumes)?;
+                let head_key = IntentKey::for_workload_head(id);
+                let committed = state
+                    .store
+                    .txn(vec![
+                        TxnOp::Require {
+                            key: Bytes::copy_from_slice(head_key.as_bytes()),
+                            expected: Some(read.bytes),
+                        },
+                        TxnOp::Put {
+                            key: Bytes::copy_from_slice(revision_key.as_bytes()),
+                            value: revision_bytes,
+                        },
+                        TxnOp::Put {
+                            key: Bytes::copy_from_slice(head_key.as_bytes()),
+                            value: head_bytes,
+                        },
+                    ])
+                    .await?;
+                if matches!(committed, TxnOutcome::Committed) {
+                    supersede_workload_lane(state, id)?;
+                    return Ok((DeleteOutcome::Accepted, volumes));
+                }
+            }
+            LifecyclePhase::Deleting => {
+                let request = recorded_deletion_request(state, id, &read.head).await?;
+                return Ok((DeleteOutcome::AlreadyDeleting, request.volumes));
+            }
+            LifecyclePhase::Deleted { .. } => {
+                let request = recorded_deletion_request(state, id, &read.head).await?;
+                return Ok((DeleteOutcome::AlreadyDeleted, request.volumes));
+            }
+        }
+    }
+    Err(conflicting_transition(id))
+}
+
+/// The Route ids whose listener names `id`, read from the Route-set row,
+/// sorted bytewise and deduplicated. Nothing is withdrawn.
+async fn routes_naming(
+    state: &AppState,
+    id: &WorkloadId,
+) -> Result<Vec<String>, ControlPlaneError> {
+    let Some(bytes) = state.store.get(IntentKey::public_route_set().as_bytes()).await? else {
+        return Ok(Vec::new());
+    };
+    let set = PublicRouteSetV1::from_store_bytes(&bytes)?;
+    let named: BTreeSet<String> = set
+        .route
+        .iter()
+        .filter(|route| route.service_listener().service() == id)
+        .map(|route| route.route_id().to_string())
+        .collect();
+    Ok(named.into_iter().collect())
+}
+
+/// `DELETE /v1/workloads/{id}?volumes=<bool>` — withdraw a declared workload.
+///
+/// A `Declared` head moves to `Deleting` in one guarded transaction that
+/// appends the `DeletionRequested` revision (ADR-0381, ADR-0382); the body and
+/// live siblings stay until completion. A repeat while `Deleting` answers
+/// `already_deleting` with the first request's `volumes` and writes nothing;
+/// a `Deleted` head answers `already_deleted`; a never-declared id is 404.
+/// Disconnecting never cancels the delete.
+#[utoipa::path(
+    delete,
+    path = "/v1/workloads/{id}",
+    params(
+        ("id" = String, Path, description = "Canonical WorkloadId"),
+        ("volumes" = Option<bool>, Query, description = "Also erase the workload's volume (default false)"),
+    ),
+    responses(
+        (status = 200, description = "Delete accepted, or already in progress or finished", body = DeleteWorkloadResponse),
+        (status = 400, description = "Validation error", body = api::ErrorBody),
+        (status = 404, description = "Workload not found", body = api::ErrorBody),
+        (status = 409, description = "A second lifecycle conflict", body = api::ErrorBody),
+        (status = 500, description = "Internal error", body = api::ErrorBody),
+    ),
+    tag = "workloads",
+)]
+pub async fn delete_workload(
+    State(state): State<AppState>,
+    Path(workload_id_str): Path<String>,
+    Query(query): Query<DeleteWorkloadQuery>,
+) -> Result<Json<DeleteWorkloadResponse>, ControlPlaneError> {
+    let workload_id = parse_workload_id_path(&workload_id_str)?;
+    let (outcome, volumes) = decide_and_commit_delete(&state, &workload_id, query.volumes).await?;
+    let routes = routes_naming(&state, &workload_id).await?;
+    Ok(Json(DeleteWorkloadResponse {
+        workload_id: workload_id.to_string(),
+        outcome,
+        volumes,
+        routes,
+    }))
+}
+
 /// `POST /v1/workloads/{id}/stop` — record a stop intent for a previously-
 /// submitted workload. Per ADR-0027.
 ///
@@ -2245,6 +2413,30 @@ fn require_tunnel_upgrade(request: &axum::extract::Request) -> Result<(), Contro
     })
 }
 
+/// The 404 for an id that was never declared; its message names the declared
+/// workloads so a mistyped id is recognisable. A failed scan is that failure
+/// instead.
+async fn undeclared_workload(state: &AppState, workload_id: &WorkloadId) -> ControlPlaneError {
+    let declared = match scan_workload_intents(state.store.as_ref(), &state.intent_redb_path).await
+    {
+        Ok(records) => records
+            .into_iter()
+            .map(|(_, intent)| match intent {
+                WorkloadIntent::Job(job) => job.id.to_string(),
+                WorkloadIntent::Service(service) => service.id.to_string(),
+                WorkloadIntent::Schedule(schedule) => schedule.id.to_string(),
+            })
+            .collect::<Vec<_>>(),
+        Err(error) => return error.into(),
+    };
+    ControlPlaneError::NotFound {
+        resource: format!(
+            "{workload_id}: no such workload; declared workloads: {}",
+            declared.join(", ")
+        ),
+    }
+}
+
 /// The declared TCP listen ports of the VM Service `workload_id`, ascending
 /// and deduplicated. A workload that is not a Service is `NotVmService`; an
 /// unknown one is `NotFound`, naming the declared workloads.
@@ -2254,21 +2446,7 @@ async fn declared_tunnel_ports(
 ) -> Result<BTreeSet<ListenPort>, ControlPlaneError> {
     let key = IntentKey::for_workload(workload_id);
     let Some(bytes) = state.store.get(key.as_bytes()).await? else {
-        let declared = scan_workload_intents(state.store.as_ref(), &state.intent_redb_path)
-            .await?
-            .into_iter()
-            .map(|(_, intent)| match intent {
-                WorkloadIntent::Job(job) => job.id.to_string(),
-                WorkloadIntent::Service(service) => service.id.to_string(),
-                WorkloadIntent::Schedule(schedule) => schedule.id.to_string(),
-            })
-            .collect::<Vec<_>>();
-        return Err(ControlPlaneError::NotFound {
-            resource: format!(
-                "{workload_id}: no such workload; declared workloads: {}",
-                declared.join(", ")
-            ),
-        });
+        return Err(undeclared_workload(state, workload_id).await);
     };
     match WorkloadIntent::from_store_bytes(&bytes, &state.intent_redb_path, Some(key.as_str()))? {
         WorkloadIntent::Service(service) => Ok(service

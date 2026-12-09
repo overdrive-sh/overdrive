@@ -48,7 +48,7 @@ async fn assert_nothing_live(node: &Node, id: &str, what: &str) {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_delete_during_an_in_flight_launch_supersedes_the_launch)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_delete_during_an_in_flight_launch_supersedes_the_launch() {
     let dir = TempDir::new().expect("tempdir");
@@ -82,7 +82,7 @@ async fn a_delete_during_an_in_flight_launch_supersedes_the_launch() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_crash_looping_service_is_deleted_and_no_restart_is_placed)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_crash_looping_service_is_deleted_and_no_restart_is_placed() {
     let dir = TempDir::new().expect("tempdir");
@@ -136,7 +136,7 @@ async fn a_crash_looping_service_is_deleted_and_no_restart_is_placed() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_delete_waits_for_the_worker_to_end_the_allocation)"
+    expected = "the allocation-ending stage stays remaining"
 )]
 async fn a_delete_waits_for_the_worker_to_end_the_allocation() {
     let dir = TempDir::new().expect("tempdir");
@@ -177,7 +177,7 @@ async fn a_delete_waits_for_the_worker_to_end_the_allocation() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_proceeds)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_proceeds() {
     let dir = TempDir::new().expect("tempdir");
@@ -196,7 +196,7 @@ async fn boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_
         "boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_proceeds",
     );
 
-    let rebooted = node.reboot_frozen(&dir).await;
+    let rebooted = node.reboot_after_crash(&dir).await;
     assert!(
         rebooted.alloc_rows(ID).await.iter().all(|row| row.state != AllocState::Pending),
         "boot reclamation must end the lost launch's Pending row before the first tick"

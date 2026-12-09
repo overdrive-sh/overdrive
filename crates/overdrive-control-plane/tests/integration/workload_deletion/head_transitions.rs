@@ -156,9 +156,6 @@ async fn restarting_a_stopped_workload_bumps_the_restart_counter_and_clears_the_
 ///      nothing is removed.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "workload delete route did not accept the request (deleting_a_declared_workload_appends_the_deletion_revision_and_moves_the_head_to_deleting)"
-)]
 async fn deleting_a_declared_workload_appends_the_deletion_revision_and_moves_the_head_to_deleting()
 {
     let dir = TempDir::new().expect("tempdir");
@@ -191,7 +188,7 @@ async fn deleting_a_declared_workload_appends_the_deletion_revision_and_moves_th
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (completing_a_deletion_removes_the_live_keys_and_moves_the_head_to_deleted)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn completing_a_deletion_removes_the_live_keys_and_moves_the_head_to_deleted() {
     let dir = TempDir::new().expect("tempdir");
@@ -249,7 +246,7 @@ impl Verb {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_stop_or_a_restart_racing_a_delete_leaves_exactly_one_outcome_and_no_stray_marker)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_stop_or_a_restart_racing_a_delete_leaves_exactly_one_outcome_and_no_stray_marker() {
     let dir = TempDir::new().expect("tempdir");

@@ -45,7 +45,7 @@ async fn assert_both_free(node: &Node, id: &str, held: &Held, what: &str) {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (both_addresses_are_free_when_the_delete_completes)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn both_addresses_are_free_when_the_delete_completes() {
     let dir = TempDir::new().expect("tempdir");
@@ -82,7 +82,7 @@ async fn both_addresses_are_free_when_the_delete_completes() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_failed_allocator_delete_keeps_the_delete_deleting_and_is_retried_paced_until_free)"
+    expected = "the first failed allocator delete: not reached within 600 ticks"
 )]
 async fn a_failed_allocator_delete_keeps_the_delete_deleting_and_is_retried_paced_until_free() {
     const SPAN_TICKS: usize = 300;
@@ -139,7 +139,7 @@ async fn a_failed_allocator_delete_keeps_the_delete_deleting_and_is_retried_pace
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_second_delete_after_a_same_spec_redeploy_releases_again)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_second_delete_after_a_same_spec_redeploy_releases_again() {
     let dir = TempDir::new().expect("tempdir");

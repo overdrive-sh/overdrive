@@ -18,7 +18,7 @@ use super::support::{Node, remaining_of};
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete stream did not accept the request (the_delete_stream_reports_accepted_then_progress_on_change_then_deleted)"
+    expected = "accepted comes first"
 )]
 async fn the_delete_stream_reports_accepted_then_progress_on_change_then_deleted() {
     let dir = TempDir::new().expect("tempdir");
@@ -84,7 +84,7 @@ async fn the_delete_stream_reports_accepted_then_progress_on_change_then_deleted
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete stream did not accept the request (a_disconnected_delete_stream_does_not_cancel_the_delete)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_disconnected_delete_stream_does_not_cancel_the_delete() {
     let dir = TempDir::new().expect("tempdir");

@@ -127,6 +127,20 @@ fn client_trusting(ca_pem: &str, timeout: Option<Duration>) -> reqwest::Client {
     builder.build().expect("build reqwest client")
 }
 
+/// The client for the tunnel route: HTTP/1.1 only, because the route refuses any other version
+/// and the default ALPN negotiates h2.
+fn http1_client_trusting(ca_pem: &str) -> reqwest::Client {
+    let cert = reqwest::Certificate::from_pem(ca_pem.as_bytes()).expect("parse CA PEM");
+    reqwest::Client::builder()
+        .add_root_certificate(cert)
+        .https_only(true)
+        .use_rustls_tls()
+        .http1_only()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("build reqwest HTTP/1.1 client")
+}
+
 fn read_ca_from_trust_triple(operator_config_dir: &std::path::Path) -> String {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
@@ -530,6 +544,9 @@ pub fn volume_job_spec(id: &str, size: &str) -> SubmitSpecInput {
     }
 }
 
+/// The guest port a test's tunnel request names.
+const TUNNEL_PORT: u16 = 8080;
+
 /// One lifetime of the production composition over a data directory that may
 /// outlive it.
 pub struct Node {
@@ -544,6 +561,7 @@ pub struct Node {
     obs: Arc<dyn ObservationStore>,
     client: reqwest::Client,
     stream_client: reqwest::Client,
+    tunnel_client: reqwest::Client,
     base: String,
     /// The allocator-delete fault at the intent-store port.
     pub faults: Arc<AllocatorFaultStore>,
@@ -717,6 +735,7 @@ impl Node {
             obs,
             client: client_trusting(&ca, Some(Duration::from_secs(5))),
             stream_client: client_trusting(&ca, None),
+            tunnel_client: http1_client_trusting(&ca),
             base: format!("https://localhost:{}", bound.port()),
             faults,
             dns,
@@ -746,6 +765,35 @@ impl Node {
         let dataplane = Arc::clone(&self.dataplane);
         self.shutdown_frozen().await;
         Self::boot_over(dir, dataplane).await
+    }
+
+    /// The `serve` process dies without draining (`SIGKILL`): its tasks and handles are gone
+    /// at once, and a launch in flight never finishes. A graceful [`Node::shutdown_frozen`]
+    /// waits for in-flight work, which a frozen clock never bounds, so a crash with a parked
+    /// launch is modelled by this and never by a shutdown.
+    pub async fn crash_frozen(self) {
+        let Self { handle, volumes, machine, .. } = self;
+        volumes.process_ended();
+        if let Some(machine) = &machine {
+            machine.end();
+        }
+        let _residue = handle.kill_for_test().await;
+    }
+
+    /// Crash the node ([`Node::crash_frozen`]) and boot a new lifetime over the same data
+    /// directory and dataplane handle.
+    pub async fn reboot_after_crash(self, dir: &TempDir) -> Self {
+        let dataplane = Arc::clone(&self.dataplane);
+        self.crash_frozen().await;
+        Self::boot_over(dir, dataplane).await
+    }
+
+    /// As [`Node::reboot_after_crash`], keeping the node's volume pool.
+    pub async fn reboot_after_crash_keeping_volumes(self, dir: &TempDir) -> Self {
+        let dataplane = Arc::clone(&self.dataplane);
+        let volumes = self.volumes.next_process();
+        self.crash_frozen().await;
+        Self::boot_inner(dir, dataplane, NodeOptions::default(), volumes).await
     }
 
     /// As [`Node::reboot_frozen`], keeping the node's volume pool: the pool and
@@ -957,9 +1005,18 @@ impl Node {
         Self::reply(self.client.post(format!("{}/v1/workloads/{id}/restart", self.base))).await
     }
 
-    /// `GET /v1/workloads/:id/tunnel` (a plain request, no upgrade).
+    /// `GET /v1/workloads/:id/tunnel?port=<port>` carrying the upgrade request the route
+    /// demands. A request without the `port` query or the upgrade headers is a 400 before any
+    /// lifecycle check, so it could never show the refusal a test is after. The upgrade is never
+    /// completed: a refused request answers with a plain status.
     pub async fn tunnel(&self, id: &str) -> Reply {
-        Self::reply(self.client.get(format!("{}/v1/workloads/{id}/tunnel", self.base))).await
+        Self::reply(
+            self.tunnel_client
+                .get(format!("{}/v1/workloads/{id}/tunnel?port={TUNNEL_PORT}", self.base))
+                .header("Connection", "Upgrade")
+                .header("Upgrade", "overdrive-tunnel/1"),
+        )
+        .await
     }
 
     /// Submit [`job_spec`] and tick until its replica is Running.

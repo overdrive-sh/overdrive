@@ -139,6 +139,39 @@ pub struct RestartWorkloadResponse {
     pub outcome: RestartOutcome,
 }
 
+/// Query of `DELETE /v1/workloads/{id}`.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct DeleteWorkloadQuery {
+    /// Whether the delete also erases the workload's volume. Absent reads as
+    /// `false`.
+    #[serde(default)]
+    pub volumes: bool,
+}
+
+/// Response for `DELETE /v1/workloads/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeleteWorkloadResponse {
+    pub workload_id: String,
+    pub outcome: DeleteOutcome,
+    /// The `volumes` value the first accepted request recorded.
+    pub volumes: bool,
+    /// The Route ids naming the workload, sorted bytewise and deduplicated.
+    /// None is withdrawn by the delete.
+    pub routes: Vec<String>,
+}
+
+/// Outcome of `DELETE /v1/workloads/{id}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeleteOutcome {
+    /// This request moved the head to `Deleting`.
+    Accepted,
+    /// The head was already `Deleting`; nothing was written.
+    AlreadyDeleting,
+    /// The head was already `Deleted`; nothing was written.
+    AlreadyDeleted,
+}
+
 /// Query of `GET /v1/workloads/{id}/tunnel` (operator-tcp-tunnel C2).
 ///
 /// `port` is the raw wire value; the handler parses it through `ListenPort`
@@ -999,6 +1032,7 @@ impl From<overdrive_core::public_ingress::PublicCertifiedKeyStatusRowV1>
         crate::handlers::describe_workload,
         crate::handlers::stop_workload,
         crate::handlers::restart_workload,
+        crate::handlers::delete_workload,
         crate::handlers::tunnel_workload,
         crate::handlers::cluster_status,
         crate::handlers::alloc_status,
@@ -1015,6 +1049,8 @@ impl From<overdrive_core::public_ingress::PublicCertifiedKeyStatusRowV1>
         StopOutcome,
         RestartWorkloadResponse,
         RestartOutcome,
+        DeleteWorkloadResponse,
+        DeleteOutcome,
         WorkloadDescription,
         // ADR-0064 describe-side wire shape — `DescribeSpecOutput` is the
         // kind-discriminated `oneOf` response now carried by

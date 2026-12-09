@@ -57,7 +57,7 @@ async fn declared_hashes(node: &Node, id: &str) -> Vec<String> {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (redeploying_identical_bytes_after_completion_is_a_fresh_declare)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
     let dir = TempDir::new().expect("tempdir");
@@ -107,7 +107,7 @@ async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() {
     let dir = TempDir::new().expect("tempdir");
@@ -156,7 +156,7 @@ async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() 
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (deletion_and_redeploy_delete_no_observation_row_of_the_old_incarnation)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn deletion_and_redeploy_delete_no_observation_row_of_the_old_incarnation() {
     let dir = TempDir::new().expect("tempdir");
@@ -190,7 +190,7 @@ async fn deletion_and_redeploy_delete_no_observation_row_of_the_old_incarnation(
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (old_crash_facts_are_not_visible_after_a_redeploy)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn old_crash_facts_are_not_visible_after_a_redeploy() {
     let dir = TempDir::new().expect("tempdir");
@@ -236,7 +236,7 @@ async fn old_crash_facts_are_not_visible_after_a_redeploy() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workload)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workload() {
     let dir = TempDir::new().expect("tempdir");
@@ -287,7 +287,7 @@ async fn an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workl
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (redeploying_during_deleting_is_refused_naming_the_state_and_writes_nothing)"
+    expected = "a redeploy: the pinned workload_deleting message"
 )]
 async fn redeploying_during_deleting_is_refused_naming_the_state_and_writes_nothing() {
     let dir = TempDir::new().expect("tempdir");

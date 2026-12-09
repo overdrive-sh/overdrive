@@ -18,24 +18,6 @@ use super::support::{
     ENDING_ALLOCATIONS, Node, assert_delete_accepted, assert_same_universe, remaining_of,
 };
 
-/// GUARD (green today, removed by DELIVER slice 01b when the route lands).
-///
-/// Given a node composed through the production boot
-/// When a `DELETE /v1/workloads/:id` request is made
-/// Then it reaches the router and is answered exactly 405 (the path exists for
-///      other verbs; `DELETE` is not routed), so every pending test below that
-///      stops at "workload delete route did not accept the request" stops for
-///      that reason, not for a transport, trust or boot failure.
-#[overdrive_test(guest = "cgroup-default")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_delete_route_reaches_the_router_and_is_answered_405_today() {
-    let dir = TempDir::new().expect("tempdir");
-    let node = Node::boot(&dir).await;
-    let reply = node.delete("nightly-report", false).await;
-    assert_eq!(reply.status, 405, "DELETE is not routed today: {}", reply.raw);
-    node.shutdown().await;
-}
-
 /// Outcome anchor: OUT-WD-WALKING-SKELETON
 /// CONTRACT_SHAPE: bounded-change.
 ///
@@ -50,7 +32,7 @@ async fn the_delete_route_reaches_the_router_and_is_answered_405_today() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched)"
+    expected = "describe must list the allocation stage as remaining while the allocation is still ending"
 )]
 async fn a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched() {
     let dir = TempDir::new().expect("tempdir");
@@ -117,7 +99,7 @@ async fn a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_serv
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion() {
     let dir = TempDir::new().expect("tempdir");
@@ -179,7 +161,7 @@ async fn deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion()
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles()
 {
@@ -225,7 +207,6 @@ async fn revision_rows_are_bounded_and_the_head_generation_is_monotone_across_cr
 ///  And nothing changed.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "workload delete route did not answer 404 not_found for an unknown id")]
 async fn deleting_an_unknown_id_is_not_found_lists_declared_ids_and_changes_nothing() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -258,9 +239,7 @@ async fn deleting_an_unknown_id_is_not_found_lists_declared_ids_and_changes_noth
 ///      changes).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "workload delete route did not accept the request (a_repeat_delete_while_deleting_starts_no_second_teardown)"
-)]
+#[should_panic(expected = "lifecycle must read deleted once teardown completes: not reached within")]
 async fn a_repeat_delete_while_deleting_starts_no_second_teardown() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -300,7 +279,7 @@ async fn a_repeat_delete_while_deleting_starts_no_second_teardown() {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "workload delete route did not accept the request (a_repeat_delete_after_completion_reports_already_deleted)"
+    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
 )]
 async fn a_repeat_delete_after_completion_reports_already_deleted() {
     let dir = TempDir::new().expect("tempdir");

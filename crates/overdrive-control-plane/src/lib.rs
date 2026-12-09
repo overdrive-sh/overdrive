@@ -5202,7 +5202,10 @@ async fn boot_server(
     let gateway_runtime = Arc::clone(&state.runtime);
     let router = Router::new()
         .route("/v1/workloads", post(handlers::submit_workload))
-        .route("/v1/workloads/:id", get(handlers::describe_workload))
+        .route(
+            "/v1/workloads/:id",
+            get(handlers::describe_workload).delete(handlers::delete_workload),
+        )
         .route("/v1/workloads/:id/stop", post(handlers::stop_workload))
         .route("/v1/workloads/:id/restart", post(handlers::restart_workload))
         .route("/v1/workloads/:id/tunnel", get(handlers::tunnel_workload))
