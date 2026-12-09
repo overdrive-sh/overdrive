@@ -44,6 +44,9 @@ bytes.workspace          = true
 # `ServiceMapHydrator`'s `ServiceDataplaneIdentity`. Pure-Rust CIDR type,
 # no runtime I/O.
 ipnet.workspace          = true
+# `WorkloadLifecycle::hydrate_*` decodes the workload head and its revision rows
+# (rkyv-archived, ADR-0048 envelopes) through the intent store port.
+rkyv.workspace           = true
 serde.workspace          = true
 thiserror.workspace      = true
 tracing.workspace        = true

@@ -1090,6 +1090,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
             },
             leases: std::collections::BTreeMap::new(),
         },
+        deletion: None,
     });
     let actual = AnyState::WorkloadLifecycle(WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1110,6 +1111,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
             },
             leases: std::collections::BTreeMap::new(),
         },
+        deletion: None,
     });
 
     // Single TickContext shared across both reconcile calls — same

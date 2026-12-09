@@ -73,6 +73,7 @@ WorkloadLifecycle(
             leases: {},
         },
         current_startup_probe: None,
+        deletion: None,
     },
 )
 
@@ -153,5 +154,6 @@ WorkloadLifecycle(
             leases: {},
         },
         current_startup_probe: None,
+        deletion: None,
     },
 )

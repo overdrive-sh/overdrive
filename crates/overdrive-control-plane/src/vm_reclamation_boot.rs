@@ -501,6 +501,7 @@ mod tests {
                 },
                 leases: std::collections::BTreeMap::new(),
             },
+            deletion: None,
         };
         let lifecycle_actual = WorkloadLifecycleState {
             current_startup_probe: None,

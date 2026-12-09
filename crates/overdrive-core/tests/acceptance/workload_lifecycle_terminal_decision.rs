@@ -189,6 +189,7 @@ fn workload_lifecycle_stamps_backoff_exhausted_terminal_when_attempts_reach_ceil
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -206,6 +207,7 @@ fn workload_lifecycle_stamps_backoff_exhausted_terminal_when_attempts_reach_ceil
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let mut restart_counts = BTreeMap::new();
     restart_counts.insert(aid("alloc-payments-0"), RESTART_BACKOFF_CEILING);
@@ -269,6 +271,7 @@ fn workload_lifecycle_stamps_stopped_terminal_when_operator_stop_converges() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -286,6 +289,7 @@ fn workload_lifecycle_stamps_stopped_terminal_when_operator_stop_converges() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -332,6 +336,7 @@ fn workload_lifecycle_emits_no_terminal_for_pending_to_running() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -349,6 +354,7 @@ fn workload_lifecycle_emits_no_terminal_for_pending_to_running() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -401,6 +407,7 @@ fn workload_lifecycle_emits_no_terminal_when_failed_with_budget_remaining() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -418,6 +425,7 @@ fn workload_lifecycle_emits_no_terminal_when_failed_with_budget_remaining() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let mut restart_counts = BTreeMap::new();
     // Budget remaining: attempts < ceiling.
@@ -512,6 +520,7 @@ proptest! {
                     probe_descriptors: Vec::new(),
             declared_listeners: Vec::new(),
             guest_attachments: GuestAttachmentObservation { occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 }, leases: BTreeMap::new() },
+            deletion: None,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -526,6 +535,7 @@ proptest! {
             probe_descriptors: Vec::new(),
             declared_listeners: Vec::new(),
             guest_attachments: GuestAttachmentObservation { occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 }, leases: BTreeMap::new() },
+            deletion: None,
         };
         let mut restart_counts = BTreeMap::new();
         restart_counts.insert(aid("alloc-payments-0"), attempts);
@@ -729,6 +739,7 @@ fn states_with_actual_allocs(
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -746,6 +757,7 @@ fn states_with_actual_allocs(
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     (desired, actual)
 }

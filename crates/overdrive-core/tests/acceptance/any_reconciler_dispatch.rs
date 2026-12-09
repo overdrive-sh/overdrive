@@ -125,6 +125,7 @@ fn dispatch_routes_workload_lifecycle_triple_to_workload_lifecycle_view() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -142,6 +143,7 @@ fn dispatch_routes_workload_lifecycle_triple_to_workload_lifecycle_view() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = AnyReconcilerView::WorkloadLifecycle(
         overdrive_reconcilers::WorkloadLifecycleView::default(),

@@ -150,6 +150,7 @@ fn placement_actions(
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -167,6 +168,7 @@ fn placement_actions(
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));

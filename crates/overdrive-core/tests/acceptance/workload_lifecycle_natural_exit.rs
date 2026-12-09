@@ -201,6 +201,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_completed() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -218,6 +219,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_completed() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -271,6 +273,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_failed() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -288,6 +291,7 @@ fn workload_lifecycle_natural_exit_emits_typed_terminal_unit_failed() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -343,6 +347,7 @@ fn signal_killed_alloc_carries_none_exit_code_in_failed_terminal() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -360,6 +365,7 @@ fn signal_killed_alloc_carries_none_exit_code_in_failed_terminal() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -402,6 +408,7 @@ fn unreported_pre_ready_vmm_exit_finalizes_once_without_restart_or_view_change()
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState { allocations, ..desired.clone() };
     let mut restart_counts = BTreeMap::new();
@@ -472,6 +479,7 @@ fn service_kind_failed_alloc_preserves_restart_branch() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -489,6 +497,7 @@ fn service_kind_failed_alloc_preserves_restart_branch() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     // Budget remaining: attempts == 0 < ceiling.
     let mut restart_counts = BTreeMap::new();

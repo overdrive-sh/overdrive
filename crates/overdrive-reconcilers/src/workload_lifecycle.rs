@@ -6,10 +6,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use overdrive_core::SpiffeId;
+use overdrive_core::aggregate::lineage::{
+    DeletionRequest, LifecyclePhase, WorkloadHead, WorkloadHeadEnvelope, WorkloadRevisionBody,
+    WorkloadRevisionEnvelope, in_scope_alloc_rows,
+};
 use overdrive_core::aggregate::{
     IntentKey, Job, Listener, Node, NodeSpecInput, ProbeDescriptor, WorkloadDriver, WorkloadIntent,
     WorkloadKind,
 };
+use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
 use overdrive_core::id::{AllocationId, ContentHash, CorrelationKey, NodeId, WorkloadId};
 use overdrive_core::observation::{ProbeIdx, ProbeRole, ProbeStatus};
@@ -223,7 +228,19 @@ impl Reconciler for WorkloadLifecycle {
             .alloc_status_rows()
             .await
             .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
-        targets.extend(rows.iter().map(|row| crate::workload_target(&row.workload_id)));
+        // The rows-derived half drops a workload whose head is `Deleted`: its
+        // observation rows are never deleted, and nothing remains to converge.
+        let named_by_rows: BTreeSet<&WorkloadId> =
+            rows.iter().map(|row| &row.workload_id).collect();
+        for id in named_by_rows {
+            let completed = matches!(
+                read_head(ctx, id).await?.map(|head| head.phase),
+                Some(LifecyclePhase::Deleted { .. })
+            );
+            if !completed {
+                targets.insert(crate::workload_target(id));
+            }
+        }
         Ok(targets)
     }
 
@@ -267,7 +284,15 @@ impl Reconciler for WorkloadLifecycle {
         // branches below, and now COINCIDES with the Absent/GC branch's
         // own `desired.job.is_none()` trigger: on intent withdrawal the
         // reconciler GCs the running allocs AND releases the VIP.
-        let release_pair = service_vip_release_emission(desired, view);
+        //
+        // A Deleting workload hydrates `desired.job = None` like a withdrawn
+        // one, but its addresses are released by the teardown planner's own
+        // stage, never by this gate.
+        let release_pair = if desired.deletion.is_some() {
+            None
+        } else {
+            service_vip_release_emission(desired, view)
+        };
 
         let (mut actions, mut next_view) = Self::reconcile_inner(desired, actual, view, tick);
         append_reclaim_actions(&mut actions, &mut next_view, desired, actual, view, tick);
@@ -590,6 +615,63 @@ async fn read_workload_kind(
         .map_or_else(WorkloadKind::default, WorkloadKind::from_discriminator_byte))
 }
 
+/// Read and decode the head of `workload_id`; `None` when the id was never
+/// declared. An undecodable head REFUSES (intent is the SSOT, ADR-0048 §3).
+async fn read_head(
+    ctx: &HydrationContext<'_>,
+    workload_id: &WorkloadId,
+) -> Result<Option<WorkloadHead>, HydrateError> {
+    let key = IntentKey::for_workload_head(workload_id);
+    let Some(bytes) = ctx
+        .intent_store
+        .get(key.as_bytes())
+        .await
+        .map_err(|e| HydrateError::IntentRead(e.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
+        .map_err(|e| HydrateError::IntentDecode(e.to_string()))?
+        .into_latest()
+        .map_err(|e| HydrateError::IntentDecode(e.to_string()))?;
+    Ok(Some(head))
+}
+
+/// The deletion a `Deleting` head records: the request its deletion revision
+/// carries and that revision's key hash. `None` for every other phase.
+async fn read_deletion(
+    ctx: &HydrationContext<'_>,
+    workload_id: &WorkloadId,
+) -> Result<Option<Deletion>, HydrateError> {
+    let Some(head) = read_head(ctx, workload_id).await? else { return Ok(None) };
+    if !matches!(head.phase, LifecyclePhase::Deleting) {
+        return Ok(None);
+    }
+    let key = IntentKey::for_workload_revision(workload_id, &head.revision);
+    let bytes = ctx
+        .intent_store
+        .get(key.as_bytes())
+        .await
+        .map_err(|e| HydrateError::IntentRead(e.to_string()))?
+        .ok_or_else(|| {
+            HydrateError::IntentDecode(format!(
+                "the deleting head names a missing row {}",
+                key.as_str()
+            ))
+        })?;
+    let revision = rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&bytes)
+        .map_err(|e| HydrateError::IntentDecode(e.to_string()))?
+        .into_latest()
+        .map_err(|e| HydrateError::IntentDecode(e.to_string()))?;
+    let WorkloadRevisionBody::DeletionRequested { request, .. } = revision.body else {
+        return Err(HydrateError::IntentDecode(format!(
+            "the deleting head names a revision that is not a deletion request: {}",
+            key.as_str()
+        )));
+    };
+    Ok(Some(Deletion { request, revision: head.revision }))
+}
+
 /// Probe the canonical `workloads/<id>/stop` key; presence is the signal.
 async fn stop_intent_present(
     ctx: &HydrationContext<'_>,
@@ -626,6 +708,10 @@ async fn hydrate_workload_lifecycle_desired(
 ) -> Result<WorkloadLifecycleState, HydrateError> {
     let (job, intent_digest, probe_descriptors, declared_listeners) =
         read_job(ctx, workload_id).await?;
+    let deletion = read_deletion(ctx, workload_id).await?;
+    // A Deleting workload is withdrawn for placement: nothing is placed or
+    // restarted, whatever the body still holds.
+    let job = if deletion.is_some() { None } else { job };
     let desired_to_stop = stop_intent_present(ctx, workload_id).await?;
     let generation = generation_value(ctx, workload_id).await?;
     let nodes = baseline_nodes_phase1(ctx.node_id);
@@ -645,6 +731,7 @@ async fn hydrate_workload_lifecycle_desired(
         probe_descriptors,
         declared_listeners,
         guest_attachments: unobserved_guest_attachments(),
+        deletion,
     })
 }
 
@@ -660,10 +747,16 @@ async fn hydrate_workload_lifecycle_actual(
         .alloc_status_rows()
         .await
         .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
-    let mut allocations = BTreeMap::new();
-    for row in rows.into_iter().filter(|r| &r.workload_id == workload_id) {
-        allocations.insert(row.alloc_id.clone(), row);
-    }
+    // The head is read once and scopes the rows: rows below its allocation floor
+    // belong to an earlier incarnation of the id. A workload with no head has no
+    // incarnation to scope by, so every row naming it stands.
+    let head = read_head(ctx, workload_id).await?;
+    let in_scope: Vec<&AllocStatusRow> = head.as_ref().map_or_else(
+        || rows.iter().filter(|row| &row.workload_id == workload_id).collect(),
+        |head| in_scope_alloc_rows(head, workload_id, &rows),
+    );
+    let allocations: BTreeMap<AllocationId, AllocStatusRow> =
+        in_scope.into_iter().map(|row| (row.alloc_id.clone(), row.clone())).collect();
     let current_attempt = current_alloc(&allocations.values().collect::<Vec<_>>());
     let current_startup_probe = if let Some(row) = current_attempt
         .filter(|row| matches!(row.state, AllocState::Failed | AllocState::Terminated))
@@ -699,6 +792,7 @@ async fn hydrate_workload_lifecycle_actual(
         probe_descriptors: Vec::new(),
         declared_listeners: Vec::new(),
         guest_attachments,
+        deletion: None,
     })
 }
 
@@ -761,6 +855,12 @@ impl WorkloadLifecycle {
         view: &WorkloadLifecycleView,
         tick: &TickContext,
     ) -> (Vec<Action>, WorkloadLifecycleView) {
+        // Deleting: the pure teardown planner owns the workload; nothing is
+        // placed, restarted or finalised, and the restart budget is untouched.
+        if let Some(deletion) = desired.deletion.as_ref() {
+            let facts = DeletionFacts::observe(actual);
+            return (plan_teardown(&desired.workload_id, deletion, &facts), view.clone());
+        }
         // Per ADR-0021 + US-03 AC: handle Stop / Absent / Run branches.
         //
         // Stop: when a stop intent is recorded (`desired.desired_to_stop`)
@@ -1995,6 +2095,97 @@ pub struct WorkloadLifecycleState {
     /// workload's current attempt only, read only when that row's state is
     /// `Failed` or `Terminated`; `None` when there is no such row or result row.
     pub current_startup_probe: Option<overdrive_core::observation::ProbeStatus>,
+    /// The deletion a `Deleting` head records; `None` for every other phase.
+    /// Hydrated by `hydrate_desired` only; while it is `Some`, `desired.job` is
+    /// `None` so nothing is placed or restarted.
+    pub deletion: Option<Deletion>,
+}
+
+/// The deletion a `Deleting` head records, carried from `hydrate_desired` into
+/// `reconcile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Deletion {
+    /// The request the deleting head's revision records.
+    pub request: DeletionRequest,
+    /// Key hash of the deletion revision the head names. Every action of this
+    /// deletion derives its correlation from it, so a re-emitted action is the
+    /// same effect.
+    pub revision: ContentHash,
+}
+
+/// The ordered stages of a teardown. Declaration order is the order stages are
+/// decided and rendered; a stage is satisfied from observed state alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TeardownStage {
+    /// Every in-scope allocation row has ended.
+    EndingAllocations,
+}
+
+impl TeardownStage {
+    /// Every stage, in declaration order.
+    const ALL: [Self; 1] = [Self::EndingAllocations];
+
+    /// Whether `facts` show this stage done.
+    fn is_satisfied(self, facts: &DeletionFacts<'_>) -> bool {
+        match self {
+            Self::EndingAllocations => facts.allocations.iter().all(|row| {
+                !matches!(
+                    row.state,
+                    AllocState::Pending | AllocState::Running | AllocState::Draining
+                )
+            }),
+        }
+    }
+}
+
+/// What the teardown planner observes of the workload being deleted.
+struct DeletionFacts<'a> {
+    /// The workload's in-scope allocation rows.
+    allocations: Vec<&'a AllocStatusRow>,
+}
+
+impl<'a> DeletionFacts<'a> {
+    /// Project the observed facts out of the hydrated `actual` state.
+    fn observe(actual: &'a WorkloadLifecycleState) -> Self {
+        Self { allocations: actual.allocations.values().collect() }
+    }
+}
+
+/// The stages not yet satisfied, in declaration order: the single decider of
+/// what is left, for the planner and for any surface that reports progress.
+fn remaining_stages(facts: &DeletionFacts<'_>, _request: &DeletionRequest) -> Vec<TeardownStage> {
+    TeardownStage::ALL.into_iter().filter(|stage| !stage.is_satisfied(facts)).collect()
+}
+
+/// Plan one tick of a teardown from observed facts. Pure; every emission is
+/// re-decided each tick and nothing records that a stage is done.
+///
+/// Running rows are stopped; `Pending` rows end through lane supersession or
+/// boot reclamation and `Draining` rows through the worker, so neither is
+/// stopped here. Once no stage remains the deletion completes.
+fn plan_teardown(
+    workload_id: &WorkloadId,
+    deletion: &Deletion,
+    facts: &DeletionFacts<'_>,
+) -> Vec<Action> {
+    if !remaining_stages(facts, &deletion.request).is_empty() {
+        let terminal = Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc });
+        return facts
+            .allocations
+            .iter()
+            .filter(|row| row.state == AllocState::Running)
+            .map(|row| Action::StopAllocation {
+                alloc_id: row.alloc_id.clone(),
+                terminal: terminal.clone(),
+            })
+            .collect();
+    }
+    let correlation = CorrelationKey::derive(
+        &format!("workload/{workload_id}"),
+        &deletion.revision,
+        "complete-workload-deletion",
+    );
+    vec![Action::CompleteWorkloadDeletion { workload_id: workload_id.clone(), correlation }]
 }
 
 /// Project the operator-declared probe descriptors of a
@@ -2492,6 +2683,7 @@ mod service_vip_release_emission_tests {
                 occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
                 leases: BTreeMap::new(),
             },
+            deletion: None,
         }
     }
 
@@ -2596,6 +2788,7 @@ mod service_vip_release_emission_tests {
                 occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
                 leases: BTreeMap::new(),
             },
+            deletion: None,
         };
         let view = WorkloadLifecycleView::default();
 
@@ -2974,6 +3167,7 @@ mod eligibility_tests {
                 occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
                 leases: BTreeMap::new(),
             },
+            deletion: None,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,
@@ -3227,6 +3421,7 @@ mod netns_density_lifecycle_fixture {
             probe_descriptors: Vec::new(),
             declared_listeners: Vec::new(),
             guest_attachments: guest_attachments.clone(),
+            deletion: None,
         };
         let actual = WorkloadLifecycleState {
             current_startup_probe: None,

@@ -181,6 +181,7 @@ fn service_state_with_terminal_alloc(
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -198,6 +199,7 @@ fn service_state_with_terminal_alloc(
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     (desired, actual)
 }
@@ -345,6 +347,7 @@ fn service_release_correlation_uses_workload_id_not_unknown() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -362,6 +365,7 @@ fn service_release_correlation_uses_workload_id_not_unknown() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));

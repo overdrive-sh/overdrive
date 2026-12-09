@@ -97,6 +97,7 @@ fn happy_path_state() -> WorkloadLifecycleState {
             },
             leases: std::collections::BTreeMap::new(),
         },
+        deletion: None,
     }
 }
 
@@ -136,6 +137,7 @@ fn workload_lifecycle_satisfies_reconciler_is_pure_invariant() {
             },
             leases: std::collections::BTreeMap::new(),
         },
+        deletion: None,
     };
     let desired = AnyState::WorkloadLifecycle(desired_inner);
     let actual = AnyState::WorkloadLifecycle(actual_inner);
@@ -188,6 +190,7 @@ fn workload_lifecycle_run_emits_start_allocation_when_no_running_alloc() {
             },
             leases: std::collections::BTreeMap::new(),
         },
+        deletion: None,
     };
     let desired = AnyState::WorkloadLifecycle(desired_inner);
     let actual = AnyState::WorkloadLifecycle(actual_inner);

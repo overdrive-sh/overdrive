@@ -187,9 +187,6 @@ async fn deleting_a_declared_workload_appends_the_deletion_revision_and_moves_th
 ///      revision row is added or removed.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn completing_a_deletion_removes_the_live_keys_and_moves_the_head_to_deleted() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

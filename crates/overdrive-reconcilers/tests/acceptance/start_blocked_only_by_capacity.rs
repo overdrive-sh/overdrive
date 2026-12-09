@@ -953,6 +953,7 @@ fn states(
         probe_descriptors: Vec::new(),
         declared_listeners: Vec::new(),
         guest_attachments: observation.clone(),
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -967,6 +968,7 @@ fn states(
         probe_descriptors: Vec::new(),
         declared_listeners: Vec::new(),
         guest_attachments: observation.clone(),
+        deletion: None,
     };
     (desired, actual)
 }

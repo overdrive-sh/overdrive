@@ -215,6 +215,7 @@ fn workload_states(row: AllocStatusRow) -> (WorkloadLifecycleState, WorkloadLife
             },
             leases: std::collections::BTreeMap::new(),
         },
+        deletion: None,
     };
     let mut actual_allocs = BTreeMap::new();
     actual_allocs.insert(row.alloc_id.clone(), row);

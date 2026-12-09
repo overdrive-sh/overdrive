@@ -254,6 +254,7 @@ fn state(
             leases: BTreeMap::new(),
         },
         current_startup_probe,
+        deletion: None,
     }
 }
 

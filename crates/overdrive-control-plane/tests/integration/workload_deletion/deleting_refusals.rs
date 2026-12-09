@@ -99,9 +99,6 @@ async fn stop_restart_and_tunnel_of_a_deleted_workload_answer_not_found() {
 /// Then it returns the spec while Deleting and 404 `not_found` once Deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn describe_returns_the_spec_while_deleting_and_not_found_once_deleted() {
     let dir = TempDir::new().expect("tempdir");
     let node =

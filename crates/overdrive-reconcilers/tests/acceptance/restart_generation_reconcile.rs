@@ -249,6 +249,7 @@ fn evaluate(
         probe_descriptors: Vec::new(),
         declared_listeners: Vec::new(),
         guest_attachments: observation.clone(),
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -263,6 +264,7 @@ fn evaluate(
         probe_descriptors: Vec::new(),
         declared_listeners: Vec::new(),
         guest_attachments: observation,
+        deletion: None,
     };
     let now = Instant::now();
     let tick = TickContext {

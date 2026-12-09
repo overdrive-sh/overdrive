@@ -900,6 +900,7 @@ fn start_allocation_transition_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -917,6 +918,7 @@ fn start_allocation_transition_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();
@@ -959,6 +961,7 @@ fn stop_allocation_transition_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -976,6 +979,7 @@ fn stop_allocation_transition_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();
@@ -1018,6 +1022,7 @@ fn finalize_failed_transition_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1035,6 +1040,7 @@ fn finalize_failed_transition_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let mut view = WorkloadLifecycleView::default();
     view.restart_counts.insert(wl_alloc("alloc-payments-0"), RESTART_BACKOFF_CEILING);
@@ -1080,6 +1086,7 @@ fn job_kind_transition_still_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1097,6 +1104,7 @@ fn job_kind_transition_still_enqueues_svid_lifecycle() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();
@@ -1139,6 +1147,7 @@ fn converged_tick_emits_no_svid_enqueue() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -1156,6 +1165,7 @@ fn converged_tick_emits_no_svid_enqueue() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = wl_tick();

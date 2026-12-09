@@ -194,6 +194,7 @@ fn at_01_service_kind_projects_startup_probes_into_start_allocation_spec() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -211,6 +212,7 @@ fn at_01_service_kind_projects_startup_probes_into_start_allocation_spec() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -284,6 +286,7 @@ fn at_02_job_kind_yields_empty_probe_descriptors_in_start_allocation_spec() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -301,6 +304,7 @@ fn at_02_job_kind_yields_empty_probe_descriptors_in_start_allocation_spec() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
@@ -360,6 +364,7 @@ fn at_03_restart_allocation_arm_projects_probe_descriptors_identically() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -377,6 +382,7 @@ fn at_03_restart_allocation_arm_projects_probe_descriptors_identically() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     // Budget remaining + no prior failure timestamp → restart fires
     // immediately on this tick.
@@ -472,6 +478,7 @@ fn at_04_canonical_role_order_startup_readiness_liveness_is_preserved() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let actual = WorkloadLifecycleState {
         current_startup_probe: None,
@@ -489,6 +496,7 @@ fn at_04_canonical_role_order_startup_readiness_liveness_is_preserved() {
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     };
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));

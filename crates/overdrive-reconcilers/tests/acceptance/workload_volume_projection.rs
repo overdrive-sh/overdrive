@@ -88,6 +88,7 @@ fn state(
             occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
             leases: BTreeMap::new(),
         },
+        deletion: None,
     }
 }
 

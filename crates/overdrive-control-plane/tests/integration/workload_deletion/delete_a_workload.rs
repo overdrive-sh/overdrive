@@ -98,9 +98,6 @@ async fn a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_serv
 ///      of the Declared revision it deletes.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -239,9 +236,6 @@ async fn deleting_an_unknown_id_is_not_found_lists_declared_ids_and_changes_noth
 ///      changes).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within"
-)]
 async fn a_repeat_delete_while_deleting_starts_no_second_teardown() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -280,9 +274,6 @@ async fn a_repeat_delete_while_deleting_starts_no_second_teardown() {
 /// Then the answer is a 2xx `already_deleted` and nothing is written.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn a_repeat_delete_after_completion_reports_already_deleted() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
