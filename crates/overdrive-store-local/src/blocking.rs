@@ -1,12 +1,20 @@
 //! Join helper for the redb-backed stores, which run their transactions on
-//! the blocking pool.
+//! the blocking pool. Shared with the control-plane's redb stores, so the
+//! panic-propagation contract has one definition.
 
 /// Unwrap the join result of a `spawn_blocking` redb closure.
 ///
 /// A closure panic is re-raised with its original payload, exactly as a
 /// direct call would have panicked the awaiting task; folding it into an
-/// I/O error would let a caller retry a deterministic panic forever.
+/// I/O error would let a caller (the resync pass, a workflow engine) retry
+/// a deterministic panic forever.
+///
+/// A join error that is not a panic means the blocking pool shut down before
+/// the closure started; the awaiting caller task is already gone by then, so
+/// that branch is unreachable.
 pub trait Rejoin<T> {
+    /// Return the closure's value, or re-raise its panic with the original
+    /// payload.
     fn rejoin(self) -> T;
 }
 

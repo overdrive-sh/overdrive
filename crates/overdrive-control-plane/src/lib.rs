@@ -50,7 +50,6 @@
 
 pub mod action_shim;
 pub mod api;
-mod blocking;
 // built-in-ca (GH #28, ADR-0063 D2/D3/D8) — CA boot composition root:
 // generate-or-load the persistent root + Earned-Trust probe + refuse-to-start.
 pub mod ca_boot;

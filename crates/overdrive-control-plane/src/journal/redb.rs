@@ -43,7 +43,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use redb::{Database, Durability, ReadableTable, TableDefinition};
 
-use crate::blocking::rejoin;
+use overdrive_store_local::blocking::Rejoin as _;
 
 use super::{
     JournalStore, JournalStoreError, LoadedEntry, ProbeError, Result as JsResult, WorkflowId,
@@ -147,20 +147,20 @@ impl JournalStore for RedbJournalStore {
         let workflow_id = workflow_id.clone();
         // The caller awaits the join handle, so the `Durability::Immediate`
         // commit (fsync) has completed before `Ok` returns — ADR-0066 §4.
-        rejoin(
-            tokio::task::spawn_blocking(move || append_blocking(&db, &workflow_id, &bytes)).await,
-        )
+        tokio::task::spawn_blocking(move || append_blocking(&db, &workflow_id, &bytes))
+            .await
+            .rejoin()
     }
 
     async fn load_journal(&self, workflow_id: &WorkflowId) -> JsResult<Vec<LoadedEntry>> {
         let db = Arc::clone(&self.db);
         let workflow_id = workflow_id.clone();
-        rejoin(tokio::task::spawn_blocking(move || load_blocking(&db, &workflow_id)).await)
+        tokio::task::spawn_blocking(move || load_blocking(&db, &workflow_id)).await.rejoin()
     }
 
     async fn probe(&self) -> std::result::Result<(), ProbeError> {
         let db = Arc::clone(&self.db);
-        rejoin(tokio::task::spawn_blocking(move || probe_blocking(&db)).await)
+        tokio::task::spawn_blocking(move || probe_blocking(&db)).await.rejoin()
     }
 }
 

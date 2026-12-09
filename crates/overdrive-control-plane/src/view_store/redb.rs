@@ -35,7 +35,7 @@ use redb::{Database, Durability, ReadableTable, TableDefinition};
 
 use overdrive_core::reconcilers::TargetResource;
 
-use crate::blocking::rejoin;
+use overdrive_store_local::blocking::Rejoin as _;
 
 use super::{ProbeError, Result as VsResult, ViewStore, ViewStoreError};
 
@@ -109,7 +109,7 @@ impl ViewStore for RedbViewStore {
         reconciler: &'static str,
     ) -> VsResult<BTreeMap<TargetResource, Vec<u8>>> {
         let db = Arc::clone(&self.db);
-        rejoin(tokio::task::spawn_blocking(move || bulk_load_blocking(&db, reconciler)).await)
+        tokio::task::spawn_blocking(move || bulk_load_blocking(&db, reconciler)).await.rejoin()
     }
 
     async fn write_through_bytes(
@@ -123,23 +123,20 @@ impl ViewStore for RedbViewStore {
         let cbor = cbor.to_vec();
         // The caller awaits the join handle, so the `Durability::Immediate`
         // commit (fsync) has completed before `Ok` returns — ADR-0035 §4.
-        rejoin(
-            tokio::task::spawn_blocking(move || {
-                write_through_blocking(&db, reconciler, &key, &cbor)
-            })
-            .await,
-        )
+        tokio::task::spawn_blocking(move || write_through_blocking(&db, reconciler, &key, &cbor))
+            .await
+            .rejoin()
     }
 
     async fn delete(&self, reconciler: &'static str, target: &TargetResource) -> VsResult<()> {
         let db = Arc::clone(&self.db);
         let key = target.as_str().to_owned();
-        rejoin(tokio::task::spawn_blocking(move || delete_blocking(&db, reconciler, &key)).await)
+        tokio::task::spawn_blocking(move || delete_blocking(&db, reconciler, &key)).await.rejoin()
     }
 
     async fn probe(&self) -> std::result::Result<(), ProbeError> {
         let db = Arc::clone(&self.db);
-        rejoin(tokio::task::spawn_blocking(move || probe_blocking(&db)).await)
+        tokio::task::spawn_blocking(move || probe_blocking(&db)).await.rejoin()
     }
 }
 
