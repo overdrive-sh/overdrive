@@ -126,8 +126,11 @@ pub enum ServiceStreamError {
 
 use crate::AppState;
 use crate::action_shim::LifecycleEvent;
-use crate::api::{AllocStateWire, IdempotencyOutcome};
+use crate::api::{AllocStateWire, DeleteEvent, IdempotencyOutcome};
+use crate::handlers::TeardownProgress;
+use crate::reconciler_runtime::DEFAULT_TICK_CADENCE;
 use crate::reconciler_runtime::{ReconcilerRuntime, build_hydration_context};
+use overdrive_core::aggregate::lineage::TeardownStage;
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition};
 use overdrive_reconcilers::{WorkloadLifecycle, backoff_for_attempt};
 
@@ -367,6 +370,78 @@ pub fn build_workload_stream(
             }
         }
     }
+}
+
+/// The NDJSON stream of `DELETE /v1/workloads/{id}`: `accepted`, a `progress`
+/// whenever `remaining` differs from the previous one, then `deleted`.
+///
+/// The stream only observes: the delete is intent-driven and the reconciler
+/// runs it to completion, so a dropped stream (client disconnect) cancels
+/// nothing. Its own work is bounded by `streaming_cap`; on the cap it ends
+/// without `deleted`, since the delete is still running.
+pub fn build_delete_stream(
+    state: AppState,
+    workload_id: WorkloadId,
+    accepted: DeleteEvent,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
+    async_stream::stream! {
+        match emit_delete_line(&accepted) {
+            Ok(line) => yield Ok(line),
+            Err(err) => {
+                yield Err(err);
+                return;
+            }
+        }
+        let cap_future = state.clock.sleep(state.streaming_cap);
+        tokio::pin!(cap_future);
+        let mut previous: Option<Vec<TeardownStage>> = None;
+        loop {
+            let progress = match crate::handlers::teardown_progress(&state, &workload_id).await {
+                Ok(progress) => progress,
+                Err(err) => {
+                    yield Err(std::io::Error::other(err));
+                    return;
+                }
+            };
+            let remaining = match progress {
+                TeardownProgress::Finished => {
+                    let terminal = DeleteEvent::Deleted { workload_id: workload_id.to_string() };
+                    match emit_delete_line(&terminal) {
+                        Ok(line) => yield Ok(line),
+                        Err(err) => yield Err(err),
+                    }
+                    return;
+                }
+                TeardownProgress::Deleting(remaining) => remaining,
+            };
+            if previous.as_ref() != Some(&remaining) {
+                let line = emit_delete_line(&DeleteEvent::Progress { remaining: remaining.clone() });
+                previous = Some(remaining);
+                match line {
+                    Ok(line) => yield Ok(line),
+                    Err(err) => {
+                        yield Err(err);
+                        return;
+                    }
+                }
+            }
+            tokio::select! {
+                biased;
+                () = &mut cap_future => return,
+                () = state.clock.sleep(DEFAULT_TICK_CADENCE) => {}
+            }
+        }
+    }
+}
+
+/// One NDJSON line for a [`DeleteEvent`].
+fn emit_delete_line(event: &DeleteEvent) -> std::io::Result<Bytes> {
+    use std::io::Write as _;
+    let mut buf = BytesMut::with_capacity(128);
+    let mut writer = (&mut buf).writer();
+    serde_json::to_writer(&mut writer, event).map_err(std::io::Error::other)?;
+    writer.write_all(b"\n")?;
+    Ok(buf.freeze())
 }
 
 /// One NDJSON line for a [`JobSubmitEvent`] —

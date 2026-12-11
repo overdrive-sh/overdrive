@@ -54,9 +54,9 @@ use serde::Deserialize;
 
 use crate::api::TunnelQuery;
 use crate::api::{
-    AllocStateWire, DeleteOutcome, DeleteWorkloadQuery, DeleteWorkloadResponse, RestartBudget,
-    RestartOutcome, RestartWorkloadResponse, StopOutcome, StopWorkloadResponse, TransitionRecord,
-    TransitionSource,
+    AllocStateWire, DeleteEvent, DeleteOutcome, DeleteWorkloadQuery, DeleteWorkloadResponse,
+    RestartBudget, RestartOutcome, RestartWorkloadResponse, StopOutcome, StopWorkloadResponse,
+    TransitionRecord, TransitionSource,
 };
 
 use crate::AppState;
@@ -1457,7 +1457,12 @@ async fn routes_naming(
         ("volumes" = Option<bool>, Query, description = "Also erase the workload's volume (default false)"),
     ),
     responses(
-        (status = 200, description = "Delete accepted, or already in progress or finished", body = DeleteWorkloadResponse),
+        (status = 200, description = "Delete accepted, or already in progress or finished (Accept negotiates one-shot vs streaming)",
+            content(
+                (DeleteWorkloadResponse = "application/json"),
+                (DeleteEvent = "application/x-ndjson"),
+            )
+        ),
         (status = 400, description = "Validation error", body = api::ErrorBody),
         (status = 404, description = "Workload not found", body = api::ErrorBody),
         (status = 409, description = "A second lifecycle conflict", body = api::ErrorBody),
@@ -1467,18 +1472,53 @@ async fn routes_naming(
 )]
 pub async fn delete_workload(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(workload_id_str): Path<String>,
     Query(query): Query<DeleteWorkloadQuery>,
-) -> Result<Json<DeleteWorkloadResponse>, ControlPlaneError> {
+) -> Result<Response, ControlPlaneError> {
     let workload_id = parse_workload_id_path(&workload_id_str)?;
     let (outcome, volumes) = decide_and_commit_delete(&state, &workload_id, query.volumes).await?;
     let routes = routes_naming(&state, &workload_id).await?;
+    if wants_ndjson(&headers) {
+        let accepted =
+            DeleteEvent::Accepted { workload_id: workload_id.to_string(), volumes, routes };
+        let stream = crate::streaming::build_delete_stream(state, workload_id, accepted);
+        return Response::builder()
+            .status(axum::http::StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/x-ndjson")
+            .body(Body::from_stream(stream))
+            .map_err(|e| ControlPlaneError::internal("build delete streaming response", e));
+    }
     Ok(Json(DeleteWorkloadResponse {
         workload_id: workload_id.to_string(),
         outcome,
         volumes,
         routes,
-    }))
+    })
+    .into_response())
+}
+
+/// Where the teardown of a workload stands, as the delete stream observes it.
+pub(crate) enum TeardownProgress {
+    /// The head is `Deleting`; these stages are still to finish.
+    Deleting(Vec<TeardownStage>),
+    /// The head is no longer `Deleting`: the completion transaction landed.
+    Finished,
+}
+
+/// The head of `id` and, while it is `Deleting`, `remaining` as describe and
+/// the 409 body read it (`remaining_stages_of`).
+pub(crate) async fn teardown_progress(
+    state: &AppState,
+    id: &WorkloadId,
+) -> Result<TeardownProgress, ControlPlaneError> {
+    let Some(read) = read_head(state, id).await? else {
+        return Err(undeclared_workload(state, id).await);
+    };
+    if !matches!(read.head.phase, LifecyclePhase::Deleting) {
+        return Ok(TeardownProgress::Finished);
+    }
+    Ok(TeardownProgress::Deleting(remaining_stages_of(state, id).await?))
 }
 
 /// `POST /v1/workloads/{id}/stop` — record a stop intent for a previously-

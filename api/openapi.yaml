@@ -367,11 +367,14 @@ paths:
           type: boolean
       responses:
         '200':
-          description: Delete accepted, or already in progress or finished
+          description: Delete accepted, or already in progress or finished (Accept negotiates one-shot vs streaming)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeleteWorkloadResponse'
+            application/x-ndjson:
+              schema:
+                $ref: '#/components/schemas/DeleteEvent'
         '400':
           description: Validation error
           content:
@@ -1074,6 +1077,63 @@ components:
       - rlimit_fsize
       - rlimit_nofile
       - kvm_access
+    DeleteEvent:
+      oneOf:
+      - type: object
+        description: The request was accepted (or the delete was already under way or done).
+        required:
+        - workload_id
+        - volumes
+        - routes
+        - event
+        properties:
+          event:
+            type: string
+            enum:
+            - accepted
+          routes:
+            type: array
+            items:
+              type: string
+            description: The Route ids naming the workload, sorted bytewise and deduplicated.
+          volumes:
+            type: boolean
+            description: The `volumes` value the first accepted request recorded.
+          workload_id:
+            type: string
+      - type: object
+        description: The stages of the teardown that are still to finish.
+        required:
+        - remaining
+        - event
+        properties:
+          event:
+            type: string
+            enum:
+            - progress
+          remaining:
+            type: array
+            items:
+              $ref: '#/components/schemas/TeardownStage'
+      - type: object
+        description: The teardown completed. Terminal.
+        required:
+        - workload_id
+        - event
+        properties:
+          event:
+            type: string
+            enum:
+            - deleted
+          workload_id:
+            type: string
+      description: |-
+        One NDJSON line of `DELETE /v1/workloads/{id}` answered with
+        `Accept: application/x-ndjson`.
+
+        `accepted` is first, `progress` follows whenever `remaining` differs from
+        the previous line, and `deleted` is terminal. Disconnecting never cancels
+        the delete.
     DeleteOutcome:
       type: string
       description: Outcome of `DELETE /v1/workloads/{id}`.

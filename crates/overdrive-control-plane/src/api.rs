@@ -173,6 +173,29 @@ pub enum DeleteOutcome {
     AlreadyDeleted,
 }
 
+/// One NDJSON line of `DELETE /v1/workloads/{id}` answered with
+/// `Accept: application/x-ndjson`.
+///
+/// `accepted` is first, `progress` follows whenever `remaining` differs from
+/// the previous line, and `deleted` is terminal. Disconnecting never cancels
+/// the delete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum DeleteEvent {
+    /// The request was accepted (or the delete was already under way or done).
+    Accepted {
+        workload_id: String,
+        /// The `volumes` value the first accepted request recorded.
+        volumes: bool,
+        /// The Route ids naming the workload, sorted bytewise and deduplicated.
+        routes: Vec<String>,
+    },
+    /// The stages of the teardown that are still to finish.
+    Progress { remaining: Vec<TeardownStage> },
+    /// The teardown completed. Terminal.
+    Deleted { workload_id: String },
+}
+
 /// Query of `GET /v1/workloads/{id}/tunnel` (operator-tcp-tunnel C2).
 ///
 /// `port` is the raw wire value; the handler parses it through `ListenPort`
@@ -1028,6 +1051,7 @@ impl From<overdrive_core::public_ingress::PublicCertifiedKeyStatusRowV1>
         RestartOutcome,
         DeleteWorkloadResponse,
         DeleteOutcome,
+        DeleteEvent,
         WorkloadDescription,
         // ADR-0064 describe-side wire shape — `DescribeSpecOutput` is the
         // kind-discriminated `oneOf` response now carried by
