@@ -61,7 +61,6 @@ fn describe_with_message(lifecycle: Option<Value>, empty_state_message: &str) ->
 ///      for declared only.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "describe must render the deleting lifecycle as two lines")]
 fn describe_renders_the_declared_deleting_and_deleted_lifecycle_exactly() {
     // declared: byte-identical to today (and the signpost still shows).
     let today = describe(None);

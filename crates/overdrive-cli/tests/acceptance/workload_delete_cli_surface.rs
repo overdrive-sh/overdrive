@@ -15,7 +15,6 @@ placement!(host_pure);
 /// US-WD-1b: `overdrive workload delete nightly-report --volumes --detach`
 /// parses.
 #[test]
-#[should_panic(expected = "the delete verb is not defined")]
 fn workload_delete_parses_the_id_with_volumes_and_detach() {
     Cli::try_parse_from(["overdrive", "workload", "delete", "nightly-report", "--volumes", "--detach"])
         .expect(

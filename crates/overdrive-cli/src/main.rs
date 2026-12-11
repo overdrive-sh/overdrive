@@ -185,6 +185,28 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
+        Command::Workload(WorkloadCommand::Delete { id, volumes, detach }) => {
+            let config_path = default_config_path();
+            let args = overdrive_cli::commands::workload::DeleteArgs { id, volumes, config_path };
+            let outcome = if detach {
+                overdrive_cli::commands::workload::delete_detached(args).await.map(|out| {
+                    print!("{}", overdrive_cli::render::workload_delete_accepted(&out));
+                })
+            } else {
+                overdrive_cli::commands::workload::delete_streaming(args, |event| {
+                    print!("{}", overdrive_cli::render::workload_delete_event(event));
+                })
+                .await
+            };
+            match outcome {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    eprint!("{}", overdrive_cli::render::cli_error(&err));
+                    let code = overdrive_cli::render::cli_error_to_exit_code(&err);
+                    std::process::exit(code);
+                }
+            }
+        }
         Command::Workload(WorkloadCommand::Describe { id }) => {
             let config_path = default_config_path();
             let args = overdrive_cli::commands::workload::DescribeArgs { id, config_path };

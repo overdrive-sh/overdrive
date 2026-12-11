@@ -135,6 +135,19 @@ pub enum JobCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum WorkloadCommand {
+    /// Delete a declared workload: end its allocations and release what it
+    /// held. Waits and streams progress until the workload is deleted;
+    /// `--detach` returns once the delete is accepted. Routes naming the
+    /// workload stay declared.
+    Delete {
+        id: String,
+        /// Also erase the volume the workload used.
+        #[arg(long)]
+        volumes: bool,
+        /// Return once the delete is accepted instead of waiting for it.
+        #[arg(long)]
+        detach: bool,
+    },
     /// Replace a declared workload's backend instance with a fresh one.
     Restart { id: String },
     /// Read canonical `spec_digest` for a workload and the number of live

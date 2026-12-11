@@ -21,9 +21,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use overdrive_control_plane::api::{
-    AllocStatusResponse, ClusterStatus, ErrorBody, GatewayStatusResponse, NodeList,
-    RestartWorkloadResponse, StopWorkloadResponse, SubmitRouteResponse, SubmitWorkloadRequest,
-    SubmitWorkloadResponse, WithdrawRouteResponse, WorkloadDescription,
+    AllocStatusResponse, ClusterStatus, DeleteWorkloadResponse, ErrorBody, GatewayStatusResponse,
+    NodeList, RestartWorkloadResponse, StopWorkloadResponse, SubmitRouteResponse,
+    SubmitWorkloadRequest, SubmitWorkloadResponse, WithdrawRouteResponse, WorkloadDescription,
 };
 use overdrive_control_plane::streaming::PROGRESS_DEADLINE_MARGIN;
 use overdrive_control_plane::tls_bootstrap::{TrustTriple, load_trust_triple};
@@ -484,6 +484,67 @@ impl ApiClient {
         self.post_typed(&format!("v1/workloads/{id}/restart"), &serde_json::json!({})).await
     }
 
+    /// `DELETE /v1/workloads/{id}?volumes=<bool>` with `Accept:
+    /// application/json` — accept the delete and return without waiting for
+    /// the teardown.
+    ///
+    /// # Errors
+    ///
+    /// See [`CliError`] variants. Every non-2xx status (404 `not_found`, 409
+    /// `volume_requires_flag` / `workload_deleting` / `conflict`) is a
+    /// [`CliError::HttpStatus`] carrying the server's `ErrorBody`.
+    pub async fn delete_workload(
+        &self,
+        id: &str,
+        volumes: bool,
+    ) -> Result<DeleteWorkloadResponse, CliError> {
+        let url = self.build_url(&format!("v1/workloads/{id}"))?;
+        let resp = self
+            .inner
+            .delete(url)
+            .query(&[("volumes", volumes)])
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|e| self.transport_err(&e))?;
+        self.decode_typed(resp).await
+    }
+
+    /// `DELETE /v1/workloads/{id}?volumes=<bool>` with `Accept:
+    /// application/x-ndjson` — the streaming lane. Returns the raw response
+    /// once its status is a success so the caller reads `DeleteEvent` lines;
+    /// a non-2xx status is parsed into [`CliError::HttpStatus`] before the
+    /// body is touched.
+    ///
+    /// The server bounds no part of a teardown (a volume erase has no wall
+    /// bound) and a dropped connection never cancels it, so the client-wide
+    /// request timeout is replaced by [`DELETE_STREAM_TIMEOUT`].
+    ///
+    /// # Errors
+    ///
+    /// * [`CliError::Transport`] — control plane unreachable.
+    /// * [`CliError::HttpStatus`] — server returned non-2xx.
+    pub async fn delete_workload_streaming(
+        &self,
+        id: &str,
+        volumes: bool,
+    ) -> Result<reqwest::Response, CliError> {
+        let url = self.build_url(&format!("v1/workloads/{id}"))?;
+        let resp = self
+            .inner
+            .delete(url)
+            .query(&[("volumes", volumes)])
+            .header(reqwest::header::ACCEPT, "application/x-ndjson")
+            .timeout(DELETE_STREAM_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| self.transport_err(&e))?;
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        Err(http_status_error(resp).await)
+    }
+
     /// `GET /v1/workloads/{id}` — describe a previously-submitted workload.
     ///
     /// # Errors
@@ -603,6 +664,12 @@ async fn http_status_error(resp: reqwest::Response) -> CliError {
     let body = resp.json::<ErrorBody>().await.unwrap_or_else(|_| synthesize_error_body(status));
     CliError::HttpStatus { status: status.as_u16(), body }
 }
+
+/// Whole-request timeout of the streaming delete. A teardown has no server
+/// wall bound, so the stream is held open for as long as the operator waits;
+/// the day is the ceiling on a single `overdrive workload delete`, after which
+/// the operator re-runs it (a repeat delete is idempotent) or `--detach`es.
+const DELETE_STREAM_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Connect deadline shared by every client the CLI builds.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

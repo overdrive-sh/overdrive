@@ -12,9 +12,10 @@
 //! 100ms target on localhost per US-05 AC.
 
 use overdrive_control_plane::api::{
-    AllocStateWire, AllocStatusResponse, IdempotencyOutcome, IssuedCertSummary, RestartOutcome,
-    StopOutcome,
+    AllocStateWire, AllocStatusResponse, DeleteEvent, DeleteOutcome, IdempotencyOutcome,
+    IssuedCertSummary, RestartOutcome, StopOutcome, WorkloadLifecycleBody,
 };
+use overdrive_core::aggregate::lineage::TeardownStage;
 
 // workload-kind-discriminator slice 05 — Schedule submit/alloc-status
 // render functions and the SCHEDULE_EXECUTION_TRACKING_URL SSOT
@@ -38,6 +39,7 @@ use overdrive_core::vm::config::VOLUME_DISK_SERIAL;
 use crate::commands::cluster::ClusterStatusOutput;
 use crate::commands::deploy::{DeployOutput, RouteDeployOutput, StopOutput};
 use crate::commands::node::NodeListOutput;
+use crate::commands::workload::DeleteOutput;
 use crate::commands::workload::{RestartOutput, WorkloadDescribeOutput};
 use crate::http_client::CliError;
 
@@ -187,6 +189,71 @@ pub fn workload_restart_accepted(out: &RestartOutput) -> String {
     s
 }
 
+/// The Route ids that stay declared after a delete, as one line; empty when
+/// the workload has none (R3: a delete never withdraws a Route).
+fn delete_routes_line(routes: &[String]) -> String {
+    if routes.is_empty() {
+        return String::new();
+    }
+    format!("Routes still declared (not withdrawn): {}\n", routes.join(", "))
+}
+
+const fn volumes_word(volumes: bool) -> &'static str {
+    if volumes { "erase" } else { "keep" }
+}
+
+/// The stages still to finish, joined as `describe` and the 409 message
+/// join them; `none` when only completion is left.
+fn remaining_stages(remaining: &[TeardownStage]) -> String {
+    if remaining.is_empty() {
+        return "none".to_owned();
+    }
+    remaining.iter().map(|stage| stage.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// Render the result of `overdrive workload delete --detach`.
+#[must_use]
+pub fn workload_delete_accepted(out: &DeleteOutput) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let id = &out.workload_id;
+    match out.outcome {
+        DeleteOutcome::Accepted => {
+            let _ = writeln!(
+                s,
+                "Accepted the deletion of workload '{id}' (volumes: {}).",
+                volumes_word(out.volumes),
+            );
+        }
+        DeleteOutcome::AlreadyDeleting => {
+            let _ = writeln!(s, "Workload '{id}' is already being deleted.");
+        }
+        DeleteOutcome::AlreadyDeleted => {
+            let _ = writeln!(s, "Workload '{id}' was already deleted.");
+        }
+    }
+    s.push_str(&delete_routes_line(&out.routes));
+    let _ = writeln!(s, "Endpoint: {}", out.endpoint);
+    let _ = writeln!(s, "Next: overdrive workload describe {id}");
+    s
+}
+
+/// Render one line group of the streaming `overdrive workload delete`.
+#[must_use]
+pub fn workload_delete_event(event: &DeleteEvent) -> String {
+    match event {
+        DeleteEvent::Accepted { workload_id, volumes, routes } => format!(
+            "Deleting workload '{workload_id}' (volumes: {}).\n{}",
+            volumes_word(*volumes),
+            delete_routes_line(routes),
+        ),
+        DeleteEvent::Progress { remaining } => {
+            format!("Remaining  {}\n", remaining_stages(remaining))
+        }
+        DeleteEvent::Deleted { workload_id } => format!("Deleted workload '{workload_id}'.\n"),
+    }
+}
+
 /// Render a `WorkloadDescribeOutput` as the single, operator-facing,
 /// kind-aware describe summary — the LIVE render path.
 ///
@@ -233,6 +300,26 @@ pub fn workload_describe(out: &WorkloadDescribeOutput) -> String {
     use std::fmt::Write as _;
     let mut s = String::new();
 
+    // Lifecycle (feature-delta DD-9): a Deleted workload is exactly one line;
+    // a Deleting one is two lines ahead of the unchanged body; Declared adds
+    // nothing. Both suppress the empty-state signpost below.
+    let id = &out.workload_id;
+    let signpost_allowed = match &out.snapshot.lifecycle {
+        WorkloadLifecycleBody::Declared => true,
+        WorkloadLifecycleBody::Deleted { deleted_at } => {
+            return format!("Deleted  {id} was deleted at {deleted_at}\n");
+        }
+        WorkloadLifecycleBody::Deleting { requested_at, volumes, remaining } => {
+            let _ = writeln!(
+                s,
+                "Deleting  {id} is being deleted (requested at {requested_at}; volumes: {})",
+                volumes_word(*volumes),
+            );
+            let _ = writeln!(s, "Remaining  {}", remaining_stages(remaining));
+            false
+        }
+    };
+
     // Empty-state signpost (DWD-05) — a wrapper concern, not a
     // kind-aware-body concern: the kind-aware body sees only
     // `out.snapshot` and has no access to the wrapper-level
@@ -243,7 +330,7 @@ pub fn workload_describe(out: &WorkloadDescribeOutput) -> String {
     // `allocations_total == 0` AND a non-empty
     // message (asymmetric `&&` — a flip to `||` would either leak the
     // hint when allocations exist or fire a blank `writeln!`).
-    if out.allocations_total == 0 && !out.empty_state_message.is_empty() {
+    if signpost_allowed && out.allocations_total == 0 && !out.empty_state_message.is_empty() {
         let _ = writeln!(s, "{}", out.empty_state_message);
     }
 

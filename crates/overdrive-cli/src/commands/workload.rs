@@ -1,5 +1,6 @@
-//! `overdrive workload restart <id>` / `overdrive workload describe <id>`
-//! — the operator-facing workload-lifecycle namespace.
+//! `overdrive workload restart <id>` / `overdrive workload describe <id>` /
+//! `overdrive workload delete <id>` — the operator-facing workload-lifecycle
+//! namespace.
 //!
 //! New top-level `workload` namespace (NOT under `job`, #220-aligned)
 //! carrying the operator-facing restart verb that drives the
@@ -18,7 +19,11 @@
 
 use std::path::PathBuf;
 
-use overdrive_control_plane::api::{AllocStatusResponse, ProbeResultRowJson, RestartOutcome};
+use bytes::BytesMut;
+use futures::StreamExt as _;
+use overdrive_control_plane::api::{
+    AllocStatusResponse, DeleteEvent, DeleteOutcome, ProbeResultRowJson, RestartOutcome,
+};
 use overdrive_core::aggregate::WorkloadKind;
 use overdrive_core::id::WorkloadId;
 use overdrive_core::observation::probe_result_row::ProbeResultRow;
@@ -84,6 +89,121 @@ pub async fn restart(args: RestartArgs) -> Result<RestartOutput, CliError> {
     let resp = client.restart_workload(&args.id).await?;
 
     Ok(RestartOutput { workload_id: resp.workload_id, outcome: resp.outcome, endpoint })
+}
+
+// ---------------------------------------------------------------------------
+// `overdrive workload delete <id> [--volumes] [--detach]`.
+// ---------------------------------------------------------------------------
+
+/// Arguments to [`delete_detached`] and [`delete_streaming`].
+#[derive(Debug, Clone)]
+pub struct DeleteArgs {
+    /// Canonical `WorkloadId` to delete; validated client-side before any
+    /// HTTP call.
+    pub id: String,
+    /// Also erase the volume the workload used (`--volumes`).
+    pub volumes: bool,
+    /// Path to the trust triple.
+    pub config_path: PathBuf,
+}
+
+/// What the control plane accepted for `overdrive workload delete --detach`.
+#[derive(Debug, Clone)]
+pub struct DeleteOutput {
+    /// Workload ID echoed by the server.
+    pub workload_id: String,
+    /// Whether this request moved the workload to deleting, or it already was
+    /// (or had been) deleted.
+    pub outcome: DeleteOutcome,
+    /// The `volumes` value the first accepted request recorded.
+    pub volumes: bool,
+    /// Route ids naming the workload; none is withdrawn by the delete.
+    pub routes: Vec<String>,
+    /// Endpoint the request was issued to.
+    pub endpoint: Url,
+}
+
+fn validated_delete_id(id: &str) -> Result<(), CliError> {
+    WorkloadId::new(id)
+        .map(drop)
+        .map_err(|e| CliError::InvalidSpec { field: "id".to_string(), message: e.to_string() })
+}
+
+/// Accept the delete of `args.id` and return without waiting for the
+/// teardown (`--detach`), via `DELETE /v1/workloads/{id}`.
+///
+/// # Errors
+///
+/// * [`CliError::InvalidSpec`] — `id` does not parse as a `WorkloadId`.
+/// * [`CliError::ConfigLoad`] — trust triple unloadable.
+/// * [`CliError::Transport`] — control plane unreachable.
+/// * [`CliError::HttpStatus`] — 404 `not_found`, 409 `volume_requires_flag`,
+///   `workload_deleting` or `conflict`, or any other non-2xx.
+/// * [`CliError::BodyDecode`] — 2xx body decode failed.
+pub async fn delete_detached(args: DeleteArgs) -> Result<DeleteOutput, CliError> {
+    validated_delete_id(&args.id)?;
+    let client = ApiClient::from_config(&args.config_path)?;
+    let endpoint = client.base_url().clone();
+    let resp = client.delete_workload(&args.id, args.volumes).await?;
+    Ok(DeleteOutput {
+        workload_id: resp.workload_id,
+        outcome: resp.outcome,
+        volumes: resp.volumes,
+        routes: resp.routes,
+        endpoint,
+    })
+}
+
+/// Delete `args.id` and follow the NDJSON stream until the workload is
+/// deleted, handing every [`DeleteEvent`] to `on_event` as it arrives so the
+/// operator sees progress while the teardown runs.
+///
+/// # Errors
+///
+/// The errors of [`delete_detached`], plus [`CliError::Transport`] when the
+/// stream ends before the terminal `deleted` event (the delete itself keeps
+/// going; re-running the verb reports where it stands) and
+/// [`CliError::BodyDecode`] for a line that is not a `DeleteEvent`.
+pub async fn delete_streaming(
+    args: DeleteArgs,
+    mut on_event: impl FnMut(&DeleteEvent),
+) -> Result<(), CliError> {
+    validated_delete_id(&args.id)?;
+    let client = ApiClient::from_config(&args.config_path)?;
+    let endpoint = client.base_url().to_string();
+    let response = client.delete_workload_streaming(&args.id, args.volumes).await?;
+
+    let mut stream = response.bytes_stream();
+    let mut buf = BytesMut::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| CliError::Transport {
+            endpoint: endpoint.clone(),
+            cause: format!("stream chunk error: {e}"),
+        })?;
+        buf.extend_from_slice(&chunk);
+        while let Some(newline) = buf.iter().position(|&b| b == b'\n') {
+            let line = buf.split_to(newline + 1);
+            let line = &line[..line.len() - 1];
+            if line.is_empty() {
+                continue;
+            }
+            let event: DeleteEvent =
+                serde_json::from_slice(line).map_err(|e| CliError::BodyDecode {
+                    cause: format!(
+                        "failed to deserialise NDJSON line as DeleteEvent: {e}; line bytes: {}",
+                        String::from_utf8_lossy(line)
+                    ),
+                })?;
+            on_event(&event);
+            if matches!(event, DeleteEvent::Deleted { .. }) {
+                return Ok(());
+            }
+        }
+    }
+    Err(CliError::Transport {
+        endpoint,
+        cause: "the stream ended before the workload was deleted".to_string(),
+    })
 }
 
 // ---------------------------------------------------------------------------
