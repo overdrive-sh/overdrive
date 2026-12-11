@@ -31,9 +31,6 @@ use super::support::{
 ///      allocation rows) is exactly what it was before the delete.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "describe must list the allocation stage as remaining while the allocation is still ending"
-)]
 async fn a_running_job_is_deleted_and_reported_deleted_while_a_neighbouring_service_is_untouched() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

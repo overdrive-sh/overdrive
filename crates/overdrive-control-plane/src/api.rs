@@ -28,6 +28,7 @@
 #![allow(clippy::needless_for_each)]
 
 use overdrive_core::TransitionReason;
+pub use overdrive_core::aggregate::lineage::TeardownStage;
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput};
 use overdrive_core::api::describe::{DescribeSpecOutput, ScheduleSpecOutput, ServiceSpecOutput};
 use overdrive_core::api::submit::{
@@ -424,30 +425,6 @@ pub struct AllocStatusResponse {
     #[serde(default)]
     #[schema(required = true)]
     pub lifecycle: WorkloadLifecycleBody,
-}
-
-/// A stage of a workload's teardown that has not yet finished. Declared in
-/// the order every `remaining` list renders them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TeardownStage {
-    EndingAllocations,
-    PurgingService,
-    ReleasingAddresses,
-    ErasingVolume,
-}
-
-impl TeardownStage {
-    /// The snake_case wire literal of this stage.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::EndingAllocations => "ending_allocations",
-            Self::PurgingService => "purging_service",
-            Self::ReleasingAddresses => "releasing_addresses",
-            Self::ErasingVolume => "erasing_volume",
-        }
-    }
 }
 
 /// A workload's lifecycle as the alloc-status response reports it.

@@ -86,8 +86,8 @@ pub use workflow_lifecycle::{
 pub use workload_lifecycle::{
     RESTART_BACKOFF_CEILING, RESTART_BACKOFF_DURATION, WorkloadLifecycle, WorkloadLifecycleState,
     WorkloadLifecycleView, backoff_for_attempt, current_alloc, generation_replacement_pending,
-    project_probe_descriptors, project_service_listen_ports, restart_after_failure,
-    restart_decision, start_blocked_only_by_capacity,
+    project_probe_descriptors, project_service_listen_ports, remaining_teardown_stages,
+    restart_after_failure, restart_decision, start_blocked_only_by_capacity,
 };
 
 // `ServiceLifecycleReconciler` lives in `crate::service_lifecycle` (a sibling

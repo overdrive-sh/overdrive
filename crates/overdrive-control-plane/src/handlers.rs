@@ -25,8 +25,8 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use overdrive_core::aggregate::lineage::{
-    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, WorkloadHead, WorkloadHeadEnvelope,
-    WorkloadRevision, WorkloadRevisionBody, WorkloadRevisionEnvelope,
+    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, TeardownStage, WorkloadHead,
+    WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionBody, WorkloadRevisionEnvelope,
 };
 use overdrive_core::aggregate::{
     AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind, scan_workload_intents,
@@ -46,7 +46,8 @@ use overdrive_core::traits::observation_store::AllocStatusRow;
 use overdrive_core::transition_reason::{ServiceFailureReason, TerminalCondition};
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
-    RESTART_BACKOFF_CEILING, WorkloadLifecycle, start_blocked_only_by_capacity,
+    AnyState, RESTART_BACKOFF_CEILING, WorkloadLifecycle, remaining_teardown_stages,
+    start_blocked_only_by_capacity,
 };
 use serde::Deserialize;
 
@@ -430,7 +431,7 @@ pub async fn submit_workload(
                 message: format!("a different spec is already registered at {}", key.as_str()),
             });
         }
-        SubmitDecision::Deleting { .. } => return Err(deleting_refusal(&workload_id)),
+        SubmitDecision::Deleting { .. } => return Err(deleting_refusal(&state, &workload_id).await),
         SubmitDecision::Deleted => return Err(deleted_redeclare_refusal(&key)),
         SubmitDecision::Create { head_bytes } => {
             // 4a-5. The whole create (holder registration, `F` and VIP
@@ -693,7 +694,7 @@ async fn create_workload(
                     });
                 }
                 SubmitDecision::Deleting { .. } => {
-                    return Err(deleting_refusal(&workload_id));
+                    return Err(deleting_refusal(&state, &workload_id).await);
                 }
                 SubmitDecision::Create { .. } | SubmitDecision::Deleted => {
                     return Err(ControlPlaneError::Conflict {
@@ -791,10 +792,56 @@ async fn declared_intent(
     }
 }
 
-/// The 409 for a workload whose head is `Deleting`. The remaining-stage list
-/// has no source until the teardown planner lands, so it is empty (`none`).
-fn deleting_refusal(id: &WorkloadId) -> ControlPlaneError {
-    ControlPlaneError::WorkloadDeleting { workload_id: id.to_string(), remaining: Vec::new() }
+/// The 409 for a workload whose head is `Deleting`, carrying what is left of
+/// its teardown. A failed read of that is answered as the typed failure, never
+/// as an empty list.
+async fn deleting_refusal(state: &AppState, id: &WorkloadId) -> ControlPlaneError {
+    match remaining_stages_of(state, id).await {
+        Ok(remaining) => {
+            ControlPlaneError::WorkloadDeleting { workload_id: id.to_string(), remaining }
+        }
+        Err(error) => error,
+    }
+}
+
+/// What is left of the teardown of `id`: the registered `workload-lifecycle`
+/// reconciler's own hydration, run through the one `HydrationContext` builder,
+/// decided by `remaining_teardown_stages`. Empty when only completion is left,
+/// and also when the head is not `Deleting` (no deletion to report).
+#[expect(
+    clippy::significant_drop_tightening,
+    reason = "the allocator/listener_facts MutexGuards are lent into the HydrationContext \
+              borrow-bundle and must outlive both hydrate_* .await calls"
+)]
+async fn remaining_stages_of(
+    state: &AppState,
+    id: &WorkloadId,
+) -> Result<Vec<TeardownStage>, ControlPlaneError> {
+    let name = ReconcilerName::new(<WorkloadLifecycle as Reconciler>::NAME)
+        .map_err(|e| ControlPlaneError::internal("ReconcilerName::new(workload-lifecycle)", e))?;
+    let reconciler = state.runtime.get(&name).ok_or_else(|| {
+        ControlPlaneError::internal("workload-lifecycle", "the reconciler is not registered")
+    })?;
+    let target = workload_target(id)?;
+    let (desired, actual) = {
+        let allocator = state.allocator.lock().await;
+        let listener_facts = state.listener_facts.lock().await;
+        let ctx =
+            crate::reconciler_runtime::build_hydration_context(state, &allocator, &listener_facts);
+        (
+            reconciler.hydrate_desired(&ctx, &target).await?,
+            reconciler.hydrate_actual(&ctx, &target).await?,
+        )
+    };
+    let (AnyState::WorkloadLifecycle(desired), AnyState::WorkloadLifecycle(actual)) =
+        (desired, actual)
+    else {
+        return Err(ControlPlaneError::internal(
+            "workload-lifecycle",
+            "hydration returned another reconciler's state",
+        ));
+    };
+    Ok(remaining_teardown_stages(&desired, &actual).unwrap_or_default())
 }
 
 /// The refusal of a submit over a `Deleted` head: declaring an id again after
@@ -1229,7 +1276,7 @@ async fn read_declared_head(state: &AppState, id: &WorkloadId) -> Result<Bytes, 
     let read = read_head(state, id).await?.ok_or_else(undeclared)?;
     match read.head.phase {
         LifecyclePhase::Declared => Ok(read.bytes),
-        LifecyclePhase::Deleting => Err(deleting_refusal(id)),
+        LifecyclePhase::Deleting => Err(deleting_refusal(state, id).await),
         LifecyclePhase::Deleted { .. } => Err(undeclared()),
     }
 }
@@ -1730,11 +1777,10 @@ pub async fn alloc_status(
                     "a Deleting head names a declared revision",
                 ));
             };
-            // The remaining stages have no source until the teardown planner lands.
             api::WorkloadLifecycleBody::Deleting {
                 requested_at: request.requested_at,
                 volumes: request.volumes,
-                remaining: Vec::new(),
+                remaining: remaining_stages_of(&state, &workload_id).await?,
             }
         }
         LifecyclePhase::Deleted { deleted_at } => {

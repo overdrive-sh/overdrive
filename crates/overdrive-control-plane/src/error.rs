@@ -428,7 +428,15 @@ pub enum ControlPlaneError {
     /// Maps to 409 `workload_deleting`; `remaining` lists the teardown stages
     /// still outstanding, in declaration order (empty renders as `none`).
     #[error("workload {workload_id} is being deleted")]
-    WorkloadDeleting { workload_id: String, remaining: Vec<crate::api::TeardownStage> },
+    WorkloadDeleting {
+        workload_id: String,
+        remaining: Vec<overdrive_core::aggregate::lineage::TeardownStage>,
+    },
+
+    /// A handler's run of a reconciler's own hydration failed. Pass-through of
+    /// the typed cause; answered as 500, never absorbed into an empty result.
+    #[error("hydration failed: {0}")]
+    Hydrate(#[from] overdrive_core::reconcilers::HydrateError),
 
     /// A Route POST or DELETE reached a node whose public ingress gateway is
     /// disabled. Raised before any parse, owner or store access; maps to 409
@@ -1117,6 +1125,10 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
             // `AppState` and BEFORE the listener binds, emitting
             // `health.startup.refused` (reason `vm_reclamation.boot`)
             // itself; this arm is exhaustiveness-only.
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorBody { error: "internal".into(), message: e.to_string(), field: None },
+        ),
+        ControlPlaneError::Hydrate(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             ErrorBody { error: "internal".into(), message: e.to_string(), field: None },
         ),

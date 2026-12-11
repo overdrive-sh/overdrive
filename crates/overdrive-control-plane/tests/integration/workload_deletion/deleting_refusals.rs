@@ -155,9 +155,6 @@ async fn alloc_status_of_a_declared_workload_carries_the_declared_lifecycle() {
 ///      no rows, never 404.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn alloc_status_of_a_deleted_workload_is_ok_with_a_deleted_lifecycle_and_no_rows() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

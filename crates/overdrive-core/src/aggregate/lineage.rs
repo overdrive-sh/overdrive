@@ -16,6 +16,7 @@ use std::str::FromStr;
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::codec::{EnvelopeError, VersionedEnvelope};
 use crate::id::{AllocationId, ContentHash, IdParseError, WorkloadId};
@@ -117,6 +118,34 @@ pub fn in_scope_alloc_rows<'a>(
     rows.into_iter()
         .filter(|row| row.workload_id == *workload && head.alloc_floor.owns(&row.alloc_id))
         .collect()
+}
+
+/// A stage of a workload's teardown that has not yet finished. Declared in
+/// the order every `remaining` list renders them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TeardownStage {
+    /// Every in-scope allocation row has ended.
+    EndingAllocations,
+    /// The Service's backends are purged from the service map.
+    PurgingService,
+    /// The Service frontend and VIP are released.
+    ReleasingAddresses,
+    /// The declared volume is erased.
+    ErasingVolume,
+}
+
+impl TeardownStage {
+    /// The snake_case wire literal of this stage.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EndingAllocations => "ending_allocations",
+            Self::PurgingService => "purging_service",
+            Self::ReleasingAddresses => "releasing_addresses",
+            Self::ErasingVolume => "erasing_volume",
+        }
+    }
 }
 
 /// Where a workload id is in its lifecycle.

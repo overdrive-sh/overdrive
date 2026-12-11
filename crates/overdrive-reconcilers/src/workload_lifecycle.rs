@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use overdrive_core::SpiffeId;
 use overdrive_core::aggregate::lineage::{
-    DeletionRequest, LifecyclePhase, WorkloadHead, WorkloadHeadEnvelope, WorkloadRevisionBody,
-    WorkloadRevisionEnvelope, in_scope_alloc_rows,
+    DeletionRequest, LifecyclePhase, TeardownStage, WorkloadHead, WorkloadHeadEnvelope,
+    WorkloadRevisionBody, WorkloadRevisionEnvelope, in_scope_alloc_rows,
 };
 use overdrive_core::aggregate::{
     IntentKey, Job, Listener, Node, NodeSpecInput, ProbeDescriptor, WorkloadDriver, WorkloadIntent,
@@ -2113,30 +2113,21 @@ pub struct Deletion {
     pub revision: ContentHash,
 }
 
-/// The ordered stages of a teardown. Declaration order is the order stages are
-/// decided and rendered; a stage is satisfied from observed state alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TeardownStage {
-    /// Every in-scope allocation row has ended.
-    EndingAllocations,
-}
-
-impl TeardownStage {
-    /// Every stage, in declaration order.
-    const ALL: [Self; 1] = [Self::EndingAllocations];
-
-    /// Whether `facts` show this stage done.
-    fn is_satisfied(self, facts: &DeletionFacts<'_>) -> bool {
-        match self {
-            Self::EndingAllocations => facts.allocations.iter().all(|row| {
-                !matches!(
-                    row.state,
-                    AllocState::Pending | AllocState::Running | AllocState::Draining
-                )
-            }),
-        }
+/// Whether `facts` show `stage` done. A stage is satisfied from observed state
+/// alone.
+fn stage_satisfied(stage: TeardownStage, facts: &DeletionFacts<'_>) -> bool {
+    match stage {
+        TeardownStage::EndingAllocations => facts.allocations.iter().all(|row| {
+            !matches!(row.state, AllocState::Pending | AllocState::Running | AllocState::Draining)
+        }),
+        TeardownStage::PurgingService
+        | TeardownStage::ReleasingAddresses
+        | TeardownStage::ErasingVolume => true,
     }
 }
+
+/// Every stage this planner decides, in declaration order.
+const DECIDED_STAGES: [TeardownStage; 1] = [TeardownStage::EndingAllocations];
 
 /// What the teardown planner observes of the workload being deleted.
 struct DeletionFacts<'a> {
@@ -2154,7 +2145,19 @@ impl<'a> DeletionFacts<'a> {
 /// The stages not yet satisfied, in declaration order: the single decider of
 /// what is left, for the planner and for any surface that reports progress.
 fn remaining_stages(facts: &DeletionFacts<'_>, _request: &DeletionRequest) -> Vec<TeardownStage> {
-    TeardownStage::ALL.into_iter().filter(|stage| !stage.is_satisfied(facts)).collect()
+    DECIDED_STAGES.into_iter().filter(|stage| !stage_satisfied(*stage, facts)).collect()
+}
+
+/// What is left of the teardown `desired` records, decided from `actual`: the
+/// one public way to ask. `None` when `desired` carries no deletion (the head
+/// is not `Deleting`); `Some(empty)` when only completion is left.
+#[must_use]
+pub fn remaining_teardown_stages(
+    desired: &WorkloadLifecycleState,
+    actual: &WorkloadLifecycleState,
+) -> Option<Vec<TeardownStage>> {
+    let deletion = desired.deletion.as_ref()?;
+    Some(remaining_stages(&DeletionFacts::observe(actual), &deletion.request))
 }
 
 /// Plan one tick of a teardown from observed facts. Pure; every emission is
