@@ -13,6 +13,7 @@
 //! | `Attached{c}` | `handle(Event::Attached(AttachId(c)))` |
 //! | `ClientGone{c}` | `handle(Event::ClientGone(AttachId(c)))` |
 //! | `BootFinished{ok}` | `handle(Event::BootFinished(ok))` |
+//! | `BootBound` | `handle(Event::BootFinished(false))` |
 //! | `ExecFinished{pass}` | `handle(Event::ExecFinished(in_flight, 0 or 1))` |
 //! | `GuestLost` | `handle(Event::GuestLost)` |
 //! | `ExecBound` | `handle(Event::ExecBoundElapsed(in_flight))` |
@@ -34,7 +35,14 @@
 //! (`seeded_event_schedules_keep_the_owner_invariants`,
 //! `every_attached_client_that_stays_is_answered_once_when_the_environment_answers_everything`).
 //!
-//! The environment actions `Arrive`, `ElectBegin`, `OwnerStarted` and
+//! `BootBound` is the READY-wait deadline (`READY_BOUND`, `guest_lane.rs`): the
+//! deadline is read in the owner shell's guest thread, where the expiry makes
+//! `SharedGuest::boot` return `Err`, which `owner.rs` reports as
+//! `GuestReport::Booted(Err(_))` and applies as `Event::BootFinished(false)`. The
+//! core has no clock and no separate deadline event, so that event is the one
+//! production transition the expiry reaches, the same one a failed boot reaches.
+//!
+//! The environment actions `Arrive`, `ElectBegin`, `ElectTimeout`, `OwnerStarted` and
 //! `OwnerCrash` are outside conformance replay under the approved exemption
 //! (design decision N-4); each invariant they touch is proved by a Tier-3
 //! scenario named in `distill/test-scenarios.md`.
@@ -195,6 +203,7 @@ impl Driver for OwnerDriver {
             Attached(c: i64) => self.apply(Event::Attached(Self::client(c)))?,
             ClientGone(c: i64) => self.apply(Event::ClientGone(Self::client(c)))?,
             BootFinished(ok: bool) => self.apply(Event::BootFinished(ok))?,
+            BootBound => self.apply(Event::BootFinished(false))?,
             ExecFinished(pass: bool) => {
                 let id = self.in_flight();
                 self.apply(Event::ExecFinished(id, i32::from(!pass)))?;
