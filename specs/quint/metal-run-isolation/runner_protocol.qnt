@@ -30,6 +30,11 @@ module runner_protocol {
   def shared(r: int): bool = Set(3, 4).contains(runs.get(r).p)
   def checkout(r: int): bool = Set(2, 3, 4).contains(runs.get(r).p)
   def liveAdmitted(r: int): bool = runs.get(r).ever and runs.get(r).p < 6
+  // What `wait_for_admitted_ordinary_units` (lease-holder.sh:482-531) counts as pending: an
+  // ordinary run whose phase is preparing or running (p 3 or 4) and that has published no
+  // terminal record. A run waiting for the lease (p 1, 2) is skipped, and a run that has
+  // published its terminal (p 5) is skipped, however long its owner takes to stop.
+  def pendingForMaintenance(r: int): bool = runs.get(r).ever and Set(3, 4).contains(runs.get(r).p)
   def canBarrier(r: int): bool = and {
     runs.get(r).p == 2, not(Set(1, 2).contains(maintenance)),
     not(OFF.contains("ordinaryExclusive")) or not(IDS.exists(a => shared(a))),
@@ -44,7 +49,7 @@ module runner_protocol {
     not(IDS.exists(a => checkout(a) and tree(a) == c)),
     not(c == 1 and Set(1, 2).contains(maintenance)),
   }
-  val canMaintenanceBegin = maintenance == 1 and not(IDS.exists(r => liveAdmitted(r)))
+  val canMaintenanceBegin = maintenance == 1 and not(IDS.exists(r => pendingForMaintenance(r)))
   def result(r: int): int = {
     val x = runs.get(r)
     if (x.term == -1) 70
@@ -139,11 +144,11 @@ module runner_protocol {
   // The maintainer's deadline (lease-holder.sh: `wait_for_prestart_lock -x` and
   // `wait_for_admitted_ordinary_units`, both bounded by the lease deadline, ending in
   // `maintenance_timeout`, status 75): an Overdrive timer, fair. It ends the wait at 0
-  // (barrier) or at 1 (barrier held) only while a live admitted ordinary unit exists:
-  // `wait_for_admitted_ordinary_units` returns at once when none does, so no timeout is
+  // (barrier) or at 1 (barrier held) only while a run is pending for maintenance (preparing or running, no terminal):
+  // `wait_for_admitted_ordinary_units` returns at once when none is, so no timeout is
   // possible there and the wait ends by the maintainer proceeding (Maintain(2)).
   action MaintenanceTimeout = all {
-    maintenance == 0 or (maintenance == 1 and IDS.exists(r => liveAdmitted(r))),
+    maintenance == 0 or (maintenance == 1 and IDS.exists(r => pendingForMaintenance(r))),
     not(OFF.contains("noMaintDeadline")),
     maintenance' = 3,
     runs' = runs, second_tree' = second_tree, observed' = observed,
@@ -167,7 +172,7 @@ module runner_protocol {
   val CheckoutExclusive = not(and { checkout(1), checkout(2), tree(1) == tree(2) })
   val OrdinaryDoesNotBlockOrdinary = IDS.forall(r =>
     (runs.get(r).p == 2 and not(Set(1, 2).contains(maintenance))).implies(canBarrier(r)))
-  val MaintenanceExcludesOwners = (maintenance == 2).implies(not(IDS.exists(r => shared(r) or liveAdmitted(r))))
+  val MaintenanceExcludesOwners = (maintenance == 2).implies(not(IDS.exists(r => shared(r) or pendingForMaintenance(r))))
   val SourceStableDuringCommand = IDS.forall(r => (runs.get(r).p == 4).implies(source_revision.get(tree(r)) == 0))
   val AtMostOneStart = IDS.forall(r => runs.get(r).starts <= 1)
   val NoPrematureCommandCompletion = IDS.forall(r => Set(0, 255).contains(observed.get(r)).implies(and {
@@ -240,10 +245,10 @@ module runner_protocol {
   run missing_completion_refuses = initFor(2).then(Register(1)).then(Checkout(1)).then(Barrier(1))
     .then(Prepare(1)).then(Start(1)).then(MainExit(1, 0)).then(StopOwner(1, 3)).then(Collect(1))
     .expect(observed.get(1) == 74 and not(runs.get(1).roots) and Safety)
-  run maintenance_waits_for_stop = initFor(2).then(Register(1)).then(Checkout(1)).then(Barrier(1))
+  run maintenance_proceeds_after_terminal = initFor(2).then(Register(1)).then(Checkout(1)).then(Barrier(1))
     .then(Prepare(1)).then(Start(1)).then(MainExit(1, 0)).then(Maintain(1))
-    .expect(not(canMaintenanceBegin) and Safety)
-    .then(StopOwner(1, 1)).then(Maintain(2)).then(Maintain(3)).expect(Safety)
+    .expect(runs.get(1).p == 5 and not(pendingForMaintenance(1)) and canMaintenanceBegin and Safety)
+    .then(Maintain(2)).then(Maintain(3)).expect(Safety)
   run no_sync_mismatch_refuses = initFor(2).then(Sync(1)).then(Register(1)).then(Checkout(1))
     .then(Barrier(1)).then(NoSyncRefusal(1)).then(StopOwner(1, 1)).then(Collect(1))
     .expect(observed.get(1) == 78 and Safety)

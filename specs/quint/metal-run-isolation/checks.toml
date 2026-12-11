@@ -136,10 +136,10 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "runner-run-maintenance-waits-for-stop"
+name = "runner-run-maintenance-proceeds-after-terminal"
 spec = "runner_protocol.qnt"
 main = "runner_conf"
-run = "maintenance_waits_for_stop"
+run = "maintenance_proceeds_after_terminal"
 backend = "evaluator"
 expect = "holds"
 ci = true

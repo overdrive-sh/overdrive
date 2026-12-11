@@ -48,9 +48,9 @@ State 2: <runner_bugNoMaintDeadline_runner_protocol_Register line 223, col 3 to 
      receipt |-> 0 ] >>
 /\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
 
-State 3: <runner_bugNoMaintDeadline_runner_protocol_Sync line 684, col 3 to line 708, col 63 of module runner_bugNoMaintDeadline>
+State 3: <runner_bugNoMaintDeadline_runner_protocol_LoseController line 355, col 3 to line 390, col 28 of module runner_bugNoMaintDeadline>
 /\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 0>>
 /\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
 /\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 0,
@@ -62,7 +62,23 @@ State 3: <runner_bugNoMaintDeadline_runner_protocol_Sync line 684, col 3 to line
      desc |-> FALSE,
      roots |-> FALSE,
      receipt |-> 0 ],
-   [ p |-> 1,
+   [ p |-> 5,
+     ctl |-> FALSE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> 75,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 0 ] >>
+/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
+
+State 4: <runner_bugNoMaintDeadline_runner_protocol_StopOwner line 485, col 3 to line 517, col 74 of module runner_bugNoMaintDeadline>
+/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 0>>
+/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
+/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
+/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 0,
      ctl |-> TRUE,
      checked |-> FALSE,
      ever |-> FALSE,
@@ -70,12 +86,71 @@ State 3: <runner_bugNoMaintDeadline_runner_protocol_Sync line 684, col 3 to line
      term |-> -1,
      desc |-> FALSE,
      roots |-> FALSE,
-     receipt |-> 0 ] >>
+     receipt |-> 0 ],
+   [ p |-> 6,
+     ctl |-> FALSE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> 75,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 2 ] >>
 /\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
 
-State 4: <runner_bugNoMaintDeadline_runner_protocol_Register line 223, col 3 to line 231, col 6 of module runner_bugNoMaintDeadline>
+State 5: <runner_bugNoMaintDeadline_runner_protocol_Sync line 684, col 3 to line 708, col 63 of module runner_bugNoMaintDeadline>
 /\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<1, 0>>
+/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
+/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
+/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 0,
+     ctl |-> TRUE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> -1,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 0 ],
+   [ p |-> 6,
+     ctl |-> FALSE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> 75,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 2 ] >>
+/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
+
+State 6: <runner_bugNoMaintDeadline_runner_protocol_Sync line 684, col 3 to line 708, col 63 of module runner_bugNoMaintDeadline>
+/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<1, 1>>
+/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
+/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
+/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 0,
+     ctl |-> TRUE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> -1,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 0 ],
+   [ p |-> 6,
+     ctl |-> FALSE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> 75,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 2 ] >>
+/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
+
+State 7: <runner_bugNoMaintDeadline_runner_protocol_Register line 223, col 3 to line 231, col 6 of module runner_bugNoMaintDeadline>
+/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<1, 1>>
 /\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
 /\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 1,
@@ -87,70 +162,20 @@ State 4: <runner_bugNoMaintDeadline_runner_protocol_Register line 223, col 3 to 
      desc |-> FALSE,
      roots |-> FALSE,
      receipt |-> 0 ],
-   [ p |-> 1,
-     ctl |-> TRUE,
+   [ p |-> 6,
+     ctl |-> FALSE,
      checked |-> FALSE,
      ever |-> FALSE,
      starts |-> 0,
-     term |-> -1,
+     term |-> 75,
      desc |-> FALSE,
      roots |-> FALSE,
-     receipt |-> 0 ] >>
+     receipt |-> 2 ] >>
 /\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
 
-State 5: <runner_bugNoMaintDeadline_runner_protocol_Checkout line 671, col 3 to line 678, col 21 of module runner_bugNoMaintDeadline>
+State 8: <runner_bugNoMaintDeadline_runner_protocol_AdmissionTimeout line 396, col 3 to line 411, col 29 of module runner_bugNoMaintDeadline>
 /\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
-/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
-/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
-/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 1,
-     ctl |-> TRUE,
-     checked |-> FALSE,
-     ever |-> FALSE,
-     starts |-> 0,
-     term |-> -1,
-     desc |-> FALSE,
-     roots |-> FALSE,
-     receipt |-> 0 ],
-   [ p |-> 2,
-     ctl |-> TRUE,
-     checked |-> FALSE,
-     ever |-> FALSE,
-     starts |-> 0,
-     term |-> -1,
-     desc |-> FALSE,
-     roots |-> FALSE,
-     receipt |-> 0 ] >>
-/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
-
-State 6: <runner_bugNoMaintDeadline_runner_protocol_Barrier line 652, col 3 to line 665, col 20 of module runner_bugNoMaintDeadline>
-/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
-/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
-/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
-/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 1,
-     ctl |-> TRUE,
-     checked |-> FALSE,
-     ever |-> FALSE,
-     starts |-> 0,
-     term |-> -1,
-     desc |-> FALSE,
-     roots |-> FALSE,
-     receipt |-> 0 ],
-   [ p |-> 3,
-     ctl |-> TRUE,
-     checked |-> FALSE,
-     ever |-> TRUE,
-     starts |-> 0,
-     term |-> -1,
-     desc |-> FALSE,
-     roots |-> TRUE,
-     receipt |-> 0 ] >>
-/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
-
-State 7: <runner_bugNoMaintDeadline_runner_protocol_AdmissionTimeout line 396, col 3 to line 411, col 29 of module runner_bugNoMaintDeadline>
-/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<1, 1>>
 /\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
 /\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 5,
@@ -162,70 +187,20 @@ State 7: <runner_bugNoMaintDeadline_runner_protocol_AdmissionTimeout line 396, c
      desc |-> FALSE,
      roots |-> FALSE,
      receipt |-> 0 ],
-   [ p |-> 3,
-     ctl |-> TRUE,
-     checked |-> FALSE,
-     ever |-> TRUE,
-     starts |-> 0,
-     term |-> -1,
-     desc |-> FALSE,
-     roots |-> TRUE,
-     receipt |-> 0 ] >>
-/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
-
-State 8: <runner_bugNoMaintDeadline_runner_protocol_Prepare line 269, col 3 to line 309, col 63 of module runner_bugNoMaintDeadline>
-/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
-/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
-/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
-/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 5,
-     ctl |-> TRUE,
+   [ p |-> 6,
+     ctl |-> FALSE,
      checked |-> FALSE,
      ever |-> FALSE,
      starts |-> 0,
      term |-> 75,
      desc |-> FALSE,
      roots |-> FALSE,
-     receipt |-> 0 ],
-   [ p |-> 3,
-     ctl |-> TRUE,
-     checked |-> TRUE,
-     ever |-> TRUE,
-     starts |-> 0,
-     term |-> -1,
-     desc |-> FALSE,
-     roots |-> TRUE,
-     receipt |-> 0 ] >>
+     receipt |-> 2 ] >>
 /\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
 
-State 9: <runner_bugNoMaintDeadline_runner_protocol_Start line 315, col 3 to line 349, col 18 of module runner_bugNoMaintDeadline>
+State 9: <runner_bugNoMaintDeadline_runner_protocol_StopOwner line 485, col 3 to line 517, col 74 of module runner_bugNoMaintDeadline>
 /\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
-/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
-/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
-/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 5,
-     ctl |-> TRUE,
-     checked |-> FALSE,
-     ever |-> FALSE,
-     starts |-> 0,
-     term |-> 75,
-     desc |-> FALSE,
-     roots |-> FALSE,
-     receipt |-> 0 ],
-   [ p |-> 4,
-     ctl |-> TRUE,
-     checked |-> TRUE,
-     ever |-> TRUE,
-     starts |-> 1,
-     term |-> -1,
-     desc |-> TRUE,
-     roots |-> TRUE,
-     receipt |-> 0 ] >>
-/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
-
-State 10: <runner_bugNoMaintDeadline_runner_protocol_StopOwner line 485, col 3 to line 517, col 74 of module runner_bugNoMaintDeadline>
-/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
-/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<0, 1>>
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<1, 1>>
 /\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
 /\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
 /\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 6,
@@ -237,15 +212,40 @@ State 10: <runner_bugNoMaintDeadline_runner_protocol_StopOwner line 485, col 3 t
      desc |-> FALSE,
      roots |-> FALSE,
      receipt |-> 2 ],
-   [ p |-> 4,
-     ctl |-> TRUE,
-     checked |-> TRUE,
-     ever |-> TRUE,
-     starts |-> 1,
-     term |-> -1,
-     desc |-> TRUE,
-     roots |-> TRUE,
-     receipt |-> 0 ] >>
+   [ p |-> 6,
+     ctl |-> FALSE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> 75,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 2 ] >>
 /\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, -2>>
+
+State 10: <runner_bugNoMaintDeadline_runner_protocol_Collect line 541, col 3 to line 574, col 63 of module runner_bugNoMaintDeadline>
+/\ runner_bugNoMaintDeadline_runner_protocol_second_tree = 1
+/\ runner_bugNoMaintDeadline_runner_protocol_source_revision = <<1, 1>>
+/\ runner_bugNoMaintDeadline_runner_protocol_maintenance = 0
+/\ runner_bugNoMaintDeadline_runner_protocol_conf_step = [tag |-> "init", value |-> [value |-> 1, actor |-> 0]]
+/\ runner_bugNoMaintDeadline_runner_protocol_runs = << [ p |-> 6,
+     ctl |-> TRUE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> 75,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 2 ],
+   [ p |-> 6,
+     ctl |-> FALSE,
+     checked |-> FALSE,
+     ever |-> FALSE,
+     starts |-> 0,
+     term |-> 75,
+     desc |-> FALSE,
+     roots |-> FALSE,
+     receipt |-> 2 ] >>
+/\ runner_bugNoMaintDeadline_runner_protocol_observed = <<-2, 74>>
 
 State 11: Stuttering
