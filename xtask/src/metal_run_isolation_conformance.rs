@@ -768,25 +768,43 @@ impl World {
         fs::write(local, original)?;
         result
     }
+    /// The maintainer's wait for the barrier held shared by an actual owner
+    /// ends at the lease deadline in `maintenance_timeout`. The model has two
+    /// actions with this one effect at maintenance 0 (`Maintain(0)` and
+    /// `MaintenanceTimeout`, both to 3, no mutation), so both drive this path.
+    fn maintenance_deadline(&mut self) -> Result {
+        let barrier = self.fixture.temp.path().join("maintenance.lock");
+        let _holder = HeldLock::shared(
+            &barrier,
+            &self.fixture.temp.path().join("maintenance-blocker.held"),
+        )?;
+        let unit = self.spawn_maintainer()?;
+        unit.gate("short-wait")?;
+        unit.gate("checkout")?;
+        unit.gate("barrier")?;
+        unit.terminal()?;
+        let terminal = fields(&unit.directory.join("terminal.v1"));
+        if terminal["kind"] != "runner" || terminal["error"] != "maintenance_timeout" {
+            return Err(failed("actual maintainer timeout changed its typed cause").into());
+        }
+        unit.gate("stop")?;
+        unit.stopped()?;
+        self.maintenance = Some(unit);
+        Ok(())
+    }
+    fn maintenance_timeout(&mut self) -> Result {
+        if self.maintenance.is_some() {
+            return Err(failed(
+                "MaintenanceTimeout at maintenance 1 violates the model invariant: Maintain(1) requires no shared run and Barrier is refused at maintenance 1, so no run is pending for maintenance and the state-1 guard is unreachable",
+            )
+            .into());
+        }
+        self.maintenance_deadline()
+    }
     fn maintain(&mut self, value: i64) -> Result {
         let barrier = self.fixture.temp.path().join("maintenance.lock");
         if value == 0 {
-            let _holder = HeldLock::shared(
-                &barrier,
-                &self.fixture.temp.path().join("maintenance-blocker.held"),
-            )?;
-            let unit = self.spawn_maintainer()?;
-            unit.gate("short-wait")?;
-            unit.gate("checkout")?;
-            unit.gate("barrier")?;
-            unit.terminal()?;
-            let terminal = fields(&unit.directory.join("terminal.v1"));
-            if terminal["kind"] != "runner" || terminal["error"] != "maintenance_timeout" {
-                return Err(failed("actual maintainer timeout changed its typed cause").into());
-            }
-            unit.gate("stop")?;
-            unit.stopped()?;
-            self.maintenance = Some(unit);
+            self.maintenance_deadline()?;
         } else if value == 1 {
             let unit = self.spawn_maintainer()?;
             unit.gate("checkout")?;
@@ -995,6 +1013,7 @@ impl Driver for RunnerDriver {
                 Sync(actor:i64,value:i64)=> {if value!=1{return Err(failed("invalid sync revision stimulus").into());}self.owner()?.source_transfer(actor,1,false)?;},
                 NoSyncRefusal(actor:i64,value:i64)=> {let _=value;self.owner_mut()?.no_sync_refusal(actor)?;},
                 Maintain(actor:i64,value:i64)=> {if actor!=0{return Err(failed("invalid maintainer actor").into());}self.owner_mut()?.maintain(value)?;},
+                MaintenanceTimeout(actor:i64,value:i64)=> {if actor!=0||value!=0{return Err(failed("invalid maintenance timeout stimulus").into());}self.owner_mut()?.maintenance_timeout()?;},
                 Idle(actor:i64,value:i64)=> {let _=(actor,value);self.owner()?.idle()?;},
             })
         })();
@@ -1333,10 +1352,10 @@ fn protocol_missing_completion_refuses() -> impl Driver {
 #[quint_test(
     spec = "../specs/quint/metal-run-isolation/runner_protocol.qnt",
     main = "runner_conf",
-    test = "maintenance_waits_for_stop",
+    test = "maintenance_proceeds_after_terminal",
     max_samples = 1
 )]
-fn protocol_maintenance_waits_for_stop() -> impl Driver {
+fn protocol_maintenance_proceeds_after_terminal() -> impl Driver {
     RunnerDriver::fresh()
 }
 

@@ -77,5 +77,5 @@ maintainer's deadline. Two actions that were fair no longer are, because the run
   Hazard `runner_bugNoMaintDeadline` (`runner-hazard-no-maintenance-deadline`): without the deadline a command that never ends holds
   the shared barrier and the maintainer waits for ever (`MaintenanceWaitEnds` violated).
 
-The new action `MaintenanceTimeout` (conformance tag `MaintenanceTimeout`) needs a mapping in the conformance driver.
+The new action `MaintenanceTimeout` (conformance tag `MaintenanceTimeout`) is mapped in the conformance driver (`World::maintenance_timeout`). At maintenance 0 it drives the same actual maintainer deadline as `Maintain(0)`, since the model gives both one effect; at maintenance 1 the driver fails loudly, because that branch is unreachable in the model.
 No finite fault budget exists in this model.
