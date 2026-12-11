@@ -242,9 +242,6 @@ impl Verb {
 ///      of the id remains.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn a_stop_or_a_restart_racing_a_delete_leaves_exactly_one_outcome_and_no_stray_marker() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

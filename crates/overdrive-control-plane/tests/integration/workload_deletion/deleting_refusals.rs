@@ -27,9 +27,6 @@ async fn deleting_node(dir: &TempDir, test: &str) -> Node {
 /// Then each answers 409 `workload_deleting` and writes nothing.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "tunnel on a Deleting workload must be refused 409 workload_deleting: status 409 body {\"error\":\"tunnel_not_vm_service\""
-)]
 async fn submit_stop_restart_and_tunnel_of_a_deleting_workload_are_refused_and_write_nothing() {
     let dir = TempDir::new().expect("tempdir");
     let node = deleting_node(
@@ -61,9 +58,6 @@ async fn submit_stop_restart_and_tunnel_of_a_deleting_workload_are_refused_and_w
 ///      nothing.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn stop_restart_and_tunnel_of_a_deleted_workload_answer_not_found() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

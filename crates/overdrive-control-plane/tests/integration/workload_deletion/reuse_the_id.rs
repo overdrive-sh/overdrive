@@ -286,7 +286,6 @@ async fn an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workl
 ///      Deleting state, and nothing is written.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a redeploy: the pinned workload_deleting message")]
 async fn redeploying_during_deleting_is_refused_naming_the_state_and_writes_nothing() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

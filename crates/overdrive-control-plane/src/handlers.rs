@@ -2486,11 +2486,18 @@ async fn undeclared_workload(state: &AppState, workload_id: &WorkloadId) -> Cont
 
 /// The declared TCP listen ports of the VM Service `workload_id`, ascending
 /// and deduplicated. A workload that is not a Service is `NotVmService`; an
-/// unknown one is `NotFound`, naming the declared workloads.
+/// unknown one is `NotFound`, naming the declared workloads. A `Deleting` one
+/// is refused `workload_deleting`.
 async fn declared_tunnel_ports(
     state: &AppState,
     workload_id: &WorkloadId,
 ) -> Result<BTreeSet<ListenPort>, ControlPlaneError> {
+    let deleting = read_head(state, workload_id)
+        .await?
+        .is_some_and(|read| matches!(read.head.phase, LifecyclePhase::Deleting));
+    if deleting {
+        return Err(deleting_refusal(state, workload_id).await);
+    }
     let key = IntentKey::for_workload(workload_id);
     let Some(bytes) = state.store.get(key.as_bytes()).await? else {
         return Err(undeclared_workload(state, workload_id).await);
