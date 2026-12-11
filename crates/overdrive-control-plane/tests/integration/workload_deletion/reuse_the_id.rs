@@ -56,9 +56,6 @@ async fn declared_hashes(node: &Node, id: &str) -> Vec<String> {
 ///      the new Declared revision row is distinct from the first.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

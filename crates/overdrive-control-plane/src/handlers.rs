@@ -25,8 +25,9 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use overdrive_core::aggregate::lineage::{
-    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, TeardownStage, WorkloadHead,
-    WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionBody, WorkloadRevisionEnvelope,
+    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, TeardownStage,
+    WORKLOAD_REVISION_RETENTION, WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision,
+    WorkloadRevisionBody, WorkloadRevisionEnvelope,
 };
 use overdrive_core::aggregate::{
     AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind, scan_workload_intents,
@@ -432,7 +433,6 @@ pub async fn submit_workload(
             });
         }
         SubmitDecision::Deleting { .. } => return Err(deleting_refusal(&state, &workload_id).await),
-        SubmitDecision::Deleted => return Err(deleted_redeclare_refusal(&key)),
         SubmitDecision::Create { head_bytes } => {
             // 4a-5. The whole create (holder registration, `F` and VIP
             //     acquisition, guarded commit, settle) runs as a task that
@@ -622,35 +622,28 @@ async fn create_workload(
 
     // 5. One guarded transaction: body, kind, head and the Declared
     //    revision, led by `Require(head == the bytes read)`.
-    let (revision_key, revision_bytes, head_value) =
-        match first_declaration(&workload_id, archived.as_ref()) {
+    let (revision_key, revision_bytes, head_value, evicted) =
+        match declaration(&state, &workload_id, archived.as_ref(), head_bytes.as_ref()).await {
             Ok(declaration) => declaration,
             Err(cause) => {
                 return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
             }
         };
-    let committed = state
-        .store
-        .txn(vec![
-            TxnOp::Require {
-                key: Bytes::copy_from_slice(head_key.as_bytes()),
-                expected: head_bytes,
-            },
-            TxnOp::Put {
-                key: Bytes::copy_from_slice(key.as_bytes()),
-                value: Bytes::copy_from_slice(archived.as_ref()),
-            },
-            TxnOp::Put {
-                key: Bytes::copy_from_slice(kind_key.as_bytes()),
-                value: Bytes::copy_from_slice(&[workload_kind.discriminator_byte()]),
-            },
-            TxnOp::Put {
-                key: Bytes::copy_from_slice(revision_key.as_bytes()),
-                value: revision_bytes,
-            },
-            TxnOp::Put { key: Bytes::copy_from_slice(head_key.as_bytes()), value: head_value },
-        ])
-        .await;
+    let mut ops = vec![
+        TxnOp::Require { key: Bytes::copy_from_slice(head_key.as_bytes()), expected: head_bytes },
+        TxnOp::Put {
+            key: Bytes::copy_from_slice(key.as_bytes()),
+            value: Bytes::copy_from_slice(archived.as_ref()),
+        },
+        TxnOp::Put {
+            key: Bytes::copy_from_slice(kind_key.as_bytes()),
+            value: Bytes::copy_from_slice(&[workload_kind.discriminator_byte()]),
+        },
+        TxnOp::Put { key: Bytes::copy_from_slice(revision_key.as_bytes()), value: revision_bytes },
+        TxnOp::Put { key: Bytes::copy_from_slice(head_key.as_bytes()), value: head_value },
+    ];
+    ops.extend(evicted.into_iter().map(|key| TxnOp::Delete { key }));
+    let committed = state.store.txn(ops).await;
     let committed = match committed {
         Ok(outcome) => outcome,
         Err(e) => {
@@ -696,7 +689,7 @@ async fn create_workload(
                 SubmitDecision::Deleting { .. } => {
                     return Err(deleting_refusal(&state, &workload_id).await);
                 }
-                SubmitDecision::Create { .. } | SubmitDecision::Deleted => {
+                SubmitDecision::Create { .. } => {
                     return Err(ControlPlaneError::Conflict {
                         message: format!(
                             "the create of {} lost a race and nothing owns it now",
@@ -719,9 +712,9 @@ enum SubmitDecision {
     /// The head is `Deleting`: refuse, write nothing. `same_spec` is whether
     /// the submitted bytes equal the declared spec the deletion names.
     Deleting { same_spec: bool },
-    /// The head is `Deleted`: the id is free to be declared again.
-    Deleted,
-    /// Nothing owns the id: create, led by `Require(head == head_bytes)`.
+    /// Nothing owns the id (no head, or a `Deleted` head): create, led by
+    /// `Require(head == head_bytes)`. A `Deleted` head is read as `Some` and
+    /// the create is a fresh declare over it.
     Create { head_bytes: Option<Bytes> },
 }
 
@@ -740,11 +733,16 @@ async fn read_head(
     let Some(bytes) = state.store.get(head_key.as_bytes()).await? else {
         return Ok(None);
     };
-    let head = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
+    let head = decode_head(&bytes)?;
+    Ok(Some(HeadRead { bytes, head }))
+}
+
+/// Decode the archived bytes of a workload head.
+fn decode_head(bytes: &[u8]) -> Result<WorkloadHead, ControlPlaneError> {
+    rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(bytes)
         .map_err(|e| ControlPlaneError::internal("decode workload head", e))?
         .into_latest()
-        .map_err(|e| ControlPlaneError::internal("project workload head", e))?;
-    Ok(Some(HeadRead { bytes, head }))
+        .map_err(|e| ControlPlaneError::internal("project workload head", e))
 }
 
 /// Read and decode the revision row of `id` keyed by `hash`.
@@ -844,17 +842,6 @@ async fn remaining_stages_of(
     Ok(remaining_teardown_stages(&desired, &actual).unwrap_or_default())
 }
 
-/// The refusal of a submit over a `Deleted` head: declaring an id again after
-/// its deletion is not implemented yet.
-fn deleted_redeclare_refusal(key: &IntentKey) -> ControlPlaneError {
-    ControlPlaneError::Conflict {
-        message: format!(
-            "{} was deleted; declaring it again after a deletion is not implemented",
-            key.as_str()
-        ),
-    }
-}
-
 /// Read the head of `id` and decide the submit of `archived` against the
 /// declared spec it names. Writes nothing and allocates nothing.
 async fn decide_submit(
@@ -878,7 +865,9 @@ async fn decide_submit(
             let intent = declared_intent(state, id, &read.head).await?;
             Ok(SubmitDecision::Deleting { same_spec: intent.as_ref() == archived })
         }
-        LifecyclePhase::Deleted { .. } => Ok(SubmitDecision::Deleted),
+        LifecyclePhase::Deleted { .. } => {
+            Ok(SubmitDecision::Create { head_bytes: Some(read.bytes) })
+        }
     }
 }
 
@@ -1000,7 +989,7 @@ impl Acquired<'_> {
             SubmitDecision::Conflict | SubmitDecision::Deleting { same_spec: false } => {
                 (true, false)
             }
-            SubmitDecision::Create { .. } | SubmitDecision::Deleted => (true, true),
+            SubmitDecision::Create { .. } => (true, true),
         };
         // Both releases are attempted; the first error is kept.
         let release = if own_vip && last_vip_holder {
@@ -1040,14 +1029,29 @@ fn log_rollback_failure(id: &WorkloadId, error: &ControlPlaneError) {
     tracing::warn!(name: "workload.create.rollback_failed", workload = %id, error = %error);
 }
 
-/// The revision key, the revision row bytes and the head bytes of the first
-/// declaration of `id`: generation 1, `Declared`, the allocation floor zero.
-fn first_declaration(
+/// What a create commits besides the body and kind: the revision key and row
+/// bytes, the head bytes, and the revision rows its append evicts.
+type Declaration = (IntentKey, Bytes, Bytes, Vec<Bytes>);
+
+/// The declaration a create commits for `id`: a first declaration (generation
+/// 1, floor zero) over no head, or a fresh declare over the `Deleted` head
+/// `prior_head` was read as (generation + 1, the floor it carries), and the
+/// revision rows beyond [`WORKLOAD_REVISION_RETENTION`] the append evicts.
+async fn declaration(
+    state: &AppState,
     id: &WorkloadId,
     archived: &[u8],
-) -> Result<(IntentKey, Bytes, Bytes), ControlPlaneError> {
+    prior_head: Option<&Bytes>,
+) -> Result<Declaration, ControlPlaneError> {
+    let (generation, alloc_floor) = match prior_head {
+        Some(bytes) => {
+            let prior = decode_head(bytes)?;
+            (prior.generation + 1, prior.alloc_floor)
+        }
+        None => (1, AllocFloor::ZERO),
+    };
     let revision = WorkloadRevision {
-        generation: 1,
+        generation,
         body: WorkloadRevisionBody::Declared { intent: Bytes::copy_from_slice(archived) },
     };
     let revision_bytes =
@@ -1055,10 +1059,10 @@ fn first_declaration(
             .map_err(|e| ControlPlaneError::internal("archive workload revision", e))?;
     let revision_hash = ContentHash::of(revision_bytes.as_ref());
     let head = WorkloadHead {
-        generation: 1,
+        generation,
         revision: revision_hash,
         phase: LifecyclePhase::Declared,
-        alloc_floor: AllocFloor::ZERO,
+        alloc_floor,
     };
     let head_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
         .map_err(|e| ControlPlaneError::internal("archive workload head", e))?;
@@ -1066,7 +1070,30 @@ fn first_declaration(
         IntentKey::for_workload_revision(id, &revision_hash),
         Bytes::copy_from_slice(revision_bytes.as_ref()),
         Bytes::copy_from_slice(head_bytes.as_ref()),
+        evicted_by_append(state, id).await?,
     ))
+}
+
+/// The retained revision rows of `id` that appending one more row evicts: the
+/// lowest-generation rows beyond [`WORKLOAD_REVISION_RETENTION`]. The appended
+/// row carries the highest generation, so it is never among them, and the head
+/// being written names it.
+async fn evicted_by_append(
+    state: &AppState,
+    id: &WorkloadId,
+) -> Result<Vec<Bytes>, ControlPlaneError> {
+    let rows = state.store.scan_prefix(IntentKey::workload_revision_prefix(id).as_bytes()).await?;
+    let excess = (rows.len() + 1).saturating_sub(WORKLOAD_REVISION_RETENTION);
+    let mut generations = Vec::with_capacity(rows.len());
+    for (key, value) in rows {
+        let revision = rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&value)
+            .map_err(|e| ControlPlaneError::internal("decode workload revision", e))?
+            .into_latest()
+            .map_err(|e| ControlPlaneError::internal("project workload revision", e))?;
+        generations.push((revision.generation, key));
+    }
+    generations.sort();
+    Ok(generations.into_iter().take(excess).map(|(_, key)| key).collect())
 }
 
 /// The VIP an `Unchanged` Service answer reports: the digest's memoised entry.

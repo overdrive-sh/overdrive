@@ -154,9 +154,6 @@ async fn deleting_a_stopped_job_removes_its_live_keys_and_records_the_deletion()
 ///  And the head's generation grew with every cycle.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn revision_rows_are_bounded_and_the_head_generation_is_monotone_across_create_delete_cycles()
 {
     let dir = TempDir::new().expect("tempdir");
