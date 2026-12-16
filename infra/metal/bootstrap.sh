@@ -21,7 +21,7 @@
 # Usage:
 #   infra/metal/bootstrap.sh root@1.2.3.4
 #   infra/metal/bootstrap.sh root@1.2.3.4 --data-disk /dev/sdb
-#   infra/metal/bootstrap.sh ubuntu@1.2.3.4 --break-raid-disk /dev/nvme1n1 --second-disk /dev/nvme1n1 --pool-size 15G
+#   infra/metal/bootstrap.sh administrator@1.2.3.4 --second-disk /dev/disk/by-id/<disk> --pool-size 100G
 #   infra/metal/bootstrap.sh root@1.2.3.4 --sync-only
 #   infra/metal/bootstrap.sh root@1.2.3.4 --run -- cargo nextest run
 #   infra/metal/bootstrap.sh root@1.2.3.4 --collect <RUN_ID>
@@ -287,7 +287,6 @@ validate_remote_artifact_paths() {
 TARGET="$1"; shift
 
 DATA_DISK=""
-BREAK_RAID_DISK=""
 SECOND_DISK=""
 POOL_SIZE=""
 SYNC_ONLY=0
@@ -310,7 +309,6 @@ SPIKE_NAME=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --data-disk) DATA_DISK="$2"; shift 2 ;;
-    --break-raid-disk) BREAK_RAID_DISK="$2"; shift 2 ;;
     --second-disk) SECOND_DISK="$2"; shift 2 ;;
     --pool-size) POOL_SIZE="$2"; shift 2 ;;
     --sync-only) SYNC_ONLY=1; shift ;;
@@ -652,13 +650,11 @@ if ! ssh "${SSH_OPTS[@]}" -o ConnectTimeout=10 -o BatchMode=yes \
   echo "FATAL: cannot ssh to ${TARGET} non-interactively." >&2
   echo >&2
   echo "  Most likely, in order:" >&2
-  echo "  1. THE SERVER IS STILL INSTALLING. Scaleway's installer runs its own" >&2
+  echo "  1. THE SERVER IS STILL INSTALLING. A provider's installer may run its own" >&2
   echo "     sshd, so the port answers but your key is not in the target OS yet." >&2
   echo "     Symptom is 'Permission denied (publickey)' or 'Connection closed'." >&2
-  echo "     Check the console and wait — bare-metal installs take 10-30 min." >&2
-  echo "  2. WRONG USERNAME. Scaleway's Ubuntu images log in as 'ubuntu', NOT" >&2
-  echo "     'root' — root's authorized_keys carries a forced-command banner" >&2
-  echo "     that says exactly that. Try: ssh ubuntu@${TARGET#*@}" >&2
+  echo "  2. WRONG USERNAME. The login user depends on the image (the DatabaseMart" >&2
+  echo "     box uses 'administrator'), and root logins are often refused." >&2
   echo "  3. The key is passphrase-protected and not loaded: ssh-add ~/.ssh/id_rsa" >&2
   echo "     (this preflight uses BatchMode, which cannot prompt)." >&2
   echo >&2
@@ -705,7 +701,7 @@ esac'
   REMOTE_DIR="${REMOTE_PATH_RESULT#*$'\n'}"
 fi
 
-# The login user and home vary by image: root on some, `ubuntu` on Scaleway's.
+# The login user and home vary by image: root on some, `administrator` on DatabaseMart's.
 REMOTE_USER="$(ssh "${SSH_OPTS[@]}" "${TARGET}" 'id -un')"
 if [ "${REMOTE_USER}" = "root" ]; then
   SUDO=""
@@ -1268,7 +1264,6 @@ log "provision (root)"
 # ---------------------------------------------------------------------------
 # --build-user is supplied at the call site below (it is REMOTE_USER).
 PROV_ARGS=()
-[ -n "${BREAK_RAID_DISK}" ] && PROV_ARGS+=(--break-raid-disk "${BREAK_RAID_DISK}")
 [ -n "${DATA_DISK}" ] && PROV_ARGS+=(--data-disk "${DATA_DISK}")
 [ -n "${SECOND_DISK}" ] && PROV_ARGS+=(--second-disk "${SECOND_DISK}")
 [ -n "${POOL_SIZE}" ] && PROV_ARGS+=(--pool-size "${POOL_SIZE}")

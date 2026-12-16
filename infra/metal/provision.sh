@@ -7,8 +7,7 @@
 #
 # Idempotent: safe to re-run against a live box.
 #
-# Usage:  sudo infra/metal/provision.sh [--break-raid-disk DISK]
-#           [--second-disk DISK --pool-size SIZE]
+# Usage:  sudo infra/metal/provision.sh [--second-disk DISK --pool-size SIZE]
 #           [--data-disk PARTITION] [--volume-partition PARTITION]
 #
 # --second-disk DISK --pool-size SIZE   partition the whole second disk: a SIZE
@@ -37,7 +36,6 @@ POOL_VG="overdrive"
 POOL_EXTENT_BYTES=4194304
 POOL_TYPE_GUID="E6D6D379-F507-44C2-A23C-238F2A3DF928"   # GPT "Linux LVM"
 
-BREAK_RAID_DISK=""    # empty = never touch the RAID
 SECOND_DISK=""        # empty = do not partition a disk; use --data-disk / --volume-partition as named
 POOL_SIZE=""          # size of the pool partition on SECOND_DISK (numfmt IEC, e.g. 15G)
 DATA_LABEL="overdrive-data"
@@ -47,7 +45,6 @@ while [ $# -gt 0 ]; do
     --data-disk) DATA_DISK="$2"; shift 2 ;;
     --build-user) BUILD_USER="$2"; shift 2 ;;
     --volume-partition) VOLUME_PARTITION="$2"; shift 2 ;;
-    --break-raid-disk) BREAK_RAID_DISK="$2"; shift 2 ;;
     --second-disk) SECOND_DISK="$2"; shift 2 ;;
     --pool-size) POOL_SIZE="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
@@ -60,7 +57,7 @@ log() { printf '\n########## [metal] %s\n' "$*"; }
 # ---------------------------------------------------------------------------
 log "host facts — every probe verdict gets pinned to these"
 # ---------------------------------------------------------------------------
-# Scaleway substitutes hardware behind "or equivalent", so record what we
+# Providers substitute hardware behind "or equivalent", so record what we
 # ACTUALLY got. A verdict about older hardware is worthless without knowing
 # which older hardware produced it.
 uname -r
@@ -117,7 +114,7 @@ log "media sanity — fail fast on bad hardware"
 # obvious: the OS booted, networked, and accepted logins, but individual files
 # returned EIO while their neighbours in the same directory read fine, and
 # binaries took SIGBUS as the page cache drained. Hours went into chasing the
-# partition layout, the SSH key, and Scaleway's console before anyone read a
+# partition layout, the SSH key, and the provider's console before anyone read a
 # raw sector. Sixty seconds of surface read would have settled it immediately.
 #
 # This is not a full surface scan — it samples. A clean result does not prove
@@ -361,109 +358,6 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Optional: reclaim a disk from Scaleway's default RAID1.
-#
-# Scaleway's default Elastic Metal layout mirrors BOTH disks (md0=/boot,
-# md1=/) and its installer only accepts ext4/fat32 — it rejects `"format":
-# "xfs"` outright. That leaves no free device for the reflink-capable data
-# volume P4 needs.
-#
-# Preferred fix is the custom partition JSON (raids: [], sdb1 left
-# unformatted). Where that is rejected, this reclaims the second mirror leg
-# after the fact: fail+remove its partitions from every md array, then hand
-# the whole disk to --data-disk. The arrays continue degraded on the surviving
-# disk, which is the correct trade for a throwaway probe box.
-#
-# Destructive and irreversible, so it is opt-in and heavily guarded.
-# ---------------------------------------------------------------------------
-if [ -n "${BREAK_RAID_DISK}" ]; then
-  log "reclaiming ${BREAK_RAID_DISK} from RAID"
-  [ -b "${BREAK_RAID_DISK}" ] || { echo "FATAL: ${BREAK_RAID_DISK} is not a block device" >&2; exit 1; }
-  # NVMe names swap across boots; the operator passes a stable /dev/disk/by-id
-  # path, and the comparisons below are against kernel names.
-  BREAK_RAID_DISK="$(readlink -f "${BREAK_RAID_DISK}")"
-
-  # Guard: never touch the disk the live root is actually served from.
-  #
-  # Resolve parent disks with `lsblk -ndo PKNAME`. TWO traps here, both hit:
-  #   1. Do NOT sed trailing digits — /dev/nvme0n1p2 becomes /dev/nvme0n1p,
-  #      which matches no device, so the guard passes when it must refuse.
-  #   2. `--nodeps` (-d) is MANDATORY. Without it lsblk prints the whole
-  #      subtree, and a RAID-member partition HAS a child (the md device),
-  #      so the output is two lines and `head -1` returns md's parent (the
-  #      partition) rather than the partition's parent (the disk). Verified
-  #      2026-08-10: the guard reported root as living on /dev/nvme0n1p4.
-  # The sed approach is silently WRONG on NVMe: /dev/nvme0n1p2 -> /dev/nvme0n1p,
-  # which matches no real device, so the "would this orphan root?" check below
-  # passes when it must refuse. What then saved the root disk was util-linux
-  # refusing O_EXCL on a claimed device — luck, not a guard.
-  ROOT_SRC="$(findmnt -no SOURCE / || true)"
-  ROOT_DISKS=""
-  if [[ "${ROOT_SRC}" == /dev/md* ]]; then
-    for m in $(mdadm --detail "${ROOT_SRC}" 2>/dev/null \
-               | awk '/\/dev\/(sd|nvme|vd)/ {print $NF}'); do
-      ROOT_DISKS="${ROOT_DISKS}/dev/$(lsblk -ndo PKNAME "${m}" 2>/dev/null)"$'\n'
-    done
-  else
-    ROOT_DISKS="/dev/$(lsblk -ndo PKNAME "${ROOT_SRC}" 2>/dev/null)"
-  fi
-  ROOT_DISKS="$(echo "${ROOT_DISKS}" | grep -v '^/dev/$' | sort -u)"
-  echo "root is on ${ROOT_SRC} (disks: ${ROOT_DISKS//$'\n'/ })"
-
-  # Refuse if removing this disk would leave root with no backing device.
-  REMAINING="$(echo "${ROOT_DISKS}" | grep -v "^${BREAK_RAID_DISK}$" || true)"
-  if [ -z "${REMAINING}" ]; then
-    echo "FATAL: ${BREAK_RAID_DISK} is the ONLY disk backing root — refusing" >&2
-    exit 1
-  fi
-
-  # Release ANY active swap on the target disk first. Scaleway's default layout
-  # puts a swap partition on the second disk; it is not an md member, so the
-  # fail/remove loop skips it, and the device stays claimed. wipefs then fails
-  # EBUSY — silently, under `|| true` — and the script cheerfully reports the
-  # disk as free when it is not.
-  for sw in $(awk 'NR>1{print $1}' /proc/swaps 2>/dev/null); do
-    case "${sw}" in
-      "${BREAK_RAID_DISK}"*) echo "  swapoff ${sw}"; swapoff "${sw}" || true
-                             SW_UUID="$(blkid -s UUID -o value "${sw}" 2>/dev/null || true)"
-                             [ -n "${SW_UUID}" ] && sed -i "\|UUID=${SW_UUID}|d" /etc/fstab ;;
-    esac
-  done
-
-  for md in /dev/md*; do
-    [ -b "${md}" ] || continue
-    for part in $(mdadm --detail "${md}" 2>/dev/null \
-                  | awk '/\/dev\/(sd|nvme|vd)/ {print $NF}'); do
-      # Match by PARENT DISK, not a digit-suffix regex — `nvme0n1p2` is not
-      # `<disk><digits>`, so the old pattern never matched NVMe at all.
-      [ "/dev/$(lsblk -ndo PKNAME "${part}" 2>/dev/null)" = "${BREAK_RAID_DISK}" ] || continue
-      echo "  ${md}: fail+remove ${part}"
-      mdadm "${md}" --fail "${part}"   || true
-      mdadm "${md}" --remove "${part}" || true
-    done
-  done
-
-  # Drop the now-stale array members so mdadm does not re-add on reboot.
-  mdadm --zero-superblock "${BREAK_RAID_DISK}"* 2>/dev/null || true
-  wipefs -a "${BREAK_RAID_DISK}" 2>/dev/null || true
-
-  # VERIFY the wipe rather than announcing it. The previous version printed
-  # "is now free" unconditionally, which was a lie whenever the device was
-  # still claimed — and the next step then walked into a corrupt fstab.
-  if blkid -p "${BREAK_RAID_DISK}" >/dev/null 2>&1 || \
-     lsblk -no TYPE "${BREAK_RAID_DISK}" | grep -q '^part$'; then
-    echo "FATAL: ${BREAK_RAID_DISK} is still claimed after the reclaim attempt:" >&2
-    lsblk "${BREAK_RAID_DISK}" >&2; blkid "${BREAK_RAID_DISK}"* 2>/dev/null >&2 || true
-    echo "       Refusing to report it free. Investigate before using --data-disk." >&2
-    exit 1
-  fi
-
-  echo "--- array state after reclaim:"
-  cat /proc/mdstat || true
-  echo "--- ${BREAK_RAID_DISK} verified free; pass it as --data-disk"
-fi
-
-# ---------------------------------------------------------------------------
 # Optional: partition the whole second disk (--second-disk / --pool-size).
 # ---------------------------------------------------------------------------
 # Layout, in order: partition 1 = the volume pool (fixed size, named by
@@ -538,9 +432,9 @@ if [ -n "${SECOND_DISK}" ] || [ -n "${POOL_SIZE}" ]; then
     lsblk -nlo MOUNTPOINTS "${SECOND_DISK}" | grep -q . \
       && _disk_fatal "${SECOND_DISK} is mounted — refusing to partition it"
     lsblk -nlo TYPE "${SECOND_DISK}" | grep -qE '^(raid|md|lvm|crypt)' \
-      && _disk_fatal "${SECOND_DISK} backs a RAID/LVM/crypt device — refusing to partition it; use --break-raid-disk first"
+      && _disk_fatal "${SECOND_DISK} backs a RAID/LVM/crypt device — refusing to partition it"
     grep -qw "$(basename "${SECOND_DISK}")" /proc/mdstat 2>/dev/null \
-      && _disk_fatal "${SECOND_DISK} is an active md member — refusing to partition it; use --break-raid-disk first"
+      && _disk_fatal "${SECOND_DISK} is an active md member — refusing to partition it"
     if blkid -p "${SECOND_DISK}" >/dev/null 2>&1; then
       _disk_fatal "${SECOND_DISK} carries a signature ($(blkid -p "${SECOND_DISK}")) — refusing to wipe it; clear it by hand if intended"
     fi
@@ -583,8 +477,8 @@ log "volume pool (partition ${POOL_LABEL}, physical volume, volume group ${POOL_
 # volumes carved from the group live there.
 #
 # Like --data-disk, the device is NEVER auto-detected: partitioning is
-# destructive, so --volume-partition names one existing, unused partition
-# (partitions.json reserves /dev/sdb2 for it at install). Without the flag and
+# destructive, so --volume-partition names one existing, unused partition.
+# Without the flag and
 # without an existing pool the step is skipped, loudly.
 #
 # LVM runs the way Overdrive runs it: one-shot, with a private LVM_SYSTEM_DIR

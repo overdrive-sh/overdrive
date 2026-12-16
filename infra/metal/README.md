@@ -21,8 +21,6 @@ Which runs a virtualized host may serve is in `.claude/rules/testing.md` § "Run
 | File | Runs where | What |
 |---|---|---|
 | `databasemart-disks.sh` | The DatabaseMart box, as root, once | Clears the provider's disk mounts and builds the layout in "The DatabaseMart host". Dry run without arguments; `--apply` to change anything. |
-| `cloud-init.yaml` | Scaleway, at install | The bare minimum to make the box **reachable**. Nothing else. Scaleway only. |
-| `partitions.json` | Scaleway, at install | Optional custom disk layout (SATA/BIOS offer only) — no RAID, second disk left raw. Not used by the preferred flow. Scaleway only. |
 | `bootstrap.sh` | Your laptop | rsync the tree up, then drive provisioning over ssh. |
 | `provision.sh` | The box, as root | Media check, confinement identity, disks (the second disk's pool and data partitions), the volume pool — then calls `../provision/*.sh`. |
 | `../provision/*.sh` | The box | Provisioning, including `install-quint.sh` (pinned Node + Quint + JDK + Apalache under `/opt/quint-toolchain`, wrapper at `/usr/local/bin/quint`). Written to be reusable by Lima, but **Lima does not invoke it today** — `infra/lima/overdrive-dev.yaml` still carries its own inline blocks, so the two drift. See the scope note in `common-system.sh` for the known divergences. |
@@ -87,63 +85,37 @@ rebuild), so keep evidence you need with `cargo xtask metal pull`.
 with "Network is unreachable" because it starts before the network; it is not
 ours, and nothing depends on it.
 
-## Order of operations (Scaleway)
+## What provisioning builds, and iterating afterwards
 
-The steps below are for Scaleway Elastic Metal, the previous host. The
-DatabaseMart box follows "Setting up a fresh delivery" above instead.
+`--second-disk` partitions the named disk: partition 1 is the volume pool (see
+"The volume pool"); partition 2, named `overdrive-data`, is the rest of the
+disk, formatted XFS with `reflink=1` and mounted at `/srv/vm`, with an fstab
+line (`nofail`) naming the new filesystem's UUID. Rerunning the same command
+changes nothing.
 
-This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
-`nvme1n1` = second disk). It needs no manual step on the box beyond the one
-`bootstrap.sh` command.
+**Guest base image.** Every run needs `OVERDRIVE_METAL_KERNEL` and
+`OVERDRIVE_METAL_ROOTFS` (see `.env.example`: `/srv/vm/overdrive-testing/kernel`
+and `/srv/vm/overdrive-testing/rootfs.ext4`), and the `examples/*/prepare.sh`
+scripts and expectation runners read the same paths; a reinstall removes both
+with `/srv/vm`. Provisioning's user-mode step (`infra/provision/common-user.sh`)
+builds them with the one producer, the fixture's `stage_kernel` /
+`stage_rootfs` (`crates/overdrive-testing/src/vm_fixture.rs`), through the
+`overdrive-stage-guest-base-image` binary run as root. It first builds what the
+rootfs bakes in (BPF objects, `ovd_fwd.ko`, the static peer and
+`overdrive-init`) into its own cargo target dir, and installs the BPF toolchain
+with `cargo xtask dev-setup`. Rerunning leaves both files unchanged until the
+host kernel release or a baked-in program changes.
 
-1. **Reinstall with Scaleway's default layout.** Ubuntu. Paste `cloud-init.yaml`
-   into the Cloud-init box. Keep the default partitioning (RAID1 over both
-   disks). **Tick your SSH key** — Elastic Metal bakes in the keys present at
-   install time; a key added afterwards does not appear.
-2. **Wait for install**, then confirm by hand:
-   ```bash
-   ssh-keygen -R <ip>            # host key changes on reinstall
-   ssh ubuntu@<ip> 'systemctl is-active ssh'
-   ```
-3. **Provision, with one command:**
-   ```bash
-   infra/metal/bootstrap.sh ubuntu@<ip> \
-     --break-raid-disk /dev/disk/by-id/<second-disk> \
-     --second-disk /dev/disk/by-id/<second-disk> --pool-size 15G
-   ```
-   NVMe names swap across boots, so name the second disk by its stable
-   `/dev/disk/by-id/...` path (`ls -l /dev/disk/by-id/`; the whole-disk entry,
-   not a `-part` one). `provision.sh` resolves it to the kernel name itself.
-   `--break-raid-disk` reclaims the second mirror leg from the default RAID1
-   (the arrays continue degraded on `nvme0n1`). `--second-disk` then partitions
-   that disk: partition 1 is a 15 GiB pool partition, turned into the volume pool
-   (see "The volume pool"); partition 2, named `overdrive-data`, is the rest of
-   the disk, formatted XFS with `reflink=1` and mounted at `/srv/vm`, with an
-   fstab line (`nofail`) naming the new filesystem's UUID — a line left by an
-   earlier filesystem is replaced. Rerunning the same command changes nothing.
-4. **Guest base image (done by step 3).** Every run needs
-   `OVERDRIVE_METAL_KERNEL` and `OVERDRIVE_METAL_ROOTFS` (see `.env.example`:
-   `/srv/vm/overdrive-testing/kernel` and `/srv/vm/overdrive-testing/rootfs.ext4`),
-   and the `examples/*/prepare.sh` scripts and expectation runners read the same
-   paths; a reinstall removes both with `/srv/vm`. Provisioning's user-mode step
-   (`infra/provision/common-user.sh`) builds them with the one producer, the
-   fixture's `stage_kernel` / `stage_rootfs`
-   (`crates/overdrive-testing/src/vm_fixture.rs`), through the
-   `overdrive-stage-guest-base-image` binary run as root. It first builds what the
-   rootfs bakes in (BPF objects, `ovd_fwd.ko`, the static peer and
-   `overdrive-init`) into its own cargo target dir, and installs the BPF toolchain
-   with `cargo xtask dev-setup`. Rerunning leaves both files unchanged until the
-   host kernel release or a baked-in program changes.
-5. **Iterate** afterwards through `cargo xtask metal` (target from
-   `OVERDRIVE_METAL_TARGET` in the environment or `.env`):
-   ```bash
-   cargo xtask metal sync
-   ```
-   `cargo xtask metal run` syncs as part of the run, so a separate `sync` is
-   needed only to transfer source without running anything. Every sync also
-   lands a standalone `.git` on the box (the repo's common dir plus this
-   worktree's HEAD and index). The first sync moves the whole common dir; later
-   syncs are incremental.
+**Iterate** afterwards through `cargo xtask metal` (target from
+`OVERDRIVE_METAL_TARGET` in the environment or `.env`):
+```bash
+cargo xtask metal sync
+```
+`cargo xtask metal run` syncs as part of the run, so a separate `sync` is
+needed only to transfer source without running anything. Every sync also lands
+a standalone `.git` on the box (the repo's common dir plus this worktree's HEAD
+and index). The first sync moves the whole common dir; later syncs are
+incremental.
 
 ## Checkout-specific remote source
 
@@ -340,16 +312,7 @@ loaded, from whichever worktree ran it; a build from a different worktree still
 needs its own `kmod-load`. A kernel with no recorded copy (after a kernel
 upgrade) boots without the module until `kmod-build` and `kmod-load` run on it.
 
-## Things that cost time on 2026-08-10 — read before debugging
-
-**The login user is `ubuntu`, not `root`.** Root's `authorized_keys` carries the
-stock forced-command banner telling you so.
-
-**Ubuntu's image installs `openssh-server` but may leave `ssh.service`
-disabled.** The box then boots, configures its network, answers ICMP, and sends
-TCP RST on :22 because nothing is listening. `cloud-init.yaml` enables it, which
-is why that file exists and why it must stay minimal — an SSH-driven script
-cannot fix a box you cannot SSH into.
+## Bad media — read before debugging
 
 **Check media before believing anything else.** A box shipped with failing
 disks and the symptom was not obvious: it booted, networked, and accepted
@@ -364,64 +327,22 @@ filesystem, are bad sectors.** A partitioning error cannot be file-selective —
 it breaks the whole filesystem or none of it.
 
 **On bad media, request a replacement — do not reinstall.** A reinstall lays
-the OS back onto the same failing sectors, and a corrupted install write is the
-likely explanation for the missing `ssh.service` symlink in the first place.
+the OS back onto the same failing sectors.
 
-**Scaleway's rescue mode uses the user `rescue`** and netboots a RAM disk, so
-nothing provisioned there survives. It is for diagnosis only. `bootstrap.sh`
-against rescue mode does nothing useful.
-
-**KVM-over-IP may be unusable on HP hardware.** If the console floods with
-`DMAR: [INTR-REMAP] ... Blocked an interrupt request`, check the device id — on
-the box we had, `01:00.0` was the iLO **itself**, so opening the console
-generated the interrupts that produced the spam that made the console
-unreadable. Use ssh.
-
-## Custom partitioning is OPTIONAL — prefer the default
-
-The only reason to touch partitioning is to obtain a **reflink-capable
-filesystem** for P4 (`cp --reflink=auto`), since ext4 has no `FICLONE` and
-Scaleway's installer accepts only `ext4`/`fat32`. The default layout mirrors
-BOTH disks into RAID1, leaving no free device.
-
-**Two ways to get there. Prefer the second.**
-
-1. `partitions.json` — custom layout, no RAID, second disk left raw (`sdb1`),
-   then `provision.sh --data-disk /dev/sdb1`. **Verified working on the
-   EM-A116X-SSD (BIOS/SATA) only.** It leaves no pool partition.
-2. **Default layout + `--break-raid-disk` + `--second-disk`** — take Scaleway's
-   default untouched, then reclaim and partition the second mirror leg after
-   install (step 3 above). It does not depend on the installer accepting a
-   hand-written layout.
-
-### Why (2) is safer — a trap worth knowing
-
-Firmware mode differs per offer, and the partition layout MUST match:
-
-| Offer | Firmware | First partition |
-|---|---|---|
-| EM-A116X-SSD (SATA) | **BIOS** | `"label": "legacy"`, no ESP |
-| EM-I120E-NVMe (EPYC) | **UEFI** | `"label": "uefi"` + `fat32` at `/boot/efi` |
-
-A layout copied from a BIOS machine onto a UEFI one **omits the ESP and will
-not boot**. Always start from *that machine's own* default JSON (the console
-shows it) and edit minimally — never reuse another offer's file.
-
-### Device naming
+## Device naming
 
 SATA is `/dev/sda`, `/dev/sdb` with partitions `sda1`. NVMe is `/dev/nvme0n1`,
 `/dev/nvme1n1` with partitions suffixed `p1`, `p2` — so `/dev/nvme1n1p1`, and
 the whole disk is `/dev/nvme1n1`. NVMe names can swap across boots, so pass
-`--second-disk` and `--break-raid-disk` the stable `/dev/disk/by-id/...` path
-of the whole disk; after a reboot the disk carrying the pool is the one whose
+`--second-disk` the stable `/dev/disk/by-id/...` path of the whole disk; after a reboot the disk carrying the pool is the one whose
 partition is labelled `overdrive-volumes` (`lsblk -o NAME,PARTLABEL`).
 
 ## Why the data filesystem is formatted by provisioning
 
 `[D5]` depends on the per-launch rootfs copy cost, and **ext4 has no `FICLONE`
 support** — on ext4 the measurement silently degrades to a full copy and you
-would wrongly conclude reflink does not help. Scaleway's installer only accepts
-`ext4`/`fat32`, so `provision.sh` runs `mkfs.xfs -m reflink=1` itself on the
+would wrongly conclude reflink does not help. Providers deliver ext4, so
+`provision.sh` runs `mkfs.xfs -m reflink=1` itself on the
 data partition, then proves it with a real `cp --reflink=always`.
 
 ## The volume pool (`--second-disk` + `--pool-size`)
