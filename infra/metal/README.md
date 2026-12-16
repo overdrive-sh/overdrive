@@ -1,6 +1,7 @@
 # Bare-metal KVM host
 
-The shared native x86_64 KVM host (a Scaleway Elastic Metal server) on which
+The shared native x86_64 KVM host (a DatabaseMart dedicated server; see
+"The DatabaseMart host") on which
 Overdrive's native-metal verification runs: the Cloud Hypervisor microVM
 `kvm-tests`, the guest-kit lanes, and native-metal verification captures. The
 Lima dev VM **cannot** gate that work: Cloud Hypervisor runs nested on Apple
@@ -19,13 +20,77 @@ Which runs a virtualized host may serve is in `.claude/rules/testing.md` § "Run
 
 | File | Runs where | What |
 |---|---|---|
-| `cloud-init.yaml` | Scaleway, at install | The bare minimum to make the box **reachable**. Nothing else. |
-| `partitions.json` | Scaleway, at install | Optional custom disk layout (SATA/BIOS offer only) — no RAID, second disk left raw. Not used by the preferred flow. |
+| `databasemart-disks.sh` | The DatabaseMart box, as root, once | Clears the provider's disk mounts and builds the layout in "The DatabaseMart host". Dry run without arguments; `--apply` to change anything. |
+| `cloud-init.yaml` | Scaleway, at install | The bare minimum to make the box **reachable**. Nothing else. Scaleway only. |
+| `partitions.json` | Scaleway, at install | Optional custom disk layout (SATA/BIOS offer only) — no RAID, second disk left raw. Not used by the preferred flow. Scaleway only. |
 | `bootstrap.sh` | Your laptop | rsync the tree up, then drive provisioning over ssh. |
 | `provision.sh` | The box, as root | Media check, confinement identity, disks (the second disk's pool and data partitions), the volume pool — then calls `../provision/*.sh`. |
 | `../provision/*.sh` | The box | Provisioning, including `install-quint.sh` (pinned Node + Quint + JDK + Apalache under `/opt/quint-toolchain`, wrapper at `/usr/local/bin/quint`). Written to be reusable by Lima, but **Lima does not invoke it today** — `infra/lima/overdrive-dev.yaml` still carries its own inline blocks, so the two drift. See the scope note in `common-system.sh` for the known divergences. |
 
-## Order of operations
+## The DatabaseMart host
+
+The current box is DatabaseMart's "Advanced Dedicated Server - NVMe"
+(`baremetal-noxv`): 2 × Xeon E5-2697A v4 (64 threads, two NUMA nodes), 256 GB,
+legacy BIOS boot, SATA in AHCI mode with no RAID controller. The login user is
+`administrator`, with key-only SSH and passwordless sudo.
+
+| Disk | Use |
+|---|---|
+| 120 GB SATA SSD | OS (`/`) |
+| 4 TB NVMe + 2 TB NVMe | One LVM linear volume (group `ovdhome`), XFS, at `/home` |
+| 2 TB NVMe | `provision.sh --second-disk`: 100 GB volume pool + XFS reflink at `/srv/vm` |
+| 8 TB SATA HDD | `/srv/archive`, for cold storage only |
+
+`/home` is on the big volume because `bootstrap.sh` puts every checkout, and so
+every `target/` dir, under the login user's `$HOME`. On the 120 GB root disk
+the first few workspaces would fill it. The volume spans two disks with no
+redundancy; everything on it can be rebuilt (checkouts re-sync, target dirs
+rebuild), so keep evidence you need with `cargo xtask metal pull`.
+
+### Setting up a fresh delivery
+
+1. **Disks.** DatabaseMart formats every non-root disk as whole-disk ext4 and
+   mounts some of them at `/nvme0n1-disk`, `/nvme1n1-disk` and `/sda-disk`, under
+   names that do not match the devices. `provision.sh` refuses a disk that
+   carries a signature, so clear them first. `databasemart-disks.sh` does this
+   and builds the layout above. Its disks are named by `/dev/disk/by-id`, so
+   check them against `ls -l /dev/disk/by-id/` on a new machine, then:
+   ```bash
+   scp infra/metal/databasemart-disks.sh administrator@<ip>:
+   ssh -t administrator@<ip> 'sudo bash databasemart-disks.sh'           # dry run
+   ssh -t administrator@<ip> 'sudo bash databasemart-disks.sh --apply'
+   ```
+   It refuses to wipe a filesystem that holds anything besides `lost+found`.
+   Log out of other SSH sessions first: a shell's writes under `/home` after
+   the copy land on the old, hidden `/home`.
+2. **GRUB.** The OS image was installed on a VM whose disk was `/dev/vda`, and
+   GRUB's saved install device still says so. The first `grub-pc` upgrade then
+   fails with "/dev/vda does not exist", and rebooting in that state leaves new
+   GRUB modules beside old boot code. Point it at the SSD before upgrading:
+   ```bash
+   D=/dev/disk/by-id/ata-<the root SSD>
+   echo "grub-pc grub-pc/install_devices multiselect $D" | sudo debconf-set-selections
+   sudo dpkg --configure -a && sudo grub-install --target=i386-pc "$D"
+   ```
+3. **Upgrade and reboot.** `apt full-upgrade`, then reboot. Check that
+   `findmnt /home` shows `/dev/mapper/ovdhome-home`: the line is `nofail`, so a
+   failed mount leaves the old root-disk `/home` in place without an error.
+   `/etc/update-manager/release-upgrades` is set to `Prompt=never` so the host
+   stays on the release and kernel line Overdrive pins.
+4. **Provision** from the laptop:
+   ```bash
+   infra/metal/bootstrap.sh administrator@<ip> \
+     --second-disk /dev/disk/by-id/<the 2 TB pool NVMe> --pool-size 100G
+   ```
+
+`diskinfocheck.service` is DatabaseMart's inventory agent. It can fail at boot
+with "Network is unreachable" because it starts before the network; it is not
+ours, and nothing depends on it.
+
+## Order of operations (Scaleway)
+
+The steps below are for Scaleway Elastic Metal, the previous host. The
+DatabaseMart box follows "Setting up a fresh delivery" above instead.
 
 This is the flow for a fresh reinstall of the NVMe/UEFI offer (`nvme0n1` = OS,
 `nvme1n1` = second disk). It needs no manual step on the box beyond the one

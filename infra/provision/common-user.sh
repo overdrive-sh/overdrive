@@ -150,6 +150,10 @@ provision_cloud_hypervisor() {
     fi
   else
     log "building local fork with Rust ${CLOUD_HYPERVISOR_BUILD_TOOLCHAIN}"
+    # rustc embeds the absolute path of every compiled source file. Without
+    # the remap, the binary carries the build user's ~/.cargo path and the
+    # pinned checksum only matches a build by a user with the same home.
+    RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-${HOME}/.cargo}=/cargo --remap-path-prefix=${source_dir}=/cloud-hypervisor" \
     CARGO_TARGET_DIR="${build_dir}" cargo "+${CLOUD_HYPERVISOR_BUILD_TOOLCHAIN}" build \
       --manifest-path "${source_dir}/Cargo.toml" "${build_args[@]}"
     [ -f "${build_binary}" ] || {
