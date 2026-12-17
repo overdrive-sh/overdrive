@@ -1211,32 +1211,36 @@ pub fn host_module_file(
     Ok(GuestFile { host, guest: guest.to_path_buf(), with_shared_libraries: false })
 }
 
-/// The KVM modules [`crate::guest_app::kvm_modules`] selects for the host's CPU flags. A guest
-/// launched with nested virtualization inherits the host's `vmx` / `svm` flag, so the host's
-/// flags select the modules the guest stages and loads.
+/// The KVM modules [`crate::guest_app::kvm_modules`] selects for the CPU flags of the machine
+/// building the image. A guest launched with nested virtualization inherits the `vmx` / `svm`
+/// flag of the machine that launches it, so that machine's flags select the modules the guest
+/// stages and loads.
 ///
 /// # Panics
 ///
-/// When the host's `/proc/cpuinfo` cannot be read: no flags is not a silent default, because it
-/// would stage no KVM module for a guest that needs one.
+/// When the `/proc/cpuinfo` of the machine building the image (the host when staging a kit guest,
+/// the outer guest when building a nested workload image) cannot be read, or has no `flags` line:
+/// no flags is not a silent default, because it would stage no KVM module for a guest that needs
+/// one.
 pub(crate) fn host_kvm_modules() -> &'static [(&'static str, &'static str)] {
-    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo")
-        .unwrap_or_else(|e| panic!("reading the host's /proc/cpuinfo to select KVM modules: {e}"));
-    let flags: Vec<&str> = cpuinfo
-        .lines()
-        .find(|line| line.starts_with("flags"))
-        .map(|line| line.split_whitespace().collect())
-        .unwrap_or_default();
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_else(|e| {
+        panic!("reading /proc/cpuinfo of the image-building machine to select KVM modules: {e}")
+    });
+    let flags_line = cpuinfo.lines().find(|line| line.starts_with("flags")).unwrap_or_else(|| {
+        panic!("/proc/cpuinfo of the image-building machine has no `flags` line to select KVM modules")
+    });
+    let flags: Vec<&str> = flags_line.split_whitespace().collect();
     crate::guest_app::kvm_modules(&flags)
 }
 
-/// The image files of the KVM modules selected for the host's CPU flags
-/// ([`crate::guest_app::kvm_modules`]), taken from the paths a `cgroup-default` test guest stages
-/// them at.
+/// The image files of the KVM modules selected for the CPU flags of the machine building the
+/// image ([`crate::guest_app::kvm_modules`]), taken from the paths a `cgroup-default` test guest
+/// stages them at.
 ///
 /// # Panics
 ///
-/// When the host's `/proc/cpuinfo` cannot be read.
+/// When the `/proc/cpuinfo` of the machine building the image cannot be read or has no `flags`
+/// line.
 #[must_use]
 pub fn kvm_module_files() -> Vec<GuestFile> {
     host_kvm_modules()

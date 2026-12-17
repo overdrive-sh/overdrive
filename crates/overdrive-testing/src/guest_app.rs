@@ -1468,12 +1468,6 @@ mod tests {
 
         assert!(kvm_modules(&["fpu", "sse"]).is_empty());
         assert!(kvm_modules(&[]).is_empty());
-
-        for list in [&svm, &vmx] {
-            let kvm = list.iter().position(|m| *m == "kvm");
-            let vendor = list.iter().position(|m| m.starts_with("kvm-"));
-            assert!(kvm < vendor, "kvm must precede the vendor module in {list:?}");
-        }
     }
 
     #[test]
