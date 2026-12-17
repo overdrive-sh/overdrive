@@ -3,7 +3,7 @@
 ## Status
 
 **Accepted** 2026-12-11. The variant (A, event-driven) and the named end causes are user-ruled (2026-11-30 and 2026-12-01). The mechanism
-decisions D1 to D5 in the feature delta are approved by the user (2026-12-11).
+decisions D1 to D5 in the feature delta are approved by the user (2026-12-11), and D6 (2026-12-17).
 
 ## Context
 
@@ -29,7 +29,9 @@ The VMM-end read is a required method on the `Driver` trait with no default: a d
 `status()` reports the workload as running for a VMM that has already ended, because the driver's exit gate stays closed until activation
 succeeds. The wait for the EXEC claim stays outside this race: it is already bounded by the shared network's recovery deadline and ends the
 node on expiry. The attempt reports a typed outcome (activated, withdrawn by supersession, or ended at fail-stop), so a restart successor that
-is superseded still runs its predecessor's cleanup, while a fail-stop keeps its deliberate abandon-to-shutdown. A VMM exit during the wait
+is superseded still runs its predecessor's cleanup, while a fail-stop keeps its deliberate abandon-to-shutdown. A withdrawn attempt ends where the allocation really is Running, so
+the caller publishes the Running transition's lifecycle occurrence to live subscribers before the stop proceeds; a fail-stop publishes
+nothing. A VMM exit during the wait
 fails the allocation closed as "the VMM exited"; the exit kind and out-of-memory facts are not carried onto that failure.
 
 Exact shapes (the owner-side wait, the end-observation read, the supersession read, the deadline, the failure projections, the conformance
@@ -65,6 +67,8 @@ mapping): `docs/feature/guest-network-activation-bound/feature-delta.md`.
 - Negative: a VMM exit during the wait is recorded as a failure of the activation, without the exit kind or out-of-memory facts the exit
   observer would have recorded.
 - Positive: a superseded restart successor's predecessor cleanup is no longer skipped on a live node.
+- Positive: live subscribers see the Running event of an allocation that was stopped during the wait, so the stop's Terminated event never
+  arrives from a state they did not see.
 - Bound: the deadline is the VM boot deadline, 30 s, one definition shared by the driver and the shim, with no config surface; a scope
   limitation tracked by GitHub issue
   [#416](https://github.com/overdrive-sh/overdrive/issues/416).

@@ -2,8 +2,8 @@
 
 Wave: DESIGN. Date: 2026-12-01. Decision record: [ADR-0380](../../product/architecture/adr-0380-a-guest-network-activation-attempt-ends-on-readiness-vmm-exit-supersession-or-a-deadline.md) (Accepted 2026-12-11).
 
-**User approval, 2026-12-11:** decisions D1, D2, D3, D4 and D5 (section "Decisions") are approved as written there. **D6 is proposed and
-awaits the user's approval** (section "Decisions").
+**User approval:** decisions D1, D2, D3, D4 and D5 (section "Decisions") are approved as written there (2026-12-11); D6 is approved as written
+there (2026-12-17).
 Model: `specs/quint/guest-flow-owner/` (`owner_flows.qnt`, instance `att`, conformance target `flows_att_a_conf`).
 
 ## DESIGN
@@ -195,11 +195,11 @@ matches the outcome exhaustively, with no wildcard arm.
 
 Caller behaviour, per site:
 
-- **`StartAllocation` site:** `Activated` continues; `Withdrawn` publishes the Running transition's lifecycle occurrence (D6, proposed) and returns
+- **`StartAllocation` site:** `Activated` continues; `Withdrawn` publishes the Running transition's lifecycle occurrence (D6) and returns
   `Ok(())`; `FailStopped` returns `Ok(())` as `Ok(false)` does today (`:2513`). No predecessor exists; the queued stop or the node shutdown
   proceeds.
-- **`RestartAllocation` site:** `Activated` continues; `Withdrawn` publishes the successor's Running occurrence (D6, proposed) and then runs
-  `finish_restart(Ok(()), ...)`, so the exact-old predecessor cleanup runs (ADR-0334: a superseded launch never skips its predecessor's cleanup);
+- **`RestartAllocation` site:** `Activated` continues; `Withdrawn` publishes the successor's Running occurrence (D6), before
+  `finish_restart(Ok(()), ...)` runs, so the exact-old predecessor cleanup runs (ADR-0334: a superseded launch never skips its predecessor's cleanup);
   `FailStopped` returns `Ok(())` without `finish_restart`, keeping the deliberate abandon-to-shutdown (`cleanup = "abandoned_to_shutdown"`).
   Today's `Ok(false) => return Ok(())` (`:3132`) skips `finish_restart` for both; that is the defect fixed here.
 - **The Running occurrence.** At both sites the Running row's lifecycle occurrence (`write_alloc_lifecycle`'s returned occurrence) is durable
@@ -216,7 +216,8 @@ Caller behaviour, per site:
 | `Failed:Deadline:Pending` | **new** `ShimError::GuestActivation(GuestActivationFailure::DeadlineWhilePending)`, then the same fail-closed path and reason |
 | `Failed:Deadline:Quiesced` | **new** `GuestActivationFailure::DeadlineWhileQuiesced`, same path |
 | `Failed:VmExit` | **new** `GuestActivationFailure::VmmExited`, same path (**D4**: the exit kind and OOM facts computed in `run_exit_watcher` are not carried; the stderr tail is not lost, it is always `None` at this point, `vm_driver.rs:2676`) |
-| `Withdrawn` | no error, no row write: outcome `ActivationOutcome::Withdrawn` (C-5); the Running row stays, the queued stop tears the allocation down |
+| `Withdrawn` | no error, no row write: outcome `ActivationOutcome::Withdrawn` (C-5); the Running row stays, its lifecycle occurrence is published at the call site (D6), and the queued stop tears the allocation down |
+| `FailStopped` | no error, no row write, no occurrence published: outcome `ActivationOutcome::FailStopped` (C-5); the node is ending |
 
 `GuestActivationFailure` is a closed enum local to the action shim with exactly three variants, each a struct variant carrying one field,
 `alloc: AllocationId`: `DeadlineWhilePending { alloc }`, `DeadlineWhileQuiesced { alloc }`, `VmmExited { alloc }`. It derives `thiserror::Error`;
@@ -243,7 +244,7 @@ beside them:
 | `ActivationEndsWhenTheGuestNeverOpensItsSession` | deadline, pending |
 | `ActivationEndsWhenQuiescenceIsNeverLifted` | deadline, quiesced |
 | `ActivationReparksWhenTheSessionIsLostBeforeActivate` | session loss between wake and activate; the attempt re-parks |
-| `LateReadinessAfterTheAttemptEndsIsIgnored` | late success after an end cannot resurrect |
+| `LateReadinessAfterTheAttemptEndsIsIgnored` | late success after an end cannot resurrect; the run ends the attempt at the deadline, and a withdrawn end is excluded by the same `AttemptEndCauses` safety property |
 
 Action to driving port:
 
@@ -319,8 +320,8 @@ scenario the model sees; the other rows cover what the model abstracts.
 | # | Scenario (boundary scenario #) | Stimulus | Oracle |
 |---|---|---|---|
 | T-3 | the three failure causes project typed (2) | session never opens; quiescence never lifted; VMM exit; advance `SimClock` to the deadline where relevant | `matches!` on `ShimError::GuestActivation(..)` variant, never `Display`; Failed row `WorkloadNetnsProvisionFailed` stage `guest_network_activate`; lane released; no `ExitEvent` and no `release_for_exit_emission` call before the failure |
-| T-7 | withdrawn at each call site (2, 4) | raise the supersession signal while parked | start site: no row written, the Running occurrence is broadcast, the queued stop tears down; restart site: the successor's Running occurrence is broadcast and `finish_restart(Ok(()), ..)` runs (predecessor cleanup) (D3, D6) |
-| T-7b | fail-stop at the restart site (D3) | the EXEC claim is refused at fail-stop | `FailStopped`; `finish_restart` not run; `cleanup = "abandoned_to_shutdown"` unchanged; no occurrence broadcast |
+| T-7 | withdrawn at each call site (2, 4) | raise the supersession signal while parked | start site: no row written, the Running occurrence is published to live subscribers, the queued stop tears down; restart site: the successor's Running occurrence is published before `finish_restart(Ok(()), ..)` runs (predecessor cleanup) (D3, D6) |
+| T-7b | fail-stop at the restart site (D3) | the EXEC claim is refused at fail-stop | `FailStopped`; `finish_restart` not run; `cleanup = "abandoned_to_shutdown"` unchanged; no Running occurrence published at either site (D6) |
 | T-8 | unrelated state (3) | other allocation's EXEC and Active; a Service `Stable` | unchanged by this attempt's end |
 | T-10 | precedence ties | supersession, exit and deadline true together; exit and deadline true together; readiness and deadline true together | `Withdrawn`; `VmmExited`; the deadline cause; each resolves on the first poll with no scheduler turn |
 | T-11 | session loss and reconnect (5) | session lost between the wake and the next `activate` | attempt re-parks; the count of owner calls equals the count of state changes (no spin); the deadline instant is unchanged |
@@ -349,7 +350,7 @@ restart site `Withdrawn` runs `finish_restart(Ok(()), ..)`, and `FailStopped` ke
 **D4 — `Failed:VmExit` fails closed with `VmmExited`.** Approved 2026-12-11 (C-6).
 **D5 — the 30 s deadline has no config surface (a scope limitation).** Approved 2026-12-11; tracked by [#416](https://github.com/overdrive-sh/overdrive/issues/416).
 
-**D6 — `Withdrawn` publishes the Running transition's lifecycle occurrence.** Proposed; awaiting the user's approval.
+**D6 — `Withdrawn` publishes the Running transition's lifecycle occurrence.** Approved 2026-12-17 (option (a), at both sites; C-5, C-6).
 *Context:* at both launch sites the shim writes the Running row (durable, with its lifecycle occurrence) and broadcasts that occurrence to live
 subscribers (streaming `deploy`, the lifecycle bus) only after activation succeeds. *Problem:* when the attempt is withdrawn by a stop, the row is
 Running but no subscriber is told; the stop's Terminated event then arrives from a Running state no live subscriber saw. The durable occurrence is
