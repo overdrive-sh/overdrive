@@ -16,7 +16,7 @@ A guest nests only when both are set. An opted-out guest keeps the CPU feature s
 
 For an opted-in workload the launcher adds one argument to the Cloud Hypervisor command line: `--cpus boot=<vcpus>,nested=on`. Nothing else changes. The seccomp filter, the Landlock rules, the unprivileged user and the cgroup placement are the ones every VM gets, and the VMM gains no new device node or `/dev/kvm` access.
 
-The platform does not give the guest a working KVM. The guest kernel and image provide it. Its kernel must include the KVM modules (`kvm`, plus `kvm-amd` or `kvm-intel`) and their dependencies, and something in the guest must load them. The platform loads no module and creates no device node inside the guest.
+The platform does not give the guest a working KVM. The guest kernel and image provide it. Its kernel must include the KVM modules (`kvm`, plus `kvm-amd` or `kvm-intel`) and their dependencies, and something in the guest must load the set that matches the CPU flag the guest sees, `svm` or `vmx`. The platform loads no module and creates no device node inside the guest.
 
 ## The node declares the offer, and nothing probes it
 
@@ -45,7 +45,6 @@ Overdrive supports one level. The host runs a guest, and that guest runs VMs. No
 ## Limitations
 
 - Only x86_64 is supported. Issue [#302: aarch64 microVM launch](https://github.com/overdrive-sh/overdrive/issues/302) tracks aarch64.
-- The evidence is AMD only. Intel is not tested, and the feature does not branch on the CPU vendor.
 - Admission checks the local node's declaration. In a multi-node cluster a workload can be placed on a node that does not offer nesting, and the launch then fails. Issue [#389: place VM workloads by each node's declared nesting support](https://github.com/overdrive-sh/overdrive/issues/389) tracks placement.
 - Nothing decides which workloads or tenants may opt in. Anyone who can deploy can set the flag on a node that offers it. Issue [#390: a policy for who may opt in](https://github.com/overdrive-sh/overdrive/issues/390) tracks this.
 - Nested virtualization and confidential computing (SEV-SNP, TDX) are not designed together. Issue [#346: confidential computing for VM workloads](https://github.com/overdrive-sh/overdrive/issues/346) tracks the interaction.

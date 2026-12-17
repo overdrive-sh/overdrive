@@ -70,13 +70,13 @@ Each state this feature defends has a named production producer.
 
 1. **Production does not nest, and an opted-out guest cannot.** `build_confined_command` (`crates/overdrive-host/src/vmm.rs:268`) passes only `--cpus boot=N` (`:277-278`). Cloud Hypervisor clears the VMX bit (Intel) and the SVM bit (AMD) in CPUID unless `nested` is set (`arch/x86_64/mod.rs:1233-1245`), and its `CpusConfig.nested` defaults to `false` (`vmm/src/vm_config.rs:98,127`). So today `overdrive serve` + `overdrive deploy` of any VM produces a guest with no VMX/SVM. This confirms the issue's "not yet verified" item: the current launch path does NOT pass the extensions through.
 2. **The option exists upstream and the node default already allows it.** CH parses `--cpus nested=on|off` (`vmm/src/config.rs:816,830,913-933`). Linux 7.0 defaults both vendors' `nested` module parameter on (`arch/x86/kvm/vmx/vmx.c:126-127`, `arch/x86/kvm/svm/svm.c:138-140`). So D-8 is a statement the image configuration must make and hold, not a missing capability.
-3. **The only nested path today is test tooling.** `write_nested_virt_shim` (`crates/overdrive-testing/src/guest_kit.rs:444-466`) rewrites the VMM's `--cpus` argument for the outer *test* guest; `guest_suite.rs:194-202` loads only `kvm` and `kvm-amd`. The spec parser `VmInput` is `deny_unknown_fields` with fields `command`, `args`, `kernel`, `rootfs`, `volume` (`crates/overdrive-core/src/aggregate/workload_spec.rs:460-461`), so a nested opt-in cannot be declared today.
+3. **The only nested path today is test tooling.** `write_nested_virt_shim` (`crates/overdrive-testing/src/guest_kit.rs:444-466`) rewrites the VMM's `--cpus` argument for the outer *test* guest; the guest suite selects the KVM vendor module from the CPU's `svm` / `vmx` flag (`svm`: `ccp`, `irqbypass`, `kvm`, `kvm-amd`; `vmx`: `irqbypass`, `kvm`, `kvm-intel`; commit `18db4c29`). The spec parser `VmInput` is `deny_unknown_fields` with fields `command`, `args`, `kernel`, `rootfs`, `volume` (`crates/overdrive-core/src/aggregate/workload_spec.rs:460-461`), so a nested opt-in cannot be declared today.
 4. **Placement is capacity only.** `schedule` (`crates/overdrive-core/src/scheduler.rs:53-132`) is a first-fit over free capacity and returns `NoCapacity` or `NoHealthyNode`; it has no label, taint or capability handling. A node-capability model would be new surface (DESIGN question 2).
 5. **The guest side has nothing for KVM.** `overdrive-init` has no `/dev/kvm` or `modprobe` handling; the `[vm]` kernel is bring-your-own. ADR-0068 does not mention `kvm`, `kvm_intel`, `kvm_amd` or `nested` (zero matches).
 6. **The probe checks three signals, not one.** `infra/metal/native-preflight.sh:19-29` rejects a host when `systemd-detect-virt` is not `none`, when `/proc/cpuinfo` carries the `hypervisor` flag, or when `/sys/hypervisor/type` is non-empty. A nested guest trips all three (Cloud Hypervisor sets the CPUID hypervisor bit). `provision.sh:65-82` repeats the check for the box it provisions. This refines the issue, which names only `systemd-detect-virt`.
 7. **The probe lives only on the Metal path.** No Rust under `crates/` or `xtask/` runs `systemd-detect-virt`; the check is shell on `cargo xtask metal run`'s remote side.
 8. **The reachable "node cannot nest" state is the node's configuration.** An opted-in deploy reaches a node that does not offer nesting when the node's configuration does not declare it (the default). A node on a host that exposes no VMX/SVM has no `/dev/kvm` and no VM driver at all (CA-1). No foreign software mutating a module parameter is assumed (appliance threat model).
-9. **Evidence is AMD only.** The Metal box is EPYC (`infra/metal/README.md:302`, `provision.sh:64` prints "AMD-V"), and the nested module list loads `kvm-amd` only. No repo evidence exercises Intel.
+9. **Both vendors are evidenced.** AMD: the original E18 capture and the spike ran on AMD EPYC (`infra/metal/README.md:302`, `provision.sh:64` prints "AMD-V"). Intel: on 2026-12-16 the nested-virtualization guest and restart tests passed 10 of 10 on the Intel Metal host (2 × Intel Xeon E5-2697A v4, VT-x, `nested=Y`, kernel 7.0.0-48-generic) via `cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(/nested_virtualization/)'`, proving L0→L1→L2 nesting on Intel through `serve` + `deploy` (commit `18db4c29`; `docs/feature/fix-intel-guest-kvm-modules/deliver/rca.md`). The guest kit now picks the module list from the CPU's `svm` / `vmx` flag: `svm` loads `ccp`, `irqbypass`, `kvm`, `kvm-amd`; `vmx` loads `irqbypass`, `kvm`, `kvm-intel`. Intel needs no `ccp`: `KVM_INTEL` depends only on `KVM && IA32_FEAT_CTL` (`arch/x86/kvm/Kconfig:96-98 @ v7.0`). The AMD path could not be re-run after that change because the only Metal host is now Intel; the `svm` module list is unchanged.
 
 ## Wave: DISCUSS / [REF] User stories
 
@@ -153,7 +153,7 @@ CPU has the virtualization extensions masked, so the guest cannot create a VM.
 Today there is no way to declare the need. Passing the create-VM probe proves the device works, not that a VMM can run a guest to completion; the existing nested evidence comes from the test guest kit's kernel and shim (grounding 3), not the production launcher with a bring-your-own kernel.
 
 **Domain Examples:**
-1. **Opted in:** `nested-probe` on the AMD EPYC node deploys, its guest sees `svm` in `/proc/cpuinfo`, the probe opens `/dev/kvm`, reads API version 12, creates a VM, exits 0.
+1. **Opted in:** `nested-probe` on a nested-capable node deploys, its guest sees `svm` (AMD) or `vmx` (Intel) in `/proc/cpuinfo`, the probe opens `/dev/kvm`, reads API version 12, creates a VM, exits 0.
 2. **Plain contrast:** `plain-probe` runs on the same node; its guest cpuinfo carries neither `svm` nor `vmx`, and it exits non-zero at the probe without hanging.
 
 **UAT Scenarios (BDD):**
@@ -179,7 +179,7 @@ Scenario: A VM that did not opt in keeps the current CPU feature set
 
 **Technical Notes:** drives the production composition; no test installs a
 CPU flag, module parameter or `/dev/kvm` node that production does not. The spec
-field is DESIGN's, so the fixtures name "the opt-in" and no field. The guest kernel for the probe must carry KVM and the fixture (inner kernel, rootfs, CH binary in the guest rootfs) is DISTILL's (ADR-0364). Evidence limit: AMD only (grounding 9). One guest level of nesting is exercised; a guest-in-guest-in-guest is not promised.
+field is DESIGN's, so the fixtures name "the opt-in" and no field. The guest kernel for the probe must carry KVM and the fixture (inner kernel, rootfs, CH binary in the guest rootfs) is DISTILL's (ADR-0364). Evidence: AMD and Intel (grounding 9). One guest level of nesting is exercised; a guest-in-guest-in-guest is not promised.
 
 ### US-NV-3 — An opted-in deploy on a node that does not offer nesting is refused with a named cause
 
@@ -197,7 +197,7 @@ learn that at the deploy command, before anything is created.
 **Domain Examples:**
 1. **Node that does not offer:** Ana runs `serve` without declaring nested virtualization and deploys `nested-probe`; the deploy is refused and names the missing declaration.
 2. **Plain workloads unaffected:** `plain-probe` on the same node reaches Running.
-3. **Node that offers:** the same `nested-probe.toml` on a node declaring nested virtualization (the EPYC node) is US-NV-1's happy path.
+3. **Node that offers:** the same `nested-probe.toml` on a node declaring nested virtualization (the Metal node) is US-NV-1's happy path.
 
 **UAT Scenarios (BDD):**
 
@@ -363,7 +363,7 @@ the same entry points.
 
 - Shipped: the Cloud Hypervisor VM driver and `[vm]` spec (GH #42 baseline), `overdrive deploy` and `workload describe`, the guest agent's exit reporting over vsock, the metal run grammar.
 - A guest kernel with KVM for the probe fixture (ADR-0364; DISTILL fixture).
-- A node whose CPU exposes SVM or VMX to the node (true on the metal box, AMD EPYC); a node file without the declaration for US-NV-3.
+- A node whose CPU exposes SVM or VMX to the node (true on the metal box, AMD EPYC for the original capture and Intel Xeon with VT-x today); a node file without the declaration for US-NV-3.
 - The Cloud Hypervisor fork already accepts `--cpus nested=on` (upstream; the fork-only commits do not touch it).
 
 ## Wave: DISCUSS / [REF] Questions for DESIGN
@@ -384,7 +384,7 @@ All priorities (P1 and P2) are in scope for DESIGN. Answers: the pointer list at
 
 - **O-1 — nested runs are not delivery evidence.** A nested-guest `kvm-tests` run is iteration signal. EDD captures and benchmarks stay on a native host (ADR-0325, guest-benchmark-substrate D9). AC-13 and AC-14 rest on this.
 - **P-5 — one EDD expectation: approved.** See Definition of Done.
-- **P-1 — Intel is untested.** Acceptance evidence is AMD only (the metal box is EPYC). The feature stays vendor-neutral; the operator docs state the evidence limit. No issue.
+- **P-1 — Vendor evidence (closed).** The feature is vendor-neutral. AMD is evidenced by the E18 capture and spike (AMD EPYC); Intel by the 2026-12-16 Metal run, 10 of 10 nested-virtualization tests (commit `18db4c29`, `docs/feature/fix-intel-guest-kvm-modules/deliver/rca.md`). The AMD path was not re-run after the module-selection change because the only Metal host is Intel; the `svm` module list is unchanged. No tracking issue (user ruling: this change addresses the limitation).
 - **P-2 — x86_64 only.** Recorded on #302 (aarch64 microVM launch) by comment.
 - **P-3 — no multi-node placement by nesting capability.** Filed as #389 (Scope limitations).
 - **P-4 — confidential computing vs nested.** Recorded on #346 by comment; no story here.
@@ -418,7 +418,7 @@ without it (user ruling ND-9). No split proposed.
 ## Wave: DISCUSS / [REF] Wave decisions summary
 
 - Job: minted J-OPS-006. Journey: extended `run-a-vm-workload.yaml` with step 8. Persona: extended Ana and Marcus.
-- Findings that refine the issue: the launch path does not pass VMX/SVM (verified); the probe checks three signals; the probe is shell on the Metal path only; placement is capacity-only; the evidence is AMD only.
+- Findings that refine the issue: the launch path does not pass VMX/SVM (verified); the probe checks three signals; the probe is shell on the Metal path only; placement is capacity-only; the evidence was AMD only at DISCUSS (Intel added 2026-12-16; grounding 9).
 - Constraints: no mutation testing (D-10); no spec field, capability model or security posture pinned in DISCUSS (D-11).
 - Risks: no DIVERGE artifacts; nested evidence so far is from the test guest kit, not the production launcher.
 
@@ -664,7 +664,7 @@ For an opted-in guest (the node declares the offer and the workload asked) the g
 
 ## Wave: DESIGN / [REF] Answers to the DISCUSS questions
 
-Q1: ADR-0364, § Interface contract. Q2: ADR-0365 and ADR-0366 (P-3, #389). Q3: ADR-0364 (the workload's kernel needs `CONFIG_KVM` plus `CONFIG_KVM_AMD` or `CONFIG_KVM_INTEL` and `devtmpfs`; the platform reports nothing; relates to #259). Q4: § Security. Q5: ADR-0068 § 8. Q6: § Launcher. Q7, Q8: § Probe contract (ADR-0368). Q9: informational (#346: CH's SNP path takes `nested` as an input, `vmm/src/igvm/igvm_loader.rs:615-624` @ fork; #305: the opt-in is VMM-neutral at the spec). Q10: vendor-neutral by construction; evidence AMD only (P-1). Q11: `Not applicable`.
+Q1: ADR-0364, § Interface contract. Q2: ADR-0365 and ADR-0366 (P-3, #389). Q3: ADR-0364 (the workload's kernel needs `CONFIG_KVM` plus `CONFIG_KVM_AMD` or `CONFIG_KVM_INTEL` and `devtmpfs`; the platform reports nothing; relates to #259). Q4: § Security. Q5: ADR-0068 § 8. Q6: § Launcher. Q7, Q8: § Probe contract (ADR-0368). Q9: informational (#346: CH's SNP path takes `nested` as an input, `vmm/src/igvm/igvm_loader.rs:615-624` @ fork; #305: the opt-in is VMM-neutral at the spec). Q10: vendor-neutral by construction; evidence AMD and Intel (P-1). Q11: `Not applicable`.
 
 ## Wave: DESIGN / [REF] Validation items
 
@@ -681,7 +681,7 @@ Probes: `spike-scratch/nested-vm/increment-{a,b,c}`. **Non-contract-shaping:** t
 
 ## Wave: DESIGN / [REF] Handoff to DISTILL
 
-- G-1 at unit and handler level; AC-4 to AC-6 on the real kernel through `serve --node-config` (a file with `[node] nested_virtualization = true`) + `deploy` (AMD only, guest-placed groups; nested runs are not delivery evidence, O-1); AC-1 to AC-3 through the loader and `serve` in-process with node files (set values observed on the returned `ServerConfig` and the booted node, including the bound vsock ports and the node id; a bad `[vsock]`, a bad `[node] id` and a missing named file each refuse with the pinned text); AC-7 to AC-9 through the in-process control plane booted from a node file that does not declare nesting (no kernel fixture); AC-10 through a seeded `overdrive-sim` boot restarted with a changed file (G-2); AC-11 to AC-15 for the preflight (shell fixtures over the existing `OVERDRIVE_PREFLIGHT_*` overrides plus the class input). One EDD expectation (P-5): an opted-in VM's guest creates a VM, a plain VM's guest has no VMX/SVM, captured on the native metal box.
+- G-1 at unit and handler level; AC-4 to AC-6 on the real kernel through `serve --node-config` (a file with `[node] nested_virtualization = true`) + `deploy` (AMD evidence from the spike, Intel from the 2026-12-16 Metal run; guest-placed groups; nested runs are not delivery evidence, O-1); AC-1 to AC-3 through the loader and `serve` in-process with node files (set values observed on the returned `ServerConfig` and the booted node, including the bound vsock ports and the node id; a bad `[vsock]`, a bad `[node] id` and a missing named file each refuse with the pinned text); AC-7 to AC-9 through the in-process control plane booted from a node file that does not declare nesting (no kernel fixture); AC-10 through a seeded `overdrive-sim` boot restarted with a changed file (G-2); AC-11 to AC-15 for the preflight (shell fixtures over the existing `OVERDRIVE_PREFLIGHT_*` overrides plus the class input). One EDD expectation (P-5): an opted-in VM's guest creates a VM, a plain VM's guest has no VMX/SVM, captured on the native metal box.
 - Test-kit follow-through: the kit sets the bool on `VmConfig`; shim deleted.
 - Open for DISTILL: how the preflight receives the class (argument versus the existing env var).
 
@@ -695,7 +695,7 @@ P-3 is #389 and S-3 is #390 (user-approved 2026-11-29). GH #327 is not a deferra
 | S-3 | No policy decides which workloads or tenants may opt in. | § Security | #390 |
 | S-2 | The opt-in is a boolean; no limit on nested vCPU, memory or depth. One level only is a property of the mechanism (P-7). | ADR-0364 | None (a property of the mechanism). |
 
-Ruled elsewhere and already tracked: x86_64 only on #302 (P-2), #346 and #305 interactions (P-4, informational), Intel untested (P-1, no issue by ruling).
+Ruled elsewhere and already tracked: x86_64 only on #302 (P-2), #346 and #305 interactions (P-4, informational), Intel evidence added 2026-12-16 (P-1, closed; no issue by ruling).
 
 
 ---
@@ -886,8 +886,8 @@ Classification (all RED are MISSING_FUNCTIONALITY; none is IMPORT/FIXTURE/SETUP 
 ## Wave: DISTILL / [REF] Pre-requisites
 
 - Metal box prepared as in `testing.md`: `cargo xtask metal run -- env OVERDRIVE_BPF_NATIVE=1 cargo xtask bpf-build`; `cargo xtask metal run -- cargo xtask guest-kit-prepare` (rebuild after this wave: the guest program gained `kvm-probe`); `cargo xtask metal run --exclusive -- cargo xtask kmod-load` (physical-maintenance step, run by the box owner, not for a test).
-- Real-guest tests assume the guest kit's workload kernel provides `/dev/kvm` for an opted-in guest (`CONFIG_KVM`, `CONFIG_KVM_AMD`, devtmpfs: ADR-0364 makes it the workload's). Unverified until DELIVER runs the WS: if the kit kernel lacks it the WS fails at `kvm-probe` (exit 70) and the finding goes to the crafter as a fixture gap, not a product defect.
-- Nested guest tests need a host whose KVM modules run nested (ADR-0068 § 8; the box's `kvm_amd nested` was read on this box during V-3).
+- Real-guest tests assume the guest kit's workload kernel provides `/dev/kvm` for an opted-in guest (`CONFIG_KVM`, `CONFIG_KVM_AMD` or `CONFIG_KVM_INTEL` to match the host CPU, devtmpfs: ADR-0364 makes it the workload's). Unverified until DELIVER runs the WS: if the kit kernel lacks it the WS fails at `kvm-probe` (exit 70) and the finding goes to the crafter as a fixture gap, not a product defect.
+- Nested guest tests need a host whose KVM modules run nested (ADR-0068 § 8; `kvm_amd nested` was read on the AMD box during V-3, and `kvm_intel nested` reads `Y` on the Intel box).
 
 ## Wave: DISTILL / [REF] DELIVER activation order
 

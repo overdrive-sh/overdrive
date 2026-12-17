@@ -7,7 +7,7 @@ To run virtual machines inside a VM workload, the node must declare that it offe
 
 ## Prerequisites
 
-- An x86_64 node with `/dev/kvm`, where the host's KVM module runs with `nested` on. You can check the module parameter in `/sys/module/kvm_amd/parameters/nested` or `/sys/module/kvm_intel/parameters/nested`. Linux 7.0 defaults it on for both vendors. The evidence for this feature is AMD only, and [Intel is untested](/docs/concepts/nested-virtualization#limitations).
+- An x86_64 node with `/dev/kvm`, where the host's KVM module runs with `nested` on. You can check the module parameter in `/sys/module/kvm_amd/parameters/nested` or `/sys/module/kvm_intel/parameters/nested`. Linux 7.0 defaults it on for both vendors.
 - A guest kernel and root filesystem whose kernel includes KVM (see [step 3](#3-provide-kvm-in-the-guest)).
 
 ## 1. Declare the offer on the node
@@ -60,8 +60,10 @@ A spec without the key, or with `nested_virtualization = false`, gets the defaul
 The platform enables nesting for the guest. It does not give the guest a working KVM.
 
 1. Build the guest kernel with `CONFIG_KVM` and either `CONFIG_KVM_AMD` or `CONFIG_KVM_INTEL`, and with `devtmpfs`.
-2. Put the matching modules in the rootfs when they are modules. On the kernel we tested they are `kvm`, `kvm-amd`, `irqbypass` and `ccp`.
-3. Load them before the program opens `/dev/kvm`. The platform's init loads no KVM module.
+2. Put the matching modules in the rootfs when they are modules. The guest sees the host's CPU flag, `svm` on AMD or `vmx` on Intel, and needs the set for that flag:
+   - AMD (`svm`): `kvm`, `kvm-amd`, `irqbypass` and `ccp`. The `kvm-amd` module needs `ccp` for its SEV code.
+   - Intel (`vmx`): `kvm`, `kvm-intel` and `irqbypass`. `kvm-intel` needs no `ccp`.
+3. Load them before the program opens `/dev/kvm`, in dependency order: `irqbypass` and `kvm` first, then the vendor module (`ccp` before `kvm-amd`). The platform's init loads no KVM module.
 
 In the one guest we inspected, `/dev/kvm` was owned by `root` with mode `0600`. Ownership and mode come from your image, so check them in yours.
 
