@@ -11,12 +11,17 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use overdrive_sim::{Harness, InvariantStatus, RootSeed, ScheduleFile};
+use std::collections::BTreeSet;
+
+use overdrive_sim::{
+    GatewayEffect, Harness, InvariantStatus, RootSeed, ScheduleFile, SpecTrace, VolumeEffect,
+};
 use overdrive_testing::placement;
+use proptest::prelude::*;
 
 use super::dst_support::{
-    CLUSTER_SCENARIO, SPEC_SCENARIOS, only_result, op_of, planned_table, replay_table, rows,
-    rows_mut, scenario, scratch, timeline_scenarios,
+    CLUSTER_SCENARIO, SPEC_SCENARIOS, only_result, op_of, plan_and_replay, planned_table,
+    replay_table, rows, rows_mut, scenario, scratch, timeline_scenarios,
 };
 
 placement!(host_pure);
@@ -267,5 +272,132 @@ fn a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again() {
             break;
         }
         assert!(found, "{name}: some of 64 seeds must plan an off-spec row (the attack stays)");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Planner bounds of the spec-covered scenarios (obligation 13d, ADR-0401)
+// ---------------------------------------------------------------------------
+
+/// `gateway_application.qnt`: `MAXR`, `MAXG`, `MAXC` of the conformance main.
+const MAX_ROUTE_DECLARES: usize = 3;
+const MAX_APPLICATION_GENERATIONS: usize = 4;
+const MAX_RETAINED_CONNECTIONS: i64 = 2;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// Contract: the gateway planner stays within the spec instance the trace is validated
+    /// against: at most 3 Route declares, at most 4 application generations ever reported, and at
+    /// most 2 retained connections open at once; and a fresh plan is validated (the scenario holds
+    /// no off-spec row), so its `spec_trace` is never dropped. Oracle: the `SpecTrace` of the
+    /// replay (owner effects and `application_status()` reads), for any seed.
+    /// CONTRACT_SHAPE: pure-function (the plan is a function of the seed).
+    #[test]
+    #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+    fn the_gateway_planner_stays_within_the_specs_route_generation_and_connection_bounds(
+        seed in any::<u64>(),
+    ) {
+        let report = plan_and_replay(seed, scenario(SPEC_SCENARIOS[0]));
+
+        let Some(SpecTrace::GatewayApplication(steps)) = &only_result(&report).spec_trace else {
+            return Err(TestCaseError::fail(format!(
+                "seed {seed}: a fresh gateway plan must yield a gateway spec trace"
+            )));
+        };
+        let declares = steps
+            .iter()
+            .flat_map(|step| &step.effects)
+            .filter(|effect| matches!(effect, GatewayEffect::RouteDeclared))
+            .count();
+        prop_assert!(declares <= MAX_ROUTE_DECLARES, "seed {seed}: {declares} Route declares");
+
+        let generations: BTreeSet<u64> = steps
+            .iter()
+            .flat_map(|step| step.status.current.iter().chain(step.status.draining.iter()))
+            .copied()
+            .collect();
+        prop_assert!(
+            generations.len() <= MAX_APPLICATION_GENERATIONS,
+            "seed {seed}: generations {generations:?}"
+        );
+
+        let mut open = 0_i64;
+        for effect in steps.iter().flat_map(|step| &step.effects) {
+            match effect {
+                GatewayEffect::ConnectionOpened => open += 1,
+                GatewayEffect::ConnectionClosed { .. } => open -= 1,
+                _ => {}
+            }
+            prop_assert!(
+                (0..=MAX_RETAINED_CONNECTIONS).contains(&open),
+                "seed {seed}: {open} retained connections open"
+            );
+        }
+    }
+
+    /// Contract: the volume planners respect the spec's guards: a plan is dropped from validation
+    /// only when it holds an attack or an unmapped fault row; otherwise launches begin in mint
+    /// order (allocation ordinals 1, 2, 3, ...: the `WlStart` ordering guard) and a reclaimed
+    /// orphan is one whose VMM was accepted, survived a control-plane restart and was not killed
+    /// or lost to a node reboot (the `Reclaim` guard). Whether each `WlStart` found the earlier
+    /// allocations terminal is the apply-time guard re-check: a violated one makes `spec_trace`
+    /// `None`, which the first arm rejects for an on-spec plan. Oracle: the rows and the
+    /// `SpecTrace` of the replay, for any seed, over the three volume scenarios.
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+    fn the_volume_planners_respect_the_specs_launch_and_reclaim_guards(
+        seed in any::<u64>(),
+        index in 1..SPEC_SCENARIOS.len(),
+    ) {
+        let name = SPEC_SCENARIOS[index];
+        let dir = scratch();
+        let (path, table) = planned_table(dir.path(), seed, scenario(name));
+        let off_spec = rows(&table).iter().any(is_off_spec_row);
+        let report = replay_table(&path, &table);
+
+        let steps = match &only_result(&report).spec_trace {
+            None => {
+                prop_assert!(off_spec, "{name}/{seed}: a fresh on-spec plan lost its spec trace");
+                return Ok(());
+            }
+            Some(SpecTrace::NodeVolume(steps)) => steps,
+            Some(other) => {
+                return Err(TestCaseError::fail(format!("{name}/{seed}: wrong trace {other:?}")));
+            }
+        };
+
+        let mut launches = 0_u32;
+        let mut alive: BTreeSet<u32> = BTreeSet::new();
+        let mut orphans: BTreeSet<u32> = BTreeSet::new();
+        for effect in steps.iter().flat_map(|step| &step.effects) {
+            match effect {
+                VolumeEffect::LaunchBegun { alloc } => {
+                    launches += 1;
+                    prop_assert_eq!(*alloc, launches, "{}/{}: launches begin in mint order", name, seed);
+                }
+                VolumeEffect::VmmCreateAccepted { alloc } => {
+                    alive.insert(*alloc);
+                }
+                VolumeEffect::VmmKilled { alloc } => {
+                    alive.remove(alloc);
+                    orphans.remove(alloc);
+                }
+                VolumeEffect::ControlPlaneRestarted => orphans.extend(alive.iter().copied()),
+                VolumeEffect::NodeRebooted => {
+                    alive.clear();
+                    orphans.clear();
+                }
+                VolumeEffect::OrphanReclaimed { alloc } => {
+                    prop_assert!(
+                        orphans.remove(alloc),
+                        "{name}/{seed}: allocation {alloc} reclaimed without a surviving VMM"
+                    );
+                    alive.remove(alloc);
+                }
+                _ => {}
+            }
+        }
     }
 }

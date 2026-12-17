@@ -1,0 +1,1028 @@
+{
+  "roadmap": {
+    "project_id": "dst-seed-exploration",
+    "feature_id": "dst-seed-exploration",
+    "created_at": "2026-12-17T12:00:00Z",
+    "goal": "Make Overdrive DST explore timelines: one root seed drives schedule, faults and workload; sweeps, determinism checks, regression corpus, Quint trace validation; and workflow terminal persistence (ADR-0403..0407)",
+    "total_steps": 27,
+    "walking_skeleton_gate": "01-05",
+    "design_refs": [
+      "docs/feature/dst-seed-exploration/feature-delta.md",
+      "docs/feature/dst-seed-exploration/design/wave-decisions.md",
+      "docs/feature/dst-seed-exploration/distill/test-scenarios.md",
+      "docs/feature/dst-seed-exploration/distill/red-classification.md",
+      "docs/feature/dst-seed-exploration/distill/upstream-issues.md",
+      "docs/product/architecture/adr-0390-*.md .. adr-0407-*.md",
+      "specs/quint/workflow-terminal/README.md"
+    ],
+    "notes": [
+      "Paradigm: object-oriented Rust. Unit-level properties use proptest per .claude/rules/testing.md; acceptance tests are pre-authored by DISTILL. A step removes only the pending markers (#[should_panic] lines, one #![cfg(any())] with its marker) of the tests it names and never edits a test body. A body that is wrong or missing returns to the acceptance designer.",
+      "Implement to the design: add no public surface beyond feature-delta.md. Surface any gap as a blocker; never invent past it. Private structure is the crafter's.",
+      "Common gate for every step: activated tests GREEN on metal via `cargo xtask metal run -- ...` (foreground, no pipes); `cargo xtask conformance-lint` and `cargo xtask placement-lint` clean; clippy -D warnings on touched crates; every other default-lane test of touched crates stays green. Mutation testing is disabled for this project.",
+      "Phase 01 transition: while scenarios are being converted (01-05..01-08) an unconverted scenario keeps running through the existing evaluator path inside Harness::run; 01-08 deletes that path so no legacy run path remains (single cut).",
+      "Tests that iterate Invariant::ALL (dst_schedule, dst_replay) go GREEN only when every scenario is converted: they are activated in 01-08, or later where they need a fault class (03-x, 04-08, 05-01).",
+      "Workflow fault classes (#5, #30, #31, #33, #35: journal-fsync-failure and observation-write-failure) and their restart-based oracles are declared only in 04-08, because the restart-engine workload op and the engine's retry in place exist only then. The terminal-stability oracles (DST-1..DST-6) do not exist in the #33 and #35 evaluators until 04-08, so every earlier all-green gate stays green; 04-08 adds them together with the engine behaviour they check.",
+      "Phase 04 premise (design.md 'Ground the premise'): no production workflow is registered in `serve` today (WorkflowRegistry::new() is empty, crates/overdrive-control-plane/src/lib.rs). The engine contract changes of 04-02..04-06 are delivered under the user's 2026-12-11 ruling as an engine contract and are driven through WorkflowEngine::start in tests, not through serve + deploy. Only 04-01 (the redb adapter, constructed in node_adapters) and 04-07 (the workflow_engine shutdown stage in ServerHandle::shutdown) are production-reachable through serve.",
+      "Dead-code rule: every module lands called. Library modules (trace, shrink, spec_trace) are declared `pub mod` in lib.rs in the step that adds them; binary-private Quint modules (mapping, render, verdict) are merged with the step that wires them into dst.rs (05-02), so no step leaves an uncalled item under clippy -D warnings.",
+      "Exit-status obligation 10 (exit 0, 1 and 2 as a pure function of the sweep outcome) is covered by the dst binary's own tests through the 0/1/2 statuses (01-09, 02-02), not by a separate DISTILL test.",
+      "summary.json `twin_checks`: the design (feature-delta 'summary.json and artifacts') pins no such field, only the twin-mismatch failure kind; no step adds it. No DISTILL test is missing for it. Adding it would be a design decision, not a crafter's.",
+      "Steps tagged @sizing-review-needed (01-04, 01-08, 01-09, 04-02, 04-06, 05-02) are informational: the sizing is flagged for the orchestrator, not a cut or a deferral.",
+      "Open items to surface, not decide: (1) rand_chacha 0.3 workspace dependency needs user acknowledgement (upstream-issues P); (2) testing.md job J wording and the testing.md:7 turmoil line are the architect's or user's edit, not a crafter's: both are preconditions of 06-01's stale-wording search (the 01-09 search leaves them for that edit); (3) the dst_cli pending expected strings were not re-verified as the first failing assertion: verify when removing each marker.",
+      "Pending-RED drift: when a step implements a scaffold (e.g. `Harness::plan` in 01-05/01-08, `ScheduleFile::read` in 01-05), still-pending tests activated by LATER steps that expect that scaffold's panic text would start failing for a different reason. Route (a): immediately after such a step's COMMIT, the orchestrator dispatches the acceptance designer to re-pin each affected still-pending test's `expected` substring to its new semantic RED (the first assertion that now fails), without changing bodies; the crafter never edits test expectations. The step's gate ('other default-lane tests stay green') is checked after the re-pin."
+    ]
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "Seeded timeline foundation",
+      "description": "Build contract, fixed-epoch clock, catalogue split, trace digests, seed streams, paused timeline driver, all 19 scenarios converted, sweep CLI.",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Conformance-lint exemption for the dst binary",
+          "description": "Exempt the dst binary target's own modules from the quint-cli-oracle and spec-without-quint-connect rules (ADR-0402) so conformance-lint is green before any other step lands. The same constructs elsewhere still fire.",
+          "criteria": [
+            "conformance-lint passes on the tree, including the spec path literal in crates/overdrive-sim/src/bin/quint/render.rs.",
+            "The same Quint spawn or spec-path literal in any file outside the dst binary target still produces its finding.",
+            "The exemption covers only files of the dst binary target, not library modules or tests linked by nextest."
+          ],
+          "scenario": "U-20",
+          "test_file": "",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": [],
+          "estimate_hours": 3,
+          "verification": [
+            "cargo xtask metal run -- cargo xtask conformance-lint",
+            "cargo xtask metal run -- cargo nextest run -p xtask"
+          ],
+          "implementation_notes": "Infrastructure step; no DISTILL test. Extend the lint's own unit tests in xtask, for each of the two rules (quint-cli-oracle, spec-without-quint-connect), with a positive case that fires outside the dst binary, an exempt case inside it, and a negative case: the same construct in a non-exempt library module or test file of the same crate still fires. No new xtask subcommand.",
+          "files_to_modify": [
+            "xtask/src/conformance_lint.rs"
+          ]
+        },
+        {
+          "id": "01-02",
+          "name": "Build contract, fixed-epoch SimClock, ChaCha8 entropy",
+          "description": "Add the tokio_unstable rustflags and check-cfg entry (ADR-0391), the dst compile_error guard, tokio test-util, SimClock fixed epoch (no real time), SimEntropy on ChaCha8Rng, dead-seed removal, and remove turmoil.",
+          "criteria": [
+            "Two SimClocks built at different real times read the same wall clock.",
+            "The workspace builds with --cfg tokio_unstable on unix; bpf-build output and its bpfel target are unchanged and mold entries kept.",
+            "A dst build without the cfg fails to compile; clippy reports no unexpected_cfgs.",
+            "SimObservationStore::single_peer takes only a node id; the cluster builder's seed method and every turmoil dependency are gone.",
+            "SimEntropy stays deterministic under a fixed seed (existing sim_adapters_deterministic test GREEN)."
+          ],
+          "scenario": "S-clock",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_sim_clock.rs",
+          "scenario_name": "two_sim_clocks_built_at_different_real_times_read_the_same_wall_clock",
+          "scenario_ids": [
+            "two_sim_clocks_built_at_different_real_times_read_the_same_wall_clock"
+          ],
+          "dependencies": ["01-01"],
+          "estimate_hours": 6,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_sim_clock) | test(sim_adapters_deterministic) | test(sim_observation_single_peer)'",
+            "cargo xtask metal run -- cargo xtask bpf-build",
+            "cargo xtask metal run -- cargo clippy --workspace --all-targets --features integration-tests -- -D warnings"
+          ],
+          "implementation_notes": "Entry is target.'cfg(unix)'.rustflags, not build.rustflags (V-7). The monotonic Instant anchor stays but no trace renders it. Callers of single_peer and the builder seed migrate in the same commit. Run the D12 slice-1 stale-wording search for turmoil, StdRng and the Instant::now comments; turmoil wording also sits in comments outside overdrive-sim (overdrive-core traits/clock.rs, overdrive-host lib.rs and clock.rs, overdrive-worker vm_driver.rs) and in sim adapters/driver.rs, invariants/vm_reclamation.rs, lib.rs and harness.rs: fix them all in this commit, comments only outside the sim crate. Uses rand_chacha and sha2 workspace dependencies: surface the rand_chacha acknowledgement before landing.",
+          "files_to_modify": [
+            ".cargo/config.toml",
+            "Cargo.toml",
+            "crates/overdrive-sim/Cargo.toml",
+            "crates/overdrive-sim/src/adapters/clock.rs",
+            "crates/overdrive-sim/src/adapters/entropy.rs",
+            "crates/overdrive-sim/src/adapters/observation_store.rs",
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/adapters/driver.rs",
+            "crates/overdrive-sim/src/invariants/vm_reclamation.rs",
+            "crates/overdrive-core/src/traits/clock.rs",
+            "crates/overdrive-host/src/lib.rs",
+            "crates/overdrive-host/src/clock.rs",
+            "crates/overdrive-worker/src/vm_driver.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_sim_clock.rs"
+          ]
+        },
+        {
+          "id": "01-03",
+          "name": "Catalogue split: 19 timeline scenarios remain",
+          "description": "Remove 27 checks from the catalogue per ADR-0393: delete variant, ALL entry, canonical name, FromStr arm, dispatch arm and evaluator; fold #25, #37, #38 into their scenarios. Coverage is the named existing or destination tests.",
+          "criteria": [
+            "Invariant::ALL holds exactly the 19 timeline scenarios, no duplicates; Invariant::from_str rejects every removed name.",
+            "Each removed check's named coverage test exists and is GREEN; vacuous checks are deleted with no replacement.",
+            "Tests that name a removed evaluator are deleted or rewritten with it; no stub, shim or allow remains.",
+            "The three folded properties run inside #24 and #39, not as scenarios."
+          ],
+          "scenario": "S-catalogue",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_catalogue.rs",
+          "scenario_name": "the_catalogue_holds_exactly_the_nineteen_timeline_scenarios",
+          "scenario_ids": [
+            "the_catalogue_holds_exactly_the_nineteen_timeline_scenarios"
+          ],
+          "dependencies": ["01-02"],
+          "estimate_hours": 8,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-core -p overdrive-store-local -p overdrive-control-plane --features integration-tests -E 'test(maglev) | test(snapshot_roundtrip) | test(bulk_load) | test(eval_broker) | test(workflow_body_authored_terminal_projects_failed)'"
+          ],
+          "implementation_notes": "Disposition table: feature-delta 'Catalogue disposition' and test-scenarios section 7. Delete invariant_evaluators.rs, invariant_roundtrip.rs, acceptance/reconciler_invariants_pass.rs and the reverse_nat_lockstep test in sim_dataplane_reverse_nat_per_proto.rs with their evaluators. Destination tests are GREEN-guards that must stay green. harness_determinism.rs is rewritten in 01-05.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/mod.rs",
+            "crates/overdrive-sim/src/invariants/evaluators.rs",
+            "crates/overdrive-sim/src/invariants/backend_set_swap_atomic.rs",
+            "crates/overdrive-sim/src/invariants/maglev_deterministic.rs",
+            "crates/overdrive-sim/src/invariants/maglev_distribution.rs",
+            "crates/overdrive-sim/src/invariants/reverse_nat_lockstep.rs",
+            "crates/overdrive-sim/src/invariants/sanity_checks_fire.rs",
+            "crates/overdrive-sim/src/invariants/service_backend_keys_disjoint.rs",
+            "crates/overdrive-sim/src/invariants/service_map_hydrator.rs",
+            "crates/overdrive-sim/src/invariants/vm_reclamation.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/tests/invariant_evaluators.rs",
+            "crates/overdrive-sim/tests/invariant_roundtrip.rs",
+            "crates/overdrive-sim/tests/acceptance/reconciler_invariants_pass.rs",
+            "crates/overdrive-sim/tests/sim_dataplane_reverse_nat_per_proto.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_catalogue.rs"
+          ]
+        },
+        {
+          "id": "01-04",
+          "name": "Trace digests, twin diff and sensitivity gate",
+          "description": "Implement TraceDigest, full and semantic digests, first-divergence diff and the sensitivity gate as pure functions (ADR-0396), plus the InvariantResult digest fields.",
+          "criteria": [
+            "The full digest of a fixed trace equals the pinned golden 64-hex value; event times move the full digest only.",
+            "Driver events never enter the semantic digest; order, label, detail and the final-state event all do.",
+            "A differing event reports its index and both events; a trace that stops early diverges where it stops.",
+            "Exactly one distinct digest over at least 32 seeds is insensitive; two is sensitive; fewer than 32 is not evaluated.",
+            "A scenario whose planned rows differ across seeds but whose events do not fails the sensitivity gate: the gate counts distinct event digests, not distinct plans.",
+            "TraceDigest prints as 64 lowercase hex and parses back."
+          ],
+          "scenario": "S-trace",
+          "test_file": "crates/overdrive-sim/src/trace.rs",
+          "scenario_name": "the_full_digest_of_a_fixed_trace_is_the_pinned_golden",
+          "scenario_ids": [
+            "identical_traces_have_no_divergence",
+            "a_differing_event_is_reported_with_its_index_and_both_events",
+            "a_trace_that_stops_early_diverges_where_it_stops",
+            "the_full_digest_of_a_fixed_trace_is_the_pinned_golden",
+            "event_times_move_the_full_digest_but_not_the_semantic_digest",
+            "driver_events_do_not_enter_the_semantic_digest",
+            "the_semantic_digest_depends_on_order_label_detail_and_the_final_state",
+            "one_distinct_digest_over_thirty_two_seeds_is_insensitive",
+            "two_distinct_digests_over_thirty_two_seeds_is_sensitive",
+            "fewer_than_thirty_two_seeds_is_not_evaluated",
+            "a_scenario_whose_rows_move_but_whose_events_do_not_fails_the_sensitivity_gate",
+            "a_trace_digest_prints_as_sixty_four_lowercase_hex_characters_and_parses_back"
+          ],
+          "dependencies": ["01-02"],
+          "estimate_hours": 4,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --lib -E 'test(trace::)'"
+          ],
+          "implementation_notes": "@sizing-review-needed (informational): eleven-plus pure behaviours in one module. Pure module, in-crate tests. The module is declared `pub mod trace` in lib.rs when it lands and its items are `pub`, so nothing is dead code under clippy -D warnings before 01-05 consumes it. Digest byte layout: at_ns_le8, len_le4 label, len_le4 detail. Events record owner status and owner and driven-port effects only, never scheduler-internal events, pids, paths or Instants. Crate-root re-exports are added in 01-05 where first consumed.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/trace.rs",
+            "crates/overdrive-sim/src/lib.rs"
+          ]
+        },
+        {
+          "id": "01-05",
+          "name": "Seed streams, paused timeline driver and the one-seed walking skeleton",
+          "description": "Add RootSeed, per-scenario draw streams, ScheduleFile write/read, Harness::plan/run/replay on a paused current_thread runtime with the settle rule and rng_seed, proven on the cluster scenario, and the dst --seed path with twin check, output.log and summary.json.",
+          "criteria": [
+            "dst --seed 42 --only sim-observation-lww-converges prints 'seed: 42' first, a 64-hex full digest on the result line, mirrors output.log, and exits 0.",
+            "summary.json keeps seed, git_sha, toolchain, invariants[], failures[], wall_clock_ms and carries no failure fields on a green run.",
+            "A missing schedule file and an unparseable one are distinct errors carrying the path; writing to a directory path is Io carrying the path.",
+            "Two runs of one seed on independent runtimes give equal full digests (twin check)."
+          ],
+          "scenario": "WS-1",
+          "test_file": "crates/overdrive-sim/tests/integration/dst_cli.rs",
+          "scenario_name": "walking_skeleton_a_developer_runs_one_seed_and_gets_a_trace_digest_per_scenario",
+          "scenario_ids": [
+            "walking_skeleton_a_developer_runs_one_seed_and_gets_a_trace_digest_per_scenario",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::a_missing_file_and_an_unparseable_file_are_distinct_errors_that_name_the_path",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::writing_to_a_path_that_is_a_directory_is_an_io_error_carrying_the_path"
+          ],
+          "dependencies": ["01-03", "01-04"],
+          "estimate_hours": 10,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(walking_skeleton) | test(a_missing_file_and_an_unparseable_file) | test(writing_to_a_path_that_is_a_directory)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 42 --only sim-observation-lww-converges"
+          ],
+          "implementation_notes": "Contracts: feature-delta 'Seed streams', 'Timeline driver', 'Schedule file', 'Trace digests'. Settle after every clock advance and row apply; rng_seed line behind cfg(tokio_unstable); no tokio timer other than the settle. The shared three-host build is removed. Rewrite harness_determinism.rs for Harness::run(RootSeed). Public re-exports per feature-delta. ScheduleFile::read here accepts valid files; strictness lands in 02-01. Other unconverted scenarios keep the legacy path until 01-08. Pending-RED drift (see roadmap note): this step removes the Harness::plan and ScheduleFile::read scaffold panics; after COMMIT the acceptance designer re-pins the `expected` substring of every still-pending test that expected those panics.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/seed.rs",
+            "crates/overdrive-sim/src/schedule.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/invariants/evaluators.rs",
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/Cargo.toml",
+            "crates/overdrive-sim/tests/harness_determinism.rs",
+            "crates/overdrive-sim/tests/integration/dst_cli.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs"
+          ]
+        },
+        {
+          "id": "01-06",
+          "name": "Timeline scenarios: scan reconcilers and hydrators (#24, #26-#29, #36, #39)",
+          "description": "Convert seven scenarios to schedule rows with workload planners, scenario-global trace sinks, final-state events and logical-clock ticks; #24 reads Instant no more and #28/#29 hold a concrete SimDriver.",
+          "criteria": [
+            "dst --seed N --only X passes with a twin-identical full digest for each of the seven scenarios.",
+            "No event detail carries a pid, path, Instant or map-order text (a twin run of each scenario yields an equal full digest).",
+            "#24 reads its tick from the logical clock; #28 and #29 compose exit_observer and a concrete SimDriver.",
+            "Existing tests of these scenarios (terminal_contention, exit_event_observable_outcome, workload_gc_absent_intent) stay GREEN."
+          ],
+          "scenario": "S-conv-a",
+          "test_file": "crates/overdrive-sim/tests/acceptance/terminal_contention.rs",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["01-05"],
+          "estimate_hours": 10,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(terminal_contention) | test(exit_event_observable_outcome) | test(workload_gc_absent_intent) | test(vm_reclamation) | test(hydration)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only hydrator-eventually-converges",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only exit-event-observable-outcome",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only terminal-contention-converges",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only workload-gc-orphan-converges",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only workload-gc-resubmit-creates-fresh",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only svid-running-set-holds-valid-svid",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only vm-reclamation-converges"
+          ],
+          "implementation_notes": "No DISTILL test is activated here: the all-scenario tests need every scenario converted (01-08). Each scenario ends with a final-state event of ordered collections; that is not asserted here (no oracle at this step): the semantic-trace non-emptiness check of 01-08 and the sensitivity gate of 01-09 are what would expose a scenario that emits nothing seed-dependent. Each --only run above prints a twin-identical full digest. Stale-wording fixes of D12 slice 1 for Instant::now comments in these files. Row types are closed enums; fault ops arrive in phase 03.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/service_map_hydrator.rs",
+            "crates/overdrive-sim/src/invariants/exit_event_observable_outcome.rs",
+            "crates/overdrive-sim/src/invariants/terminal_contention.rs",
+            "crates/overdrive-sim/src/invariants/workload_gc_absent_intent.rs",
+            "crates/overdrive-sim/src/invariants/svid_running_set.rs",
+            "crates/overdrive-sim/src/invariants/vm_reclamation.rs",
+            "crates/overdrive-sim/src/harness.rs"
+          ]
+        },
+        {
+          "id": "01-07",
+          "name": "Timeline scenarios: workflow and view-store (#5, #18, #30, #31, #33, #35)",
+          "description": "Convert six scenarios to timeline form; #33 and #35 draw journal_landing_seed from the faults stream and build SimJournalStore with landing; #5, #30 and #31 build it with landing off.",
+          "criteria": [
+            "dst --seed N --only X passes with a twin-identical full digest for each of the six scenarios.",
+            "Only #33 and #35 carry a journal_landing_seed draw; the others write no such key.",
+            "Replay-equivalence tests (provision-record, signal, sleep) stay GREEN.",
+            "No scenario awaits join_all while a journal fault is armed."
+          ],
+          "scenario": "S-conv-b",
+          "test_file": "crates/overdrive-sim/tests/acceptance/replay_equivalence_provision_record_invariant.rs",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["01-05"],
+          "estimate_hours": 8,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(workflow_) | test(replay_equivalence) | test(sim_view_store)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only replay-equivalence-provision-record",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only write-through-ordering",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only workflow-journal-write-ordering",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only workflow-exactly-once-effect-on-resume",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only workflow-budget-exhaustion-mints-terminal",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only workflow-per-step-retry-policy-governs-redrive"
+          ],
+          "implementation_notes": "Each scenario ends with a final-state event, not separately asserted here (see 01-06). Keep the existing evaluators' assertions in this step; the journal-fsync-failure class and the terminal-stability oracles come in 04-08. The control-plane JournalCursorHandle::new callers here migrate in 04-02.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/evaluators.rs",
+            "crates/overdrive-sim/src/harness.rs"
+          ]
+        },
+        {
+          "id": "01-08",
+          "name": "Timeline scenarios: gateway and volume (#42-#46); legacy path removed",
+          "description": "Convert the five gateway and volume scenarios to timeline form, delete the legacy evaluator run path, and complete plan/draw/replay across all 19 scenarios.",
+          "criteria": [
+            "Every scenario of Invariant::ALL plans, replays from the plan and from its written file with equal full and semantic digests and a non-empty semantic trace.",
+            "Planning is a pure function of seed and scenario; distinct scenarios never share a draw stream; draws differ across seeds.",
+            "A plan names scenario, per-seed RootSeed and every draw as decimal strings; gossip_delay_ms is drawn from 10..=100 ms for the cluster scenario only.",
+            "The design's pinned workload ops (write, launch, attack-concurrent-launch) appear; a schedule round-trips write, read, write byte-equal.",
+            "The gateway scenario no longer packs a digest into cause."
+          ],
+          "scenario": "S-conv-c",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_replay.rs",
+          "scenario_name": "every_scenario_replays_green_and_deterministically_with_a_seed_shaped_trace",
+          "scenario_ids": [
+            "every_scenario_replays_green_and_deterministically_with_a_seed_shaped_trace",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::planning_is_a_pure_function_of_the_seed_and_the_scenario",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::two_scenarios_never_share_a_draw_stream",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::each_scenario_draws_different_values_under_different_seeds",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::a_planned_schedule_names_its_scenario_seed_and_every_run_time_draw",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::the_cluster_scenario_draws_its_gossip_delay_from_the_declared_range",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::a_schedule_file_round_trips_for_any_seed_and_scenario",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::the_workload_ops_the_design_names_appear_in_their_scenarios"
+          ],
+          "dependencies": ["01-06", "01-07"],
+          "estimate_hours": 10,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(dst_replay) | test(dst_schedule) | test(volume_launch) | test(gateway_application)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 7 --only volume-single-writer"
+          ],
+          "implementation_notes": "@sizing-review-needed (informational): five scenario conversions plus the legacy-path deletion and eight schedule tests. Fix RecordingVmm::create's claim leak on Err only in 03-04 where the class is armed. Delete the legacy per-scenario evaluator entry point and the u64 Harness::run path here. Volume and gateway worlds are guest-free sim worlds; spec_trace stays None until 05-01. Update volume_launch.rs:25-27 wording (D12 slice 2). Pending-RED drift (see roadmap note): completing Harness::plan removes its remaining scaffold panic; after COMMIT the acceptance designer re-pins the `expected` substring of every still-pending test that expected it.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/volume_launch.rs",
+            "crates/overdrive-sim/src/invariants/gateway_application.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/schedule.rs",
+            "crates/overdrive-sim/src/seed.rs"
+          ]
+        },
+        {
+          "id": "01-09",
+          "name": "Sweep command surface: seeds, budget, only, twin and sensitivity gates",
+          "description": "Complete the dst command per ADR-0397: --seeds, --budget, --jobs, --only value parser, --twin-every, --validate-every (0 off), sweep root seed, sensitivity gate, exit statuses, summary.json additions and failure blocks.",
+          "criteria": [
+            "A sweep prints 'sweep root seed: R' first, names the seed on every result line, and writes sweep_root_seed, seeds_run and scenarios[].distinct_traces.",
+            "A budgeted sweep finishes the seed in flight and runs at least one seed; an unknown or removed --only name is clap exit 2 with no seed line.",
+            "Every default-catalogue run with --validate-every 0 is green within the wall-clock budget and needs no quint binary.",
+            "One seed prints one full digest in every process; another seed prints another.",
+            "Twin mismatch and insensitive scenarios exit 1 with the kinds in summary.json."
+          ],
+          "scenario": "S-cli",
+          "test_file": "crates/overdrive-sim/tests/integration/dst_cli.rs",
+          "scenario_name": "a_sweep_prints_its_root_seed_first_and_reports_the_traces_it_saw",
+          "scenario_ids": [
+            "a_sweep_prints_its_root_seed_first_and_reports_the_traces_it_saw",
+            "a_budgeted_sweep_runs_at_least_one_seed",
+            "sad_an_unknown_or_removed_scenario_name_is_a_usage_error",
+            "validate_every_zero_runs_a_spec_covered_scenario_without_quint",
+            "crates/overdrive-sim/tests/integration/dst_harness_smoke.rs::dst_with_fixed_seed_exits_zero_and_writes_artifacts",
+            "crates/overdrive-sim/tests/integration/dst_harness_smoke.rs::first_line_of_stdout_names_the_seed_when_random",
+            "crates/overdrive-sim/tests/integration/dst_clean_clone_green.rs::default_catalogue_is_green_within_wall_clock_budget",
+            "crates/overdrive-sim/tests/integration/dst_seeded_reproduction.rs::one_seed_prints_one_full_digest_in_every_process_and_another_seed_prints_another"
+          ],
+          "dependencies": ["01-08"],
+          "estimate_hours": 10,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'binary(integration)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 8 --validate-every 0"
+          ],
+          "implementation_notes": "@sizing-review-needed (informational): the whole command surface plus eight binary tests. Exit status is a pure function of the sweep outcome, asserted in the binary's own test module (obligation 10: statuses 0, 1 and 2). Bare cargo dst runs one fresh seed from OS entropy; OVERDRIVE_DST_SEED and --nodes do not exist. Verify each pending expected string is the first failing assertion, not the missing flag. Run the D12 slice-1 stale-wording search (testing.md:7 turmoil line is the user's or architect's edit). Quint validation itself arrives in phase 05; --validate-every N>=1 is accepted here.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/tests/integration/dst_cli.rs",
+            "crates/overdrive-sim/tests/integration/dst_harness_smoke.rs",
+            "crates/overdrive-sim/tests/integration/dst_clean_clone_green.rs",
+            "crates/overdrive-sim/tests/integration/dst_seeded_reproduction.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Typed schedule files, corpus and shrink",
+      "description": "Strict persisted schedules, the replay command and failure files, the regression corpus walk, and the shrinker.",
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "Strict schedule file reading",
+          "description": "ScheduleFile::read deserialises the whole table into the scenario's own file type: unknown op, unknown or missing key, non-decimal seed, unknown invariant or removed variant is a Parse error carrying the path. No lenient mode.",
+          "criteria": [
+            "Each malformed row of the DISTILL table is a Parse error naming the path, after the unmodified plan proves to parse.",
+            "A corpus entry with a row op that no longer exists is rejected with its path.",
+            "Seeds above i64::MAX survive write and read as decimal strings."
+          ],
+          "scenario": "S-sched-strict",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_schedule.rs",
+          "scenario_name": "a_malformed_schedule_is_a_parse_error_that_names_its_path",
+          "scenario_ids": [
+            "a_malformed_schedule_is_a_parse_error_that_names_its_path",
+            "crates/overdrive-sim/tests/acceptance/dst_corpus.rs::an_entry_with_a_row_op_that_no_longer_exists_is_rejected_with_its_path"
+          ],
+          "dependencies": ["01-09"],
+          "estimate_hours": 4,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(a_malformed_schedule) | test(an_entry_with_a_row_op)'"
+          ],
+          "implementation_notes": "deny_unknown_fields on rows, [draws] and the file; internally tagged row enum on op; the reader reads invariant first then deserialises the whole table. No type-erased row, no flatten. Pending-RED drift (see roadmap note): strict ScheduleFile::read replaces the lenient reader; after COMMIT the acceptance designer re-pins any still-pending test whose `expected` text depended on the old read behaviour.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/schedule.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_corpus.rs"
+          ]
+        },
+        {
+          "id": "02-02",
+          "name": "Replay command, failure files and corpus walk",
+          "description": "Add dst --replay, failure files under target/dst/failures, the corpus-first sweep replay, and the default-lane corpus test over crates/overdrive-sim/dst-corpus.",
+          "criteria": [
+            "A plan written by the library and replayed by the binary prints the digest of the seed run.",
+            "A replay of an unreadable or unparseable file exits 1 with a schedule-file failure and a reproduce line.",
+            "Every corpus entry replays green and its report names the scenario of its directory; a planned entry placed in its directory replays green.",
+            "A replay that fails a scenario check exits 1 and keeps the summary.json fields CI parses (seed, invariant, tick, host, reproduce, failing_invariant, cause).",
+            "A sweep replays the corpus first and prints 'corpus: <path> ok|FAILED'."
+          ],
+          "scenario": "S-replay",
+          "test_file": "crates/overdrive-sim/tests/integration/dst_cli.rs",
+          "scenario_name": "a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run",
+          "scenario_ids": [
+            "a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run",
+            "sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_schedule_file_failure",
+            "sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fields_ci_parses",
+            "crates/overdrive-sim/tests/acceptance/dst_corpus.rs::every_corpus_entry_replays_green_and_belongs_to_a_catalogue_scenario",
+            "crates/overdrive-sim/tests/acceptance/dst_corpus.rs::a_planned_entry_in_its_scenarios_directory_replays_green"
+          ],
+          "dependencies": ["02-01"],
+          "estimate_hours": 6,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(dst_corpus) | test(a_planned_schedule_replayed) | test(sad_a_replay)'"
+          ],
+          "implementation_notes": "The failing-check replay test relies on --replay here and the strict reads of 02-01. --replay conflicts with --seed, --seeds, --budget and --only. The corpus always runs in full and never validates a Quint trace in nextest. Promotion is manual; no corpus entry is added by this step.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/schedule.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_corpus.rs",
+            "crates/overdrive-sim/tests/integration/dst_cli.rs"
+          ]
+        },
+        {
+          "id": "02-03",
+          "name": "Shrink failing schedules",
+          "description": "Implement the pure shrinker over a schedule and an oracle (ADR-0399) and run it on a failing seed after the fresh-seed budget, writing the shrunk file with the original seed.",
+          "criteria": [
+            "A schedule no row can be removed from is returned unchanged.",
+            "With an oracle failing only while two named rows are present, the shrinker returns exactly those rows in order plus heal; heal is never removed.",
+            "Shrinking terminates within rows times passes oracle calls.",
+            "A failing seed writes target/dst/failures/<invariant>-<seed>.toml and the failure block names failure_file."
+          ],
+          "scenario": "S-shrink",
+          "test_file": "crates/overdrive-sim/src/shrink.rs",
+          "scenario_name": "shrinking_returns_exactly_the_needed_rows_in_schedule_order",
+          "scenario_ids": [
+            "a_schedule_no_row_can_be_removed_from_is_returned_unchanged",
+            "shrinking_returns_exactly_the_needed_rows_in_schedule_order"
+          ],
+          "dependencies": ["02-02"],
+          "estimate_hours": 4,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --lib -E 'test(shrink::)'"
+          ],
+          "implementation_notes": "Shrink runs only on failure. A twin mismatch or insensitive scenario writes no schedule file. The Quint-rejection oracle arrives in 05-02. The module is `pub mod shrink` in lib.rs and called from dst.rs in this step.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/shrink.rs",
+            "crates/overdrive-sim/src/bin/dst.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "03",
+      "name": "Swarm faults, heal and liveness",
+      "description": "Fault vocabulary, planner swarm and heal row, gossip hooks, clearing hooks, and fault classes extended into scenarios.",
+      "steps": [
+        {
+          "id": "03-01",
+          "name": "Gossip hooks, planner swarm and heal for the cluster scenario",
+          "description": "Add lose_pending, reorder_pending, stall, unstall and heal_all to SimObservationCluster; implement the FaultClass vocabulary, planner swarm rules 1-6, 10 and 11, the heal row and heal-phase liveness for #4.",
+          "criteria": [
+            "lose_pending withholds the oldest pending deliveries on the named link only until heal_all re-offers them in original order.",
+            "reorder_pending reverses the window on the named link only; a window of one and an empty link change nothing.",
+            "A stalled node applies and emits nothing, keeps local writes, and flushes in order on unstall.",
+            "After heal_all and a drain every peer holds the LWW merge of every write, for any fault sequence.",
+            "Removing the heal row from a persistent partition fails liveness; removing a loss or reorder row changes the semantic digest."
+          ],
+          "scenario": "S-gossip",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_sim_hooks.rs",
+          "scenario_name": "losing_pending_deliveries_withholds_the_oldest_on_the_named_link_until_heal_all",
+          "scenario_ids": [
+            "losing_pending_deliveries_withholds_the_oldest_on_the_named_link_until_heal_all",
+            "reordering_pending_deliveries_reverses_the_window_on_the_named_link_only",
+            "a_stalled_node_applies_and_emits_nothing_but_keeps_its_local_writes",
+            "after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_every_write",
+            "crates/overdrive-sim/tests/acceptance/dst_replay.rs::removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check",
+            "crates/overdrive-sim/tests/acceptance/dst_replay.rs::the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes"
+          ],
+          "dependencies": ["02-03"],
+          "estimate_hours": 10,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_sim_hooks) | test(sim_observation_gossip) | test(sim_observation_lww) | test(removing_the_heal_row) | test(the_gossip_loss_and_reorder)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 32 --only sim-observation-lww-converges --validate-every 0"
+          ],
+          "implementation_notes": "Row ops fault-gossip-partition, -loss, -reorder, -stall are pinned. Loss and reorder rows are placed immediately after a write on the same link at the same at_ms; unplaceable rows are dropped. FaultClass::ALL is the one enumeration and the planner match has no wildcard. Existing sim_observation_gossip* tests must stay green. Heal and fault planning is generic in the harness, not per scenario.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/adapters/observation_store.rs",
+            "crates/overdrive-sim/src/fault_class.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/schedule.rs",
+            "crates/overdrive-sim/src/invariants/evaluators.rs"
+          ]
+        },
+        {
+          "id": "03-02",
+          "name": "Fault classes for the scan reconcilers and hydrators with clearing hooks",
+          "description": "Extend #24, #26-#29, #36 and #39 with their declared classes and owner-promised oracles; add clear_alloc_status_rows_failures, clear_probe_fault, clear_scripted_failures and clear_update_service_failures.",
+          "criteria": [
+            "Each scenario declares exactly the classes in the DESIGN table and its oracle holds on every tick and after heal, citing the owner contract.",
+            "Each clearing hook restores the adapter to its behaviour before the matching injection.",
+            "Liveness holds after a wall-clock step back smaller than the SVID threshold, with max_back declared per scenario.",
+            "#24 replaces its fixture write-back with SimDataplane; #39 observes apply errors instead of discarding them."
+          ],
+          "scenario": "S-faults-a",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_replay.rs",
+          "scenario_name": "liveness_holds_after_a_wall_clock_step_back",
+          "scenario_ids": [
+            "liveness_holds_after_a_wall_clock_step_back",
+            "crates/overdrive-sim/tests/acceptance/dst_sim_hooks.rs::clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_updates"
+          ],
+          "dependencies": ["03-01"],
+          "estimate_hours": 12,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(liveness_holds_after_a_wall_clock_step_back) | test(clearing_update_failures) | test(terminal_contention) | test(exit_event) | test(sim_dataplane)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every 0"
+          ],
+          "implementation_notes": "Class drops are ruled: no driver-exit in #28/#29, no probe fault in #39, no wall-step in #28/#35, no start-rejection in #26. The clear_update_service_failures hook contract is pinned by dst_sim_hooks.rs::clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_updates; remove only its pending marker. Remaining fault rows planned only from declared classes.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/adapters/observation_store.rs",
+            "crates/overdrive-sim/src/adapters/vm_host_state.rs",
+            "crates/overdrive-sim/src/adapters/dataplane.rs",
+            "crates/overdrive-sim/src/invariants/service_map_hydrator.rs",
+            "crates/overdrive-sim/src/invariants/exit_event_observable_outcome.rs",
+            "crates/overdrive-sim/src/invariants/terminal_contention.rs",
+            "crates/overdrive-sim/src/invariants/workload_gc_absent_intent.rs",
+            "crates/overdrive-sim/src/invariants/svid_running_set.rs",
+            "crates/overdrive-sim/src/invariants/vm_reclamation.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_sim_hooks.rs"
+          ]
+        },
+        {
+          "id": "03-03",
+          "name": "Fault class for the view-store scenario (view-store fsync)",
+          "description": "Extend #18 (write-through-ordering) with view-store-fsync-failure. The workflow scenarios' fault classes and restart-based oracles need restart-engine and move to 04-08.",
+          "criteria": [
+            "#18: a failed write_through persists nothing; bulk_load returns the last successful view and the next write after heal succeeds.",
+            "dst --seeds 32 --only write-through-ordering is green and sensitive."
+          ],
+          "scenario": "S-faults-b",
+          "test_file": "",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["03-01"],
+          "estimate_hours": 3,
+          "verification": [
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 32 --only write-through-ordering --validate-every 0",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(sim_view_store) | test(view_store)'"
+          ],
+          "implementation_notes": "No DISTILL test; behaviour is observed through cargo dst. The workflow scenarios (#5, #30, #31, #33, #35) declare no fault class until 04-08, which adds observation-write-failure, journal-fsync-failure, restart-engine and the republish-after-heal oracle together (the republish needs a restart, which exists only there).",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/evaluators.rs",
+            "crates/overdrive-sim/src/harness.rs"
+          ]
+        },
+        {
+          "id": "03-04",
+          "name": "Fault classes for gateway and volume scenarios (#42-#46)",
+          "description": "Extend #42 and #43 with gateway-fault (#42, #43 add SimGatewayConnectDataplane::fail_next) and #44-#46 with vmm-fault and volume-backing-fault; add SimVmm::clear_create_failure and fix the recording VMM claim leak first.",
+          "criteria": [
+            "RecordingVmm::create releases its claim on Err before fault-vmm-create-failure is armed; #46 reports no false violation.",
+            "A failed candidate is never promoted and a stale completion never promotes; shutdown returns a typed report with is_clean() false under a cleanup fault.",
+            "#44 shows at most one VMM and no launch while the claim is held; #45 one volume and device; #46 no claim-held start failure inside the bound.",
+            "clear_create_failure empties the slot whichever inject form armed it."
+          ],
+          "scenario": "S-faults-c",
+          "test_file": "crates/overdrive-sim/tests/acceptance/volume_launch_invariants.rs",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["03-01"],
+          "estimate_hours": 10,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(volume_launch) | test(sim_volume_backing) | test(sim_stuck_vm)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 32 --only volume-no-drain-failure-charges-budget --validate-every 0"
+          ],
+          "implementation_notes": "Existing volume and gateway tests stay green. The persistent confinement and persistent-create forms are not part of any class. No transport-partition class exists. Guest-placed gateway tests need guest-kit-prepare and are environmental.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/adapters/vmm.rs",
+            "crates/overdrive-sim/src/adapters/gateway.rs",
+            "crates/overdrive-sim/src/invariants/volume_launch.rs",
+            "crates/overdrive-sim/src/invariants/gateway_application.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "04",
+      "name": "Workflow terminal persistence",
+      "description": "Redb recovery, retry in place, idempotent retry, claim before load, publish after durable, shutdown stage, and the DST oracle (ADR-0403..0407).",
+      "steps": [
+        {
+          "id": "04-01",
+          "name": "Journal error classes and redb drop-and-lazy-reopen",
+          "description": "Classify JournalStoreError per the port contract (Io retryable; Encode, Decode, Unusable deterministic) and give RedbJournalStore::open and a pub(crate) open_with factory; a retryable redb failure drops the database and the next call reopens lazily (ADR-0406).",
+          "criteria": [
+            "A failed storage call returns retryable Io; the next call succeeds and every earlier entry survives.",
+            "A persistent fault fails every call with Io and never a database-already-open conflict; after heal load_journal holds the committed entries.",
+            "A file that is not a redb file is Unusable and is not retried.",
+            "A failed open in node_adapters surfaces through a dedicated ControlPlaneError variant, never internal()."
+          ],
+          "scenario": "S-redb",
+          "test_file": "crates/overdrive-control-plane/src/journal/redb_recovery_tests.rs",
+          "scenario_name": "a_failed_storage_call_returns_a_retryable_io_error_and_the_next_call_succeeds",
+          "scenario_ids": [
+            "a_failed_storage_call_returns_a_retryable_io_error_and_the_next_call_succeeds",
+            "a_persistent_fault_fails_every_call_with_io_until_the_disk_heals",
+            "a_file_that_is_not_a_redb_file_is_refused_as_unusable_and_not_retried"
+          ],
+          "dependencies": ["01-02"],
+          "estimate_hours": 8,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(redb_recovery)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(journal)'"
+          ],
+          "implementation_notes": "One parking_lot::Mutex slot owning the Database; every operation runs inside one spawn_blocking closure; no drop for deterministic errors; the redb classifying match ends in a catch-all to Unusable. Migrate new(Arc<Database>) callers (node_adapters.rs, the lib.rs test helper, three integration tests) and correct the stale shared-handle module doc. The failing backend enters only through the pub(crate) factory.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/journal/mod.rs",
+            "crates/overdrive-control-plane/src/journal/redb.rs",
+            "crates/overdrive-control-plane/src/journal/redb_recovery_tests.rs",
+            "crates/overdrive-control-plane/src/node_adapters.rs",
+            "crates/overdrive-control-plane/src/error.rs",
+            "crates/overdrive-control-plane/src/lib.rs"
+          ]
+        },
+        {
+          "id": "04-02",
+          "name": "Retry journal appends and reloads in place",
+          "description": "Every ctx-op and RetryAttempted append and every re-drive reload retries in place with the claim held: 1 s doubling to 60 s, jittered from a retry-private entropy stream, on the injected Clock, via JournalRetryEnv (ADR-0404).",
+          "criteria": [
+            "A failed step append, a failed re-drive reload and a failed RetryAttempted append each keep the instance live and reach no infrastructure terminal.",
+            "The wait doubles from 1 s to a 60 s cap with no attempt limit, is jittered inside its window, and restarts at 1 s for the next append.",
+            "Retries never change the randomness the body sees.",
+            "Re-baselined: a failed step record or ActionEmitted record is retried in place and the body does not advance."
+          ],
+          "scenario": "S-retry",
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs",
+          "scenario_name": "a_failed_step_append_parks_the_body_and_is_retried_in_place_without_an_infrastructure_terminal",
+          "scenario_ids": [
+            "a_failed_step_append_parks_the_body_and_is_retried_in_place_without_an_infrastructure_terminal",
+            "a_failed_re_drive_reload_is_retried_in_place_and_decides_no_status",
+            "a_failed_retry_attempt_record_is_retried_in_place_and_the_re_drive_goes_ahead",
+            "the_retry_wait_doubles_is_capped_and_is_jittered_within_its_window",
+            "the_retry_wait_starts_again_at_one_second_for_the_next_append",
+            "retries_never_change_the_randomness_the_body_sees",
+            "crates/overdrive-sim/tests/acceptance/workflow_journal_write_ordering.rs::a_failed_step_record_is_retried_in_place_and_the_body_does_not_advance",
+            "crates/overdrive-sim/tests/acceptance/workflow_emit_action_at_least_once_on_failed_record.rs::a_send_whose_action_emitted_record_fails_re_emits_on_resume"
+          ],
+          "dependencies": ["04-01", "01-07"],
+          "estimate_hours": 12,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'test(workflow_journal_append_retry)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(workflow_)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-core -p overdrive-control-plane --features integration-tests -E 'test(workflow)'"
+          ],
+          "implementation_notes": "@sizing-review-needed (informational): engine contract change plus constructor migration across crates. JournalRetryEnv { clock, entropy, shutdown } is the final parameter of both JournalCursorHandle constructors; the 3-argument new is deleted and its callers (replay-equivalence harness, evaluators #5 and #31, older engine tests) migrate in the same commit. The deterministic append failures (Encode, Decode, Unusable) still end Failed { Explicit }. Rewrite the rustdoc contract of JournalCursor::record_* and JournalStore::{append, load_journal}. Rewrite evaluate_workflow_journal_write_ordering with the engine change.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/workflow_runtime/mod.rs",
+            "crates/overdrive-control-plane/src/journal/mod.rs",
+            "crates/overdrive-core/src/workflow/mod.rs",
+            "crates/overdrive-sim/src/invariants/evaluators.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs",
+            "crates/overdrive-sim/tests/acceptance/workflow_journal_write_ordering.rs",
+            "crates/overdrive-sim/tests/acceptance/workflow_emit_action_at_least_once_on_failed_record.rs"
+          ]
+        },
+        {
+          "id": "04-03",
+          "name": "Retry error event and the retry budget exclusion",
+          "description": "Emit the pinned workflow.journal.retry_failed error event on the first failure and at most once per 60 s per instance; exclude retry wait from max_duration and from attempt budgets (P8); keep deterministic failures terminal.",
+          "criteria": [
+            "The first failure logs workflow_id, correlation, entry_kind, attempt 1, elapsed_ms 0, journal_file and error; a failed reload logs entry_kind reload.",
+            "The event is rate-limited to once per 60 s of clock time per instance.",
+            "A long journal outage between attempts does not exhaust max_duration, max_attempts or the step's retry policy.",
+            "Deterministic failures at the ctx-op append, RetryAttempted append and reload each end Failed { Explicit } without a retry."
+          ],
+          "scenario": "S-retry-events",
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs",
+          "scenario_name": "the_first_append_failure_is_logged_with_the_pinned_structured_fields",
+          "scenario_ids": [
+            "the_first_append_failure_is_logged_with_the_pinned_structured_fields",
+            "a_failed_re_drive_reload_is_logged_with_the_reload_entry_kind",
+            "the_append_failure_event_is_rate_limited_to_once_a_minute_per_instance",
+            "a_long_journal_outage_between_attempts_does_not_exhaust_the_step_budget"
+          ],
+          "dependencies": ["04-02"],
+          "estimate_hours": 6,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'test(workflow_journal_append_retry)'"
+          ],
+          "implementation_notes": "tracing::error with name workflow.journal.retry_failed and target overdrive::workflow_engine; entry_kind from an as_str label enum (rust.md). The message gives no free-space advice. The gate's elapsed is wall time since the retry-window start less accumulated retry wait; the accumulator is in memory.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/workflow_runtime/mod.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs"
+          ]
+        },
+        {
+          "id": "04-04",
+          "name": "Idempotent append retry by journal length",
+          "description": "Track one entry count per instance; after a retryable append error and before each re-attempt reload the journal: length p appends again, p+1 is success, any other length is unreachable (ADR-0407). The reload retries the same way. The Terminal-append cases of the same mechanism land in 04-06 with the publish gate.",
+          "criteria": [
+            "A step append that failed but landed is success on retry with exactly one entry; one that did not land is appended once."
+          ],
+          "scenario": "S-idem",
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workflow_append_retry_is_idempotent.rs",
+          "scenario_name": "a_failed_step_append_that_landed_is_success_on_retry_with_exactly_one_entry",
+          "scenario_ids": [
+            "a_failed_step_append_that_landed_is_success_on_retry_with_exactly_one_entry",
+            "a_failed_step_append_that_did_not_land_is_appended_once_on_retry"
+          ],
+          "dependencies": ["04-02"],
+          "estimate_hours": 4,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'test(a_failed_step_append_that_landed) | test(a_failed_step_append_that_did_not_land)'"
+          ],
+          "implementation_notes": "The two Terminal-append tests of workflow_append_retry_is_idempotent.rs stay pending until 04-06; this step removes only the two step-append markers. The count is shared by the engine and the cursor and counts every append of any kind. First attempt does not reload. No conditional append is added to the JournalStore port. The unreachable arm uses unreachable! (rust.md).",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/workflow_runtime/mod.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_append_retry_is_idempotent.rs"
+          ]
+        },
+        {
+          "id": "04-05",
+          "name": "Claim the instance before loading its journal",
+          "description": "WorkflowEngine::start resolves the workflow, takes the instance claim, then loads the journal; the terminal check and the drive use that load; a load error releases the claim through the guard (ADR-0405).",
+          "criteria": [
+            "start claims the instance before its journal load begins.",
+            "A second start during a stale load cannot append a second Terminal.",
+            "A failed load or a failed Started append returns the error and releases the claim."
+          ],
+          "scenario": "S-claim",
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workflow_start_claims_before_loading.rs",
+          "scenario_name": "start_claims_the_instance_before_it_loads_the_journal",
+          "scenario_ids": [
+            "start_claims_the_instance_before_it_loads_the_journal",
+            "a_second_start_during_a_stale_load_cannot_append_a_second_terminal"
+          ],
+          "dependencies": ["04-02"],
+          "estimate_hours": 3,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'test(workflow_start_claims_before_loading) | test(workflow_engine_concurrent_start_guard)'"
+          ],
+          "implementation_notes": "The claim is held during a republish and released when it ends. The Started append stays excluded from retry: a failure returns to the caller and the resync pass re-issues StartWorkflow.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/workflow_runtime/mod.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_start_claims_before_loading.rs"
+          ]
+        },
+        {
+          "id": "04-06",
+          "name": "Publish the terminal row only from a durable Terminal",
+          "description": "The Terminal append retries in place; the observation row is written only from the journal's first Terminal; a deterministic Terminal failure ends the retry with the error event and publishes nothing (ADR-0403). Quint conformance runs go GREEN.",
+          "criteria": [
+            "A failed Terminal append keeps the instance live, writes no row and does not re-drive the body; after heal it appends the same decided status and publishes it.",
+            "A healed instance finishes without a further start; a failed append then a restart never changes the reported terminal.",
+            "A Terminal append that failed but landed is confirmed by the reload and never appended twice; the row waits for the confirmation.",
+            "The confirming reload is itself retried while the reload fails.",
+            "An unusable Terminal append ends the retry with one error event, publishes nothing and releases the claim.",
+            "quint_terminal named runs and the randomized wt_conf trace replay without divergence on journal, row and live."
+          ],
+          "scenario": "S-publish",
+          "test_file": "crates/overdrive-control-plane/tests/acceptance/workflow_terminal_publication.rs",
+          "scenario_name": "a_failed_terminal_append_keeps_the_instance_live_and_publishes_no_row",
+          "scenario_ids": [
+            "a_failed_terminal_append_keeps_the_instance_live_and_publishes_no_row",
+            "a_failed_terminal_append_retried_after_the_heal_publishes_the_status_it_decided",
+            "a_healed_instance_finishes_on_its_own_without_a_further_start",
+            "a_failed_terminal_append_then_a_restart_never_changes_the_reported_terminal",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_append_retry_is_idempotent.rs::a_failed_terminal_append_that_landed_is_confirmed_by_reload_and_never_appended_twice",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_append_retry_is_idempotent.rs::the_reload_that_confirms_a_landed_terminal_is_itself_retried",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs::an_unusable_terminal_append_ends_the_retry_with_the_error_event_and_publishes_nothing",
+            "crates/overdrive-control-plane/src/workflow_runtime/quint_terminal.rs::workflow_terminal_failed_terminal_append_then_restart_keeps_the_terminal",
+            "crates/overdrive-control-plane/src/workflow_runtime/quint_terminal.rs::workflow_terminal_failed_terminal_append_retried_after_heal_publishes_the_same_status",
+            "crates/overdrive-control-plane/src/workflow_runtime/quint_terminal.rs::workflow_terminal_step_append_failure_parks_the_body_and_retries_in_place",
+            "crates/overdrive-control-plane/src/workflow_runtime/quint_terminal.rs::workflow_terminal_duplicate_start_while_the_claim_is_held_is_a_noop",
+            "crates/overdrive-control-plane/src/workflow_runtime/quint_terminal.rs::workflow_terminal_failed_terminal_append_that_committed_is_idempotent_on_retry",
+            "crates/overdrive-control-plane/src/workflow_runtime/quint_terminal.rs::workflow_terminal_wt_conf_randomized"
+          ],
+          "dependencies": ["04-03", "04-04", "04-05"],
+          "estimate_hours": 13,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'test(workflow_terminal_publication) | test(an_unusable_terminal_append) | test(a_failed_terminal_append_that_landed) | test(the_reload_that_confirms_a_landed_terminal)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(quint_terminal)'",
+            "cargo xtask metal run -- cargo xtask conformance-lint"
+          ],
+          "implementation_notes": "@sizing-review-needed (informational): engine publish gate, the Terminal cases of the idempotent-retry mechanism moved from 04-04, and the Quint conformance activation. Not split: the Quint driver edits no code and its runs diverge only once the engine stops publishing the infrastructure terminal, so a driver-only step has no loop of its own. Remove the should_panic markers of the four runs that share one RED substring only after confirming each diverges for its own reason once the engine stops publishing the infrastructure terminal. The conformance driver is not edited. The ADR-0065 amendment narrows point 4: the infrastructure JournalRecord arm of the status projection is removed; other kinds still project. Update ADR-0065 point-4 consumers' rustdoc (WorkflowCtxError::JournalRecord is deterministic only).",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/workflow_runtime/mod.rs",
+            "crates/overdrive-core/src/workflow/mod.rs",
+            "crates/overdrive-control-plane/src/workflow_runtime/quint_terminal.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_terminal_publication.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_append_retry_is_idempotent.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs"
+          ]
+        },
+        {
+          "id": "04-07",
+          "name": "Engine shutdown: request_shutdown, Halted and the workflow_engine stage",
+          "description": "Add WorkflowEngine::request_shutdown and the internal Halted variants (ADR-0404 R-API); ServerHandle::shutdown calls it in a workflow_engine stage after convergence and before emit_drain, with the pinned stage events.",
+          "criteria": [
+            "request_shutdown ends every instance waiting in a retry at its next sleep boundary: no Terminal, no row, claim released, journal unchanged.",
+            "request_shutdown leaves an instance that is not waiting in a retry alone.",
+            "On every graceful shutdown the stage events read complete(convergence), begin(workflow_engine), complete(workflow_engine), begin(emit_drain), complete(emit_drain).",
+            "Halted never reaches a workflow body and is never projected to a terminal status.",
+            "The other shutdown-stage assertions of public_ingress_gateway_boot_shutdown.rs stay green with the new stage in place."
+          ],
+          "scenario": "S-shutdown",
+          "test_file": "crates/overdrive-control-plane/tests/integration/public_ingress_gateway_boot_shutdown.rs",
+          "scenario_name": "shutdown_stops_the_workflow_engine_between_convergence_and_emit_drain",
+          "scenario_ids": [
+            "shutdown_stops_the_workflow_engine_between_convergence_and_emit_drain",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs::request_shutdown_ends_a_waiting_instance_without_a_terminal_a_row_or_a_claim",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs::request_shutdown_leaves_an_instance_that_is_not_waiting_in_a_retry_alone"
+          ],
+          "dependencies": ["04-06"],
+          "estimate_hours": 6,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'test(request_shutdown)'",
+            "cargo xtask metal run -- cargo xtask guest-kit-prepare",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(shutdown_stops_the_workflow_engine)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(public_ingress_gateway_boot_shutdown)'"
+          ],
+          "implementation_notes": "request_shutdown is synchronous and idempotent: it cancels the engine-owned token and neither aborts nor joins tasks. The retry sleep is raced against the signal with the signal checked first; the append future is never dropped mid-flight. Stage events use tracing::debug with the existing convention; no engine accessor on ServerHandle. The guest-placed test (cgroup-default, serial cgroup) runs on metal after guest-kit-prepare. join_all rustdoc states it does not return while an instance waits in a retry.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/workflow_runtime/mod.rs",
+            "crates/overdrive-control-plane/src/lib.rs",
+            "crates/overdrive-core/src/workflow/mod.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workflow_journal_append_retry.rs",
+            "crates/overdrive-control-plane/tests/integration/public_ingress_gateway_boot_shutdown.rs"
+          ]
+        },
+        {
+          "id": "04-08",
+          "name": "DST oracle: journal faults, restart-engine and terminal stability",
+          "description": "Declare journal-fsync-failure for #5, #30, #31, #33, #35 and observation-write-failure for #5, #31, #33, #35; add the restart-engine workload op and landing-seed planning; add the republish-after-heal oracle and lift DST-1..DST-6 terminal-stability checks into the #33 and #35 evaluators.",
+          "criteria": [
+            "#5, #31, #33, #35: after heal and one restart-engine the observation row equals the journal Terminal and exactly one Terminal entry exists.",
+            "Some seeds plan a journal fault followed by restart-engine; planned landing seeds exercise both outcomes of a failing append.",
+            "A planned failed-append-then-restart schedule replays with a stable terminal: one status ever published, one Terminal entry, the row equal to it.",
+            "Every planned schedule ends in exactly one heal row after every fault row; every fault class is declared by some scenario.",
+            "With the fault active no Terminal and no row appear until heal; a second instance keeps its own row and claim."
+          ],
+          "scenario": "S-dst-wf",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_workflow_terminal.rs",
+          "scenario_name": "the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds",
+          "scenario_ids": [
+            "the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds",
+            "the_planned_landing_seeds_of_a_sweep_exercise_both_outcomes_of_a_failing_append",
+            "a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::a_planned_schedule_ends_in_one_heal_row_after_every_fault_row",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs::every_fault_class_is_declared_by_some_scenario_and_every_fault_op_belongs_to_one_class"
+          ],
+          "dependencies": ["04-07", "03-04", "03-03"],
+          "estimate_hours": 12,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_workflow_terminal) | test(dst_schedule)'",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 64 --validate-every 0"
+          ],
+          "implementation_notes": "Settle these scenarios through the paused runtime and bounded clock steps; never await join_all with a fault armed. #5, #30 and #31 build the journal store with landing off; DISTILL re-verified oracles against load_journal failing while armed. Planner: a journal-fsync-failure row overlaps a drive and restart-engine follows in a fraction of schedules. Update the sim row enums of #33 and #35 and rewrite affected corpus files if any.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/evaluators.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/schedule.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_workflow_terminal.rs",
+            "crates/overdrive-sim/tests/acceptance/dst_schedule.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "05",
+      "name": "Quint trace validation in the dst binary",
+      "description": "Spec traces recorded by the library; effect mapping, module rendering, verdict parsing, startup probe and spawn live in the dst binary target only (ADR-0401, ADR-0402).",
+      "steps": [
+        {
+          "id": "05-01",
+          "name": "SpecTrace recording and spec-aware planners",
+          "description": "Volume scenarios (#44-#46) and the gateway scenario (#42) record SpecTrace steps from effects observed at the owner and driven ports and read the pinned projection accessors; planners stay within the spec's bounds and guards.",
+          "criteria": [
+            "A spec-covered plan yields a spec_trace exactly when every row is on-spec and every guard held at apply.",
+            "A shrunk schedule that loses its off-spec rows is validated again.",
+            "No fresh plan yields a None spec_trace; the attack and create-failure rows are the only disqualifying ops.",
+            "The gateway planner stays within the spec's route, generation and connection bounds (MAXR 3, MAXG 4, MAXC 2); the volume planners respect the spec's launch and reclaim guards (proptests over any seed).",
+            "The library names no Quint action or spec path."
+          ],
+          "scenario": "S-spectrace",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_replay.rs",
+          "scenario_name": "a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec",
+          "scenario_ids": [
+            "a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec",
+            "a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again",
+            "the_gateway_planner_stays_within_the_specs_route_generation_and_connection_bounds",
+            "the_volume_planners_respect_the_specs_launch_and_reclaim_guards"
+          ],
+          "dependencies": ["03-04", "02-03"],
+          "estimate_hours": 10,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_replay)'"
+          ],
+          "implementation_notes": "spec_trace is `pub mod spec_trace` in lib.rs and recorded by the volume and gateway worlds in this step, so it is reachable when it lands. Projection: VolumeBacking::claim_state for node_volume (SimVolumeBacking is the named arbiter; pairing S-VOL-T3-04) and GatewayStatusReads::application_status for the gateway. alloc, exhausted and booting are not compared. A row needing a spec action the spec lacks returns to DESIGN; never map to a stutter. Re-exports per feature-delta.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/spec_trace.rs",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/invariants/volume_launch.rs",
+            "crates/overdrive-sim/src/invariants/gateway_application.rs",
+            "crates/overdrive-sim/src/harness.rs"
+          ]
+        },
+        {
+          "id": "05-02",
+          "name": "Quint trace validation wired into dst end to end (mapping, renderer, verdicts, probe, spawn)",
+          "description": "In the dst binary target only: map SpecTrace effects to node_volume and gateway_application spec actions, render chunk modules, map quint test output to per-run verdicts, probe quint at startup, spawn quint test over generated chunks, validate corpus entries and every Nth fresh trace, report quint-rejected, quint-error and refused, and shrink rejections with the spec_trace oracle. Every module is called from dst.rs when it lands, so none is dead code.",
+          "criteria": [
+            "Each mapping row of the reference table maps to its spec action and projected expectation for volume and gateway traces; an effect with no enabled spec action is an error, never a stutter; state-only steps map to a bare expect.",
+            "A chunk holds at most 10 runs named trace_1 to trace_10 with an anchored match; the spec import is a relative path computed from the module directory; node_volume restates NA and FB from the chunk; only projected variables appear in an expect.",
+            "Recorded real outputs map to pass, assertion rejection, typecheck error and a missing run name as tool error.",
+            "The probe passes only when the accept canary is accepted and the reject canary is rejected as an assertion failure, not a typecheck error; a version below 0.32.0 or any other probe outcome refuses with a reason.",
+            "dst --seed S --only volume-single-writer with --validate-every 1 validates the trace and exits 0 on metal with quint present.",
+            "A rejected trace is quint-rejected with the shrunk schedule file, module and output kept under failures/, exit 1; a tool error is quint-error, unattributed and unshrunk.",
+            "A missing or unfit quint prints 'dst: REFUSED quint: <reason>' and exits 1; --validate-every 0 requires no quint and no probe.",
+            "summary.json carries quint {version, traces_validated} only when a validated scenario ran."
+          ],
+          "scenario": "S-q-wire",
+          "test_file": "crates/overdrive-sim/src/bin/quint/mapping.rs",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["05-01", "02-03"],
+          "estimate_hours": 24,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --bin dst -E 'test(mapping::) | test(render::) | test(verdict::)'",
+            "cargo xtask metal run -- cargo xtask conformance-lint",
+            "cargo xtask metal run -- cargo clippy -p overdrive-sim --all-targets --features integration-tests -- -D warnings",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 42 --only volume-single-writer --validate-every 1",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 16 --validate-every 1",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'binary(integration)'"
+          ],
+          "implementation_notes": "@sizing-review-needed (informational): four modules plus the wiring in one step, merged so each is called from dst.rs as it lands (a binary-private module nothing calls is dead code under clippy -D warnings). If sizing forbids, split by vertical seam, never by layer: (a) volume path end to end (volume mapping arms, renderer, verdict, probe, spawn, flags, failure kinds) then (b) the gateway mapping arms with their tests, each called from the same dispatcher. Activate the pending mapping (eight, map_volume and map_gateway), render (five, relative_import_path and render_chunk) and verdict (six, map_verdicts and probe_outcome) tests by name, over fixtures in crates/overdrive-sim/tests/fixtures/quint/. Reference: spike/findings-quint-composed.md; confirm each mapping row against the spec guards; a gap returns to DESIGN. No DISTILL test covers the spawn: validate_every_zero_runs_a_spec_covered_scenario_without_quint is activated in 01-09 and stays green here; binary-driven tests pass --validate-every 0, and the evidence for validation is the recorded metal run output of the commands above, not a test. Quint-rejection shrink counts a candidate as failing only if its replay yields a spec_trace and quint still rejects it. A passing chunk's files are deleted.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/src/bin/quint/mod.rs",
+            "crates/overdrive-sim/src/bin/quint/mapping.rs",
+            "crates/overdrive-sim/src/bin/quint/render.rs",
+            "crates/overdrive-sim/src/bin/quint/verdict.rs",
+            "crates/overdrive-sim/src/harness.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "06",
+      "name": "Cadence and stale documentation",
+      "description": "Per-push, CI and nightly wiring after measuring the whole sweep; remaining stale wording.",
+      "steps": [
+        {
+          "id": "06-01",
+          "name": "Pre-push, CI and nightly dst cadence",
+          "description": "Measure the whole sweep on metal (V-3) and set --validate-every and --twin-every; wire the lefthook pre-push step, the CI dst job and the scheduled nightly job (ADR-0400); correct nightly.yml and the stale-wording inventory.",
+          "criteria": [
+            "Pre-push runs 'cargo run -p overdrive-sim --bin dst -- --budget 45s --validate-every <N>' through infra/hooks/linux-run.sh and stays inside the budget with validation included.",
+            "CI runs the same command on Linux and parses summary.json; the scheduled nightly job runs --budget 2h with --twin-every 16 and uploads target/dst/.",
+            "The D12 stale-wording search is empty outside docs/research, this feature's docs and ADR history."
+          ],
+          "scenario": "S-cadence",
+          "test_file": "",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["05-02", "04-08"],
+          "estimate_hours": 5,
+          "verification": [
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --budget 45s --validate-every 4",
+            "rg -n \"turmoil|StdRng|OVERDRIVE_DST_SEED|--nodes|SystemTime::now\" CLAUDE.md .claude docs/product crates .cargo",
+            "cargo xtask metal run -- cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Infrastructure step. N values come from the measured sweep, recorded with the commit; the example 4 is a placeholder until measured. Precondition owned by the architect or the user, not this step: the testing.md job J wording and the testing.md:7 turmoil line are edited before this step's stale-wording search can be empty; surface them, do not edit them. The search covers crates/ in full, not only overdrive-sim. bpf-build stays a prerequisite. No xtask subcommand, no runner entry.",
+          "files_to_modify": [
+            "lefthook.yml",
+            ".github/workflows/ci.yml",
+            ".github/workflows/nightly.yml"
+          ]
+        }
+      ]
+    }
+  ],
+  "implementation_scope": {
+    "source_directories": [
+      "crates/overdrive-sim/src/",
+      "crates/overdrive-control-plane/src/",
+      "crates/overdrive-core/src/workflow/",
+      "xtask/src/"
+    ],
+    "test_directories": [
+      "crates/overdrive-sim/tests/",
+      "crates/overdrive-control-plane/tests/"
+    ],
+    "excluded_patterns": [
+      "target/**",
+      "crates/overdrive-sim/tests/fixtures/**"
+    ]
+  },
+  "validation": {
+    "status": "approved",
+    "reviewer": "nw-acceptance-designer-reviewer",
+    "approved_at": "2026-12-18"
+  }
+}

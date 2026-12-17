@@ -10,17 +10,26 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown)]
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::num::{NonZeroU16, NonZeroU32};
 use std::str::FromStr;
 use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
+use overdrive_core::SpiffeId;
 use overdrive_core::UnixInstant;
+use overdrive_core::dataplane::ServiceFrontend;
+use overdrive_core::dataplane::backend_key::Proto;
+use overdrive_core::dataplane::fingerprint::fingerprint;
+use overdrive_core::id::ServiceVip;
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::traits::ProgrammedServiceView;
+use overdrive_core::traits::dataplane::{Backend, Dataplane, DataplaneError};
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationRow, ObservationStore,
     SubscriptionEvent, TransitionSource,
 };
+use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::observation_store::{
     SimObservationCluster, SimObservationStore, check_lww_convergence,
 };
@@ -372,4 +381,61 @@ fn after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_ever
         })
     });
     outcome.expect("the property holds");
+}
+
+fn dataplane_frontend() -> ServiceFrontend {
+    let vip = ServiceVip::new(IpAddr::V4(Ipv4Addr::new(10, 96, 0, 10))).expect("IPv4 service VIP");
+    ServiceFrontend::new(vip, NonZeroU16::new(8080).expect("non-zero port"), Proto::Tcp)
+        .expect("IPv4 frontend")
+}
+
+fn dataplane_backend(last: u8) -> Backend {
+    Backend {
+        workload_identity: SpiffeId::new("spiffe://overdrive.local/workload/svc-0")
+            .expect("SPIFFE id"),
+        addr: SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 1, 0, last)), 8080),
+        weight: 1,
+        healthy: true,
+    }
+}
+
+/// ADR-0394 (ruling 2026-12-09). Fault: two update failures are queued and one `update_service`
+/// call consumes the first. Oracle: the call outcomes and `programmed_fingerprint` through the
+/// `Dataplane` and `ProgrammedServiceView` ports. After `clear_update_service_failures` the
+/// unconsumed second entry is gone: the next `update_service` succeeds and the read equals the
+/// fingerprint of the applied set; the consumed failure left the map unchanged; scripting a new
+/// failure afterwards still fails the next call (the hook empties the queue, it does not disable
+/// scripting). CONTRACT_SHAPE: bounded-change (only the queue changes; the service map is
+/// untouched by the hook).
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(
+    expected = "RED scaffold: SimDataplane::clear_update_service_failures is not implemented"
+)]
+async fn clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_updates() {
+    let dp = SimDataplane::new();
+    let fe = dataplane_frontend();
+    let applied = vec![dataplane_backend(5)];
+
+    dp.script_update_service_failure(DataplaneError::LoadFailed("first".to_owned()));
+    dp.script_update_service_failure(DataplaneError::Busy);
+    dp.update_service(fe, applied.clone()).await.expect_err("the first queued failure is consumed");
+    assert_eq!(
+        dp.programmed_fingerprint(&fe).await.expect("the read succeeds"),
+        None,
+        "a consumed failure leaves the map unchanged"
+    );
+
+    dp.clear_update_service_failures();
+
+    dp.update_service(fe, applied.clone()).await.expect("the unconsumed failure was dropped");
+    assert_eq!(
+        dp.programmed_fingerprint(&fe).await.expect("the read succeeds"),
+        Some(fingerprint(&fe.vip(), &applied)),
+        "the update after the clear is applied"
+    );
+
+    dp.script_update_service_failure(DataplaneError::Busy);
+    dp.update_service(fe, vec![dataplane_backend(6)])
+        .await
+        .expect_err("scripting still works after a clear");
 }

@@ -56,6 +56,8 @@ File `A/dst_replay.rs`, lane D, all RED-scaffold at `Harness::plan`. Owner path:
 | liveness holds after a wall-clock step back | `fault-wall-clock-step-back` | verdict | liveness_holds_after_a_wall_clock_step_back |
 | a spec-covered plan has a `spec_trace` exactly when every row is on spec | attack, create-failure rows | `spec_trace.is_none()` against rows | a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec |
 | a shrunk schedule that loses its off-spec rows is validated again | removed rows | `spec_trace` before and after | a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again |
+| the gateway planner stays within the spec instance (`MAXR` 3 Route declares, `MAXG` 4 generations, `MAXC` 2 retained connections); a fresh gateway plan is validated (obligation 13d) | `SpecTrace::GatewayApplication` effects and status reads, any seed (proptest, 64 cases) | counts over the trace | the_gateway_planner_stays_within_the_specs_route_generation_and_connection_bounds |
+| the volume planners respect the spec guards: a fresh on-spec plan is never dropped; launches begin in mint order (`WlStart` ordering guard); a reclaimed orphan survived a restart un-killed (`Reclaim` guard); the apply-time `WlStart` terminal-predecessor guard is the re-check whose violation yields `None` (obligation 13d) | `SpecTrace::NodeVolume` effects, any seed over the three volume scenarios (proptest, 64 cases) | rows against trace | the_volume_planners_respect_the_specs_launch_and_reclaim_guards |
 
 Cross-process (layer 3, lane I, `I/dst_seeded_reproduction.rs`, ADR-0402): `one_seed_prints_one_full_digest_in_every_process_and_another_seed_prints_another` runs every scenario of `Invariant::ALL` at seed 42, seed 42 again (equal digest) and seed 43 (different digest), with `--validate-every 0`. RED today because the binary does not accept `--validate-every`.
 
@@ -64,7 +66,7 @@ Cross-process (layer 3, lane I, `I/dst_seeded_reproduction.rs`, ADR-0402): `one_
 | Module | Tests |
 |---|---|
 | L/trace.rs (`first_divergence`) | identical_traces_have_no_divergence; a_differing_event_is_reported_with_its_index_and_both_events; a_trace_that_stops_early_diverges_where_it_stops |
-| L/trace.rs (`full_digest`, `semantic_digest`) | the_full_digest_of_a_fixed_trace_is_the_pinned_golden (64-hex over `at_ns_le8 ‖ len_le4 ‖ label ‖ len_le4 ‖ detail`); event_times_move_the_full_digest_but_not_the_semantic_digest; driver_events_do_not_enter_the_semantic_digest; the_semantic_digest_depends_on_order_label_detail_and_the_final_state |
+| L/trace.rs (`full_digest`, `semantic_digest`) | the_full_digest_of_a_fixed_trace_is_the_pinned_golden (64-hex over `at_ns_le8 ‖ len_le4 ‖ label ‖ len_le4 ‖ detail`); event_times_move_the_full_digest_but_not_the_semantic_digest; driver_events_do_not_enter_the_semantic_digest; the_semantic_digest_depends_on_order_label_detail_and_the_final_state; a_scenario_whose_rows_move_but_whose_events_do_not_fails_the_sensitivity_gate (obligation 2: 32 distinct full digests, one semantic digest, gate verdict `Insensitive`; with a seed-dependent detail `Sensitive`) |
 | L/trace.rs (`sensitivity`, `TraceDigest`) | one_distinct_digest_over_thirty_two_seeds_is_insensitive; two_distinct_digests_over_thirty_two_seeds_is_sensitive; fewer_than_thirty_two_seeds_is_not_evaluated; a_trace_digest_prints_as_sixty_four_lowercase_hex_characters_and_parses_back |
 | L/shrink.rs | a_schedule_no_row_can_be_removed_from_is_returned_unchanged; shrinking_returns_exactly_the_needed_rows_in_schedule_order (proptest; the heal row is never removed) |
 | B/quint/mapping.rs, render.rs, verdict.rs | volume and gateway trace mapping to the reference table; imports, run chaining and instance restatement; verdicts, rejections, tool errors and the startup probe, over recorded real `quint test` outputs (`tests/fixtures/quint/`). No test spawns `quint`. |
@@ -73,11 +75,12 @@ The shapes of these internals are the crafter's; the tests pin behaviour only.
 
 ## 5. Sim hook contracts (ADR-0394, ADR-0395)
 
-File `A/dst_sim_hooks.rs`, lane D, Tier 1 on a logical clock. One test per hook contract; all RED-scaffold at the hook named. Heal-phase liveness in the scenarios covers the clearing hooks, so they have no tests of their own.
+File `A/dst_sim_hooks.rs`, lane D, Tier 1 on a logical clock. One test per hook contract; all RED-scaffold at the hook named. `clear_update_service_failures` has its own hook-contract test (ruling 2026-12-09); heal-phase liveness in the scenarios covers the other clearing hooks, so they have no tests of their own.
 
 | Contract | Test |
 |---|---|
 | `lose_pending` withholds the oldest on the named link only; time does not undo it; `heal_all` re-offers in original order; asking for more than is pending withholds all pending | losing_pending_deliveries_withholds_the_oldest_on_the_named_link_until_heal_all |
+| `clear_update_service_failures` drops the unconsumed queued update failures; the consumed one left the map unchanged; the next `update_service` applies; scripting still works afterwards | clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_updates |
 | `reorder_pending` reverses the window on the named link only; a window of one and an empty link change nothing | reordering_pending_deliveries_reverses_the_window_on_the_named_link_only |
 | a stalled node applies and emits nothing, keeps local writes, flushes in order on `unstall` | a_stalled_node_applies_and_emits_nothing_but_keeps_its_local_writes |
 | after `heal_all` and a drain every peer holds the LWW merge of every write, for any fault sequence (proptest) | after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_every_write |
@@ -96,6 +99,7 @@ Files `I/dst_cli.rs`, `I/dst_harness_smoke.rs`, `I/dst_clean_clone_green.rs`, la
 | an unknown or removed scenario name is a usage error: exit 2, no seed line | exit and stderr | dst_cli::sad_an_unknown_or_removed_scenario_name_is_a_usage_error | RED-real |
 | `--validate-every 0` runs a spec-covered scenario with no `quint` available | exit 0, digest, no `quint` field | dst_cli::validate_every_zero_runs_a_spec_covered_scenario_without_quint | RED-real (flag missing) |
 | a replay of an unreadable or unparseable file is a DST failure: exit 1, `schedule-file` failure, reproduce line | exit, stderr, summary | dst_cli::sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_schedule_file_failure | RED-real |
+| a replay that fails a scenario check (cluster schedule with a partition and the `heal` row removed) is exit 1, with the failure block on stderr, top-level `seed`, `invariant`, `failing_invariant`, `tick`, `host`, `cause`, `reproduce` kept, and a `failures[]` record `kind`/`seed`/`invariant`/`reproduce` (obligations 10 and 12, red run) | exit, stderr, summary | dst_cli::sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fields_ci_parses | RED-scaffold |
 | a plan written by the library and replayed by the binary prints the seed run's digest | digest equality | dst_cli::a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run | RED-scaffold |
 | the default catalogue is green within the wall-clock budget | exit 0, summary | dst_clean_clone_green::default_catalogue_is_green_within_wall_clock_budget | RED-real (flag missing) |
 | a fixed seed exits 0 and writes the artifacts | exit, `output.log`, `summary.json` | dst_harness_smoke::dst_with_fixed_seed_exits_zero_and_writes_artifacts | RED-real (flag missing) |

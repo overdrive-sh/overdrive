@@ -283,6 +283,36 @@ mod tests {
         assert_eq!(sensitivity(&digests(1, SENSITIVITY_MIN_SEEDS)), Sensitivity::Insensitive);
     }
 
+    /// Contract: a scenario whose events do not depend on the seed but whose row offsets do (every
+    /// event time moves with the seed) has 32 distinct full digests and one semantic digest, so
+    /// the sensitivity gate fails it; the same scenario with a seed-dependent event detail passes.
+    /// Oracle: the digests and the gate verdict over 32 synthetic seeds. Tier 1.
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    #[should_panic(expected = "RED scaffold: semantic_digest is not implemented")]
+    fn a_scenario_whose_rows_move_but_whose_events_do_not_fails_the_sensitivity_gate() {
+        let trace = |seed: u64, detail: &str| {
+            [
+                event(seed * 1_000, EventOrigin::Driver, "row-begin", "0"),
+                event(seed * 1_000 + 7, EventOrigin::Scenario, "applied", detail),
+                event(seed * 1_000 + 9, EventOrigin::Driver, "row-end", "0"),
+                event(seed * 1_000 + 11, EventOrigin::Scenario, "final-state", "s"),
+            ]
+        };
+        let seeds = 0..SENSITIVITY_MIN_SEEDS as u64;
+
+        let rows_only: Vec<[TraceEvent; 4]> = seeds.clone().map(|s| trace(s, "a")).collect();
+        let semantic: Vec<TraceDigest> = rows_only.iter().map(|t| semantic_digest(t)).collect();
+        let full: std::collections::BTreeSet<TraceDigest> =
+            rows_only.iter().map(|t| full_digest(t)).collect();
+        assert_eq!(full.len(), SENSITIVITY_MIN_SEEDS, "the row offsets move every full digest");
+        assert_eq!(sensitivity(&semantic), Sensitivity::Insensitive, "events ignore the seed");
+
+        let seed_shaped: Vec<TraceDigest> =
+            seeds.map(|s| semantic_digest(&trace(s, &format!("a{}", s % 2)))).collect();
+        assert_eq!(sensitivity(&seed_shaped), Sensitivity::Sensitive, "events follow the seed");
+    }
+
     /// Contract: a trace digest prints and parses as 64 lowercase hex characters and nothing
     /// else. Oracle: the round trip and the rejections. Tier 1. CONTRACT_SHAPE: pure-function.
     #[test]

@@ -262,3 +262,72 @@ fn a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run()
     assert_eq!(digest(&replayed), digest(&direct), "the replay prints the digest of the seed run");
     assert!(digest(&direct).is_some(), "and the result line carries one");
 }
+
+/// Contract: a DST failure (here a scenario's own liveness check, not a schedule file that cannot
+/// be read) is exit 1, the failure block on stderr, and a `summary.json` that keeps every field
+/// `.github/workflows/ci.yml` parses at the top level (`seed`, `invariant`, `tick`, `host`,
+/// `reproduce`, plus `failing_invariant` and `cause`) and carries the failure record
+/// (`failures[]` with `kind`, `seed`, `invariant`, `reproduce`). Fault stimulus: a planned
+/// cluster schedule with a gossip partition whose `heal` row is removed, replayed by the binary.
+/// Oracle: exit status, stderr, `summary.json`. CONTRACT_SHAPE: bounded-change.
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fields_ci_parses() {
+    let invariant: Invariant = CLUSTER_SCENARIO.parse().expect("a catalogue scenario");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("unhealed.toml");
+    let has_partition = |table: &toml::Table| {
+        table["row"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| row["op"].as_str() == Some("fault-gossip-partition"))
+        })
+    };
+    let mut table = None;
+    let seed = (0..32_u64)
+        .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(i))
+        .find(|seed| {
+            Harness::plan(RootSeed::new(*seed), invariant).write(&file).expect("the plan writes");
+            let planned: toml::Table =
+                std::fs::read_to_string(&file).expect("read").parse().expect("a TOML table");
+            let found = has_partition(&planned);
+            if found {
+                table = Some(planned);
+            }
+            found
+        })
+        .expect("over 32 seeds the cluster scenario must plan a gossip partition");
+    let mut table = table.expect("the partition schedule was kept");
+    table["row"].as_array_mut().expect("rows").retain(|row| row["op"].as_str() != Some("heal"));
+    std::fs::write(&file, toml::to_string(&table).expect("serialises")).expect("write");
+
+    let out = run_dst(dir.path(), &["--replay", file.to_str().expect("utf-8 path")]);
+
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a failed scenario check is exit 1; stderr:\n{}",
+        stderr_of(&out)
+    );
+    let stderr = stderr_of(&out);
+    for field in ["dst: FAILED", "seed", "invariant", "tick", "host", "cause", "reproduce"] {
+        assert!(stderr.contains(field), "the failure block names `{field}`; stderr:\n{stderr}");
+    }
+    let summary = summary(dir.path());
+    assert_eq!(summary["seed"].to_string().trim_matches('"'), seed.to_string());
+    assert_eq!(summary["invariant"].as_str(), Some(CLUSTER_SCENARIO));
+    assert_eq!(summary["failing_invariant"].as_str(), Some(CLUSTER_SCENARIO));
+    assert!(summary["tick"].is_u64(), "tick stays a number CI can print");
+    assert!(summary["host"].as_str().is_some_and(|h| !h.is_empty()), "host stays");
+    assert!(summary["cause"].as_str().is_some_and(|c| !c.is_empty()), "cause stays");
+    assert!(summary["reproduce"].as_str().is_some_and(|r| r.contains("cargo dst")));
+    let failure = &summary["failures"][0];
+    assert!(
+        matches!(failure["kind"].as_str(), Some("invariant" | "corpus")),
+        "the failure kind names a scenario failure; got {failure}"
+    );
+    assert_eq!(failure["seed"].to_string().trim_matches('"'), seed.to_string());
+    assert_eq!(failure["invariant"].as_str(), Some(CLUSTER_SCENARIO));
+    assert!(failure["reproduce"].as_str().is_some_and(|r| r.contains("cargo dst")));
+    if let Some(schedule) = failure["schedule"].as_str() {
+        assert!(Path::new(schedule).is_file(), "a recorded failure file exists: {schedule}");
+    }
+}
