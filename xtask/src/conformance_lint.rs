@@ -502,7 +502,12 @@ pub fn scan_file(source: &str, file: impl AsRef<Path>) -> Result<FileScan> {
     let mut report = Reporter { file: file.clone(), out: Vec::new() };
     let driver = is_quint_driver(source, &file)?;
 
-    if !driver && let Some((span, text)) = first_spec_literal(tokens) {
+    let exempt = is_dst_binary_file(&file);
+
+    if !driver
+        && !exempt
+        && let Some((span, text)) = first_spec_literal(tokens)
+    {
         report.push(
             span,
             ConformanceRule::SpecWithoutQuintConnect,
@@ -513,7 +518,9 @@ pub fn scan_file(source: &str, file: impl AsRef<Path>) -> Result<FileScan> {
     let mut consts = StrConsts::default();
     consts.visit_file(&parsed);
     let mut spawns = QuintSpawns { consts: &consts.values, hits: Vec::new() };
-    spawns.visit_file(&parsed);
+    if !exempt {
+        spawns.visit_file(&parsed);
+    }
     for (span, what) in spawns.hits {
         report.push(span, ConformanceRule::QuintCliOracle, what);
     }
@@ -545,6 +552,21 @@ pub fn scan_file(source: &str, file: impl AsRef<Path>) -> Result<FileScan> {
     violations.sort_by_key(|v| (v.line, v.column, v.rule));
     violations.dedup();
     Ok(FileScan { violations, quint_tests })
+}
+
+/// Whether `file` belongs to the `dst` binary target of `overdrive-sim`: its
+/// entry point and binary-only modules under `crates/overdrive-sim/src/bin/`.
+///
+/// That runtime tool validates DST traces by spawning `quint test` over runs it
+/// generates, which `.claude/rules/testing.md` § "Quint conformance" permits for
+/// the binary target's own modules only. Library modules, tests and every other
+/// crate stay subject to `quint-cli-oracle` and `spec-without-quint-connect`.
+fn is_dst_binary_file(file: &Path) -> bool {
+    let parts: Vec<_> = file.components().map(std::path::Component::as_os_str).collect();
+    parts
+        .windows(4)
+        .any(|w| w[0] == "crates" && w[1] == "overdrive-sim" && w[2] == "src" && w[3] == "bin")
+        && file.extension().is_some_and(|ext| ext == "rs")
 }
 
 /// The first string literal in `tokens` that names a Quint spec, skipping
@@ -2211,6 +2233,54 @@ fn d() -> &'static str { "quint" }
         let files = candidate_files(root.path()).expect("candidates");
         assert!(files.iter().any(|f| f.ends_with("crates/owner/tests/oracle.rs")));
         assert!(files.iter().all(|f| f.extension().is_some_and(|e| e == "rs")));
+    }
+
+    #[test]
+    fn the_dst_binary_target_alone_is_exempt_from_the_two_quint_oracle_rules() {
+        let spawn = "fn f() { std::process::Command::new(\"quint\").arg(\"test\"); }\n";
+        let spec = "const SPEC: &str = \"specs/quint/x/landing.qnt\";\n";
+        let rules_in = |src: &str, file: &str| -> Vec<ConformanceRule> {
+            scan_file(src, file)
+                .expect("fixture parses")
+                .violations
+                .into_iter()
+                .map(|v| v.rule)
+                .collect()
+        };
+        // Outside the dst binary target, both constructs fire.
+        assert_eq!(
+            rules_in(spawn, "crates/overdrive-sim/src/lib.rs"),
+            vec![ConformanceRule::QuintCliOracle]
+        );
+        assert_eq!(
+            rules_in(spec, "crates/overdrive-sim/src/lib.rs"),
+            vec![ConformanceRule::SpecWithoutQuintConnect]
+        );
+        // Inside it (the entry point and its binary-only modules), neither does.
+        for file in [
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "/w/crates/overdrive-sim/src/bin/quint/render.rs",
+            "crates/overdrive-sim/src/bin/quint/mod.rs",
+        ] {
+            assert!(rules_in(spawn, file).is_empty(), "{file}");
+            assert!(rules_in(spec, file).is_empty(), "{file}");
+        }
+        // Library modules, tests and other crates' bin directories still fire.
+        for file in [
+            "crates/overdrive-sim/src/quint/render.rs",
+            "crates/overdrive-sim/tests/dst_trace.rs",
+            "crates/overdrive-sim/tests/bin/dst.rs",
+            "crates/other/src/bin/dst.rs",
+            "tests/conformance/src/bin/dst.rs",
+            "crates/overdrive-sim/src/binary/dst.rs",
+        ] {
+            assert_eq!(rules_in(spawn, file), vec![ConformanceRule::QuintCliOracle], "{file}");
+            assert_eq!(
+                rules_in(spec, file),
+                vec![ConformanceRule::SpecWithoutQuintConnect],
+                "{file}"
+            );
+        }
     }
 
     #[test]
