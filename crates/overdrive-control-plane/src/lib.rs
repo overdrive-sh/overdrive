@@ -125,6 +125,7 @@ pub mod openapi;
 // `ProbeRunner` Earned-Trust boot helper per ADR-0054 § 7.
 pub mod probe_runner_boot;
 pub mod reconciler_runtime;
+mod revision_retention;
 pub mod streaming;
 pub mod tls_bootstrap;
 pub mod tunnel;

@@ -3380,8 +3380,9 @@ async fn dispatch_single(
         Action::ReleaseServiceVip { spec_digest, correlation } => {
             release_service_vip::dispatch(&spec_digest, &correlation, allocator).await
         }
-        // SCAFFOLD: true — workload-deletion executors; shapes pinned by the
-        // feature-delta, behaviour lands in DELIVER.
+        // SCAFFOLD: true — `ReleaseServiceFrontend` and `ReclaimWorkloadVolume`
+        // executors; shapes pinned by the feature-delta, behaviour lands in
+        // their roadmap steps.
         Action::ReleaseServiceFrontend { .. } | Action::ReclaimWorkloadVolume { .. } => {
             panic!("RED scaffold: workload-deletion action executors are not implemented")
         }

@@ -13,14 +13,15 @@ use bytes::Bytes;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::IntentKey;
 use overdrive_core::aggregate::lineage::{
-    LifecyclePhase, WORKLOAD_REVISION_RETENTION, WorkloadHead, WorkloadHeadEnvelope,
-    WorkloadRevisionBody, WorkloadRevisionEnvelope,
+    LifecyclePhase, WorkloadHead, WorkloadHeadEnvelope, WorkloadRevisionBody,
 };
 use overdrive_core::codec::{EnvelopeError, VersionedEnvelope};
 use overdrive_core::id::WorkloadId;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::intent_store::{IntentStore, IntentStoreError, TxnOp, TxnOutcome};
 use overdrive_core::traits::observation_store::{ObservationStore, ObservationStoreError};
+
+use crate::revision_retention::{self, RevisionScanError};
 
 /// Failure of the completion executor. Every variant leaves the store untouched:
 /// the transaction is the only write.
@@ -38,6 +39,16 @@ pub enum CompleteWorkloadDeletionError {
     /// A persisted head or revision row carries an unknown envelope version.
     #[error("a persisted lineage row carries an unreadable envelope")]
     Envelope(#[from] EnvelopeError),
+}
+
+impl From<RevisionScanError> for CompleteWorkloadDeletionError {
+    fn from(error: RevisionScanError) -> Self {
+        match error {
+            RevisionScanError::Intent(source) => Self::Intent(source),
+            RevisionScanError::Archive(source) => Self::Archive(source),
+            RevisionScanError::Envelope(source) => Self::Envelope(source),
+        }
+    }
 }
 
 /// Dispatch one `Action::CompleteWorkloadDeletion`.
@@ -137,35 +148,20 @@ async fn evicted_revisions(
     workload_id: &WorkloadId,
     head: &WorkloadHead,
 ) -> Result<Vec<Bytes>, CompleteWorkloadDeletionError> {
-    let rows =
-        store.scan_prefix(IntentKey::workload_revision_prefix(workload_id).as_bytes()).await?;
-    let excess = rows.len().saturating_sub(WORKLOAD_REVISION_RETENTION);
-    if excess == 0 {
-        return Ok(Vec::new());
-    }
-    let named = IntentKey::for_workload_revision(workload_id, &head.revision);
-    let mut protected = vec![IntentKey::for_workload_revision(workload_id, &head.revision)];
-    if let Some((_key, value)) = rows.iter().find(|(key, _)| key.as_ref() == named.as_bytes())
-        && let WorkloadRevisionBody::DeletionRequested { declared, .. } = decode_revision(value)?.1
-    {
-        protected.push(IntentKey::for_workload_revision(workload_id, &declared));
-    }
-    let mut candidates: Vec<(u64, Bytes)> = Vec::with_capacity(rows.len());
-    for (key, value) in rows {
-        if protected.iter().any(|kept| kept.as_bytes() == key.as_ref()) {
-            continue;
+    let named = Bytes::copy_from_slice(
+        IntentKey::for_workload_revision(workload_id, &head.revision).as_bytes(),
+    );
+    Ok(revision_retention::evicted_revisions(store, workload_id, 0, |rows| {
+        let mut protected = vec![named.clone()];
+        if let Some((_key, value)) = rows.iter().find(|(key, _)| *key == named)
+            && let WorkloadRevisionBody::DeletionRequested { declared, .. } =
+                revision_retention::decode_revision(value)?.body
+        {
+            protected.push(Bytes::copy_from_slice(
+                IntentKey::for_workload_revision(workload_id, &declared).as_bytes(),
+            ));
         }
-        candidates.push((decode_revision(&value)?.0, key));
-    }
-    candidates.sort_by_key(|(generation, _key)| *generation);
-    Ok(candidates.into_iter().take(excess).map(|(_generation, key)| key).collect())
-}
-
-fn decode_revision(
-    bytes: &[u8],
-) -> Result<(u64, WorkloadRevisionBody), CompleteWorkloadDeletionError> {
-    let revision = rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(bytes)
-        .map_err(CompleteWorkloadDeletionError::Archive)?
-        .into_latest()?;
-    Ok((revision.generation, revision.body))
+        Ok(protected)
+    })
+    .await?)
 }

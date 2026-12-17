@@ -4517,3 +4517,160 @@ mod restart_ssot_agreement {
         }
     }
 }
+
+#[cfg(test)]
+mod teardown_planner_properties {
+    //! Pure properties of the teardown planner. `plan_teardown` and
+    //! `remaining_stages` are pure functions over `DeletionFacts`; their
+    //! signatures are the driving port at domain scope. Rows are drawn from the
+    //! production-reachable `AllocState` set of one workload.
+
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+
+    use overdrive_core::aggregate::WorkloadKind;
+    use overdrive_core::aggregate::lineage::{DeletionActor, DeletionRequest, TeardownStage};
+    use overdrive_core::id::{AllocationId, ContentHash, NodeId, WorkloadId};
+    use overdrive_core::reconcilers::Action;
+    use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, LogicalTimestamp};
+    use overdrive_core::wall_clock::UnixInstant;
+
+    use super::{Deletion, DeletionFacts, plan_teardown, remaining_stages};
+
+    fn workload() -> WorkloadId {
+        WorkloadId::new("planned").expect("valid workload")
+    }
+
+    fn deletion(volumes: bool) -> Deletion {
+        Deletion {
+            request: DeletionRequest {
+                actor: DeletionActor::Unattributed,
+                requested_at: UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
+                volumes,
+            },
+            revision: ContentHash::of(b"deletion-revision"),
+        }
+    }
+
+    fn row(index: usize, state: AllocState) -> AllocStatusRow {
+        AllocStatusRow {
+            alloc_id: AllocationId::new(&format!("alloc-planned-{index}"))
+                .expect("valid allocation"),
+            workload_id: workload(),
+            node_id: NodeId::new("local").expect("valid node"),
+            state,
+            updated_at: LogicalTimestamp {
+                counter: 1,
+                writer: NodeId::new("local").expect("valid node"),
+            },
+            reason: None,
+            detail: None,
+            terminal: None,
+            stderr_tail: None,
+            kind: WorkloadKind::Service,
+            listeners: Vec::new(),
+            started_at: None,
+            workload_addr: None,
+            last_terminated: None,
+            restart_count: 0,
+        }
+    }
+
+    fn any_state() -> impl Strategy<Value = AllocState> {
+        prop_oneof![
+            Just(AllocState::Pending),
+            Just(AllocState::Running),
+            Just(AllocState::Draining),
+            Just(AllocState::Suspended),
+            Just(AllocState::Terminated),
+            Just(AllocState::Failed),
+        ]
+    }
+
+    fn rows_of(states: &[AllocState]) -> Vec<AllocStatusRow> {
+        states.iter().enumerate().map(|(index, state)| row(index, *state)).collect()
+    }
+
+    fn facts_of(rows: &[AllocStatusRow]) -> DeletionFacts<'_> {
+        DeletionFacts { allocations: rows.iter().collect() }
+    }
+
+    fn stopped(actions: &[Action]) -> Vec<&AllocationId> {
+        actions
+            .iter()
+            .filter_map(|action| match action {
+                Action::StopAllocation { alloc_id, .. } => Some(alloc_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    proptest! {
+        /// Re-planning after the first plan's stops took effect never re-emits
+        /// a stop the plan already issued, and never reopens a satisfied stage.
+        #[test]
+        fn replan_after_applying_the_plan_does_not_repeat_it(
+            states in prop::collection::vec(any_state(), 0..8),
+            volumes in any::<bool>(),
+        ) {
+            let deletion = deletion(volumes);
+            let rows = rows_of(&states);
+            let first = plan_teardown(&workload(), &deletion, &facts_of(&rows));
+
+            let applied: Vec<AllocStatusRow> = rows
+                .iter()
+                .map(|row| {
+                    let stopped_now = stopped(&first).contains(&&row.alloc_id);
+                    row_with(row, if stopped_now { AllocState::Terminated } else { row.state })
+                })
+                .collect();
+            let second = plan_teardown(&workload(), &deletion, &facts_of(&applied));
+
+            for alloc_id in stopped(&first) {
+                prop_assert!(!stopped(&second).contains(&alloc_id));
+            }
+            let before = remaining_stages(&facts_of(&rows), &deletion.request);
+            let after = remaining_stages(&facts_of(&applied), &deletion.request);
+            prop_assert!(after.iter().all(|stage| before.contains(stage)));
+            prop_assert_eq!(
+                plan_teardown(&workload(), &deletion, &facts_of(&applied)),
+                second,
+            );
+        }
+
+        /// A satisfied stage is never planned again: once no stage remains the
+        /// plan is the single completion and stops nothing; while one remains
+        /// the plan never completes.
+        #[test]
+        fn a_satisfied_stage_never_reemits(
+            states in prop::collection::vec(any_state(), 0..8),
+            volumes in any::<bool>(),
+        ) {
+            let deletion = deletion(volumes);
+            let rows = rows_of(&states);
+            let facts = facts_of(&rows);
+            let plan = plan_teardown(&workload(), &deletion, &facts);
+            let remaining = remaining_stages(&facts, &deletion.request);
+
+            let ending_satisfied = !remaining.contains(&TeardownStage::EndingAllocations);
+            let live = states.iter().any(|state| {
+                matches!(state, AllocState::Pending | AllocState::Running | AllocState::Draining)
+            });
+            prop_assert_eq!(ending_satisfied, !live);
+            if remaining.is_empty() {
+                prop_assert_eq!(plan.len(), 1);
+                let is_completion = matches!(&plan[0], Action::CompleteWorkloadDeletion { .. });
+                prop_assert!(is_completion);
+            } else {
+                let only_stops =
+                    plan.iter().all(|action| matches!(action, Action::StopAllocation { .. }));
+                prop_assert!(only_stops);
+            }
+        }
+    }
+
+    fn row_with(source: &AllocStatusRow, state: AllocState) -> AllocStatusRow {
+        AllocStatusRow { state, ..source.clone() }
+    }
+}
