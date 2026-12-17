@@ -1,0 +1,356 @@
+{
+  "roadmap": {
+    "project_id": "guest-network-activation-bound",
+    "feature_id": "guest-network-activation-bound",
+    "created_at": "2026-12-17T12:00:00Z",
+    "goal": "Bound the guest-network activation attempt: it ends on readiness, VMM exit, supersession or a 30 s deadline, so a hung guest never holds the allocation lane.",
+    "total_steps": 7,
+    "walking_skeleton_gate": "02-03",
+    "design_refs": [
+      "docs/feature/guest-network-activation-bound/feature-delta.md",
+      "docs/product/architecture/adr-0380-a-guest-network-activation-attempt-ends-on-readiness-vmm-exit-supersession-or-a-deadline.md",
+      "docs/feature/guest-network-activation-bound/distill/test-scenarios.md",
+      "specs/quint/guest-flow-owner/README.md"
+    ],
+    "notes": [
+      "Feature-delta C-1..C-7 and D1..D6 govern the exact API. Add no public surface beyond the delta; surface any gap instead of inventing past it.",
+      "DISTILL owns every test body. A step removes only the pending markers named in it (should_panic line, or the one #![cfg(any())] line with its pending-owner-api marker comment) and the mechanical edits the delta lists for test doubles. It never edits a test body.",
+      "Common gate for every step: activated tests GREEN on the metal box via `cargo xtask metal run --`; `cargo xtask conformance-lint` and `cargo xtask placement-lint` clean; clippy -D warnings on touched crates; default-lane regression guards stay green. Mutation testing is disabled for this project.",
+      "Steps 02-01..02-03 build the helper arm by arm so each flips only the pending tests whose semantic RED that arm removes. Until its step lands, an arm, an ActivationOutcome variant or a GuestActivationFailure variant is absent, so no variant or parameter is dead. The final shapes are exactly the delta's: three ActivationOutcome variants, three GuestActivationFailure variants, the helper taking (plan, provisioner, exec_gate, supersession, driver, handle, clock) in that order (DISTILL G-2).",
+      "The two guest-placed cli tests in guest_activation_bound.rs are activated in the step whose production change turns each green, so no pending should_panic test ever starts passing mid-roadmap and no step filters tests out: the node-shutdown test (plus the restored strict shutdown in nested_virtualization_restart.rs) in 02-01 (the 30 s deadline bounds the wait inside the test's 60 s shutdown bound); the stop test in 02-03 (only supersession takes effect inside the test's 15 s bound, the deadline is 30 s). Guest-placed tests run on metal after `cargo xtask guest-kit-prepare`.",
+      "No pre-authored test targets the readiness wait alone (01-02): it is covered through 02-01 onward. Surface to the orchestrator if 01-02 should merge into 02-01."
+    ]
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "Observable inputs",
+      "description": "The shared deadline and the two new required trait reads the attempt waits on.",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Shared deadline and driver end-observed read",
+          "description": "Move the 30 s boot deadline to one definition in overdrive_core::traits::vmm and add the required Driver::await_end_observed (C-2, D1) to every Driver implementer. VmDriver raises the end level after the guest report drains, independent of the exit-event gate. SimDriver resolves it when its scripted exit is raised.",
+          "criteria": [
+            "VM_BOOT_DEADLINE has one definition, in overdrive_core::traits::vmm; the worker imports it and no second constant or alias exists.",
+            "With a real VMM killed while the Running-confirmed exit gate is closed, the end read resolves and no ExitEvent has been emitted.",
+            "The end read is a level: a second call, and a never-started or unsupervised allocation, resolve on first poll; status() is unchanged.",
+            "Every Driver implementer in the delta's C-2 list takes a position; PacedDriver, StartFaultDriver and OutcomeDriver forward to SimDriver.",
+            "Activated tests GREEN on metal; conformance-lint and placement-lint clean; clippy -D warnings on touched crates; no API beyond C-2 and C-4."
+          ],
+          "scenario": "T-14",
+          "test_file": "crates/overdrive-worker/tests/acceptance/vm_driver_end_observed.rs",
+          "scenario_name": "the_end_of_the_vmm_is_observed_while_the_exit_gate_is_still_closed",
+          "scenario_ids": [
+            "the_end_of_the_vmm_is_observed_while_the_exit_gate_is_still_closed",
+            "the_end_read_is_a_level_and_resolves_for_an_unsupervised_allocation",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm.rs::the_end_of_a_real_vmm_is_observed_while_the_exit_gate_is_still_closed"
+          ],
+          "dependencies": [],
+          "estimate_hours": 6,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-worker --features integration-tests -E 'test(vm_driver_end_observed)'",
+            "cargo xtask metal run -- cargo xtask guest-kit-prepare, then cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(the_end_of_a_real_vmm_is_observed_while_the_exit_gate_is_still_closed)'",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Removes: the #![cfg(any())] line and pending-owner-api comment in vm_driver_end_observed.rs (worker, SimVmm); the #[cfg(any())] line and marker above the one test fn in guest_end_observed_real_vmm.rs (cli, real VMM, guest cgroup-default/nested-launch). Semantic RED on both: the end read resolves while the exit gate is closed. Forwarding line for RecordingVmDriver (guest_activation_acceptance.rs) is the mechanical edit the DISTILL spec lists. Delta C-2 lists every implementer; regenerate with its rg command. Leave other VM_BOOT_DEADLINE references untouched unless they define a second constant.",
+          "files_to_modify": [
+            "crates/overdrive-core/src/traits/vmm.rs",
+            "crates/overdrive-core/src/traits/driver.rs",
+            "crates/overdrive-worker/src/vm_driver.rs",
+            "crates/overdrive-sim/src/adapters/driver.rs",
+            "crates/overdrive-sim/tests/vm_lifecycle_latency_283_spike.rs",
+            "crates/overdrive-sim/tests/driver_neutral_allocation_replacement.rs",
+            "crates/overdrive-sim/tests/acceptance/netns_density_activation_order.rs",
+            "crates/overdrive-sim/tests/acceptance/service_kind_vm_terminal_invariant.rs",
+            "crates/overdrive-sim/tests/integration/convergence_admission_stop.rs",
+            "crates/overdrive-sim/tests/integration/service_backend_projection.rs",
+            "crates/overdrive-control-plane/src/quint_restart_generation.rs",
+            "crates/overdrive-control-plane/src/vm_reclamation_boot.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance.rs",
+            "crates/overdrive-control-plane/src/action_shim/prelaunch_outcome_acceptance.rs",
+            "crates/overdrive-control-plane/src/action_shim/replacement_acceptance.rs",
+            "crates/overdrive-control-plane/src/reconciler_runtime/probe_count_fixture.rs",
+            "crates/overdrive-control-plane/src/worker/quint_hook_ownership.rs",
+            "crates/overdrive-control-plane/src/reconciler_runtime/quint_evaluation_wake.rs",
+            "crates/overdrive-control-plane/tests/acceptance/launch_lane_supersession.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_backoff.rs",
+            "crates/overdrive-control-plane/tests/acceptance/netns_density_guest_network.rs",
+            "crates/overdrive-control-plane/tests/acceptance/hooked_driver.rs",
+            "crates/overdrive-control-plane/tests/acceptance/action_shim_crash_observability.rs",
+            "crates/overdrive-control-plane/tests/acceptance/vm_reclamation_claim_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/acceptance/action_shim_restart_uses_spec_from_action.rs",
+            "crates/overdrive-control-plane/tests/acceptance/lifecycle_broadcast.rs",
+            "crates/overdrive-control-plane/tests/integration/restart_generation_invariant.rs",
+            "crates/overdrive-control-plane/tests/integration/mtls_install_fail_closed.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/support.rs",
+            "crates/overdrive-worker/tests/acceptance/vm_driver_end_observed.rs",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm.rs"
+          ]
+        },
+        {
+          "id": "01-02",
+          "name": "Owner activation-readiness wait",
+          "description": "Add the required GuestNetworkProvisioner::await_activation_ready (C-1) to the production owner and every test implementer. The production owner wakes waiters on every session, quiescence and provision change, registering before it reads. SimSharedGuestNetworkOwner peeks its scripted answer and wakes on script_* changes.",
+          "criteria": [
+            "The wait resolves exactly when activate would answer neither ControlSessionPending nor QuiescenceLatched, in activate's decision order; a true level resolves on first poll.",
+            "The wait takes no EXEC claim, mutates nothing and never errors; activate's signature and non-awaiting contract are unchanged.",
+            "A state change between the owner's read and the waiter's registration is never lost.",
+            "Every GuestNetworkProvisioner implementer in the delta's C-1 list takes a position; doubles peek their scripted activate answer without consuming it.",
+            "Existing guards stay GREEN on metal; conformance-lint and placement-lint clean; clippy -D warnings on touched crates; no API beyond C-1."
+          ],
+          "scenario": "C-1 (infrastructure)",
+          "test_file": "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+          "scenario_name": "a_session_opened_before_the_deadline_is_never_lost_to_the_deadline",
+          "scenario_ids": [
+            "no pre-authored pending test; existing active guard stays green; first consumed by 02-01"
+          ],
+          "dependencies": [
+            "01-01"
+          ],
+          "estimate_hours": 5,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -p overdrive-sim --features integration-tests -E 'test(guest_activation) or test(netns_density)'",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Infrastructure step: no pending marker is removed. CountingOwner in bound.rs gains the one forwarding line the DISTILL spec lists (it implements the trait and would not compile otherwise). SimSharedGuestNetworkOwner must peek, not consume, and wake on script_*. Implementer list: delta C-1 (rg command plus HostSharedGuestNetworkOwner by hand). Level-not-edge semantics are the contract; production code is not shaped by the sim.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/guest_network.rs",
+            "crates/overdrive-sim/src/adapters/guest_network.rs",
+            "crates/overdrive-control-plane/src/guest_network/quint_cid_lease.rs",
+            "crates/overdrive-control-plane/src/shared_network_test_ports.rs",
+            "crates/overdrive-control-plane/src/vm_reclamation_boot.rs",
+            "crates/overdrive-control-plane/src/quint_node_volume.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+            "crates/overdrive-control-plane/tests/integration/mtls_install_fail_closed.rs",
+            "crates/overdrive-control-plane/tests/integration/shared_element_cleanup_failure.rs",
+            "crates/overdrive-control-plane/tests/acceptance/netns_density_guest_network.rs",
+            "crates/overdrive-control-plane/tests/acceptance/capacity_wait_composition.rs",
+            "crates/overdrive-sim/tests/integration/netns_density_node_admission.rs",
+            "crates/overdrive-sim/tests/integration/netns_density_reclaim.rs",
+            "crates/overdrive-sim/tests/acceptance/netns_density_activation_order.rs",
+            "crates/overdrive-sim/tests/acceptance/netns_density_retiring_cleanup.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "02",
+      "name": "Bounded attempt",
+      "description": "The activation helper ends on readiness, deadline, VMM exit and supersession, with typed outcomes at both call sites.",
+      "depends_on": [
+        "01"
+      ],
+      "steps": [
+        {
+          "id": "02-01",
+          "name": "Deadline-bounded activation with readiness wait",
+          "description": "Rework activate_guest_network to read attempt_start once, fix deadline_at = start + VM_BOOT_DEADLINE from the injected clock, and park on a biased select of the deadline then await_activation_ready, with no yield_now. Introduce ActivationOutcome (Activated, FailStopped), GuestActivationFailure (DeadlineWhilePending, DeadlineWhileQuiesced) and ShimError::GuestActivation. Both call sites match the outcome exhaustively.",
+          "criteria": [
+            "A guest that never opens its session, or a quiescence never lifted, fails the launch at attempt_start plus 30 s, not before; the Failed row is WorkloadNetnsProvisionFailed at stage guest_network_activate and EXEC is never released.",
+            "A session lost between the wake and activate re-parks the attempt: owner activate calls stay within owner state changes plus one, and the deadline instant is unchanged.",
+            "A session opening after the attempt ended, or one allocation's failure, changes nothing for the row, EXEC or another allocation.",
+            "A session or quiescence resolving before the deadline activates the launch, EXEC released once; no yield_now or polling in the helper.",
+            "A node shutdown while a hung guest's activation waits completes within 60 s (the deadline bounds the wait), and nested_virtualization_restart asserts the strict second.shutdown().await with the bounded drop and its explanatory comment removed.",
+            "The cli tests run on metal under their guest placement (cgroup-default, nested-launch), after `cargo xtask guest-kit-prepare`.",
+            "Activated tests GREEN on metal; conformance-lint and placement-lint clean; clippy -D warnings on touched crates; no API beyond C-4, C-5, C-6."
+          ],
+          "scenario": "T-3a, T-3b, T-11, shutdown",
+          "test_file": "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+          "scenario_name": "a_guest_that_never_opens_its_session_fails_the_launch_at_the_deadline",
+          "scenario_ids": [
+            "bound::a_guest_that_never_opens_its_session_fails_the_launch_at_the_deadline",
+            "bound::a_quiescence_that_is_never_lifted_fails_the_launch_at_the_deadline",
+            "bound::a_session_lost_between_the_wake_and_the_activate_parks_the_attempt_again",
+            "bound::a_session_that_opens_after_the_attempt_ended_changes_nothing",
+            "bound::the_end_of_one_attempt_leaves_another_allocation_unchanged",
+            "overdrive-sim invariants::guest_activation_bound::tests::every_activation_attempt_ends_once_the_deadline_has_passed",
+            "overdrive-sim invariants::guest_activation_bound::tests::owner_activate_calls_do_not_exceed_the_owner_state_changes_plus_one",
+            "crates/overdrive-cli/tests/integration/guest_activation_bound.rs::a_node_shutdown_during_a_hung_guest_activation_completes_cleanly",
+            "crates/overdrive-cli/tests/integration/nested_virtualization_restart.rs::a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_workloads_launching (strict second.shutdown().await restored)",
+            "guards that stay green: bound::a_session_that_opens_within_the_bound_activates_the_launch, bound::a_quiescence_lifted_within_the_bound_activates_the_launch, bound::a_session_opened_before_the_deadline_is_never_lost_to_the_deadline, sim an_owner_state_ready_before_the_deadline_never_ends_as_a_deadline_failure"
+          ],
+          "dependencies": [
+            "01-02"
+          ],
+          "estimate_hours": 7,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(guest_activation_acceptance::bound)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(guest_activation_bound)'",
+            "cargo xtask metal run -- cargo xtask guest-kit-prepare, then cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(a_node_shutdown_during_a_hung_guest_activation_completes_cleanly) or test(nested_virtualization_restart)'",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests",
+            "cargo xtask dst-lint; cargo xtask conformance-lint; cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Removes should_panic lines (semantic RED, each text in the test): never-opens, quiescence, session-lost ('shim called the owner's activate again with no owner state change'), late-after-ended and other-allocation ('activation attempt was still running after its deadline'); sim: every-attempt-ends and no-spin. The EXEC claim wait stays outside the race (D2). The deadline arm reads clock.now(); readiness is decided by the clock, never by the sleep future. ActivationOutcome gains Withdrawn and the helper gains the supersession and driver parameters in 02-02/02-03, in G-2 order; until then those do not exist. Restart-site FailStopped keeps today's abandon-to-shutdown. Also removes the should_panic line of the cli shutdown test (semantic RED: 'the node's shutdown did not complete while a guest's activation waits'; green here because the deadline fails the hung attempt at 30 s, inside the 60 s shutdown bound) and replaces the bounded drop in nested_virtualization_restart.rs with the strict shutdown, deleting the comment naming this test. The cli stop test stays pending until 02-03.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+            "crates/overdrive-sim/src/invariants/guest_activation_bound.rs",
+            "crates/overdrive-cli/tests/integration/guest_activation_bound.rs",
+            "crates/overdrive-cli/tests/integration/nested_virtualization_restart.rs"
+          ]
+        },
+        {
+          "id": "02-02",
+          "name": "VMM exit ends the activation attempt",
+          "description": "Add the end-observed arm to the helper's select, ahead of the deadline: the helper takes the driver and handle and awaits Driver::await_end_observed. Add GuestActivationFailure::VmmExited, which fails closed through the existing fail-closed path (D4).",
+          "criteria": [
+            "A VMM that ends while activation waits fails the launch at once, with the clock unchanged, as a Failed row at stage guest_network_activate.",
+            "EXEC is never released and the helper itself calls neither stop nor release_for_exit_emission.",
+            "The failure is typed GuestActivationFailure::VmmExited carrying the allocation; it is not flattened to internal(String).",
+            "Activated tests GREEN on metal; conformance-lint and placement-lint clean; clippy -D warnings on touched crates; no API beyond C-6."
+          ],
+          "scenario": "T-3c",
+          "test_file": "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+          "scenario_name": "a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once",
+          "dependencies": [
+            "02-01"
+          ],
+          "estimate_hours": 3,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(guest_activation_acceptance::bound)'",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Removes the should_panic line; semantic RED: 'the activation attempt was still running after the VMM ended'. Reads the end level from RecordingVmDriver's authored end_observed (forwarded in 01-01). Both call sites pass the driver and handle already in scope.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs"
+          ]
+        },
+        {
+          "id": "02-03",
+          "name": "Supersession withdraws the attempt at both sites",
+          "description": "Add the supersession arm, first in the select's precedence, taking a required &dyn LaunchSupersession at both sites (C-3). Add ActivationOutcome::Withdrawn. A withdrawn start publishes the Running occurrence and returns Ok; a withdrawn restart publishes the successor's Running occurrence, then runs finish_restart(Ok(())) (D3, D6). FailStopped keeps abandon-to-shutdown.",
+          "criteria": [
+            "A stop during the wait withdraws the first launch: no Failed row, no EXEC release, no on_alloc_running, the Running transition published once, and the stop then ends the allocation.",
+            "A stop during a restart successor's wait withdraws it, publishes its Running occurrence before finish_restart, and the exact-old predecessor cleanup still runs.",
+            "A fail-stop at the restart site keeps abandon-to-shutdown: no finish_restart, no Running occurrence at either site.",
+            "A launch already superseded at the step boundary is withdrawn on the first poll; the effect-running activate call is never raced against the signal.",
+            "A stop issued through serve and deploy during a hung guest's activation reaches Terminated within 15 s, half the deadline.",
+            "The cli test runs on metal under its guest placement (cgroup-default, nested-launch), after `cargo xtask guest-kit-prepare`.",
+            "Activated tests GREEN on metal; conformance-lint and placement-lint clean; clippy -D warnings on touched crates; no API beyond C-3, C-5."
+          ],
+          "scenario": "T-7, T-7b, T-15",
+          "test_file": "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+          "scenario_name": "a_stop_during_the_wait_withdraws_the_first_launch_and_the_stop_proceeds",
+          "scenario_ids": [
+            "bound::a_stop_during_the_wait_withdraws_the_first_launch_and_the_stop_proceeds",
+            "bound::a_stop_during_the_wait_withdraws_the_restart_successor_and_cleans_up_the_predecessor",
+            "crates/overdrive-cli/tests/integration/guest_activation_bound.rs::a_stop_during_a_hung_guest_activation_takes_effect_before_the_deadline",
+            "guard that stays green: bound::a_fail_stop_during_a_restart_abandons_the_successor_to_shutdown"
+          ],
+          "dependencies": [
+            "02-02"
+          ],
+          "estimate_hours": 6,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(guest_activation_acceptance::bound) or test(launch_lane_supersession) or test(lifecycle_broadcast)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -p overdrive-sim --features integration-tests",
+            "cargo xtask metal run -- cargo xtask guest-kit-prepare, then cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(guest_activation_bound)'",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Removes two should_panic lines in bound.rs and the one in the cli stop test (semantic RED: 'the stop did not take effect before the activation deadline'; green only with supersession, since the 30 s deadline cannot meet the 15 s bound); semantic REDs: 'the launch was still waiting after the stop superseded it' and 'the successor was still waiting after the stop superseded it'. Final helper parameter order is plan, provisioner, exec_gate, supersession, driver, handle, clock (G-2); otherwise edit the two call sites in typed.rs and quint_activation_attempt.rs in 02-04/02-05. Withdrawn skips on_alloc_running and release_for_exit_emission; VmDriver::stop dropping gate_sender frees the watcher. The cli shutdown test was activated in 02-01.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+            "crates/overdrive-cli/tests/integration/guest_activation_bound.rs"
+          ]
+        },
+        {
+          "id": "02-04",
+          "name": "Typed outcomes and precedence ties",
+          "description": "Activate the typed.rs scenarios that pin every ActivationOutcome and GuestActivationFailure end and the select's precedence (supersession, then VMM end, then deadline, then readiness) on the first poll. Apply the mechanical adjustments DISTILL notes (call order G-2, bounded poll loop m-5) without reshaping a scenario.",
+          "criteria": [
+            "Each end projects typed: Activated, Withdrawn, FailStopped, Err(GuestNetwork) for Retiring, and the three GuestActivationFailure variants carrying the allocation.",
+            "Supersession outranks VMM end and deadline; VMM end outranks deadline; deadline outranks readiness.",
+            "A VMM already ended at the step boundary ends the attempt on the first poll, with no scheduler turn.",
+            "The helper stops no VM and releases no EXEC on any end.",
+            "Activated tests GREEN on metal; conformance-lint and placement-lint clean; clippy -D warnings on touched crates; no API beyond the delta."
+          ],
+          "scenario": "T-3 typed, T-10",
+          "test_file": "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/typed.rs",
+          "scenario_name": "a_live_session_ends_the_attempt_activated_on_its_first_poll",
+          "scenario_ids": [
+            "a_live_session_ends_the_attempt_activated_on_its_first_poll",
+            "a_session_never_opened_ends_the_attempt_as_a_deadline_while_pending",
+            "a_quiescence_never_lifted_ends_the_attempt_as_a_deadline_while_quiesced",
+            "a_vmm_that_ends_while_parked_ends_the_attempt_as_vmm_exited",
+            "a_launch_superseded_while_parked_ends_the_attempt_withdrawn",
+            "an_exec_claim_refused_at_fail_stop_ends_the_attempt_fail_stopped",
+            "a_retiring_lease_ends_the_attempt_with_the_owners_typed_error",
+            "supersession_outranks_the_vmm_end_and_the_deadline",
+            "the_vmm_end_outranks_the_deadline",
+            "the_deadline_outranks_readiness",
+            "a_vmm_already_ended_at_the_step_boundary_ends_the_attempt_on_its_first_poll"
+          ],
+          "dependencies": [
+            "02-03"
+          ],
+          "estimate_hours": 4,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(guest_activation_acceptance::typed)'",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Removes the file's first-line #![cfg(any())] and the pending-owner-api comment above it. Gated files were never compiled (DISTILL G-3): expect mechanical type fixes; report any contract-level mismatch instead of reshaping a scenario. No semantic RED is expected, since the behaviour exists after 02-03; the compile gate is the pending state. Edit only the helper call site (typed::begin) if the final parameter order differs.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/typed.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs"
+          ]
+        },
+        {
+          "id": "02-05",
+          "name": "Quint conformance replay of the attempt model",
+          "description": "Activate the quint-connect driver for flows_att_a_conf: ten named runs plus the randomized trace, driving the production helper and the production owner, comparing attView, alloc, sessLive and quiesced through the design's pinned accessors.",
+          "criteria": [
+            "All ten named runs replay green: success, in-bound session, in-bound quiescence lift, VMM exit, both supersession cases, both deadline causes, session-loss re-park, late readiness ignored.",
+            "The randomized flows_att_a_conf trace replays green with its seed printed on failure.",
+            "Every spec action is mapped to a production driving port; no handler is empty and no wildcard arm exists.",
+            "conformance-lint passes with the pending-owner-api gate removed, and the driver reads no Sim internal.",
+            "Activated tests GREEN on metal; placement-lint clean; clippy -D warnings on touched crates; no API beyond the delta."
+          ],
+          "scenario": "T-16",
+          "test_file": "crates/overdrive-control-plane/src/action_shim/quint_activation_attempt.rs",
+          "scenario_name": "quint_activation_succeeds_when_the_session_is_already_live",
+          "scenario_ids": [
+            "quint_activation_succeeds_when_the_session_is_already_live",
+            "quint_activation_activates_when_the_session_opens_within_the_bound",
+            "quint_activation_activates_when_quiescence_lifts_within_the_bound",
+            "quint_parked_activation_ends_when_the_vmm_exits",
+            "quint_activation_is_withdrawn_when_the_launch_is_superseded",
+            "quint_parked_activation_is_withdrawn_when_the_launch_is_superseded",
+            "quint_activation_ends_when_the_guest_never_opens_its_session",
+            "quint_activation_ends_when_quiescence_is_never_lifted",
+            "quint_activation_reparks_when_the_session_is_lost_before_activate",
+            "quint_late_readiness_after_the_attempt_ends_is_ignored",
+            "flows_att_a_conf_randomized_traces"
+          ],
+          "dependencies": [
+            "02-03"
+          ],
+          "estimate_hours": 5,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(quint_activation_attempt)'",
+            "cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint"
+          ],
+          "implementation_notes": "Removes the line-1 conformance-lint pending-owner-api marker and the #![cfg(any())] on line 2; the owner API now exists. No semantic RED: the gate is the pending state (DISTILL G-3). The gate probe asserts exactly one parked owner call per Activate* step and no spin. The spec is referenced in place; never copy it. A spec or contract mismatch goes back to DESIGN, not into the driver.",
+          "files_to_modify": [
+            "crates/overdrive-control-plane/src/action_shim/quint_activation_attempt.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs"
+          ]
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "approved",
+    "reviewer": "nw-acceptance-designer-reviewer",
+    "date": "2026-12-17"
+  }
+}
