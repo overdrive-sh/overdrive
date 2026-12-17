@@ -22,6 +22,7 @@ impl ScheduleFile {
     }
 
     /// Write the schedule as TOML.
+    #[expect(clippy::unused_self, reason = "RED scaffold until DELIVER implements write")]
     pub fn write(&self, path: &Path) -> Result<(), ScheduleFileError> {
         let _ = path;
         panic!("RED scaffold: ScheduleFile::write is not implemented (ADR-0398)")

@@ -286,6 +286,10 @@ impl SimVmm {
     /// [`Vmm::create`] to its behaviour before the injection.
     ///
     /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    #[expect(
+        clippy::unused_self,
+        reason = "RED scaffold until DELIVER implements clear_create_failure"
+    )]
     pub fn clear_create_failure(&self) {
         panic!("RED scaffold: SimVmm::clear_create_failure is not implemented (ADR-0394)")
     }

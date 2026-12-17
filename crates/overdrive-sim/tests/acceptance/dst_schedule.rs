@@ -62,7 +62,7 @@ fn draw(table: &Table, key: &str) -> String {
 
 /// Contract: planning is a pure function of the seed and the scenario. Fault stimulus: none.
 /// Oracle: two plans of one (seed, scenario) write byte-identical files; a plan of another seed
-/// differs. CONTRACT_SHAPE: pure-function.
+/// differs. `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn planning_is_a_pure_function_of_the_seed_and_the_scenario() {
@@ -83,7 +83,7 @@ fn planning_is_a_pure_function_of_the_seed_and_the_scenario() {
 
 /// Contract: two scenarios never share a stream, so the same root seed gives each scenario its
 /// own run-time draws. Oracle: across the 19 scenarios, the three draws are pairwise distinct for
-/// each of eight seeds. CONTRACT_SHAPE: pure-function.
+/// each of eight seeds. `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn two_scenarios_never_share_a_draw_stream() {
@@ -105,7 +105,7 @@ fn two_scenarios_never_share_a_draw_stream() {
 }
 
 /// Contract: a scenario's draws follow the root seed. Oracle: over eight seeds each scenario's
-/// `entropy_seed` takes eight distinct values. CONTRACT_SHAPE: pure-function.
+/// `entropy_seed` takes eight distinct values. `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn each_scenario_draws_different_values_under_different_seeds() {
@@ -123,7 +123,7 @@ fn each_scenario_draws_different_values_under_different_seeds() {
 /// and every run-time draw as a decimal string; `gossip_delay_ms` is present only for the
 /// cluster scenario and `journal_landing_seed` (a decimal string) only for the two scenarios whose
 /// oracle checks landing, #33 and #35. Oracle: the keys and their types in the written file.
-/// CONTRACT_SHAPE: pure-function.
+/// `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_planned_schedule_names_its_scenario_seed_and_every_run_time_draw() {
@@ -166,12 +166,12 @@ fn a_planned_schedule_names_its_scenario_seed_and_every_run_time_draw() {
 /// Contract: the cluster scenario draws its gossip delay from the declared inclusive range
 /// (DISTILL value: 10 to 100 ms, `test-scenarios.md` S-DST-12), below the heal row's offset so
 /// deliveries land before the heal. Oracle: `draws.gossip_delay_ms` for 32 seeds.
-/// CONTRACT_SHAPE: pure-function.
+/// `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_cluster_scenario_draws_its_gossip_delay_from_the_declared_range() {
     let dir = scratch();
-    let mut seen = BTreeSet::new();
+    let mut distinct = BTreeSet::new();
     for index in 0..32_u64 {
         let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
@@ -181,14 +181,14 @@ fn the_cluster_scenario_draws_its_gossip_delay_from_the_declared_range() {
         assert!((10..=100).contains(&delay), "gossip delay {delay} ms is outside 10..=100");
         let heal = rows(&table).iter().find(|r| op_of(r) == "heal").expect("a heal row");
         assert!(delay < at_ms_of(heal), "the delay {delay} ms must land before the heal row");
-        seen.insert(delay);
+        distinct.insert(delay);
     }
-    assert!(seen.len() > 1, "the delay must vary with the seed; saw {seen:?}");
+    assert!(distinct.len() > 1, "the delay must vary with the seed; saw {distinct:?}");
 }
 
 /// Contract: the fault phase ends at one `heal` row. Oracle: in every planned schedule exactly one
 /// row is `heal`, it is last, no fault row follows it, rows are sorted by `at_ms`, and a
-/// scenario with declared fault classes plans at least one fault row. CONTRACT_SHAPE:
+/// scenario with declared fault classes plans at least one fault row. `CONTRACT_SHAPE`:
 /// pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
@@ -265,7 +265,7 @@ fn draws_of(table: &mut Table) -> &mut Table {
 /// row key, an unknown `[draws]` key, a missing draw, a missing landing draw on a landing scenario,
 /// a landing draw on a scenario that does not check landing, a seed that is not a decimal string,
 /// and an unknown invariant. Oracle: `ScheduleFile::read` of the
-/// mutated file. CONTRACT_SHAPE: pure-function.
+/// mutated file. `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_malformed_schedule_is_a_parse_error_that_names_its_path() {
@@ -314,7 +314,7 @@ fn a_malformed_schedule_is_a_parse_error_that_names_its_path() {
 }
 
 /// Contract: a file that is not TOML is `ScheduleFileError::Parse` and an absent file is
-/// `ScheduleFileError::Io`; each carries the path. Oracle: the variants and their paths. CONTRACT_SHAPE:
+/// `ScheduleFileError::Io`; each carries the path. Oracle: the variants and their paths. `CONTRACT_SHAPE`:
 /// pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: ScheduleFile::read is not implemented")]
@@ -339,7 +339,7 @@ fn a_missing_file_and_an_unparseable_file_are_distinct_errors_that_name_the_path
 
 /// Contract: writing a schedule to a path that cannot be created is `ScheduleFileError::Io`
 /// carrying that path (the write half of the pinned error). Fault stimulus: the target path is an
-/// existing directory. Oracle: the variant and its path. CONTRACT_SHAPE: bounded-change (nothing
+/// existing directory. Oracle: the variant and its path. `CONTRACT_SHAPE`: bounded-change (nothing
 /// is written inside the directory).
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
@@ -363,7 +363,7 @@ fn writing_to_a_path_that_is_a_directory_is_an_io_error_carrying_the_path() {
 
 /// The fault ops each class owns (feature-delta § "Row `op` names"). The exhaustive match makes
 /// a class added to `FaultClass` fail to compile here until its ops are pinned.
-fn class_ops(class: FaultClass) -> &'static [&'static str] {
+const fn class_ops(class: FaultClass) -> &'static [&'static str] {
     match class {
         FaultClass::GossipPartition => &["fault-gossip-partition"],
         FaultClass::GossipLoss => &["fault-gossip-loss"],
@@ -416,7 +416,7 @@ fn class_ops(class: FaultClass) -> &'static [&'static str] {
 /// an op of exactly one class (no op outside the table, none shared), and every class in
 /// `FaultClass::ALL` is drawn by some scenario (a class no scenario declares is dead vocabulary).
 /// Seeds are scanned, all scenarios per seed, only until every class has been drawn. Oracle: the
-/// ops of the written files against the class table. CONTRACT_SHAPE: pure-function.
+/// ops of the written files against the class table. `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn every_fault_class_is_declared_by_some_scenario_and_every_fault_op_belongs_to_one_class() {
@@ -456,7 +456,7 @@ fn every_fault_class_is_declared_by_some_scenario_and_every_fault_op_belongs_to_
 /// Contract: the workload ops the design pins by name appear in their scenarios' plans: the
 /// cluster scenario's `write`, the volume scenarios' `launch`, and the single-writer attack
 /// `attack-concurrent-launch`; and no workload op starts with `fault-` or equals `heal`. Oracle:
-/// the ops of the written files over 64 seeds. CONTRACT_SHAPE: pure-function.
+/// the ops of the written files over 64 seeds. `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_workload_ops_the_design_names_appear_in_their_scenarios() {
@@ -467,16 +467,16 @@ fn the_workload_ops_the_design_names_appear_in_their_scenarios() {
         ("volume-data-survives-restart", vec!["launch"]),
         ("volume-no-drain-failure-charges-budget", vec!["launch"]),
     ] {
-        let mut seen = BTreeSet::new();
+        let mut distinct = BTreeSet::new();
         for index in 0..64_u64 {
             let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index);
             let (_, table) = planned_table(dir.path(), seed, scenario(name));
-            seen.extend(rows(&table).iter().map(|row| op_of(row).to_owned()));
+            distinct.extend(rows(&table).iter().map(|row| op_of(row).to_owned()));
         }
         for op in pinned {
             assert!(
-                seen.contains(op),
-                "{name}: some of 64 seeds must plan the `{op}` op; saw {seen:?}"
+                distinct.contains(op),
+                "{name}: some of 64 seeds must plan the `{op}` op; saw {distinct:?}"
             );
         }
     }

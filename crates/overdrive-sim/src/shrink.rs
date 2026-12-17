@@ -6,7 +6,7 @@
 /// Shrink `rows` by greedy removal: for each row in order try the list without it; keep the
 /// removal if `still_fails` says the failure remains; repeat until a full pass removes
 /// nothing. A row for which `removable` is false (the `heal` row) is never tried.
-pub(crate) fn shrink_rows<R: Clone>(
+pub fn shrink_rows<R: Clone>(
     rows: &[R],
     removable: impl Fn(&R) -> bool,
     still_fails: impl FnMut(&[R]) -> bool,
@@ -38,7 +38,7 @@ mod tests {
 
     /// Contract: when no removal keeps the failure, the schedule comes back unchanged. Oracle:
     /// the returned rows under an oracle that fails only for the full schedule. Tier 1.
-    /// CONTRACT_SHAPE: pure-function.
+    /// `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: shrink_rows is not implemented")]
     fn a_schedule_no_row_can_be_removed_from_is_returned_unchanged() {
@@ -53,7 +53,7 @@ mod tests {
     proptest! {
         /// Contract: for any set of rows the failure needs, the shrink returns exactly those
         /// rows plus `heal`, in schedule order. Oracle: the returned rows against the needed
-        /// set. Tier 1. CONTRACT_SHAPE: pure-function.
+        /// set. Tier 1. `CONTRACT_SHAPE`: pure-function.
         #[test]
         #[should_panic(expected = "RED scaffold: shrink_rows is not implemented")]
         fn shrinking_returns_exactly_the_needed_rows_in_schedule_order(

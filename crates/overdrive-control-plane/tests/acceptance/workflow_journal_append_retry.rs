@@ -414,7 +414,7 @@ async fn the_append_failure_event_is_rate_limited_to_once_a_minute_per_instance(
         e.fields[name].parse().unwrap_or_else(|_| panic!("{name} is a number: {:?}", e.fields))
     };
     for pair in events.windows(2) {
-        let apart = (pair[1].at - pair[0].at).as_secs_f64();
+        let apart = pair[1].at.saturating_sub(pair[0].at).as_secs_f64();
         assert!(apart >= 60.0, "two events {apart}s apart for one instance");
         assert!(number(&pair[1], "attempt") > number(&pair[0], "attempt"), "attempt counts up");
     }
@@ -605,7 +605,7 @@ async fn request_shutdown_leaves_an_instance_that_is_not_waiting_in_a_retry_alon
 // ----- P8: the retry wait is not part of the step budget ---------------------------------------
 
 /// The policy of the P8 tests: a ten-second `max_duration`.
-fn ten_second_budget() -> RunRetryPolicy {
+const fn ten_second_budget() -> RunRetryPolicy {
     RunRetryPolicy {
         initial_delay: Duration::from_millis(50),
         exponentiation_factor: 2.0,

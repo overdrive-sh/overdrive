@@ -10,7 +10,7 @@ use overdrive_sim::{GatewayStep, VolumeStep};
 /// One mapped scenario step: the spec actions in order (empty for a state-only step) and the
 /// boolean Quint expression over the projected state, evaluated after the actions.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MappedStep {
+pub struct MappedStep {
     /// Spec action expressions, e.g. `WlStart(1)`.
     pub(crate) actions: Vec<String>,
     /// The `expect` expression; only projected variables and `Safety` appear in it.
@@ -19,7 +19,7 @@ pub(crate) struct MappedStep {
 
 /// A whole mapped trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MappedTrace {
+pub struct MappedTrace {
     /// The chain before the first step: `init.then(Declare)` (volume) or `init` (gateway).
     pub(crate) prelude: &'static str,
     /// The steps, in order.
@@ -33,7 +33,7 @@ pub(crate) struct MappedTrace {
 
 /// An effect with no enabled spec action. Never mapped to a stutter.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MappingError {
+pub struct MappingError {
     /// Index of the step holding the effect.
     pub(crate) step: usize,
     /// Debug rendering of the unmapped effect.
@@ -41,13 +41,13 @@ pub(crate) struct MappingError {
 }
 
 /// Map a `node_volume` trace.
-pub(crate) fn map_volume(steps: &[VolumeStep]) -> Result<MappedTrace, MappingError> {
+pub fn map_volume(steps: &[VolumeStep]) -> Result<MappedTrace, MappingError> {
     let _ = steps;
     panic!("RED scaffold: map_volume is not implemented (ADR-0401)")
 }
 
 /// Map a `gateway_application` trace; generations are numbered 1.. by first appearance.
-pub(crate) fn map_gateway(steps: &[GatewayStep]) -> Result<MappedTrace, MappingError> {
+pub fn map_gateway(steps: &[GatewayStep]) -> Result<MappedTrace, MappingError> {
     let _ = steps;
     panic!("RED scaffold: map_gateway is not implemented (ADR-0401)")
 }
@@ -83,7 +83,7 @@ mod tests {
     /// Contract: a volume trace starts `init.then(Declare)`, and the projected state is the
     /// volume's active flag and whether the claim is held. Owner path: `VolumeBacking::
     /// claim_state` read at the end of each step. Oracle: the prelude and the `expect` text
-    /// for each claim read. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// for each claim read. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn a_volume_trace_starts_declared_and_projects_active_and_claim() {
@@ -111,7 +111,7 @@ mod tests {
     }
 
     /// Contract: each launch effect maps to the spec action the reference table names. Oracle:
-    /// the action list per effect list. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// the action list per effect list. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn volume_launch_effects_map_to_the_reference_table_actions() {
@@ -169,7 +169,7 @@ mod tests {
     }
 
     /// Contract: an effect with no enabled spec action is an error, never a stutter. Oracle:
-    /// the error names the step and the effect. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// the error names the step and the effect. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn an_activate_without_its_create_is_an_unmapped_effect() {
@@ -189,7 +189,7 @@ mod tests {
 
     /// Contract: the instance parameters of a trace follow its launches and its fault-budget
     /// actions (`NA = max(6, launches)`, `FB` = the five fault-budget actions). Oracle: the
-    /// counts. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// counts. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn a_volume_trace_counts_its_launches_and_fault_budget_actions() {
@@ -239,7 +239,7 @@ mod tests {
 
     /// Contract: a gateway trace starts at `init`; generations are numbered by first appearance
     /// and the projected state is the current and draining generation sets. Oracle: the prelude
-    /// and the `expect` text. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// and the `expect` text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_gateway_trace_starts_at_init_and_numbers_generations_by_first_appearance() {
@@ -267,7 +267,7 @@ mod tests {
 
     /// Contract: each gateway effect and each status difference maps to the spec action the
     /// reference table names. Oracle: the action list per step. Tier 1.
-    /// CONTRACT_SHAPE: pure-function.
+    /// `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn gateway_effects_and_status_differences_map_to_the_reference_table_actions() {
@@ -304,7 +304,7 @@ mod tests {
     }
 
     /// Contract: a released connect probe is the spec's successful `probe_result`. Oracle: the
-    /// action text. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// action text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_released_probe_maps_to_a_true_probe_result() {
@@ -317,7 +317,7 @@ mod tests {
     }
 
     /// Contract: a failed connect probe is the spec's failed `probe_result`. Oracle: the action
-    /// text. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_failed_probe_maps_to_a_false_probe_result() {

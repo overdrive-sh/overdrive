@@ -46,6 +46,11 @@
 //!
 //! Lane: `integration-tests`, `cargo xtask metal run --`.
 
+#![allow(
+    clippy::expect_used,
+    reason = "test-only conformance driver: expect asserts its own preconditions"
+)]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -304,7 +309,7 @@ impl TerminalDriver {
         *self = fresh;
     }
 
-    fn start_settle(&mut self) -> Result {
+    fn start_settle(&self) -> Result {
         self.arm_row_write_failure();
         // A `start` needs `Started` durable and the journal readable under the claim, so a
         // faulty disk is healthy for the call and faulty again before the spawned drive runs (the
@@ -321,7 +326,7 @@ impl TerminalDriver {
         Ok(())
     }
 
-    fn start_live(&mut self) -> Result {
+    fn start_live(&self) -> Result {
         self.arm_row_write_failure();
         // The fault stays armed: a duplicate start while the claim is held is a no-op that must not
         // touch the journal.
@@ -347,7 +352,7 @@ impl TerminalDriver {
         self.settle();
         let mut advanced = Duration::ZERO;
         while self.claim_held() && advanced < HEAL_CAP {
-            let step = HEAL_STEP.min(HEAL_CAP - advanced);
+            let step = HEAL_STEP.min(HEAL_CAP.saturating_sub(advanced));
             self.clock.tick(step);
             advanced += step;
             self.settle();
@@ -369,7 +374,7 @@ impl TerminalDriver {
         self.arm_row_write_failure();
     }
 
-    fn ext_set(&mut self) {
+    fn ext_set(&self) {
         self.env.steps_fail.fetch_xor(true, Ordering::SeqCst);
     }
 

@@ -161,6 +161,10 @@ impl SimDataplane {
     /// already consumed is not restored; an unconsumed one is dropped.
     ///
     /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    #[expect(
+        clippy::unused_self,
+        reason = "RED scaffold until DELIVER implements clear_update_service_failures"
+    )]
     pub fn clear_update_service_failures(&self) {
         panic!(
             "RED scaffold: SimDataplane::clear_update_service_failures is not implemented (ADR-0394)"

@@ -60,7 +60,7 @@ pub enum Kind {
 }
 
 /// The kind of an entry the scripts decide on; any other entry always lands.
-pub fn kind_of(entry: &LoadedEntry) -> Option<Kind> {
+pub const fn kind_of(entry: &LoadedEntry) -> Option<Kind> {
     match entry {
         LoadedEntry::Command(JournalCommand::Started { .. }) => Some(Kind::Started),
         LoadedEntry::Command(JournalCommand::RunResult { .. }) => Some(Kind::RunResult),
@@ -395,7 +395,7 @@ pub fn explicit_failure(status: &WorkflowStatus) -> bool {
     matches!(status, WorkflowStatus::Failed { terminal } if terminal.kind() == TerminalErrorKind::Explicit)
 }
 
-pub fn is_completed(status: &WorkflowStatus) -> bool {
+pub const fn is_completed(status: &WorkflowStatus) -> bool {
     matches!(status, WorkflowStatus::Completed { .. })
 }
 

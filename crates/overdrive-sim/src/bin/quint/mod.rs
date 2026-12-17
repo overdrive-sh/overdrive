@@ -5,6 +5,6 @@
 //! here. The function shapes below are crate-private and chosen by DISTILL for
 //! the contracts of ADR-0401 and ADR-0402; each module carries its own tests.
 
-pub(crate) mod mapping;
-pub(crate) mod render;
-pub(crate) mod verdict;
+pub mod mapping;
+pub mod render;
+pub mod verdict;

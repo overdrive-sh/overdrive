@@ -12,7 +12,7 @@
 //! The walk is a function over a directory so the guard has a failing path: the real corpus is
 //! walked by one test, and temporary directories holding a stale entry or a planned entry by the
 //! others. The walk is test-local; no production API carries it.
-//! CONTRACT_SHAPE: unbounded-preservation (the corpus is read, never rewritten).
+//! `CONTRACT_SHAPE`: unbounded-preservation (the corpus is read, never rewritten).
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 

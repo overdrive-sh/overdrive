@@ -49,7 +49,7 @@ fn alloc(name: &str) -> AllocationId {
     AllocationId::from_str(name).expect("valid alloc id")
 }
 
-fn nz(n: u32) -> NonZeroU32 {
+const fn nz(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).expect("non-zero")
 }
 

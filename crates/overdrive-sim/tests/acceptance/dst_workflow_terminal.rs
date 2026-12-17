@@ -7,7 +7,7 @@
 //! landing draw. The terminal-publication contract itself (P1 to P8) is covered by the
 //! control-plane acceptance tests and the `workflow-terminal` conformance driver; DELIVER lifts
 //! its checks into the two scenario evaluators. Pending tests are RED-scaffold until
-//! `Harness::plan` exists. Evidence tier: Tier 1, default lane. CONTRACT_SHAPE: bounded-change.
+//! `Harness::plan` exists. Evidence tier: Tier 1, default lane. `CONTRACT_SHAPE`: bounded-change.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -55,7 +55,7 @@ fn seeds(count: u64) -> impl Iterator<Item = u64> {
 /// Contract: the schedules a seed draws for the two workflow scenarios reach the failed-append
 /// then restart path: over 256 seeds some plan holds a `fault-journal-fsync-failure` row followed
 /// by a `restart-engine` row, `restart-engine` carries no `fault-` prefix, and the `heal` row is
-/// last. Oracle: the written schedule files. CONTRACT_SHAPE: pure-function. RED-scaffold.
+/// last. Oracle: the written schedule files. `CONTRACT_SHAPE`: pure-function. RED-scaffold.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds() {
@@ -81,7 +81,7 @@ fn the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds() {
 /// Contract: the landing draw is a seeded draw of the two workflow scenarios only, and a seed
 /// sweep exercises both outcomes of the first failing append. Oracle: `[draws].journal_landing_seed`
 /// of 64 planned schedules per scenario, replayed through `SimJournalStore::with_landing`.
-/// CONTRACT_SHAPE: pure-function. RED-scaffold.
+/// `CONTRACT_SHAPE`: pure-function. RED-scaffold.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_planned_landing_seeds_of_a_sweep_exercise_both_outcomes_of_a_failing_append() {
@@ -109,7 +109,7 @@ fn the_planned_landing_seeds_of_a_sweep_exercise_both_outcomes_of_a_failing_appe
 /// Contract: a planned failed-append-then-restart schedule replays green, which is DST-1 to DST-6
 /// holding inside the scenario's own evaluator. Fails after the harness lands until the engine
 /// publishes only from a durable `Terminal`. Oracle: the scenario verdict.
-/// CONTRACT_SHAPE: bounded-change. RED-scaffold.
+/// `CONTRACT_SHAPE`: bounded-change. RED-scaffold.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal() {

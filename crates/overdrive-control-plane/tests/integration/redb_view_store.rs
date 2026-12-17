@@ -211,7 +211,7 @@ async fn redb_view_store_probe_fails_on_readonly_fs() {
 /// so the order is type-guaranteed and this test passes on arrival; it pins the contract the
 /// reconciler runtime's boot depends on (`.claude/rules/development.md` § "Reconciler I/O",
 /// `BTreeMap` not `HashMap`) at the adapter, where the catalogue check only read one in-memory
-/// map twice. CONTRACT_SHAPE: pure-function (the load is a function of the stored rows).
+/// map twice. `CONTRACT_SHAPE`: pure-function (the load is a function of the stored rows).
 #[tokio::test]
 async fn bulk_load_returns_targets_in_key_order_regardless_of_write_order() {
     let targets =

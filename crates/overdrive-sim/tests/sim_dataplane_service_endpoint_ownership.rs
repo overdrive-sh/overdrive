@@ -12,7 +12,7 @@
 //! stored service entries and the reverse-NAT entries, read through the adapter's own readers.
 //! Evidence tier: Tier 1, default lane. These tests pass on arrival: they move an existing,
 //! working property out of the DST catalogue, so they have no RED phase.
-//! CONTRACT_SHAPE: bounded-change.
+//! `CONTRACT_SHAPE`: bounded-change.
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

@@ -682,6 +682,10 @@ impl SimObservationStore {
     /// consumed, restoring the read to its behaviour before the injection.
     ///
     /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    #[expect(
+        clippy::unused_self,
+        reason = "RED scaffold until DELIVER implements clear_alloc_status_rows_failures"
+    )]
     pub fn clear_alloc_status_rows_failures(&self) {
         panic!(
             "RED scaffold: SimObservationStore::clear_alloc_status_rows_failures is not implemented (ADR-0394)"

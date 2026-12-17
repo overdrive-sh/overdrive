@@ -10,11 +10,11 @@ use std::path::Path;
 use super::mapping::MappedTrace;
 
 /// At most this many runs per chunk and per `quint test` invocation.
-pub(crate) const MAX_RUNS_PER_CHUNK: usize = 10;
+pub const MAX_RUNS_PER_CHUNK: usize = 10;
 
 /// The spec a chunk validates against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Spec {
+pub enum Spec {
     /// `specs/quint/node-local-volume/node_volume.qnt`.
     NodeVolume,
     /// `specs/quint/public-ingress-gateway/gateway_application.qnt`.
@@ -23,7 +23,7 @@ pub(crate) enum Spec {
 
 /// One generated module.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RenderedChunk {
+pub struct RenderedChunk {
     /// The Quint module name.
     pub(crate) module: String,
     /// The module source.
@@ -34,14 +34,14 @@ pub(crate) struct RenderedChunk {
 
 /// The path the generated module imports the spec by: relative to the module's directory, with
 /// no `.qnt` extension. A pure function of the two paths.
-pub(crate) fn relative_import_path(module_dir: &Path, spec_file: &Path) -> String {
+pub fn relative_import_path(module_dir: &Path, spec_file: &Path) -> String {
     let _ = (module_dir, spec_file);
     panic!("RED scaffold: relative_import_path is not implemented (ADR-0401)")
 }
 
 /// Render one chunk (at most [`MAX_RUNS_PER_CHUNK`] traces) of `spec`, imported in place from
 /// `spec_file`, into a module that lives in `module_dir`.
-pub(crate) fn render_chunk(
+pub fn render_chunk(
     spec: Spec,
     module_dir: &Path,
     spec_file: &Path,
@@ -82,7 +82,7 @@ mod tests {
     }
 
     /// Contract: the module imports the spec in place by a path relative to the module's own
-    /// directory. Oracle: the path text. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// directory. Oracle: the path text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: relative_import_path is not implemented")]
     fn the_spec_is_imported_by_a_path_relative_to_the_module_directory() {
@@ -101,7 +101,7 @@ mod tests {
 
     /// Contract: a rendered run is `init`-prelude, then each step's actions as `.then(..)` and
     /// its state as `.expect(..)`; a state-only step is a bare `.expect(..)`. Oracle: the module
-    /// text. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: render_chunk is not implemented")]
     fn a_run_chains_each_steps_actions_then_its_state_and_a_state_only_step_is_a_bare_expect() {
@@ -131,7 +131,7 @@ mod tests {
     }
 
     /// Contract: runs are named `trace_1`..`trace_N` per chunk. Oracle: the run names. Tier 1.
-    /// CONTRACT_SHAPE: pure-function.
+    /// `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: render_chunk is not implemented")]
     fn a_chunk_names_its_runs_trace_1_to_trace_n() {
@@ -161,7 +161,7 @@ mod tests {
     /// Contract: instance parameters are restated in the module (imports are not transitive):
     /// the conformance main's fixed values, `NA = max(6, largest launches in the chunk)` and
     /// `FB` = the largest fault-budget count in the chunk. Oracle: the import line. Tier 1.
-    /// CONTRACT_SHAPE: pure-function.
+    /// `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: render_chunk is not implemented")]
     fn the_volume_instance_is_restated_with_na_and_fb_from_the_largest_trace_of_the_chunk() {
@@ -188,7 +188,7 @@ mod tests {
     }
 
     /// Contract: the gateway spec's instance is restated with its fixed parameters and no NA/FB.
-    /// Oracle: the import line. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// Oracle: the import line. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: render_chunk is not implemented")]
     fn the_gateway_instance_is_restated_with_its_fixed_parameters() {

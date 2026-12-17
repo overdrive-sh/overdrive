@@ -7,7 +7,7 @@
 
 /// The verdict on one generated run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Verdict {
+pub enum Verdict {
     /// The run held: every action was enabled, every projected state equal, `Safety` held.
     Pass,
     /// Quint rejected the trace (an `expect` that does not hold, or an action not enabled).
@@ -24,7 +24,7 @@ pub(crate) enum Verdict {
 
 /// One verdict per expected run name, in the order given. A pure function of the exit status,
 /// the combined output and the run names the module declared.
-pub(crate) fn map_verdicts(
+pub fn map_verdicts(
     exit_status: i32,
     output: &str,
     expected_runs: &[&str],
@@ -34,12 +34,12 @@ pub(crate) fn map_verdicts(
 }
 
 /// The pinned minimum Quint version (the version V-6 measured).
-pub(crate) const MINIMUM_QUINT_VERSION: &str = "0.32.0";
+pub const MINIMUM_QUINT_VERSION: &str = "0.32.0";
 
 /// The startup probe's decision: `quint --version` is at least [`MINIMUM_QUINT_VERSION`], the
 /// accept canary passes, and the reject canary is rejected as an assertion failure (not a tool
 /// error). `Err` carries the reason printed after `dst: REFUSED quint:`.
-pub(crate) fn probe_outcome(
+pub fn probe_outcome(
     version_output: &str,
     accept_canary: &Verdict,
     reject_canary: &Verdict,
@@ -68,7 +68,7 @@ mod tests {
     }
 
     /// Contract: runs the report lists as passing are `Pass`. Oracle: the verdict per run over a
-    /// recorded real `quint test` output. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// recorded real `quint test` output. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_verdicts is not implemented")]
     fn runs_reported_as_passing_are_pass() {
@@ -83,7 +83,7 @@ mod tests {
     /// Contract: an `expect` that does not hold and an action that is not enabled are both
     /// rejections of the trace, and one rejection does not hide a passing sibling. Oracle: the
     /// verdict per run over a recorded real output holding a pass, a state mismatch and a
-    /// disabled action. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// disabled action. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_verdicts is not implemented")]
     fn a_state_mismatch_and_a_disabled_action_are_rejections_beside_a_passing_run() {
@@ -108,7 +108,7 @@ mod tests {
 
     /// Contract: a typecheck failure is a tool error for every run, never a rejection of a
     /// trace. Oracle: the verdict per run over a recorded real typecheck failure. Tier 1.
-    /// CONTRACT_SHAPE: pure-function.
+    /// `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_verdicts is not implemented")]
     fn a_typecheck_failure_is_a_tool_error_for_every_run() {
@@ -125,7 +125,7 @@ mod tests {
 
     /// Contract: a run the report does not mention is a tool error, never a pass. Oracle: the
     /// verdict of a run name absent from a recorded real output, beside a present one. Tier 1.
-    /// CONTRACT_SHAPE: pure-function.
+    /// `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_verdicts is not implemented")]
     fn a_run_missing_from_the_report_is_a_tool_error() {
@@ -139,7 +139,7 @@ mod tests {
     }
 
     /// Contract: output that is not a `quint test` report is a tool error for every run. Oracle:
-    /// the verdicts over empty and garbage output. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// the verdicts over empty and garbage output. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_verdicts is not implemented")]
     fn unparseable_output_is_a_tool_error_for_every_run() {
@@ -156,7 +156,7 @@ mod tests {
     /// Contract: the startup probe refuses a Quint older than the pinned minimum, an accept
     /// canary that does not pass, and a reject canary that is not an assertion rejection (a tool
     /// error does not count: the probe must see the tool reject, not fail). Oracle: the probe's
-    /// decision and reason. Tier 1. CONTRACT_SHAPE: pure-function.
+    /// decision and reason. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: probe_outcome is not implemented")]
     fn the_probe_refuses_an_unfit_quint_and_accepts_a_fit_one() {

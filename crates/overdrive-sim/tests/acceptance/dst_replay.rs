@@ -43,7 +43,7 @@ const EMPTY_TRACE_DIGEST: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b93
 /// semantic digests, the full digest differs from the semantic one (the driver's row-boundary
 /// events are in the full digest only), and the semantic digest is not that of an empty trace
 /// (the twin check is never a comparison of two empty traces). Fault stimulus: whatever the swarm
-/// plans. Oracle: the verdict and both digests of the two replays. CONTRACT_SHAPE: pure-function
+/// plans. Oracle: the verdict and both digests of the two replays. `CONTRACT_SHAPE`: pure-function
 /// (the run is a function of the schedule).
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
@@ -103,7 +103,7 @@ fn is_partition_row(row: &toml::Value) -> bool {
 /// Contract: the heal row clears every fault, so liveness holds after it; with the heal row
 /// removed from a schedule that holds a persistent partition, the liveness check fails (the check
 /// has teeth). Fault stimulus: a gossip partition. Oracle: the scenario verdict with and without
-/// the heal row. Seeds are scanned until one plans a partition. CONTRACT_SHAPE: bounded-change.
+/// the heal row. Seeds are scanned until one plans a partition. `CONTRACT_SHAPE`: bounded-change.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() {
@@ -135,7 +135,7 @@ fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() 
 /// the cluster scenario observes (its semantic digest), and so does removing a `gossip-reorder`
 /// row; a planner that places loss or reorder rows with nothing pending fails this. Oracle: the
 /// semantic digest with and without the fault row, over 32 seeds, per class.
-/// CONTRACT_SHAPE: bounded-change.
+/// `CONTRACT_SHAPE`: bounded-change.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes() {
@@ -176,7 +176,7 @@ fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes(
 /// smaller than every wall-clock duration liveness depends on). Fault stimulus: a
 /// `fault-wall-clock-step-back` row. Oracle: the scenario verdict of schedules that hold one, for
 /// the four scenarios that declare the class (ruling 2026-12-09 dropped it from the workload-GC
-/// orphan scenario and the per-step retry scenario). CONTRACT_SHAPE: bounded-change.
+/// orphan scenario and the per-step retry scenario). `CONTRACT_SHAPE`: bounded-change.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn liveness_holds_after_a_wall_clock_step_back() {
@@ -220,7 +220,7 @@ fn is_off_spec_row(row: &toml::Value) -> bool {
 /// fresh plan is never silently dropped from validation, and the on-spec decision is false
 /// exactly for schedules holding an attack row or an unmapped fault row. Oracle: `spec_trace`
 /// of the replay against the rows of the schedule, over 64 seeds per scenario.
-/// CONTRACT_SHAPE: pure-function (the decision is a function of the rows and apply-time guards).
+/// `CONTRACT_SHAPE`: pure-function (the decision is a function of the rows and apply-time guards).
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
@@ -249,7 +249,7 @@ fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
 
 /// Contract: removing the off-spec rows from a schedule makes it validated again (the decision is
 /// a pure function of the rows, not a stored flag). Oracle: `spec_trace` before and after, on the
-/// first seed of each volume scenario that plans an off-spec row. CONTRACT_SHAPE: pure-function.
+/// first seed of each volume scenario that plans an off-spec row. `CONTRACT_SHAPE`: pure-function.
 #[test]
 #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again() {

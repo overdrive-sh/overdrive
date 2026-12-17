@@ -562,6 +562,10 @@ impl WorkflowEngine {
     /// does not abort or join tasks.
     ///
     /// SCAFFOLD (DISTILL): not implemented until DELIVER.
+    #[expect(
+        clippy::unused_self,
+        reason = "RED scaffold until the DELIVER step that implements request_shutdown"
+    )]
     pub fn request_shutdown(&self) {
         // SCAFFOLD: true
         panic!("RED scaffold: WorkflowEngine::request_shutdown is not implemented");

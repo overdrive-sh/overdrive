@@ -4,7 +4,7 @@
 //! different real times agree on `unix_now`, and a run that builds clocks reads nothing from the
 //! host. Owner path: `SimClock::new` and the `Clock` port's `unix_now`. Fault stimulus: real time
 //! passes between the two constructions. Oracle: the two readings. Evidence tier: Tier 1,
-//! default lane. CONTRACT_SHAPE: pure-function.
+//! default lane. `CONTRACT_SHAPE`: pure-function.
 
 #![allow(clippy::expect_used)]
 

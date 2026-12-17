@@ -580,6 +580,7 @@ proptest! {
         let expected = f64::from(m.get()) / f64::from(backend_count);
         let slack = (expected * 0.05).max(2.0);
         for backend in backends.keys() {
+            #[allow(clippy::cast_precision_loss, reason = "slot counts are far below 2^52")]
             let count = table.iter().filter(|b| *b == backend).count() as f64;
             prop_assert!(
                 (count - expected).abs() <= slack,

@@ -133,6 +133,45 @@ async fn delivered_count(inbox: &mut SimInbox) -> usize {
     count
 }
 
+/// Drive `ctx.run` once so the journal records step 0, then drop the context before the workflow
+/// would have returned terminal: a process-local kill modelled honestly, the journal carrying the
+/// `RunResult` but no `Terminal` entry.
+async fn crash_after_recording_step(
+    journal: &Arc<dyn JournalStore>,
+    workflow_id: &WorkflowId,
+    transport_b: SimTransport,
+    crash_target: SocketAddr,
+) {
+    let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new(
+        Arc::clone(journal),
+        workflow_id.clone(),
+        Vec::new(),
+        JournalRetryEnv {
+            clock: Arc::new(SimClock::new()),
+            entropy: Arc::new(SimEntropy::new(0x5eed)),
+            shutdown: CancellationToken::new(),
+        },
+    ));
+    let ctx = WorkflowCtx::new(
+        Arc::new(SimClock::new()),
+        Arc::new(transport_b) as Arc<dyn Transport>,
+        Arc::new(SimEntropy::new(0x5eed)),
+        cursor,
+    );
+    // The provision-write `ctx.run` durable step ProvisionRecord performs (step 0).
+    let transport = Arc::clone(ctx.transport());
+    let payload = Bytes::from_static(ProvisionRecord::PAYLOAD);
+    let recorded: usize =
+        ctx.run("provision-write", async move {
+            Ok(transport.send_datagram(crash_target, payload).await?)
+        })
+        .await
+        .expect("crash-run records step 0");
+    assert_eq!(recorded, ProvisionRecord::PAYLOAD.len(), "crash-run effect succeeded");
+    // <-- "crash": ctx + future dropped here, BEFORE the workflow
+    //     would have returned terminal. No Terminal entry written.
+}
+
 #[tokio::test]
 async fn killing_after_step_records_does_not_repeat_the_effect_on_resume() {
     let correlation = CorrelationKey::derive(
@@ -167,36 +206,7 @@ async fn killing_after_step_records_does_not_repeat_the_effect_on_resume() {
     let crash_target: SocketAddr = TARGET.parse().expect("addr");
     let sim_transport_b = SimTransport::new();
     let mut inbox_b = sim_transport_b.bind_inbox(crash_target).await.expect("bind B");
-    {
-        let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new(
-            Arc::clone(&journal_b),
-            workflow_id.clone(),
-            Vec::new(),
-            JournalRetryEnv {
-                clock: Arc::new(SimClock::new()),
-                entropy: Arc::new(SimEntropy::new(0x5eed)),
-                shutdown: CancellationToken::new(),
-            },
-        ));
-        let ctx = WorkflowCtx::new(
-            Arc::new(SimClock::new()),
-            Arc::new(sim_transport_b) as Arc<dyn Transport>,
-            Arc::new(SimEntropy::new(0x5eed)),
-            cursor,
-        );
-        // The provision-write `ctx.run` durable step ProvisionRecord performs (step 0).
-        let transport = Arc::clone(ctx.transport());
-        let payload = Bytes::from_static(ProvisionRecord::PAYLOAD);
-        let recorded: usize = ctx
-            .run("provision-write", async move {
-                Ok(transport.send_datagram(crash_target, payload).await?)
-            })
-            .await
-            .expect("crash-run records step 0");
-        assert_eq!(recorded, ProvisionRecord::PAYLOAD.len(), "crash-run effect succeeded");
-        // <-- "crash": ctx + future dropped here, BEFORE the workflow
-        //     would have returned terminal. No Terminal entry written.
-    }
+    crash_after_recording_step(&journal_b, &workflow_id, sim_transport_b, crash_target).await;
     let crash_fires = delivered_count(&mut inbox_b).await;
     assert_eq!(crash_fires, 1, "the pre-crash run fired the effect once (the recorded step)");
 
