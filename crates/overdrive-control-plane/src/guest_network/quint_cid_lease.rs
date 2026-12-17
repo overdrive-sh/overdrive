@@ -58,20 +58,20 @@
 //! | Action | Driver |
 //! |---|---|
 //! | `init` | a fresh node and `serve` process; boot reclamation over nothing; `submit_workload` of each model workload (a VM Service with one TCP listener) |
-//! | `Assign(a)` | one convergence tick of `a`'s workload (the `SimClock` advanced past every backoff): the dispatch takes the lease and is held at the substituted `provision`. Like every tick of `a` (`AssignRefused`, `Stop`, `StopUnreaped`, `Finalize`, `Launch`), it also releases `a`'s own late holders whose scope is absent: the model's `afterLate` frees them in the same step, so their parked teardowns are let through (`with_late_holders`) |
+//! | `Assign(a)` | one convergence tick of `a`'s workload (the `SimClock` advanced past every backoff): the dispatch takes the lease and is held at the substituted `provision`. Every tick of `a` queues `ReclaimAllocationNetwork` for `a`'s late holders behind its own action, and the shim dispatches in order: the queued reclaim runs only once the tick's own action has passed its last boundary, and reads the scope then (the model's `afterReclaim`). `Assign` parks at the provision, so it frees nothing |
 //! | `AssignRefused(a)` | one convergence tick of `a`'s workload with no free offset: `pool.assign` refuses `PoolExhausted` and the dispatch retires the crashed allocation's lease, held at its `teardown`; `a` has no placement lease after the step (C). Unreachable on the five-offset instances (two workloads hold at most four of five offsets); reached on `lease_conf_three` |
-//! | `Launch(a)` | the held `provision` returns; the dispatch starts the VMM (`VmDriver::start`, the VMM opens its CID's device), the guest's READY with the lease's launch token is delivered through `SimBeaconIo`, and the dispatch writes the `Running` row; for a restart it then retires the predecessor's lease and is held at its `teardown`. A VMM that finds its device held (the hazard-only launch clash) is an error |
-//! | `Stop(a)` | `stop_workload`, then one tick: the dispatch retires the lease and is held at `teardown` |
+//! | `Launch(a)` | the held `provision` returns; the dispatch starts the VMM (`VmDriver::start`, the VMM opens its CID's device), the guest's READY with the lease's launch token is delivered through `SimBeaconIo`, and the dispatch writes the `Running` row; for a restart it then retires the predecessor's lease and is held at its `teardown` (the queued late-holder reclaim waits behind it; with no predecessor teardown to pass it runs in this step). A VMM that finds its device held (the hazard-only launch clash) is an error |
+//! | `Stop(a)` | `stop_workload`, then one tick: the dispatch retires the lease and is held at `teardown`; the queued late-holder reclaim is behind that boundary, so the step frees nothing (the `Release` that returns the teardown continues into it) |
 //! | `VmmCrash(a)` | the VMM exits by itself (`SimVmm::exit_process`); the exit observer writes the terminal row; no tick |
 //! | `GuestReset(a)` | `SimVmm::guest_reset` (the fork ends the VMM, RESET-EXIT); then as `VmmCrash(a)` |
-//! | `Finalize(a)` | one tick past the ceiling: `FinalizeFailed`; with a lease the dispatch retires it and is held at `teardown`, without one it writes the terminal |
-//! | `Release(a)` | the held `teardown` of the placement lease, else of the predecessor lease, returns; the dispatch releases the lease; a workload then stopped gets one more tick, which must take no lease |
+//! | `Finalize(a)` | one tick past the ceiling: `FinalizeFailed`; with a lease the dispatch retires it and is held at `teardown` (the queued reclaim waits behind it), without one it writes the terminal and the queued reclaim frees `a`'s absent-scope late holders in the same step |
+//! | `Release(a)` | the held `teardown` of the placement lease, else of the predecessor lease, returns; the dispatch releases the lease and, when it has passed its last boundary, continues into the tick's queued reclaim, which frees `a`'s late holders whose scope is absent by then; a workload then stopped gets one more tick, which must take no lease |
 //! | `Redeploy(a)` | `restart_workload`; its outcome is checked against the pre-state (`done` → `Resumed`, `failed` → `Restarted`) |
 //! | `Crash` | the `serve` process dies (its runtime and composition dropped); every running VMM survives as an orphan holding its device |
 //! | `Restart` | a new `serve` process over the same node: `WorkloadLifecycle` registered again (its views bulk-loaded), the VM driver and exit observer started; its boot reclamation (`converge`) starts and parks on its first held kill |
 //! | `Reclaim(s)` | D-UP-19: the driver grants each kill `converge` requests until it returns; then one tick of every stopped workload, each of which must take no lease. `s` is the set of orphans whose kill leaves the scope busy (decision 14, ADR-0350): each is made unreapable before its kill is granted (`SimVmm::make_process_unreapable`), the kill is delivered and the VMM waits `VMM_REAP_BOUND` on the injected clock, which the driver advances; `converge` must return `Ok` and reserve the offset from the recorded address. A refusal fails the step with `a busy scope never refuses the boot` |
 //! | `OrphanExit(o)` | the orphan holding offset `o`'s CID exits by itself |
-//! | `StopUnreaped(a)` | decision 12 (RB-1 item 11): `stop_workload` then one tick over an unreapable `SimVmm` process (`VmTermination::KilledNotReaped`, `VMM_REAP_BOUND`, the shim's scope-gated lease release) |
+//! | `StopUnreaped(a)` | decision 12 (RB-1 item 11): `stop_workload` then one tick over an unreapable `SimVmm` process (`VmTermination::KilledNotReaped`, `VMM_REAP_BOUND`, the shim's scope-gated lease release); its own teardown is a pass-through, so the queued reclaim runs in this step and frees `a`'s absent-scope late holders |
 //! | `Reap(o)` | decision 12: the scripted `SimVmm::exit_process` of the unreapable process holding offset `o`'s CID |
 //! | `LateRelease(o)` | decision 12 (and the release of a boot reservation, decision 14): the production convergence tick that dispatches `ReclaimAllocationNetwork` for the terminal allocation whose lease is held (or the reserved allocation of a boot reservation), once the host reports its scope absent |
 //! | `RemoveScope(o)` | decisions 16 and N-1 (ADR-0349, ADR-0351): the production `VmReclamation` pass, the one remover of a VM scope, which removes it only once the VMM is reaped |
@@ -760,10 +760,11 @@ struct CidLeaseDriver {
     placement: BTreeMap<i64, AllocationId>,
     /// Allocation ↦ model workload (relabelling, fixed when first seen).
     alloc_of: BTreeMap<AllocationId, i64>,
-    /// The late holders of the workload whose tick the current step is: the
-    /// leases the model's `afterLate` frees in that step. Their parked
-    /// teardowns are not a model boundary and are let through (see
-    /// [`Self::with_late_holders`]); empty outside such a step.
+    /// The late holders of the workload whose tick the current step is, armed
+    /// only for a step whose dispatch reaches the tick's queued late-holder
+    /// reclaim (see [`Self::with_reclaim_reached`]): their parked reclaim
+    /// teardowns are not a model boundary and are let through. Empty outside
+    /// such a step.
     late_pass: BTreeSet<AllocationId>,
     next_beacon_port: u32,
 }
@@ -805,40 +806,58 @@ impl CidLeaseDriver {
         }
     }
 
-    /// Runs `step`, one tick of workload `a` (`Assign`, `AssignRefused`,
-    /// `Stop`, `StopUnreaped`, `Finalize`, `Launch`), with `a`'s late holders
-    /// armed: production's tick emits `ReclaimAllocationNetwork` for each
-    /// terminal allocation of the workload that still holds a lease, and with
-    /// its scope absent the shim releases that lease in the same dispatch.
-    /// The model's `afterLate(a, ..)` frees them in the same step, so the
-    /// dispatch's parked teardowns of exactly those leases (the set read
-    /// before the step) are let through and the lease frees where the model
-    /// frees it. Every other parked teardown stays a model boundary.
+    /// Runs `step`, one tick of workload `a`, with `a`'s late holders armed
+    /// when the step's dispatch reaches the tick's queued reclaim.
+    /// Production's tick appends `ReclaimAllocationNetwork` for each terminal
+    /// allocation of the workload that still holds a lease after its own
+    /// action(s), and the shim dispatches in order: the reclaim runs only once
+    /// the own action has passed its last boundary (the provision, a
+    /// teardown), and `teardown_guest_network` reads the scope then. With the
+    /// scope absent it releases the lease, which is the model's
+    /// `afterReclaim`; a reclaim over a present scope parks and is passed
+    /// through as a no-op ([`Self::pass_reclaim_attempts_over_held_scopes`]).
     ///
-    /// Where the tick's own action parks the dispatch at a boundary before
-    /// the reclaim (`own_boundary_first`: the placement's `provision`, the
-    /// stop's or finalize's `teardown`), the reclaim runs behind that boundary
-    /// and the model's step would end first. The step then issues the very
-    /// reclaim the tick emits as its own dispatch just before the tick
-    /// ([`Self::dispatch_reclaim`]); the tick finds the lease gone and the
-    /// own action's effect is unchanged.
-    fn with_late_holders(
+    /// `reclaim_reached` is false where the step ends parked at the tick's own
+    /// boundary: the reclaim has not run, the model's step frees nothing, and
+    /// arming would let a model boundary through. The set is read before the
+    /// step; the scope does not change within it.
+    fn with_reclaim_reached(
         &mut self,
         a: i64,
-        own_boundary_first: bool,
+        reclaim_reached: bool,
         step: impl FnOnce(&mut Self) -> std::result::Result<(), DriverError>,
     ) -> std::result::Result<(), DriverError> {
-        let late = if self.serve.is_some() { self.late_holders(a)? } else { BTreeSet::new() };
-        if own_boundary_first {
-            for alloc in &late {
-                self.dispatch_reclaim("a workload's tick", alloc)?;
-            }
-        } else {
-            self.late_pass = late;
+        if reclaim_reached && self.serve.is_some() {
+            self.late_pass = self.late_holders(a)?;
         }
         let outcome = step(self);
         self.late_pass.clear();
         outcome
+    }
+
+    /// Whether `Launch(a)` leaves no teardown to pass: a restart's predecessor
+    /// teardown (`pst`) is a boundary the queued reclaim waits behind.
+    fn launch_reaches_reclaim(&self, a: i64) -> std::result::Result<bool, DriverError> {
+        if self.serve.is_none() {
+            return Ok(false);
+        }
+        Ok(!matches!(self.al_view(a)?.pst.as_str(), "held" | "retiring"))
+    }
+
+    /// Whether `Release(a)` leaves the dispatch with no boundary: returning
+    /// the placement teardown leaves a predecessor teardown (`pst`) to pass;
+    /// returning the predecessor's leaves the placement's provision or
+    /// teardown, if the allocation is still `leased` or `retiring`.
+    fn release_reaches_reclaim(&self, a: i64) -> std::result::Result<bool, DriverError> {
+        if self.serve.is_none() {
+            return Ok(false);
+        }
+        let view = self.al_view(a)?;
+        Ok(if view.st == "retiring" {
+            view.pst == "none"
+        } else {
+            !matches!(view.st.as_str(), "leased")
+        })
     }
 
     fn serve(&self, action: &'static str) -> std::result::Result<&Serve, DriverError> {
@@ -879,9 +898,10 @@ impl CidLeaseDriver {
     /// present the attempt changes nothing (the shim keeps the lease), so the
     /// dispatch is let through the provisioner's teardown. A reclaim over an
     /// absent scope is the release of a late holder: the workload's own tick
-    /// does it in its own step (`afterLate`, [`Self::with_late_holders`]), and
-    /// another workload's tick or a boot reservation is `LateRelease`'s, which
-    /// the driver issues itself.
+    /// does it in the step where its dispatch reaches the queued reclaim
+    /// (`afterReclaim`, [`Self::with_reclaim_reached`]), and another
+    /// workload's tick or a boot reservation is `LateRelease`'s, which the
+    /// driver issues itself.
     fn pass_reclaim_attempts_over_held_scopes(&self) {
         let Some(serve) = self.serve.as_ref() else { return };
         for (kind, alloc) in self.passable_reclaims() {
@@ -1428,7 +1448,7 @@ impl CidLeaseDriver {
         // A restart's dispatch tears its predecessor's guest network down
         // after the provision: over an absent scope that teardown frees the
         // lease, which is the model's `Launch` freeing `freedBy` leases
-        // (`with_late_holders` lets it through).
+        // (`with_reclaim_reached` lets it through).
         if self.held_for(a).is_none() {
             self.reap_tick("Launch", a)?;
         }
@@ -2223,20 +2243,29 @@ impl CidLeaseDriver {
     fn step_on(&mut self, step: &Step) -> Result {
         switch!(step {
             init => self.init()?,
-            Assign(a: i64) => self.with_late_holders(a, true, |driver| driver.assign(a))?,
-            AssignRefused(a: i64) => self.with_late_holders(a, true, |driver| driver.assign_refused(a))?,
-            Launch(a: i64) => self.with_late_holders(a, false, |driver| driver.launch(a))?,
-            Stop(a: i64) => self.with_late_holders(a, true, |driver| driver.stop(a))?,
+            Assign(a: i64) => self.assign(a)?,
+            AssignRefused(a: i64) => self.assign_refused(a)?,
+            Launch(a: i64) => {
+                let reached = self.launch_reaches_reclaim(a)?;
+                self.with_reclaim_reached(a, reached, |driver| driver.launch(a))?;
+            }
+            Stop(a: i64) => self.stop(a)?,
             VmmCrash(a: i64) => self.vmm_crash(a)?,
             GuestReset(a: i64) => self.guest_reset(a)?,
-            Finalize(a: i64) => self.with_late_holders(a, true, |driver| driver.finalize(a))?,
-            Release(a: i64) => self.release(a)?,
+            Finalize(a: i64) => {
+                let reached = self.serve.is_some() && self.placement_lease(a).is_none();
+                self.with_reclaim_reached(a, reached, |driver| driver.finalize(a))?;
+            }
+            Release(a: i64) => {
+                let reached = self.release_reaches_reclaim(a)?;
+                self.with_reclaim_reached(a, reached, |driver| driver.release(a))?;
+            }
             Redeploy(a: i64) => self.redeploy(a)?,
             Crash => self.crash(),
             Restart => self.restart()?,
             Reclaim(s: BTreeSet<i64>) => self.reclaim(&s)?,
             OrphanExit(o: i64) => self.orphan_exit(o)?,
-            StopUnreaped(a: i64) => self.with_late_holders(a, false, |driver| driver.stop_unreaped(a))?,
+            StopUnreaped(a: i64) => self.with_reclaim_reached(a, true, |driver| driver.stop_unreaped(a))?,
             Reap(o: i64) => self.reap(o)?,
             LateRelease(o: i64) => self.late_release(o)?,
             RemoveScope(o: i64) => self.remove_scope(o)?,
@@ -2778,9 +2807,9 @@ fn quint_cid_lease_serve_crash_during_guest_boot_reserves_from_the_recorded_addr
 }
 
 /// Named run `StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder`
-/// (`lease_conf_ok`): a workload's own tick (`StopUnreaped` here, then
-/// `Assign` and `Stop`) releases its late holder whose scope is absent in
-/// the same dispatch; the combined stop-unreaped plus late release.
+/// (`lease_conf_ok`): a workload's `StopUnreaped` tick has no boundary of
+/// its own, so its queued reclaim runs in the same step and releases the late
+/// holder whose scope is absent.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/guest-flow-owner/cid_lease.qnt",
@@ -2789,6 +2818,23 @@ fn quint_cid_lease_serve_crash_during_guest_boot_reserves_from_the_recorded_addr
     test = "StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder"
 )]
 fn quint_cid_lease_stop_unreaped_tick_releases_the_workloads_absent_scope_late_holder()
+-> impl Driver {
+    CidLeaseDriver::new()
+}
+
+/// Named run `StopTickQueuedReclaimReleasesTheLateHolderWhenTheOwnTeardownReturns`
+/// (`lease_conf_ok`): a Stop tick with a late holder whose scope is present
+/// parks at its own teardown with the reclaim queued behind it; the scope is
+/// removed while the dispatch is parked, and the `Release` that returns the
+/// stop's teardown continues into the reclaim and frees the late holder.
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/guest-flow-owner/cid_lease.qnt",
+    main = "lease_conf_ok",
+    max_samples = 1,
+    test = "StopTickQueuedReclaimReleasesTheLateHolderWhenTheOwnTeardownReturns"
+)]
+fn quint_cid_lease_stop_tick_queued_reclaim_releases_the_late_holder_when_the_own_teardown_returns()
 -> impl Driver {
     CidLeaseDriver::new()
 }
