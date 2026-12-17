@@ -104,6 +104,15 @@
  *     lease and the record creates no VMM, so nothing observable differs); `launchBeforeRecord` removes the record before
  *     the VMM exists.
  *
+ *   - Combined dispatch (user ruling 2026-12-17; WorkloadLifecycle `reclaimable_allocations` / `append_reclaim_actions`): every
+ *     tick of a workload emits `ReclaimAllocationNetwork` for each terminal allocation of that workload that still holds a
+ *     lease (skipping only one owned by another action of the tick and the pending-restart owner); with the scope absent the
+ *     shim releases that lease in the same dispatch. So `Assign`, `AssignRefused`, `Stop`, `StopUnreaped`, `Finalize` and
+ *     `Launch` (the restart dispatch's cleanup) each also free every `late` entry of their workload `a` whose scope is absent
+ *     (`afterLate`, one shared definition): lease, `late` entry and `recorded` clear together. Their conformance tag and value
+ *     are unchanged; only the leases a step frees grew. `Redeploy` (an intent write), `Release` and `LateRelease` (the held
+ *     teardown's and the network-reclaim attempt's own release) are not ticks of the workload.
+ *
  * OFF names the design rules switched off (teeth; instances in hazard/):
  *   releaseBeforeVmm    the lease is released while the VMM still holds the device
  *   assignBeforeReclaim assign runs before boot reclamation completed
@@ -321,6 +330,14 @@ module cid_lease {
   def scopeAbsent(o: int): bool = not(OFFS.contains(o) and scope.get(o))
   // the late holder `a` of offset `o` is released by the dispatch's teardown: `a` holds it and its scope is gone
   def freedBy(o: int, a: int): bool = late.get(o) == a and scopeAbsent(o)
+  // the shared late release of a workload's tick (one definition for every tick-bearing action of workload `a`): production's
+  // tick emits `ReclaimAllocationNetwork` for every terminal allocation of the workload that still holds a lease, except one
+  // owned by another action of the tick or the pending-restart owner (`reclaimable_allocations` / `append_reclaim_actions`,
+  // workload_lifecycle.rs); its dispatch's teardown re-reads the scope and, if it is gone, releases that lease in the same
+  // dispatch. `afterLate(a, m)` is the map `m` (`lease`, `late` or `recorded`, as the action itself updates it) with every
+  // late holder `a` of an absent scope cleared. The ticks of workload `a` are Assign, AssignRefused, Stop, StopUnreaped and
+  // Finalize (the hazard-only AssignPick / AssignTake excepted), and Launch as the restart dispatch's own cleanup
+  def afterLate(a: int, m: int -> int): int -> int = OFFS.mapBy(o => if (freedBy(o, a)) 0 else m.get(o))
   // ADR-0353: `Assign` records the guest address on the allocation's `Pending` row before any VMM can exist.
   // launchBeforeRecord: the record is written only after the VMM exists (never, in the model)
   def recordAt(o: int, a: int): int -> int = if (BUG_LAUNCH_BEFORE_RECORD) recorded else recorded.set(o, a)
@@ -363,8 +380,8 @@ module cid_lease {
     all {
       val o = nextFitIn(freeOffs)
       all {
-        lease' = lease.set(o, a), cursor' = (o + 1) % N,
-        recorded' = recordAt(o, a),
+        lease' = afterLate(a, lease.set(o, a)), cursor' = (o + 1) % N,
+        recorded' = afterLate(a, recordAt(o, a)),
         al' = al.set(a, {
           ...x, st: "leased", off: o, retry: false, ex: false,
           pred: if (fromEnded) x.off else x.pred,
@@ -373,8 +390,8 @@ module cid_lease {
       },
     },
     att' = att.set(a, placedAtt(a)),
-    scope' = scope,
-    dev' = dev, late' = late, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft, g' = g,
+    scope' = scope, late' = afterLate(a, late),
+    dev' = dev, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft, g' = g,
     conf_step' = if (REC) variant("Assign", { a: a }) else conf_step,
   }
   // The same tick with no free offset: `pool.assign` returns PoolExhausted, an admission refusal
@@ -390,7 +407,8 @@ module cid_lease {
       al' = al.set(a, { ...x, st: "wait", off: -1, retry: false, ex: false, chg: true, pred: x.off,
         pst: if (BUG_REFUSAL_KEEPS_PREDECESSOR) "held" else "retiring" }),
     },
-    lease' = lease, late' = late, cursor' = cursor, att' = att, scope' = scope, recorded' = recorded,
+    lease' = afterLate(a, lease), late' = afterLate(a, late), cursor' = cursor, att' = att, scope' = scope,
+    recorded' = afterLate(a, recorded),
     dev' = dev, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft, g' = g,
     conf_step' = if (REC) variant("AssignRefused", { a: a }) else conf_step,
   }
@@ -445,9 +463,7 @@ module cid_lease {
     // The teardown re-reads the host scope and, if it is gone, releases the workload's own predecessor holder: `late`
     // covers both the stopped-unreaped lease and the boot reservation. So a holder `a` whose scope is absent is released
     // inside `Launch`; one whose scope is present stays (the teardown is a no-op)
-    lease' = OFFS.mapBy(o => if (freedBy(o, a)) 0 else lease.get(o)),
-    late' = OFFS.mapBy(o => if (freedBy(o, a)) 0 else late.get(o)),
-    recorded' = OFFS.mapBy(o => if (freedBy(o, a)) 0 else recorded.get(o)),
+    lease' = afterLate(a, lease), late' = afterLate(a, late), recorded' = afterLate(a, recorded),
     att' = att, cursor' = cursor, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft,
     scope' = scope,
     conf_step' = if (REC) variant("Launch", { a: a }) else conf_step,
@@ -481,8 +497,9 @@ module cid_lease {
       dev' = if (x.st == "running" and dev.get(x.off) == a) dev.set(x.off, 0) else dev,
       al' = al.set(a, { ...x, st: "retiring", retry: false, ex: false, chg: false }),
     },
-    lease' = lease, late' = late, cursor' = cursor, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft, att' = att,
-    scope' = scope, recorded' = recorded,
+    lease' = afterLate(a, lease), late' = afterLate(a, late), cursor' = cursor, up' = up, reclaimed' = reclaimed,
+    bootLeft' = bootLeft, att' = att,
+    scope' = scope, recorded' = afterLate(a, recorded),
     g' = { ...g, stopped: g.stopped.union(Set(a)), lastEnd: endAs(a, "stop") },
     conf_step' = if (REC) variant("Stop", { a: a }) else conf_step,
   }
@@ -522,8 +539,9 @@ module cid_lease {
         al' = al.set(a, { ...x, st: "failed", retry: false, ex: false, chg: false }), g' = g,
       },
     },
-    lease' = lease, late' = late, cursor' = cursor, dev' = dev, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft, att' = att,
-    scope' = scope, recorded' = recorded,
+    lease' = afterLate(a, lease), late' = afterLate(a, late), cursor' = cursor, dev' = dev, up' = up, reclaimed' = reclaimed,
+    bootLeft' = bootLeft, att' = att,
+    scope' = scope, recorded' = afterLate(a, recorded),
     conf_step' = if (REC) variant("Finalize", { a: a }) else conf_step,
   }
   // A held teardown returns and the dispatch runs `pool.release` (action_shim/mod.rs:1596-1600: release only after
@@ -598,11 +616,11 @@ module cid_lease {
     val x = al.get(a)
     all {
       x.st == "running", dev.get(x.off) == a,
-      if (BUG_RELEASE_UNREAPED_AT_STOP) all { lease' = lease.set(x.off, 0), late' = late, scope' = scope }
-      else all { lease' = lease, late' = late.set(x.off, a), scope' = scope.set(x.off, true) },
+      if (BUG_RELEASE_UNREAPED_AT_STOP) all { lease' = afterLate(a, lease.set(x.off, 0)), late' = afterLate(a, late), scope' = scope }
+      else all { lease' = afterLate(a, lease), late' = afterLate(a, late.set(x.off, a)), scope' = scope.set(x.off, true) },
       al' = al.set(a, { ...x, st: "done", off: -1, retry: false, ex: false, chg: false }),
     },
-    dev' = dev, cursor' = cursor, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft, att' = att, recorded' = recorded,
+    dev' = dev, cursor' = cursor, up' = up, reclaimed' = reclaimed, bootLeft' = bootLeft, att' = att, recorded' = afterLate(a, recorded),
     g' = { ...g, stopped: g.stopped.union(Set(a)), lastEnd: endAs(a, "stop") },
     conf_step' = if (REC) variant("StopUnreaped", { a: a }) else conf_step,
   }
@@ -1040,6 +1058,24 @@ module cid_lease {
     .then(VmmCrash(1)).then(Assign(1))
     .expect(Safety and offOf(1) == 0 and cursor == 1)
     .then(Launch(1)).expect(Safety and st(1) == "running" and dev.get(0) == 1 and not(g.clash))
+  // the combined dispatch: a workload's tick releases its own late holder whose scope is absent in the same step. Workload 1
+  // is stopped unreaped at offset 0 and redeployed; its Assign tick finds the scope present and frees nothing; the VMM is
+  // placed at offset 1 and the old process is reaped and its scope removed (the lease is still held: no reclaim attempt ran);
+  // then workload 1's StopUnreaped tick (the failing conformance trace's stop_unreaped) frees offset 0 in the same step as it
+  // makes offset 1 a late holder. A later Assign tick frees a holder whose scope was removed before it
+  run StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder = AssignThenVmmOpensItsOwnDevice
+    .then(StopUnreaped(1)).then(Redeploy(1)).then(Assign(1))
+    .expect(Safety and st(1) == "leased" and offOf(1) == 1 and late.get(0) == 1 and lease.get(0) == 1 and scope.get(0))
+    .then(Launch(1)).then(Reap(0)).then(RemoveScope(0))
+    .expect(Safety and lease.get(0) == 1 and late.get(0) == 1 and freedBy(0, 1) and st(1) == "running")
+    .then(StopUnreaped(1))
+    .expect(Safety and st(1) == "done" and lease.get(0) == 0 and late.get(0) == 0 and recorded.get(0) == 0
+      and late.get(1) == 1 and lease.get(1) == 1 and scope.get(1))
+    .then(Reap(1)).then(Redeploy(1)).then(Assign(1))
+    .expect(Safety and st(1) == "leased" and offOf(1) == 2 and late.get(1) == 1 and lease.get(1) == 1)
+    .then(Launch(1)).then(RemoveScope(1))
+    .then(Stop(1))
+    .expect(Safety and st(1) == "retiring" and late.get(1) == 0 and lease.get(1) == 0 and lease.get(2) == 1)
   // next-fit skips the held lease: three offsets, the cursor wraps onto the held offset 0 and the walk takes the free
   // offset 1 instead (a launch there would clash with the stuck VMM's CID if the lease were free). On `lease_ok` and its
   // recording twin `lease_conf_three`

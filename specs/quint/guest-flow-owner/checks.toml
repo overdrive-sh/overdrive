@@ -1485,6 +1485,17 @@ backend = "evaluator"
 expect = "holds"
 ci = true
 
+# combined dispatch (2026-12-17): a workload's tick (StopUnreaped, Assign, Stop, ...) also releases its own late holders
+# whose scope is absent, in the same dispatch
+[[check]]
+name = "cid-lease-run-stop-unreaped-tick-releases-the-workloads-absent-scope-late-holder"
+spec = "cid_lease.qnt"
+main = "lease_conf_ok"
+run = "StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
 # D-UP-19: one boot reclamation (one converge call) kills every orphan before any assign
 [[check]]
 name = "cid-lease-run-reclamation-kills-every-orphan-before-assign"

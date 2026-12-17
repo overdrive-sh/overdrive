@@ -34,7 +34,7 @@ State 1: <Initial predicate>
 /\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 2: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1614, col 3 to line 1706, col 62 of module lease_bugTerminalBeforeRelease>
+State 2: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1838, col 3 to line 1933, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<0, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
@@ -70,7 +70,7 @@ State 2: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1614, col 3 to li
 /\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 1
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 3: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 1776, col 3 to line 1912, col 62 of module lease_bugTerminalBeforeRelease>
+State 3: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 2020, col 3 to line 2132, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<0, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
@@ -106,7 +106,7 @@ State 3: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 1776, col 3 to li
 /\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 1
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1918, col 3 to line 1930, col 62 of module lease_bugTerminalBeforeRelease>
+State 4: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1336, col 3 to line 1348, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<0, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
@@ -142,7 +142,7 @@ State 4: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1918, col 3 to 
 /\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 1
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1614, col 3 to line 1706, col 62 of module lease_bugTerminalBeforeRelease>
+State 5: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1838, col 3 to line 1933, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<1, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 1 @@ 2 :> 0)
@@ -178,7 +178,7 @@ State 5: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1614, col 3 to li
 /\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 2
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 6: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 1776, col 3 to line 1912, col 62 of module lease_bugTerminalBeforeRelease>
+State 6: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 2020, col 3 to line 2132, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<1, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 1 @@ 2 :> 0)
@@ -214,7 +214,7 @@ State 6: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 1776, col 3 to li
 /\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 2
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 7: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1918, col 3 to line 1930, col 62 of module lease_bugTerminalBeforeRelease>
+State 7: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1336, col 3 to line 1348, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<1, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 1 @@ 2 :> 0)
@@ -250,10 +250,46 @@ State 7: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1918, col 3 to 
 /\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 2
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 8: <lease_bugTerminalBeforeRelease_cid_lease_Release line 1982, col 3 to line 2141, col 62 of module lease_bugTerminalBeforeRelease>
+State 8: <lease_bugTerminalBeforeRelease_cid_lease_Crash line 1565, col 3 to line 1686, col 62 of module lease_bugTerminalBeforeRelease>
+/\ lease_bugTerminalBeforeRelease_cid_lease_att = <<1, 0>>
+/\ lease_bugTerminalBeforeRelease_cid_lease_up = FALSE
+/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
+/\ lease_bugTerminalBeforeRelease_cid_lease_reclaimed = FALSE
+/\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
+/\ lease_bugTerminalBeforeRelease_cid_lease_g = [ clash |-> FALSE,
+  rebooted |-> FALSE,
+  reclaimed |-> FALSE,
+  stopped |-> {},
+  lastEnd |-> <<"crash", "none">>,
+  preEnd |-> <<"none", "none">>,
+  pendingGen |-> <<"", "">>,
+  fin |-> {},
+  unreapedOrphans |-> {} ]
+/\ lease_bugTerminalBeforeRelease_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
+/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
+/\ lease_bugTerminalBeforeRelease_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
+/\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "wait",
+     off |-> -1,
+     retry |-> FALSE,
+     ex |-> FALSE,
+     chg |-> TRUE,
+     pred |-> -1,
+     pst |-> "none" ],
+   [ st |-> "wait",
+     off |-> -1,
+     retry |-> FALSE,
+     ex |-> FALSE,
+     chg |-> FALSE,
+     pred |-> -1,
+     pst |-> "none" ] >>
+/\ lease_bugTerminalBeforeRelease_cid_lease_bootLeft = -1
+/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
+/\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 9: <lease_bugTerminalBeforeRelease_cid_lease_Restart line 1127, col 3 to line 1154, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<1, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 1 @@ 2 :> 0)
+/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_reclaimed = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_g = [ clash |-> FALSE,
@@ -266,11 +302,11 @@ State 8: <lease_bugTerminalBeforeRelease_cid_lease_Release line 1982, col 3 to l
   fin |-> {},
   unreapedOrphans |-> {} ]
 /\ lease_bugTerminalBeforeRelease_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
-/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 1 @@ 2 :> 0)
+/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
-/\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "ended",
-     off |-> 1,
-     retry |-> TRUE,
+/\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "wait",
+     off |-> -1,
+     retry |-> FALSE,
      ex |-> FALSE,
      chg |-> TRUE,
      pred |-> -1,
@@ -283,13 +319,13 @@ State 8: <lease_bugTerminalBeforeRelease_cid_lease_Release line 1982, col 3 to l
      pred |-> -1,
      pst |-> "none" ] >>
 /\ lease_bugTerminalBeforeRelease_cid_lease_bootLeft = -1
-/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 2
+/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 9: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1614, col 3 to line 1706, col 62 of module lease_bugTerminalBeforeRelease>
+State 10: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1838, col 3 to line 1933, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<2, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 1 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_reclaimed = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_g = [ clash |-> FALSE,
@@ -302,15 +338,15 @@ State 9: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1614, col 3 to li
   fin |-> {},
   unreapedOrphans |-> {} ]
 /\ lease_bugTerminalBeforeRelease_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
-/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 1 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "leased",
-     off |-> 2,
+     off |-> 0,
      retry |-> FALSE,
      ex |-> FALSE,
      chg |-> TRUE,
-     pred |-> 1,
-     pst |-> "held" ],
+     pred |-> -1,
+     pst |-> "none" ],
    [ st |-> "wait",
      off |-> -1,
      retry |-> FALSE,
@@ -319,15 +355,15 @@ State 9: <lease_bugTerminalBeforeRelease_cid_lease_Assign line 1614, col 3 to li
      pred |-> -1,
      pst |-> "none" ] >>
 /\ lease_bugTerminalBeforeRelease_cid_lease_bootLeft = -1
-/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
+/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 1
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 10: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 1776, col 3 to line 1912, col 62 of module lease_bugTerminalBeforeRelease>
+State 11: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 2020, col 3 to line 2132, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<2, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 1 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_reclaimed = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_g = [ clash |-> FALSE,
   rebooted |-> FALSE,
   reclaimed |-> FALSE,
@@ -338,15 +374,15 @@ State 10: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 1776, col 3 to l
   fin |-> {},
   unreapedOrphans |-> {} ]
 /\ lease_bugTerminalBeforeRelease_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
-/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 1 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "running",
-     off |-> 2,
+     off |-> 0,
      retry |-> FALSE,
      ex |-> FALSE,
      chg |-> FALSE,
-     pred |-> 1,
-     pst |-> "retiring" ],
+     pred |-> -1,
+     pst |-> "none" ],
    [ st |-> "wait",
      off |-> -1,
      retry |-> FALSE,
@@ -355,13 +391,13 @@ State 10: <lease_bugTerminalBeforeRelease_cid_lease_Launch line 1776, col 3 to l
      pred |-> -1,
      pst |-> "none" ] >>
 /\ lease_bugTerminalBeforeRelease_cid_lease_bootLeft = -1
-/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
+/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 1
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 11: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1918, col 3 to line 1930, col 62 of module lease_bugTerminalBeforeRelease>
+State 12: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1336, col 3 to line 1348, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<2, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 1 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_reclaimed = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_g = [ clash |-> FALSE,
@@ -374,46 +410,10 @@ State 11: <lease_bugTerminalBeforeRelease_cid_lease_VmmCrash line 1918, col 3 to
   fin |-> {},
   unreapedOrphans |-> {} ]
 /\ lease_bugTerminalBeforeRelease_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
-/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 1 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "ended",
-     off |-> 2,
-     retry |-> FALSE,
-     ex |-> TRUE,
-     chg |-> FALSE,
-     pred |-> 1,
-     pst |-> "retiring" ],
-   [ st |-> "wait",
-     off |-> -1,
-     retry |-> FALSE,
-     ex |-> FALSE,
-     chg |-> FALSE,
-     pred |-> -1,
-     pst |-> "none" ] >>
-/\ lease_bugTerminalBeforeRelease_cid_lease_bootLeft = -1
-/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
-/\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
-
-State 12: <lease_bugTerminalBeforeRelease_cid_lease_Release line 1982, col 3 to line 2141, col 62 of module lease_bugTerminalBeforeRelease>
-/\ lease_bugTerminalBeforeRelease_cid_lease_att = <<2, 0>>
-/\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
-/\ lease_bugTerminalBeforeRelease_cid_lease_reclaimed = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
-/\ lease_bugTerminalBeforeRelease_cid_lease_g = [ clash |-> FALSE,
-  rebooted |-> FALSE,
-  reclaimed |-> FALSE,
-  stopped |-> {},
-  lastEnd |-> <<"crash", "none">>,
-  preEnd |-> <<"none", "none">>,
-  pendingGen |-> <<"", "">>,
-  fin |-> {},
-  unreapedOrphans |-> {} ]
-/\ lease_bugTerminalBeforeRelease_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
-/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
-/\ lease_bugTerminalBeforeRelease_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
-/\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "ended",
-     off |-> 2,
+     off |-> 0,
      retry |-> FALSE,
      ex |-> TRUE,
      chg |-> FALSE,
@@ -427,13 +427,13 @@ State 12: <lease_bugTerminalBeforeRelease_cid_lease_Release line 1982, col 3 to 
      pred |-> -1,
      pst |-> "none" ] >>
 /\ lease_bugTerminalBeforeRelease_cid_lease_bootLeft = -1
-/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
+/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 1
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 13: <lease_bugTerminalBeforeRelease_cid_lease_Finalize line 768, col 3 to line 864, col 62 of module lease_bugTerminalBeforeRelease>
+State 13: <lease_bugTerminalBeforeRelease_cid_lease_Finalize line 2223, col 3 to line 2322, col 62 of module lease_bugTerminalBeforeRelease>
 /\ lease_bugTerminalBeforeRelease_cid_lease_att = <<2, 0>>
 /\ lease_bugTerminalBeforeRelease_cid_lease_up = TRUE
-/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_reclaimed = TRUE
 /\ lease_bugTerminalBeforeRelease_cid_lease_dev = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_g = [ clash |-> FALSE,
@@ -446,10 +446,10 @@ State 13: <lease_bugTerminalBeforeRelease_cid_lease_Finalize line 768, col 3 to 
   fin |-> {},
   unreapedOrphans |-> {} ]
 /\ lease_bugTerminalBeforeRelease_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
-/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 0 @@ 1 :> 0 @@ 2 :> 1)
+/\ lease_bugTerminalBeforeRelease_cid_lease_recorded = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugTerminalBeforeRelease_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugTerminalBeforeRelease_cid_lease_al = << [ st |-> "failed",
-     off |-> 2,
+     off |-> 0,
      retry |-> FALSE,
      ex |-> FALSE,
      chg |-> FALSE,
@@ -463,5 +463,5 @@ State 13: <lease_bugTerminalBeforeRelease_cid_lease_Finalize line 768, col 3 to 
      pred |-> -1,
      pst |-> "none" ] >>
 /\ lease_bugTerminalBeforeRelease_cid_lease_bootLeft = -1
-/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 0
+/\ lease_bugTerminalBeforeRelease_cid_lease_cursor = 1
 /\ lease_bugTerminalBeforeRelease_cid_lease_conf_step = [init |-> [tag |-> "UNIT"]]

@@ -568,6 +568,18 @@ allocation with that outcome: the stop completes (the workload is `done`) while 
 stays held, recorded in the model-level map `late` (offset to the workload; a workload can accumulate several, so it is
 not a per-workload field). `Reap(o)` is the process's reap, which frees its device and does not remove the scope.
 
+The combined dispatch (user ruling 2026-12-17). Every tick of a workload emits `ReclaimAllocationNetwork` for each terminal
+allocation of that workload that still holds a lease, skipping only one owned by another action of the tick and the
+pending-restart owner (`reclaimable_allocations` / `append_reclaim_actions`, `workload_lifecycle.rs`); with the scope absent
+the shim releases that lease in the same dispatch. The model has one shared definition, `afterLate(a, m)`, which clears every
+`late` entry of workload `a` whose scope is absent (`freedBy`) from the lease, `late` and `recorded` maps. It is applied by
+every action that is a tick of workload `a`: `Assign`, `AssignRefused`, `Stop`, `StopUnreaped`, `Finalize`, and `Launch` (the
+restart dispatch's cleanup, as before). `Redeploy` (an intent write), `Release` and `LateRelease` are not ticks. The
+hazard-only `AssignPick` / `AssignTake` keep their old behaviour. The conformance tag and value of every changed action are
+unchanged (`{ a }`); a step now frees the leases of `a`'s late holders whose scope is absent, in addition to its own effect.
+Named run `StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder` (on `lease_conf_ok`) encodes the combined
+stop-unreaped plus late-release scenario.
+
 The scope (decisions 16 and N-1; ADR-0349, ADR-0351). `scope` (per offset) is present from a kill that did not reap
 (`StopUnreaped`, or a boot kill that left a busy scope) and is removed only by `RemoveScope(o)`, enabled only when the
 device is free (`populated 0`; the guard is `dev(o) == 0`). `LateRelease(o)` and the release at an ordinary stop read the

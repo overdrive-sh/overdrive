@@ -6,20 +6,20 @@
 
   1) lease_conf_ok::cid_lease::CrashIsEnabledInThe325WindowWithoutTheGuard:
        Error [QNT508]: Cannot continue to "expect"
-        at /home/ubuntu/overdrive-worktrees/46b6a2583c45039ddf9f13c82b8b78bf44f61060e58aea68e8cccf815dbddb6e/specs/quint/guest-flow-owner/cid_lease.qnt:1002:53
-        1002:   run CrashIsEnabledInThe325WindowWithoutTheGuard = init
+        at /home/administrator/overdrive-worktrees/498bb78c4b3771e4e229e1d7c3eae34db6afcfa7ead513fd3f27c557451059a6/specs/quint/guest-flow-owner/cid_lease.qnt:1020:53
+        1020:   run CrashIsEnabledInThe325WindowWithoutTheGuard = init
                                                                   ^^^^
-        1003:     .then(Assign(1)).then(Launch(1)).then(Stop(1)).then(Release(1)).expect(Safety and st(1) == "done")
+        1021:     .then(Assign(1)).then(Launch(1)).then(Stop(1)).then(Release(1)).expect(Safety and st(1) == "done")
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1004:     .then(Redeploy(1)).then(Assign(1))
+        1022:     .then(Redeploy(1)).then(Assign(1))
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1005:     .expect(Safety and st(1) == "leased" and g.pendingGen.get(1) != "" and up and bootLeft != 0 and inGenWindow(1))
+        1023:     .expect(Safety and st(1) == "leased" and g.pendingGen.get(1) != "" and up and bootLeft != 0 and inGenWindow(1))
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1006:     .then(Crash).expect(Safety and not(up) and st(1) == "wait")
+        1024:     .then(Crash).expect(Safety and not(up) and st(1) == "wait")
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    Use --seed=0x58fd1cda7f53bf64 --match=lease_conf_ok::cid_lease::CrashIsEnabledInThe325WindowWithoutTheGuard to repeat.
+    Use --seed=0x8500f9c8a44dcd03 --match=lease_conf_ok::cid_lease::CrashIsEnabledInThe325WindowWithoutTheGuard to repeat.
 
 
   Use --verbosity=3 to show executions.
-  Further debug with: quint test --verbosity=3 /home/ubuntu/overdrive-worktrees/46b6a2583c45039ddf9f13c82b8b78bf44f61060e58aea68e8cccf815dbddb6e/specs/quint/guest-flow-owner/cid_lease.qnt
+  Further debug with: quint test --verbosity=3 /home/administrator/overdrive-worktrees/498bb78c4b3771e4e229e1d7c3eae34db6afcfa7ead513fd3f27c557451059a6/specs/quint/guest-flow-owner/cid_lease.qnt
 error: Tests failed

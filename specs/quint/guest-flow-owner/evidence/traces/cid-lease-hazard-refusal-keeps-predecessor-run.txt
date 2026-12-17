@@ -6,24 +6,24 @@
 
   1) lease_bugRefusalKeepsPredecessor::cid_lease::PoolExhaustedRestartCleansThePredecessorThenPlaces:
        Error [QNT508]: Expect condition does not hold true
-        at /home/ubuntu/overdrive-worktrees/46b6a2583c45039ddf9f13c82b8b78bf44f61060e58aea68e8cccf815dbddb6e/specs/quint/guest-flow-owner/cid_lease.qnt:1011:60
-        1011:   run PoolExhaustedRestartCleansThePredecessorThenPlaces = init
+        at /home/administrator/overdrive-worktrees/498bb78c4b3771e4e229e1d7c3eae34db6afcfa7ead513fd3f27c557451059a6/specs/quint/guest-flow-owner/cid_lease.qnt:1029:60
+        1029:   run PoolExhaustedRestartCleansThePredecessorThenPlaces = init
                                                                          ^^^^
-        1012:     .then(Assign(1)).then(Launch(1)).then(Assign(2)).then(Launch(2)).then(VmmCrash(1))
+        1030:     .then(Assign(1)).then(Launch(1)).then(Assign(2)).then(Launch(2)).then(VmmCrash(1))
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1013:     .then(Assign(1)).expect(Safety and st(1) == "leased" and pstOf(1) == "held" and freeOffs == Set())
+        1031:     .then(Assign(1)).expect(Safety and st(1) == "leased" and pstOf(1) == "held" and freeOffs == Set())
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1014:     .then(VmmCrash(2)).expect(Safety and st(2) == "ended" and al.get(2).retry and freeOffs == Set())
+        1032:     .then(VmmCrash(2)).expect(Safety and st(2) == "ended" and al.get(2).retry and freeOffs == Set())
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1015:     .then(AssignRefused(2))
+        1033:     .then(AssignRefused(2))
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1016:     .expect(Safety and st(2) == "wait" and pstOf(2) == "retiring" and att.get(2) == 0 and offOf(2) == -1
+        1034:     .expect(Safety and st(2) == "wait" and pstOf(2) == "retiring" and att.get(2) == 0 and offOf(2) == -1
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        1017:       and freeOffs == Set())
+        1035:       and freeOffs == Set())
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    Use --seed=0x86e61ec711f86be9 --match=lease_bugRefusalKeepsPredecessor::cid_lease::PoolExhaustedRestartCleansThePredecessorThenPlaces to repeat.
+    Use --seed=0x8c2d8df8c5db8fc5 --match=lease_bugRefusalKeepsPredecessor::cid_lease::PoolExhaustedRestartCleansThePredecessorThenPlaces to repeat.
 
 
   Use --verbosity=3 to show executions.
-  Further debug with: quint test --verbosity=3 /home/ubuntu/overdrive-worktrees/46b6a2583c45039ddf9f13c82b8b78bf44f61060e58aea68e8cccf815dbddb6e/specs/quint/guest-flow-owner/hazard/cid_lease_hazards.qnt
+  Further debug with: quint test --verbosity=3 /home/administrator/overdrive-worktrees/498bb78c4b3771e4e229e1d7c3eae34db6afcfa7ead513fd3f27c557451059a6/specs/quint/guest-flow-owner/hazard/cid_lease_hazards.qnt
 error: Tests failed
