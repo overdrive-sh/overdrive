@@ -58,7 +58,7 @@ use overdrive_control_plane::journal::{
     JournalCommand, JournalNotification, JournalStore, LoadedEntry, WorkflowId,
 };
 use overdrive_control_plane::workflow_runtime::{
-    JournalCursorHandle, WORKFLOW_RETRY_BUDGET, WorkflowEngine, WorkflowRegistry,
+    JournalCursorHandle, JournalRetryEnv, WORKFLOW_RETRY_BUDGET, WorkflowEngine, WorkflowRegistry,
 };
 
 use crate::adapters::clock::SimClock;
@@ -69,6 +69,7 @@ use crate::adapters::observation_store::{
 };
 use crate::adapters::transport::{SimInbox, SimTransport};
 use crate::harness::{InvariantResult, InvariantStatus};
+use tokio_util::sync::CancellationToken;
 
 /// Default reporting tick emitted by Phase 1 evaluators. Later phases
 /// replace this with the violating tick on failure.
@@ -93,6 +94,9 @@ fn result(
         tick: REPORT_TICK,
         host: host.to_owned(),
         cause,
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 
@@ -781,6 +785,11 @@ async fn run_until_crash(seed: u64, journal: &Arc<dyn JournalStore>) -> (Vec<Loa
             Arc::clone(journal),
             workflow_id.clone(),
             Vec::new(),
+            JournalRetryEnv {
+                clock: Arc::new(SimClock::new()),
+                entropy: Arc::new(SimEntropy::new(seed)),
+                shutdown: CancellationToken::new(),
+            },
         ));
         let ctx = WorkflowCtx::new(
             Arc::new(SimClock::new()),
@@ -1382,6 +1391,11 @@ async fn run_until_crash_in_sleep(
             Arc::clone(journal),
             workflow_id.clone(),
             Vec::new(),
+            JournalRetryEnv {
+                clock: Arc::new(SimClock::new()),
+                entropy: Arc::new(SimEntropy::new(seed)),
+                shutdown: CancellationToken::new(),
+            },
         ));
         let ctx = WorkflowCtx::new(
             Arc::new(SimClock::new()),
@@ -1753,7 +1767,16 @@ async fn assert_notification_not_as_command(run: &[LoadedEntry]) -> Option<Strin
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let workflow_id = WorkflowId::new("wf-notif-not-cmd-probe-0001")
         .unwrap_or_else(|_| unreachable!("wf-notif-not-cmd-probe-0001 is a valid instance id"));
-    let cursor = JournalCursorHandle::new(journal, workflow_id, run.to_vec());
+    let cursor = JournalCursorHandle::new(
+        journal,
+        workflow_id,
+        run.to_vec(),
+        JournalRetryEnv {
+            clock: Arc::new(SimClock::new()),
+            entropy: Arc::new(SimEntropy::new(0x5eed)),
+            shutdown: CancellationToken::new(),
+        },
+    );
 
     // (1) The `ctx.wait_for_signal` await replays: SignalSeen resolved by
     //     KEY (off the walk), command-cursor advances by exactly 1 past the
@@ -1840,8 +1863,16 @@ pub async fn evaluate_workflow_journal_write_ordering(seed: u64) -> InvariantRes
     let mut inbox =
         sim_transport.bind_inbox(target).await.unwrap_or_else(|_| unreachable!("bind_inbox total"));
 
-    let cursor: Arc<dyn JournalCursor> =
-        Arc::new(JournalCursorHandle::new(Arc::clone(&journal), workflow_id.clone(), Vec::new()));
+    let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new(
+        Arc::clone(&journal),
+        workflow_id.clone(),
+        Vec::new(),
+        JournalRetryEnv {
+            clock: Arc::new(SimClock::new()),
+            entropy: Arc::new(SimEntropy::new(seed)),
+            shutdown: CancellationToken::new(),
+        },
+    ));
     let ctx = WorkflowCtx::new(
         Arc::new(SimClock::new()),
         Arc::new(sim_transport) as Arc<dyn TransportTrait>,

@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use overdrive_control_plane::journal::{JournalCommand, JournalStore, LoadedEntry, WorkflowId};
-use overdrive_control_plane::workflow_runtime::JournalCursorHandle;
+use overdrive_control_plane::workflow_runtime::{JournalCursorHandle, JournalRetryEnv};
 
 use overdrive_core::testing::workflow::ProvisionRecordWithSleep;
 use overdrive_core::traits::Clock;
@@ -37,6 +37,7 @@ use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::entropy::SimEntropy;
 use overdrive_sim::adapters::journal::SimJournalStore;
 use overdrive_sim::adapters::transport::{SimInbox, SimTransport};
+use tokio_util::sync::CancellationToken;
 
 use overdrive_testing::placement;
 
@@ -62,8 +63,16 @@ async fn ctx_on(
     let transport = SimTransport::new();
     let pre_inbox = transport.bind_inbox(pre).await.expect("bind pre");
     let post_inbox = transport.bind_inbox(post).await.expect("bind post");
-    let cursor: Arc<dyn JournalCursor> =
-        Arc::new(JournalCursorHandle::new(Arc::clone(journal), workflow_id.clone(), replay_buffer));
+    let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new(
+        Arc::clone(journal),
+        workflow_id.clone(),
+        replay_buffer,
+        JournalRetryEnv {
+            clock: Arc::clone(&clock),
+            entropy: Arc::new(SimEntropy::new(0x5eed)),
+            shutdown: CancellationToken::new(),
+        },
+    ));
     let ctx =
         WorkflowCtx::new(clock, Arc::new(transport), Arc::new(SimEntropy::new(0x5eed)), cursor);
     (ctx, pre_inbox, post_inbox)

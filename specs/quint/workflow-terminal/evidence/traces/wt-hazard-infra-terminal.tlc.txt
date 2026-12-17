@@ -1,0 +1,79 @@
+State 1: <Initial predicate>
+/\ wt_bugInfraTerminal_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugInfraTerminal_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "NoTask",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+
+State 2: <wt_bugInfraTerminal_workflow_terminal_step line 766, col 3 to line 768, col 53 of module wt_bugInfraTerminal>
+/\ wt_bugInfraTerminal_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugInfraTerminal_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+
+State 3: <wt_bugInfraTerminal_workflow_terminal_step line 766, col 3 to line 768, col 53 of module wt_bugInfraTerminal>
+/\ wt_bugInfraTerminal_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugInfraTerminal_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> TRUE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 1,
+  eb |-> 2 ]
+
+State 4: <wt_bugInfraTerminal_workflow_terminal_step line 766, col 3 to line 768, col 53 of module wt_bugInfraTerminal>
+/\ wt_bugInfraTerminal_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugInfraTerminal_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> TRUE,
+  obsFaulty |-> FALSE,
+  task |-> "Decided",
+  decided |-> "FailedInfra",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 1,
+  eb |-> 2 ]
+
+State 5: <wt_bugInfraTerminal_workflow_terminal_step line 766, col 3 to line 768, col 53 of module wt_bugInfraTerminal>
+/\ wt_bugInfraTerminal_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugInfraTerminal_workflow_terminal_st = [ journal |-> "FailedInfra",
+  diskFaulty |-> TRUE,
+  obsFaulty |-> FALSE,
+  task |-> "Decided",
+  decided |-> "FailedInfra",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> TRUE,
+  ever |-> {},
+  tcount |-> 1,
+  faults |-> 1,
+  eb |-> 2 ]

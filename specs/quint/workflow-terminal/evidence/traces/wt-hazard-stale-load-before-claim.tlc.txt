@@ -1,0 +1,143 @@
+State 1: <Initial predicate>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "NoTask",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 2: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 3: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "PendNone",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 4: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Decided",
+  decided |-> "Completed",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "PendNone",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 5: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "Completed",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Journaled",
+  decided |-> "Completed",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "PendNone",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 1,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 6: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "Completed",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Done",
+  decided |-> "Completed",
+  row |-> "Completed",
+  ext |-> "Completed",
+  pend |-> "PendNone",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 1,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 7: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "Completed",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "Completed",
+  row |-> "Completed",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 1,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 8: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "Completed",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Decided",
+  decided |-> "Completed",
+  row |-> "Completed",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 1,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 9: <wt_bugStaleLoadBeforeClaim_workflow_terminal_step line 790, col 3 to line 792, col 60 of module wt_bugStaleLoadBeforeClaim>
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_st = [ journal |-> "Completed",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Journaled",
+  decided |-> "Completed",
+  row |-> "Completed",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 2,
+  faults |-> 2,
+  eb |-> 2 ]
+/\ wt_bugStaleLoadBeforeClaim_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]

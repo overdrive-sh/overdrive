@@ -724,6 +724,9 @@ fn pass() -> InvariantResult {
         tick: 3,
         host: HOST.to_owned(),
         cause: None,
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 
@@ -734,6 +737,9 @@ fn fail(cause: String) -> InvariantResult {
         tick: 3,
         host: HOST.to_owned(),
         cause: Some(cause),
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 

@@ -1,0 +1,375 @@
+//! Contracts of the sim fault hooks the swarm fires (ADR-0394, ADR-0395): the gossip router's
+//! loss, reorder, stall and heal hooks.
+//!
+//! Every test drives the hook through the cluster or port API the production owners use and
+//! observes through the adapter's own readers (`alloc_status_snapshot`, the subscription
+//! stream, the `Vmm`/`VmHostState` ports), never through a field. Evidence tier: Tier 1,
+//! in-process acceptance on a logical clock (layer 2), default lane. The convergence property is
+//! a proptest over arbitrary fault sequences.
+
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown)]
+
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+use std::str::FromStr;
+use std::time::Duration;
+
+use futures::{FutureExt, StreamExt};
+use overdrive_core::UnixInstant;
+use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::traits::observation_store::{
+    AllocState, AllocStatusRow, LogicalTimestamp, ObservationRow, ObservationStore,
+    SubscriptionEvent, TransitionSource,
+};
+use overdrive_sim::adapters::observation_store::{
+    SimObservationCluster, SimObservationStore, check_lww_convergence,
+};
+use overdrive_testing::placement;
+use proptest::prelude::*;
+
+placement!(host_pure);
+
+const GOSSIP_DELAY: Duration = Duration::from_millis(50);
+const PAST_DELAY: Duration = Duration::from_millis(60);
+
+fn node(name: &str) -> NodeId {
+    NodeId::from_str(name).expect("valid node id")
+}
+
+fn alloc(name: &str) -> AllocationId {
+    AllocationId::from_str(name).expect("valid alloc id")
+}
+
+fn nz(n: u32) -> NonZeroU32 {
+    NonZeroU32::new(n).expect("non-zero")
+}
+
+fn cluster(names: &[&str]) -> SimObservationCluster {
+    SimObservationStore::cluster_builder()
+        .peers(names.iter().map(|n| node(n)))
+        .gossip_delay(GOSSIP_DELAY)
+        .build()
+}
+
+fn row(alloc_name: &str, writer: &str, counter: u64) -> AllocStatusRow {
+    AllocStatusRow {
+        alloc_id: alloc(alloc_name),
+        workload_id: WorkloadId::from_str("payments").expect("valid workload id"),
+        node_id: node(writer),
+        state: AllocState::Running,
+        updated_at: LogicalTimestamp { counter, writer: node(writer) },
+        reason: None,
+        detail: None,
+        terminal: None,
+        stderr_tail: None,
+        kind: overdrive_core::aggregate::WorkloadKind::Service,
+        listeners: Vec::new(),
+        started_at: Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
+        workload_addr: None,
+        last_terminated: None,
+        restart_count: 0,
+    }
+}
+
+async fn write(cluster: &SimObservationCluster, at: &str, alloc_name: &str, counter: u64) {
+    cluster
+        .peer(&node(at))
+        .write_alloc_lifecycle(row(alloc_name, at, counter), TransitionSource::Reconciler)
+        .await
+        .expect("a local write is accepted");
+}
+
+fn held(cluster: &SimObservationCluster, at: &str) -> Vec<String> {
+    cluster.peer(&node(at)).alloc_status_snapshot().keys().map(ToString::to_string).collect()
+}
+
+/// Subscribe on `at` before any traffic; the returned closure drains the accepted rows seen so
+/// far, in the order the peer applied them.
+async fn watch(cluster: &SimObservationCluster, at: &str) -> impl FnMut() -> Vec<String> {
+    let mut stream = cluster.peer(&node(at)).subscribe_all_events().await.expect("subscribe");
+    move || {
+        let mut seen = Vec::new();
+        while let Some(Some(event)) = stream.next().now_or_never() {
+            if let SubscriptionEvent::Row(ObservationRow::AllocStatus(row)) = event {
+                seen.push(row.alloc_id.to_string());
+            }
+        }
+        seen
+    }
+}
+
+// ---------------------------------------------------------------------------
+// lose_pending
+// ---------------------------------------------------------------------------
+
+/// ADR-0395. Fault: two of three pending deliveries on `a -> b` are withheld. Oracle: the rows each
+/// peer holds after the delivery window (the other link is untouched, time does not undo the loss);
+/// after `heal_all` the withheld rows are re-offered oldest first, after the one that was
+/// delivered. Asking to lose more than is pending withholds everything pending and no more, and
+/// losing with nothing pending arms nothing for later. CONTRACT_SHAPE: bounded-change (only the
+/// named link's pending deliveries change).
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(expected = "RED scaffold: SimObservationCluster::lose_pending is not implemented")]
+async fn losing_pending_deliveries_withholds_the_oldest_on_the_named_link_until_heal_all() {
+    let cluster = cluster(&["node-a", "node-b", "node-c"]);
+    let mut seen_on_b = watch(&cluster, "node-b").await;
+    for (i, name) in ["alloc-1", "alloc-2", "alloc-3"].into_iter().enumerate() {
+        write(&cluster, "node-a", name, i as u64 + 1).await;
+    }
+
+    cluster.lose_pending(&node("node-a"), &node("node-b"), nz(2)).await;
+    cluster.advance(PAST_DELAY).await;
+    cluster.advance(PAST_DELAY).await;
+
+    assert_eq!(held(&cluster, "node-b"), vec!["alloc-3"], "the two oldest never reach b");
+    assert_eq!(
+        held(&cluster, "node-c"),
+        vec!["alloc-1", "alloc-2", "alloc-3"],
+        "a -> c is untouched"
+    );
+    assert_eq!(
+        held(&cluster, "node-a"),
+        vec!["alloc-1", "alloc-2", "alloc-3"],
+        "local writes stay"
+    );
+
+    cluster.heal_all().await;
+    cluster.advance(PAST_DELAY).await;
+
+    assert_eq!(held(&cluster, "node-b"), vec!["alloc-1", "alloc-2", "alloc-3"]);
+    assert_eq!(
+        seen_on_b(),
+        vec!["alloc-3", "alloc-1", "alloc-2"],
+        "the withheld rows are re-offered oldest first, after the one that was delivered"
+    );
+
+    let over_ask = cluster_of_two();
+    write(&over_ask, "node-a", "alloc-1", 1).await;
+    over_ask.lose_pending(&node("node-a"), &node("node-b"), nz(5)).await;
+    over_ask.advance(PAST_DELAY).await;
+    assert_eq!(held(&over_ask, "node-b"), Vec::<String>::new(), "everything pending is withheld");
+
+    let nothing_pending = cluster_of_two();
+    nothing_pending.lose_pending(&node("node-a"), &node("node-b"), nz(3)).await;
+    write(&nothing_pending, "node-a", "alloc-1", 1).await;
+    nothing_pending.advance(PAST_DELAY).await;
+    assert_eq!(held(&nothing_pending, "node-b"), vec!["alloc-1"], "nothing was armed for later");
+}
+
+fn cluster_of_two() -> SimObservationCluster {
+    cluster(&["node-a", "node-b"])
+}
+
+// ---------------------------------------------------------------------------
+// reorder_pending
+// ---------------------------------------------------------------------------
+
+/// The order in which `node-b` applies `writes` offered on `a -> b`, with `reorder_pending` of the
+/// given window called before the writes (`before`) and/or after them (`after`).
+async fn applied_on_b(writes: &[&str], before: Option<u32>, after: Option<u32>) -> Vec<String> {
+    let cluster = cluster_of_two();
+    let mut on_b = watch(&cluster, "node-b").await;
+    if let Some(window) = before {
+        cluster.reorder_pending(&node("node-a"), &node("node-b"), nz(window)).await;
+    }
+    for (i, name) in writes.iter().enumerate() {
+        write(&cluster, "node-a", name, i as u64 + 1).await;
+    }
+    if let Some(window) = after {
+        cluster.reorder_pending(&node("node-a"), &node("node-b"), nz(window)).await;
+    }
+    cluster.advance(PAST_DELAY).await;
+    on_b()
+}
+
+/// ADR-0395. Fault: the pending deliveries on `a -> b` are reordered. Oracle: the order in which
+/// each peer applies them: `b` sees the window reversed, `c` sees enqueue order; a window smaller
+/// than the pending count reverses only the oldest `window` deliveries; a window of one changes
+/// nothing, and a reorder with nothing pending arms nothing for later. CONTRACT_SHAPE: bounded-change.
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(
+    expected = "RED scaffold: SimObservationCluster::reorder_pending is not implemented"
+)]
+async fn reordering_pending_deliveries_reverses_the_window_on_the_named_link_only() {
+    let cluster = cluster(&["node-a", "node-b", "node-c"]);
+    let mut on_b = watch(&cluster, "node-b").await;
+    let mut on_c = watch(&cluster, "node-c").await;
+    for (i, name) in ["alloc-1", "alloc-2", "alloc-3"].into_iter().enumerate() {
+        write(&cluster, "node-a", name, i as u64 + 1).await;
+    }
+
+    cluster.reorder_pending(&node("node-a"), &node("node-b"), nz(3)).await;
+    cluster.advance(PAST_DELAY).await;
+
+    assert_eq!(on_b(), vec!["alloc-3", "alloc-2", "alloc-1"], "b sees the window reversed");
+    assert_eq!(on_c(), vec!["alloc-1", "alloc-2", "alloc-3"], "c sees enqueue order");
+    assert_eq!(
+        applied_on_b(&["alloc-1", "alloc-2", "alloc-3"], None, Some(2)).await,
+        vec!["alloc-2", "alloc-1", "alloc-3"],
+        "only the oldest two are reversed"
+    );
+    assert_eq!(
+        applied_on_b(&["alloc-1", "alloc-2"], None, Some(1)).await,
+        vec!["alloc-1", "alloc-2"],
+        "a window of one is a no-op"
+    );
+    assert_eq!(
+        applied_on_b(&["alloc-1", "alloc-2", "alloc-3"], Some(4), None).await,
+        vec!["alloc-1", "alloc-2", "alloc-3"],
+        "a reorder with nothing pending arms nothing for later"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// stall / unstall
+// ---------------------------------------------------------------------------
+
+/// ADR-0395. Fault: node b stalls. Oracle: while stalled b applies nothing incoming, emits nothing
+/// outgoing, and keeps its own local write; after `unstall` the queued traffic flows, in order.
+/// Stalling an idle node changes nothing observable until traffic arrives, and that traffic waits.
+/// CONTRACT_SHAPE: bounded-change.
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(expected = "RED scaffold: SimObservationCluster::stall is not implemented")]
+async fn a_stalled_node_applies_and_emits_nothing_but_keeps_its_local_writes() {
+    let cluster = cluster(&["node-a", "node-b", "node-c"]);
+    let mut on_a = watch(&cluster, "node-a").await;
+    cluster.stall(&node("node-b")).await;
+
+    write(&cluster, "node-a", "alloc-in", 1).await;
+    write(&cluster, "node-b", "alloc-out-1", 2).await;
+    write(&cluster, "node-b", "alloc-out-2", 3).await;
+    cluster.advance(PAST_DELAY).await;
+
+    assert_eq!(
+        held(&cluster, "node-b"),
+        vec!["alloc-out-1", "alloc-out-2"],
+        "b applied nothing incoming"
+    );
+    assert_eq!(held(&cluster, "node-c"), vec!["alloc-in"], "b emitted nothing outgoing");
+    assert_eq!(held(&cluster, "node-a"), vec!["alloc-in"]);
+
+    cluster.unstall(&node("node-b")).await;
+    cluster.advance(PAST_DELAY).await;
+
+    assert_eq!(held(&cluster, "node-b"), vec!["alloc-in", "alloc-out-1", "alloc-out-2"]);
+    assert_eq!(held(&cluster, "node-c"), vec!["alloc-in", "alloc-out-1", "alloc-out-2"]);
+    assert_eq!(on_a(), vec!["alloc-out-1", "alloc-out-2"], "queued traffic keeps its order");
+
+    let idle = cluster_of_two();
+    write(&idle, "node-a", "alloc-1", 1).await;
+    idle.advance(PAST_DELAY).await;
+    let before = (held(&idle, "node-a"), held(&idle, "node-b"));
+    idle.stall(&node("node-b")).await;
+    idle.advance(PAST_DELAY).await;
+    assert_eq!((held(&idle, "node-a"), held(&idle, "node-b")), before);
+    write(&idle, "node-a", "alloc-2", 2).await;
+    idle.advance(PAST_DELAY).await;
+    assert_eq!(held(&idle, "node-b"), vec!["alloc-1"], "traffic to a stalled node waits");
+}
+
+// ---------------------------------------------------------------------------
+// Convergence after heal_all
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum GossipOp {
+    Write { at: usize, alloc: usize },
+    Partition { a: usize, b: usize },
+    Repair { a: usize, b: usize },
+    Lose { from: usize, to: usize, messages: u32 },
+    Reorder { from: usize, to: usize, window: u32 },
+    Stall { at: usize },
+    Unstall { at: usize },
+    Advance { millis: u64 },
+}
+
+fn gossip_op() -> impl Strategy<Value = GossipOp> {
+    let peer = 0..3_usize;
+    prop_oneof![
+        (peer.clone(), 0..4_usize).prop_map(|(at, alloc)| GossipOp::Write { at, alloc }),
+        (peer.clone(), peer.clone()).prop_map(|(a, b)| GossipOp::Partition { a, b }),
+        (peer.clone(), peer.clone()).prop_map(|(a, b)| GossipOp::Repair { a, b }),
+        (peer.clone(), peer.clone(), 1..4_u32).prop_map(|(from, to, messages)| GossipOp::Lose {
+            from,
+            to,
+            messages
+        }),
+        (peer.clone(), peer.clone(), 1..4_u32).prop_map(|(from, to, window)| GossipOp::Reorder {
+            from,
+            to,
+            window
+        }),
+        peer.clone().prop_map(|at| GossipOp::Stall { at }),
+        peer.prop_map(|at| GossipOp::Unstall { at }),
+        (1..120_u64).prop_map(|millis| GossipOp::Advance { millis }),
+    ]
+}
+
+/// ADR-0395 observable invariant. Fault: any sequence of writes, partitions, losses, reorders,
+/// stalls and time. Recovery: `heal_all` and a drain. Oracle: every peer's rows equal the
+/// last-write-wins merge of all rows ever written. CONTRACT_SHAPE: bounded-change.
+#[test]
+#[should_panic(expected = "RED scaffold: SimObservationCluster::")]
+fn after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_every_write() {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(64));
+    let ops = proptest::collection::vec(gossip_op(), 1..24);
+    let outcome = runner.run(&ops, |ops| {
+        runtime.block_on(async {
+            let names = ["node-a", "node-b", "node-c"];
+            let cluster = cluster(&names);
+            let mut counter = 0_u64;
+            let mut merged: BTreeMap<String, (u64, String)> = BTreeMap::new();
+            for op in ops {
+                match op {
+                    GossipOp::Write { at, alloc: which } => {
+                        counter += 1;
+                        let name = format!("alloc-{which}");
+                        write(&cluster, names[at], &name, counter).await;
+                        merged.insert(name, (counter, names[at].to_owned()));
+                    }
+                    GossipOp::Partition { a, b } if a != b => {
+                        cluster.partition(&node(names[a]), &node(names[b])).await;
+                    }
+                    GossipOp::Repair { a, b } if a != b => {
+                        cluster.repair(&node(names[a]), &node(names[b])).await;
+                    }
+                    GossipOp::Lose { from, to, messages } if from != to => {
+                        cluster
+                            .lose_pending(&node(names[from]), &node(names[to]), nz(messages))
+                            .await;
+                    }
+                    GossipOp::Reorder { from, to, window } if from != to => {
+                        cluster
+                            .reorder_pending(&node(names[from]), &node(names[to]), nz(window))
+                            .await;
+                    }
+                    GossipOp::Stall { at } => cluster.stall(&node(names[at])).await,
+                    GossipOp::Unstall { at } => cluster.unstall(&node(names[at])).await,
+                    GossipOp::Advance { millis } => {
+                        cluster.advance(Duration::from_millis(millis)).await;
+                    }
+                    _ => {}
+                }
+            }
+
+            cluster.heal_all().await;
+            cluster.advance(PAST_DELAY).await;
+            cluster.advance(PAST_DELAY).await;
+
+            prop_assert!(check_lww_convergence(&cluster).is_converged());
+            for at in names {
+                let snapshot = cluster.peer(&node(at)).alloc_status_snapshot();
+                let winners: BTreeMap<String, (u64, String)> = snapshot
+                    .iter()
+                    .map(|(id, r)| {
+                        (id.to_string(), (r.updated_at.counter, r.updated_at.writer.to_string()))
+                    })
+                    .collect();
+                prop_assert_eq!(&winners, &merged, "{} must hold the LWW merge", at);
+            }
+            Ok(())
+        })
+    });
+    outcome.expect("the property holds");
+}

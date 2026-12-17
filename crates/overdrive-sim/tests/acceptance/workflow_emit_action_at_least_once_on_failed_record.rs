@@ -4,6 +4,14 @@
 //! contract `WorkflowCtx::emit_action` documents under "Honest semantics",
 //! the same shape `ctx.run` carries.
 //!
+//! Re-baselined to ADR-0404: a failed `ActionEmitted` record
+//! is no longer an error the body sees; the engine retries the append in place, so the failed
+//! record shows as a parked instance (live, no `ActionEmitted`, no `Terminal`) and the at-least-once
+//! duplicate appears when the process dies while the append is failing. The test models that death
+//! by dropping the engine (its tasks end), never by awaiting `join_all` under the fault. The
+//! journal is read around the armed fault (`workflow_fault_support::peek_entries`). RED-real until
+//! the engine retries in place.
+//!
 //! # Why this test exists
 //!
 //! The sibling `workflow_emit_action_not_re_emitted_after_crash` pins the
@@ -64,6 +72,8 @@ use overdrive_sim::adapters::transport::SimTransport;
 
 use overdrive_testing::placement;
 
+use super::workflow_fault_support::{advance, peek_entries};
+
 placement!(host_pure);
 
 const SEED: u64 = 0x0302_e312_7a55_0009;
@@ -109,7 +119,8 @@ async fn drive(engine: &WorkflowEngine, clock: &Arc<SimClock>) {
     let _ = ticker.await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
+#[should_panic(expected = "must stay live while its ActionEmitted record is retried")]
 async fn a_send_whose_action_emitted_record_fails_re_emits_on_resume() {
     let correlation = CorrelationKey::derive(
         "wf-emit-at-least-once-0001",
@@ -150,35 +161,51 @@ async fn a_send_whose_action_emitted_record_fails_re_emits_on_resume() {
         .expect("seed SignalSeen");
 
     // ---- (1) Injected-failure run: the send fires, the ActionEmitted
-    //          record fails (fsync injection). ----
-    sim_journal.inject_fsync_failure();
+    //          record fails (fsync injection) and is retried in place. The
+    //          fault is armed after `start` returns: `start` loads the
+    //          journal, which fails while the fault is armed. ----
     let clock_a = Arc::new(SimClock::new());
     let engine_a = build_engine(Arc::clone(&journal), Arc::clone(&obs), clock_a.clone());
     let mut emits_a = engine_a.take_action_emit_receiver().await.expect("emit receiver");
-    engine_a.start(&spec, &correlation, &workflow_id).await.expect("start under injection");
-    drive(&engine_a, &clock_a).await;
+    engine_a.start(&spec, &correlation, &workflow_id).await.expect("start on a healthy journal");
+    sim_journal.inject_fsync_failure();
+    advance(&clock_a, Duration::from_secs(90)).await;
     let injected_run_emits = drain_emits(&mut emits_a).await;
 
     // ASSERTION (A) — the discriminating observable. The Action reached the
     // channel EVEN THOUGH the ActionEmitted record failed, because the send
     // precedes the record (send-before-record). A record-before-send
-    // ordering would return Err from the failing append BEFORE the send and
-    // this would be 0 — that regression is what this assertion catches.
+    // ordering would park on the failing append BEFORE the send and this
+    // would be 0 — that regression is what this assertion catches.
     assert_eq!(
         injected_run_emits, 1,
         "send-before-record: the Action reaches the channel even though the \
          ActionEmitted record failed (a record-before-send ordering would be 0)"
     );
 
-    // The failed append left NO ActionEmitted observable (ADR-0066 §4): the
-    // journal is still just the two seeded signal entries.
-    let after_injection = journal.load_journal(&workflow_id).await.unwrap_or_default();
+    // The failed record is retried in place: the instance is parked, not ended.
+    assert!(
+        engine_a.live_instances().contains(&correlation),
+        "the instance must stay live while its ActionEmitted record is retried"
+    );
+
+    // The failed append left NO ActionEmitted and no Terminal durable: the journal is
+    // still just the two seeded signal entries (plus nothing the failure invented).
+    let after_injection = peek_entries(&sim_journal, &workflow_id).await;
     assert!(
         !after_injection
             .iter()
             .any(|e| matches!(e, LoadedEntry::Command(JournalCommand::ActionEmitted { .. }))),
         "the failed record left no ActionEmitted at the cursor: {after_injection:?}"
     );
+    assert!(
+        !after_injection
+            .iter()
+            .any(|e| matches!(e, LoadedEntry::Command(JournalCommand::Terminal { .. }))),
+        "no infrastructure terminal is journaled while the record fails: {after_injection:?}"
+    );
+
+    // The process dies while the append is failing: the engine and its tasks are dropped.
     drop(emits_a);
     drop(engine_a);
     drop(clock_a);
@@ -207,7 +234,7 @@ async fn a_send_whose_action_emitted_record_fails_re_emits_on_resume() {
 
     // The resume DID journal ActionEmitted this time (injection cleared) — a
     // further resume would now replay it exactly-once.
-    let resumed = journal.load_journal(&workflow_id).await.unwrap_or_default();
+    let resumed = journal.load_journal(&workflow_id).await.expect("healthy load after the resume");
     let emitted_count = resumed
         .iter()
         .filter(|e| matches!(e, LoadedEntry::Command(JournalCommand::ActionEmitted { .. })))

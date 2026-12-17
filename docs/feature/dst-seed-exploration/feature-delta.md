@@ -1,10 +1,10 @@
 # Feature-Delta — dst-seed-exploration (DESIGN)
 
-> Interface contracts only: the public and cross-crate surface of `overdrive-sim`, persisted and wire formats, CLI surface, invariants. Private structure is the crafter's. Decisions: ADRs 0380–0392. Rulings and validation items: `design/wave-decisions.md`.
+> Interface contracts only: the public and cross-crate surface of `overdrive-sim`, persisted and wire formats, CLI surface, invariants. Private structure is the crafter's. Decisions: ADRs 0390–0403 and ADR-0404. Rulings and validation items: `design/wave-decisions.md`.
 
 ## `[REF]` Scope and shape of the change
 
-`crates/overdrive-sim` (`crate_class = "adapter-sim"`) is the only crate whose public surface changes, plus deletions from its catalogue and new default-lane tests in the crates that own moved checks. No production crate changes behaviour. The `dst` binary stays the one entry point behind `cargo dst`.
+`crates/overdrive-sim` (`crate_class = "adapter-sim"`) is the only crate whose public surface changes, plus deletions from its catalogue and new default-lane tests in the crates that own moved checks. One production behaviour changes, in `overdrive-control-plane`: the workflow engine's terminal publication order and in-place retry of journal appends (§ "Workflow terminal publication", ADR-0403 and ADR-0404; user rulings 2026-12-11 and 2026-12-17); no other production crate changes behaviour. The `dst` binary stays the one entry point behind `cargo dst`.
 
 Contract shapes (design principle 12), non-obvious rows:
 
@@ -16,7 +16,7 @@ Contract shapes (design principle 12), non-obvious rows:
 | `--replay` | unbounded-preservation of the file | reads the file; on its own failure writes the normal failure artifacts |
 | Quint spawn | bounded-change | spawns `quint test` over modules under `target/dst/quint/`; only in the `dst` binary target |
 
-## `[REF]` Seed streams and run-time draws (ADR-0382)
+## `[REF]` Seed streams and run-time draws (ADR-0392)
 
 ```rust
 /// One run's root seed. Display/FromStr are the decimal u64.
@@ -42,7 +42,7 @@ Streams exist only inside `Harness::plan`. Every value a run needs beyond the sc
 
 Dead seed removal (single cut): `SimObservationStore::single_peer(node_id: NodeId)` loses its `seed` parameter and dead field; observation `PeerState` loses its seed parameter; `SimObservationClusterBuilder::seed(u64)` is removed and nothing replaces it. The gossip delay is the builder's existing delay setting, supplied from `draws.gossip_delay_ms`.
 
-## `[REF]` Timeline driver and scenario semantics (ADR-0380)
+## `[REF]` Timeline driver and scenario semantics (ADR-0390)
 
 ```rust
 impl Harness {
@@ -59,7 +59,7 @@ impl Harness {
 
 `Harness::run` takes `RootSeed` (it took `u64`). The shared three-host build is removed; each scenario builds the world it needs.
 
-Runtime: `Builder::new_current_thread().enable_time().start_paused(true)` (tokio feature `test-util` in `overdrive-sim`'s `[dependencies]`); `rng_seed(runtime_rng_seed)` in a line compiled only under `cfg(tokio_unstable)` (ADR-0381).
+Runtime: `Builder::new_current_thread().enable_time().start_paused(true)` (tokio feature `test-util` in `overdrive-sim`'s `[dependencies]`); `rng_seed(runtime_rng_seed)` in a line compiled only under `cfg(tokio_unstable)` (ADR-0391).
 
 Timeline semantics:
 
@@ -72,7 +72,7 @@ Timeline semantics:
 
 Every scenario provides a closed row type (workload rows, fault rows, `heal`), its declared fault classes, a pure workload planner, a fault-phase length, a liveness bound, `apply`, safety and liveness checks, and trace emission including the mandatory final-state event. A scenario with a spec also records a `SpecTrace`. This is the capability set, not an API.
 
-### Build contract (ADR-0381)
+### Build contract (ADR-0391)
 
 - The workspace builds with `--cfg tokio_unstable` on unix. `.cargo/config.toml` gains (slice 1):
 
@@ -88,11 +88,24 @@ Every scenario provides a closed row type (workload rows, fault rows, `heal`), i
 - **Scope of the cfg.** `cfg(unix)` targets: the BPF object builds for `bpfel-unknown-none`, which is not unix. No `RUSTFLAGS` is set anywhere in the repository (`xtask`, `ci.yml`, `infra`, hooks), so nothing drops the entry today.
 - **Where it runs.** DST is Linux signal: `overdrive-sim` depends on `overdrive-control-plane` and so on `overdrive-dataplane`, whose `build.rs` is Linux-gated, and a macOS host build is a different configuration. The lefthook pre-push step goes through `infra/hooks/linux-run.sh cargo run -p overdrive-sim --bin dst -- …` (metal when `.env` sets `OVERDRIVE_METAL_TARGET`, else Lima), as every other pre-push Rust step does. CI runs the same on Linux. Bare `cargo dst` on a macOS host is not a gate signal, as with `cargo check`.
 - The artifact directory is `$CARGO_TARGET_DIR/dst/`; the build uses the workspace's normal target directory and cache key.
-- **Every build has the cfg, so every `Harness` run is seeded**: the default-lane tests, the cross-process test and the `dst` binary compile the same `rng_seed` line and run the same seeded runtime. The corpus test and the determinism tests (obligation 1) still hold because of the settle rule (§ "Timeline semantics" rule 2), which keeps every unbiased `select!` a scenario's world reaches from having two ready branches at one poll; the runtime seed fixes the remaining unbiased-`select!` poll order. The settle makes the intended schedule deterministic; the seed makes the rest reproducible; neither replaces the other (ADR-0381).
+- **Every build has the cfg, so every `Harness` run is seeded**: the default-lane tests, the cross-process test and the `dst` binary compile the same `rng_seed` line and run the same seeded runtime. The corpus test and the determinism tests (obligation 1) still hold because of the settle rule (§ "Timeline semantics" rule 2), which keeps every unbiased `select!` a scenario's world reaches from having two ready branches at one poll; the runtime seed fixes the remaining unbiased-`select!` poll order. The settle makes the intended schedule deterministic; the seed makes the rest reproducible; neither replaces the other (ADR-0391).
 
-## `[REF]` Fault vocabulary, planning and heal (ADR-0384, ADR-0385)
+## `[REF]` Fault vocabulary, planning and heal (ADR-0394, ADR-0395)
 
-### Classes (closed vocabulary; `FaultClass::as_str`)
+### Classes (closed vocabulary; `FaultClass`)
+
+```rust
+/// A fault class. Public at `overdrive_sim::FaultClass` (crate root re-export).
+pub enum FaultClass { /* one variant per row of the table below, in the table's order */ }
+impl FaultClass {
+    /// Every class, in declaration order (the table's order). The planner's `match` over `FaultClass` has no wildcard arm.
+    pub const ALL: [FaultClass; 17];
+    /// The kebab-case class name in the table below.
+    pub const fn as_str(self) -> &'static str;
+}
+```
+
+`FaultClass::ALL` is the one enumeration: the planner's heal order, the schedule-file `fault-` ops (§ "Row `op` names") and the per-scenario declarations all derive from it. A new class is a new variant; the compiler then flags every `match`. (Seventeen classes today; the array length is part of the type, so adding a class changes it.)
 
 | Class | Hooks it fires | Parameters (drawn from `faults`) | Clearing form |
 |---|---|---|---|
@@ -109,20 +122,53 @@ Every scenario provides a closed row type (workload rows, fault rows, `heal`), i
 | `vmm-fault` | `SimVmm::inject_create_failure` (one-shot: armed for the next `create`, cleared when consumed), `inject_exit`, `exit_process`, `kill` | target process slot | NEW `clear_create_failure`; the others self-clear |
 | `journal-fsync-failure` | `SimJournalStore::inject_fsync_failure` | none | `clear_fsync_failure` |
 | `view-store-fsync-failure` | `SimViewStore::inject_fsync_failure` | none | `clear_fsync_failure` |
-| `dataplane-update-failure` | `SimDataplane::script_update_service_failure` | count | one-shot, self-clearing |
+| `dataplane-update-failure` | `SimDataplane::script_update_service_failure` (a FIFO: each `update_service` call consumes one entry and returns it as `Err` without changing the map) | count | NEW `clear_update_service_failures` (an unconsumed entry has no other clearing form); consumed entries self-clear |
 | `volume-backing-fault` | `SimVolumeBacking::fail_next_command`, `hold_claim`, `drain`, `pause_ensure_after_create`, `resume_ensure`, `node_reboot` | none | `drain`, `resume_ensure`; one-shots self-clear |
-| `vm-host-fault` | `SimVmHostState::script_kill_scope_failure`, `script_discard_artifacts_failure`, `script_observe_failure` (FIFO queues, consumed one per call), `inject_probe_fault` (persistent) | error kind | NEW `clear_probe_fault`; NEW `clear_scripted_failures` |
-| `gateway-fault` | `SimConnectHold::hold`/`release`, `SimGatewayConnectDataplane::fail_next` (a connect-probe failure), `fail_next_public_arm`, `fail_next_upstream_arm` | operation and error from closed sets | `release`; one-shots self-clear |
+| `vm-host-fault` | `SimVmHostState::script_kill_scope_failure`, `script_discard_artifacts_failure`, `script_observe_failure` (FIFO queues, consumed one per call). `inject_probe_fault` is not fired by the class (it is a boot gate no scenario world calls); the hook is one-shot (armed for the next `probe`, consumed by it) | error kind | NEW `clear_scripted_failures` |
+| `gateway-fault` | `SimConnectHold::hold`/`release`; `SimGatewayConnectDataplane::fail_next(operation, error)` (FIFO per operation; `fail_next(Probe)` fires once per boot, so only #42 draws it); `SimGatewayRelay::fail_next_public_arm`, `fail_next_upstream_arm` | operation and error from closed sets | `release`; one-shots self-clear |
 
 `SimVmm::clear_create_failure` empties the `create_fault` slot whichever `inject_*` form armed it; the class fires only the one-shot form, and the persistent confinement and persistent-create forms are not part of any class.
 
-NEW clearing hooks (sim-only, public, `&self`, return nothing): `SimObservationStore::clear_alloc_status_rows_failures`, `SimVmm::clear_create_failure`, `SimVmHostState::clear_probe_fault`, `SimVmHostState::clear_scripted_failures` (empties the three queues). Each restores the adapter to its behaviour before the matching injection. They are covered by the user's ruling that persistent classes get sim-only clearing counterparts; their consumers are #26, #28, #29, #36 (read failures), #44 to #46 (create failure) and #39 (the two vm-host hooks).
+NEW clearing hooks (sim-only, public, `&self`, return nothing; named `clear_*` on the adapter that owns the state they clear): `SimObservationStore::clear_alloc_status_rows_failures`, `SimVmm::clear_create_failure`, `SimVmHostState::clear_probe_fault` (meaningful only for an armed, unconsumed fault; the hook is one-shot), `SimVmHostState::clear_scripted_failures` (empties the three queues), `SimDataplane::clear_update_service_failures` (empties the queued update failures; ruling 2026-12-09). Each restores the adapter to its behaviour before the matching injection. They are covered by the user's ruling that persistent classes get sim-only clearing counterparts. Consumers: #26, #28, #29, #36 (read failures), #44 to #46 (create failure), #39 (`clear_scripted_failures`), #24 (`clear_update_service_failures`). `clear_probe_fault` has no scenario consumer (U-4 dropped the probe fault from #39); it is kept under the standing ruling and is covered by its own hook-contract test.
+
+### Row `op` names (persisted; ruling 2026-12-09)
+
+A row's `op` is a closed kebab-case name. The schedule file's row enum is the union of the scenario's workload ops, the fault ops of its declared classes, and `heal` (§ "Schedule file"). Pinned:
+
+- `heal`: the one heal row.
+- Fault ops start with `fault-`; no other op does. The ops of each class:
+
+| Class | Fault ops (fields are the hook's arguments) |
+|---|---|
+| `gossip-partition` | `fault-gossip-partition` (`a`, `b`) |
+| `gossip-loss` | `fault-gossip-loss` (`from`, `to`, `messages`) |
+| `gossip-reorder` | `fault-gossip-reorder` (`from`, `to`, `window`) |
+| `gossip-stall` | `fault-gossip-stall` (`node`) |
+| `observation-write-failure` | `fault-observation-write-failure`, `fault-observation-alloc-lifecycle-write-failure` |
+| `observation-read-failure` | `fault-observation-alloc-status-rows-failure`, `fault-observation-service-rows-read-failure`, `fault-observation-alloc-status-rows-read-failure` |
+| `clock-wall-step-back` | `fault-wall-clock-step-back` (`by_s`) |
+| `driver-stop-failure` | `fault-driver-stop-failure` |
+| `driver-start-rejection` | `fault-driver-start-rejection` |
+| `driver-exit` | `fault-driver-exit` (`delay_ms`) |
+| `vmm-fault` | `fault-vmm-create-failure`, `fault-vmm-inject-exit`, `fault-vmm-exit-process`, `fault-vmm-kill` |
+| `journal-fsync-failure` | `fault-journal-fsync-failure` |
+| `view-store-fsync-failure` | `fault-view-store-fsync-failure` |
+| `dataplane-update-failure` | `fault-dataplane-update-failure` (`count`) |
+| `volume-backing-fault` | `fault-volume-backing-fail-next-command`, `fault-volume-backing-hold-claim`, `fault-volume-backing-drain`, `fault-volume-backing-pause-ensure-after-create`, `fault-volume-backing-resume-ensure`, `fault-volume-backing-node-reboot` |
+| `vm-host-fault` | `fault-vm-host-kill-scope-failure`, `fault-vm-host-discard-artifacts-failure`, `fault-vm-host-observe-failure` |
+| `gateway-fault` | `fault-gateway-connect-hold`, `fault-gateway-connect-failure` (`operation`, `error`), `fault-gateway-public-arm-failure`, `fault-gateway-upstream-arm-failure` |
+
+- Workload ops are scenario-chosen kebab names that never start with `fault-` and never equal `heal`. Pinned because tests and the validation decision identify them: the cluster scenario's write op is `write`; the volume scenarios' launch op is `launch`; the volume single-writer attack (the second launch while the first runs) is `attack-concurrent-launch`.
+- **Off-spec rows** (a row with no spec action, § "Quint trace validation"): the substring `attack` appears only in an attack op, and `create-failure` only in `fault-vmm-create-failure`. The pure on-spec decision keys on the op name, so no other op may carry either substring.
+- The tests identify rows by `starts_with("fault-")` plus a class substring (`partition`, `gossip-loss`, `gossip-reorder`, `wall-clock-step-back`) or by the off-spec substrings; the names above satisfy each and no op outside its class carries another class's substring.
 
 `clock-wall-step-back`: `max_back` is declared per scenario and is smaller than every wall-clock duration the scenario's liveness check depends on (an SVID validity, a retry `max_duration`), so the jump can reorder wall-clock-derived values but not expire what liveness needs. The liveness check runs on the logical clock and must hold after the jump.
 
 ### Scenarios, declared classes and spec coverage
 
-**Rule.** A scenario declares every class that can affect its property: (a) its world holds the adapter the class's hooks mutate, or the extension adds it through a port the owner under test already takes; (b) the owner reacts to the fault in a way the property constrains; (c) for a scenario validated against a Quint spec, the fault has an action in the spec's alphabet, otherwise a schedule holding it is not validated (ADR-0391). A scenario that fires no hook of a declared class today is extended in this feature to receive it: its row enum gains the fault ops and its oracle states what the owner promises under the fault, citing the owner contract that promises it (an ADR or trait documentation). An oracle with no promise behind it is not written. Worlds that must gain an adapter: #24 replaces its fixture write-back with `SimDataplane` (which implements `ProgrammedServiceView`); #39 applies the reclamation plan through `SimVmHostState`; #42 and #43 add `SimGatewayConnectDataplane::fail_next`. Oracles, fixtures and per-scenario extensions are DISTILL's.
+**Rule.** A scenario declares every class that can affect its property: (a) its world holds the adapter the class's hooks mutate, or the extension adds it through a port the owner under test already takes; (b) the owner reacts to the fault in a way the property constrains; (c) for a scenario validated against a Quint spec, the fault has an action in the spec's alphabet, otherwise a schedule holding it is not validated (ADR-0401). A scenario that fires no hook of a declared class today is extended in this feature to receive it: its row enum gains the fault ops and its oracle states what the owner promises under the fault, citing the owner contract that promises it (an ADR or trait documentation). An oracle with no promise behind it is not written. Worlds that must gain an adapter: #24 replaces its fixture write-back with `SimDataplane` (which implements `ProgrammedServiceView`); #42 and #43 add `SimGatewayConnectDataplane::fail_next`. #39's world already applies the reclamation plan through `SimVmHostState`; it swallows the apply errors (`let _ =`, `inv/vm_reclamation.rs:99-111`), so the extension makes it observe them rather than adding an adapter. Oracles, fixtures and per-scenario extensions are DISTILL's.
+
+Class drops (ruling 2026-12-09, from DISTILL's per-cell review): a class stays out of a scenario when no owner contract promises an oracle for it or rule (b) fails. Dropped: `driver-exit` from #28 and #29 (GC stamps `Running` rows only; no written promise for rows that crashed before GC); the probe fault from #39 (`inject_probe_fault` is a boot gate no scenario world calls); `clock-wall-step-back` from #28 (the GC arm reads no wall clock) and from #35 (its duration sub-drive uses a 1 ms `max_duration`, which `max_back` cannot stay below); `driver-start-rejection` from #26 (it constrains the property only through delay). #4 keeps its four gossip classes: ADR-0395 is their promise.
 
 | # | Scenario | Declared classes | Validated spec |
 |---|---|---|---|
@@ -130,14 +176,14 @@ NEW clearing hooks (sim-only, public, `&self`, return nothing): `SimObservationS
 | 5 | `replay-equivalence-provision-record` | `journal-fsync-failure`, `observation-write-failure` | none |
 | 18 | `write-through-ordering` | `view-store-fsync-failure` | none |
 | 24 | `hydrator-eventually-converges` (carries `hydrator-idempotent-steady-state` as a post-convergence check) | `dataplane-update-failure` | none |
-| 26 | `exit-event-observable-outcome` | `driver-exit`, `observation-write-failure`, `observation-read-failure`, `driver-start-rejection`, `clock-wall-step-back` | none |
+| 26 | `exit-event-observable-outcome` | `driver-exit`, `observation-write-failure`, `observation-read-failure`, `clock-wall-step-back` | none |
 | 27 | `terminal-contention-converges` | `driver-exit`, `driver-stop-failure`, `clock-wall-step-back` | none |
-| 28 | `workload-gc-orphan-converges` | `driver-exit`, `driver-stop-failure`, `observation-read-failure`, `clock-wall-step-back` | none |
-| 29 | `workload-gc-resubmit-creates-fresh` | `driver-exit`, `driver-stop-failure`, `driver-start-rejection`, `observation-read-failure`, `clock-wall-step-back` | none |
+| 28 | `workload-gc-orphan-converges` | `driver-stop-failure`, `observation-read-failure` | none |
+| 29 | `workload-gc-resubmit-creates-fresh` | `driver-stop-failure`, `driver-start-rejection`, `observation-read-failure`, `clock-wall-step-back` | none |
 | 30 | `workflow-journal-write-ordering` | `journal-fsync-failure` | none |
 | 31 | `workflow-exactly-once-effect-on-resume` | `journal-fsync-failure`, `observation-write-failure` | none |
 | 33 | `workflow-budget-exhaustion-mints-terminal` | `journal-fsync-failure`, `observation-write-failure` | none |
-| 35 | `workflow-per-step-retry-policy-governs-redrive` | `journal-fsync-failure`, `observation-write-failure`, `clock-wall-step-back` | none |
+| 35 | `workflow-per-step-retry-policy-governs-redrive` | `journal-fsync-failure`, `observation-write-failure` | none |
 | 36 | `svid-running-set-holds-valid-svid` | `observation-write-failure`, `observation-read-failure`, `clock-wall-step-back` | none |
 | 39 | `vm-reclamation-converges` (carries `supervised-vm-survives-every-tick` as a per-event check and `vm-reclamation-idempotent-steady-state` as a post-convergence check) | `vm-host-fault` | none |
 | 42 | `gateway-application-generation-lifecycle-is-safe` | `gateway-fault` | `gateway_application.qnt` |
@@ -166,7 +212,7 @@ There is no `transport-partition` class: a partitioned `SimTransport` send retur
 
 Liveness bound: each scenario declares its bound, in its own logical tick counted from the `heal` row, with the reason recorded in its documentation (what the owner needs, after heal, to reach the property). The bound is not stored in schedule files and is reviewed in DISTILL.
 
-## `[REF]` Sim fault hooks (ADR-0385)
+## `[REF]` Sim fault hooks (ADR-0395)
 
 New async methods on `SimObservationCluster` (same panic-on-unknown-`NodeId` convention as `partition`/`repair`). None draws randomness. Each acts on the deliveries pending at the call; nothing is armed for later.
 
@@ -191,7 +237,7 @@ Observable invariants: after `heal_all` and a drain, every peer's rows equal the
 
 `SimClock::step_wall_clock_back(by)` keeps its contract: a one-off jump with no undo.
 
-## `[REF]` Schedule file (ADR-0388; persisted)
+## `[REF]` Schedule file (ADR-0398; persisted)
 
 TOML. Seeds and draws that are `u64` are **decimal strings** (a `u64` above `i64::MAX` is not a TOML integer).
 
@@ -205,6 +251,7 @@ entropy_seed = "9120934871"
 ids_seed = "552"
 runtime_rng_seed = "7781"
 gossip_delay_ms = 10                   # present only for scenarios with a cluster
+journal_landing_seed = "3318"          # present only for the scenarios whose oracle checks landing (#33, #35); drawn from `faults`
 
 [[row]]
 at_ms = 0
@@ -231,11 +278,18 @@ impl ScheduleFile {
     pub fn read(path: &Path) -> Result<Self, ScheduleFileError>;
     pub fn write(&self, path: &Path) -> Result<(), ScheduleFileError>;
 }
-/// Distinguishes an I/O failure from a parse failure; each carries the path.
-pub struct ScheduleFileError { /* ... */ }
+/// Distinguishes an I/O failure from a parse failure; each carries the path, and `Display` names it.
+pub enum ScheduleFileError {
+    Io { path: PathBuf, source: std::io::Error },
+    Parse { path: PathBuf, detail: String },
+}
 ```
 
-## `[REF]` Trace digests and the two sweep checks (ADR-0386)
+### Public paths at the `overdrive_sim` crate root
+
+Re-exported from the crate root (ruling 2026-12-09), so a test or the `dst` binary names each as `overdrive_sim::<Name>`: `RootSeed` (`FromStr::Err` is `std::num::ParseIntError`), `ScheduleFile`, `ScheduleFileError`, `TraceDigest`, `FaultClass`, `SpecTrace`, and the step and effect types of `SpecTrace`: `VolumeStep`, `VolumeEffect`, `ClaimRead`, `LaunchClaim`, `StartOutcome`, `GatewayStep`, `GatewayEffect`, `ApplicationStatusRead`. The existing re-exports (`Harness`, `Invariant`, `InvariantResult`, `InvariantStatus`, `RunReport`, `Failure`) stay.
+
+## `[REF]` Trace digests and the two sweep checks (ADR-0396)
 
 ```rust
 pub struct TraceDigest([u8; 32]);     // Display / FromStr: 64 lowercase hex chars
@@ -259,7 +313,7 @@ pub struct RunReport { pub seed: RootSeed, pub invariants: Vec<InvariantResult>,
 
 `host` stays: the world's node name (`host-0` for single-node scenarios). The gateway scenario's practice of packing an FNV digest into `cause` ends.
 
-## `[REF]` `cargo dst` command surface (ADR-0387)
+## `[REF]` `cargo dst` command surface (ADR-0397)
 
 ```
 cargo dst [--seed S | --seeds N | --budget DUR | --replay FILE] [--jobs J] [--only INVARIANT] [--twin-every N] [--validate-every N]
@@ -272,15 +326,15 @@ cargo dst [--seed S | --seeds N | --budget DUR | --replay FILE] [--jobs J] [--on
 | `--budget DUR` | Sweep: replay the corpus, then fresh seeds until DUR of wall time, validation included, is spent (`45s`, `2h`). In-flight seeds and Quint chunks finish; no new seed starts once the remaining budget no longer covers the validation of the traces already collected. The corpus always runs in full and is not subject to the budget. |
 | `--replay FILE` | Replay one schedule file. Conflicts with `--seed`, `--seeds`, `--budget`, `--only`. |
 | `--jobs J` | Parallel seeds (default: available parallelism). |
-| `--only X` | Restrict scenarios and the corpus walk to one invariant. An unknown or deleted name is a usage error. |
+| `--only X` | Restrict scenarios and the corpus walk to one invariant. The argument is parsed by a clap value parser over `Invariant::from_str`, so an unknown or deleted name is clap's usage error (exit 2, valid names listed), never a runtime `eyre` error (exit 1). |
 | `--twin-every N` | Twin-check every Nth fresh seed (`index % N == 0`); default 1. |
-| `--validate-every N` | Validate the Quint trace of every Nth fresh seed (`index % N == 0`); default 1. Corpus entries with a spec are always validated. |
+| `--validate-every N` | Validate the Quint trace of every Nth fresh seed (`index % N == 0`); default 1. **`0` turns Quint validation off**: no trace is validated (fresh, `--seed`, `--replay` or corpus entry), no startup probe runs, `quint` is not required and no `quint-*` or `refused` failure can occur. For `N >= 1`, corpus entries with a spec are always validated. |
 
 `--seed`, `--seeds`, `--budget`, `--replay` are mutually exclusive. Bare `cargo dst` runs one fresh seed from OS entropy. `OVERDRIVE_DST_SEED` and `--nodes` do not exist.
 
 First stdout line: `seed: <S>` for a single run; `sweep root seed: <R>` for a sweep. Every per-seed result line names its seed. Corpus replays run first and print `corpus: <path> ok|FAILED`.
 
-Exit status: **0** every check passed; **1** any DST failure (an invariant on a fresh seed or corpus entry, a twin mismatch, an insensitive scenario, an unreadable corpus entry, a harness composition error, a Quint rejection, a Quint tool error, a refusal); **2** usage error (clap's own). The kind is in `summary.json`.
+Exit status: **0** every check passed; **1** any DST failure (an invariant on a fresh seed or corpus entry, a twin mismatch, an insensitive scenario, an unreadable corpus entry, a harness composition error, a Quint rejection, a Quint tool error, a refusal); **2** usage error (clap's own: a bad flag, a conflict, an unknown `--only` name). The kind is in `summary.json`.
 
 Failure block (stderr) keeps ADR-0006's shape (`dst: FAILED`, `seed`, `invariant`, `tick`, `host`, `cause`, `reproduce`) and adds `failure_file = target/dst/failures/<invariant>-<seed>.toml` when one was written. The `reproduce` line by kind: invariant, corpus, quint-rejected: `cargo dst --seed S --only <inv>` (a corpus failure: `cargo dst --replay <path>`); twin-mismatch: `cargo dst --seed S --only <inv>`, which runs the twin check; insensitive: `cargo dst --seeds 32 --only <inv>` (insensitivity is a property of the scenario and shows on any sweep of 32 or more seeds).
 
@@ -298,7 +352,7 @@ Directory `$CARGO_TARGET_DIR/dst/` (default `target/dst/`): `output.log`, `summa
 | `failures[]` | `{kind, seed, invariant, reproduce, schedule}`; `kind ∈ invariant, corpus, twin-mismatch, insensitive, schedule-file, harness, quint-rejected, quint-error, refused`; `schedule` is the failure-file path when one was written |
 | `quint` | `{version, traces_validated}`; absent when no validated scenario ran |
 
-## `[REF]` Failure file, corpus and shrink (ADR-0388, ADR-0389)
+## `[REF]` Failure file, corpus and shrink (ADR-0398, ADR-0399)
 
 - A failing seed writes `target/dst/failures/<invariant>-<seed>.toml` (schedule file form) after shrinking; `<seed>` is the decimal per-seed `RootSeed`. A twin mismatch or insensitive scenario writes no schedule file.
 - Promotion is manual: copy to `crates/overdrive-sim/dst-corpus/<invariant>/<descriptive-name>.toml` in the fix commit. The directory holds only schedule files whose `<invariant>` is in `Invariant::ALL`.
@@ -306,7 +360,7 @@ Directory `$CARGO_TARGET_DIR/dst/` (default `target/dst/`): `output.log`, `summa
 - Shrink: given a failing schedule and an oracle (a function from a candidate schedule to "the same invariant still fails by any cause"), for each row in order try the schedule without it; keep the removal if the oracle says yes; repeat until a full pass removes nothing. `heal` rows are never removed. When the original failure is a Quint rejection, a candidate counts as still failing only if its replay yields a `spec_trace` (the schedule is plannable: every row on-spec and every guard held at apply) and Quint still rejects it; a candidate whose `spec_trace` is `None` is not a failure. The shrunk schedule is written; `seed` stays the original.
 - Cost. Shrink runs only on failure, after the fresh-seed budget is spent; a Quint-rejection shrink costs at most rows × passes Quint invocations (one run each, 1.1 to 2.9 s measured). It is outside the per-push budget: a failing push is already failed.
 
-## `[REF]` Quint trace validation (ADR-0391, ADR-0392)
+## `[REF]` Quint trace validation (ADR-0401, ADR-0402)
 
 ### What the library records: `SpecTrace`
 
@@ -386,9 +440,9 @@ Not compared for `node_volume`: `alloc`, `exhausted`, `booting`. `VmDriver::live
 
 A pure function from (exit status, output, expected run names) to one verdict per run: pass, rejected, or tool error (unparseable output, a run missing from the report, a typecheck failure). A rejected run is failure kind `quint-rejected` of the scenario: seed, shrunk schedule file, spec and run name in `cause`, retained module and output under `failures/`, exit 1. A tool error is `quint-error`, is not attributed to a seed and is not shrunk. Validation runs only on traces whose scenario checks passed.
 
-### `quint` missing or unfit (ADR-0392)
+### `quint` missing or unfit (ADR-0402)
 
-When the invocation includes a validated scenario, before any seed runs the binary probes each spec involved: `quint --version` is at least the pinned minimum **0.32.0** (the version V-6 measured; raised deliberately), and one generated chunk holding an accept canary and a reject canary yields exactly those verdicts. The accept canary is a run over a prefix the spec accepts (`init` then one enabled action with its true projected state); the reject canary is the same run with one projected value flipped, which must be rejected as an assertion failure, not as a typecheck error. Any other outcome prints `dst: REFUSED quint: <reason>`, records kind `refused`, and exits 1. No validated scenario in the invocation: no probe, no requirement.
+When the invocation includes a validated scenario and `--validate-every` is not `0`, before any seed runs the binary probes each spec involved: `quint --version` is at least the pinned minimum **0.32.0** (the version V-6 measured; raised deliberately), and one generated chunk holding an accept canary and a reject canary yields exactly those verdicts. The accept canary is a run over a prefix the spec accepts (`init` then one enabled action with its true projected state); the reject canary is the same run with one projected value flipped, which must be rejected as an assertion failure, not as a typecheck error. Any other outcome prints `dst: REFUSED quint: <reason>`, records kind `refused`, and exits 1. No validated scenario in the invocation, or `--validate-every 0`: no probe, no requirement.
 
 ### Where it lives
 
@@ -398,35 +452,35 @@ The spawn, the spec paths, the effect-to-action mapping, the module renderer and
 
 Every corpus entry whose scenario has a spec is validated on every sweep and replay (the corpus runs in full whatever the budget). Fresh traces: every `--validate-every N`th seed. The values of N per push and nightly, and validation's share of the 45 s budget, are set after measuring the whole sweep (V-3); measured inputs are in `spike/findings-quint-composed.md`.
 
-## `[REF]` Catalogue disposition (ADR-0383)
+## `[REF]` Catalogue disposition (ADR-0393)
 
 27 of 46 leave the catalogue; the 19 scenarios above stay.
 
 ### Leaving the catalogue (27)
 
-Rule (ADR-0383): coverage that exists by name in the owning crate means deletion alone; real content with no equivalent gets its default-lane test in the same change; a vacuous or tautological check is deleted where real coverage exists by name and otherwise surfaced as a proposal; a per-event or steady-state property of an existing scenario folds into it (#25, #37, #38). Moves of #3, #6, #8, #9, #10, #12, #16, #17, #20, #21, #32, #34, #40 are deletion-only where the owning crate already has the test by name; DELIVER names it in the commit.
+Rule (ADR-0393, as ruled 2026-12-09): coverage that exists by name in the owning crate means deletion alone, and coverage in the `integration-tests` lane counts; real content with no equivalent gets its test in the same change; a vacuous or tautological check is deleted outright, and where the property it names is real and uncovered a real test of that property (not a copy of the check) is added; a per-event or steady-state property of an existing scenario folds into it (#25, #37, #38). DISTILL verified the coverage by name for every row below (`distill/test-scenarios.md` § 7); the dispositions here are the ruled outcome. Moves of #3, #6, #8, #9, #10, #12, #16, #17, #20, #21, #32, #34, #40 are deletion-only where the owning crate already has the test by name; DELIVER names it in the commit.
 
 | # | Invariant | Disposition |
 |---|---|---|
-| 1 | `single-leader` | vacuous (true by construction): delete if real coverage exists by name, else proposal |
-| 2 | `intent-never-crosses-into-observation` | vacuous (scans an empty snapshot): same; the trybuild coverage `testing.md` mandates is the candidate coverage by name |
+| 1 | `single-leader` | vacuous (true by construction; no Raft in tree): deleted outright, no replacement (ruling 2026-12-09) |
+| 2 | `intent-never-crosses-into-observation` | vacuous (scans an empty snapshot): deleted; the trybuild coverage `testing.md` mandates (`overdrive-core/tests/compile_fail.rs`) is the coverage by name |
 | 3 | `snapshot-roundtrip-bit-identical` | `overdrive-store-local`: `testing.md` already mandates the snapshot-roundtrip proptest; delete if it exists by name, else add |
 | 6 | `entropy-determinism-under-reseed` | `overdrive-sim` `SimEntropy` unit or proptest |
-| 7 | `at-least-one-reconciler-registered` | vacuous (a constant): delete if covered by name in `overdrive-control-plane`, else proposal |
+| 7 | `at-least-one-reconciler-registered` | vacuous (a constant): deleted outright, no replacement (ruling 2026-12-09) |
 | 8 | `duplicate-evaluations-collapse` | `overdrive-core` `eval_broker` |
 | 9 | `broker-drain-order-is-deterministic` | `overdrive-core` `eval_broker` |
 | 10 | `reconciler-is-pure` | `overdrive-reconcilers` |
-| 11 | `dispatch-routing-is-name-restricted` | vacuous (checks a loop the harness wrote): delete if the real dispatch is covered by name, else proposal |
+| 11 | `dispatch-routing-is-name-restricted` | vacuous (checks a loop the harness wrote): deleted; the real dispatch test `overdrive-control-plane/tests/acceptance/runtime_convergence_loop.rs::eval_dispatch_runs_only_the_named_reconciler` is the coverage by name (integration-lane coverage counts) |
 | 12 | `intent-store-returns-caller-bytes` | `overdrive-store-local` |
-| 13 | `job-scheduled-after-submission` | vacuous (empty inputs): delete if covered by name in `overdrive-reconcilers`, else proposal |
-| 14 | `desired-replica-count-converges` | vacuous (empty inputs): same |
-| 15 | `no-double-scheduling` | vacuous (empty inputs): same |
+| 13 | `job-scheduled-after-submission` | vacuous (empty inputs): deleted; `overdrive-control-plane/tests/integration/workload_lifecycle/submit_to_running.rs::submitted_job_reaches_running_via_simulated_vm_driver` is the coverage by name (integration lane counts) |
+| 14 | `desired-replica-count-converges` | vacuous (empty inputs; no multi-replica logic exists): deleted outright, no replacement (ruling 2026-12-09) |
+| 15 | `no-double-scheduling` | vacuous (empty inputs): deleted outright, no replacement (ruling 2026-12-09) |
 | 16 | `view-store-roundtrip-is-lossless` | `overdrive-control-plane` `view_store` proptest |
-| 17 | `bulk-load-is-deterministic` | `overdrive-control-plane` `view_store` |
-| 19 | `backend-set-swap-atomic` | tautological: delete if an existing `Dataplane` equivalence test covers it by name, else proposal; the property on `EbpfDataplane` stays at Tier 3 |
+| 17 | `bulk-load-is-deterministic` | the check is type-guaranteed (two reads of one `BTreeMap`), but the property is real and uncovered: one real test is added in the ViewStore owner, `overdrive-control-plane/tests/integration/redb_view_store.rs::bulk_load_returns_targets_in_key_order_regardless_of_write_order` (real redb, so the `integration-tests` lane): writes several targets in a scrambled order, `bulk_load`s twice and across a reopen, asserts every load iterates in `TargetResource` key order and equals the written views (ruling 2026-12-09) |
+| 19 | `backend-set-swap-atomic` | tautological: deleted; the property on `EbpfDataplane` stays at Tier 3 (`overdrive-dataplane/tests/integration/atomic_swap.rs`) |
 | 20 | `maglev-distribution-even` | `overdrive-core` `maglev` proptest |
 | 21 | `maglev-deterministic` | `overdrive-core` `maglev` |
-| 22 | `reverse-nat-lockstep` | fold into the existing `Dataplane` equivalence test if one covers `SimDataplane`; else proposal |
+| 22 | `reverse-nat-lockstep` | deleted; covered by `overdrive-sim/tests/sim_dataplane_reverse_nat_per_proto.rs` plus the shrink-and-restore destination test in `sim_dataplane_service_endpoint_ownership.rs` (`distill/test-scenarios.md` § 7) |
 | 23 | `sanity-checks-fire-before-service-map` | vacuous (code under test is a local helper): Tier 2/3 own the real one; delete |
 | 25 | `hydrator-idempotent-steady-state` | folded into #24 |
 | 32 | `workflow-terminal-status-projection` | `overdrive-control-plane` `workflow_runtime` |
@@ -434,15 +488,186 @@ Rule (ADR-0383): coverage that exists by name in the owning crate means deletion
 | 37 | `supervised-vm-survives-every-tick` | folded into #39 as a per-event safety check |
 | 38 | `vm-reclamation-idempotent-steady-state` | folded into #39 as its post-convergence check |
 | 40 | `ending-in-flight-is-never-reclaimed` | `overdrive-reconcilers` `vm_reclamation` proptest |
-| 41 | `service-backend-keys-are-disjoint` | fold into the same `Dataplane` equivalence test as #22 if present; else proposal; R-59 on `EbpfDataplane` stays at Tier 3 |
+| 41 | `service-backend-keys-are-disjoint` | deleted; covered by the destination test `sim_dataplane_service_endpoint_ownership.rs::a_service_naming_an_endpoint_another_service_owns_is_refused_and_changes_nothing`; R-59 on `EbpfDataplane` stays at Tier 3 |
 
 Mechanics per check, in one change: delete the `Invariant` variant, its `ALL` entry, `as_canonical` arm, `FromStr` arm, dispatch arm and evaluator; settle its coverage as above. `Invariant::from_str` then rejects the name. Moved tests are default-lane (`host_pure`); a moved test that needs `SimClock` for `overdrive-reconcilers` is an integration test under that crate's `tests/`.
+
+## `[REF]` Workflow terminal publication (ADR-0403, ADR-0404, ADR-0405, ADR-0406, ADR-0407)
+
+A reported workflow terminal outcome never changes (ADR-0403); every infrastructure failure of an instance's journal is retried in place and never reaches the body (ADR-0404); `start` claims before it loads (ADR-0405); the redb adapter heals by dropping and lazily reopening its database (ADR-0406); a retried append is idempotent by journal length (ADR-0407). Owner: `WorkflowEngine` (`crates/overdrive-control-plane/src/workflow_runtime/`). Resolves DISTILL's open item U-14. Research: `docs/research/orchestration/workflow-terminal-persistence-failure-research.md`.
+
+**Premise.** The failed-append state is produced by `workflow-journal.redb` failing a commit on the node's own disk (full, I/O error), or by the process dying between the `Terminal` append and the row write; both are Overdrive's own failures on the appliance. No production workflow is registered today (`WorkflowRegistry::new()` is empty), so the path is reached on a live deploy once a first-party workflow ships; the contract holds regardless of which workflow does.
+
+### Behavioural contract
+
+Existing signatures are unchanged except for the additions under "Pinned interface surface" below. Postconditions on the engine, observable through the ports:
+
+- **P1.** A `WorkflowTerminal` row for correlation C is written only with a status equal to the first `Terminal` entry in the journal of `WorkflowId::for_correlation(C)`, and only after that entry was returned `Ok` by `append` or was loaded by `start` under the claim.
+- **P2 (T1).** If appending the decided `Terminal` fails, the instance stays live (its claim in `live_instances()` is held), no row is written, the journal is not re-driven, and the engine retries appending the same decided status by the retry mechanism below. When the append succeeds the row is written and the claim released in the existing order.
+- **P3.** `start` on a journal that holds a `Terminal` writes no `Started`, builds no cursor, spawns nothing, and republishes the journaled status. A failed row write after a durable `Terminal` ends the task and releases the claim; the next `start` republishes.
+- **P4.** The sequence of `WorkflowTerminal` rows ever written for C, across any number of process restarts, holds at most one distinct status, and the journal of C holds at most one `Terminal` entry.
+- **P5 (B1, the order inside `start`).** `start` resolves the workflow, takes the instance claim (`ClaimSet::try_claim`; `None` means a task is live and `start` is a no-op), and only then loads the journal. The terminal check (P3) and the drive use that load, made under the claim. A load error releases the claim through the guard. The claim is held during a republish and released when it ends. The `Started` append in `start` is excluded from P6: it runs on the caller's task before any task exists, so a failure returns the error to the caller and releases the claim, and the reconciler's resync pass re-issues `StartWorkflow`.
+- **P6 (ADR-0404).** For every journal append the engine or `ctx` makes for an instance (a `ctx` await-op record, a signal notification, `RetryAttempted`, `Terminal`) and for the journal reload a re-drive performs, a **retryable** failure (classification below) is retried in place, holding the claim, by the retry mechanism below. The `ctx` op does not return, the body does not advance, and a reload-parked drive decides no status and does not invoke the body, until the operation succeeds or the engine requests shutdown. The body never observes an infrastructure persistence error and none becomes a terminal status. A **deterministic** failure on a `ctx`-op or `RetryAttempted` append, or on a reload, ends the instance as `Failed { Explicit }`. A deterministic failure on the `Terminal` append is also terminal for the retry: it ends the retry with the error event, the instance publishes nothing, and the claim is released; it is never retried forever (the status is serialisable by construction, so this is a defect surfaced loudly, not a path expected to run). The retry of an append is idempotent: the append contract is stated once, in "Journal port contract and redb recovery" § 2.
+- **P7 (shutdown).** `WorkflowEngine::request_shutdown` is called by `run_server`'s shutdown in the stage after the `convergence` stage completes and before the `emit_drain` stage begins, so no emitted action can start a task that has not seen the signal. Every instance waiting in a retry ends at the retry's next sleep boundary: no `Terminal` appended, no row written, the claim released, the journal unchanged by the shutdown; the next process re-drives it from the journal. An append already in flight is not interrupted and is not awaited: it may complete after the task has ended, and the journal decides on restart (a durable entry stays durable; an absent one is re-driven). Residual (WA3): sole-writer holds only because no new engine is built over the same journal in the same process after a shutdown or crash; an in-flight `spawn_blocking` closure of the old engine can complete after its task ends. A task not waiting in a retry is unaffected. Residual: a hung (not failing) fsync is neither retried nor interrupted, so the instance waits on it; the engine does not bound it.
+- **P8 (budget).** The time an instance spends waiting in an append or reload retry is excluded from `elapsed` in the ADR-0065 § 4 `max_duration` gate (`elapsed = now - window_started_at`): the gate's `elapsed` is the wall time between the retry-window start and now, less the total retry wait accumulated within that window. Within one process lifetime a disk fault therefore does not become `BudgetExhausted`. Residual: the accumulated wait is in memory, so across a restart during an outage the pre-crash wait counts in `elapsed`. The retry wait consumes none of `max_attempts`, `max_duration` or the step's `RunRetryPolicy`.
+
+**Journal error classification (pinned at the port contract; WA1).** The journal adapter distinguishes **retryable** infrastructure errors from **deterministic never-succeed** errors, and never maps every failure to a retryable kind. The `JournalStore` port contract (rustdoc, per `development.md` § "Trait definitions specify behavior") states for each error kind whether re-attempting the same call can succeed, and the engine branches on that kind with an exhaustive match, so a new store error variant forces a decision. The classification rule and the variants are in "Journal port contract and redb recovery" below (ruling 2026-12-18).
+
+Contract shape: terminal publication is **bounded-change**. Declared mutation universe: the instance's journal (one appended `Terminal`, plus the entries the body's own `ctx` ops append), the row for C, the live claim for C. Assertion mechanism: the DST oracle below and the conformance driver.
+
+**Retry mechanism (T1, pinned).** One mechanism for every append in P6; its internal form is the crafter's, its observable parameters are pinned:
+
+| Parameter | Value |
+|---|---|
+| First wait | 1 s |
+| Growth and cap | doubles per consecutive failure of the same append, capped at 60 s |
+| Jitter | each wait is drawn uniformly from [wait/2, wait] from a retry-private entropy stream, separate from the stream handed to the workflow body through `ctx`, so a fault-dependent retry count never changes body-visible randomness; the wait parks on the injected `Clock` |
+| Limit | none: no attempt count and no deadline; the wait resets to 1 s for the next append |
+| Error event | `tracing::error!` (target `overdrive::workflow_engine`) on the first failure and then at most once per 60 s of elapsed clock time per instance; fields `workflow_id`, entry kind, attempt count, elapsed, the store error; the message says that the append (or reload) of the named journal entry failed, that the journal store at `workflow-journal.redb` is being reopened and the operation retried, and to check the device holding the node's data directory for I/O errors; the store error carries the OS cause. It gives no "free space" advice: the spike did not show that freeing space makes a retry succeed |
+| Shutdown | the wait is raced against the engine's shutdown signal with the signal checked first; only the sleep is cancelled. The append future is never dropped mid-flight, so no state is partial across the `await`; the retry holds only clones of the entry and ids (cancel-safe) |
+
+`std::fs`/redb work stays inside the existing `spawn_blocking` of the journal adapter; the retry adds no blocking call.
+
+**Pinned interface surface (R-API, approved 2026-12-18).** (1) `WorkflowEngine::request_shutdown(&self)`: synchronous, idempotent, cancels the engine-owned `CancellationToken` the retry observes; it does not abort or join tasks. `ServerHandle::shutdown` calls it at the stage named in P7. (2) One engine-internal variant on each of `WorkflowCtxError` and `WorkflowDriveError`, `Halted`, carrying no data: the `ctx` op records it in the same slot and parks the body as it does for `TransientStep` (ADR-0065 amendment 2026-06-07 point 3), and the drive ends with no status and no re-drive. It never reaches the body and is never projected to a terminal. How the cursor receives the clock, entropy and signal, and the retry error event's fields, are pinned below (review-round pins, 2026-12-17); everything else about how they are shared inside the engine is the crafter's.
+
+**Review-round pins (2026-12-17; details inside the approved ADR-0404 decisions, not new rulings; closes DISTILL U-22 to U-25).**
+
+*U-22, retry error event fields.* The event is `tracing::error!(name: "workflow.journal.retry_failed", target: "overdrive::workflow_engine", ...)` with these structured fields, asserted by name and value, never by message text:
+
+| Field | Value |
+|---|---|
+| `workflow_id` | the instance's `WorkflowId`, `Display` form |
+| `correlation` | the instance's `CorrelationKey`, `Display` form (the engine supplies it to the retry owner; it cannot be recovered from `workflow_id`, whose mapping folds characters) |
+| `entry_kind` | `&'static str`: the `as_str` label of the entry kind being appended (`terminal` for the `Terminal` entry; the label of the matching entry variant otherwise, from a label enum per rust.md), or `reload` for a journal reload |
+| `attempt` | `u32`, consecutive failures of this one operation, `1` on the first event |
+| `elapsed_ms` | `u64`, injected-clock time from this operation's first failure to this event, `0` on the first event |
+| `journal_file` | the constant file name `workflow-journal.redb` (the `JournalStore` port exposes no path and this pin adds no accessor or engine constructor parameter; the full path is `<data_dir>/workflow-journal.redb` and `data_dir` is in the boot log) |
+| `error` | the `JournalStoreError`, `Display` form (carries the OS cause) |
+
+The event is emitted on the first failure and then at most once per 60 s of injected-clock time per instance (unchanged); a deterministic failure on the `Terminal` append emits one event with the same fields (`attempt` is the number of failures so far) and ends the retry.
+
+*U-23, how the retrying cursor gets its clock, entropy and shutdown signal.* The engine builds one cursor per drive and passes the three inputs by value in one public struct, `JournalRetryEnv { clock: Arc<dyn Clock>, entropy: Arc<dyn Entropy>, shutdown: CancellationToken }`, added as a final parameter to both `JournalCursorHandle` constructors: `new_with_channels(..., retry: JournalRetryEnv)` and `new(journal, workflow_id, replay_buffer, retry: JournalRetryEnv)`. There is no default and no builder (development.md: a dependency is required at the call site). The engine fills it per drive with: its own injected `Clock`; an `Entropy` that is the engine's retry-private stream (never the stream handed to the body through `ctx`); and a clone of the engine-owned `CancellationToken` that `request_shutdown` cancels. `new` stays as the constructor for raw-context callers (the replay-equivalence harness, evaluators #5 and #31, and the older engine replay tests); they migrate in the same change by passing an env built from the test's own `SimClock` and seeded `Entropy` and a fresh, never-cancelled token. Single cut: the 3-argument `new` is deleted, not kept beside the 4-argument form. The cursor's internal use of the env is the crafter's.
+
+*U-24, `CExtSet` payload.* No spec change. `ExtSet(s)` is guarded by `s != cur.ext` over the two-value domain {`Completed`, `Failed`}, so the only enabled payload is always the other value and the toggle the driver performs is exactly the modelled transition; no payload can be distinguished that the model lets differ. The spec and its recorded evidence are unchanged and no model check was re-run. If the `ext` domain ever grows a third value, `CExtSet` takes the value as payload in the same revision.
+
+*U-25, oversized value in R-1.* R-1 item (e) drops the oversized-value case. A value above redb's size limit cannot be produced by a workflow body: entries are bounded `ctx` results and fixed-shape records, and no production path builds a 3 GiB entry, so the `Unusable` mapping for it is a defensive classification with no reachable producer (design.md "Ground the premise"). The classification rule stays as written; DISTILL removes `an_oversized_value_is_unusable_and_not_retried` unless a cheap producer exists. R-1 (e) keeps the not-a-redb-file case.
+
+**Affected port contracts (the rustdoc pins the crafter writes, per `development.md` § "Trait definitions specify behavior").**
+- `JournalCursor::record_*`: the postcondition "returns `Err(JournalRecord)` when the durable append failed" becomes: returns `Ok` only after the entry is durable and the cursor advanced; `Err(JournalRecord)` only for a deterministic failure (classification above); a retryable failure never returns, it is retried in place; `Halted` on shutdown. The cursor does not advance on any `Err`.
+- `WorkflowCtxError::JournalRecord`: documented as the deterministic case only.
+- `JournalStore::append` and `load_journal`: the rustdoc states the contract of "Journal port contract and redb recovery" § 2 (it replaces the ADR-0066 § 4 sentence that a failed append is unobservable). The caller of `load_journal` in a re-drive never converts a retryable error to a status; `start`'s own load keeps returning the error to its caller (P5).
+- `WorkflowEngine::start`, `join_all`: `start` order per P5; `join_all` rustdoc states it does not return while an instance waits in a retry and that it holds the engine's task-set mutex across its joins.
+- ADR-0065 point 4 and § 4 retry bookkeeping: see the ADR-0065 amendment. A failed `RetryAttempted` append and a retryable reload failure no longer converge to `Failed`.
+
+Point 4 of the ADR-0065 amendment 2026-06-07 is narrowed, not deleted: it keeps projecting `NonDeterministic`, `Serialize`, `Deserialize`, `Signal`, `ActionChannel` and the deterministic `JournalRecord`; the infrastructure `JournalRecord` arm is gone.
+
+**Observation-row write guard (decided: none).** No conditional write is added; reasoning in ADR-0403 alternatives. `I_PUBLISHED_TERMINAL_NEVER_CHANGES` and `I_ONE_TERMINAL_ENTRY` check it.
+
+What an operator sees while an append fails: the instance reads as running (live claim, no terminal row), as for any other instance in flight. No new status or field. The failure is the rate-limited structured error event above. Per `development.md` § "A convergent record cannot answer 'did it happen'": the failed append is a fault of the journal store, not an occurrence of the workflow, so it gets no durable surface of its own (a surface in the store that is failing could not be written).
+
+### Journal port contract and redb recovery (ADR-0404, ADR-0406, ADR-0407; user ruling 2026-12-18, option a)
+
+Evidence: `spike/findings-redb-poison.md` (metal run `0cfae28795b553b337b6a543`, native, kernel 7.0.0-48, redb 2.6.3). A redb call that fails poisons its `Database`: every later `begin_write` returns `PreviousIo`; dropping the `Database` and opening a fresh one heals it with committed data intact; and a `commit` that returned `Err` was fully durable in 2 of 13 injected faults.
+
+**1. Error classes on `JournalStoreError` (pinned; the engine matches exhaustively, so a new variant forces a decision).**
+
+| Variant | Class | A repeat of the same call can succeed |
+|---|---|---|
+| `Io(std::io::Error)` | retryable | yes, once the disk heals |
+| `Encode(String)` | deterministic | no |
+| `Decode(String)` | deterministic | no |
+| `Unusable { message }` (new) | deterministic | no |
+
+`FsyncFailed { message }` is removed: its only producers are `SimJournalStore`'s injection (and a test double in `workflow_runtime/quint_terminal.rs`), which now return `Io` (an `io::Error` whose message says the fsync failed); the redb adapter never produced it. `EntryTooLarge` and `StepOverflow` are not variants: an oversized value and the `u32` entry-count overflow are `Unusable`.
+
+**Classification rule (the contract; the redb mapping follows it).** `Io` and `PreviousIo` from a redb call, and an `Io` from an open other than kind `InvalidData`, are retryable and map to `Io`. `TableDoesNotExist` on a load is an empty run, not an error. Every other redb error is deterministic and maps to `Unusable`, including any variant redb adds later (redb's error enums are `#[non_exhaustive]`, so the adapter's classifying match ends in a catch-all that maps to `Unusable`): corruption, a poisoned lock, table-type and table-state errors, an upgrade or repair failure, a value the store refuses by size, an `Io` of kind `InvalidData` raised by an open (the file is not a redb file), and the `u32` entry-count overflow of an instance's journal. `Io` is reserved for failures a repeat can cure: no adapter maps a deterministic cause to it, and none maps an infrastructure cause to a deterministic variant. `LockPoisoned` is `Unusable` like the rest: the engine ends the instance (or, for the `Terminal`, publishes nothing) with the loud error event of P6; it is not fail-stop.
+
+Residual: redb checks structure, not page contents, so real corruption is not reliably reported; undetected corruption surfaces, if at all, as a `Decode` error of an entry, which is deterministic.
+
+**2. Port contract and the caller's idempotent retry (ADR-0407). This is the one statement of the append contract; P6, "Affected port contracts" and the README point here.** `append`: a retryable `Err` leaves no partial entry but MAY have committed the whole entry; a deterministic `Err` wrote nothing. `load_journal`: any `Err` changes nothing. The method signatures are unchanged. The engine holds one count `p` of the total entries in the instance's journal: the length it loaded plus every append made for the instance by the engine or `ctx`, of any kind (an op result, `RetryAttempted`, a notification, the `Terminal`). It is not the `ctx` command cursor, and the engine and cursor share it. After a retryable append error and before every re-attempt it reloads the instance's journal (the reload retries the same way):
+
+- the run holds `p` entries: append again;
+- the run holds `p + 1` entries: the earlier attempt committed; treat it as success and write nothing;
+- any other length: unreachable, because the claim makes the engine the sole writer of the instance's journal (WA3): `unreachable!` (rust.md). No entry equality is checked.
+
+The first attempt of an append does not reload. No conditional append is added to the port (ADR-0407 alternatives): reload-then-append is not a check-and-act race under a sole writer, and a crash between the reload and the append is the ordinary crashed-instance re-drive from the journal.
+
+**3. `RedbJournalStore` adapter contract (ADR-0406).**
+- *Ownership.* The adapter owns its `Database` exclusively in a slot behind one `parking_lot::Mutex` (rust.md), empty or holding the open database. No `Arc<Database>`, transaction, table or range borrow leaves a call. Every operation (`append`, `load_journal`, `probe`) runs start to finish inside one `spawn_blocking` closure that owns the guard; nothing awaits while the guard is held. Operations on different instances serialise. While a repair runs (the first call after a failure), other callers wait on the guard inside blocking-pool threads; the journal is small, so the wait is short and bounded by one repair.
+- *Lazy reopen.* Every call first opens the database when the slot is empty (through the construction below); a failed open returns a retryable `Io` and leaves the slot empty. On a retryable failure (the classification rule) from any redb call of the operation (`begin_write`, `begin_read`, `open_table`, an insert or range step, `commit`), in this order: end the attempt's transaction and drop every borrow of it (an uncommitted write transaction aborts); with none alive, drop the `Database` (never with a write transaction open: the drop blocks), leaving the slot empty; return the error as `Io`. The operation is not re-run inside the call: the engine's backoff supplies the retry (ADR-0404), so there is one retry mechanism, and a failed open is simply another failed attempt. The repair a poisoned drop forces is a full scan at the next open, about 0.8 ms per MiB (10 ms at 17 MiB, 109 ms at 129 MiB, 422 ms at 514 MiB, spike), paid by the first call after the failure, inside the engine's backoff; the journal holds only workflow instances' entries, so it stays small.
+- *No drop for deterministic errors.* A call that fails with a deterministic class (table 1) returns it and keeps the database.
+- *Probe.* `probe` runs once at boot under the same guard, does not drop the database on failure, and any failure refuses startup with `health.startup.refused` (wire, then probe, then use; ADR-0066 § 4). Its stage errors carry the classified `JournalStoreError`.
+- *Construction (replaces `RedbJournalStore::new(Arc<Database>)`).* The production public surface is `RedbJournalStore::open(path: impl Into<PathBuf>) -> Result<Self, JournalStoreError>`, create-or-open (as `Database::create` is today). The factory form `open_with<B: redb::StorageBackend>(open_backend: impl Fn() -> std::io::Result<B> + Send + Sync + 'static) -> Result<Self, JournalStoreError>` is `pub(crate)`: `open` is `open_with` over redb's `FileBackend` for the path, so production and the in-crate failing-backend test (R-1) construct and reopen through one code path. `open_with` calls the factory for the first open and again for every reopen. Callers migrate in the same change: `node_adapters.rs` (the journal at `<data_dir>/workflow-journal.redb`), the `lib.rs` test helper, and the three integration tests that call `new`. In `node_adapters.rs` a failed `open` converts through a dedicated `#[from]` variant of `ControlPlaneError` carrying the typed `JournalStoreError`, never `ControlPlaneError::internal(...)` (rust.md "never flatten a typed error"; the existing `ViewStoreBoot` is the shape). The module documentation that describes a shared handle with the `ViewStore` is stale and is corrected by the crafter (production already uses a separate file).
+
+**4. `SimJournalStore` contract.** It models the same semantics. While `inject_fsync_failure` is armed every `append` returns `Io` (an `io::Error` whose message says the fsync failed) and every `load_journal` returns `Io` too, as real redb's poisoned handle does: a landed `Terminal` is therefore not observable, and so not published, before the heal. Each failing append independently either landed (the entry is durable at the next step, exactly as a successful append would store it) or did not (nothing changes). With landing on, the outcome is drawn per failing append from a `ChaCha8Rng` seeded by the scenario's `journal_landing_seed` draw (a `[draws]` key, § "Schedule file"; drawn from the `faults` stream and persisted only for the scenarios whose oracle checks landing, #33 and #35), so a seed sweep exercises both outcomes and a replay reproduces them. For every other scenario that declares `journal-fsync-failure` (#5, #30, #31) the store is constructed with landing off: a failing append never lands, no seed is drawn and no `[draws]` key is written. The probe under injection still refuses with no residue; `clear_fsync_failure` restores normal appends and loads and keeps entries that landed. No new hook and no new fault class: the existing hook gains the behaviour and the construction carries the seed or landing-off (the exact constructor shape is test support and DISTILL's). The seed draw and the `[draws]` key are required by this ruling and covered by it. A failing journal read is not otherwise injected by DST; the read-poison and reload-retry path is covered by obligation R-1.
+
+**5. Obligation R-1 (real redb over a failing storage backend; DISTILL authors it).** An in-crate test module of `overdrive-control-plane` under `crates/overdrive-control-plane/src/journal/` (`#[cfg(all(test, feature = "integration-tests"))]`, `#[overdrive_test(host_pure)]`: a temp directory, no node-global state) builds the `pub(crate)` `RedbJournalStore::open_with` over a test-local `StorageBackend` that wraps redb's own `FileBackend` (real file, real `flock`) and fails the k-th matching operation of one kind (write, sync_data, read) once, from a fault plan the test holds in an `Arc`; the factory returns a fresh wrapper over the same plan on every (re)open. The probe `spike-scratch/dst-redb-poison-recovery/` is the model. It proves, per fault kind: (a) the failing call returns `Io`; (b) the next call succeeds and every entry committed earlier survives; (c) a fault that landed the entry (sync failure after the write) followed by the reload-then-append retry (length `p + 1`) leaves exactly one copy, and a fault that did not land leaves exactly one after the retry; (d) one persistent-fault-then-heal case: a persistent fault returns `Io` from every call including the reopens (consecutive reopens never produce `DatabaseAlreadyOpen` from the adapter's own drop-and-open), and after the plan clears the next call succeeds; (e) a file that is not a redb file refuses `open` with `Unusable`, not retried (the oversized-value case is dropped, review-round pin U-25). There is no 100-cycle cohort and no partial-write or `set_len` fault kind. The failing backend enters through the `pub(crate)` factory constructor; there is no `cfg(test)` branch, feature flag or hook in production code, and nothing new is public.
+
+### Lifecycle Gate Ownership
+
+| Signal or state | Owning component | Promise it makes | Inputs that may gate it | States it must not gate |
+|---|---|---|---|---|
+| `Terminal` journal entry | `WorkflowEngine` | the instance's outcome is decided and durable | the engine's decided status; `JournalStore::append` result | the live claim of other instances; the reconciler's re-emit decision |
+| `WorkflowTerminal` observation row | `WorkflowEngine` (writer); `WorkflowLifecycle` (reader) | the instance's outcome is final and will not change | a durable `Terminal` (G-1) | `has_live_task` of any instance; the row of another correlation |
+| live claim (`live_instances`) | `WorkflowEngine` | a task is driving or finishing this instance | `ClaimSet::try_claim` | the terminal row (the claim drops after it, ADR-0064 § 5, unchanged) |
+
+### Gate G-1 — terminal publication
+
+- **Existing evidence:** ADR-0064 § 5 (claim dropped after the terminal write), ADR-0065 § 3 (journal `Terminal` re-published losslessly by the short-circuit), ADR-0066 § 4 (append durable before return). Production path: reconciler `StartWorkflow` -> action-shim -> `WorkflowEngine::start` -> spawned task -> `drive_to_terminal` -> `journal.append` -> `obs.write`.
+- **Owner:** `WorkflowEngine`.
+- **Promise:** the row appears only when the same status is durable in the journal.
+- **Affected state:** the `WorkflowTerminal` row for the correlation.
+- **Failure projection:** append error: no row, claim held, retried (P2, P6). Engine shutdown during the retry: no row, claim released with the task, journal unchanged (P7). Row write error: no row, `Terminal` durable, claim released, republished by the next `start`. Duplicate `start` for a live instance: no-op (claim). Duplicate `start` that arrives after the original finished: loads under its own claim, finds the `Terminal`, republishes, appends nothing (P5). Malformed or undecodable journal: `LoadJournal` error from `start`, claim released, as today. Timeout: none; there is no deadline on the append (it ends with the fault or the shutdown; P2). Disconnect: not applicable (single node).
+- **Explicitly unaffected:** the reconciler's states and wake model, `has_live_task` for other instances, the retry budget and re-drive decision (ADR-0065 § 4: `max_attempts`, `max_duration`, the step's `RunRetryPolicy`; the append retry is a different, infrastructure-level wait and consumes none of that budget, P8), the `Started` append in `start` (P5), the projection of the non-journal ctx infra kinds, workflow bodies.
+- **Ordering:** body decides -> `Terminal` append `Ok` -> row write -> claim release. No timeout budget is consumed or multiplied.
+- **Counterexample (why the gate sits at the journal, not at the row or the body):** the body decides `Completed`, the row is published, the disk then fails the `Terminal` append and the process dies; the re-drive (external steps now behave differently) decides `Failed`. Gating at the body's decision, or leaving the row ungated, publishes a status the instance later leaves. Separately, the stale duplicate `start` (trace 7) shows why the terminal check belongs under the claim.
+- **Evidence lane:** pure/unit (engine over `SimJournalStore` and `SimObservationStore`), seeded simulation (#33, #35), Quint conformance. No Tier 3: no kernel behaviour is claimed. The assumption that a failed append leaves no partial entry and may have committed (WA1) is the `JournalStore::append` contract; it is discharged by the `SimJournalStore` both-outcome contract test and by the real-redb recovery test (obligation R-1 below, integration lane over a real redb file).
+
+Boundary scenarios (design.md): gate available — row appears after the append (run `happy_path_publishes_after_durable_terminal`); unavailable — no row, instance live (`failed_terminal_append_then_restart_keeps_the_terminal`, `failed_terminal_append_retried_after_heal_publishes_the_same_status`); unrelated state — a second instance's claim and row are unaffected (DST-3); late success — a retried append after a restart cannot overwrite a journaled terminal (`I_ONE_TERMINAL_ENTRY`; the append happens only for a journal with no `Terminal` loaded under the claim); disconnect/reconnect — a restart rebuilds engine and row store, the journal decides (`crash_between_append_and_row_write_republishes_from_journal`); duplicate start while the claim is held — a no-op (`duplicate_start_while_the_claim_is_held_is_a_noop`); step-result append failing — the body parks and the append retries, no infra terminal (`step_append_failure_parks_the_body_and_retries_in_place`); a fault that lands between the body's decision and the `Terminal` append — the decided status is retried, nothing published (`failed_terminal_append_*`); feature disabled — no workflow is registered in production today (`WorkflowRegistry::new()` empty), the path is not reached on a live deploy and the pre-feature path has no other switch.
+
+### Formal protocol model
+
+`specs/quint/workflow-terminal/` (the README states the abstraction, actions, invariants, checks, hazards and assumptions WA1 to WA8; one state machine for ADR-0403, ADR-0404, ADR-0405 and ADR-0407, one hazard each). Check verdicts and the run that produced them are recorded only in `specs/quint/workflow-terminal/evidence/`. A failed reload on re-drive is the existing park of a task whose store is faulty (the same abstract state and actions as a failed step append), so the reload adds no variable, action, run or hazard. A graceful engine shutdown is modelled as `Crash` (P7). A failed `Terminal` append may have committed (ruling 2026-12-18): the model's `AppendFail` has two outcomes (nothing, or the `Terminal` durable with the task still parked), the retry is idempotent when it had landed (ADR-0407; task-local `landed`, model-only), and the hazard `wt-hazard-retry-not-idempotent` removes the idempotence and shows a second `Terminal` entry. The model abstracts the length comparison as the `landed` flag. A failed step-result append that committed is a successful step append followed by the retry's reconcile, so it adds no state. The adapter's drop and lazy reopen (ADR-0406) is unmodelled: it is the environment healing (WA6, WA7).
+
+| Scenario | Named run on `wt_conf` (DISTILL `#[quint_test]` pin) |
+|---|---|
+| happy path: publish only after the durable `Terminal` | `happy_path_publishes_after_durable_terminal` |
+| a fault lands after the body decided, before the `Terminal` append; restart; the next drive's outcome is the one reported | `failed_terminal_append_then_restart_keeps_the_terminal` |
+| the same fault, healed: the retry publishes the same status | `failed_terminal_append_retried_after_heal_publishes_the_same_status` |
+| step-result append failure parks the body and retries in place | `step_append_failure_parks_the_body_and_retries_in_place` |
+| duplicate start while the claim is held is a no-op | `duplicate_start_while_the_claim_is_held_is_a_noop` |
+| crash between append and row write republishes from the journal | `crash_between_append_and_row_write_republishes_from_journal` |
+| a `Terminal` in the journal is never re-driven | `terminal_in_journal_is_never_redriven` |
+| the failed `Terminal` append had committed; the retry appends no second entry | `failed_terminal_append_that_committed_is_idempotent_on_retry` |
+
+ADR-0405's interleaving (stale load, original finishes, claim republishes) is covered by its hazard on the fine instance; it has no driver pin because no driving port reaches it, and DST-6 covers it through two concurrent `start`s.
+
+**Conformance projection (pinned).** The owning crate's driver (`overdrive-control-plane`, `src/workflow_runtime/`, `#[cfg(all(test, feature = "integration-tests"))]`) holds a real `WorkflowEngine` over `SimJournalStore`, `SimObservationStore`, `SimClock`. Compared state: `journal` <- first `Terminal` entry of `JournalStore::load_journal(&WorkflowId)` (status projected to Completed/Failed). Gap surfaced for DISTILL: while the append fault is armed `SimJournalStore::load_journal` fails by contract (§ 4), so the port cannot yield `journal` at the states a named run compares with the disk faulty (the landed-`Terminal` run's first `expect`); how the driver reads the sim's stored entries at those states is test support, DISTILL's to shape (no production API, and no hook added by DESIGN); `row` <- `ObservationStore::workflow_terminal_rows()` for the correlation; `live` <- `WorkflowEngine::live_instances()` contains the correlation. Model-only, never projected: `ever`, `tcount`, `landed`, `diskFaulty`, `obsFaulty` (the driver sets them through the hooks), `ext` (the scenario's external-step switch), the task phases, `pend`, the fault budgets, `conf_step`. No Sim adapter feeds a projected variable.
+
+**Action to driving port (pinned).** `StartSettle` -> `WorkflowEngine::start`, then settle the paused runtime; `StartSettleTermFault` -> `WorkflowEngine::start`, then settle, with the scenario's workflow body arranged (test-local, DISTILL's) to call `SimJournalStore::inject_fsync_failure` after its last `ctx` op and before it returns, so the fault lands between the decision and the `Terminal` append; if no body-local arrangement reaches that point through the existing hook, DISTILL surfaces the gap rather than adding a hook; `StartSettleTermFaultLanded` -> the same call sequence, with the store's landing draw arranged (DISTILL's test-local construction of `SimJournalStore` with a `journal_landing_seed` whose first failing append lands) so the failed `Terminal` append is durable; the plain `StartSettleTermFault` arranges a seed whose first failing append does not land; `StartLive` -> `WorkflowEngine::start` for a live instance (a no-op), then settle; `HealSettle` -> `SimJournalStore::clear_fsync_failure`, then advance the injected `SimClock` in bounded steps and settle the paused runtime after each step, until the instance is quiescent or the total advance passes the pinned cap of 300 s of logical time (each step at most the 60 s retry cap; never one unbounded advance, never `join_all`); `ObsHealSettle` -> `SimObservationStore::clear_write_failures`; `DiskFail` -> `SimJournalStore::inject_fsync_failure`; `ObsFail` -> `SimObservationStore::inject_write_failure`; `Crash` -> drop the engine and its tasks and build a new `WorkflowEngine` over the same journal store and a fresh observation store (a graceful shutdown is `request_shutdown` followed by the same rebuild); `ExtSet` -> the scenario's external-step behaviour switch. No new hook on any adapter.
+
+### DST oracle (resolves U-14)
+
+Scenarios #33 and #35 (both declare `journal-fsync-failure` and `observation-write-failure`; no class change). Existing hooks, with the both-outcome semantics of `SimJournalStore::inject_fsync_failure` pinned in "Journal port contract and redb recovery" (a failed append may or may not have landed, drawn per failing append from the `journal_landing_seed` draw); no new hook. The landing draw is made only for #33 and #35, whose oracle checks landing; #5, #30 and #31 construct the store with landing off (a failing append never lands; no `journal_landing_seed` is drawn), and while a fault is armed `load_journal` fails retryably in every scenario that declares the class. DISTILL re-verifies the #5, #30 and #31 oracles against that load behaviour and against landed appends being off for them.
+
+- **New workload op `restart-engine`** (pinned name; no `fault-` prefix, no `attack`): the process-death model above. It is a scenario workload row, not a fault class; the schedule file's row enum for #33 and #35 gains it.
+- **DST-1 stability:** subscribe to the observation store's events from world build, across every `restart-engine`. Every `WorkflowTerminal` row observed for the correlation, ever, carries one status.
+- **DST-2 durability order:** after every event, if a row exists for the correlation then the journal's first `Terminal` equals it.
+- **DST-3 unaffected:** a second instance driven alongside keeps its own row and claim through the first's append failure.
+- **DST-4 progress:** after `heal`, the instance reaches exactly one `Terminal` entry and the row equals it, with the instance settled by advancing the logical clock in bounded steps past the retry cap (the heal row is part of every schedule, so this holds only conditional on the heal, WA7). No extra `start` is needed: the retry loop re-attempts by itself.
+- **DST-5b landed failure:** when a failed `Terminal` append had landed (its entry is in the journal after the failure), the heal produces no second `Terminal` entry and the row equals the landed status; when it had not landed, the retry appends exactly one. The scenario's seed sweep exercises both outcomes (DST-6 and DST-2 hold in each).
+- **DST-5 no infrastructure terminal:** no journaled or published status is derived from an injected append failure: with `journal-fsync-failure` active during a drive, no `Terminal` appears, no row appears, and the claim stays held, until the heal. A step with a `max_duration` budget that spans the injected fault is not exhausted by it (P8).
+- **DST-6 one terminal entry:** the journal of the correlation never holds more than one `Terminal` entry, including with a duplicate `start` interleaved between a stale load and the original's completion (the engine is driven through its port; the interleaving is reachable with two concurrent `start`s on the paused runtime).
+- **Settling rule for these scenarios.** The oracles never await `WorkflowEngine::join_all` while an append fault is injected: the task waits in its retry by design and `join_all` would not return. They settle through the paused runtime (§ "Timeline semantics" rule 2), heal, advance the logical clock in bounded steps, and settle again.
+- Existing expectations that change under P6 are listed in `distill/upstream-issues.md` U-18; DISTILL re-baselines them.
+- Planner (feature-delta § "Planner behaviour" rules unchanged): a `fault-journal-fsync-failure` row is placed so it overlaps a drive; a `restart-engine` row follows at least one such fault in a fraction of schedules, so the failed-append-then-restart path is reachable from a seed, not only from a hand-written schedule.
+- Quint validation: #33 and #35 stay "none" in § "Scenarios, declared classes and spec coverage"; ADR-0401 validates only scenarios on its Q1 list and this feature adds none.
 
 ## `[REF]` DISTILL obligations
 
 Record, per scenario: contract, owner path, fault stimulus, oracle, tier. Test-local scenarios and fixtures are DISTILL's to shape; no production seam, flag or enum variant exists for a test.
 
-1. **Replay and determinism.** For every timeline scenario over 32 seeds: running a seed twice on independent runtimes gives equal full digests (default lane, no cfg); a planned schedule written to a file, read back and replayed gives the same full and semantic digests. Process-scoped nondeterminism (address-space layout, hasher seeds, environment) needs a second process: the existing `crates/overdrive-sim/tests/integration/dst_seeded_reproduction.rs` (`integration-tests` lane, `host_pure`; rewritten in place) runs the `dst` binary (`CARGO_BIN_EXE_dst`) with `--only <non-spec invariant> --seed S` twice as two processes and compares the per-scenario full digests read from the stdout result lines. Constraint: it selects only scenarios with no Quint spec (`--only` over the non-spec set, never #42, #44 to #46), so no code reachable from a nextest-run test reaches the `quint` spawn and ADR-0392 holds. The binary nextest builds carries the cfg like every other build, so no build step, target-directory choice or nextest slow-timeout override applies.
+1. **Replay and determinism.** For every timeline scenario over 32 seeds: running a seed twice on independent runtimes gives equal full digests (default lane, no cfg); a planned schedule written to a file, read back and replayed gives the same full and semantic digests. Process-scoped nondeterminism (address-space layout, hasher seeds, environment) needs a second process: the existing `crates/overdrive-sim/tests/integration/dst_seeded_reproduction.rs` (`integration-tests` lane, `host_pure`; rewritten in place) runs the `dst` binary (`CARGO_BIN_EXE_dst`) with `--validate-every 0 --seed S` twice as two processes and compares the per-scenario full digests read from the stdout result lines. Constraint (ruling 2026-12-09): every binary-driven test passes `--validate-every 0`, so no code reachable from a nextest-run test reaches the `quint` spawn and ADR-0402 holds; no test keeps a hardcoded list of non-spec scenarios. This covers the existing smoke tests (`dst_harness_smoke`, `dst_clean_clone_green`), which run every scenario without `--only` and take the flag instead of being narrowed. The binary nextest builds carries the cfg like every other build, so no build step, target-directory choice or nextest slow-timeout override applies.
 2. **Sensitivity.** The gate is a pure function over per-seed semantic digests: synthetic sets give `insensitive` (one distinct digest over 32), ok (two), `not-evaluated` (fewer than 32). A synthetic scenario whose events do not depend on the seed but whose row offsets do yields one distinct semantic digest and fails the gate. Every real scenario shows at least 2 distinct semantic digests over 32 seeds and emits a final-state event.
 3. **Twin comparison** is a pure function over two event lists: identical gives equal, a differing event gives the first diverging index and both events.
 4. **Streams.** Two invariants never share a stream.
@@ -452,9 +677,11 @@ Record, per scenario: contract, owner path, fault stimulus, oracle, tier. Test-l
 8. **Heal and liveness.** For the cluster scenario: after `heal_all` and a drain, convergence holds; with the `heal` row removed from a schedule that holds a persistent partition, the liveness check fails (the check has teeth). One scenario only. **The gossip faults bite:** over 32 seeds, the cluster scenario's trace shows at least one withheld delivery for `gossip-loss` and at least one delivery whose order differs from enqueue order for `gossip-reorder` (trace events the scenario emits for withheld and reordered deliveries); a planner that places loss or reorder rows with nothing pending fails this.
 9. **Sim hook contracts.** Per gossip hook: effect during the fault, effect at `heal_all`, the no-op cases, identical behaviour when unused. Per new clearing hook: it restores pre-injection behaviour. A wall-clock step-back followed by the scenario's liveness holds. The planner's `FaultClass` match is exhaustive, with no wildcard.
 10. **Exit status.** Exit status is a pure function of a synthetic sweep outcome (pass gives 0, each failure kind gives 1), asserted in the `dst` binary's own test module.
-11. **Moved checks.** Per ADR-0383: each deletion cites the named existing coverage; each added test fails when its property is violated (litmus); vacuous checks without coverage are returned as proposals.
+11. **Moved checks.** Per ADR-0393: each deletion cites the named existing coverage; each added test fails when its property is violated (litmus); vacuous checks without coverage are returned as proposals.
 12. **Summary and artifacts.** The summary writer over a synthetic outcome keeps the consumer-parsed fields on green and red runs and carries the added fields; artifacts land under `target/dst/`.
 13. **Quint.** (a) The module renderer is a pure function over a synthetic `SpecTrace`: at most 10 runs per chunk, the relative import path, the restated instance, anchored run names, state-only steps as bare `expect`. (b) The verdict mapper is a pure function over recorded real `quint test` outputs (pass; assertion rejection; typecheck error; a missing run name). (c) The effect-to-action mapping is a pure function per mapping row over synthetic `SpecTrace`s; an unmapped effect is an error. (d) The planners of the four scenarios with a spec stay within the spec's bounds and guards over many seeds (proptest), no fresh plan yields a `None` `spec_trace`, and the pure on-spec decision is false exactly for schedules holding an attack row or an unmapped fault row. No test spawns `quint`: the real tool's accept-and-reject behaviour is shown by the startup probe on every run and by validation V-6.
+
+14. **Workflow terminal publication** (ADR-0403, ADR-0404, ADR-0407): the oracle, driver and checks of § "Workflow terminal publication" (items DST-1 to DST-6 and the conformance driver, eight named runs), the `SimJournalStore` both-outcome and load-fails-while-armed hook contract test, and obligation R-1 (real redb over a failing storage backend, ADR-0406, ADR-0407), with a DISTILL note: re-verify the #5, #30 and #31 oracles against landed appends (landing is off for them) and against `load_journal` failing while the fault is armed; the engine change is DELIVER's, its RED proof is #33 and #35 failing before it.
 
 Evidence tier: Tier 1 throughout (in-process, paused runtime, default lane), plus the one cross-process test in the `integration-tests` lane; Quint validation runs inside the `dst` binary where the toolchain is provisioned. No Tier 3 obligation of its own; `S-VOL-T3-04` is the existing pairing for the claim arbiter.
 
@@ -466,5 +693,103 @@ Inventory in `design/wave-decisions.md` D12; each fix lands in the slice that ma
 
 - Paradigm: object-oriented. `dst-lint` does not scan `overdrive-sim`; determinism is enforced by the twin check, the sensitivity gate and the compile-time `tokio_unstable` guard in the `dst` binary. `cargo xtask placement-lint` covers new tests. No new xtask subcommand.
 - Dependencies introduced: `rand_chacha`, `sha2` (MIT/Apache-2.0; workspace dependencies if absent); tokio `test-util` in `overdrive-sim`; the Quint toolchain at the pinned minimum for the per-push step, the CI `dst` job and the nightly job. Removed: `turmoil`.
-- External tool: `quint` (Apache-2.0), probed at startup (ADR-0392). Contract tests for external services: none (no network service).
-- DEVOPS wiring (platform-architect): lefthook pre-push step and CI `dst` job run one command (ADR-0390); the nightly `schedule:` job uploads `target/dst/`; `nightly.yml` header corrected; `bpf-build` stays a prerequisite. The workspace-wide `.cargo/config.toml` rustflags entry (ADR-0381) invalidates every CI cache key once; no per-job build tree, runner entry or `infra/metal/bootstrap.sh` change.
+- External tool: `quint` (Apache-2.0), probed at startup (ADR-0402). Contract tests for external services: none (no network service).
+- DELIVER notes (ruling 2026-12-09, from DISTILL U-6):
+  - **#28 and #29 world.** They compose `exit_observer::spawn` and hold a concrete `SimDriver` handle (today they hold `Arc<dyn Driver>`), which the `script_*` driver classes need.
+  - **#24 world.** `make_tick` reads `Instant::now()` (a real clock); it takes the logical clock. Its tick-shape budget of 2 ticks grows by the number of scripted update failures.
+  - **Volume recording double.** `RecordingVmm::create` (`inv/volume_launch.rs:128-148`) calls `hold_claim` before `inner.create` and never releases it on `Err`; with `fault-vmm-create-failure` it leaves a held claim with no process and #46 would report a false violation. Release the claim on `Err` before arming the class. This is a rig defect: production is unaffected (a failed spawn closes the fd).
+  - **`clear_update_service_failures`.** `SimDataplane::clear_update_service_failures` has no DISTILL scaffold or hook-contract test yet (ruling 2026-12-09); the acceptance designer adds both beside the other clearing-hook tests.
+  - **Workflow terminal stability (rulings 2026-12-11 and 2026-12-17).** ADR-0403 and ADR-0404 promise it; #33 and #35 assert it (§ "Workflow terminal publication"). Until DELIVER changes `workflow_runtime`, those two oracles fail, by design: that failure is the defect, now owned by this feature.
+  - GH #413's workflow-engine spec checkbox is partly addressed by `specs/quint/workflow-terminal/` (terminal publication only; the engine's journal and re-drive protocol stay unmodelled). The issue is not edited here.
+- DEVOPS wiring (platform-architect): lefthook pre-push step and CI `dst` job run one command (ADR-0400); the nightly `schedule:` job uploads `target/dst/`; `nightly.yml` header corrected; `bpf-build` stays a prerequisite. The workspace-wide `.cargo/config.toml` rustflags entry (ADR-0391) invalidates every CI cache key once; no per-job build tree, runner entry or `infra/metal/bootstrap.sh` change.
+
+## Wave: DISTILL
+
+> Specification: `distill/test-scenarios.md`. Classification: `distill/red-classification.md`. Findings for the design owner: `distill/upstream-issues.md`. Executable tests are Rust in `crates/overdrive-sim` and `crates/overdrive-control-plane`, plus destination tests in `overdrive-core`; there are no `.feature` files. Wave-decision reconciliation: DISCUSS absent, DEVOPS absent (warning), DESIGN's `wave-decisions.md` internally consistent: 0 contradictions. Project policy: no `docs/architecture/atdd-infrastructure-policy.md` exists; `.claude/rules/testing.md` is the infrastructure policy and decides every mechanism below (`Sim*` adapters at driven ports, real production owners, real `dst` binary as the driving port).
+
+### [REF] Inherited commitments
+
+| Origin | Commitment | DDR | Impact |
+|--------|------------|-----|--------|
+| DESIGN#DISTILL-obligations | the DISTILL obligations, Tier 1 in-process plus one cross-process test; tests never spawn Quint or the `overdrive` binary | n/a | every obligation has a named test or a named reason it is covered another way (`test-scenarios.md`) |
+| DESIGN#ADR-0402 | no code reachable from a nextest-run test reaches the `quint` spawn | n/a | every binary-driven test that is not narrowed to a non-spec scenario passes `--validate-every 0`; Quint behaviour is tested through recorded real outputs |
+| DESIGN#ADR-0393 | static checks leave DST; real content without an equivalent gets a default-lane destination test; vacuous checks without coverage are deleted outright | n/a | destination tests (GREEN on arrival); vacuous checks deleted with no test |
+| DESIGN#R6 | each scenario receives every fault class that can affect its property, with an owner-promised oracle | n/a | per-scenario promise table in `test-scenarios.md` section 8; unpromised cells were dropped |
+| DESIGN#ADR-0403 to ADR-0407 | a reported workflow terminal never changes; a retryable journal failure is retried in place and never reaches the body; `start` claims before it loads; the redb adapter reopens lazily; a retried append is idempotent by journal length | n/a | tests across the control-plane engine, the redb adapter, `SimJournalStore`, the DST oracle and the Quint driver (`test-scenarios.md` section 10); those that assert the new behaviour are RED-real until DELIVER changes the engine |
+
+### [REF] Scenario list
+
+Tests are named by the promise they state (`test-scenarios.md`); there are no scenario numbers to cite. Tags: `walking_skeleton` (the `cargo dst --seed 42` test), `driving_port` (every `dst_cli` test), `error` and edge (the malformed-schedule table, unknown scenario, unreadable replay, deterministic journal failures, the retry error paths), `property` (schedule round trip, LWW merge, shrink), `kpi` none (no KPI contract file for this feature).
+
+Placement by area (classes in `red-classification.md`):
+
+| Crate / lane | Placement |
+|---|---|
+| `overdrive-sim` default, in-module unit (`trace.rs`, `shrink.rs`, `bin/quint/{mapping,render,verdict}.rs`) | `overdrive_test_default!(host_pure)` already in force |
+| `overdrive-sim` default, `tests/acceptance/dst_*.rs` and the re-baselined workflow tests | `placement!(host_pure)` per module |
+| `overdrive-sim` default, `SimJournalStore` contract tests, `tests/sim_dataplane_service_endpoint_ownership.rs` | `overdrive_test_default!(host_pure)` / module placement |
+| `overdrive-sim`, `integration-tests`, `tests/integration/{dst_cli,dst_seeded_reproduction,dst_harness_smoke,dst_clean_clone_green}.rs` | the binary's `overdrive_test_default!(host_pure)` |
+| `overdrive-core` default | existing `host_pure` default |
+| `overdrive-control-plane` default (`tests/acceptance/workflow_*`) | `placement!(host_pure)` per module |
+| `overdrive-control-plane`, `integration-tests` (`bulk_load`, `quint_terminal`, `redb_recovery_tests`) | `placement!(host_pure)` |
+
+Subtractive pass (design.md "No unrequested scope"): tests that restate a language or tooling guarantee, duplicate another test's contract, exercise a test helper's own branches, or pin crate-private helpers were removed or merged; the reimplemented digest formula was replaced by a pinned golden digest; internal structure is left to the crafter.
+
+Test placement precedent: ADR-0005 (`tests/acceptance/*.rs`), `.claude/rules/testing.md` § "Integration vs unit gating" and § "Test placement" (every body is `host_pure`: no node-global kernel state, no `serve`, no guest). Nothing is `native_launcher` or guest-placed.
+
+### [REF] WS strategy
+
+One walking skeleton: `dst --seed 42 --only <scenario>` through the real binary over the real harness. Architecture of Reference: driving port real (the binary), driven internal real (owners such as `WorkflowEngine`, the redb journal adapter), driven external fakes (`Sim*` adapters, the injected clock, a `redb::StorageBackend` factory that injects storage faults). No per-feature Strategy A/B/C/D choice applies.
+
+### [REF] Adapter coverage
+
+| Adapter / hook (class) | Test(s) |
+|---|---|
+| `SimObservationCluster` partition/repair; `lose_pending`, `reorder_pending`, `stall`, `unstall`, `heal_all` (NEW) | `dst_sim_hooks` (lose, reorder, stall, plus the LWW merge proptest); existing `sim_observation_gossip_mechanics.rs` |
+| `SimObservationStore` write/read failure hooks, `clear_alloc_status_rows_failures` (NEW) | scenario level through the heal-phase liveness baseline |
+| `SimClock` fixed epoch; `step_wall_clock_back` | `two_sim_clocks_built_at_different_real_times_read_the_same_wall_clock`; `liveness_holds_after_a_wall_clock_step_back` |
+| `SimDriver` stop/start/exit hooks | scenario level (#26 to #29) |
+| `SimVmm` `inject_create_failure`, `clear_create_failure` (NEW), exit, kill | scenario level #44 to #46 |
+| `SimJournalStore` (`JournalStoreError { Encode, Decode, Unusable, Io }`; armed `append` and `load_journal` return retryable `Io`; `with_landing(seed)` lands a failing append by a seeded draw; `probe` refuses while armed; `clear_fsync_failure` keeps landed entries) | contract tests in `src/adapters/journal.rs` (GREEN-guard); engine tests through a scripted double over it; `dst_workflow_terminal` through `with_landing` |
+| `RedbJournalStore` (real adapter, `open_with` storage-backend factory) | `redb_recovery_tests.rs`: a failed call is `Io` and the next succeeds, a persistent fault then heal, a non-redb file is `Unusable` (faults at Write/SyncData on append and Read on load) |
+| `SimViewStore` fsync failure | scenario level (#18) |
+| `SimDataplane` update failure, `clear_update_service_failures` (NEW) | scenario level (#24); endpoint ownership destination tests |
+| `SimVolumeBacking`, `SimVmHostState` (`clear_probe_fault`, `clear_scripted_failures` NEW), gateway doubles | scenario level (#39, #42 to #46) |
+| `SimEntropy` (ChaCha8) | through draws and digests; no value pinned |
+| `RootSeed`, `ScheduleFile`, `TraceDigest`, trace digests | `dst_schedule`, `dst_replay`, the pinned golden digest |
+| Quint tool (external, probed) | verdict, probe and mapping tests on recorded outputs; never spawned by a test (the `workflow-terminal` quint-connect driver is the allowed conformance mechanism) |
+
+### [REF] Driving adapter coverage
+
+The `dst` binary (`cargo dst`): `--seed`, `--seeds`, `--budget`, `--replay`, `--only`, `--validate-every` have a subprocess test (walking skeleton, sweep, budgeted sweep, replay of an unreadable file, unknown scenario, `--validate-every 0`); `--jobs` and `--twin-every` are clap pass-through with no test of their own. Exit 0 (walking skeleton, sweep), exit 1 (unreadable replay; the other kinds through `exit_status`), exit 2 (unknown scenario); `summary.json` consumer and added fields; `output.log` mirror; first stdout line `seed: S` / `sweep root seed: R`. Not covered by a subprocess test, by design: any run that reaches the `quint` spawn, and the failure kinds `invariant`, `twin-mismatch`, `insensitive`.
+
+### [REF] Scaffolds
+
+Production scaffolds, exact public shapes from this document (bodies panic with `RED scaffold: ... is not implemented`): `RootSeed` (`sweep_seed`, `Display`, `FromStr`), `Harness::plan`, `Harness::replay`, `ScheduleFile::{read, write}` and `ScheduleFileError`, `TraceDigest` Display/FromStr, the `SpecTrace` type tree, `InvariantResult::{trace_digest, semantic_digest, spec_trace}`, `FaultClass::as_str`, `SimObservationCluster::{lose_pending, reorder_pending, stall, unstall, heal_all}`, `SimObservationStore::clear_alloc_status_rows_failures`, `SimVmm::clear_create_failure`, `SimVmHostState::{clear_probe_fault, clear_scripted_failures}`, `SimDataplane::clear_update_service_failures`. ADR-0404 to ADR-0407 scaffolds: `WorkflowEngine::request_shutdown(&self)` (panics), `RedbJournalStore::open_with` (`pub(crate)`, panics), `WorkflowCtxError::Halted` and `WorkflowDriveError::Halted` (variants with no producer; the engine's `Halted` arm panics with a RED scaffold message), `JournalStoreError::Unusable { message }` added with no producer and `JournalStoreError::FsyncFailed` removed (replaced by the retryable `Io`), `SimJournalStore::with_landing(journal_landing_seed)` (real, not a scaffold). Crate-private shapes chosen by DISTILL: `trace.rs`, `shrink.rs`, `bin/quint/*` (the crafter owns their structure). Not scaffolded, single cut left to DELIVER: `Harness::run(RootSeed)`, `RunReport.seed`, `SimObservationStore::single_peer(node_id)` and the builder seed removal, the `.cargo/config.toml` and `Cargo.toml` build entries, the `compile_error!` guard, the removal of `turmoil`, the catalogue move, the retrying journal cursor (its constructor inputs are the pinned `JournalRetryEnv`). Scaffold marker: the `SCAFFOLD: true` line and the `RED scaffold` panic text; detect with `rg -n "RED scaffold" crates/`.
+
+### [REF] Pre-requisites
+
+DESIGN driving ports: the `dst` binary, `Harness::{plan, run, replay}`, `WorkflowEngine::{start, request_shutdown}`. DEVOPS environment: none authored. Execution: the native metal host (`cargo xtask metal run -- cargo nextest run -p <crate> --features integration-tests`, `substrate=native`); no guest kit is needed for any new test (six existing guest-placed `overdrive-sim` tests fail there for want of `cargo xtask guest-kit-prepare`; environmental). One new workspace dependency, `rand_chacha 0.3` (for the pinned `ChaCha8Rng` in `SimJournalStore`), awaits the user's acknowledgement (`upstream-issues.md`). Fixtures: `crates/overdrive-sim/tests/fixtures/quint/` (recorded `quint test` outputs).
+
+### [REF] Mandate-12 measurements (informational)
+
+Rust, no Gherkin and no step decorators: criteria (1) to (3) are replaced by the project rules (typed domain values in the pinned surface, tests invoke the driving port or the owning module's function, no logic in a shared helper beyond file editing in `dst_support.rs` and the fault doubles in `workflow_publication_support.rs`); the step-reuse ratio does not apply.
+
+### [REF] ADR-0403 to ADR-0407 coverage and tier
+
+Obligation 14 and the ADR-0404 to ADR-0407 promises, by owner path:
+
+- **Publication (P1 to P4), retry in place, shutdown, P8, claim-then-load, idempotent retry** at `WorkflowEngine::start` over a scripted double on `SimJournalStore` (`workflow_terminal_publication`, `workflow_journal_append_retry`, `workflow_start_claims_before_loading`, `workflow_append_retry_is_idempotent`): retried in place for append and read failures, capped and jittered backoff, the rate-limited error event, deterministic errors terminal (`Failed { Explicit }`; an unusable `Terminal` append publishes nothing), shutdown ends waiting instances with no `Terminal`, the retry wait excluded from `max_duration` and from the retry budget, the claim taken before the load, idempotency by journal length including a retried confirming reload, and a healed instance finishing without a further `start`.
+- **P7 composition-root ordering** has no test: the pinned surface has no observable for it (`upstream-issues.md`).
+- **Redb adapter, lazy reopen**: three `RedbJournalStore::open_with` tests, RED-scaffold.
+- **`SimJournalStore` semantics**: GREEN-guard contract tests.
+- **DST oracle** (`dst_workflow_terminal.rs`): three `Harness::plan` / `replay` tests, RED-scaffold, specifying the planned restart-after-fault and landing-seed schedules; DELIVER lifts the terminal-stability checks into the #33 and #35 evaluators.
+- **Quint conformance** of `specs/quint/workflow-terminal/` (`wt_conf`): 8 named runs pinned with `#[quint_test]` and one randomized `#[quint_run]` (pinned seed and step bound); every action is a driving-port call on the real engine; three runs are GREEN, the rest pending. The `journal` variable is projected through `JournalStore::load_journal` with the fault lifted for the read; `row` and `live` through `workflow_terminal_rows` and `live_instances`.
+
+Tier 1 (paused or logical-clock runtime, `Sim*` ports); the driver and the redb tests run in the `integration-tests` lane on metal.
+
+### [REF] Open items for the design owner
+
+See `distill/upstream-issues.md` (open gaps only). Needing a decision: the P7 composition-root ordering has no observable on the pinned surface, and the new `rand_chacha` workspace dependency needs the user's acknowledgement.
+
+**Handoff: DELIVER's first step is to implement the conformance-lint exemption for the `dst` binary (ADR-0402; `crates/overdrive-sim/src/bin/quint/render.rs`), so `cargo xtask conformance-lint` is green before any other step lands.**

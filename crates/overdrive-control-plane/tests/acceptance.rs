@@ -600,6 +600,27 @@ mod acceptance {
     // `WorkflowStepTerminalShortCircuits`.
     mod workflow_step_terminal_short_circuits;
 
+    // dst-seed-exploration DISTILL — destination of the DST check
+    // `workflow-terminal-status-projection` (ADR-0393): a body-authored terminal projects
+    // `Failed { Explicit }` and the journal and observation terminals are byte-equal.
+    mod workflow_body_authored_terminal_projects_failed;
+
+    // dst-seed-exploration DISTILL — ADR-0403 postconditions P1-P4 (terminal publication).
+    mod workflow_terminal_publication;
+
+    // dst-seed-exploration DISTILL — shared fixtures of the journal-fault workflow tests below.
+    mod workflow_publication_support;
+
+    // dst-seed-exploration DISTILL — ADR-0404 retry in place of journal appends and reloads,
+    // deterministic failures, cooperative shutdown, the retry wait outside the step budget.
+    mod workflow_journal_append_retry;
+
+    // dst-seed-exploration DISTILL — ADR-0405 `start` claims before it loads.
+    mod workflow_start_claims_before_loading;
+
+    // dst-seed-exploration DISTILL — ADR-0407 a retried append is idempotent by journal length.
+    mod workflow_append_retry_is_idempotent;
+
     // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 2 — a
     // per-`ctx.run` `RunRetryPolicy` (set on the `RunStep` builder) governs the
     // engine's whole-workflow re-drive count: a step with `max_attempts = 1`

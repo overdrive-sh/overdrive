@@ -1,0 +1,7 @@
+ Error [QNT404]: Name 'NoSuchAction' not found
+
+  at /private/tmp/qt/bad.qnt:5:27
+  5:   run trace_1 = init.then(NoSuchAction).expect(x == 1)
+                               ^^^^^^^^^^^^
+
+error: parsing failed

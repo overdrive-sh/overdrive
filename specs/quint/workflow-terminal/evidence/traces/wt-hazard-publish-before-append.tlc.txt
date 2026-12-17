@@ -1,0 +1,143 @@
+State 1: <Initial predicate>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "NoTask",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+
+State 2: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "none",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+
+State 3: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Decided",
+  decided |-> "Completed",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+
+State 4: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Published",
+  decided |-> "Completed",
+  row |-> "Completed",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 0,
+  faults |-> 2,
+  eb |-> 2 ]
+
+State 5: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "NoTask",
+  decided |-> "Completed",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 0,
+  faults |-> 1,
+  eb |-> 2 ]
+
+State 6: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "Completed",
+  row |-> "none",
+  ext |-> "Completed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 0,
+  faults |-> 1,
+  eb |-> 2 ]
+
+State 7: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Driving",
+  decided |-> "Completed",
+  row |-> "none",
+  ext |-> "Failed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 0,
+  faults |-> 1,
+  eb |-> 1 ]
+
+State 8: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Decided",
+  decided |-> "Failed",
+  row |-> "none",
+  ext |-> "Failed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed"},
+  tcount |-> 0,
+  faults |-> 1,
+  eb |-> 1 ]
+
+State 9: <wt_bugPublishBeforeAppend_workflow_terminal_step line 788, col 3 to line 790, col 59 of module wt_bugPublishBeforeAppend>
+/\ wt_bugPublishBeforeAppend_workflow_terminal_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wt_bugPublishBeforeAppend_workflow_terminal_st = [ journal |-> "none",
+  diskFaulty |-> FALSE,
+  obsFaulty |-> FALSE,
+  task |-> "Published",
+  decided |-> "Failed",
+  row |-> "Failed",
+  ext |-> "Failed",
+  pend |-> "NoPend",
+  landed |-> FALSE,
+  ever |-> {"Completed", "Failed"},
+  tcount |-> 0,
+  faults |-> 1,
+  eb |-> 1 ]

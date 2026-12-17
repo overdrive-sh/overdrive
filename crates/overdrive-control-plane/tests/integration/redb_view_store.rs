@@ -201,3 +201,55 @@ async fn redb_view_store_probe_fails_on_readonly_fs() {
         "expected ProbeError::WriteFailed on read-only fs, got {probe_outcome:?}"
     );
 }
+
+/// Destination of the `bulk-load-is-deterministic` check that left the DST catalogue (ADR-0393):
+/// `bulk_load` hands back the same views in the same key order, whatever order they were written
+/// in, through the real adapter and a close and reopen (the boot path reads a file written by
+/// earlier runs). Two stores receive the same five targets in opposite orders; after a reopen both
+/// load equal maps whose keys are the sorted targets. Fault stimulus: none (write-order variation
+/// is the input). Oracle: the loaded maps and their key order. The return type is a `BTreeMap`,
+/// so the order is type-guaranteed and this test passes on arrival; it pins the contract the
+/// reconciler runtime's boot depends on (`.claude/rules/development.md` § "Reconciler I/O",
+/// `BTreeMap` not `HashMap`) at the adapter, where the catalogue check only read one in-memory
+/// map twice. CONTRACT_SHAPE: pure-function (the load is a function of the stored rows).
+#[tokio::test]
+async fn bulk_load_returns_targets_in_key_order_regardless_of_write_order() {
+    let targets =
+        ["workload/zeta", "node/n-2", "workload/alpha", "node/n-1", "workload/mid"].map(target);
+    let view_of = |index: usize| DemoView { counter: index as u64, label: format!("view-{index}") };
+    let mut sorted = targets.to_vec();
+    sorted.sort();
+
+    let forward = tempfile::tempdir().expect("tempdir");
+    let reversed = tempfile::tempdir().expect("tempdir");
+    {
+        let store = RedbViewStore::open(forward.path()).expect("open store");
+        for (index, t) in targets.iter().enumerate() {
+            store.write_through(N_JOB, t, &view_of(index)).await.expect("write in forward order");
+        }
+    }
+    {
+        let store = RedbViewStore::open(reversed.path()).expect("open store");
+        for (index, t) in targets.iter().enumerate().rev() {
+            store.write_through(N_JOB, t, &view_of(index)).await.expect("write in reverse order");
+        }
+    }
+
+    let load = |dir: &std::path::Path| {
+        let dir = dir.to_path_buf();
+        async move {
+            let store = RedbViewStore::open(&dir).expect("reopen store");
+            let loaded: BTreeMap<TargetResource, DemoView> =
+                store.bulk_load(N_JOB).await.expect("bulk_load after reopen");
+            loaded
+        }
+    };
+    let from_forward = load(forward.path()).await;
+    let from_reversed = load(reversed.path()).await;
+
+    assert_eq!(from_forward.keys().cloned().collect::<Vec<_>>(), sorted, "keys in key order");
+    assert_eq!(from_forward, from_reversed, "the load does not depend on the write order");
+    for (index, t) in targets.iter().enumerate() {
+        assert_eq!(from_forward.get(t), Some(&view_of(index)), "{t:?} keeps its own view");
+    }
+}

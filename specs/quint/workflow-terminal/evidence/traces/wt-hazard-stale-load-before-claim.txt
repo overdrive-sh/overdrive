@@ -1,0 +1,29 @@
+# wt-hazard-stale-load-before-claim: counterexample, 9 state(s) (from the TLC trace)
+
+State 1
+  st = [ journal |-> "none", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "NoTask", decided |-> "none", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 2, eb |-> 2 ]
+  conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 2 [step]
+  st = [ journal |-> "none", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Driving", decided |-> "none", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 2, eb |-> 2 ]
+
+State 3 [step]
+  st = [ journal |-> "none", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Driving", decided |-> "none", row |-> "none", ext |-> "Completed", pend |-> "PendNone", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 2, eb |-> 2 ]
+
+State 4 [step]
+  st = [ journal |-> "none", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Decided", decided |-> "Completed", row |-> "none", ext |-> "Completed", pend |-> "PendNone", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 2, eb |-> 2 ]
+
+State 5 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Journaled", decided |-> "Completed", row |-> "none", ext |-> "Completed", pend |-> "PendNone", landed |-> FALSE, ever |-> {}, tcount |-> 1, faults |-> 2, eb |-> 2 ]
+
+State 6 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Done", decided |-> "Completed", row |-> "Completed", ext |-> "Completed", pend |-> "PendNone", landed |-> FALSE, ever |-> {"Completed"}, tcount |-> 1, faults |-> 2, eb |-> 2 ]
+
+State 7 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Driving", decided |-> "Completed", row |-> "Completed", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {"Completed"}, tcount |-> 1, faults |-> 2, eb |-> 2 ]
+
+State 8 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Decided", decided |-> "Completed", row |-> "Completed", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {"Completed"}, tcount |-> 1, faults |-> 2, eb |-> 2 ]
+
+State 9 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Journaled", decided |-> "Completed", row |-> "Completed", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {"Completed"}, tcount |-> 2, faults |-> 2, eb |-> 2 ]

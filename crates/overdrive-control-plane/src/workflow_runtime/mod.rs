@@ -68,6 +68,7 @@ use futures::FutureExt;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 use overdrive_core::id::{ContentHash, CorrelationKey};
 use overdrive_core::reconcilers::Action;
@@ -556,6 +557,16 @@ impl WorkflowEngine {
         Ok(())
     }
 
+    /// Request cooperative shutdown (ADR-0404, R-API): synchronous, idempotent;
+    /// cancels the engine-owned token every append/reload retry observes. It
+    /// does not abort or join tasks.
+    ///
+    /// SCAFFOLD (DISTILL): not implemented until DELIVER.
+    pub fn request_shutdown(&self) {
+        // SCAFFOLD: true
+        panic!("RED scaffold: WorkflowEngine::request_shutdown is not implemented");
+    }
+
     /// Await every spawned workflow task to completion. Test/inner-loop
     /// helper so an acceptance test can observe the durable terminal after
     /// the engine drove `run` off the shim.
@@ -710,6 +721,13 @@ async fn drive_to_terminal(
             drive_buffer,
             action_emit.clone(),
             Arc::clone(obs),
+            // RED scaffold: the engine fills the env per drive (a retry-private entropy stream
+            // and the engine-owned token `request_shutdown` cancels) in DELIVER.
+            JournalRetryEnv {
+                clock: Arc::clone(clock),
+                entropy: Arc::clone(entropy),
+                shutdown: CancellationToken::new(),
+            },
         ));
         let ctx =
             WorkflowCtx::new(Arc::clone(clock), Arc::clone(transport), Arc::clone(entropy), cursor);
@@ -758,6 +776,10 @@ async fn drive_to_terminal(
                     detail: transient_detail(&transient),
                     policy: transient_policy(&transient),
                 }
+            }
+            // SCAFFOLD: true
+            Ok(Err(WorkflowDriveError::Halted)) => {
+                panic!("RED scaffold: the Halted drive outcome is not implemented")
             }
             Err(panic) => {
                 let detail = panic
@@ -1173,6 +1195,10 @@ fn initial_command_cursor(commands: &[JournalCommand]) -> usize {
 /// two-positional-entry signal walk is gone — a `SignalSeen` is resolved by
 /// key, off the walk (D2 / CA-5).
 pub struct JournalCursorHandle {
+    /// The retrying cursor's injected inputs (ADR-0404). RED scaffold: unused until
+    /// the cursor retries a retryable append in place.
+    #[allow(dead_code)]
+    retry: JournalRetryEnv,
     journal: Arc<dyn JournalStore>,
     workflow_id: WorkflowId,
     /// The replayable, **cursor-advancing** commands of the loaded run, in
@@ -1236,6 +1262,18 @@ pub struct JournalCursorHandle {
     obs: Option<Arc<dyn ObservationStore>>,
 }
 
+/// The inputs a retrying journal cursor takes from its caller (ADR-0404, feature-delta
+/// "JournalRetryEnv" pin). There is no default and no builder: every constructor of
+/// [`JournalCursorHandle`] requires one.
+pub struct JournalRetryEnv {
+    /// The injected clock the retry waits on.
+    pub clock: Arc<dyn Clock>,
+    /// The retry's own entropy stream, never the one the body sees through `ctx`.
+    pub entropy: Arc<dyn Entropy>,
+    /// Cancelled by the engine's `request_shutdown`; ends a retry at its next sleep boundary.
+    pub shutdown: CancellationToken,
+}
+
 impl JournalCursorHandle {
     /// Construct a handle over `journal` for `workflow_id`, seeded with the
     /// `replay_buffer` loaded at (re)start, cursor at step 0, with NO
@@ -1253,10 +1291,12 @@ impl JournalCursorHandle {
         journal: Arc<dyn JournalStore>,
         workflow_id: WorkflowId,
         replay_buffer: Vec<LoadedEntry>,
+        retry: JournalRetryEnv,
     ) -> Self {
         let (replay_commands, signal_notifications) = partition_loaded_run(replay_buffer);
         let initial = initial_command_cursor(&replay_commands);
         Self {
+            retry,
             journal,
             workflow_id,
             replay_commands,
@@ -1280,10 +1320,12 @@ impl JournalCursorHandle {
         replay_buffer: Vec<LoadedEntry>,
         action_emit: ActionEmitSender,
         obs: Arc<dyn ObservationStore>,
+        retry: JournalRetryEnv,
     ) -> Self {
         let (replay_commands, signal_notifications) = partition_loaded_run(replay_buffer);
         let initial = initial_command_cursor(&replay_commands);
         Self {
+            retry,
             journal,
             workflow_id,
             replay_commands,
@@ -1760,6 +1802,11 @@ impl JournalCursor for JournalCursorHandle {
 // `redrive_decision`, `retry_window_start`) need NO `Sim*` adapter — they
 // operate on hand-built `LoadedEntry` vecs / kinds / counters — so their
 // unit tests CAN live here (D4 retry-re-drive loop, step 04-01).
+
+// dst-seed-exploration (ADR-0403): the source-local Quint conformance driver of
+// `specs/quint/workflow-terminal/workflow_terminal.qnt`, conformance main `wt_conf`.
+#[cfg(all(test, feature = "integration-tests"))]
+mod quint_terminal;
 
 #[cfg(test)]
 mod tests {

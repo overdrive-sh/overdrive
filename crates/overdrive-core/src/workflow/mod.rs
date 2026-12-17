@@ -726,6 +726,14 @@ impl std::fmt::Display for AwaitOp {
 /// bidirectional `From`.
 #[derive(Debug, Error)]
 pub enum WorkflowCtxError {
+    /// The engine requested shutdown while a journal append or reload of this
+    /// instance was waiting in its in-place retry (ADR-0404, R-API). Engine-internal:
+    /// the `ctx` op records it in the transient slot and parks the body as it does
+    /// for `TransientStep`; it never reaches the body and is never projected to a
+    /// terminal status. SCAFFOLD (DISTILL): no producer exists until DELIVER.
+    #[error("workflow engine is shutting down")]
+    Halted,
+
     /// A `ctx.run` step's result could not be CBOR-serialised before
     /// recording it in the journal. The step's closure produced a value
     /// whose `Serialize` impl failed — surfaced rather than recording a
@@ -953,6 +961,12 @@ pub enum WorkflowDriveError {
     /// A transient step the engine absorbs and re-drives (ADR-0065 §4).
     #[error(transparent)]
     Transient(#[from] WorkflowCtxError),
+    /// The engine requested shutdown while the instance waited in an append or
+    /// reload retry (ADR-0404, R-API): the drive ends with no status and no
+    /// re-drive. Engine-internal; never projected to a terminal.
+    /// SCAFFOLD (DISTILL): no producer exists until DELIVER.
+    #[error("workflow drive halted by engine shutdown")]
+    Halted,
 }
 
 /// Manual `From<TerminalError>` (ADR-0065 Gap 1) — replaces the derived

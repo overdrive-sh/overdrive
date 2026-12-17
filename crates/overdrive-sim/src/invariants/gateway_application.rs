@@ -799,6 +799,9 @@ fn verdict(name: &str, seed: u64, outcome: Result<Vec<String>, String>) -> Invar
                 trace.len(),
                 digest(&trace)
             )),
+            trace_digest: crate::TraceDigest::default(),
+            semantic_digest: crate::TraceDigest::default(),
+            spec_trace: None,
         },
         Err(cause) => InvariantResult {
             name: name.to_owned(),
@@ -806,6 +809,9 @@ fn verdict(name: &str, seed: u64, outcome: Result<Vec<String>, String>) -> Invar
             tick: 0,
             host: HOST.to_owned(),
             cause: Some(format!("seed={seed}: {cause}")),
+            trace_digest: crate::TraceDigest::default(),
+            semantic_digest: crate::TraceDigest::default(),
+            spec_trace: None,
         },
     }
 }

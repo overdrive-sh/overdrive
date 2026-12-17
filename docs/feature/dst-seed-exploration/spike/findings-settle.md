@@ -28,7 +28,7 @@ Probes: waits for ready tasks (100/100), wake chains (100/100), `spawn_blocking`
 
 ## Implications
 1. Adopt settle (`tokio::time::sleep(Duration::from_nanos(1))`) after any stimulus that readies a timer arm (a `SimClock::tick`) and before one that readies an event arm.
-2. Settle does not replace `tokio_unstable` + `rng_seed` (ADR-0381). The DST trace digest covers owner status and effects only — never timer registration or arm poll order; default-lane tests built without the cfg are deterministic on that trace.
+2. Settle does not replace `tokio_unstable` + `rng_seed` (ADR-0391). The DST trace digest covers owner status and effects only — never timer registration or arm poll order; default-lane tests built without the cfg are deterministic on that trace.
 3. Barrier covers in-runtime work and `spawn_blocking`, not OS threads or external I/O.
 4. A settle advances tokio virtual time ≥1 ms.
 

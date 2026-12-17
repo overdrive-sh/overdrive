@@ -554,3 +554,37 @@ proptest! {
         prop_assert_eq!(actual, expected);
     }
 }
+
+// -----------------------------------------------------------------------------
+// Equal-weight distribution (destination of the DST check `maglev-distribution-even`, ADR-0393)
+// -----------------------------------------------------------------------------
+
+proptest! {
+    /// Contract: with equal weights every backend occupies `M / N` slots within 5% of the
+    /// expectation (never less than two slots of slack), for any table size in
+    /// `MaglevTableSize::ALLOWED_PRIMES` and 2 to 10 backends. Owner path: `generate`. Oracle:
+    /// the slot count per backend. Tier 1, default lane; passes on arrival because it moves a
+    /// working property out of the DST catalogue. CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn generate_distributes_slots_evenly_under_equal_weights(
+        backend_count in 2u32..=10,
+        m in arb_table_size(),
+    ) {
+        let backends: BTreeMap<BackendId, Weight> = (0..backend_count)
+            .map(|i| (BackendId::new(i).expect("u32 is valid BackendId"), 1u16))
+            .collect();
+
+        let table = generate(&backends, m);
+
+        prop_assert_eq!(table.len(), m.get() as usize);
+        let expected = f64::from(m.get()) / f64::from(backend_count);
+        let slack = (expected * 0.05).max(2.0);
+        for backend in backends.keys() {
+            let count = table.iter().filter(|b| *b == backend).count() as f64;
+            prop_assert!(
+                (count - expected).abs() <= slack,
+                "backend {backend:?} occupied {count} slots; expected {expected} +/- {slack}"
+            );
+        }
+    }
+}

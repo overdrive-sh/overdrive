@@ -32,6 +32,11 @@ use serde::Serialize;
 
 use overdrive_sim::{Harness, Invariant, InvariantStatus, RunReport};
 
+// SCAFFOLD (DISTILL, dst-seed-exploration): binary-only pure modules. DELIVER wires them in and
+// removes the allow.
+#[allow(dead_code)]
+mod quint;
+
 #[cfg(test)]
 use overdrive_testing::overdrive_test_default;
 
@@ -412,6 +417,9 @@ mod tests {
                 tick: 100,
                 host: "host-0".to_owned(),
                 cause: None,
+                trace_digest: overdrive_sim::TraceDigest::default(),
+                semantic_digest: overdrive_sim::TraceDigest::default(),
+                spec_trace: None,
             }],
             wall_clock: std::time::Duration::from_millis(5),
             failures: Vec::new(),
@@ -450,6 +458,9 @@ mod tests {
                 tick: 42,
                 host: "host-1".to_owned(),
                 cause: Some("two leaders".to_owned()),
+                trace_digest: overdrive_sim::TraceDigest::default(),
+                semantic_digest: overdrive_sim::TraceDigest::default(),
+                spec_trace: None,
             }],
             wall_clock: std::time::Duration::from_millis(5),
             failures: vec![overdrive_sim::Failure {

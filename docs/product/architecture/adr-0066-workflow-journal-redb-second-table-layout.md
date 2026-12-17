@@ -619,8 +619,17 @@ self-inconsistent (documentation claimed an entry the engine never
 produced). The typed split makes `Started` a legitimate command the
 cursor walks, and ADR-0064 §5 obligates the write.
 
+Amendment **2026-12-18 — a failed append is not guaranteed unobservable; the adapter owns its database**
+
+**Original (ADR-0066 §4, as accepted):** when an append's fsync or commit fails, the entry MUST NOT be observable, neither persisted nor returned by a later `load_journal`; the adapter shares an `Arc<Database>` with the `ViewStore`.
+
+**Replacement:** a failed append leaves no partial entry and MAY have committed whole; the caller's retry reloads and compares the journal's length with the entries it has written (ADR-0407). `RedbJournalStore` owns its `Database` exclusively, drops it after a failed storage call and reopens it lazily on the next call (ADR-0406); it takes no shared handle. The production journal already lives in its own file, `workflow-journal.redb`.
+
+**Rationale:** redb can report a failed commit that was durable (spike `findings-redb-poison.md`, 2 of 13), and a poisoned `Database` cannot be reused. Pinned contract: `docs/feature/dst-seed-exploration/feature-delta.md` § "Workflow terminal publication".
+
 ## Changelog
 
+- 2026-12-18 — Amendment above (ADR-0404, ADR-0406, ADR-0407).
 - 2026-06-05 — Initial accepted version. Extends ADR-0035 with the
   workflow-journal second table layout; CBOR codec; distinct
   `JournalStore` port on the shared redb substrate.

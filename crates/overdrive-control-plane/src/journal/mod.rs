@@ -60,6 +60,9 @@ pub mod redb;
 
 pub use redb::RedbJournalStore;
 
+#[cfg(all(test, feature = "integration-tests"))]
+mod redb_recovery_tests;
+
 /// Result alias for `JournalStore` operations — keeps call sites short
 /// without forcing the long error type on every signature.
 pub type Result<T, E = JournalStoreError> = std::result::Result<T, E>;
@@ -500,18 +503,21 @@ pub enum JournalStoreError {
     #[error("CBOR decode failed: {0}")]
     Decode(String),
 
-    /// The underlying durable append completed the write but the fsync
-    /// syscall failed. Per ADR-0066 §4 (reusing ADR-0035 §6
-    /// `WriteThroughOrdering`): when this fires the entry MUST NOT be
-    /// observable — neither persisted on disk nor visible to a
-    /// subsequent `load_journal`.
-    #[error("fsync failed: {message}")]
-    FsyncFailed {
-        /// Cause string from the underlying engine (or sim injection).
+    /// A failure no repeat of the same call can cure: corruption, a
+    /// poisoned lock, a table-type or table-state error, a value the store
+    /// refuses by size, a file that is not a redb file, or the `u32` entry
+    /// count overflow of one instance's journal (ADR-0404 classification
+    /// rule; deterministic, never retried). SCAFFOLD (DISTILL): the redb
+    /// adapter produces it from DELIVER on.
+    #[error("journal store unusable: {message}")]
+    Unusable {
+        /// Cause string from the underlying engine.
         message: String,
     },
 
-    /// Underlying I/O error from the storage engine.
+    /// Retryable infrastructure error from the storage engine: a repeat of the
+    /// same call can succeed once the disk heals (ADR-0404). `append` MAY have
+    /// committed the whole entry despite this error (ADR-0407).
     #[error("I/O: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -653,7 +659,7 @@ pub trait JournalStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// - [`JournalStoreError::FsyncFailed`] — sim injection or real
+    /// - [`JournalStoreError::Io`] — sim injection or real
     ///   fsync error. Per ADR-0066 §4 the entry MUST NOT be observable
     ///   when this fires (not persisted, not returned by a later
     ///   `load_journal`).

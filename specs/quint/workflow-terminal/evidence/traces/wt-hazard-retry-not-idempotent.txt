@@ -1,0 +1,23 @@
+# wt-hazard-retry-not-idempotent: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  conf_step = [Init |-> [tag |-> "UNIT"]]
+  st = [ journal |-> "none", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "NoTask", decided |-> "none", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 2, eb |-> 2 ]
+
+State 2 [step]
+  st = [ journal |-> "none", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Driving", decided |-> "none", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 2, eb |-> 2 ]
+
+State 3 [step]
+  st = [ journal |-> "none", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Decided", decided |-> "Completed", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 2, eb |-> 2 ]
+
+State 4 [step]
+  st = [ journal |-> "none", diskFaulty |-> TRUE, obsFaulty |-> FALSE, task |-> "Decided", decided |-> "Completed", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {}, tcount |-> 0, faults |-> 1, eb |-> 2 ]
+
+State 5 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> TRUE, obsFaulty |-> FALSE, task |-> "Decided", decided |-> "Completed", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> TRUE, ever |-> {}, tcount |-> 1, faults |-> 1, eb |-> 2 ]
+
+State 6 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Decided", decided |-> "Completed", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> TRUE, ever |-> {}, tcount |-> 1, faults |-> 1, eb |-> 2 ]
+
+State 7 [step]
+  st = [ journal |-> "Completed", diskFaulty |-> FALSE, obsFaulty |-> FALSE, task |-> "Journaled", decided |-> "Completed", row |-> "none", ext |-> "Completed", pend |-> "NoPend", landed |-> FALSE, ever |-> {}, tcount |-> 2, faults |-> 1, eb |-> 2 ]

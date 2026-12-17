@@ -1,0 +1,128 @@
+# Checks for specs/quint/workflow-terminal/: D-WT (ADR-0403), D-WS (ADR-0404), D-B1 (ADR-0405), D-WR (ADR-0407), one state machine.
+# One hazard per decision. The named runs on wt_conf are the #[quint_test] pins.
+
+[[check]]
+name = "wt-safety-tlc"
+spec = "workflow_terminal.qnt"
+main = "wt_ok"
+invariant = "Safety"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-live-published"
+spec = "workflow_terminal.qnt"
+main = "wt_ok"
+temporal = "EventuallyPublished"
+backend = "tlc"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-hazard-publish-before-append"
+spec = "hazard/workflow_terminal_hazards.qnt"
+main = "wt_bugPublishBeforeAppend"
+invariant = "I_PUBLISHED_TERMINAL_NEVER_CHANGES"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wt-hazard-infra-terminal"
+spec = "hazard/workflow_terminal_hazards.qnt"
+main = "wt_bugInfraTerminal"
+invariant = "I_NO_INFRA_TERMINAL"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wt-hazard-stale-load-before-claim"
+spec = "hazard/workflow_terminal_hazards.qnt"
+main = "wt_bugStaleLoadBeforeClaim"
+invariant = "I_ONE_TERMINAL_ENTRY"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wt-run-happy-path-publishes-after-durable-terminal"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "happy_path_publishes_after_durable_terminal"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-run-failed-terminal-append-then-restart-keeps-the-terminal"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "failed_terminal_append_then_restart_keeps_the_terminal"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-run-failed-terminal-append-retried-after-heal-publishes-the-same-status"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "failed_terminal_append_retried_after_heal_publishes_the_same_status"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-run-crash-between-append-and-row-write-republishes-from-journal"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "crash_between_append_and_row_write_republishes_from_journal"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-run-terminal-in-journal-is-never-redriven"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "terminal_in_journal_is_never_redriven"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-run-step-append-failure-parks-the-body-and-retries-in-place"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "step_append_failure_parks_the_body_and_retries_in_place"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-run-duplicate-start-while-the-claim-is-held-is-a-noop"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "duplicate_start_while_the_claim_is_held_is_a_noop"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "wt-hazard-retry-not-idempotent"
+spec = "hazard/workflow_terminal_hazards.qnt"
+main = "wt_bugRetryNotIdempotent"
+invariant = "I_ONE_TERMINAL_ENTRY"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "wt-run-failed-terminal-append-that-committed-is-idempotent-on-retry"
+spec = "workflow_terminal.qnt"
+main = "wt_conf"
+run = "failed_terminal_append_that_committed_is_idempotent_on_retry"
+backend = "evaluator"
+expect = "holds"
+ci = true

@@ -1,74 +1,54 @@
-//! Slice 01 / US-WP-2 AC2 — the journal write does not advance the cursor
-//! when the fsync fails (durability write-ordering); slice-01 AC2.
+//! Slice 01 / US-WP-2 AC2 — the journal write does not advance the cursor when the fsync fails
+//! (durability write-ordering); slice-01 AC2. Re-baselined to ADR-0404.
 //!
-//! Scenario S-WP-01-10. The `WorkflowJournalWriteOrdering` DST invariant
-//! (ADR-0064 §6, mirroring ADR-0035 `WriteThroughOrdering`): under a
-//! `SimJournalStore` configured to fail the fsync on the next `append`,
-//! the engine does NOT advance the journal cursor and does NOT suspend
-//! with an unrecorded step acknowledged; on the next boot the journal
-//! carries no phantom half-written entry. fsync-then-suspend is
-//! load-bearing (ADR-0066 §4).
+//! The `WorkflowJournalWriteOrdering` DST invariant (ADR-0064 §6, mirroring ADR-0035
+//! `WriteThroughOrdering`): while the journal's fsync failure is armed, a `ctx.run` step whose
+//! record fails is retried in place. The body does not advance past the step (the cursor does not
+//! advance), the instance keeps its claim, nothing durable is added (no phantom half-written
+//! entry), no terminal row appears and the step's effect fires once. After the heal the retry
+//! completes and the instance finishes. The observable that carries ordering moved from an error
+//! returned to the body to a retried attempt (ADR-0404);
+//! fsync-then-suspend is still load-bearing (ADR-0066 §4).
 //!
 //! Two surfaces are asserted:
 //!
-//! 1. The named-invariant catalogue surface: `WorkflowJournalWriteOrdering`
-//!    is a NAMED `Invariant` variant on the `cargo dst` critical path and
-//!    its harness verdict is GREEN + seed-reproducible. The sibling
-//!    `WorkflowExactlyOnceEffectOnResume` (US-WP-4 AC4) is also named and
-//!    on the critical path.
-//! 2. The behavioural surface (port-to-port): `WorkflowCtx::run` against a
-//!    `JournalCursorHandle` whose `SimJournalStore` has an injected
-//!    fsync-failure errors on the live-path record, the cursor does NOT
-//!    advance (a subsequent retry is still a LIVE call, not a replay), and
-//!    the journal carries no phantom entry.
+//! 1. The named-invariant catalogue surface: the invariant is a NAMED `Invariant` variant on the
+//!    `cargo dst` critical path with a GREEN, seed-reproducible harness verdict. The sibling
+//!    `WorkflowExactlyOnceEffectOnResume` (US-WP-4 AC4) is also named.
+//! 2. The behavioural surface (port-to-port): `WorkflowEngine::start` over `SimJournalStore`,
+//!    `SimObservationStore` and `SimClock`. The journal is read around the armed fault (see
+//!    `workflow_fault_support`), the row store and the live set are port reads.
+//!
+//! Pending form: a test that fails against the engine as it stands is
+//! `#[should_panic(expected = ...)]` with its complete body (RED-real); DELIVER removes the
+//! marker. Evidence tier: Tier 1, default lane, current-thread runtime.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bytes::Bytes;
-
 use overdrive_control_plane::journal::{JournalStore, WorkflowId};
-use overdrive_control_plane::workflow_runtime::JournalCursorHandle;
-
-use overdrive_core::traits::Transport;
-use overdrive_core::workflow::{JournalCursor, TerminalError, TerminalErrorKind, WorkflowCtx};
-
+use overdrive_control_plane::workflow_runtime::WorkflowRegistry;
+use overdrive_core::id::{ContentHash, CorrelationKey};
 use overdrive_sim::adapters::clock::SimClock;
-use overdrive_sim::adapters::entropy::SimEntropy;
 use overdrive_sim::adapters::journal::SimJournalStore;
 use overdrive_sim::adapters::transport::{SimInbox, SimTransport};
 use overdrive_sim::harness::{Harness, InvariantStatus};
 use overdrive_sim::invariants::Invariant;
-
 use overdrive_testing::placement;
+
+use super::workflow_fault_support::{
+    OrderedSteps, PAST_RETRY_CAP, TICK, advance, advance_until, engine_over, peek_entries,
+    run_results, settle, terminals,
+};
 
 placement!(host_pure);
 
 const TARGET: &str = "127.0.0.1:9000";
-const PAYLOAD: &[u8] = b"provision-record";
-const STEP_NAME: &str = "provision-write";
-
-/// Run the provision-write durable step through `ctx.run`; returns the raw
-/// ctx result so a record failure surfaces. Under Model Z (ADR-0065 §4) a
-/// journal-record infra failure is projected to `TerminalError::explicit` at
-/// the ctx-op boundary. `T` is `Result<usize, String>` (the transport error
-/// folds into the success type), so an infra record failure is distinguishable
-/// from an effect failure.
-async fn run_step(
-    ctx: &WorkflowCtx,
-    target: SocketAddr,
-) -> Result<Result<usize, String>, TerminalError> {
-    let transport = Arc::clone(ctx.transport());
-    let payload = Bytes::from_static(PAYLOAD);
-    ctx.run(STEP_NAME, async move {
-        Ok(transport.send_datagram(target, payload).await.map_err(|e| e.to_string()))
-    })
-    .await
-}
 
 async fn delivered_count(inbox: &mut SimInbox) -> usize {
     let mut count = 0usize;
@@ -78,115 +58,173 @@ async fn delivered_count(inbox: &mut SimInbox) -> usize {
     count
 }
 
-/// The named-catalogue surface: `WorkflowJournalWriteOrdering` is a real
-/// enum variant (no inline string literal), on the critical path, GREEN,
-/// and seed-reproducible. The sibling `WorkflowExactlyOnceEffectOnResume`
-/// (US-WP-4 AC4) is also a named variant on the critical path.
-#[test]
-fn write_ordering_and_exactly_once_are_named_critical_path_invariants() {
+// ----- the named-catalogue surface -----------------------------------------------------------------
+
+/// A named variant on the critical path whose harness verdict is GREEN and seed-reproducible.
+fn assert_named_green_and_reproducible(variant: Invariant, name: &str) {
     const SEED: u64 = 0x0124_5678_9abc_def0;
 
-    for (variant, name) in [
-        (Invariant::WorkflowJournalWriteOrdering, "workflow-journal-write-ordering"),
-        (Invariant::WorkflowExactlyOnceEffectOnResume, "workflow-exactly-once-effect-on-resume"),
-    ] {
-        // Named variant — no inline string literal; round-trips.
-        assert_eq!(
-            Invariant::from_str(name).expect("resolves by canonical name"),
-            variant,
-            "{name} maps to its named variant"
-        );
-        assert!(Invariant::ALL.contains(&variant), "{name} is on the critical path");
+    assert_eq!(
+        Invariant::from_str(name).expect("resolves by canonical name"),
+        variant,
+        "{name} maps to its named variant"
+    );
+    assert!(Invariant::ALL.contains(&variant), "{name} is on the critical path");
 
-        let report_a = Harness::new().only(variant).run(SEED).expect("harness composes");
-        let result_a = report_a
-            .invariants
-            .iter()
-            .find(|r| r.name == name)
-            .unwrap_or_else(|| panic!("{name} ran"));
-        assert_eq!(result_a.status, InvariantStatus::Pass, "{name} GREEN: {:?}", result_a.cause);
+    let report_a = Harness::new().only(variant).run(SEED).expect("harness composes");
+    let result_a =
+        report_a.invariants.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name} ran"));
+    assert_eq!(result_a.status, InvariantStatus::Pass, "{name} GREEN: {:?}", result_a.cause);
 
-        let report_b = Harness::new().only(variant).run(SEED).expect("harness composes (2nd)");
-        let result_b =
-            report_b.invariants.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
-        assert_eq!(result_a, result_b, "{name} verdict is seed-reproducible");
-    }
+    let report_b = Harness::new().only(variant).run(SEED).expect("harness composes (2nd)");
+    let result_b =
+        report_b.invariants.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
+    assert_eq!(result_a, result_b, "{name} verdict is seed-reproducible");
 }
 
-/// The behavioural surface (port-to-port). Under an injected fsync-failure,
-/// the live-path `ctx.run` record FAILS with `JournalRecord`, the cursor
-/// does NOT advance (the entry is unobservable + a retry is still LIVE),
-/// and no phantom entry is in the journal. Mirrors ADR-0035
-/// `WriteThroughOrdering` for the workflow journal.
-#[tokio::test]
-async fn fsync_failure_on_append_does_not_advance_cursor_or_suspend_with_unrecorded_step() {
-    let store = Arc::new(SimJournalStore::new());
-    let journal: Arc<dyn JournalStore> = Arc::clone(&store) as Arc<dyn JournalStore>;
-    let workflow_id = WorkflowId::new("wf-ordering-0001").expect("valid id");
+#[test]
+fn write_ordering_is_a_named_critical_path_invariant_with_a_green_reproducible_verdict() {
+    assert_named_green_and_reproducible(
+        Invariant::WorkflowJournalWriteOrdering,
+        "workflow-journal-write-ordering",
+    );
+}
 
+/// GREEN-guard: the exactly-once sibling does not arm the journal fault and passes today.
+#[test]
+fn exactly_once_is_a_named_critical_path_invariant_with_a_green_reproducible_verdict() {
+    assert_named_green_and_reproducible(
+        Invariant::WorkflowExactlyOnceEffectOnResume,
+        "workflow-exactly-once-effect-on-resume",
+    );
+}
+
+// ----- the behavioural surface -----------------------------------------------------------------------
+
+struct Run {
+    journal: Arc<SimJournalStore>,
+    clock: Arc<SimClock>,
+    engine: overdrive_control_plane::workflow_runtime::WorkflowEngine,
+    obs: Arc<overdrive_sim::adapters::observation_store::SimObservationStore>,
+    inbox: SimInbox,
+    second_runs: Arc<AtomicUsize>,
+    correlation: CorrelationKey,
+    id: WorkflowId,
+}
+
+async fn started_run(journal: SimJournalStore) -> Run {
+    let journal = Arc::new(journal);
+    let clock = Arc::new(SimClock::new());
     let target: SocketAddr = TARGET.parse().expect("addr");
-    let sim_transport = SimTransport::new();
-    let mut inbox = sim_transport.bind_inbox(target).await.expect("bind");
-
-    let cursor: Arc<dyn JournalCursor> =
-        Arc::new(JournalCursorHandle::new(Arc::clone(&journal), workflow_id.clone(), Vec::new()));
-    let ctx = WorkflowCtx::new(
-        Arc::new(SimClock::new()),
-        Arc::new(sim_transport) as Arc<dyn Transport>,
-        Arc::new(SimEntropy::new(0x5eed)),
-        cursor.clone(),
+    let transport = SimTransport::new();
+    let inbox = transport.bind_inbox(target).await.expect("bind");
+    let second_runs = Arc::new(AtomicUsize::new(0));
+    let for_factory = Arc::clone(&second_runs);
+    let mut registry = WorkflowRegistry::new();
+    registry.register(OrderedSteps::spec().name, move || OrderedSteps {
+        target,
+        second_runs: Arc::clone(&for_factory),
+    });
+    let (engine, obs) = engine_over(&journal, &clock, transport, 0x5eed, registry);
+    let id = WorkflowId::new("wf-ordering-0001").expect("valid id");
+    let correlation = CorrelationKey::derive(
+        "wf-ordering-0001",
+        &ContentHash::of(OrderedSteps::NAME.as_bytes()),
+        "start-workflow",
     );
+    engine.start(&OrderedSteps::spec(), &correlation, &id).await.expect("start on a healthy disk");
+    Run { journal, clock, engine, obs, inbox, second_runs, correlation, id }
+}
 
-    // Arm the fsync failure: the next live-path record (append) fails.
-    store.inject_fsync_failure();
+/// Arm the fault right after `start`, so the first append that can fail is the first step record;
+/// let the body run for ninety seconds of logical time; check the armed-phase contract; heal and
+/// let the instance finish. Returns the journal's durable entries after the heal.
+async fn fail_the_first_step_record_then_heal(
+    run: &mut Run,
+) -> Vec<overdrive_control_plane::journal::LoadedEntry> {
+    run.journal.inject_fsync_failure();
+    advance(&run.clock, Duration::from_secs(90)).await;
 
-    let err = run_step(&ctx, target).await.expect_err("live record must fail under injected fsync");
-    // Under Model Z (ADR-0065 §4) the cursor's JournalRecord infra failure is
-    // PROJECTED to TerminalError::explicit at the ctx-op boundary; the
-    // journal-record cause survives in the projected detail.
-    assert_eq!(
-        err.kind(),
-        TerminalErrorKind::Explicit,
-        "a journal-record infra failure projects to an Explicit terminal, got {err:?}"
-    );
     assert!(
-        err.detail().contains("journal record failed"),
-        "the failed record surfaces as a journal-record terminal: {:?}",
-        err.detail()
+        run.engine.live_instances().contains(&run.correlation),
+        "the instance must stay live while its step append is retried"
     );
-
-    // The entry is UNOBSERVABLE — no phantom half-written entry persisted.
-    let after_fail = journal.load_journal(&workflow_id).await.expect("load after failed append");
-    assert!(
-        after_fail.is_empty(),
-        "a failed fsync leaves no observable entry (no phantom): {after_fail:?}"
-    );
-
-    // The transport effect is at-least-once by design: the failed
-    // live-path call ALREADY fired its datagram before the append failed
-    // (exactly-once is the replay/resume guarantee, not the within-boot
-    // retry guarantee). Drain that pre-retry fire first.
-    let fires_before_retry = delivered_count(&mut inbox).await;
     assert_eq!(
-        fires_before_retry, 1,
-        "the failed live-path call fired its datagram once before the append failed \
-         (at-least-once transport)"
+        run.second_runs.load(Ordering::SeqCst),
+        0,
+        "the body must not advance past a step whose record is not durable"
     );
-
-    // The cursor did NOT advance: clear the failure and retry through the
-    // SAME cursor handle. If the cursor had wrongly advanced, the retry
-    // would be a REPLAY (cursor past buffer) and would fire ZERO datagrams.
-    // Because the cursor stayed at step 0 and the buffer is empty, the
-    // retry is a LIVE call that fires the effect once more and now records.
-    store.clear_fsync_failure();
-    let retry = run_step(&ctx, target).await.expect("retry after clear records live");
-    assert_eq!(retry, Ok(PAYLOAD.len()), "the retry is a live fire (real byte count)");
+    let rows = overdrive_core::traits::observation_store::ObservationStore::workflow_terminal_rows(
+        run.obs.as_ref(),
+    )
+    .await
+    .expect("rows");
+    assert!(rows.is_empty(), "no terminal row while the step append fails: {rows:?}");
     assert_eq!(
-        delivered_count(&mut inbox).await,
+        delivered_count(&mut run.inbox).await,
         1,
-        "the cursor did not advance — the retry is a LIVE call (fires once), not a replay (0)"
+        "the step's effect fires once; only its append is retried"
+    );
+    let armed = peek_entries(&run.journal, &run.id).await;
+    assert!(
+        terminals(&armed).is_empty(),
+        "no infrastructure terminal is journaled while the append fails: {armed:?}"
     );
 
-    let after_clear = journal.load_journal(&workflow_id).await.expect("load after clear");
-    assert_eq!(after_clear.len(), 1, "exactly one entry recorded after the successful retry");
+    run.journal.clear_fsync_failure();
+    let finished = advance_until(&run.clock, PAST_RETRY_CAP, || {
+        !run.engine.live_instances().contains(&run.correlation)
+    })
+    .await;
+    assert!(finished, "the instance must finish within the retry cap after the heal");
+    run.journal.load_journal(&run.id).await.expect("healthy load after the heal")
+}
+
+/// Contract: a failed step record (landing off: it left nothing) is retried in place. The body
+/// does not advance, nothing durable is added, no row appears, and the effect fires once; after
+/// the heal the two steps are recorded once each and the instance completes. Fault stimulus:
+/// `inject_fsync_failure` right after `start`, then `clear_fsync_failure`. Oracle: live set, row
+/// store, inbox, journal read around the fault. CONTRACT_SHAPE: bounded-change (the instance's
+/// journal, row and claim). RED-real.
+#[tokio::test]
+#[should_panic(expected = "the instance must stay live while its step append is retried")]
+async fn a_failed_step_record_is_retried_in_place_and_the_body_does_not_advance() {
+    let mut run = started_run(SimJournalStore::new()).await;
+
+    let healed = fail_the_first_step_record_then_heal(&mut run).await;
+
+    assert_eq!(run_results(&healed), 2, "each step recorded exactly once: {healed:?}");
+    assert_eq!(terminals(&healed).len(), 1, "one Terminal: {healed:?}");
+    assert_eq!(run.second_runs.load(Ordering::SeqCst), 1);
+    assert_eq!(delivered_count(&mut run.inbox).await, 0, "the healed retry did not re-fire it");
+    let rows = overdrive_core::traits::observation_store::ObservationStore::workflow_terminal_rows(
+        run.obs.as_ref(),
+    )
+    .await
+    .expect("rows");
+    assert_eq!(
+        rows.first().map(|(_, status)| status.clone()),
+        terminals(&healed).first().cloned(),
+        "the row is the journaled Terminal"
+    );
+}
+
+/// GREEN-guard: with no fault the same instance records its two steps in order and completes, so
+/// the armed-phase assertions above fail for the fault, not for the fixture. Oracle: journal,
+/// live set.
+#[tokio::test]
+async fn on_a_healthy_journal_the_instance_records_both_steps_and_completes() {
+    let mut run = started_run(SimJournalStore::new()).await;
+
+    settle().await;
+    let finished = advance_until(&run.clock, TICK * 5, || {
+        !run.engine.live_instances().contains(&run.correlation)
+    })
+    .await;
+
+    assert!(finished, "a healthy instance completes");
+    let entries = run.journal.load_journal(&run.id).await.expect("load");
+    assert_eq!(run_results(&entries), 2);
+    assert_eq!(terminals(&entries).len(), 1);
+    assert_eq!(delivered_count(&mut run.inbox).await, 1, "the effect fired once");
 }

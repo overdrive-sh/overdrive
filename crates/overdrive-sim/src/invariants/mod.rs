@@ -514,14 +514,15 @@ pub enum Invariant {
     /// reusing the GC'd row's id. Closes #148 AC §1.3.
     WorkloadGcResubmitCreatesFresh,
     /// workflow-primitive step 01-07 (ADR-0064 §6, mirroring ADR-0035's
-    /// `WriteThroughOrdering`) — always invariant. Under a
-    /// `SimJournalStore` with an injected fsync-failure on the next
-    /// `append`, the engine's live-path `ctx.call` record FAILS and the
-    /// journal cursor does NOT advance: a subsequent retry is still a LIVE
-    /// call (not a replay), the journal carries no phantom half-written
-    /// entry, and the engine does not suspend acknowledging an unrecorded
-    /// step. fsync-then-suspend is load-bearing (ADR-0066 §4). The
-    /// evaluator body lives in `crate::invariants::evaluators`.
+    /// `WriteThroughOrdering`) — always invariant. While the
+    /// `SimJournalStore`'s fsync failure is armed (landing off), the
+    /// live-path `ctx.run` record is retried in place (ADR-0404): the body
+    /// does not advance past the step (the cursor does not advance), the
+    /// instance keeps its claim, the journal carries no phantom
+    /// half-written entry, no terminal row appears and the step's effect
+    /// fires once; after the heal the instance completes. fsync-then-suspend
+    /// is load-bearing (ADR-0066 §4). The evaluator body lives in
+    /// `crate::invariants::evaluators`.
     WorkflowJournalWriteOrdering,
 
     /// workflow-primitive step 01-07 (ADR-0064 §6; US-WP-3 AC1 / K1) —

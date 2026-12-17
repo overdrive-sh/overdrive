@@ -178,6 +178,24 @@ impl SimVmHostState {
         self.inner.lock().probe_fault = Some(kind);
     }
 
+    /// Clear an armed [`Self::inject_probe_fault`] that no probe consumed, restoring
+    /// [`VmHostState::probe`] to its behaviour before the injection.
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    pub fn clear_probe_fault(&self) {
+        panic!("RED scaffold: SimVmHostState::clear_probe_fault is not implemented (ADR-0394)")
+    }
+
+    /// Empty the kill-scope, discard-artifacts and observe failure queues, restoring the three
+    /// calls to their behaviour before the scripting.
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    pub fn clear_scripted_failures(&self) {
+        panic!(
+            "RED scaffold: SimVmHostState::clear_scripted_failures is not implemented (ADR-0394)"
+        )
+    }
+
     /// Test-only: queue a failure for the next [`VmHostState::kill_scope`]
     /// call (the sim counterpart of a cgroup kill that fails). FIFO: each call
     /// pops the front entry BEFORE touching the scope table and returns it as

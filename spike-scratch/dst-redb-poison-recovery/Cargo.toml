@@ -1,0 +1,13 @@
+# Throwaway spike (dst-seed-exploration): redb poison / reopen recovery. Not a test, not a gate.
+# Self-contained workspace; touches nothing under crates/. Pins the redb version Cargo.lock uses.
+[package]
+name = "redb-poison"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+redb = "=2.6.3"
+tempfile = "3"
+
+[workspace]

@@ -28,6 +28,9 @@ name = "dst"
 path = "src/bin/dst.rs"
 
 [dependencies]
+# `JournalRetryEnv.shutdown` (ADR-0404 pin U-23) is a `CancellationToken`; the raw-context
+# evaluators build one.
+tokio-util.workspace = true
 # `test-utils` exposes `overdrive_core::testing::workflow::ProvisionRecord`,
 # the canonical slice-01 reference workflow the `cargo dst`
 # `ReplayEquivalenceProvisionRecord` / `WorkflowJournalWriteOrdering` /
@@ -57,6 +60,8 @@ tokio-stream.workspace   = true
 # `CAP_NET_ADMIN`, `ENOPROTOOPT` = kernel without `IP_TRANSPARENT`).
 libc.workspace           = true
 rand.workspace           = true
+# `SimJournalStore` landing draw: a named, stable algorithm (ADR-0392).
+rand_chacha.workspace    = true
 # `SimVolumeBacking` derives the volume's device name from the workload id (ADR-0312).
 sha2.workspace           = true
 hex.workspace            = true
@@ -135,7 +140,6 @@ base64.workspace = true
 toml.workspace = true
 # Crafter adds turmoil, proptest, and overdrive-store-local here during DELIVER.
 tokio    = { workspace = true }
-tokio-util.workspace = true
 futures.workspace = true
 proptest.workspace = true
 # `test-utils` exposes the trait-conformance harness at

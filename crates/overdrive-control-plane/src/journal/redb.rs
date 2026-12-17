@@ -85,6 +85,20 @@ pub struct RedbJournalStore {
 }
 
 impl RedbJournalStore {
+    /// Construct over a storage-backend factory (ADR-0406). `open_with` calls the
+    /// factory for the first open and again for every lazy reopen; production
+    /// `open(path)` is `open_with` over redb's `FileBackend`.
+    ///
+    /// SCAFFOLD (DISTILL): not implemented until DELIVER.
+    #[allow(dead_code, clippy::missing_const_for_fn, clippy::needless_pass_by_value)]
+    pub(crate) fn open_with<B: redb::StorageBackend>(
+        open_backend: impl Fn() -> std::io::Result<B> + Send + Sync + 'static,
+    ) -> std::result::Result<Self, JournalStoreError> {
+        // SCAFFOLD: true
+        let _ = open_backend;
+        panic!("RED scaffold: RedbJournalStore::open_with is not implemented");
+    }
+
     /// Construct over the shared `Arc<Database>` — the SAME handle /
     /// redb file the `RedbViewStore` uses (ADR-0066 §1). The composition
     /// root (step 01-05) opens the database once and hands an

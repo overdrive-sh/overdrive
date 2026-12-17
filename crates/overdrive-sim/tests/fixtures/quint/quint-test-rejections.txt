@@ -1,0 +1,26 @@
+
+  m
+    ok trace_1 passed 1 test(s)
+    1) trace_2 failed after 1 test(s)
+    2) trace_3 failed after 1 test(s)
+
+  1 passing (25ms)
+  2 failed
+
+  1) trace_2:
+       Error [QNT508]: Expect condition does not hold true
+        at /private/tmp/qt/m.qnt:6:17
+        6:   run trace_2 = init.then(Inc).expect(x == 5)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x357975403bf30279 --match=trace_2 to repeat.
+  2) trace_3:
+       Error [QNT508]: Cannot continue to "expect"
+        at /private/tmp/qt/m.qnt:7:17
+        7:   run trace_3 = init.then(Inc).then(Inc).then(Inc).expect(x == 3)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0xf2868510558314d2 --match=trace_3 to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 m.qnt
+error: Tests failed

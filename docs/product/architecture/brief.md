@@ -2785,9 +2785,9 @@ See the C4 component diagram below; the short form:
   The workspace builds with `--cfg tokio_unstable` through
   `target.'cfg(unix)'.rustflags` in `.cargo/config.toml`, and DST seeds tokio's
   runtime RNG from the schedule stream
-  ([ADR-0381](adr-0381-dst-seeds-the-tokio-runtime-rng-from-the-schedule-stream-and-the-workspace-builds-with-tokio-unstable.md)).
+  ([ADR-0391](adr-0391-dst-seeds-the-tokio-runtime-rng-from-the-schedule-stream-and-the-workspace-builds-with-tokio-unstable.md)).
   It sweeps seeds from a printed sweep root seed
-  ([ADR-0387](adr-0387-cargo-dst-sweeps-seeds-derived-from-a-printed-sweep-root-seed-in-parallel.md),
+  ([ADR-0397](adr-0397-cargo-dst-sweeps-seeds-derived-from-a-printed-sweep-root-seed-in-parallel.md),
   amending ADR-0006).
 - `overdrive-sim` depends on `overdrive-core`; it owns the `Sim*` adapters
   (`SimClock`, `SimTransport`, `SimEntropy`, `SimDataplane`, `SimDriver`,
@@ -2795,34 +2795,51 @@ See the C4 component diagram below; the short form:
 - Each scenario runs on an own seeded timeline driver over a paused-clock
   `current_thread` runtime, with only `Sim*` adapters at the ports and no real
   time or real I/O
-  ([ADR-0380](adr-0380-dst-scenarios-run-on-an-own-seeded-timeline-driver-over-a-paused-clock-with-no-real-time-or-real-io.md)).
+  ([ADR-0390](adr-0390-dst-scenarios-run-on-an-own-seeded-timeline-driver-over-a-paused-clock-with-no-real-time-or-real-io.md)).
   One root seed yields per-scenario schedule, fault, workload and id streams
-  ([ADR-0382](adr-0382-dst-randomness-comes-from-label-derived-seed-streams-one-per-scenario-and-purpose.md)).
+  ([ADR-0392](adr-0392-dst-randomness-comes-from-label-derived-seed-streams-one-per-scenario-and-purpose.md)).
 - The catalogue holds only scenarios with a schedule; static checks live in
   their owning crates
-  ([ADR-0383](adr-0383-the-dst-catalogue-holds-only-scenarios-with-a-schedule-and-static-checks-move-to-their-owning-crates.md)).
+  ([ADR-0393](adr-0393-the-dst-catalogue-holds-only-scenarios-with-a-schedule-and-static-checks-move-to-their-owning-crates.md)).
   Each seed swarm-picks fault classes, heals, and must satisfy liveness within
   a bound
-  ([ADR-0384](adr-0384-each-seed-swarm-picks-its-fault-classes-then-heals-everything-and-liveness-must-hold-within-a-bound.md),
-  gossip hooks [ADR-0385](adr-0385-the-sim-observation-gossip-router-gains-message-loss-reorder-and-node-stall-hooks.md)).
+  ([ADR-0394](adr-0394-each-seed-swarm-picks-its-fault-classes-then-heals-everything-and-liveness-must-hold-within-a-bound.md),
+  gossip hooks [ADR-0395](adr-0395-the-sim-observation-gossip-router-gains-message-loss-reorder-and-node-stall-hooks.md)).
 - Invariants live in `overdrive-sim::invariants::Invariant` (an enum). The
   enum name IS the canonical invariant name; `--only <NAME>` resolves to an
   enum variant via `FromStr`. This prevents printed-vs-flag name drift (the
   `shared-artifacts-registry` `invariant_name` HIGH risk).
 - Every scenario emits an ordered trace; its digests are twin-checked and
   sensitivity-checked
-  ([ADR-0386](adr-0386-every-scenario-emits-an-ordered-trace-whose-digest-is-twin-checked-and-sweep-checked-for-seed-sensitivity.md)).
+  ([ADR-0396](adr-0396-every-scenario-emits-an-ordered-trace-whose-digest-is-twin-checked-and-sweep-checked-for-seed-sensitivity.md)).
   A failing seed becomes a self-contained typed schedule file, shrunk, and a
   promoted file joins the replayed corpus
-  ([ADR-0388](adr-0388-a-failing-seed-becomes-a-typed-schedule-file-and-a-promoted-file-becomes-a-regression-scenario.md),
-  [ADR-0389](adr-0389-a-failing-schedule-is-shrunk-by-greedy-step-removal-before-it-is-written.md)).
+  ([ADR-0398](adr-0398-a-failing-seed-becomes-a-typed-schedule-file-and-a-promoted-file-becomes-a-regression-scenario.md),
+  [ADR-0399](adr-0399-a-failing-schedule-is-shrunk-by-greedy-step-removal-before-it-is-written.md)).
 - Traces of scenarios whose owner has a Quint spec are validated against it by
   the `dst` binary
-  ([ADR-0391](adr-0391-dst-traces-of-spec-covered-scenarios-are-validated-against-their-quint-spec-through-generated-runs.md),
-  [ADR-0392](adr-0392-the-dst-binary-runs-quint-itself-and-no-test-ever-does.md)).
+  ([ADR-0401](adr-0401-dst-traces-of-spec-covered-scenarios-are-validated-against-their-quint-spec-through-generated-runs.md),
+  [ADR-0402](adr-0402-the-dst-binary-runs-quint-itself-and-no-test-ever-does.md)).
+- A workflow's terminal observation row is published only from a `Terminal`
+  already durable in its journal, so a reported terminal never changes (found
+  by the workflow DST scenarios)
+  ([ADR-0403](adr-0403-a-workflow-terminal-row-is-published-only-from-a-terminal-entry-that-is-durable-in-the-journal.md)).
+- A failed journal append or read of a workflow instance is retried in place; the
+  workflow body never observes an infrastructure persistence error (amends
+  ADR-0065)
+  ([ADR-0404](adr-0404-a-failed-journal-append-or-read-is-retried-in-place-and-the-workflow-body-never-observes-an-infrastructure-persistence-error.md)).
+- `WorkflowEngine::start` takes the instance claim before it loads the journal
+  ([ADR-0405](adr-0405-start-takes-the-instance-claim-before-it-loads-the-journal.md)).
+- The redb journal adapter recovers from a failed storage call by dropping its
+  database and reopening it lazily on the next call
+  ([ADR-0406](adr-0406-the-redb-journal-adapter-recovers-from-a-failed-storage-call-by-dropping-its-database-and-reopening-it-lazily.md)).
+- The engine's retry of a journal append that may have committed is idempotent:
+  it reloads the journal and compares its length with the entries it has
+  written
+  ([ADR-0407](adr-0407-a-retried-journal-append-is-idempotent-by-the-length-of-the-reloaded-journal.md)).
 - Pre-push is the per-push gate; the CI `dst` job runs the same command on
   dispatch; a scheduled nightly job runs a long sweep
-  ([ADR-0390](adr-0390-pre-push-is-the-per-push-dst-gate-the-ci-dst-job-runs-it-on-dispatch-and-a-scheduled-nightly-job-runs-a-long-sweep.md)).
+  ([ADR-0400](adr-0400-pre-push-is-the-per-push-dst-gate-the-ci-dst-job-runs-it-on-dispatch-and-a-scheduled-nightly-job-runs-a-long-sweep.md)).
 - Seed is printed on every run; failure output prints invariant name, seed,
   tick, host, and a reproduction command (matching the US-06 AC). Interface
   contracts: `docs/feature/dst-seed-exploration/feature-delta.md`.

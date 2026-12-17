@@ -102,6 +102,21 @@ mod acceptance {
     // live_map_bounded.rs`.
     mod sim_driver_live_map_bounded;
 
+    // dst-seed-exploration DISTILL — seeded timeline exploration: the catalogue after the static
+    // checks move, seed streams and the schedule file, replay and determinism, the corpus guard,
+    // the sim fault hooks, `SimClock` epoch, and the build contract. RED scaffolds are
+    // `#[should_panic(expected = ..)]`; see
+    // `docs/feature/dst-seed-exploration/distill/test-scenarios.md`.
+    mod dst_catalogue;
+    mod dst_corpus;
+    mod dst_replay;
+    mod dst_schedule;
+    mod dst_sim_clock;
+    mod dst_sim_hooks;
+    mod dst_support;
+    mod dst_workflow_terminal;
+    mod workflow_fault_support;
+
     // Step 04-05 — Reconciler-primitive DST invariants.
     mod reconciler_invariants_pass;
     // guest-stack-transparent-mtls-intercept BTR-1 — fixed-seed catalogue pin

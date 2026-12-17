@@ -66,7 +66,7 @@ reaches tokio and overdrive-sim (global per build, as the ADR says). Not measure
   WITHOUT the cfg and the binary refuses to start. (Read from source; the refusals were not run, since a hook blocked piping the metal output.)
   Only `bash spike-scratch/<dir>/<name>.sh` bypasses it, and only for spikes (this spike ran that way).
 
-## Constraints that change ADR-0381
+## Constraints that change ADR-0391
 
 1. Replace "`--config build.rustflags`" with `--config "target.'cfg(unix)'.rustflags=['--cfg','tokio_unstable']"`.
 2. The separate target dir is for CI cache key / size, not to protect the default tree.

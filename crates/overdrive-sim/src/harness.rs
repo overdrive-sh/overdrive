@@ -92,6 +92,13 @@ pub struct InvariantResult {
     pub host: String,
     /// Optional cause description on failure.
     pub cause: Option<String>,
+    /// Full trace digest (ADR-0396). SCAFFOLD: every result carries the zero digest until
+    /// DELIVER records traces; the pinned shape is in the feature-delta.
+    pub trace_digest: crate::TraceDigest,
+    /// Semantic digest — scenario events plus the final-state event only (ADR-0396).
+    pub semantic_digest: crate::TraceDigest,
+    /// Raw effects for Quint trace validation; `Some` only for validated scenarios (ADR-0401).
+    pub spec_trace: Option<crate::SpecTrace>,
 }
 
 /// A single reported failure, suitable for the JSON summary.
@@ -305,6 +312,24 @@ impl Harness {
         Ok(RunReport { seed, invariants, wall_clock: started.elapsed(), failures })
     }
 
+    /// The schedule the seed plans for one scenario. Pure: no I/O, no clock (ADR-0390, ADR-0392).
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`; the shape is pinned in the
+    /// feature-delta § "Timeline driver and scenario semantics".
+    #[must_use]
+    pub fn plan(seed: crate::RootSeed, invariant: Invariant) -> crate::ScheduleFile {
+        let _ = (seed, invariant);
+        panic!("RED scaffold: Harness::plan is not implemented (ADR-0390, ADR-0392)")
+    }
+
+    /// Execute one stored schedule (no planning). Never spawns Quint.
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
+    pub fn replay(file: &crate::ScheduleFile) -> Result<RunReport, HarnessError> {
+        let _ = file;
+        panic!("RED scaffold: Harness::replay is not implemented (ADR-0390, ADR-0398)")
+    }
+
     fn catalogue(&self) -> Vec<Invariant> {
         self.only.map_or_else(|| Invariant::ALL.to_vec(), |only| vec![only])
     }
@@ -387,6 +412,9 @@ impl Harness {
                 tick: DEFAULT_TICK_BUDGET,
                 host: "cluster".to_owned(),
                 cause: Some("harness booted zero hosts — composition bug".to_owned()),
+                trace_digest: crate::TraceDigest::default(),
+                semantic_digest: crate::TraceDigest::default(),
+                spec_trace: None,
             };
         };
 
@@ -1098,6 +1126,9 @@ mod tests {
                 tick: 42,
                 host: "host-1".to_owned(),
                 cause: Some("synthetic".to_owned()),
+                trace_digest: crate::TraceDigest::default(),
+                semantic_digest: crate::TraceDigest::default(),
+                spec_trace: None,
             }],
             wall_clock: Duration::ZERO,
             failures: vec![fail.clone()],

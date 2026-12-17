@@ -11,7 +11,9 @@ flipped to `!std::error::Error`) and Gap 2 (a per-`ctx.run` `RunRetryPolicy`).
 See § "Amendment (2026-06-07) — ctx-op error surface (Model Z) + Restate-parity
 step-error union and per-run retry policy" and the corrected § 2 / § 4. The
 Gap-1 step-error and Gap-2 per-run-policy surfaces are accepted-but-not-yet-
-implemented (the crafter lands them to this ratified contract). Decision-makers:
+implemented (the crafter lands them to this ratified contract). **Amended 2026-12**: terminal
+publication and in-place retry of journal appends and reads (ADR-0403,
+ADR-0404, ADR-0405); see the last Amendment section. Decision-makers:
 Morgan (proposing). Tags: phase-1, workflow-primitive, application-arch,
 durable-execution, result-error-model, restate-parity, dst.
 
@@ -931,6 +933,18 @@ mid-implementation. If the
 crafter finds the journal-schema change genuinely warrants its own slice, that
 is a blocker to surface to the user for approval — never a unilateral split.
 
+## Amendment (2026-12) — the terminal is published from the durable journal; infrastructure persistence errors never reach the body (ADR-0403, ADR-0404, ADR-0405)
+
+**Old contract (operative).** § 3 defines the projection written to the `workflow_terminal` row and the journal `Terminal` command, and states no order between the two writes. The engine as built appends the `Terminal`, logs a failed append, and writes the row regardless; after a restart (the row index is process-local) a journal with no `Terminal` is re-driven and the new outcome can replace the one already published. Amendment 2026-06-07 point 4 projects an infrastructure `WorkflowCtxError` raised inside a ctx await-op, including `JournalRecord` (a failed journal append of the op's result), to `TerminalError::explicit`; § 4 lists it among the terminal outcomes. A failed `RetryAttempted` append and a failed journal reload on re-drive ("journal reload failed on re-drive") end the instance as `Failed { Explicit }`. A transient fault of the node's own disk therefore becomes a permanent, journaled `Failed` outcome.
+
+**Amended contract.**
+
+- The row is written only from a `Terminal` that is durable in the instance's journal, and a journal that holds a `Terminal` is never re-driven (ADR-0403). `start` takes the claim before it loads the journal (ADR-0405). The published terminal of an instance never changes.
+- A failed journal append of an entry the engine or `ctx` writes, and a failed journal reload on re-drive, is retried in place, holding the claim, and the body never observes an infrastructure persistence error (ADR-0404). Only a deterministic never-succeed error is projected to `TerminalError::explicit`. Point 4 is amended to that extent: `WorkflowCtxError::JournalRecord` means exactly that deterministic case, and an infrastructure failure produces no `WorkflowCtxError`. The other kinds in point 4 and the invariant that `TerminalError` is purely terminal are unchanged. A failed `RetryAttempted` append and a retryable reload failure no longer converge to `Failed`; the reload retry consumes none of the § 4 retry budget.
+- The § 3 mapping table and `WorkflowStatus` are unchanged.
+
+**Compatibility and migration.** No persisted or wire format changes. A journal written under the old order is valid under the new one: it holds a `Terminal` (short-circuit, as before) or none (driven as before). The `JournalCursor` and `JournalStore` method signatures are unchanged; their documented error postconditions are narrowed (feature-delta § "Workflow terminal publication"). `WorkflowCtxError` and `WorkflowDriveError` each gain one engine-internal variant, `Halted`, for the shutdown halt. Greenfield single-cut; no migration.
+
 ## Considered alternatives
 
 ### Alternative A — Amend ADR-0064 in place (rejected for the ADR-vs-supersession call)
@@ -1211,3 +1225,8 @@ Alternative D rejects for the budget *location*.)
   attempt only). Step-local in-place retry is the considered-and-rejected
   alternative (would re-architect the durable re-drive model). Both core
   invariants restated as still-true under Gap 1 + Gap 2. Greenfield single-cut.
+- 2026-12 — Amendment: the terminal row is published only from a durable
+  `Terminal`; a failed journal append or reload is retried in place and the body
+  never observes an infrastructure persistence error; amendment 2026-06-07 point
+  4 narrowed to deterministic never-succeed errors (ADR-0403, ADR-0404,
+  ADR-0405). No format or signature change.

@@ -155,6 +155,18 @@ impl SimDataplane {
         self.pending_update_service_failures.lock().push_back(error);
     }
 
+    /// Test-only: empty the queue of failures scripted by
+    /// [`Self::script_update_service_failure`], restoring
+    /// [`Dataplane::update_service`] to its behaviour before the scripting. A failure a call
+    /// already consumed is not restored; an unconsumed one is dropped.
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    pub fn clear_update_service_failures(&self) {
+        panic!(
+            "RED scaffold: SimDataplane::clear_update_service_failures is not implemented (ADR-0394)"
+        )
+    }
+
     /// Record a kernel-side drop event for `class`. Increments the
     /// matching slot in the in-memory counter mirror. Saturates at
     /// `u64::MAX` — counter rollover within a single observation

@@ -152,6 +152,9 @@ fn pass() -> InvariantResult {
         tick: 1,
         host: cluster_host(),
         cause: None,
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 
@@ -162,6 +165,9 @@ fn fail(cause: String) -> InvariantResult {
         tick: 1,
         host: cluster_host(),
         cause: Some(cause),
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 

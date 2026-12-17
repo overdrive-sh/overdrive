@@ -92,6 +92,7 @@ mod integration {
     /// build / test / dev orchestration, NOT a runtime entry point" in
     /// `.claude/rules/development.md` for the layering rationale.
     mod dst_clean_clone_green;
+    mod dst_cli;
     mod dst_harness_smoke;
     mod dst_seeded_reproduction;
 

@@ -46,6 +46,7 @@
 //! just the latest, so `broadcast` is the correct primitive.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -679,6 +680,17 @@ impl SimObservationStore {
         self.inner.pending_alloc_status_rows_failures.lock().push_back(error);
     }
 
+    /// Test-only: discard every queued failure of
+    /// [`inject_alloc_status_rows_failure`](Self::inject_alloc_status_rows_failure) that no read
+    /// consumed, restoring the read to its behaviour before the injection.
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    pub fn clear_alloc_status_rows_failures(&self) {
+        panic!(
+            "RED scaffold: SimObservationStore::clear_alloc_status_rows_failures is not implemented (ADR-0394)"
+        )
+    }
+
     /// Test-only: arm (`true`) or clear (`false`) a sticky failure on the
     /// service-backend row reads, `service_backends_rows` and
     /// `all_service_backends_rows`. While armed each returns
@@ -1068,6 +1080,55 @@ impl SimObservationCluster {
     pub async fn repair(&self, a: &NodeId, b: &NodeId) {
         self.router.repair(a, b);
     }
+
+    /// Withhold up to `messages` of the deliveries pending on the directed link `from -> to`,
+    /// oldest first. Withheld deliveries are never delivered by `advance`. Fewer pending: all
+    /// of them are withheld. (ADR-0395.)
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
+    #[allow(clippy::unused_async)]
+    pub async fn lose_pending(&self, from: &NodeId, to: &NodeId, messages: NonZeroU32) {
+        let _ = (from, to, messages);
+        panic!("RED scaffold: SimObservationCluster::lose_pending is not implemented (ADR-0395)")
+    }
+
+    /// Up to `window` of the deliveries pending on `from -> to` become deliverable in reverse
+    /// enqueue order. (ADR-0395.)
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
+    #[allow(clippy::unused_async)]
+    pub async fn reorder_pending(&self, from: &NodeId, to: &NodeId, window: NonZeroU32) {
+        let _ = (from, to, window);
+        panic!("RED scaffold: SimObservationCluster::reorder_pending is not implemented (ADR-0395)")
+    }
+
+    /// While stalled, `node` applies no incoming and emits no outgoing delivery; traffic stays
+    /// queued in order. Writes the node accepts locally are kept. (ADR-0395.)
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
+    #[allow(clippy::unused_async)]
+    pub async fn stall(&self, node: &NodeId) {
+        let _ = node;
+        panic!("RED scaffold: SimObservationCluster::stall is not implemented (ADR-0395)")
+    }
+
+    /// Undo [`stall`](Self::stall) for `node`. (ADR-0395.)
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
+    #[allow(clippy::unused_async)]
+    pub async fn unstall(&self, node: &NodeId) {
+        let _ = node;
+        panic!("RED scaffold: SimObservationCluster::unstall is not implemented (ADR-0395)")
+    }
+
+    /// Repair every partition, unstall every node, and re-offer every delivery loss withheld,
+    /// in original order, with `deliver_at = now + gossip_delay`. (ADR-0395.)
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
+    #[allow(clippy::unused_async)]
+    pub async fn heal_all(&self) {
+        panic!("RED scaffold: SimObservationCluster::heal_all is not implemented (ADR-0395)")
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1246,9 +1307,10 @@ impl SimObservationClusterBuilder {
             "SimObservationCluster requires at least 2 peers; use \
              SimObservationStore::single_peer for a lone peer"
         );
-        let Some(seed) = self.seed else {
-            panic!("cluster builder requires .seed(_)");
-        };
+        // DISTILL scaffold (dst-seed-exploration, ADR-0392): the seed is dead — DELIVER deletes the
+        // `seed` method and the peer field. Until then it is optional so a cluster is built in
+        // its final shape (no seed).
+        let seed = self.seed.unwrap_or(0);
         let Some(gossip_delay) = self.gossip_delay else {
             panic!("cluster builder requires .gossip_delay(_)");
         };

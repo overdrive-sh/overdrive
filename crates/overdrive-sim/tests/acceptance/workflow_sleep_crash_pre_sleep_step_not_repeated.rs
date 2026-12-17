@@ -32,7 +32,7 @@ use bytes::Bytes;
 
 use overdrive_control_plane::journal::{JournalCommand, JournalStore, LoadedEntry, WorkflowId};
 use overdrive_control_plane::workflow_runtime::{
-    JournalCursorHandle, WorkflowEngine, WorkflowRegistry,
+    JournalCursorHandle, JournalRetryEnv, WorkflowEngine, WorkflowRegistry,
 };
 
 use overdrive_core::id::{ContentHash, CorrelationKey, NodeId};
@@ -48,6 +48,7 @@ use overdrive_sim::adapters::entropy::SimEntropy;
 use overdrive_sim::adapters::journal::SimJournalStore;
 use overdrive_sim::adapters::observation_store::SimObservationStore;
 use overdrive_sim::adapters::transport::{SimInbox, SimTransport};
+use tokio_util::sync::CancellationToken;
 
 use overdrive_testing::placement;
 
@@ -136,6 +137,11 @@ async fn crash_during_sleep(
             Arc::clone(journal),
             workflow_id.clone(),
             Vec::new(),
+            JournalRetryEnv {
+                clock: Arc::new(SimClock::new()),
+                entropy: Arc::new(SimEntropy::new(0x5eed)),
+                shutdown: CancellationToken::new(),
+            },
         ));
         let ctx = WorkflowCtx::new(
             Arc::new(SimClock::new()),

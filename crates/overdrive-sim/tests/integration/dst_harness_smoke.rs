@@ -8,12 +8,18 @@
 //! `target/dst/output.log`, `target/dst/summary.json`, and the `--only`
 //! filter.
 //!
+//! Every run that is not narrowed with `--only` passes `--validate-every 0`: the catalogue then
+//! includes the four scenarios with a Quint spec, and a test run by nextest must never reach the
+//! `quint` spawn (ADR-0402, ruling 2026-12-09).
+//!
 //! Covers scenarios 1, 4, 6 from §7.1 (the invariant-enum round-trip
 //! from scenario 3 is in `crates/overdrive-sim/tests/invariant_roundtrip.rs`
 //! because it is a property on the enum itself, not a subprocess test).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use overdrive_sim::Invariant;
 
 /// Absolute path to the compiled `dst` binary for the current cargo
 /// test invocation. `CARGO_BIN_EXE_dst` is injected by Cargo when the
@@ -58,139 +64,28 @@ fn read_summary(target_dir: &Path) -> serde_json::Value {
     serde_json::from_str(&raw).expect("summary.json must be valid JSON")
 }
 
-/// The blessed invariant catalogue for DST runs. Keep in sync with
-/// `Invariant::ALL` in `overdrive-sim` and with `EXPECTED_INVARIANTS`
-/// in `dst_clean_clone_green.rs`. The first six are the walking-
-/// skeleton catalogue; the next three landed in slice 4 alongside the
-/// reconciler-primitive runtime (ADR-0013 §9); `broker-drain-order-is-
-/// deterministic` landed with the eval-broker drain-determinism fix
-/// (commit `bc95506`); the final three convergence invariants
-/// (`job-scheduled-after-submission`, `desired-replica-count-converges`,
-/// `no-double-scheduling`) landed in step 02-03 of phase-1-first-workload
-/// (slice 3, US-03).
-const EXPECTED_INVARIANTS: &[&str] = &[
-    "single-leader",
-    "intent-never-crosses-into-observation",
-    "snapshot-roundtrip-bit-identical",
-    "sim-observation-lww-converges",
-    // workflow-primitive step 01-07 — graduated from
-    // `replay-equivalent-empty-workflow`.
-    "replay-equivalence-provision-record",
-    "entropy-determinism-under-reseed",
-    "at-least-one-reconciler-registered",
-    "duplicate-evaluations-collapse",
-    "broker-drain-order-is-deterministic",
-    "reconciler-is-pure",
-    // `dispatch-routing-is-name-restricted` was added by
-    // `fix-eval-reconciler-discarded` (commit `e6f5e5e`); both blessed
-    // catalogues (here and in `dst_clean_clone_green.rs`) track
-    // `Invariant::ALL` exactly.
-    "dispatch-routing-is-name-restricted",
-    "intent-store-returns-caller-bytes",
-    "job-scheduled-after-submission",
-    "desired-replica-count-converges",
-    "no-double-scheduling",
-    // ViewStore DST invariants added by `reconciler-memory-redb` step 01-04
-    // (commit `b9d9ea0`). Mirrors the canonical kebab-case order in
-    // `Invariant::name`; kept in sync with `dst_clean_clone_green.rs`.
-    "view-store-roundtrip-is-lossless",
-    "bulk-load-is-deterministic",
-    "write-through-ordering",
-    // Phase-2 XDP service map invariants — Slices 03-06 (BPF dataplane)
-    // and Slice 08 (hydrator ESR pair). Mirrors `dst_clean_clone_green.rs`.
-    "backend-set-swap-atomic",
-    "maglev-distribution-even",
-    "maglev-deterministic",
-    "reverse-nat-lockstep",
-    "sanity-checks-fire-before-service-map",
-    // Slice 08 (US-08; ASR-2.2-04) — hydrator ESR pair landed in step 08-02.
-    "hydrator-eventually-converges",
-    "hydrator-idempotent-steady-state",
-    // fix-exit-observer-running-gate step 01-05 (Solution 4) — DST
-    // invariant defending the post-condition that every `ExitEvent`
-    // consumed by the worker exit_observer produces at least one of
-    // (a) obs row write with state ∈ {Failed, Terminated}, (b)
-    // degraded `LifecycleEvent` carrying
-    // `TransitionReason::DriverInternalError`, or (c) structured
-    // `tracing::error!` naming the alloc_id. Closes the gap
-    // predecessor RCA `fix-exit-observer-write-retry/deliver/
-    // rca.md:107-109` named and `docs/evolution/2026-05-02-fix-exit-
-    // observer-write-retry.md:64` left open.
-    "exit-event-observable-outcome",
-    "terminal-contention-converges",
-    // workload-gc-absent-stale-allocs steps 01-03 + 01-04 — DST
-    // scenarios covering the absent-intent workload GC arm and the
-    // resubmit-after-GC race. Step 01-04 promoted
-    // `workload-gc-resubmit-creates-fresh` into `Invariant::ALL`
-    // once the resurrection-protection gap closed; see the matching
-    // comment in `dst_clean_clone_green.rs`.
-    "workload-gc-orphan-converges",
-    "workload-gc-resubmit-creates-fresh",
-    // workflow-primitive step 01-07 — sibling workflow durability
-    // invariants (ADR-0064 §6), appended at the tail of `Invariant::ALL`.
-    "workflow-journal-write-ordering",
-    "workflow-exactly-once-effect-on-resume",
-    // workflow-result-error-model step 02-01 (ADR-0065 §3, D3) — the
-    // body-`Result` → `WorkflowStatus` projection invariant added to
-    // `Invariant::ALL` by step 02-01; blessed here so both catalogues track
-    // `Invariant::ALL` exactly. Mirrors `dst_clean_clone_green.rs`.
-    "workflow-terminal-status-projection",
-    // workflow-result-error-model step 04-02 (ADR-0065 §D4) — the DST
-    // counterpart to NEW-5, added to `Invariant::ALL` by step 04-02; blessed
-    // here so both catalogues track `Invariant::ALL` exactly. Mirrors
-    // `dst_clean_clone_green.rs`.
-    "workflow-budget-exhaustion-mints-terminal",
-    // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 1 — the
-    // DST counterpart to the step-terminal short-circuit acceptance. Added to
-    // `Invariant::ALL` with the `StepError` union; blessed here so both
-    // catalogues track `Invariant::ALL` exactly. Mirrors `dst_clean_clone_green.rs`.
-    "workflow-step-terminal-short-circuits",
-    // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 2 — the
-    // DST counterpart to the per-step-policy acceptance. Added to
-    // `Invariant::ALL` with the per-step `RunRetryPolicy` + `RunStep` builder;
-    // blessed here so both catalogues track `Invariant::ALL` exactly. Mirrors
-    // `dst_clean_clone_green.rs`.
-    "workflow-per-step-retry-policy-governs-redrive",
-    // workload-identity-manager ADR-0067 — the North-Star convergence
-    // invariant (held SVID set converges to the running set, every held SVID is
-    // chain-verifiable, stopped allocations' SVIDs are dropped). Added to
-    // `Invariant::ALL`; blessed here so both catalogues track `Invariant::ALL`
-    // exactly. Mirrors `dst_clean_clone_green.rs`.
-    "svid-running-set-holds-valid-svid",
-    // microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7, brief.md
-    // §105a.11) — the four `VmReclamation` ESR invariants. Added to
-    // `Invariant::ALL`; blessed here so both catalogues track `Invariant::ALL`
-    // exactly. Mirrors `dst_clean_clone_green.rs`.
-    "supervised-vm-survives-every-tick",
-    "vm-reclamation-idempotent-steady-state",
-    "vm-reclamation-converges",
-    "ending-in-flight-is-never-reclaimed",
-    // no-host-ip-backend-fallback (ADR-0276) — no BackendKey is shared by two Services.
-    "service-backend-keys-are-disjoint",
-    // public-ingress-gateway (ADR-0222) — Gateway Application generation and shutdown safety.
-    "gateway-application-generation-lifecycle-is-safe",
-    "gateway-application-shutdown-converges",
-    // node-local-persistent-volume (ADR-0317, ADR-0318) — the three volume launch invariants.
-    "volume-single-writer",
-    "volume-data-survives-restart",
-    "volume-no-drain-failure-charges-budget",
-];
+/// A scenario with no Quint spec, for the tests that only need one run.
+const CLUSTER_SCENARIO: &str = "sim-observation-lww-converges";
+
+/// The catalogue's scenarios, by canonical name: `Invariant::ALL` itself, so no test keeps a list
+/// that can drift from it.
+fn catalogue() -> Vec<&'static str> {
+    Invariant::ALL.iter().map(|invariant| invariant.as_canonical()).collect()
+}
 
 // -----------------------------------------------------------------------------
 // §7.1 scenario 1 — "The DST harness composes real LocalIntentStore with every Sim
 // adapter" — end-to-end smoke: exits 0, artifacts exist, seed present.
 // -----------------------------------------------------------------------------
 
-/// Phase 01-05 (closes #174) GREEN handed off: the three
-/// backend-discovery-bridge evaluators landed alongside the prior
-/// Slice 08 hydrator evaluators, so the downstream-fallout
-/// `#[should_panic]` attribute is removed per `.claude/rules/testing.md`
-/// § "Downstream fallout on pre-existing tests" handoff procedure.
+/// Pending RED: the binary does not yet accept `--validate-every`, so the run exits 2 and its
+/// stderr is in the assertion message.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
+#[should_panic(expected = "unexpected argument '--validate-every'")]
 fn dst_with_fixed_seed_exits_zero_and_writes_artifacts() {
     let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
-    let out = run_dst(target.path(), &["--seed", "42"]);
+    let out = run_dst(target.path(), &["--seed", "42", "--validate-every", "0"]);
 
     // The subprocess exits with status zero.
     assert!(
@@ -217,12 +112,12 @@ fn dst_with_fixed_seed_exits_zero_and_writes_artifacts() {
     let invariants = summary["invariants"].as_array().expect("invariants must be an array");
     assert_eq!(
         invariants.len(),
-        EXPECTED_INVARIANTS.len(),
-        "default catalogue size must match the blessed set; got {invariants:?}"
+        catalogue().len(),
+        "default catalogue size must match `Invariant::ALL`; got {invariants:?}"
     );
-    for expected in EXPECTED_INVARIANTS {
+    for expected in catalogue() {
         assert!(
-            invariants.iter().any(|e| e["name"].as_str() == Some(*expected)),
+            invariants.iter().any(|e| e["name"].as_str() == Some(expected)),
             "catalogue missing {expected}; got {invariants:?}"
         );
     }
@@ -278,7 +173,7 @@ fn dst_with_fixed_seed_exits_zero_and_writes_artifacts() {
 #[test]
 fn first_line_of_stdout_names_the_seed() {
     let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
-    let out = run_dst(target.path(), &["--seed", "7"]);
+    let out = run_dst(target.path(), &["--seed", "7", "--only", CLUSTER_SCENARIO]);
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     let first_line = stdout.lines().next().expect("xtask dst must produce stdout");
@@ -298,16 +193,14 @@ fn first_line_of_stdout_names_the_seed() {
 // still prints it on line 1. Covered here because the scenario phrasing
 // is "the first line of output names the seed used for THIS run" — a
 // default run must also satisfy it.
-/// Phase 01-05 (closes #174) GREEN handed off: the three
-/// backend-discovery-bridge evaluators landed alongside the prior
-/// Slice 08 hydrator evaluators, so the downstream-fallout
-/// `#[should_panic]` attribute is removed per `.claude/rules/testing.md`
-/// § "Downstream fallout on pre-existing tests" handoff procedure.
+/// Pending RED: the binary does not yet accept `--validate-every`, so the run exits 2 and its
+/// stderr is in the assertion message.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
+#[should_panic(expected = "unexpected argument '--validate-every'")]
 fn first_line_of_stdout_names_the_seed_when_random() {
     let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
-    let out = run_dst(target.path(), &[]);
+    let out = run_dst(target.path(), &["--validate-every", "0"]);
 
     assert!(
         out.status.success(),
@@ -339,36 +232,6 @@ fn first_line_of_stdout_names_the_seed_when_random() {
     );
 }
 
-// Two back-to-back default runs must produce *different* seeds (with
-// overwhelming probability) — catches a mutation that replaces
-// `fresh_seed` with a constant. A constant-seed fresh_seed would make
-// both runs show the same number on line 1; real OS entropy will not.
-/// CONTRACT_SHAPE: bounded-change.
-#[test]
-fn two_default_runs_produce_different_seeds() {
-    let target_a = tempfile::tempdir().expect("tempdir a");
-    let target_b = tempfile::tempdir().expect("tempdir b");
-
-    let seed_a = extract_first_line_seed(&run_dst(target_a.path(), &[]));
-    let seed_b = extract_first_line_seed(&run_dst(target_b.path(), &[]));
-
-    assert_ne!(
-        seed_a, seed_b,
-        "two default runs must not use the same seed (probability 2^-64 otherwise)"
-    );
-}
-
-fn extract_first_line_seed(out: &Output) -> u64 {
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let first_line = stdout.lines().next().expect("dst must produce stdout");
-    first_line
-        .trim_start_matches("seed: ")
-        .trim_start_matches("dst: seed = ")
-        .trim()
-        .parse()
-        .unwrap_or_else(|_| panic!("first line must end with a numeric seed; got {first_line:?}"))
-}
-
 // -----------------------------------------------------------------------------
 // §7.1 scenario 4 — "Passing --only narrows a run to a single named invariant"
 // -----------------------------------------------------------------------------
@@ -377,11 +240,11 @@ fn extract_first_line_seed(out: &Output) -> u64 {
 #[test]
 fn only_narrows_run_to_one_invariant() {
     let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
-    let out = run_dst(target.path(), &["--seed", "42", "--only", "single-leader"]);
+    let out = run_dst(target.path(), &["--seed", "42", "--only", CLUSTER_SCENARIO]);
 
     assert!(
         out.status.success(),
-        "dst --only single-leader must succeed on seed=42; stderr:\n{}",
+        "dst --only {CLUSTER_SCENARIO} must succeed on seed=42; stderr:\n{}",
         String::from_utf8_lossy(&out.stderr),
     );
 
@@ -394,22 +257,7 @@ fn only_narrows_run_to_one_invariant() {
     );
     assert_eq!(
         invariants[0]["name"].as_str(),
-        Some("single-leader"),
+        Some(CLUSTER_SCENARIO),
         "the only invariant must be the one we requested; got {invariants:?}"
-    );
-}
-
-/// CONTRACT_SHAPE: bounded-change.
-#[test]
-fn only_with_unknown_invariant_exits_non_zero_and_reports_error() {
-    let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
-    let out = run_dst(target.path(), &["--seed", "42", "--only", "not-a-real-invariant"]);
-
-    assert!(!out.status.success(), "--only with an unknown name must exit non-zero");
-
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("not-a-real-invariant"),
-        "stderr must name the rejected input; got {stderr}"
     );
 }

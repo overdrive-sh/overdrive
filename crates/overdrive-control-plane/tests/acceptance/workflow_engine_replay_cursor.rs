@@ -27,7 +27,7 @@ use bytes::Bytes;
 use overdrive_control_plane::journal::{
     JournalCommand, JournalNotification, JournalStore, LoadedEntry, WorkflowId,
 };
-use overdrive_control_plane::workflow_runtime::JournalCursorHandle;
+use overdrive_control_plane::workflow_runtime::{JournalCursorHandle, JournalRetryEnv};
 
 use std::sync::Arc as StdArc;
 
@@ -42,6 +42,7 @@ use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::entropy::SimEntropy;
 use overdrive_sim::adapters::journal::SimJournalStore;
 use overdrive_sim::adapters::transport::{SimInbox, SimTransport};
+use tokio_util::sync::CancellationToken;
 
 use overdrive_testing::placement;
 
@@ -102,6 +103,11 @@ async fn ctx_with_buffer(
         Arc::clone(&journal),
         workflow_id.clone(),
         replay_buffer,
+        JournalRetryEnv {
+            clock: Arc::new(SimClock::new()),
+            entropy: Arc::new(SimEntropy::new(0x5eed)),
+            shutdown: CancellationToken::new(),
+        },
     ));
 
     let ctx = WorkflowCtx::new(clock, transport, entropy, cursor);
@@ -292,6 +298,11 @@ fn ctx_only(replay_buffer: Vec<LoadedEntry>) -> (WorkflowCtx, Arc<dyn JournalSto
         Arc::clone(&journal),
         workflow_id.clone(),
         replay_buffer,
+        JournalRetryEnv {
+            clock: Arc::new(SimClock::new()),
+            entropy: Arc::new(SimEntropy::new(0x5eed)),
+            shutdown: CancellationToken::new(),
+        },
     ));
     let ctx = WorkflowCtx::new(clock, transport, entropy, cursor);
     (ctx, journal, workflow_id)
@@ -895,7 +906,16 @@ async fn crash_while_blocked_resume_advances_past_recorded_signal_awaited() {
 async fn poll_signal_with_no_obs_resolves_to_present_empty_value() {
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let workflow_id = WorkflowId::new("wf-poll-signal").expect("valid id");
-    let handle = JournalCursorHandle::new(Arc::clone(&journal), workflow_id, Vec::new());
+    let handle = JournalCursorHandle::new(
+        Arc::clone(&journal),
+        workflow_id,
+        Vec::new(),
+        JournalRetryEnv {
+            clock: Arc::new(SimClock::new()),
+            entropy: Arc::new(SimEntropy::new(0x5eed)),
+            shutdown: CancellationToken::new(),
+        },
+    );
     let key = SignalKey::new("cert-ready").expect("valid signal key");
 
     let polled = handle.poll_signal(&key).await.expect("poll");

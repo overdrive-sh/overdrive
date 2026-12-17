@@ -13,25 +13,27 @@
 //! gives the ascending-step ordering for free, mirroring redb's tuple-key
 //! range-scan shape.
 //!
-//! # Failure injection
+//! # Failure injection (ADR-0404, ADR-0407)
 //!
-//! The `WorkflowJournalWriteOrdering` invariant (ADR-0066 §4 / step
-//! 01-06) asserts that a failed `append` leaves the journal unobservable
-//! — the entry is neither persisted nor returned by a later
-//! `load_journal`. The sim exposes
-//! [`SimJournalStore::inject_fsync_failure`] /
-//! [`SimJournalStore::clear_fsync_failure`] for this; the production
-//! [`RedbJournalStore`] (step 01-04) has no such surface.
+//! [`SimJournalStore::inject_fsync_failure`] arms a sticky fault (until
+//! [`SimJournalStore::clear_fsync_failure`]) that models a failing disk the way
+//! real redb behaves (`spike/findings-redb-poison.md`):
 //!
-//! When the failure flag is set:
-//! - `append` returns `Err(JournalStoreError::FsyncFailed)` WITHOUT
-//!   inserting into the underlying map.
-//! - `probe` returns `Err(ProbeError::WriteFailed)` with the same
-//!   underlying cause.
+//! - every `append` returns the retryable [`JournalStoreError::Io`] (an
+//!   `io::Error` whose message says the fsync failed);
+//! - every `load_journal` returns `Io` too (a poisoned handle cannot read), so a
+//!   `Terminal` that landed is not observable, and so not published, before the
+//!   heal;
+//! - each failing append independently either LANDED (the entry is durable
+//!   exactly as a successful append would store it) or did not. The outcome is
+//!   drawn per failing append from a seeded stream
+//!   (`ChaCha8Rng`, ADR-0392) seeded by
+//!   [`SimJournalStore::with_landing`]; [`SimJournalStore::new`] constructs the
+//!   store with landing off (a failing append never lands, nothing is drawn);
+//! - `probe` refuses with no residue.
 //!
-//! The flag is sticky until [`SimJournalStore::clear_fsync_failure`]
-//! resets it — matching the invariant body which injects, asserts
-//! non-observability, then clears and continues.
+//! `clear_fsync_failure` restores normal appends and loads and keeps entries
+//! that landed.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -39,6 +41,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
+use rand::{Rng as _, SeedableRng as _};
+use rand_chacha::ChaCha8Rng;
 
 use overdrive_control_plane::journal::{
     JournalCommand, JournalStore, JournalStoreError, LoadedEntry, ProbeError, Result as JsResult,
@@ -68,10 +72,15 @@ pub struct SimJournalStore {
 
     /// Sticky fsync-failure injection flag. When set, the next (and every
     /// subsequent) `append` / `probe` call returns
-    /// `Err(JournalStoreError::FsyncFailed)` WITHOUT mutating `storage`,
+    /// `Err(JournalStoreError::Io)` (landing per `landing`),
     /// until `clear_fsync_failure` resets it. Wrapped in
     /// `Arc<AtomicBool>` so cloned references stay coherent across tasks.
     inject_fsync_failure_flag: Arc<AtomicBool>,
+
+    /// Landing draw for failing appends: `None` = landing off (a failing
+    /// append never lands); `Some(rng)` = each failing append lands with
+    /// probability 1/2, drawn from this stream.
+    landing: Mutex<Option<ChaCha8Rng>>,
 }
 
 impl SimJournalStore {
@@ -82,11 +91,29 @@ impl SimJournalStore {
         Self {
             storage: Mutex::new(BTreeMap::new()),
             inject_fsync_failure_flag: Arc::new(AtomicBool::new(false)),
+            landing: Mutex::new(None),
         }
     }
 
+    /// Construct a store whose failing appends may land: each failing append
+    /// independently lands or not, drawn from a seeded `ChaCha8Rng` (ADR-0392) seeded by
+    /// `journal_landing_seed` (the schedule file's `[draws]` key), so a sweep
+    /// exercises both outcomes and a replay reproduces them.
+    #[must_use]
+    pub fn with_landing(journal_landing_seed: u64) -> Self {
+        let store = Self::new();
+        *store.landing.lock() = Some(ChaCha8Rng::seed_from_u64(journal_landing_seed));
+        store
+    }
+
+    fn injected_io(what: &str) -> JournalStoreError {
+        JournalStoreError::Io(std::io::Error::other(format!(
+            "injected fsync failure (SimJournalStore {what})"
+        )))
+    }
+
     /// Arm fsync-failure injection: the next `append` (and `probe`)
-    /// returns `Err(JournalStoreError::FsyncFailed)` WITHOUT persisting,
+    /// returns the retryable `Err(JournalStoreError::Io)`,
     /// until [`clear_fsync_failure`](Self::clear_fsync_failure) resets
     /// it. Used by the `WorkflowJournalWriteOrdering` invariant (step
     /// 01-06) to assert a failed append leaves the journal
@@ -152,9 +179,13 @@ impl JournalStore for SimJournalStore {
         // Injection: fail the append WITHOUT persisting. Per ADR-0066 §4
         // the entry must not become observable when fsync fails.
         if self.inject_fsync_failure_flag.load(Ordering::SeqCst) {
-            return Err(JournalStoreError::FsyncFailed {
-                message: "injected fsync failure (SimJournalStore)".to_string(),
-            });
+            let landed = self.landing.lock().as_mut().is_some_and(|rng| rng.gen_bool(0.5));
+            if landed {
+                let mut storage = self.storage.lock();
+                let step = Self::next_step(&storage, workflow_id);
+                storage.insert((workflow_id.clone(), step), bytes);
+            }
+            return Err(Self::injected_io("append"));
         }
 
         let mut storage = self.storage.lock();
@@ -165,6 +196,11 @@ impl JournalStore for SimJournalStore {
     }
 
     async fn load_journal(&self, workflow_id: &WorkflowId) -> JsResult<Vec<LoadedEntry>> {
+        // A poisoned handle cannot read (spike/findings-redb-poison.md): while an
+        // append fault is armed the load fails retryably, whatever landed.
+        if self.inject_fsync_failure_flag.load(Ordering::SeqCst) {
+            return Err(Self::injected_io("load"));
+        }
         let lo = (workflow_id.clone(), 0u32);
         let hi = (workflow_id.clone(), u32::MAX);
         let storage = self.storage.lock();
@@ -185,11 +221,7 @@ impl JournalStore for SimJournalStore {
         // refuses startup exactly as the real adapter would on a
         // read-only / broken substrate.
         if self.inject_fsync_failure_flag.load(Ordering::SeqCst) {
-            return Err(ProbeError::WriteFailed {
-                source: JournalStoreError::FsyncFailed {
-                    message: "injected fsync failure (SimJournalStore probe)".to_string(),
-                },
-            });
+            return Err(ProbeError::WriteFailed { source: Self::injected_io("probe") });
         }
 
         let probe_id = WorkflowId::new(PROBE_WORKFLOW_ID)
@@ -395,13 +427,15 @@ mod tests {
         store.inject_fsync_failure();
         let err = store.append(&id, &entry).await.expect_err("injected append must fail");
         assert!(
-            matches!(err, JournalStoreError::FsyncFailed { .. }),
-            "injection surfaces as FsyncFailed, got {err:?}"
+            matches!(err, JournalStoreError::Io(_)),
+            "injection surfaces as the retryable Io, got {err:?}"
         );
 
-        // Per ADR-0066 §4: the failed append left NO observable entry.
+        // A failed append with landing off left NO entry (observable after the heal).
+        store.clear_fsync_failure();
         let loaded = store.load_journal(&id).await.expect("load after failed append");
-        assert!(loaded.is_empty(), "a failed append must not be observable in the journal");
+        assert!(loaded.is_empty(), "a failed append with landing off must not be durable");
+        store.inject_fsync_failure();
 
         // After clearing, append succeeds and is observable.
         store.clear_fsync_failure();
@@ -423,14 +457,140 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn probe_under_injected_failure_refuses() {
-        let store = SimJournalStore::new();
+    async fn probe_under_injected_failure_refuses_and_leaves_no_residue() {
+        let store = SimJournalStore::with_landing(7);
+        let id = workflow_id();
+        let kept = run_result("kept-before-the-fault");
+        store.append(&id, &kept).await.expect("a healthy append");
+
         store.inject_fsync_failure();
         let err = store.probe().await.expect_err("probe must fail under injection");
         assert!(
             matches!(err, ProbeError::WriteFailed { .. }),
             "injected probe failure surfaces as WriteFailed, got {err:?}"
         );
+
+        store.clear_fsync_failure();
+        let probe_id = WorkflowId::new(PROBE_WORKFLOW_ID).expect("valid probe id");
+        assert!(
+            store.load_journal(&probe_id).await.expect("load probe id").is_empty(),
+            "a refused probe leaves no sentinel under the probe id"
+        );
+        assert_eq!(
+            store.load_journal(&id).await.expect("load the real instance"),
+            vec![kept],
+            "a refused probe does not touch an instance's journal"
+        );
+    }
+
+    // ----- the failing-disk contract (ADR-0404, ADR-0407) ---------------------------------------
+
+    fn is_retryable_io(err: &JournalStoreError) -> bool {
+        matches!(err, JournalStoreError::Io(_))
+    }
+
+    /// Arm the fault on `store`, attempt `entry` for `id`, clear the fault, and report whether the
+    /// failed append landed: the number of entries the journal then holds for `id`.
+    async fn failing_append_then_stored_len(
+        store: &SimJournalStore,
+        id: &WorkflowId,
+        entry: &LoadedEntry,
+    ) -> usize {
+        store.inject_fsync_failure();
+        let err = store.append(id, entry).await.expect_err("an armed append fails");
+        assert!(is_retryable_io(&err), "the armed append fails with the retryable Io, got {err:?}");
+        store.clear_fsync_failure();
+        store.load_journal(id).await.expect("a healthy load").len()
+    }
+
+    /// The first seed in `0..256` whose first failing append lands (or does not).
+    async fn seed_whose_first_failing_append(lands: bool) -> u64 {
+        let id = workflow_id();
+        let entry = run_result("probe-the-landing-draw");
+        for seed in 0..256_u64 {
+            let landed =
+                failing_append_then_stored_len(&SimJournalStore::with_landing(seed), &id, &entry)
+                    .await
+                    == 1;
+            if landed == lands {
+                return seed;
+            }
+        }
+        panic!("256 seeds must exercise both landing outcomes (lands = {lands})");
+    }
+
+    /// Contract: while the fault is armed `append` and `load_journal` both fail with the
+    /// retryable `Io`, whose message says the fsync failed, for any journal content and whether
+    /// landing is on or off. Oracle: the error kind and message of each call.
+    #[tokio::test]
+    async fn while_the_fault_is_armed_append_and_load_journal_return_the_retryable_io_error() {
+        for store in [SimJournalStore::new(), SimJournalStore::with_landing(11)] {
+            let id = workflow_id();
+            store.append(&id, &run_result("before")).await.expect("healthy append");
+
+            store.inject_fsync_failure();
+            let append = store.append(&id, &run_result("during")).await.expect_err("append fails");
+            let load = store.load_journal(&id).await.expect_err("a poisoned handle cannot read");
+            let unknown = WorkflowId::new("wf-never-started").expect("valid id");
+            let load_unknown =
+                store.load_journal(&unknown).await.expect_err("nor read an empty run");
+
+            for err in [&append, &load, &load_unknown] {
+                assert!(is_retryable_io(err), "the armed fault is the retryable Io, got {err:?}");
+                assert!(
+                    err.to_string().to_lowercase().contains("fsync"),
+                    "the message says the fsync failed: {err}"
+                );
+            }
+        }
+    }
+
+    /// Contract: a landed entry is durable exactly as a successful append would store it, is not
+    /// observable while the fault is armed, is present after `clear_fsync_failure`, and later
+    /// appends follow it in order. Oracle: load results while armed and after the clear, compared
+    /// with a store that appended the same entries healthily.
+    #[tokio::test]
+    async fn a_landed_entry_is_invisible_while_armed_and_present_after_the_clear() {
+        let seed = seed_whose_first_failing_append(true).await;
+        let store = SimJournalStore::with_landing(seed);
+        let id = workflow_id();
+        let landed = run_result("landed-during-the-fault");
+
+        store.inject_fsync_failure();
+        let err = store.append(&id, &landed).await.expect_err("the append fails");
+        assert!(is_retryable_io(&err));
+        assert!(
+            is_retryable_io(&store.load_journal(&id).await.expect_err("armed loads fail")),
+            "a landed entry cannot be observed while the fault is armed"
+        );
+
+        store.clear_fsync_failure();
+        store.append(&id, &run_result("after-the-heal")).await.expect("a healed append");
+
+        let reference = SimJournalStore::new();
+        reference.append(&id, &landed).await.expect("reference append");
+        reference.append(&id, &run_result("after-the-heal")).await.expect("reference append");
+        assert_eq!(
+            store.load_journal(&id).await.expect("healed load"),
+            reference.load_journal(&id).await.expect("reference load"),
+            "the landed entry is stored exactly as a successful append stores it, in order"
+        );
+    }
+
+    /// Contract: a failing append that did not land leaves nothing, and the next append takes the
+    /// first step. Oracle: the journal after the heal.
+    #[tokio::test]
+    async fn a_failing_append_that_did_not_land_leaves_nothing_and_the_next_append_takes_step_zero()
+    {
+        let seed = seed_whose_first_failing_append(false).await;
+        let store = SimJournalStore::with_landing(seed);
+        let id = workflow_id();
+
+        assert_eq!(failing_append_then_stored_len(&store, &id, &run_result("lost")).await, 0);
+
+        let next = run_result("first-real-entry");
+        store.append(&id, &next).await.expect("a healed append");
+        assert_eq!(store.load_journal(&id).await.expect("load"), vec![next]);
     }
 
     #[test]

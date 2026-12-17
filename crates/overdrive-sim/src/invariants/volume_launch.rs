@@ -601,6 +601,9 @@ fn result(name: &str, outcome: Result<(), String>) -> InvariantResult {
             tick: 3,
             host: HOST.to_owned(),
             cause: None,
+            trace_digest: crate::TraceDigest::default(),
+            semantic_digest: crate::TraceDigest::default(),
+            spec_trace: None,
         },
         Err(cause) => InvariantResult {
             name: name.to_owned(),
@@ -608,6 +611,9 @@ fn result(name: &str, outcome: Result<(), String>) -> InvariantResult {
             tick: 3,
             host: HOST.to_owned(),
             cause: Some(cause),
+            trace_digest: crate::TraceDigest::default(),
+            semantic_digest: crate::TraceDigest::default(),
+            spec_trace: None,
         },
     }
 }

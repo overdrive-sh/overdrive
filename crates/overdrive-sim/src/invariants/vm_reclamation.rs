@@ -68,6 +68,9 @@ fn pass(name: &str) -> InvariantResult {
         tick: 1,
         host: NODE_NAME.to_owned(),
         cause: None,
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 
@@ -78,6 +81,9 @@ fn fail(name: &str, cause: String) -> InvariantResult {
         tick: 1,
         host: NODE_NAME.to_owned(),
         cause: Some(cause),
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 

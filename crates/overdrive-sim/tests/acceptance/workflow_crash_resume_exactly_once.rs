@@ -49,7 +49,7 @@ fn has_terminal(run: &[LoadedEntry]) -> bool {
     run.iter().any(|e| matches!(e, LoadedEntry::Command(JournalCommand::Terminal { .. })))
 }
 use overdrive_control_plane::workflow_runtime::{
-    JournalCursorHandle, WorkflowEngine, WorkflowRegistry,
+    JournalCursorHandle, JournalRetryEnv, WorkflowEngine, WorkflowRegistry,
 };
 
 use overdrive_core::id::{ContentHash, CorrelationKey, NodeId};
@@ -65,6 +65,7 @@ use overdrive_sim::adapters::entropy::SimEntropy;
 use overdrive_sim::adapters::journal::SimJournalStore;
 use overdrive_sim::adapters::observation_store::SimObservationStore;
 use overdrive_sim::adapters::transport::{SimInbox, SimTransport};
+use tokio_util::sync::CancellationToken;
 
 use overdrive_testing::placement;
 
@@ -171,6 +172,11 @@ async fn killing_after_step_records_does_not_repeat_the_effect_on_resume() {
             Arc::clone(&journal_b),
             workflow_id.clone(),
             Vec::new(),
+            JournalRetryEnv {
+                clock: Arc::new(SimClock::new()),
+                entropy: Arc::new(SimEntropy::new(0x5eed)),
+                shutdown: CancellationToken::new(),
+            },
         ));
         let ctx = WorkflowCtx::new(
             Arc::new(SimClock::new()),

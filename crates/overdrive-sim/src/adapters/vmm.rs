@@ -282,6 +282,14 @@ impl SimVmm {
         });
     }
 
+    /// Empty the create-fault slot, whichever `inject_*` form armed it, restoring
+    /// [`Vmm::create`] to its behaviour before the injection.
+    ///
+    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
+    pub fn clear_create_failure(&self) {
+        panic!("RED scaffold: SimVmm::clear_create_failure is not implemented (ADR-0394)")
+    }
+
     /// Arm a PERSISTENT [`Vmm::create`] refusal that fails CLOSED because the
     /// host cannot supply the required confinement `control` — the typed
     /// [`VmmError::ConfinementUnavailable`] carrying `detail` verbatim.

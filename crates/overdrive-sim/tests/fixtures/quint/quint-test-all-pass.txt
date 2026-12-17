@@ -1,0 +1,6 @@
+
+  ok
+    ok trace_1 passed 1 test(s)
+    ok trace_2 passed 1 test(s)
+
+  2 passing (10ms)
