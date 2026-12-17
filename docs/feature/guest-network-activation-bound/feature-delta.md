@@ -29,7 +29,7 @@ and node shutdown stall.
 
 | Component | Disposition | Contract shape | Universe | Assertion mechanism |
 |---|---|---|---|---|
-| `GuestNetworkProvisioner::activate` (`guest_network.rs:159`; host owner `:1065`) | Reused unchanged: non-awaiting, ACTPRIORITY1 order (quiesced, then no session, then activate) | bounded-change: the one CID's phase Provisioned to Active | that CID's `CidState.phase` | acceptance `ActivationWithSessionPendingReturnsPendingThenActivates` (existing) |
+| `GuestNetworkProvisioner::activate` (`guest_network.rs:159`; host owner `:1065`) | Reused unchanged: non-awaiting, answered in this order (`overdrive-control-plane/src/guest_network.rs:1065-1104`): `Err` (CID absent, held by another allocation, or Retiring), then quiesced, then already Active, then no session (ACTPRIORITY1: quiesced before no session), then activate | bounded-change: the one CID's phase Provisioned to Active | that CID's `CidState.phase` | acceptance `ActivationWithSessionPendingReturnsPendingThenActivates` (existing) |
 | `GuestNetworkProvisioner::await_activation_ready` | **New** (C-1) | pure read (no mutation, no claim) | none | seeded sim: state before equals state after |
 | `Driver::await_end_observed` | **New** (C-2) | pure read | none | as above |
 | `LaunchSupersession` (`core/traits/driver.rs:306`) | Reused unchanged; new reader (C-3) | pure read | none | existing `SimLaunchSupersession` |
@@ -56,25 +56,47 @@ async fn await_activation_ready(&self, plan: &GuestNetworkPlan);
 Contract (pinned in the trait's rustdoc):
 
 - **Precondition:** none. Total over every allocation, including unknown or Retiring ones.
-- **Postcondition:** resolves at the first instant a call to `activate(plan)` would answer anything other than `ControlSessionPending` or
-  `QuiescenceLatched`: the CID's control session is live **and** admission is not quiesced (to be answered `Activated` next), or the CID is
-  already Active, Retiring, absent or held by another allocation (`activate` returns `Activated` or an `Err`).
-- **One predicate.** `activate`'s refusal and this method's resolution are decided by one predicate function inside each implementer
-  (`activate` calls it to choose a refusal; the wait calls it to decide whether to resolve), in `activate`'s priority order (quiesced first). A
-  divergence is a tight loop in the shim, which has no yield. Each implementer's predicate is private to its own crate and not public surface. A
-  test double answers both from its one scripted `activate` answer.
-- **Level, not edge:** resolves on its first poll, with no scheduler turn, if the predicate already holds. Resolves iff the predicate holds
+- **Postcondition:** resolves iff `activate(plan)` would answer neither `ControlSessionPending` nor `QuiescenceLatched`, evaluated in the order
+  `activate` decides (`overdrive-control-plane/src/guest_network.rs:1065-1104`):
+
+  | `activate`'s case, in order | `activate` answers | The wait |
+  |---|---|---|
+  | CID absent, held by another allocation, or Retiring | `Err` | resolves |
+  | admission quiesced | `QuiescenceLatched` | does not resolve |
+  | CID already Active (and not quiesced) | `Activated` | resolves |
+  | no live control session | `ControlSessionPending` | does not resolve |
+  | otherwise (live session, not quiesced) | `Activated` (the activating call) | resolves |
+- **Level, not edge:** resolves on its first poll, with no scheduler turn, if the postcondition already holds. Resolves iff it holds
   at some instant after the call. A change between the wait's resolution and the next `activate` is possible; `activate` is the authority and the
-  shim re-parks on a refusal.
+  shim re-parks on a refusal. A divergence between the wait and `activate` is a tight loop in the shim, which has no yield; the equivalence above
+  is the contract.
 - **Cancel-safe.** Takes no EXEC claim, mutates nothing, creates no session or CID entry, and does not end on its own: bounding it is the
   caller's duty (C-5). It never returns an error.
-- **Edge cases:** repeated calls and concurrent waiters on one CID each resolve; a launch replacement (`provision` of the same CID under a new
-  launch) is a state change the predicate reads; no lost wake between the predicate read and the registration (the registration precedes the
-  read).
+- **Edge cases:** repeated calls each resolve; a launch replacement (`provision` of the same CID under a new launch) is a state change the wait
+  observes; no lost wake between the owner's read of its state and the waiter's registration (the registration precedes the read). Two
+  concurrent waiters on one CID are not reachable: one attempt runs per allocation inside its convergence lane (ADR-0102), and a restart
+  successor starts only after its predecessor's attempt ended.
 - `activate`'s signature, its non-awaiting contract, `ForwardingActivation` and ACTPRIORITY1 are **unchanged**.
 
-Implementers that must take a position: `HostSharedGuestNetworkOwner`, `SimSharedGuestNetworkOwner`
-(`overdrive-sim/src/adapters/guest_network.rs`), `TestSharedOwner` and the test-local provisioners (every `async fn activate` in the tree).
+**Implementers.** Every `impl GuestNetworkProvisioner` takes a position: the production `HostSharedGuestNetworkOwner` and 13 others (listed
+below). The list comes from:
+
+```
+rg -U -n -o '#\[async_trait[^\]]*\]\s*(pub )?impl\s+(\w+::)*GuestNetworkProvisioner\s+for\s+\w+' crates --glob '*.rs'
+```
+
+(`HostSharedGuestNetworkOwner` carries another attribute between `#[async_trait]` and the `impl` (`guest_network.rs:991-993`), so the command does not match it; it is added by hand and the command lists the other 13.)
+
+- `overdrive-sim/src/adapters/guest_network.rs`: `SimSharedGuestNetworkOwner`
+- `overdrive-sim/tests/`: `integration/netns_density_node_admission.rs` `LeaseLedger`; `integration/netns_density_reclaim.rs` `RecordingOwner`;
+  `acceptance/netns_density_activation_order.rs` `ActivationOwner`; `acceptance/netns_density_retiring_cleanup.rs` `JournalOwner`
+- `overdrive-control-plane/src/`: `guest_network/quint_cid_lease.rs` `HeldProvisioner`; `shared_network_test_ports.rs` `TestSharedOwner`;
+  `vm_reclamation_boot.rs` `RecordingProvisioner`; `quint_node_volume.rs` `PassThroughProvisioner`
+- `overdrive-control-plane/tests/`: `integration/mtls_install_fail_closed.rs` `JournalOwner`; `integration/shared_element_cleanup_failure.rs`
+  `RecordingGuestNetwork`; `acceptance/netns_density_guest_network.rs` `ActivationFaultOwner`; `acceptance/capacity_wait_composition.rs` `Ledger`
+
+A test double's `await_activation_ready` peeks at its scripted `activate` answer without consuming it, and resolves exactly when that answer is
+neither `ControlSessionPending` nor `QuiescenceLatched`.
 
 ### C-2. The VMM-exit input — one new method on `Driver`
 
@@ -97,9 +119,8 @@ Contract (rustdoc on the trait method; **required, no default**, as ADR-0334 req
 - **Independent of the exit-event gate.** Resolving neither requires nor causes `release_for_exit_emission`; it does not take, consume, emit
   or reorder an `ExitEvent`; `status()` is unchanged. The gate-ordering invariants (no `ExitEvent` before the Running row, EXEC after
   intercept-live and after `Active`) are untouched.
-- **Raised first.** For `VmDriver`, the watcher raises the end level immediately after `drain_guest_report` resolves (`vm_driver.rs:2601`),
-  before the beacon `task.await` (`:2607`), before the cgroup OOM read (`:2616`) and before the gate. A slow beacon stop or cgroup read does
-  not delay the attempt's wake.
+- **Raised independent of the gate.** For `VmDriver`, the end level is raised after `drain_guest_report` resolves, independent of the
+  exit-event gate.
 - **Cancel-safe, pure read.** Never errors. For a driver with no separable end observation (a scripted `SimDriver` allocation), the double
   resolves when its scripted exit is raised.
 - It is not `status()` polling and not a read of the exit-event channel (gated, single consumer owned by the exit observer,
@@ -193,6 +214,10 @@ Active; the caller continues), `Withdrawn` (the launch was superseded; no failur
 fail-stop; the node is ending). The two `reason` values of the withheld event are emitted by the helper at its two decision points. The caller
 matches the outcome exhaustively, with no wildcard arm.
 
+`Withdrawn` skips `on_alloc_running` and `release_for_exit_emission` (both run only after `Activated`). The exit-event gate therefore stays
+closed, and the queued stop's `VmDriver::stop` dropping the stashed `gate_sender` (`vm_driver.rs:2156`) lets the exit watcher proceed
+(`Err(RecvError)` on its `gate_receiver.await`), so the watcher is not stranded.
+
 Caller behaviour, per site:
 
 - **`StartAllocation` site:** `Activated` continues; `Withdrawn` publishes the Running transition's lifecycle occurrence (D6) and returns
@@ -250,16 +275,24 @@ Action to driving port:
 
 | Model action | Driving port the handler calls |
 |---|---|
-| `Provision`, `Teardown`, `Release`, `Activate*` (owner's answer) | not stimuli: `provision` is the owner port; `Activate*` are the owner's answers to the shim's own call, produced by the shim, never injected |
+| `Provision` | `GuestNetworkProvisioner::provision` on the production owner |
+| `VmStart` | the `Driver` double's `start` (the VMM becomes up: its end level is unresolved) |
+| `VmStop` | the `Driver` double's scripted VMM end (its `await_end_observed` resolves), plus the existing owner-flows `VmStop` mapping for the owner-side session effect (`guest_network/quint_owner_flows.rs`) |
+| `Teardown` | `GuestNetworkProvisioner::teardown` on the production owner (the model enables it only while no attempt is in progress, so the handler never calls it during an attempt) |
+| `Release` | the pool's `release` (`guest_network.rs:689`) for the allocation |
+| `AttemptTry` (`Activate`, `ActivatePending`, `ActivateQuiesced`, `ActivateRetiring`) | not stimuli: the owner's answers to the shim's own `activate` call, produced by the shim and never injected; the handler polls the attempt future and compares the next state |
 | `AttemptBegin` | spawn the production `activate_guest_network` with the owner, the EXEC gate wiring, a `SimLaunchSupersession`, a `Driver` double and `SimClock` |
-| `AttemptNext`, `AttemptWake`, `AttemptStutter` | no stimulus: the handler polls the attempt future to its next park or end (the shim's own steps); the next state is compared |
+| `AttemptNext`, `AttemptWake` | no stimulus: the handler polls the attempt future to its next park or end (the shim's own steps); the next state is compared |
 | `Quiesce`, `Restore` | `GuestNetworkOwner::quiesce`, `restore` (existing; `quint_quiescence.rs`) |
 | `GuestOpenSession`, `WorkloadOpenSession`, `HostAcceptSession`, `HostReadOpen`, `HostClaimSession`, `HostSessionLoss`, `HostDeadSessionLoss`, `GuestSessionLossObserved` | the existing owner-flows mappings (`guest_network/quint_owner_flows.rs`) |
 | `Supersede` | raise the `SimLaunchSupersession` handed to the shim |
 | `DeadlineFires` | advance `SimClock` by the deadline (the shim's deadline is read from that clock) |
-| VMM exit (`vmUp` false) | the `Driver` double's scripted exit (its `await_end_observed` resolves) |
 
-State projection (every accessor pinned; none reads driver bookkeeping):
+No spec action in `lifeStep` or `attStep` is left to a silent `_` arm: an unmapped action fails the driver naming the action.
+
+State projection (every accessor pinned; none reads driver bookkeeping). `sup` and `vmUp` are **model-only inputs**: the driver itself applies
+the `Supersede` and VMM-exit stimuli, and does not project them back (a projection of a stimulus the driver injected compares the model with
+itself). Only `attView`, `alloc`, `sessLive` and `quiesced` are compared, each through the owner's or the shim's pinned accessor:
 
 | Model variable | Accessor |
 |---|---|
@@ -267,11 +300,9 @@ State projection (every accessor pinned; none reads driver bookkeeping):
 | `sessLive` (`sess`, `gSess`) | the owner's session projection (QPROJ-5, existing) |
 | `quiesced` | the owner's admission/latch projection (`quint_quiescence.rs` `latch`, existing) |
 | `attView` (`none`, `running`, and the end values `Activated`, `Failed:*`, `Withdrawn`) | the attempt future's state: pending future is `running`; resolved value is `Ok(ActivationOutcome::Activated)`, `Err(ShimError::GuestNetwork)`, `Err(ShimError::GuestActivation(..))`, `Ok(ActivationOutcome::Withdrawn)` |
-| `sup` | `LaunchSupersession::is_superseded()` on the signal the shim holds (the port's own accessor) |
-| `vmUp` | the `Driver` double's end level, read through `await_end_observed` polled once (resolved = down) |
-| `dlExp` | model-only (a timer ghost); its consequence is the end cause |
+| `sup`, `vmUp`, `dlExp` | model-only: not projected (`sup` and `vmUp` are applied by the driver as stimuli; `dlExp` is a timer ghost); their consequence is the attempt's end cause, compared through `attView` |
 
-**No `Sim*` internal is read.** `sup` and `vmUp` read the port accessors the shim itself reads, not the double's records; no arbiter exception is invoked.
+No `Sim*` internal and no driver bookkeeping is read by the projection, and no arbiter exception is invoked.
 
 ### [REF] Lifecycle Gate Ownership
 
@@ -292,7 +323,7 @@ State projection (every accessor pinned; none reads driver bookkeeping):
 - **Promise:** every attempt ends in bounded time with `Activated`, a named failure, or `Withdrawn`; the allocation lane is held at most that long.
 - **Affected state:** the activation attempt only (and, for a failure, the allocation's row through the existing fail-closed path).
 - **Failure projection:** § C-6. Unavailable owner state: a refusal then a park. Timeout: `Deadline:*`. Malformed: n/a (typed enums). Duplicate
-  waiters: each resolves. Cancelled: `Withdrawn` is the only cancellation and only at the select. Disconnected guest session: the owner's
+  waiters: not reachable (one attempt per allocation lane, C-1). Cancelled: `Withdrawn` is the only cancellation and only at the select. Disconnected guest session: the owner's
   session returns to pending; the attempt re-parks.
 - **Explicitly unaffected:** READY (reached before the attempt), the Running row (already durable; a failure writes a later `Failed` row,
   `Withdrawn` writes nothing), intercept-live, other allocations' EXEC, `activate`'s non-awaiting contract, ACTPRIORITY1, the exit-event
@@ -309,7 +340,7 @@ State projection (every accessor pinned; none reads driver bookkeeping):
 Specification: `specs/quint/guest-flow-owner/` instance `att`. The ten named runs on `flows_att_a_conf` are the table in C-7; they are the
 runs DISTILL pins with `#[quint_test]`. Hazard: `owner-flows-hazard-att-a-without-deadline` (without the deadline a hung guest parks the attempt
 forever). Assumptions ACT-A1..A6 are discharged: ACT-A1 by ADR-0102 (implemented); ACT-A2 by C-3; **ACT-A3 by C-2**; ACT-A4 by C-4; ACT-A5 by
-D2; ACT-A6 by C-1. Kernel behaviour: **none claimed** (no `vendors/linux` citation is needed; every input is user-space state of the owner, the
+D2; ACT-A6 by C-1 (its postcondition) and the seeded no-lost-wake invariant (Boundary scenarios). Kernel behaviour: **none claimed** (no `vendors/linux` citation is needed; every input is user-space state of the owner, the
 driver or the clock).
 
 ### Boundary scenarios and DISTILL test obligations
@@ -319,21 +350,23 @@ scenario the model sees; the other rows cover what the model abstracts.
 
 | # | Scenario (boundary scenario #) | Stimulus | Oracle |
 |---|---|---|---|
-| T-3 | the three failure causes project typed (2) | session never opens; quiescence never lifted; VMM exit; advance `SimClock` to the deadline where relevant | `matches!` on `ShimError::GuestActivation(..)` variant, never `Display`; Failed row `WorkloadNetnsProvisionFailed` stage `guest_network_activate`; lane released; no `ExitEvent` and no `release_for_exit_emission` call before the failure |
-| T-7 | withdrawn at each call site (2, 4) | raise the supersession signal while parked | start site: no row written, the Running occurrence is published to live subscribers, the queued stop tears down; restart site: the successor's Running occurrence is published before `finish_restart(Ok(()), ..)` runs (predecessor cleanup) (D3, D6) |
+| T-3 | the three failure causes project typed (2) | session never opens; quiescence never lifted; VMM exit; advance `SimClock` to the deadline where relevant | `matches!` on `ShimError::GuestActivation(..)` variant, never `Display`; Failed row `WorkloadNetnsProvisionFailed` stage `guest_network_activate`; lane released; the helper's only calls are `activate` and the two waits, so no `stop` and no `release_for_exit_emission` precede the failure write (the same holds on the `Activated` and `Withdrawn` paths: the helper itself calls neither; the caller's `release_for_exit_emission` follows `Activated` only) |
+| T-7 | withdrawn at each call site (2, 4) | raise the supersession signal while parked | start site: no row written, `on_alloc_running` and `release_for_exit_emission` are not called (the exit-event gate stays closed; `VmDriver::stop` dropping `gate_sender` lets the watcher proceed, C-5), the Running occurrence is published to live subscribers, the queued stop tears down; restart site (same two calls skipped): the successor's Running occurrence is published before `finish_restart(Ok(()), ..)` runs (predecessor cleanup) (D3, D6) |
 | T-7b | fail-stop at the restart site (D3) | the EXEC claim is refused at fail-stop | `FailStopped`; `finish_restart` not run; `cleanup = "abandoned_to_shutdown"` unchanged; no Running occurrence published at either site (D6) |
 | T-8 | unrelated state (3) | other allocation's EXEC and Active; a Service `Stable` | unchanged by this attempt's end |
-| T-10 | precedence ties | supersession, exit and deadline true together; exit and deadline true together; readiness and deadline true together | `Withdrawn`; `VmmExited`; the deadline cause; each resolves on the first poll with no scheduler turn |
+| T-10 | precedence ties (a deterministic unit test of the select's precedence, in `overdrive-control-plane` `src/action_shim/`, no seed) | supersession, VMM end and deadline true together; VMM end and deadline true together; readiness and deadline true together; a VMM that already ended at the step boundary after a refusal | `Withdrawn`; `VmmExited`; the deadline cause; `VmmExited` at the step boundary; each resolves on the first poll with no scheduler turn |
 | T-11 | session loss and reconnect (5) | session lost between the wake and the next `activate` | attempt re-parks; the count of owner calls equals the count of state changes (no spin); the deadline instant is unchanged |
-| T-12 | no lost wake | state change between the owner's predicate read and its waiter registration | the wait resolves |
-| T-14 | the exit read is independent of the gate (real VMM) | a `VmDriver` test boots a real VMM, parks `await_end_observed`, kills the VMM | `await_end_observed` resolves while `status()` still reports `Running`; no `ExitEvent` appears before `release_for_exit_emission`; after the release the `ExitEvent` arrives. Placement: `#[overdrive_test(guest = "cgroup-default")]` (`.claude/rules/testing.md` § "Test placement"); never `native_launcher` |
+| T-14 | the exit read is independent of the gate (real VMM) | a `VmDriver` test boots a real VMM, parks `await_end_observed`, kills the VMM | with the real VMM killed while activation is parked, `await_end_observed` resolves while the exit gate is still closed and no `ExitEvent` has been emitted. Placement: `#[overdrive_test(guest = "cgroup-default")]` (`.claude/rules/testing.md` § "Test placement"); never `native_launcher` |
 | T-15 | a stop during a hung guest (Tier 3) | hung guest, VMM up; `workload stop` issued mid-wait through `serve` + `deploy` (`cargo xtask metal run`) | the stop returns at supersession, not at the deadline |
 | T-16 | Quint conformance | `flows_att_a_conf`: the ten `#[quint_test]` runs of C-7 plus `#[quint_run]` | per C-7 |
 
-Seeded `overdrive-sim` invariants that carry T-10, T-11 and T-12 (catalogue home `crates/overdrive-sim/src/invariants/`, evaluated over the
-composed shim and owner): `assert_eventually!("every activation attempt ends", ..)` (the progress property: each attempt ends in `Activated`, a
-named failure or `Withdrawn` once the deadline's time has passed); `assert_always!("no activate follows a Withdrawn or Failed end", ..)`;
-`assert_always!("owner activate calls do not exceed the count of owner state changes plus one", ..)` (no spin).
+Seeded `overdrive-sim` invariants that carry T-11 and the no-lost-wake property (catalogue home `crates/overdrive-sim/src/invariants/`,
+evaluated over the composed shim and owner): `assert_eventually!("every activation attempt ends", ..)` (the progress property: each attempt ends
+in `Activated`, a named failure or `Withdrawn` once the deadline's time has passed);
+`assert_always!("owner activate calls do not exceed the count of owner state changes plus one", ..)` (no spin);
+`assert_always!("no lost wake", ..)`: an attempt whose owner readiness (the postcondition of C-1, read through the owner's pinned projections)
+became true before `deadline_at`, while no higher-precedence end (supersession, VMM end) held, never ends with a Deadline cause. It is checkable
+from outside the owner with no test seam; C-1's "registration precedes the read" is what it defends.
 
 ### Changed assumptions
 
@@ -357,12 +390,6 @@ Running but no subscriber is told; the stop's Terminated event then arrives from
 unaffected (it is written with the row). *Options:* (a) publish the Running occurrence on `Withdrawn`, then let the stop proceed (the broadcast
 mirrors the durable row; no row or state meaning changes); (b) keep today's behaviour of publishing nothing (live subscribers miss the Running
 event of an allocation that really was Running). *Recommendation:* (a), at both sites; `FailStopped` publishes nothing, since the node is ending.
-
-### Spec follow-up
-
-- S-4 (optional, no check changes): `activatable` is stated for a Provisioned CID; the contract also resolves for Active, Retiring and absent
-  CIDs (unreachable in the model because `Teardown` is disabled during an attempt; a superset in production).
-- README citations of this delta's T-ids follow § "Boundary scenarios": T-6 is merged into T-3 and T-14.
 
 ### [REF] External integrations
 
