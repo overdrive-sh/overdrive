@@ -47,6 +47,7 @@ use axum::http::HeaderMap;
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::traits::clock::Clock;
+use overdrive_core::traits::vmm::VM_BOOT_DEADLINE as ACTIVATION_DEADLINE;
 
 use super::*;
 use crate::action_shim::LifecycleEvent;
@@ -60,9 +61,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-/// The activation deadline the design pins: the same value as the boot
-/// deadline (`VM_BOOT_DEADLINE`, ADR-0380 contract C-4).
-const ACTIVATION_DEADLINE: Duration = Duration::from_secs(30);
 /// Scheduler turns a scenario grants an attempt to reach its next park or end.
 const SETTLE_TURNS: usize = 1_000;
 /// The `SimClock` step before each later tick: past every restart backoff.

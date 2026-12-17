@@ -42,6 +42,7 @@ use std::pin::Pin;
 use std::task::Poll;
 
 use overdrive_core::traits::clock::Clock;
+use overdrive_core::traits::vmm::VM_BOOT_DEADLINE as ACTIVATION_DEADLINE;
 use overdrive_sim::adapters::launch_supersession::SimLaunchSupersession;
 
 use super::*;
@@ -49,9 +50,6 @@ use crate::guest_network::GuestNetworkPlan;
 use overdrive_testing::placement;
 
 placement!(host_pure);
-
-/// The deadline the design pins (`VM_BOOT_DEADLINE`, C-4).
-const ACTIVATION_DEADLINE: Duration = Duration::from_secs(30);
 
 type Attempt<'a> = Pin<Box<dyn Future<Output = Result<ActivationOutcome, ShimError>> + 'a>>;
 

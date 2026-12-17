@@ -174,23 +174,6 @@ impl RecordingVmDriver {
         self.vmm_end_raised.notify_waiters();
     }
 
-    /// The level `Driver::await_end_observed` reports for this double: it
-    /// resolves once the VMM of `handle` ended, on its first poll if it
-    /// already has. The `impl Driver` below forwards the trait method to this
-    /// one (feature
-    /// `guest-network-activation-bound`, contract C-2).
-    async fn end_observed(&self, handle: &AllocationHandle) {
-        loop {
-            let raised = self.vmm_end_raised.notified();
-            tokio::pin!(raised);
-            raised.as_mut().enable();
-            if self.vmm_ended.lock().contains(&handle.alloc) {
-                return;
-            }
-            raised.await;
-        }
-    }
-
     fn running_hooks(&self) -> Vec<AllocationId> {
         self.running_hooks.lock().clone()
     }
@@ -223,8 +206,18 @@ impl RecordingVmDriver {
 
 #[async_trait::async_trait]
 impl Driver for RecordingVmDriver {
+    /// Resolves once the VMM of `handle` ended, on its first poll if it
+    /// already has.
     async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.end_observed(handle).await;
+        loop {
+            let raised = self.vmm_end_raised.notified();
+            tokio::pin!(raised);
+            raised.as_mut().enable();
+            if self.vmm_ended.lock().contains(&handle.alloc) {
+                return;
+            }
+            raised.await;
+        }
     }
 
     fn r#type(&self) -> DriverType {
