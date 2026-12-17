@@ -277,6 +277,9 @@ struct ScriptedStore {
     parked_post: Mutex<Vec<Arc<Park>>>,
     fail_deletes: AtomicBool,
     failed_deletes: AtomicUsize,
+    /// Raised when the process holding this store dies: a request parked at the port goes with
+    /// the process, so it never reaches the inner store and lets its handles go.
+    dead: AtomicBool,
 }
 
 impl ScriptedStore {
@@ -289,22 +292,28 @@ impl ScriptedStore {
             parked_post: Mutex::new(Vec::new()),
             fail_deletes: AtomicBool::new(false),
             failed_deletes: AtomicUsize::new(0),
+            dead: AtomicBool::new(false),
         }
     }
 
-    /// Registers a park in `slot` and waits until the driver releases it.
-    async fn hold(slot: &Mutex<Vec<Arc<Park>>>) {
+    /// Registers a park in `slot` and waits until the driver releases it. Returns `false` when
+    /// the process died while the request was parked.
+    async fn hold(slot: &Mutex<Vec<Arc<Park>>>, dead: &AtomicBool) -> bool {
         let park = Arc::new(Park {
             released: AtomicBool::new(false),
             wake: tokio::sync::Notify::default(),
         });
         slot.lock().push(Arc::clone(&park));
         while !park.released.load(Ordering::SeqCst) {
+            if dead.load(Ordering::SeqCst) {
+                return false;
+            }
             tokio::select! {
                 () = park.wake.notified() => {}
                 () = tokio::time::sleep(Duration::from_millis(1)) => {}
             }
         }
+        true
     }
 
     fn refuses(&self, key: &[u8]) -> bool {
@@ -350,15 +359,18 @@ impl IntentStore for ScriptedStore {
             }
         }
         let guarded = ops.iter().any(|op| matches!(op, TxnOp::Require { .. }));
-        if guarded && self.arm_park.swap(false, Ordering::SeqCst) {
-            Self::hold(&self.parked).await;
+        if guarded
+            && self.arm_park.swap(false, Ordering::SeqCst)
+            && !Self::hold(&self.parked, &self.dead).await
+        {
+            return Err(IntentStoreError::Busy);
         }
         let outcome = self.inner.txn(ops).await;
         if guarded
             && matches!(outcome, Ok(TxnOutcome::Committed))
             && self.arm_post.swap(false, Ordering::SeqCst)
         {
-            Self::hold(&self.parked_post).await;
+            Self::hold(&self.parked_post, &self.dead).await;
         }
         outcome
     }
@@ -1447,15 +1459,27 @@ impl WdDriver {
                 .map_err(|error| production(format!("placeholder intent store: {error}")))?,
         );
         if let Some(process) = self.process.take() {
+            process.intent.dead.store(true, Ordering::SeqCst);
             let Process { server, .. } = process;
             let _residue = self.rt.block_on(server.kill_for_test());
         }
         // The process released the node's file with its handles: read it through a fresh handle.
+        // The aborted connection tasks drop their handler futures (and with them the process's
+        // store handles) only when the runtime next polls them, so the runtime is driven until
+        // the dead process has let the file go, within the settle bound.
         if let Some(composed) = &self.composed {
+            let deadline = std::time::Instant::now() + SETTLE_BOUND;
+            let reopened = loop {
+                match IntentStoreAdapter::open(&composed.config().data_dir) {
+                    Ok(adapter) => break Ok(adapter),
+                    Err(error) if std::time::Instant::now() > deadline => break Err(error),
+                    Err(_) => self.pump(),
+                }
+            };
             *self.intent.lock() =
-                Arc::new(IntentStoreAdapter::open(&composed.config().data_dir).map_err(
-                    |error| production(format!("reopen the node's intent store: {error}")),
-                )?);
+                Arc::new(reopened.map_err(|error| {
+                    production(format!("reopen the node's intent store: {error}"))
+                })?);
         }
         Ok(())
     }
@@ -2435,9 +2459,7 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     test = "delete_during_launch_supersedes",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run delete_during_launch_supersedes] step 12 ReclaimBegin: the step did not settle within the settle bound: ReclaimBegin: the planner emits the reclaim and it parks after Begun within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
 }
@@ -2539,9 +2561,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     main = "wd_conf",
     seed = "1"
 )]
-#[should_panic(
-    expected = "[run randomized] step 12 TickComplete: the step did not settle within the settle bound: TickComplete: the head reads Deleted within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }

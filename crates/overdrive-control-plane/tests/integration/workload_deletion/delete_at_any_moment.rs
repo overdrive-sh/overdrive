@@ -47,9 +47,6 @@ async fn assert_nothing_live(node: &Node, id: &str, what: &str) {
 ///      workload is eventually reported deleted without further action.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn a_delete_during_an_in_flight_launch_supersedes_the_launch() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -81,9 +78,6 @@ async fn a_delete_during_an_in_flight_launch_supersedes_the_launch() {
 ///      Running, and the workload is reported deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn a_crash_looping_service_is_deleted_and_no_restart_is_placed() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -135,7 +129,6 @@ async fn a_crash_looping_service_is_deleted_and_no_restart_is_placed() {
 ///      happens early, and once the worker can end it the delete completes.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the allocation-ending stage stays remaining")]
 async fn a_delete_waits_for_the_worker_to_end_the_allocation() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -174,9 +167,6 @@ async fn a_delete_waits_for_the_worker_to_end_the_allocation() {
 ///      deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_proceeds() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

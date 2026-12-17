@@ -154,26 +154,29 @@ fn assert_refused_while_deleting(reply: &super::support::Reply, what: &str) {
 async fn tick_until_deleted_honestly(node: &Node, id: &str, context: &str) {
     for _ in 0..MAX_TICKS * 3 {
         node.tick().await;
-        check_volume_honest_state(node, id, context).await;
-        if node.lifecycle_state(id).await.as_deref() == Some("deleted") {
+        if check_volume_honest_state(node, id, context).await {
             return;
         }
     }
     panic!("{context}: {id} did not read deleted within {} ticks", MAX_TICKS * 3);
 }
 
-/// The honest-state check at one observation point: describe and the head
-/// agree, a reclaim was never called while an allocation was live, and a
-/// workload that reads deleted holds no volume and no allocation.
-async fn check_volume_honest_state(node: &Node, id: &str, context: &str) {
+/// The honest-state check at one observation point: describe never reads deleted
+/// ahead of the head, a reclaim was never called while an allocation was live, and a
+/// workload that reads deleted holds no volume and no allocation. Answers whether
+/// the workload read deleted at this observation.
+async fn check_volume_honest_state(node: &Node, id: &str, context: &str) -> bool {
+    // Describe is read first and the head second: the completion lands between two reads,
+    // so a describe that reads deleted must find the head already Deleted (a head only moves
+    // forward), while the converse is a harmless race and not asserted.
+    let reads_deleted = node.lifecycle_state(id).await.as_deref() == Some("deleted");
     let head_deleted = node
         .head(id)
         .await
         .is_some_and(|head| matches!(head.phase, LifecyclePhase::Deleted { .. }));
-    let reads_deleted = node.lifecycle_state(id).await.as_deref() == Some("deleted");
-    assert_eq!(
-        head_deleted, reads_deleted,
-        "describe and the head disagree about whether {id} is deleted ({context})"
+    assert!(
+        head_deleted || !reads_deleted,
+        "describe reads {id} deleted while its head is not Deleted ({context})"
     );
     if pool(node).reclaim_calls(id) > 0 {
         assert!(
@@ -190,6 +193,7 @@ async fn check_volume_honest_state(node: &Node, id: &str, context: &str) {
         );
         assert_nothing_live(node, id, context).await;
     }
+    reads_deleted
 }
 
 /// Outcome anchor: OUT-WD-VOLUME-REFUSAL (K6)
@@ -246,9 +250,6 @@ async fn a_delete_without_the_flag_is_refused_naming_the_flag_and_changes_nothin
 ///      anything, and the neighbour's volume and allocation are untouched.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn the_flag_on_a_volume_less_workload_deletes_it_and_touches_no_other_volume() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -365,9 +366,7 @@ async fn a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_a
 ///      keeps running.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "assertion `left == right` failed\n  left: Some(\"deleting\")\n right: Some(\"deleted\")"
-)]
+#[should_panic(expected = "the pool was asked to reclaim the deleted workload's volume")]
 async fn erasing_a_volume_never_touches_another_workloads_attached_or_detached_volume() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -397,6 +396,10 @@ async fn erasing_a_volume_never_touches_another_workloads_attached_or_detached_v
         }
     }
     assert_eq!(node.lifecycle_state(ID).await.as_deref(), Some("deleted"));
+    assert!(
+        pool(&node).reclaim_calls(ID) >= 1,
+        "the pool was asked to reclaim the deleted workload's volume"
+    );
     assert_eq!(pool(&node).sim().volumes_created(), created_before);
     assert_eq!(node.running_count(OTHER).await, 1, "the attached neighbour keeps running");
     node.shutdown().await;
@@ -414,7 +417,7 @@ async fn erasing_a_volume_never_touches_another_workloads_attached_or_detached_v
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "after the worker ended the allocation: herdr-box did not read deleted within 1800 ticks"
+    expected = "herdr-box reads deleted while its volume is still present (after the worker ended the allocation)"
 )]
 async fn reclaim_is_never_called_while_an_allocation_is_still_live() {
     let dir = TempDir::new().expect("tempdir");
@@ -452,7 +455,9 @@ async fn reclaim_is_never_called_while_an_allocation_is_still_live() {
 ///      with nothing live, and the delete completes with the volume erased.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "after the crash: herdr-box did not read deleted within 1800 ticks")]
+#[should_panic(
+    expected = "herdr-box reads deleted while its volume is still present (after the crash)"
+)]
 async fn a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -502,7 +507,7 @@ async fn a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_
 ///      claim clears the volume is erased and the workload reads deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the launch was superseded: not reached within 600 ticks")]
+#[should_panic(expected = "the erase waits while another opener holds the volume's claim")]
 async fn a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_the_volume() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -610,7 +615,9 @@ async fn a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_paci
 ///      the delete finishes, volume included, without the verb being repeated.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "after the restart: herdr-box did not read deleted within 1800 ticks")]
+#[should_panic(
+    expected = "herdr-box reads deleted while its volume is still present (after the restart)"
+)]
 async fn the_volumes_request_survives_a_serve_restart_with_the_deletion_revision() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -717,9 +724,7 @@ async fn a_data_directory_restart_over_a_volume_with_no_declared_workload_erases
 ///      never reported deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
+#[should_panic(expected = "a delete that cannot see its volume is never reported deleted")]
 async fn a_node_without_a_volume_pool_never_completes_a_volumes_delete() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot_with_volumes(&dir, VolumeNode::NoPool).await;

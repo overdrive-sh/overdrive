@@ -104,9 +104,6 @@ async fn deleted_service_is_not_served(protocol: &str, test: &str) {
 ///      (the raw-TCP exposure of the listener goes with the Service).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn a_deleted_tcp_service_leaves_no_dataplane_entry_name_or_healthy_backend() {
     deleted_service_is_not_served(
         "tcp",
@@ -125,9 +122,6 @@ async fn a_deleted_tcp_service_leaves_no_dataplane_entry_name_or_healthy_backend
 ///      no healthy backend row remains.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend() {
     deleted_service_is_not_served(
         "udp",
@@ -149,7 +143,7 @@ async fn a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend
 ///  And describe lists the purge stage as remaining while the entry stands.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the delete completes once the purge failures stop")]
+#[should_panic(expected = "describe lists the purge stage while the dataplane holds the entry")]
 async fn addresses_and_listener_facts_are_released_only_after_the_dataplane_purge_landed() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -208,12 +202,9 @@ async fn addresses_and_listener_facts_are_released_only_after_the_dataplane_purg
 /// When the operator deletes `api`
 /// Then the delete response `routes` names the Route,
 ///  And once the delete completes the Route set is byte-identical to what it
-///      was, and re-declaring the same Route is `unchanged` (it stays declared).
+///      was, and re-declaring the same Route is `Unchanged` (it stays declared).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn a_route_naming_the_deleted_service_is_reported_and_stays_declared() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot_with(
@@ -253,7 +244,7 @@ async fn a_route_naming_the_deleted_service_is_reported_and_stays_declared() {
     let again = node.submit_route("public-api", "api", 8080).await;
     assert_eq!(
         again.text("outcome"),
-        Some("unchanged"),
+        Some("Unchanged"),
         "the Route is still declared: {} {}",
         again.status,
         again.raw

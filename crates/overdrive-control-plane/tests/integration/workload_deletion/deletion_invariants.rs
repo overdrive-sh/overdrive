@@ -193,7 +193,7 @@ async fn crash_at_each_stage(test: &str) {
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[should_panic(
-    expected = "the restarted node did not finish the delete within 1500 ticks without operator action"
+    expected = "the workload reads deleted (and its id is deployable) while something is still held"
 )]
 async fn a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot() {
     Box::pin(crash_at_each_stage(
@@ -269,9 +269,6 @@ async fn others_universe(
 ///      rows, allocation rows) equals what it was before the delete.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "lifecycle must read deleted once teardown completes: not reached within 600 ticks"
-)]
 async fn deleting_one_workload_touches_nothing_another_workload_owns_at_any_stage() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
