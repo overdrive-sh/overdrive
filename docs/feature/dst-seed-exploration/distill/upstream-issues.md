@@ -4,8 +4,11 @@ Open gaps only. None blocks the first DELIVER step except where stated. Severity
 
 ## Needs a user or architect decision
 
-- **P7 composition-root ordering has no test (G).** ADR-0405 / the delta (P7) require `ServerHandle::shutdown` to call `WorkflowEngine::request_shutdown` after the `convergence` stage and before `emit_drain`. No observable for this exists on the pinned surface: `ServerHandle` exposes no engine accessor, `run_server` builds an empty `WorkflowRegistry` (no instance can be waiting in a retry through `serve`), `request_shutdown` is a panicking scaffold (so a `#[should_panic]` on that panic would go BROKEN once DELIVER implements it), and the only trace of the stages is the `serve.shutdown.stage_begin` / `stage_complete` debug events, which do not name the `request_shutdown` call. The architect must pin an observation (an engine accessor on `ServerHandle`, or a named event for the `request_shutdown` call). Surface to the user; no test was authored and no production API added.
 - **New workspace dependency `rand_chacha 0.3` (P).** Added to the workspace `Cargo.toml` and `crates/overdrive-sim/Cargo.toml` so `SimJournalStore` landing draws use the pinned `ChaCha8Rng` (the lockfile already carried 0.3.1). It needs the user's acknowledgement under design.md § "No unrequested scope".
+
+## Resolved by pin
+
+- **P7 composition-root ordering (G), resolved by pin 2026-12-18 (user approval, option a).** The feature-delta (P7) pins a `workflow_engine` shutdown stage: `serve.shutdown.stage_begin` / `serve.shutdown.stage_complete` with `stage = "workflow_engine"`, between `convergence` stage_complete and `emit_drain` stage_begin, plus a composition-root test asserting the stage-event order. DISTILL authors that test (it can be pending with `#[should_panic]` until DELIVER emits the events); no engine accessor, no new API.
 
 ## Items for DELIVER
 

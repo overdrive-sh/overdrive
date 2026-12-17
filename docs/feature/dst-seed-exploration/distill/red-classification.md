@@ -68,6 +68,7 @@ The substrings of the walking-skeleton, sweep, budget, unknown-scenario and unre
 | `quint_terminal.rs`: `failed_terminal_append_then_restart_keeps_the_terminal`, `failed_terminal_append_retried_after_heal_publishes_the_same_status`, `step_append_failure_parks_the_body_and_retries_in_place`, `duplicate_start_while_the_claim_is_held_is_a_noop` | RED-real | "workflow terminal state diverged on `row`: the model has \"none\", the engine has \"Failed\" (model state TerminalState { journal: \"none\", row: \"none\", live: true }" |
 | `quint_terminal.rs`: `failed_terminal_append_that_committed_is_idempotent_on_retry` | RED-real | same, with `journal: \"Failed\"` |
 | `quint_terminal.rs`: randomized `wt_conf` (seed `0x2a`, 12 steps) | RED-real | "workflow terminal state diverged on `row`: the model has" |
+| `public_ingress_gateway_boot_shutdown.rs::shutdown_stops_the_workflow_engine_between_convergence_and_emit_drain` (layer 3, `guest = "cgroup-default"`) | RED-real | "the shutdown must stop the workflow engine in a workflow_engine stage" (run on metal: today `complete(convergence)` is followed directly by `begin(emit_drain)`) |
 | `quint_terminal.rs`: `happy_path_publishes_after_durable_terminal`, `crash_between_append_and_row_write_republishes_from_journal`, `terminal_in_journal_is_never_redriven` | GREEN-guard | |
 
 The four runs that share one substring cannot be told apart by it: they differ in the model's own state per run, and the engine produces the same wrong `row` for each today. Once DELIVER fixes the engine they diverge from each other.

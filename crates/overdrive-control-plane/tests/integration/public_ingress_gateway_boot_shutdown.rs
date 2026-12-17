@@ -198,6 +198,24 @@ impl EventCollector {
         })
     }
 
+    /// Every shutdown stage event as `begin(<stage>)` / `complete(<stage>)`,
+    /// in emission order.
+    fn shutdown_stage_events(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .expect("event collector lock")
+            .iter()
+            .filter_map(|row| {
+                let edge = match row.name.as_str() {
+                    "serve.shutdown.stage_begin" => "begin",
+                    "serve.shutdown.stage_complete" => "complete",
+                    _ => return None,
+                };
+                row.fields.get("stage").map(|stage| format!("{edge}({stage})"))
+            })
+            .collect()
+    }
+
     /// The `stage` field of every shutdown stage event, in emission order.
     fn shutdown_stages(&self) -> Vec<String> {
         self.0
@@ -365,6 +383,63 @@ async fn a_disabled_gateway_boots_and_shuts_down_exactly_as_before() {
         !collector.shutdown_stages().iter().any(|stage| stage == "gateway"),
         "no gateway shutdown stage runs: {:?}",
         collector.shutdown_stages()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Workflow engine shutdown stage
+// ---------------------------------------------------------------------------
+
+/// A graceful shutdown stops the workflow engine in its own stage, after the
+/// convergence stage completes and before the emit-drain stage begins, so no
+/// action the convergence loop emits can start a workflow task that has not
+/// seen the shutdown signal. The stage is emitted on every shutdown, whether
+/// or not any workflow instance is waiting.
+///
+/// Pending until the shutdown emits the `workflow_engine` stage: today the
+/// convergence stage completes and the emit-drain stage begins with nothing
+/// between them.
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[should_panic(expected = "the shutdown must stop the workflow engine in a workflow_engine stage")]
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+#[serial(cgroup)]
+async fn shutdown_stops_the_workflow_engine_between_convergence_and_emit_drain() {
+    let node = Node::new();
+    let config = node.config();
+    let collector = EventCollector::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(collector.clone()));
+
+    let adapters = super::node_adapters::node_adapters(&config);
+    let handle =
+        overdrive_control_plane::run_server(config, adapters).await.expect("the node boots");
+
+    handle.shutdown(Duration::from_secs(1)).await.expect("graceful shutdown");
+
+    let ordered: Vec<String> = collector
+        .shutdown_stage_events()
+        .into_iter()
+        .filter(|event| {
+            ["convergence", "workflow_engine", "emit_drain"]
+                .iter()
+                .any(|stage| event.ends_with(&format!("({stage})")))
+        })
+        .filter(|event| event != "begin(convergence)")
+        .collect();
+    assert_eq!(
+        ordered,
+        [
+            "complete(convergence)",
+            "begin(workflow_engine)",
+            "complete(workflow_engine)",
+            "begin(emit_drain)",
+            "complete(emit_drain)",
+        ],
+        "the shutdown must stop the workflow engine in a workflow_engine stage between \
+         the convergence and emit_drain stages: {:?}",
+        collector.shutdown_stage_events()
     );
 }
 

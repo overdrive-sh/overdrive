@@ -203,7 +203,7 @@ Pending form: `#[should_panic(expected = ...)]` on a complete body; the substrin
 | `request_shutdown` leaves an instance that is not waiting alone | shutdown with a healthy instance | request_shutdown_leaves_an_instance_that_is_not_waiting_in_a_retry_alone | RED-scaffold |
 | P8: the retry wait is excluded from `max_duration`; the retry consumes no `max_attempts` or `RunRetryPolicy` budget | long outage between attempts | a_long_journal_outage_between_attempts_does_not_exhaust_the_step_budget | RED-real |
 
-The signal-notification append is the same class as the ctx-op append and is not covered separately. The P7 composition-root ordering (`ServerHandle::shutdown` calls `request_shutdown` after `convergence` and before `emit_drain`) has no test: see `upstream-issues.md`.
+The signal-notification append is the same class as the ctx-op append and is not covered separately. The P7 composition-root ordering (`ServerHandle::shutdown` calls `request_shutdown` after `convergence` and before `emit_drain`) is observed through the pinned `workflow_engine` stage events (feature-delta P7); its composition-root test is still to be authored.
 
 ### Claim before load (ADR-0405; CLAIM)
 
@@ -250,6 +250,14 @@ The executable oracle is the real DST surface: the workflow scenarios (#33, #35)
 | a planned fault-then-restart schedule replays with a stable terminal | a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal | RED-scaffold (`Harness::plan`) |
 
 The held-load interleaving cannot be driven through the sim; CLAIM is the only place it is driven.
+
+### Workflow engine shutdown stage (P7; layer 3; `integration-tests` lane)
+
+| Contract | Test | Class |
+|---|---|---|
+| `ServerHandle::shutdown` stops the workflow engine in its own `workflow_engine` stage, after `convergence` completes and before `emit_drain` begins, on every shutdown | `public_ingress_gateway_boot_shutdown.rs::shutdown_stops_the_workflow_engine_between_convergence_and_emit_drain` | RED-real |
+
+Given a node booted in process through `run_server` with the default configuration; When the operator shuts the node down gracefully; Then the `serve.shutdown.*` stage events, restricted to `convergence`, `workflow_engine` and `emit_drain`, read `complete(convergence)`, `begin(workflow_engine)`, `complete(workflow_engine)`, `begin(emit_drain)`, `complete(emit_drain)`. Contract shape: bounded-change. Driving port: `run_server` and `ServerHandle::shutdown`; the oracle is the tracing events named by P7, captured with the file's existing `EventCollector`. Placement: `#[overdrive_test(guest = "cgroup-default")]` with `#[serial(cgroup)]`, as its neighbours. Pending marker: `#[should_panic(expected = "the shutdown must stop the workflow engine in a workflow_engine stage")]` over the complete body; DELIVER removes it when the events are emitted.
 
 ### Quint conformance (`specs/quint/workflow-terminal/`, main `wt_conf`; QC; lane `I`)
 
