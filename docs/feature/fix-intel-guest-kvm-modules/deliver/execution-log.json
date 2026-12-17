@@ -1,0 +1,20 @@
+{
+  "schema_version": "3.0",
+  "feature_id": "fix-intel-guest-kvm-modules",
+  "events": [
+    {
+      "sid": "01-01",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-17T01:29:42Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-17T01:31:10Z"
+    }
+  ]
+}

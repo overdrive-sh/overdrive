@@ -1,0 +1,45 @@
+{
+  "roadmap": {
+    "project_id": "fix-intel-guest-kvm-modules",
+    "created_at": "2026-12-16T00:00:00Z",
+    "total_steps": 1,
+    "phases": 1
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "Guest kit loads the KVM vendor module that matches the CPU",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Select the guest KVM module list from the CPU's vmx/svm flag",
+          "criteria": [
+            "Implement exactly the user-approved fix shape in docs/feature/fix-intel-guest-kvm-modules/deliver/rca.md section 'User decisions': guest_app::KVM_MODULES is replaced by one pure selector keyed on CPU flags (svm -> ccp, irqbypass, kvm, kvm-amd in today's order; vmx -> irqbypass, kvm, kvm-intel; neither -> empty). The constant is deleted, not kept beside the selector. No new types, tooling, test lane or other public surface.",
+            "The three consumers use the selector: guest_suite.rs cgroup_default_module_specs and guest_kit.rs kvm_module_files pass the host's /proc/cpuinfo flags (a host /proc/cpuinfo read failure propagates as an error or panics in test support naming the path, never silently defaults to 'no flags'); bin/guest_peer.rs kvm-probe passes its own in-guest flags, reusing its existing /proc/cpuinfo parse.",
+            "run-with-modules stays fatal on any module load failure (exit 65); kvm-probe keeps its existing refusal tolerance. Do not handle 'both flags present'.",
+            "Regression unit test in the default lane (no integration-tests feature), placed host_pure per .claude/rules/testing.md 'Test placement': svm list ends with kvm-amd and contains ccp; vmx list ends with kvm-intel and contains neither ccp nor kvm-amd; neither flag yields an empty list; kvm precedes the vendor module in both lists. Confirm it fails against the old behaviour for the vmx case (the old list is AMD-only) before the fix is complete.",
+            "Comments and rustdoc that describe the AMD-only list (guest_app.rs, guest_peer.rs:139, guest_suite.rs cgroup_default_module_specs) are corrected to describe the vendor selection.",
+            "Run: cargo xtask metal run -- cargo nextest run -p overdrive-testing -E 'test(/kvm/)' (the new unit test).",
+            "Run: cargo xtask metal run -- cargo xtask guest-kit-prepare, then cargo xtask metal run -- cargo nextest run -p overdrive-cli --features integration-tests -E 'test(cluster_status_against_in_process_server)'. It must pass on the Intel host.",
+            "Run the remaining 'cgroup-default' tests from the bug report on Metal: overdrive-gateway ledger_acceptance and probe_completion_acceptance, overdrive-cli service_kind_vm_workloads detached_service_deploy_forwards_vm_driver_without_parallel_request_shape, overdrive-bench-families smoke_* (vm_lifecycle, mtls_path, dns_responder, guest_flow_forwarding, cgroup_connect_hook). All must pass.",
+            "Run the nested-virtualization guest tests with --features integration-tests,kvm-tests: overdrive-cli nested_virtualization_guest and nested_virtualization_restart. Report the result honestly; an Intel-specific failure that is not caused by the module list is a finding to report, not something to work around.",
+            "Run: cargo xtask metal run -- cargo clippy -p overdrive-testing -p overdrive-cli --all-targets --features integration-tests (fix any warnings in scope). Run cargo xtask metal run -- cargo xtask placement-lint.",
+            "All builds and tests via cargo xtask metal run -- ... in the foreground; never pipe or redirect its output; no Lima. Commit message states that AMD cannot be re-run (only Metal host is Intel) and that the svm branch returns the identical list in the identical order."
+          ],
+          "files_to_modify": [
+            "crates/overdrive-testing/src/guest_app.rs",
+            "crates/overdrive-testing/src/guest_suite.rs",
+            "crates/overdrive-testing/src/guest_kit.rs",
+            "crates/overdrive-testing/bin/guest_peer.rs"
+          ],
+          "test_file": "crates/overdrive-testing/src/guest_app.rs",
+          "scenario_name": "kvm_modules_follow_the_cpu_virtualization_flag"
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "approved",
+    "notes": "Bugfix roadmap; fix shape approved by the user 2026-12-16 (rca.md 'User decisions')."
+  }
+}

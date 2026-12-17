@@ -191,7 +191,7 @@ const NFT_CHAIN_NAT_MODULE_GUEST_PATH: &str = "/lib/overdrive-testing/modules/nf
 const NFT_MASQ_MODULE_GUEST_PATH: &str = "/lib/overdrive-testing/modules/nft_masq.ko";
 const PYTHON_STDLIB_ARCHIVE_GUEST_PATH: &str = "/opt/overdrive-testing/python-stdlib.tar";
 const DATAPLANE_LIB_TESTS_PATH: &str = "/opt/overdrive-testing/dataplane-lib-tests";
-/// The vhost modules a nested guest loads after [`crate::guest_app::KVM_MODULES`].
+/// The vhost modules a nested guest loads after the KVM modules ([`crate::guest_app::kvm_modules`]).
 const NESTED_VHOST_MODULES: &[(&str, &str)] = &[
     ("drivers/vhost/vhost_iotlb", "/lib/overdrive-testing/modules/vhost_iotlb.ko"),
     ("drivers/vhost/vhost", "/lib/overdrive-testing/modules/vhost.ko"),
@@ -243,9 +243,11 @@ const NETNS_VAR_RUN_COMPAT: &str = "set -eu; mkdir -p /var /run/netns; test ! -e
 /// mTLS nft program needs the `nf_tables` core, veth, TLS, and the complete
 /// tproxy / reject / fib expression closure. The guest has no `/lib/modules`,
 /// so nothing autoloads: this is the single definition every attempt stages,
-/// unconditionally for the group.
+/// unconditionally for the group. The KVM modules are the ones the host's CPU
+/// flags select (`kvm-intel` on a `vmx` host, `kvm-amd` and `ccp` on an `svm`
+/// host), because the guest inherits the host's flag.
 fn cgroup_default_module_specs() -> Vec<(&'static str, &'static str)> {
-    let mut specs = crate::guest_app::KVM_MODULES.to_vec();
+    let mut specs = crate::guest_kit::host_kvm_modules().to_vec();
     specs.extend_from_slice(NESTED_VHOST_MODULES);
     specs.extend([
         ("net/netfilter/nfnetlink", NFNETLINK_MODULE_GUEST_PATH),

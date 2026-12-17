@@ -73,7 +73,7 @@ pub mod subcommand {
     /// `kvm-probe`: prints [`super::CPU_FLAGS_LINE_PREFIX`] with the guest's
     /// hardware-virtualization CPU flag (`vmx`, `svm` or `none`), then opens
     /// `/dev/kvm`, reads `KVM_GET_API_VERSION` and creates a VM. Before opening
-    /// `/dev/kvm` it loads [`super::KVM_MODULES`] itself. Prints
+    /// `/dev/kvm` it loads [`super::kvm_modules`] for its own flag itself. Prints
     /// [`super::KVM_PROBE_OK_LINE`] and exits [`super::exit::OK`] when all
     /// three pass; exits [`super::exit::KVM_ABSENT`], [`super::exit::KVM_API`]
     /// or [`super::exit::KVM_CREATE_VM`] at the first that fails. It never
@@ -308,17 +308,39 @@ pub mod exit {
 /// Prefix of the line `kvm-probe` prints first: `cpu-flags=<vmx|svm|none>`.
 pub const CPU_FLAGS_LINE_PREFIX: &str = "cpu-flags=";
 
-/// The KVM modules the workload's own guest kernel needs for `/dev/kvm` (ADR-0364 / ND-6: the
-/// workload owns its guest kernel's KVM; the platform loads nothing), in dependency order, as
-/// `(path under /lib/modules/<release>/kernel without the .ko suffix, path in the guest image)`.
-/// The test image stages them ([`crate::guest_kit::kvm_module_files`]) and `kvm-probe` loads them
-/// itself before opening `/dev/kvm`.
-pub const KVM_MODULES: &[(&str, &str)] = &[
+const KVM_MODULES_SVM: &[(&str, &str)] = &[
     ("drivers/crypto/ccp/ccp", "/lib/overdrive-testing/modules/ccp.ko"),
     ("virt/lib/irqbypass", "/lib/overdrive-testing/modules/irqbypass.ko"),
     ("arch/x86/kvm/kvm", "/lib/overdrive-testing/modules/kvm.ko"),
     ("arch/x86/kvm/kvm-amd", "/lib/overdrive-testing/modules/kvm-amd.ko"),
 ];
+
+const KVM_MODULES_VMX: &[(&str, &str)] = &[
+    ("virt/lib/irqbypass", "/lib/overdrive-testing/modules/irqbypass.ko"),
+    ("arch/x86/kvm/kvm", "/lib/overdrive-testing/modules/kvm.ko"),
+    ("arch/x86/kvm/kvm-intel", "/lib/overdrive-testing/modules/kvm-intel.ko"),
+];
+
+/// The KVM modules the workload's own guest kernel needs for `/dev/kvm` (ADR-0364 / ND-6: the
+/// workload owns its guest kernel's KVM; the platform loads nothing), selected by the CPU's
+/// hardware-virtualization flag the way the kernel's own module alias is (`X86_FEATURE_SVM` for
+/// `kvm-amd`, `X86_FEATURE_VMX` for `kvm-intel`): `svm` selects `ccp` (the PSP driver `kvm-amd`
+/// links against), `irqbypass`, `kvm`, `kvm-amd`; `vmx` selects `irqbypass`, `kvm`, `kvm-intel`;
+/// neither flag selects nothing. `flags` are the tokens of the `/proc/cpuinfo` `flags` line.
+/// Each entry is in dependency order, as `(path under /lib/modules/<release>/kernel without the
+/// `.ko` suffix, path in the guest image)`. The test image stages them
+/// ([`crate::guest_kit::kvm_module_files`]) and `kvm-probe` loads them itself before opening
+/// `/dev/kvm`.
+#[must_use]
+pub fn kvm_modules(flags: &[&str]) -> &'static [(&'static str, &'static str)] {
+    if flags.contains(&"svm") {
+        KVM_MODULES_SVM
+    } else if flags.contains(&"vmx") {
+        KVM_MODULES_VMX
+    } else {
+        &[]
+    }
+}
 
 /// The line `kvm-probe` prints when `/dev/kvm` passed the API and create-VM probe.
 pub const KVM_PROBE_OK_LINE: &str = "kvm-probe: ok";
@@ -1431,6 +1453,28 @@ mod program_return_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names<'a>(modules: &[(&'a str, &str)]) -> Vec<&'a str> {
+        modules.iter().map(|&(path, _)| path.rsplit('/').next().unwrap_or(path)).collect()
+    }
+
+    #[test]
+    fn kvm_modules_follow_the_cpu_virtualization_flag() {
+        let svm = names(kvm_modules(&["fpu", "svm", "sse"]));
+        assert_eq!(svm, ["ccp", "irqbypass", "kvm", "kvm-amd"]);
+
+        let vmx = names(kvm_modules(&["fpu", "vmx", "sse"]));
+        assert_eq!(vmx, ["irqbypass", "kvm", "kvm-intel"]);
+
+        assert!(kvm_modules(&["fpu", "sse"]).is_empty());
+        assert!(kvm_modules(&[]).is_empty());
+
+        for list in [&svm, &vmx] {
+            let kvm = list.iter().position(|m| *m == "kvm");
+            let vendor = list.iter().position(|m| m.starts_with("kvm-"));
+            assert!(kvm < vendor, "kvm must precede the vendor module in {list:?}");
+        }
+    }
 
     #[test]
     fn a_whole_foreign_console_line_between_two_value_lines_is_ignored() {
