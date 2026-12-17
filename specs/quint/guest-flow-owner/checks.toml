@@ -1485,8 +1485,8 @@ backend = "evaluator"
 expect = "holds"
 ci = true
 
-# queued reclaim (2026-12-17): a workload's tick queues the release of its own late holders behind its own action; the
-# dispatch frees those whose scope is absent when it passes its last boundary (StopUnreaped: same step)
+# queued reclaim: a workload's tick queues the release of its own late holders behind its own action; the dispatch frees
+# those whose scope is absent when it passes its last boundary (StopUnreaped: same step)
 [[check]]
 name = "cid-lease-run-stop-unreaped-tick-releases-the-workloads-absent-scope-late-holder"
 spec = "cid_lease.qnt"
@@ -1496,13 +1496,33 @@ backend = "evaluator"
 expect = "holds"
 ci = true
 
-# queued reclaim behind a parked own teardown (conformance seed 0x93c0b9f7): Stop with a present-scope late holder, the scope
-# removed while the dispatch is parked, and the Release that returns the stop's teardown frees the holder
+# queued reclaim behind a parked own teardown: Stop with a present-scope late holder, the scope removed while the dispatch
+# is parked, and the Release that returns the stop's teardown frees the holder
 [[check]]
 name = "cid-lease-run-stop-tick-queued-reclaim-releases-the-late-holder-when-the-own-teardown-returns"
 spec = "cid_lease.qnt"
 main = "lease_conf_ok"
 run = "StopTickQueuedReclaimReleasesTheLateHolderWhenTheOwnTeardownReturns"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+# queued reclaim with the scope already absent at the tick: Stop still frees nothing; the Release that returns its teardown does
+[[check]]
+name = "cid-lease-run-stop-tick-with-an-absent-scope-late-holder-releases-it-only-when-the-own-teardown-returns"
+spec = "cid_lease.qnt"
+main = "lease_conf_ok"
+run = "StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+# one RemoveScope step is the node-wide VmReclamation pass: it removes every empty scope and keeps a populated one
+[[check]]
+name = "cid-lease-run-remove-scope-removes-every-empty-scope-and-keeps-the-populated-one"
+spec = "cid_lease.qnt"
+main = "lease_conf_ok"
+run = "RemoveScopeRemovesEveryEmptyScopeAndKeepsThePopulatedOne"
 backend = "evaluator"
 expect = "holds"
 ci = true
@@ -1843,6 +1863,17 @@ spec = "hazard/cid_lease_hazards.qnt"
 main = "lease_bugRemoveScopeWhilePopulated"
 invariant = "LeaseOutlivesVmm"
 backend = "tlc"
+expect = "violation"
+ci = true
+
+# releaseBeforeOwnBoundary (queued reclaim): the reclaim runs at the tick, before the tick's own action passed its boundary;
+# the run that pins the release to the returned teardown fails
+[[check]]
+name = "cid-lease-hazard-release-before-own-boundary"
+spec = "hazard/cid_lease_hazards.qnt"
+main = "lease_bugReleaseBeforeOwnBoundary"
+run = "StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns"
+backend = "evaluator"
 expect = "violation"
 ci = true
 

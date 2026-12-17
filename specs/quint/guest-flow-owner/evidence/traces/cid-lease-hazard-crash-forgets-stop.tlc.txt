@@ -34,7 +34,7 @@ State 1: <Initial predicate>
      pst |-> "none" ] >>
 /\ lease_bugCrashForgetsStop_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 
-State 2: <lease_bugCrashForgetsStop_cid_lease_Assign line 1523, col 3 to line 1611, col 57 of module lease_bugCrashForgetsStop>
+State 2: <lease_bugCrashForgetsStop_cid_lease_Assign line 1825, col 3 to line 1922, col 60 of module lease_bugCrashForgetsStop>
 /\ lease_bugCrashForgetsStop_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_recorded = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_reclaimed = TRUE
@@ -70,7 +70,7 @@ State 2: <lease_bugCrashForgetsStop_cid_lease_Assign line 1523, col 3 to line 16
      pst |-> "none" ] >>
 /\ lease_bugCrashForgetsStop_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 
-State 3: <lease_bugCrashForgetsStop_cid_lease_Launch line 2053, col 3 to line 2151, col 57 of module lease_bugCrashForgetsStop>
+State 3: <lease_bugCrashForgetsStop_cid_lease_Launch line 2014, col 3 to line 2114, col 60 of module lease_bugCrashForgetsStop>
 /\ lease_bugCrashForgetsStop_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_recorded = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_reclaimed = TRUE
@@ -106,7 +106,7 @@ State 3: <lease_bugCrashForgetsStop_cid_lease_Launch line 2053, col 3 to line 21
      pst |-> "none" ] >>
 /\ lease_bugCrashForgetsStop_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 
-State 4: <lease_bugCrashForgetsStop_cid_lease_Stop line 822, col 3 to line 897, col 57 of module lease_bugCrashForgetsStop>
+State 4: <lease_bugCrashForgetsStop_cid_lease_Stop line 2120, col 3 to line 2204, col 60 of module lease_bugCrashForgetsStop>
 /\ lease_bugCrashForgetsStop_cid_lease_lease = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_recorded = (0 :> 1 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_reclaimed = TRUE
@@ -142,7 +142,7 @@ State 4: <lease_bugCrashForgetsStop_cid_lease_Stop line 822, col 3 to line 897, 
      pst |-> "none" ] >>
 /\ lease_bugCrashForgetsStop_cid_lease_late = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 
-State 5: <lease_bugCrashForgetsStop_cid_lease_Crash line 1786, col 3 to line 1905, col 57 of module lease_bugCrashForgetsStop>
+State 5: <lease_bugCrashForgetsStop_cid_lease_Crash line 1558, col 3 to line 1677, col 57 of module lease_bugCrashForgetsStop>
 /\ lease_bugCrashForgetsStop_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_recorded = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugCrashForgetsStop_cid_lease_reclaimed = FALSE

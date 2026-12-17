@@ -1,0 +1,25 @@
+
+  lease_bugReleaseBeforeOwnBoundary
+    1) lease_bugReleaseBeforeOwnBoundary::cid_lease::StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns failed after 1 test(s)
+
+  1 failed
+
+  1) lease_bugReleaseBeforeOwnBoundary::cid_lease::StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns:
+       Error [QNT508]: Expect condition does not hold true
+        at /home/administrator/overdrive-worktrees/498bb78c4b3771e4e229e1d7c3eae34db6afcfa7ead513fd3f27c557451059a6/specs/quint/guest-flow-owner/cid_lease.qnt:1133:84
+        1133:   run StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns = AssignThenVmmOpensItsOwnDevice
+                                                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        1134:     .then(StopUnreaped(1)).then(Redeploy(1)).then(Assign(1)).then(Launch(1)).then(Reap(0)).then(RemoveScope)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        1135:     .expect(Safety and st(1) == "running" and late.get(0) == 1 and lease.get(0) == 1 and freedBy(0, 1))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        1136:     .then(Stop(1))
+              ^^^^^^^^^^^^^^^^^^
+        1137:     .expect(Safety and st(1) == "retiring" and late.get(0) == 1 and lease.get(0) == 1 and lease.get(1) == 1)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0xa846044e460c5abc --match=lease_bugReleaseBeforeOwnBoundary::cid_lease::StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 /home/administrator/overdrive-worktrees/498bb78c4b3771e4e229e1d7c3eae34db6afcfa7ead513fd3f27c557451059a6/specs/quint/guest-flow-owner/hazard/cid_lease_hazards.qnt
+error: Tests failed

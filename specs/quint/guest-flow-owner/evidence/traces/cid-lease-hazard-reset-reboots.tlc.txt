@@ -34,7 +34,7 @@ State 1: <Initial predicate>
      pred |-> -1,
      pst |-> "none" ] >>
 
-State 2: <lease_bugResetReboots_cid_lease_Assign line 1451, col 3 to line 1535, col 53 of module lease_bugResetReboots>
+State 2: <lease_bugResetReboots_cid_lease_Assign line 1747, col 3 to line 1841, col 56 of module lease_bugResetReboots>
 /\ lease_bugResetReboots_cid_lease_g = [ clash |-> FALSE,
   rebooted |-> FALSE,
   reclaimed |-> FALSE,
@@ -70,7 +70,7 @@ State 2: <lease_bugResetReboots_cid_lease_Assign line 1451, col 3 to line 1535, 
      pred |-> -1,
      pst |-> "none" ] >>
 
-State 3: <lease_bugResetReboots_cid_lease_Launch line 1965, col 3 to line 2060, col 53 of module lease_bugResetReboots>
+State 3: <lease_bugResetReboots_cid_lease_Launch line 1930, col 3 to line 2028, col 56 of module lease_bugResetReboots>
 /\ lease_bugResetReboots_cid_lease_g = [ clash |-> FALSE,
   rebooted |-> FALSE,
   reclaimed |-> FALSE,
@@ -106,7 +106,7 @@ State 3: <lease_bugResetReboots_cid_lease_Launch line 1965, col 3 to line 2060, 
      pred |-> -1,
      pst |-> "none" ] >>
 
-State 4: <lease_bugResetReboots_cid_lease_GuestReset line 1662, col 3 to line 1698, col 53 of module lease_bugResetReboots>
+State 4: <lease_bugResetReboots_cid_lease_GuestReset line 1444, col 3 to line 1480, col 53 of module lease_bugResetReboots>
 /\ lease_bugResetReboots_cid_lease_g = [ clash |-> FALSE,
   rebooted |-> TRUE,
   reclaimed |-> FALSE,

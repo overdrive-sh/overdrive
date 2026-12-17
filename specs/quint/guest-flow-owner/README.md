@@ -568,37 +568,44 @@ allocation with that outcome: the stop completes (the workload is `done`) while 
 stays held, recorded in the model-level map `late` (offset to the workload; a workload can accumulate several, so it is
 not a per-workload field). `Reap(o)` is the process's reap, which frees its device and does not remove the scope.
 
-The queued late-holder reclaim (user ruling 2026-12-17). Every tick of a workload APPENDS `ReclaimAllocationNetwork` for each
-terminal allocation of that workload that still holds a lease, skipping only one owned by another action of the tick and the
-pending-restart owner (`reclaimable_allocations` / `append_reclaim_actions`, `workload_lifecycle.rs:424-500`), after the
-tick's own action(s). The action-shim dispatches a tick's actions in order (`action_shim/mod.rs:1081-1117`), so the tick's own
-action runs to completion first, parking at its own boundaries: the provision (`Assign`, until `Launch`), the placement
-lease's teardown (`Stop`, `AssignRefused`, `Finalize`; returned by `Release`) and a predecessor's teardown (returned by
-`Release`). Only then does the queued reclaim run, and `reclaim_guest_network` reads the scope at that time
-(`teardown_guest_network`, `action_shim/mod.rs:1396-1426`): absent releases the lease, present keeps it Retiring. The model
-has one shared definition, `afterReclaim(a, x2, m)`: it clears every `late` entry of workload `a` whose scope is absent
-(`freedBy`) from the lease, `late` and `recorded` maps, in the step whose post-state record `x2` of `a` is not `parked`
-(`leased`, `retiring`, or a predecessor teardown `pst` retiring). So the steps that free are `StopUnreaped` (its own
-action has no boundary: the stop completes), `Finalize` without a lease, `Launch` when the start leaves no teardown to
-pass, and `Release` when it returns the last held teardown. `Assign`, `AssignRefused` and `Stop` free nothing in their own
-step. The late holders of `a` cannot change between the tick and that step, so no queue state is kept. `Redeploy`,
+The queued late-holder reclaim. Every tick of a workload appends `ReclaimAllocationNetwork` for each of its Failed / Terminated
+allocations that still holds a lease, after the tick's own action(s) (`reclaimable_allocations` / `append_reclaim_actions`,
+`workload_lifecycle.rs:424-488`). The action-shim dispatches a tick's actions in order (`action_shim/mod.rs:1081-1117`), so the
+tick's own action runs to completion first, parking at its own boundaries: the provision (`Assign`, until `Launch`), the placement
+lease's teardown (`Stop`, `AssignRefused`, `Finalize`; returned by `Release`) and a predecessor's teardown (returned by `Release`).
+Only then does the queued reclaim run, and `reclaim_guest_network` (`action_shim/mod.rs:1431-1466`) reads the scope at that time
+(`teardown_guest_network`, `action_shim/mod.rs:1399-1429`): absent releases the lease, present keeps it Retiring. The model has one
+shared definition, `afterReclaim(a, x2, m)`: it clears every `late` entry of workload `a` whose scope is absent (`freedBy`) from
+the lease, `late` and `recorded` maps, in the step whose post-state record `x2` of `a` is not `parked` (`leased`, `retiring`, or a
+predecessor teardown `pst` retiring). The steps that free are `StopUnreaped` (its own action has no boundary), `Finalize` without a
+lease, `Launch` when the start leaves no teardown to pass, and `Release` when it returns the last held teardown; every other tick
+step parks first. The late holders of `a` cannot change between the tick and that step, so no queue state is kept. `Redeploy`,
 `LateRelease` and `RemoveScope` are not ticks of the workload; the hazard-only `AssignPick` / `AssignTake` queue nothing.
-The conformance tag and value of every action are unchanged. Named runs
-`StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder` and
-`StopTickQueuedReclaimReleasesTheLateHolderWhenTheOwnTeardownReturns` (the seed `0x93c0b9f7` scenario) encode it; no new
-hazard (it is the already-modelled release gate, evaluated at the correct step).
+Skip rules (`workload_lifecycle.rs:424-456`): the reclaim skips an allocation named by the tick's own Start / Restart / Stop /
+FinalizeFailed, one already reclaimed in the tick, and the pending-restart owner (`:401-420`). Every `late` entry is a Terminated
+row of the workload holding a lease (a stopped-unreaped VMM, or a boot reservation, whose Pending row `close_lost_launches` ended
+Terminated before boot reclamation returned, `vm_reclamation_boot.rs:85`, `:240-254`); the tick's own actions never name such a
+row, and as the pending-restart owner its holder is released by the restart dispatch's own predecessor cleanup, modelled at
+`Launch`. So no skip rule applies where `afterReclaim` frees. Hazard `releaseBeforeOwnBoundary`: the reclaim runs at the tick,
+before the tick's own boundary, so `Stop` frees a late holder whose scope is already absent; the named run
+`StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns` pins the release to the returned teardown and is
+violated. The model has no time: the retry backoff (`reclaim_emitted_at`, `workload_lifecycle.rs:459-488`) is assumption
+Q-BACKOFF, below.
 
 The scope (decisions 16 and N-1; ADR-0349, ADR-0351). `scope` (per offset) is present from a kill that did not reap
-(`StopUnreaped`, or a boot kill that left a busy scope) and is removed only by `RemoveScope(o)`, enabled only when the
-device is free (`populated 0`; the guard is `dev(o) == 0`). `LateRelease(o)` and the release at an ordinary stop read the
+(`StopUnreaped`, or a boot kill that left a busy scope) and is removed only by `RemoveScope`, one step of the node-wide
+`VmReclamation` pass: `plan_reclamation` (`vm_reclamation.rs:153-193`) emits `DiscardStrandedArtifacts` for every unsupervised
+allocation with an observed scope, the executor kills each scope (`action_shim/reclamation.rs:407-436`) and `kill_scope`
+(`overdrive-host/src/vm_host_state.rs:223-247`) removes it only after `populated 0`, else the scope stays and the call returns
+`ResourceBusy`. The step removes every scope whose device is free (`dev == 0`) and keeps every populated one; it carries no offset. `LateRelease(o)` and the release at an ordinary stop read the
 scope's absence (`canLateRelease`: `late(o) != 0` and the scope absent; `canRelease` keeps its device guard beside the scope
 guard, equivalent for an ordinary stop because `scope` is false there). K-C7, restated: a workload scope is removed only
 after `cgroup.events` reports `populated 0` for it, so the scope's absence implies the device is released; the running
 kernel removes a scope under a live stuck task when `rmdir` is issued without that wait (spike `findings-cgroup-events.md`)
 and the model never does. K-C8 is new: a VMM holds its device only while its process is a member of its scope, because it
 is born inside it (ADR-0352, `clone3` with `CLONE_INTO_CGROUP`); no model action distinguishes that from the write form, so
-it is an assumption. Hazard `removeScopeWhilePopulated` (one hazard for decisions 16 and N-1): `RemoveScope` loses its guard,
-the scope is removed under the stuck task, and `LateRelease` frees the lease while the VMM still holds the device;
+it is an assumption. Hazard `removeScopeWhilePopulated` (one hazard for decisions 16 and N-1): the pass loses its `populated 0` wait,
+it removes every scope, under the stuck task, and `LateRelease` frees the lease while the VMM still holds the device;
 `LeaseOutlivesVmm` is violated.
 
 Boot reserves a stuck VM's offset (decision 14; ADR-0350). `Reclaim(s)` is no longer blocked by an unreaped orphan: it kills
@@ -650,6 +657,8 @@ actions' parameters: bound outside, TLC enumerated every action once per subset 
 | serve crash while FinalizeFailed's teardown is held: the restarted process finalises it (item 7) | `ServeCrashDuringFinalizeFinalizesAfterRestart` |
 | a stop of a workload whose VMM crashed reclaims its lease (item 7) | `StopOfAnEndedWorkloadReclaimsItsLease` |
 | decisions 12, 16, N-1: the stop of a killed-not-reaped VMM completes and holds its lease; a redeploy waits; removing the scope is disabled until the reap (`populated 0`); after the reap, the removal and the release, a wrap-around assign takes the offset without a clash (hazards `releaseUnreapedAtStop`, `removeScopeWhilePopulated`) | `ScopeIsRemovedOnlyAfterItIsEmpty` |
+| decisions 16, N-1: one `RemoveScope` step is the node-wide pass: it removes every empty scope and keeps a populated one (hazard `removeScopeWhilePopulated`) | `RemoveScopeRemovesEveryEmptyScopeAndKeepsThePopulatedOne` |
+| queued reclaim: a late holder is freed when the tick's dispatch passes its own boundary, at the step of `StopUnreaped`, `Launch` or `Release` (hazard `releaseBeforeOwnBoundary`) | `StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder`, `StopTickQueuedReclaimReleasesTheLateHolderWhenTheOwnTeardownReturns`, `StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns` |
 | decision 12 (`lease_ok`, and replayed on the recording main `lease_conf_three`; three offsets): next-fit skips an unreaped VMM's held lease where the cursor wraps onto it | `NextFitSkipsAnUnreapedLease` |
 | decisions 14, N-2: a serve crash during guest boot; the recorded address survives; boot reclaims, the orphan's scope stays busy and its offset is reserved from the record; assign skips it; the orphan exits, the scope is removed and the reservation is released (hazards `launchBeforeRecord`, `assignBeforeReclaim`) | `ServeCrashDuringGuestBootReservesFromTheRecordedAddress` |
 | **pending GH #325** (`lease_conf_325`): a generation replacement leased at a crash is not lost (hazard `crashLosesPlacedGeneration`) | `RedeployLeasedAtServeCrashIsPlacedAgain` |
@@ -713,6 +722,7 @@ Nothing below is a modelled fact. Each is an input the model takes as given.
 | ACT-A4 | the deadline is an Overdrive timer (the VM boot deadline, 30 s, `VM_BOOT_DEADLINE` in `vm_driver.rs`) that fires in bounded time | `SimClock` in the seeded sim; the production timer is the injected `Clock` |
 | K-C5 | Boot reclamation kills every VMM the new process does not supervise before any `assign`, and a reclaimed VMM's device is released before its cgroup can be removed. Source: an exiting task drops its files (kernel/exit.c:971 @ v7.0) and runs its task work (kernel/exit.c:976 @ v7.0), where the final fput of a user task is deferred (fs/file_table.c:528-530 @ v7.0) and reaches vhost_vsock_dev_release; cgroup_rmdir waits in cgroup_drain_dying until every task has passed cgroup_task_dead (kernel/cgroup/cgroup.c:6309 @ v7.0). OPEN: the Tier-3 serve-restart reclamation scenario V-RECLAIM; not contract-shaping | OPEN validation item V-RECLAIM (Tier-3 serve-restart reclamation scenario of NO-SURVIVE; not contract-shaping) |
 | K-C7 | a workload scope is removed only after `cgroup.events` reports `populated 0` for it; the scope's absence therefore implies the VMM's vhost-vsock device is released (the shim releases a lease only when the scope is absent; a killed-not-reaped VMM keeps both). The running kernel removes a scope under a live stuck task when `rmdir` is issued without that wait (spike `findings-cgroup-events.md`); the model never does. Source: `cgroup_rmdir` succeeds only when no task is left (`cgroup_rmdir` -> `cgroup_drain_dying`, kernel/cgroup/cgroup.c:6254-6272, :6309-6311 @ v7.0); a task leaves its cgroup only after it dropped its files (kernel/exit.c:971, :976 @ v7.0; fs/file_table.c:528-530 @ v7.0, the K-C5 chain), the last close of the device file reaching `vhost_vsock_dev_release` (drivers/vhost/vsock.c:753-760 @ v7.0); a launch whose CID is still hashed fails -EADDRINUSE (`vhost_vsock_set_cid`, drivers/vhost/vsock.c:804-813 @ v7.0) | discharged by the source above and the spike; real-kernel check: Tier-3 S-VOL-T3-12 (no lease released while the held-flush VMM is unreaped; released after the drain) |
+| Q-BACKOFF | a tick's queued reclaim is emitted for an allocation only once `RESTART_BACKOFF_DURATION` has elapsed since the previous reclaim for it (`workload_lifecycle.rs:459-488`); the model has no time and frees at every tick | discharged by the conformance driver: it advances the injected clock past `RESTART_BACKOFF_DURATION` before every tick of a workload |
 | K-C8 | a VMM holds its vhost-vsock device only while its process is a member of its scope: the VMM is created inside its scope with `clone3` and `CLONE_INTO_CGROUP`, so it is a member from its first instruction (ADR-0352) | discharged by the Tier-3 test of feature-delta § "A VMM is born inside its scope" (a VMM holding its device is listed in its scope's `cgroup.procs`) |
 | K-C6 | a guest reset (PID-1 crash, triple fault) ends the VMM in the pinned fork | validation item of ADR-0182: fork build with the change, PID-1 crash under `panic=1` and triple fault; not contract-shaping, blocks DELIVER of the fork step (V-30 Q3 is a reading, not a result) |
 | K-B1 | closing T_g / Q_g is observed by the host as the association's end, even when accepted after the guest closed | P-22; P-37 |
@@ -971,7 +981,8 @@ and `lease_conf_three` (D-18), which carry one run each and no invariant that se
 | `cid-lease-hazard-assign-before-reclaim` | `lease_bugAssignBeforeReclaim` | NO-SURVIVE off: assign runs before boot reclamation killed the previous process's VMMs | `NoLaunchClash` |
 | `cid-lease-hazard-reset-reboots` | `lease_bugResetReboots` | RESET-EXIT off: a guest reset reboots the guest inside the same VMM | `GuestResetEndsVmm` |
 | `cid-lease-hazard-release-unreaped-at-stop` | `lease_bugReleaseUnreapedAtStop` | decision 12 off: the stop of an unreaped VMM frees its lease with the stop while the VMM still holds the CID's device | `LeaseOutlivesVmm` |
-| `cid-lease-hazard-remove-scope-while-populated` | `lease_bugRemoveScopeWhilePopulated` | decisions 16 and N-1 off: `RemoveScope` loses its `populated 0` guard, so the scope is removed under a stuck task and its absence releases the lease while the VMM holds the device | `LeaseOutlivesVmm` |
+| `cid-lease-hazard-remove-scope-while-populated` | `lease_bugRemoveScopeWhilePopulated` | decisions 16 and N-1 off: the node-wide pass loses its `populated 0` wait, so it removes every scope, under a stuck task, and its absence releases the lease while the VMM holds the device | `LeaseOutlivesVmm` |
+| `cid-lease-hazard-release-before-own-boundary` | `lease_bugReleaseBeforeOwnBoundary` | queued reclaim off: the reclaim runs at the tick, before the tick's own action passed its boundary | `run StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns` |
 | `cid-lease-hazard-launch-before-record` | `lease_bugLaunchBeforeRecord` | decision N-2 off: the VMM exists before its address is recorded; a crash during guest boot leaves an orphan boot reclamation cannot reserve | `NoLaunchClash` |
 | `cid-lease-hazard-crash-forgets-stop` | `lease_bugCrashForgetsStop` | T-5 ruling off: a serve crash forgets the stop intent, so a stopped workload is placed again after the restart | `StoppedWorkloadNotPlaced` |
 | `cid-lease-hazard-retry-off-by-one` | `lease_bugRetryOffByOne` | RESTART-SSOT off (retryOffByOne): the full pre-fix `restart_status_for_alloc` as the restart decision — restart iff attempts + 1 < CEILING, with no exemptions | `ExhaustsOnlyAtCeiling` |
