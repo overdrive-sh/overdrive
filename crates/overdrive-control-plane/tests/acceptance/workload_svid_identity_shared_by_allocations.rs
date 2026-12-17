@@ -212,7 +212,7 @@ async fn two_allocations_of_one_workload_each_hold_their_own_svid_naming_the_wor
     let tmp = TempDir::new().expect("tmpdir");
     let clock = Arc::new(SimClock::new());
     let obs =
-        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME), 0)) as Arc<dyn ObservationStore>;
+        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME))) as Arc<dyn ObservationStore>;
     let identity = Arc::new(IdentityMgr::new(None));
     let state =
         build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs), Arc::clone(&identity)).await;
@@ -238,7 +238,7 @@ async fn after_a_serve_restart_both_allocations_recover_their_own_svid_for_the_w
     let tmp = TempDir::new().expect("tmpdir");
     let clock = Arc::new(SimClock::new());
     let obs =
-        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME), 0)) as Arc<dyn ObservationStore>;
+        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME))) as Arc<dyn ObservationStore>;
     let before = Arc::new(IdentityMgr::new(None));
     let state = build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs), Arc::clone(&before)).await;
     let payments = wid("payments");

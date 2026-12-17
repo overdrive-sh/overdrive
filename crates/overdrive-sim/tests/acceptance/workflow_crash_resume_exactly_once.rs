@@ -146,7 +146,7 @@ async fn killing_after_step_records_does_not_repeat_the_effect_on_resume() {
     // ---- Run A: uninterrupted, capturing the terminal trajectory ----
     let journal_a: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs_a: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node")));
     let (engine_a, mut inbox_a) = engine_on(Arc::clone(&journal_a), Arc::clone(&obs_a)).await;
     let mut sub_a = obs_a.subscribe_all_events().await.expect("subscribe");
 
@@ -163,7 +163,7 @@ async fn killing_after_step_records_does_not_repeat_the_effect_on_resume() {
     //      the journal carries the RunResult but NO Terminal entry. ----
     let journal_b: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs_b: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node")));
     let crash_target: SocketAddr = TARGET.parse().expect("addr");
     let sim_transport_b = SimTransport::new();
     let mut inbox_b = sim_transport_b.bind_inbox(crash_target).await.expect("bind B");

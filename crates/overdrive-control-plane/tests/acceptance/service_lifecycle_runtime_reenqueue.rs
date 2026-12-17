@@ -216,8 +216,7 @@ fn service_eval_pending(state: &AppState) -> bool {
 async fn service_lifecycle_reenqueues_until_pass_then_emits_stable() {
     let tmp = TempDir::new().expect("tmpdir");
     let clock = Arc::new(SimClock::new());
-    let obs =
-        Arc::new(SimObservationStore::single_peer(nid("local"), 0)) as Arc<dyn ObservationStore>;
+    let obs = Arc::new(SimObservationStore::single_peer(nid("local"))) as Arc<dyn ObservationStore>;
     let state = build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs)).await;
 
     let workload = wid("payments");

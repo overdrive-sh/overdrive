@@ -61,7 +61,7 @@ impl Pair {
         let dir = TempDir::new().expect("tempdir");
         let local = LocalObservationStore::open(dir.path().join("observation.redb"))
             .expect("open local observation store");
-        let sim = SimObservationStore::single_peer(node(), 0x51F);
+        let sim = SimObservationStore::single_peer(node());
         Self { _dir: dir, local, sim }
     }
 

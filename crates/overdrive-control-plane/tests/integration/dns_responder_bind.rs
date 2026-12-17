@@ -221,7 +221,7 @@ fn udp53_owner_diagnostics(stage: &str, holder: Option<&UdpSocket>) {
 }
 
 fn fresh_store() -> Arc<SimObservationStore> {
-    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0))
+    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")))
 }
 
 /// A `service_backends` row for `service_id` carrying one healthy backend whose

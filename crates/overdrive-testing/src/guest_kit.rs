@@ -1227,7 +1227,9 @@ pub(crate) fn host_kvm_modules() -> &'static [(&'static str, &'static str)] {
         panic!("reading /proc/cpuinfo of the image-building machine to select KVM modules: {e}")
     });
     let flags_line = cpuinfo.lines().find(|line| line.starts_with("flags")).unwrap_or_else(|| {
-        panic!("/proc/cpuinfo of the image-building machine has no `flags` line to select KVM modules")
+        panic!(
+            "/proc/cpuinfo of the image-building machine has no `flags` line to select KVM modules"
+        )
     });
     let flags: Vec<&str> = flags_line.split_whitespace().collect();
     crate::guest_app::kvm_modules(&flags)

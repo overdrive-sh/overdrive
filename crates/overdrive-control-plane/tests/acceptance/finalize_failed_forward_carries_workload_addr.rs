@@ -125,7 +125,7 @@ async fn finalize_and_read_successor(
     seed_addr: Ipv4Addr,
 ) -> (AllocState, Option<Ipv4Addr>) {
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     let alloc = AllocationId::new("ffwc-alloc").expect("valid alloc id");
     let workload = WorkloadId::new("ffwc-svc").expect("valid workload id");

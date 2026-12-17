@@ -22,6 +22,16 @@
 //! workspace cargo alias in `.cargo/config.toml`. Direct invocation:
 //! `cargo run -p overdrive-sim --bin dst -- [--seed N] [--only INV]`.
 
+// ADR-0391: the harness seeds its runtime through `tokio::runtime::Builder::rng_seed`, which exists
+// only under `--cfg tokio_unstable`. `.cargo/config.toml` sets the cfg for every unix build; a
+// `RUSTFLAGS` override replaces every configured rustflag and drops it, so refuse to build rather
+// than run an unseeded runtime.
+#[cfg(not(tokio_unstable))]
+compile_error!(
+    "the dst binary needs `--cfg tokio_unstable` (set by `.cargo/config.toml` \
+     `[target.'cfg(unix)'] rustflags`); a `RUSTFLAGS` override drops it"
+);
+
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::str::FromStr as _;

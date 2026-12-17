@@ -112,8 +112,7 @@ async fn exchange(
 ) -> Vec<Option<Vec<u8>>> {
     // SAFETY: getuid takes no arguments and cannot fail.
     assert_eq!(unsafe { libc::getuid() }, 0, "the :53 bind needs root; the guest runs as root");
-    let store =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let store = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let frontend = FrontendAddrAllocator::new();
     frontend
         .assign(&MeshServiceName::new("server.svc.overdrive.local").expect("mesh name"))

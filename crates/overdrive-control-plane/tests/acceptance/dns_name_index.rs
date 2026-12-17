@@ -60,7 +60,7 @@ fn mesh_name(label: &str) -> MeshServiceName {
 }
 
 fn fresh_store() -> Arc<SimObservationStore> {
-    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0))
+    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")))
 }
 
 fn backend_for(job: &str, instance: u8, healthy: bool) -> Backend {

@@ -51,10 +51,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-/// Fixed step seed used by the hand-written witness test. The proptest
-/// draws its own scenario seed per case.
-const STEP_SEED: u64 = 0x04_03_CC_CC_CC_CC_CC_CC;
-
 /// Gossip window short enough to keep per-case runtime low; two advances
 /// past this value drain the full FIFO across every non-partitioned edge
 /// for the scenarios we generate.
@@ -119,7 +115,6 @@ async fn witness_three_peer_cluster_converges_on_overlapping_writes() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b"), node("node-c")])
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));
@@ -223,7 +218,6 @@ async fn partitioned_cluster_with_competing_rows_is_not_converged() {
         .peers([node("peer-a"), node("peer-b")])
         .gossip_delay(GOSSIP_WINDOW)
         .partition(node("peer-a"), node("peer-b"))
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("peer-a"));
@@ -286,11 +280,9 @@ struct GeneratedWrite {
     draining: bool,
 }
 
-/// A fully-specified scenario. The `seed` is the harness seed carried
-/// on every peer; `peer_count` and `writes` shape what actually happens.
+/// A fully-specified scenario: `peer_count` and `writes` shape what actually happens.
 #[derive(Debug, Clone)]
 struct ConcurrentWriteScenario {
-    seed: u64,
     peer_count: usize,
     writes: Vec<GeneratedWrite>,
 }
@@ -307,9 +299,9 @@ fn arb_write(peer_count: usize) -> impl Strategy<Value = GeneratedWrite> {
 }
 
 fn arb_scenario() -> impl Strategy<Value = ConcurrentWriteScenario> {
-    (any::<u64>(), MIN_PEERS..=MAX_PEERS).prop_flat_map(|(seed, peer_count)| {
+    (MIN_PEERS..=MAX_PEERS).prop_flat_map(|peer_count| {
         prop::collection::vec(arb_write(peer_count), MIN_WRITES..=MAX_WRITES)
-            .prop_map(move |writes| ConcurrentWriteScenario { seed, peer_count, writes })
+            .prop_map(move |writes| ConcurrentWriteScenario { peer_count, writes })
     })
 }
 
@@ -335,7 +327,6 @@ async fn run_scenario(scenario: &ConcurrentWriteScenario) -> ConvergenceReport {
     let cluster = SimObservationStore::cluster_builder()
         .peers(peers.clone())
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(scenario.seed)
         .build();
 
     for w in &scenario.writes {

@@ -796,7 +796,7 @@ mod terminal_fence_tests {
             last_terminated: None,
             restart_count: 0,
         };
-        let obs = SimObservationStore::single_peer(node, 0);
+        let obs = SimObservationStore::single_peer(node);
         obs.write_alloc_lifecycle(terminal_row.clone(), TransitionSource::Reconciler)
             .await
             .expect("seed reconciler terminal")

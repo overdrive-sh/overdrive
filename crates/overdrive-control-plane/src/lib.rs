@@ -2462,7 +2462,6 @@ mod shared_network_task_owner_acceptance {
         GuestDnsDeps {
             store: Arc::new(SimObservationStore::single_peer(
                 NodeId::new("nd295-supervisor").expect("node id"),
-                0,
             )),
             clock: Arc::clone(clock) as Arc<dyn Clock>,
             gateway: Ipv4Addr::new(100, 95, 0, 1),
@@ -6032,7 +6031,6 @@ mod tests {
                 Arc::new(SimClock::new()),
                 Arc::new(SimObservationStore::single_peer(
                     overdrive_core::id::NodeId::new("vm-compose-errors").expect("valid node ID"),
-                    0,
                 )),
                 Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
                 Arc::clone(&board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,

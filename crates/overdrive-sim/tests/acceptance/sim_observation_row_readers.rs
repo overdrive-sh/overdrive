@@ -28,8 +28,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-const STEP_SEED: u64 = 0xA110_0A11_A11A_0A11;
-
 fn peer() -> NodeId {
     NodeId::from_str("node-alloc-test").expect("valid node id")
 }
@@ -73,14 +71,14 @@ fn node_row(node: &str, region: &str, counter: u64) -> NodeHealthRow {
 
 #[tokio::test]
 async fn alloc_status_rows_on_fresh_store_is_empty() {
-    let store = SimObservationStore::single_peer(peer(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer());
     let rows = store.alloc_status_rows().await.expect("alloc_status_rows");
     assert!(rows.is_empty(), "fresh store must produce zero alloc rows; got {rows:?}");
 }
 
 #[tokio::test]
 async fn alloc_status_rows_returns_written_row_exactly() {
-    let store = SimObservationStore::single_peer(peer(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer());
     let row = alloc_row("alloc-r1", AllocState::Running, 1);
     store
         .write_alloc_lifecycle(
@@ -108,7 +106,7 @@ async fn alloc_status_rows_returns_written_row_exactly() {
 
 #[tokio::test]
 async fn alloc_status_rows_surfaces_each_distinct_alloc_id() {
-    let store = SimObservationStore::single_peer(peer(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer());
     let r1 = alloc_row("alloc-1", AllocState::Pending, 1);
     let r2 = alloc_row("alloc-2", AllocState::Running, 2);
     let r3 = alloc_row("alloc-3", AllocState::Terminated, 3);
@@ -159,14 +157,14 @@ async fn alloc_status_rows_surfaces_each_distinct_alloc_id() {
 
 #[tokio::test]
 async fn node_health_rows_on_fresh_store_is_empty() {
-    let store = SimObservationStore::single_peer(peer(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer());
     let rows = store.node_health_rows().await.expect("node_health_rows");
     assert!(rows.is_empty(), "fresh store must produce zero node rows; got {rows:?}");
 }
 
 #[tokio::test]
 async fn node_health_rows_returns_written_row_exactly() {
-    let store = SimObservationStore::single_peer(peer(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer());
     let row = node_row("node-a", "eu-west-1", 1);
     store
         .write(overdrive_core::traits::observation_store::ObservationWrite::NodeHealth(row.clone()))
@@ -186,7 +184,7 @@ async fn node_health_rows_returns_written_row_exactly() {
 
 #[tokio::test]
 async fn node_health_rows_surfaces_each_distinct_node_id() {
-    let store = SimObservationStore::single_peer(peer(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer());
     let n1 = node_row("node-a", "eu-west-1", 1);
     let n2 = node_row("node-b", "us-east-1", 2);
     store
@@ -215,7 +213,7 @@ async fn node_health_rows_surfaces_each_distinct_node_id() {
 
 #[tokio::test]
 async fn alloc_and_node_rows_do_not_cross_project() {
-    let store = SimObservationStore::single_peer(peer(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer());
     store
         .write_alloc_lifecycle(
             alloc_row("alloc-r1", AllocState::Running, 1),

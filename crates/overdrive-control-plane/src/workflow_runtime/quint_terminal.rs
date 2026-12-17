@@ -236,7 +236,7 @@ fn build_engine(
     env: &Arc<Environment>,
     clock: &Arc<SimClock>,
 ) -> (WorkflowEngine, Arc<SimObservationStore>) {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let mut registry = WorkflowRegistry::new();
     registry.register(DecidedBody::spec().name, {
         let journal = Arc::clone(journal);

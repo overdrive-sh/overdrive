@@ -471,7 +471,7 @@ impl WakeWorld {
 
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
-        let obs = Arc::new(SimObservationStore::single_peer(node("local"), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node("local")));
         let clock = Arc::new(SimClock::new());
         let driver = Arc::new(StartFaultDriver {
             inner: SimDriver::with_clock(DriverType::Vm, clock.clone()),

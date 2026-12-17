@@ -189,7 +189,7 @@ impl World {
         let tmp = TempDir::new().expect("tmpdir");
         let clock = Arc::new(SimClock::new());
         let sim: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(nid(NODE_NAME), 0x51F));
+            Arc::new(SimObservationStore::single_peer(nid(NODE_NAME)));
         let faults = IssueFaultStore::over(sim);
         let signing_fails = Arc::new(AtomicBool::new(false));
 

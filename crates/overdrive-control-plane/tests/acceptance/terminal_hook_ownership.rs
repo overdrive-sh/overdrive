@@ -170,7 +170,7 @@ impl Fixture {
     /// The production observer, the production shim and a real runner over `Sim*` ports.
     async fn new() -> Self {
         let obs =
-            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
         let clock = Arc::new(SimClock::new());
         let runner = Arc::new(ProbeRunner::new(
             Arc::new(SimTcpProber::new()),
@@ -804,7 +804,7 @@ async fn a_crash_leaves_the_siblings_supervision_and_row_untouched() {
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test]
 async fn a_driver_with_no_probe_runner_takes_the_default_path() {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let clock = Arc::new(SimClock::new());
     let plain =
         Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::clone(&clock) as Arc<dyn Clock>));

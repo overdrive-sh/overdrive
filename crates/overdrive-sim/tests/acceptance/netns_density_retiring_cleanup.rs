@@ -563,7 +563,7 @@ impl Fixture {
         let store = Arc::new(LocalIntentStore::open(&store_path).setup(seed, "intent store"));
         let node_id = NodeId::new(NODE).setup(seed, "node id");
         let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(node_id.clone(), seed));
+            Arc::new(SimObservationStore::single_peer(node_id.clone()));
         let clock = Arc::new(SimClock::new());
         let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
         let journal = Journal::default();

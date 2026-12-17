@@ -219,7 +219,7 @@ impl RestartWorld {
         declare_workload(&*store, &intent).await;
 
         let node = NodeId::new("local").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, SEED));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let clock = Arc::new(SimClock::new());
         let dial = Arc::new(SimGuestStreamDial::new());
         let sim = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));

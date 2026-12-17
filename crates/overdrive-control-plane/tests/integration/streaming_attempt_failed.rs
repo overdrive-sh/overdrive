@@ -111,8 +111,7 @@ async fn write_failed_row(obs: &dyn ObservationStore, node: &NodeId, event: &Lif
 async fn attempt_failed_first_attempt_of_a_job_will_not_restart() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node.clone()));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");
@@ -152,8 +151,7 @@ async fn attempt_failed_first_attempt_of_a_job_will_not_restart() {
 async fn attempt_failed_mid_budget_reports_correct_index() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node.clone()));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");
@@ -190,8 +188,7 @@ async fn attempt_failed_mid_budget_reports_correct_index() {
 async fn attempt_failed_at_ceiling_will_not_restart() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node.clone()));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");
@@ -236,8 +233,7 @@ async fn attempt_failed_at_ceiling_will_not_restart() {
 async fn attempt_failed_empty_view_reports_the_first_attempt_that_will_not_restart() {
     let tmp = tempfile::tempdir().expect("tmpdir");
     let node = NodeId::from_str("node-a").expect("node id");
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node.clone()));
     let alloc_id = AllocationId::from_str("alloc-pay-0").expect("alloc id");
     let wl_id = WorkloadId::from_str("payments").expect("wl id");
     let target = TargetResource::new("workload/payments").expect("target");

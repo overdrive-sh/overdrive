@@ -369,7 +369,6 @@ async fn refused_boot(intercept: &Arc<RecordingBootIntercept>) -> RefusedBoot {
     let owner_port: Arc<dyn SharedGuestNetworkOwner> = owner.clone();
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("nd295-boot-member-clear").expect("node id"),
-        0,
     ));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
 

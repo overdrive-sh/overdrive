@@ -176,7 +176,7 @@ async fn persist_service_and_allocate_vip(
 #[tokio::test]
 async fn hydrate_desired_projects_service_backends_row() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
     let state = build_app_state(&tmp, obs.clone() as Arc<dyn ObservationStore>);
 
     // Persist the Service intent (udp:5353) + allocate its VIP — the
@@ -244,7 +244,7 @@ async fn hydrate_desired_projects_service_backends_row() {
 #[tokio::test]
 async fn hydrate_desired_returns_empty_when_no_service_backends() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
 
     let sid = service_id(99);
     let target = TargetResource::new(&format!("service/{sid}")).expect("target");
@@ -270,7 +270,7 @@ async fn hydrate_desired_returns_empty_when_no_service_backends() {
 /// same service, the one with the dominating timestamp wins.
 #[tokio::test]
 async fn service_backends_lww_newer_wins() {
-    let obs = SimObservationStore::single_peer(node_id("local"), 42);
+    let obs = SimObservationStore::single_peer(node_id("local"));
     let sid = service_id(7);
 
     let older_backends = vec![Backend {

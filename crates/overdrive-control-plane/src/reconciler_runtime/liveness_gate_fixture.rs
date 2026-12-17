@@ -295,7 +295,7 @@ impl LivenessWorld {
         };
         declare_workload(store.as_ref(), &intent).await;
 
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let clock = Arc::new(SimClock::new());
         let dial = Arc::new(SimGuestStreamDial::new());
         // One board for the node (DG-6): the driver's beacon reader writes it

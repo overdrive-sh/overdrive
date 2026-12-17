@@ -42,10 +42,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-/// Fixed seed for this step. Step 04-03's proptest will sweep seeds;
-/// this step uses one deterministic value per test.
-const STEP_SEED: u64 = 0x04_02_AA_AA_AA_AA_AA_AA;
-
 /// Gossip convergence window. A single `advance(Duration)` past this
 /// value must be enough to flush the per-peer FIFO across non-partitioned
 /// edges.
@@ -124,7 +120,6 @@ async fn row_written_on_one_peer_is_observable_on_every_peer_after_convergence()
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b"), node("node-c")])
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));
@@ -191,7 +186,6 @@ async fn lww_chooses_higher_timestamp_regardless_of_arrival_order() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b"), node("node-c")])
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));
@@ -260,7 +254,6 @@ async fn full_row_writes_take_precedence_with_no_partial_merge() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b"), node("node-c")])
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));
@@ -338,7 +331,6 @@ async fn partition_blocks_gossip_delivery_until_repair() {
         .gossip_delay(GOSSIP_WINDOW)
         .partition(node("node-a"), node("node-b"))
         .partition(node("node-a"), node("node-c"))
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));

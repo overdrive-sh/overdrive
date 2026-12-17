@@ -8,7 +8,7 @@
 //!
 //! Production (host-side) bindings for the same port traits live in
 //! `overdrive-host` — classed `adapter-host` — so this crate stays
-//! turmoil-and-sim only. The crate-level
+//! sim-only. The crate-level
 //! `package.metadata.overdrive.crate_class` key is `adapter-sim`; the
 //! dst-lint gate only scans `crate_class = "core"` crates, so neither
 //! this crate nor `overdrive-host` is scanned for banned calls to

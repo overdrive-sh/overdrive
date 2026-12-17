@@ -68,7 +68,7 @@ struct World {
 
 fn world() -> World {
     let tmp = TempDir::new().expect("tempdir");
-    let sim = Arc::new(SimObservationStore::single_peer(node(), 0));
+    let sim = Arc::new(SimObservationStore::single_peer(node()));
     let faulty = IssueFaultStore::over(Arc::clone(&sim) as Arc<dyn ObservationStore>);
     let runtime =
         ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");

@@ -557,7 +557,7 @@ impl World {
             label: label.to_owned(),
             tmp: TempDir::new().expect("tempdir"),
             clock: Arc::new(SimClock::new()),
-            obs: Arc::new(SimObservationStore::single_peer(node_id, seed)),
+            obs: Arc::new(SimObservationStore::single_peer(node_id)),
             views: Arc::new(SimViewStore::new()),
             ca: Arc::new(FaultyCa::new()),
             log: Arc::new(DriverLog::default()),

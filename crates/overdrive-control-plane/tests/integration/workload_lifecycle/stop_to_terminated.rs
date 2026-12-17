@@ -45,7 +45,7 @@ async fn job_stop_drives_running_to_terminated() {
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open store"));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     // Share the SimClock between the driver and the test so the test
     // can `tick(...)` to advance logical time through the simulated driver's
     // SIGTERM→SIGKILL grace window. Under the deterministic-park

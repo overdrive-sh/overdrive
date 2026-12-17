@@ -166,7 +166,6 @@ async fn harness() -> Harness {
     let tmp = TempDir::new().expect("tempdir");
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("stable-probe-test").expect("valid NodeId"),
-        0,
     ));
     let sim_clock = Arc::new(SimClock::new());
     let runner = compose_and_probe_runner_gate(

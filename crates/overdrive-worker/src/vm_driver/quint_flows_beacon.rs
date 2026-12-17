@@ -300,7 +300,6 @@ async fn vm_driver(
             Arc::new(clock),
             Arc::new(SimObservationStore::single_peer(
                 NodeId::new("flows-beacon").expect("valid node ID"),
-                0,
             )) as Arc<dyn ObservationStore>,
             Arc::new(SimGuestStreamDial::new()),
             Arc::clone(&guest_listener_board)

@@ -74,7 +74,7 @@ async fn start_workflow_action_is_dispatched_to_the_engine_off_the_shim_not_run_
     // constructed below; the engine takes its own clone for the terminal
     // observation-row write (ADR-0064 §2).
     let engine_obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("engine").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("engine").expect("node id")));
     let engine = WorkflowEngine::new(
         Arc::clone(&journal),
         Arc::clone(&clock),

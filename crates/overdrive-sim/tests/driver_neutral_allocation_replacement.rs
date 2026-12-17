@@ -195,7 +195,7 @@ async fn production_owner_replacement_case(driver_type: DriverType) {
     let accepted = aid(&format!("alloc-{workload}-2"));
     let persisted = Arc::new(AtomicBool::new(false));
     let driver = Arc::new(OwnerPathDriver::new(driver_type, Arc::clone(&persisted)));
-    let inner = Arc::new(SimObservationStore::single_peer(nid("local"), SEED));
+    let inner = Arc::new(SimObservationStore::single_peer(nid("local")));
     let observations = Arc::new(RejectFreshPublication {
         inner: Arc::clone(&inner),
         successor: rejected.clone(),
@@ -699,7 +699,7 @@ async fn seeded_predecessor(
     let workload = wid(&format!("{stem}-ordering"));
     let predecessor = aid(&format!("alloc-{stem}-ordering-0"));
     let successor = aid(&format!("alloc-{stem}-ordering-1"));
-    let obs = Arc::new(SimObservationStore::single_peer(nid("local"), SEED));
+    let obs = Arc::new(SimObservationStore::single_peer(nid("local")));
     obs.write_alloc_lifecycle(
         predecessor_row(&predecessor, &workload, AllocState::Failed),
         TransitionSource::Reconciler,

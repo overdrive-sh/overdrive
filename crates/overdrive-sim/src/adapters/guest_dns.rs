@@ -191,7 +191,6 @@ mod tests {
         GuestDnsDeps {
             store: Arc::new(SimObservationStore::single_peer(
                 NodeId::new("node-guest-dns").expect("valid node id"),
-                0,
             )),
             clock: Arc::new(SimClock::new()),
             gateway: Ipv4Addr::new(10, 99, 0, 1),

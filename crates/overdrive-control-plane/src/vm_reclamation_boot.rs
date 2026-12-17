@@ -312,7 +312,6 @@ mod tests {
         let obs: Arc<dyn ObservationStore> =
             Arc::new(overdrive_sim::adapters::observation_store::SimObservationStore::single_peer(
                 NodeId::new("local").expect("NodeId"),
-                0,
             ));
         let driver: Arc<dyn Driver> =
             Arc::new(overdrive_sim::adapters::driver::SimDriver::new(DriverType::Unikernel));
@@ -1097,7 +1096,6 @@ pub(crate) mod sim_vm_host {
             Arc::new(clock.clone()),
             Arc::new(SimObservationStore::single_peer(
                 NodeId::new("cid-lease").expect("valid node ID"),
-                0,
             )) as Arc<dyn ObservationStore>,
             Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
             Arc::clone(&guest_listener_board)
@@ -1135,7 +1133,7 @@ pub(crate) mod sim_vm_host {
         let store_path = root.join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
         let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("NodeId"), 0));
+            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("NodeId")));
         let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
         let mut state = AppState::new(
             store,
@@ -1601,9 +1599,9 @@ mod mid_boot_volume_reclamation {
 
     #[async_trait]
     impl Driver for StartRecordingDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
-    }
+        async fn await_end_observed(&self, handle: &AllocationHandle) {
+            self.inner.await_end_observed(handle).await;
+        }
 
         fn r#type(&self) -> DriverType {
             self.inner.r#type()
@@ -1746,7 +1744,6 @@ mod mid_boot_volume_reclamation {
                 volumes: SimVolumeBacking::with_capacity(volume_size_gib(100)),
                 obs: Arc::new(SimObservationStore::single_peer(
                     NodeId::new("local").expect("valid node ID"),
-                    0,
                 )),
                 artifacts,
             }
@@ -2155,7 +2152,6 @@ mod launches_lost_with_the_control_plane {
         let obs: Arc<dyn ObservationStore> =
             Arc::new(overdrive_sim::adapters::observation_store::SimObservationStore::single_peer(
                 node("local"),
-                0,
             ));
         let driver: Arc<dyn Driver> =
             Arc::new(overdrive_sim::adapters::driver::SimDriver::new(DriverType::Unikernel));
@@ -2669,7 +2665,6 @@ mod stuck_vm_boot {
         let obs: Arc<dyn ObservationStore> =
             Arc::new(overdrive_sim::adapters::observation_store::SimObservationStore::single_peer(
                 node("local"),
-                0,
             ));
         let driver: Arc<dyn Driver> =
             Arc::new(overdrive_sim::adapters::driver::SimDriver::new(DriverType::Unikernel));

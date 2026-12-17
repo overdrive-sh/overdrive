@@ -2210,7 +2210,7 @@ mod tests {
             let store =
                 Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
             let obs: Arc<dyn ObservationStore> =
-                Arc::new(SimObservationStore::single_peer(writer_node(), 0));
+                Arc::new(SimObservationStore::single_peer(writer_node()));
 
             // Declare the workload (body, kind, revision and head) BEFORE
             // building AppState — `state.allocator.allocate` reads
@@ -3300,7 +3300,7 @@ mod tests {
             let store =
                 Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
             let obs: Arc<dyn ObservationStore> =
-                Arc::new(SimObservationStore::single_peer(writer_node(), 0));
+                Arc::new(SimObservationStore::single_peer(writer_node()));
 
             // Mirror `persist_workflow_intents`: key =
             // `IntentKey::for_workflow_instance(correlation)`, value =

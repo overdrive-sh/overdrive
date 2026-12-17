@@ -174,7 +174,7 @@ impl IdentityConfDriver {
             .enable_all()
             .build()
             .expect("current-thread runtime");
-        let faults = Arc::new(SimObservationStore::single_peer(node(), SEED));
+        let faults = Arc::new(SimObservationStore::single_peer(node()));
         let observation: Arc<dyn ObservationStore> = faults.clone();
         let clock = Arc::new(SimClock::new());
         let ca = SimCa::new(Arc::new(SimEntropy::new(SEED)));

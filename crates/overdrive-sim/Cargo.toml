@@ -1,9 +1,9 @@
 # SCAFFOLD: true — DISTILL placeholder per DWD-06. Crafter completes in place.
 #
-# `overdrive-sim` hosts the Sim* adapters, the turmoil harness, and the
+# `overdrive-sim` hosts the Sim* adapters, the DST harness, and the
 # invariant catalogue per ADR-0004 (single crate, not split). This file is
 # the minimum needed for `tests/acceptance/*.rs` to resolve the crate;
-# `[dependencies]` will grow during DELIVER to include `turmoil`, `rand`,
+# `[dependencies]` will grow during DELIVER to include `rand`,
 # `async-trait`, and the `overdrive-core` / `overdrive-store-local`
 # workspace crates.
 
@@ -50,7 +50,8 @@ overdrive-reconcilers.workspace = true
 async-trait.workspace    = true
 bytes.workspace          = true
 futures.workspace        = true
-tokio.workspace          = true
+# `test-util` gives the harness its paused clock (`start_paused`, ADR-0390).
+tokio                    = { workspace = true, features = ["test-util"] }
 parking_lot.workspace    = true
 tokio-stream.workspace   = true
 # `libc` — the real `errno` constants. `SimMtlsIntercept`'s socket-free
@@ -138,7 +139,6 @@ integration-tests = ["overdrive-control-plane/integration-tests"]
 reqwest.workspace = true
 base64.workspace = true
 toml.workspace = true
-# Crafter adds turmoil, proptest, and overdrive-store-local here during DELIVER.
 tokio    = { workspace = true }
 futures.workspace = true
 proptest.workspace = true

@@ -629,7 +629,6 @@ impl DirectHandlerHarness {
         .expect("the host bundle opens the handler's stores");
         let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
             NodeId::new(&format!("shared-guest-network-handler-{sequence}")).expect("node id"),
-            sequence,
         ));
         let mut boot = overdrive_control_plane::BootAdapters {
             clock: Arc::clone(&clock_port),

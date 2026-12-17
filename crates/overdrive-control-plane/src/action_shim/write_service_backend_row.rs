@@ -115,7 +115,7 @@ mod tests {
     async fn dispatch_writes_observation_row() {
         let writer = NodeId::new("test-writer").expect("valid node id");
         let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(writer.clone(), 1));
+            Arc::new(SimObservationStore::single_peer(writer.clone()));
         let row = canonical_row(&writer);
         let action = Action::WriteServiceBackendRow {
             row: row.clone(),
@@ -140,7 +140,7 @@ mod tests {
     )]
     async fn dispatch_panics_on_wrong_variant() {
         let writer = NodeId::new("test-writer").expect("valid node id");
-        let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(writer, 2));
+        let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(writer));
         let action = Action::Noop;
         let _ = dispatch(&action, obs.as_ref()).await;
     }

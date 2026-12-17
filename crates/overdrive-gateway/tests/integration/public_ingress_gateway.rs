@@ -1096,7 +1096,7 @@ impl World {
         fx: Fixtures,
     ) -> Result<Self, GatewayBootError> {
         let observations: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(node_id(), 54));
+            Arc::new(SimObservationStore::single_peer(node_id()));
         Self::start_over(site, plan, clock, fx, observations).await
     }
 
@@ -1717,7 +1717,7 @@ async fn unreadable_and_malformed_manual_keys_refuse_boot_with_distinct_causes_a
         let intent =
             Arc::new(LocalIntentStore::open(&site.intent_path).expect("real intent store"));
         let observations: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(node_id(), 55));
+            Arc::new(SimObservationStore::single_peer(node_id()));
         let clock = Arc::new(SimClock::new());
         let custody_before = custody_records(&intent).await;
         let route_before = route_set(&intent).await;
@@ -2564,7 +2564,7 @@ async fn the_failure_count_never_decreases_across_failures_successes_and_restart
     let site = Site::new();
     let clock = Arc::new(SimClock::new());
     let observations: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id(), 181));
+        Arc::new(SimObservationStore::single_peer(node_id()));
     let plan = Plan::with_service(ISSUE_SEQUENCE);
 
     let mut world =
@@ -2636,7 +2636,7 @@ async fn a_restarted_gateway_continues_the_failure_count_from_the_prior_row() {
     let site = Site::new();
     let clock = Arc::new(SimClock::new());
     let observations: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id(), 182));
+        Arc::new(SimObservationStore::single_peer(node_id()));
     let plan = Plan::with_service(ISSUE_RESTART);
 
     let first =
@@ -2683,8 +2683,7 @@ async fn a_restarted_gateway_continues_the_failure_count_from_the_prior_row() {
 async fn a_prior_row_read_error_is_retried_and_never_defaulted_to_zero() {
     let site = Site::new();
     let clock = Arc::new(SimClock::new());
-    let inner: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id(), 183));
+    let inner: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node_id()));
     let plan = Plan::with_service(ISSUE_READ_RETRY);
 
     let before = World::start_over(&site, plan, clock.clone(), absent_identity(), inner.clone())
@@ -2875,7 +2874,7 @@ async fn the_first_gateway_status_row_after_a_route_carries_what_was_held_before
 async fn a_status_row_from_an_earlier_boot_is_still_carried_when_no_route_exists() {
     let clock = Arc::new(SimClock::new());
     let observations: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id(), 190));
+        Arc::new(SimObservationStore::single_peer(node_id()));
     let plan = Plan::with_service(PRIOR_ROW_WITHOUT_ROUTE);
 
     let earlier_site = Site::new();
@@ -3003,8 +3002,7 @@ async fn a_boot_identity_timeout_sets_the_application_cause_and_leaves_the_ident
 async fn a_failing_status_write_loses_nothing_the_next_write_carries_the_full_count() {
     let site = Site::new();
     let clock = Arc::new(SimClock::new());
-    let inner: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id(), 186));
+    let inner: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node_id()));
     let faulty = super::issue_fault_store::IssueFaultStore::over(inner);
     let port: Arc<dyn ObservationStore> = faulty.clone();
     let world = World::start_over(

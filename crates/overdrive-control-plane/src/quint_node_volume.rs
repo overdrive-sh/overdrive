@@ -388,7 +388,6 @@ impl Node {
             clock,
             obs: Arc::new(SimObservationStore::single_peer(
                 NodeId::new("node-volume").expect("valid node ID"),
-                0,
             )),
             backing: SimVolumeBacking::with_capacity(volume_size_gib(POOL_GIB)),
             attached: Arc::new(Mutex::new(BTreeMap::new())),

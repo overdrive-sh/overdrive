@@ -196,7 +196,7 @@ async fn emit_action_lands_in_the_action_channel_and_the_workflow_makes_no_direc
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     // The IntentStore the workflow would have to write to if it bypassed
     // Raft. It is NOT threaded into the workflow path at all — `ctx`

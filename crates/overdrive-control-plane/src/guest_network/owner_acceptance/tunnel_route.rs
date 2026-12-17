@@ -98,8 +98,7 @@ pub(crate) async fn fixture(seed: u64) -> Fixture {
     let node = NodeId::new("tunnel-node").expect("node id");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node.clone()));
     let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
     let mtls_worker = crate::shared_network_test_ports::mtls_worker();
     mtls_worker.start_shared_owner().await.expect("shared mTLS owner starts over sim adapters");

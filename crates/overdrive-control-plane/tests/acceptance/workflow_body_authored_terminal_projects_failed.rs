@@ -83,7 +83,7 @@ async fn a_body_authored_terminal_projects_failed_and_journal_and_observation_ag
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let mut registry = WorkflowRegistry::new();
     registry.register(AlwaysExplicitFailure::spec().name, || AlwaysExplicitFailure);
     let engine = WorkflowEngine::new(

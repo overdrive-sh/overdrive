@@ -246,7 +246,6 @@ impl Rig {
             Arc::new(SimClock::new()),
             Arc::new(SimObservationStore::single_peer(
                 NodeId::new("node-volume-launch").expect("valid node ID"),
-                0,
             )) as Arc<dyn ObservationStore>,
             Arc::new(SimGuestStreamDial::new()),
             Arc::clone(&board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,

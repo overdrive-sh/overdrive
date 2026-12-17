@@ -914,7 +914,7 @@ async fn issuance_that_cannot_write_audit_row_surfaces_an_error() {
     // GIVEN a host CA but an observation store (the PORT) whose NEXT write fails
     // — the audit-write fault injected through the sim adapter's queue.
     let ca = host_ca();
-    let obs = SimObservationStore::single_peer(issuing_node(), 0xCA_05_04);
+    let obs = SimObservationStore::single_peer(issuing_node());
     obs.inject_write_failure(ObservationStoreError::Io(std::io::Error::other(
         "audit store unavailable (injected)",
     )));

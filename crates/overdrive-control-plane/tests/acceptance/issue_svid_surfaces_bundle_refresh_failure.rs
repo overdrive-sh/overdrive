@@ -260,7 +260,7 @@ async fn issue_svid_surfaces_bundle_refresh_failure_without_unwinding_hold() {
     let tmp = TempDir::new().expect("tmpdir");
     let clock = Arc::new(SimClock::new());
     let obs =
-        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME), 0)) as Arc<dyn ObservationStore>;
+        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME))) as Arc<dyn ObservationStore>;
     let identity = Arc::new(IdentityMgr::new(None));
     let state =
         build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs), Arc::clone(&identity)).await;

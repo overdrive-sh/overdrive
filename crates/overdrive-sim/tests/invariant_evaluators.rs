@@ -88,7 +88,7 @@ async fn intent_never_crosses_passes_on_a_fresh_cluster() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let store_path = tmp.path().join("intent.redb");
     let intent = overdrive_store_local::LocalIntentStore::open(&store_path).expect("open");
-    let observation = SimObservationStore::single_peer(node("host-0"), 42);
+    let observation = SimObservationStore::single_peer(node("host-0"));
 
     let result = evaluators::evaluate_intent_crossing(&intent, &observation).await;
     assert_eq!(result.status, InvariantStatus::Pass, "clean cluster must pass; got {result:?}");
@@ -108,7 +108,7 @@ async fn intent_never_crosses_fails_when_localstore_holds_alloc_status_prefix_ke
     // violation — the evaluator must flag it.
     intent.put(b"alloc_status/a1b2c3", b"bogus").await.expect("put");
 
-    let observation = SimObservationStore::single_peer(node("host-0"), 42);
+    let observation = SimObservationStore::single_peer(node("host-0"));
 
     let result = evaluators::evaluate_intent_crossing(&intent, &observation).await;
     assert_eq!(
@@ -148,7 +148,6 @@ async fn sim_observation_lww_converges_passes_on_a_fresh_cluster() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b"), node("node-c")])
         .gossip_delay(Duration::from_millis(50))
-        .seed(42)
         .build();
 
     let result = evaluators::evaluate_sim_observation_lww(&cluster).await;
@@ -164,7 +163,6 @@ async fn sim_observation_lww_converges_passes_after_writes_and_convergence() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b"), node("node-c")])
         .gossip_delay(Duration::from_millis(50))
-        .seed(42)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));

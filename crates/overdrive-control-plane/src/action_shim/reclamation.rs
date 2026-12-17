@@ -606,7 +606,7 @@ mod tests {
         let w = workload("vm-reclaim-workload");
         let n = node("vm-reclaim-node");
         let host = seeded_host(&a);
-        let obs = SimObservationStore::single_peer(n.clone(), 0);
+        let obs = SimObservationStore::single_peer(n.clone());
         let prior = running_row(&a, &w, &n);
         obs.write_alloc_lifecycle(
             prior.clone(),
@@ -761,7 +761,7 @@ mod tests {
         let w = workload("vm-reclaim-refuse-workload");
         let n = node("vm-reclaim-refuse-node");
         let host = seeded_host(&a);
-        let obs = SimObservationStore::single_peer(n.clone(), 0);
+        let obs = SimObservationStore::single_peer(n.clone());
         let seeded = terminated_row(&a, &w, &n);
         obs.write_alloc_lifecycle(
             seeded.clone(),
@@ -848,7 +848,7 @@ mod tests {
         let n = node("vm-reclaim-refuse-absent-node");
         // Nothing seeded on any host surface, no row written.
         let host = SimVmHostState::new();
-        let obs = SimObservationStore::single_peer(n.clone(), 0);
+        let obs = SimObservationStore::single_peer(n.clone());
         let clock = SimClock::new();
         let broker = parking_lot::Mutex::new(EvaluationBroker::new());
         let submission = EvaluationSubmission::Standalone(&broker);
@@ -906,7 +906,7 @@ mod tests {
 
         let running_alloc = alloc("vm-reclaim-guard-running");
         let running_host = seeded_host(&running_alloc);
-        let running_obs = SimObservationStore::single_peer(n.clone(), 0);
+        let running_obs = SimObservationStore::single_peer(n.clone());
         running_obs
             .write_alloc_lifecycle(
                 running_row(&running_alloc, &w, &n),
@@ -946,7 +946,7 @@ mod tests {
 
         let terminal_alloc = alloc("vm-reclaim-guard-terminal");
         let terminal_host = seeded_host(&terminal_alloc);
-        let terminal_obs = SimObservationStore::single_peer(n.clone(), 0);
+        let terminal_obs = SimObservationStore::single_peer(n.clone());
         terminal_obs
             .write_alloc_lifecycle(
                 terminated_row(&terminal_alloc, &w, &n),

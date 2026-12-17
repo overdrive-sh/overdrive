@@ -295,8 +295,8 @@ fn extract_lifecycle(state: AnyState) -> ServiceLifecycleState {
 #[tokio::test]
 async fn gap_1_at_01_hydrate_desired_succeeds_when_service_intent_persisted() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-with-probe");
@@ -328,8 +328,8 @@ async fn gap_1_at_01_hydrate_desired_succeeds_when_service_intent_persisted() {
 #[tokio::test]
 async fn gap_1_at_01b_hydrate_desired_handles_empty_startup_probes() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-opt-out");
@@ -355,8 +355,8 @@ async fn gap_1_at_01b_hydrate_desired_handles_empty_startup_probes() {
 #[tokio::test]
 async fn gap_1_at_02_hydrate_actual_projects_row_state_and_started_at_verbatim() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-actual");
@@ -395,8 +395,8 @@ async fn gap_1_at_02_hydrate_actual_projects_row_state_and_started_at_verbatim()
 #[tokio::test]
 async fn gap_1_at_03_hydrate_actual_picks_lww_winner_for_startup_probe() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-lww");
@@ -453,8 +453,8 @@ async fn gap_1_at_03_hydrate_actual_picks_lww_winner_for_startup_probe() {
 #[tokio::test]
 async fn gap_1_at_04_empty_stores_yield_empty_state() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-absent");
@@ -485,8 +485,8 @@ async fn gap_1_at_04_empty_stores_yield_empty_state() {
 #[tokio::test]
 async fn gap_1_at_05_non_empty_input_yields_non_default_actual() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-non-default");
@@ -526,8 +526,8 @@ async fn gap_1_at_05_non_empty_input_yields_non_default_actual() {
 #[tokio::test]
 async fn gap_1_at_06_started_at_none_propagates_as_none() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-none");
@@ -733,7 +733,7 @@ async fn crash_reason_remains_on_observation_row_after_service_hydration() {
 
     for (suffix, reason) in cases {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")))
             as Arc<dyn ObservationStore>;
         let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
@@ -779,8 +779,8 @@ async fn crash_reason_remains_on_observation_row_after_service_hydration() {
 #[tokio::test]
 async fn default_tcp_startup_probe_supplies_hydration_mechanic() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("svc-inferred");
@@ -916,7 +916,7 @@ mod backend_address {
     }
 
     async fn new_state(tmp: &TempDir) -> AppState {
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")))
             as Arc<dyn ObservationStore>;
         build_app_state(tmp, obs).await
     }
@@ -1063,7 +1063,7 @@ mod backend_address {
     #[tokio::test]
     async fn a_running_allocation_without_a_workload_address_is_refused_not_defaulted() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")))
             as Arc<dyn ObservationStore>;
         let state = build_app_state(&tmp, Arc::clone(&obs)).await;
         let (wid, service_id) = deploy_service(&state, "svc-refuse").await;

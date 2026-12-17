@@ -57,7 +57,7 @@ fn app_state(tmp: &TempDir) -> AppState {
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::from_str("node-a").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::from_str("node-a").expect("node id")));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
     let allocator =
         overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);

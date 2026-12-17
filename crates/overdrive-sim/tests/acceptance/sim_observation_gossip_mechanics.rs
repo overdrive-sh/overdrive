@@ -28,7 +28,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-const STEP_SEED: u64 = 0x04_02_BB_BB_BB_BB_BB_BB;
 const GOSSIP_WINDOW: Duration = Duration::from_millis(50);
 const PAST_CONVERGENCE: Duration = Duration::from_millis(100);
 
@@ -69,7 +68,6 @@ async fn lww_tiebreak_uses_writer_node_id_for_equal_counters() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b"), node("node-c")])
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));
@@ -123,7 +121,6 @@ async fn partition_blocks_gossip_bidirectionally() {
         .peers([node("node-a"), node("node-b")])
         .gossip_delay(GOSSIP_WINDOW)
         .partition(node("node-a"), node("node-b"))
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));
@@ -156,7 +153,6 @@ async fn runtime_partition_blocks_subsequent_gossip() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b")])
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(STEP_SEED)
         .build();
 
     let peer_a = cluster.peer(&node("node-a"));
@@ -189,7 +185,7 @@ async fn runtime_partition_blocks_subsequent_gossip() {
 async fn lww_equal_timestamps_are_idempotent_no_redelivery_flip() {
     // Construct two single-peer stores directly — this test is about
     // the `apply` LWW merge, not the cluster/gossip path.
-    let store = SimObservationStore::single_peer(node("node-a"), STEP_SEED);
+    let store = SimObservationStore::single_peer(node("node-a"));
     let row_v1 = AllocStatusRow {
         alloc_id: AllocationId::from_str("alloc-dup").expect("valid alloc id"),
         workload_id: WorkloadId::from_str("payments").expect("valid job id"),
@@ -246,7 +242,6 @@ async fn repair_on_unpartitioned_pair_is_a_noop() {
     let cluster = SimObservationStore::cluster_builder()
         .peers([node("node-a"), node("node-b")])
         .gossip_delay(GOSSIP_WINDOW)
-        .seed(STEP_SEED)
         .build();
 
     // Repair a pair that was never partitioned — must not panic.

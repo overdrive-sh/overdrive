@@ -46,7 +46,7 @@ async fn production_boot_spawns_the_interest_router() {
 
     let clock = Arc::new(SimClock::new());
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
 
     let config = ServerConfig {

@@ -233,7 +233,7 @@ fn after_stable(runner: &ProbeRunner, alloc: &AllocationId) {
 
 impl Probed {
     async fn start() -> Self {
-        let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("n").expect("node"), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("n").expect("node")));
         let clock = Arc::new(SimClock::new());
         let dial = Arc::new(SimGuestStreamDial::new());
         let runner = ProbeRunner::new(
@@ -402,7 +402,7 @@ fn http_liveness_descriptor(port: u16) -> ProbeDescriptor {
 async fn start_with(
     descriptors: Vec<ProbeDescriptor>,
 ) -> (ProbeRunner, Arc<SimObservationStore>, Arc<SimClock>, Arc<SimGuestStreamDial>, AllocationId) {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("n").expect("node"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("n").expect("node")));
     let clock = Arc::new(SimClock::new());
     let dial = Arc::new(SimGuestStreamDial::new());
     let runner = ProbeRunner::new(

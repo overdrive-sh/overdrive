@@ -440,7 +440,7 @@ async fn drive(effect: Effect) {
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(SimClock::new());
     let node = NodeId::new("local").unwrap();
-    let obs = Arc::new(SimObservationStore::single_peer(node, seed));
+    let obs = Arc::new(SimObservationStore::single_peer(node));
     let (entered, mut entries) = mpsc::unbounded_channel();
     let driver = Arc::new(DelayedDriver {
         inner: SimDriver::with_clock(DriverType::Vm, clock.clone()),
@@ -561,7 +561,7 @@ async fn convergence_owner_defers_no_action_retry_before_deadline() {
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(SimClock::new());
     let node = NodeId::new("local").unwrap();
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
     let config_dir = directory.path().join("operator");
     let config = ServerConfig {
@@ -690,7 +690,7 @@ async fn capacity_case(effect: Effect, held: usize, close_admission: bool) {
     eprintln!("vm-lifecycle seed={seed} effect={effect:?} held={held} close={close_admission}");
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(SimClock::new());
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").unwrap(), seed));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").unwrap()));
     let (entered, mut entries) = mpsc::unbounded_channel();
     let driver = Arc::new(DelayedDriver {
         inner: SimDriver::with_clock(DriverType::Vm, clock.clone()),
@@ -1063,7 +1063,7 @@ async fn view_fsync_failure_prevents_dispatch_and_recovers() {
     let path = directory.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&path).unwrap());
     let node = NodeId::new("local").unwrap();
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
     let allocator =
         overdrive_control_plane::test_default_allocator(store.clone() as Arc<dyn IntentStore>);
@@ -1273,7 +1273,7 @@ async fn convergence_exit_report_is_the_owner_snapshot_not_final_server_backlog(
     let seed = 283_001;
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(SimClock::new());
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").unwrap(), seed));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").unwrap()));
     let first_alloc = AllocationId::new("alloc-slow-snapshot0-0").unwrap();
     let last_alloc = AllocationId::new("alloc-slow-snapshot7-0").unwrap();
     let observer_gate = Arc::new(ExitEmissionGate {

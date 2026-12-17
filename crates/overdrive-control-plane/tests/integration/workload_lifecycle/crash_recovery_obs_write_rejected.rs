@@ -88,7 +88,7 @@ async fn build_harness(tmp: &TempDir) -> Harness {
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open store"));
     let node_id = NodeId::new("local").expect("node id");
-    let sim_obs = Arc::new(SimObservationStore::single_peer(node_id.clone(), 0));
+    let sim_obs = Arc::new(SimObservationStore::single_peer(node_id.clone()));
     let obs: Arc<dyn ObservationStore> = sim_obs.clone();
 
     let sim_clock = Arc::new(SimClock::new());

@@ -121,8 +121,7 @@ mod tests {
                 .expect("register reconciler");
             let store_path = tmp.path().join("intent.redb");
             let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
-            let obs: Arc<dyn ObservationStore> =
-                Arc::new(SimObservationStore::single_peer(node(), 0));
+            let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node()));
             let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
             let owner = Arc::new(SimSharedGuestNetworkOwner::default());
             owner.converge_shared().await.expect("the shared owner converges");

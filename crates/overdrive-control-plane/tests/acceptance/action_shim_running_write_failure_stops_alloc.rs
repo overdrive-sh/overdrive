@@ -139,7 +139,7 @@ async fn dispatch_action(
 /// failure lands on it deterministically.
 #[tokio::test]
 async fn running_write_failure_stops_the_started_alloc() {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::new(SimClock::new())));
 
     // Fail exactly the next observation write — the `Running` row.
@@ -192,7 +192,7 @@ async fn running_write_failure_stops_the_started_alloc() {
 /// cannot pass for the wrong reason.
 #[tokio::test]
 async fn running_write_success_keeps_the_started_alloc() {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::new(SimClock::new())));
 
     // No injected failure — the Running write commits.
@@ -240,7 +240,7 @@ async fn running_write_success_keeps_the_started_alloc() {
 /// the driver-level `live_count` assertion does not expose.
 #[tokio::test]
 async fn vm_running_write_failure_releases_the_supervision_claim() {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::new(SimClock::new())));
 
     // Fail exactly the next observation write — the `Running` row.
@@ -283,7 +283,7 @@ async fn vm_running_write_failure_releases_the_supervision_claim() {
 /// fails here) so the failure test above cannot pass for the wrong reason.
 #[tokio::test]
 async fn vm_running_write_success_keeps_the_supervision_claim() {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::new(SimClock::new())));
 
     // No injected failure — the Running write commits.

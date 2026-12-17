@@ -202,7 +202,7 @@ fn first_address(started: &[AllocationSpec]) -> Option<Ipv4Addr> {
 async fn a_killed_restart_starts_with_an_empty_pool() {
     let roots = TempDir::new().expect("tempdir");
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     // GIVEN a server that holds the node's first lease.
     let first = Server::boot(roots.path(), Arc::clone(&obs)).await;

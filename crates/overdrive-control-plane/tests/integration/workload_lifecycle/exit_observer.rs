@@ -101,7 +101,7 @@ async fn build_harness(tmp: &TempDir) -> Harness {
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open store"));
     let node_id = NodeId::new("local").expect("node id");
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id.clone(), 0));
+        Arc::new(SimObservationStore::single_peer(node_id.clone()));
     // SimDriver is the deterministic exit-event source under DST. The
     // production `ExecDriver` has its own watcher per RCA §Approved fix
     // items 1-3; the SimDriver injection API mirrors it for test code.
@@ -669,7 +669,7 @@ async fn exit_observer_writes_failed_and_does_not_name_consumers_on_observed_exi
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open store"));
     let node_id = NodeId::new("local").expect("node id");
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id.clone(), 0));
+        Arc::new(SimObservationStore::single_peer(node_id.clone()));
     let sim_clock = Arc::new(SimClock::new());
     let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, sim_clock.clone()));
     let driver: Arc<dyn Driver> = sim_driver.clone();

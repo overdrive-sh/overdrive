@@ -313,7 +313,6 @@ fn build_world() -> std::result::Result<World, DriverError> {
     let host = SimVmmHost::new(vmm.clone(), true);
     let obs = Arc::new(SimObservationStore::single_peer(
         NodeId::new("guest-report-host").expect("valid node ID"),
-        0,
     ));
     let beacon = Arc::new(SimBeaconIo::stepped(vmm.clone()));
     let board = Arc::new(GuestListenerBoard::new());

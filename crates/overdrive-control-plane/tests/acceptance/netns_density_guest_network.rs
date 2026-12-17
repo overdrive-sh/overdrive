@@ -731,8 +731,7 @@ where
         runtime.register(noop_heartbeat()).await.expect("register reconciler");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
-        let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(node_id(), 0));
+        let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(node_id()));
         let allocator = overdrive_control_plane::test_default_allocator(
             Arc::clone(&store) as Arc<dyn IntentStore>
         );

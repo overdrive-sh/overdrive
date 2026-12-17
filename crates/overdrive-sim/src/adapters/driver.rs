@@ -475,7 +475,7 @@ impl SimDriver {
             // before `exit_tx.send`" ordering.
             //
             // `tokio::sync::oneshot` is NOT `Clock`-dependent —
-            // works under `SimClock` / turmoil / real tokio
+            // works under `SimClock` / real tokio
             // identically. The gate is a logical happens-before
             // edge, not a wall-clock budget, so this is the
             // structural production ordering edge — NOT a sim

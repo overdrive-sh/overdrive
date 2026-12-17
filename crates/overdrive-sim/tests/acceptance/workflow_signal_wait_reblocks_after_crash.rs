@@ -118,7 +118,7 @@ async fn crash_while_blocked_on_signal_reblocks_on_the_same_signal_on_resume() {
     let spec = ProvisionRecordWithSignalEmit::spec();
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")));
 
     // ---- (1) Pre-crash run: start blocked on the ABSENT signal. ----
     let clock_a = Arc::new(SimClock::new());

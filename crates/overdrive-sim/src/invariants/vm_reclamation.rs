@@ -42,7 +42,7 @@ use crate::adapters::vm_host_state::SimVmHostState;
 use crate::harness::{InvariantResult, InvariantStatus};
 
 /// Node string every evaluator reports its `InvariantResult` against —
-/// these evaluators are single-node, in-memory (no turmoil hosts).
+/// these evaluators are single-node, in-memory (no simulated hosts).
 const NODE_NAME: &str = "host-0";
 
 /// Tick budget for the [`evaluate_supervised_vm_survives_every_tick`]
@@ -578,7 +578,7 @@ mod service_vm_boot_redrive {
                 .map_err(|error| format!("seed={seed}: persist Service VIP: {error}"))?;
         }
 
-        let observations = Arc::new(SimObservationStore::single_peer(node_id.clone(), seed));
+        let observations = Arc::new(SimObservationStore::single_peer(node_id.clone()));
         let old_row = AllocStatusRow {
             alloc_id: old_alloc.clone(),
             workload_id: workload_id.clone(),

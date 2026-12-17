@@ -112,7 +112,7 @@ async fn action_shim_restart_passes_spec_from_action_to_driver_start_unchanged()
     let captured = driver.captured_specs();
     let driver_dyn: Arc<dyn Driver> = driver.clone();
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("NodeId"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("NodeId")));
 
     // Seed a prior alloc row — the shim's Restart arm needs this to
     // recover (workload_id, node_id) for the Terminated AllocStatusRow it

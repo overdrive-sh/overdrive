@@ -270,7 +270,7 @@ impl RaWorld {
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
         let workload = WorkloadId::new(WORKLOAD).expect("workload id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let clock = Arc::new(SimClock::new());
         let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
         let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);

@@ -429,7 +429,7 @@ async fn drive(seed: u64) -> Result<Evidence, String> {
     let base_counter = 16 + seed % 1_024;
     let emit_delay = Duration::from_nanos(1 + seed % 31);
     let clock = Arc::new(SimClock::new());
-    let inner = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+    let inner = Arc::new(SimObservationStore::single_peer(node.clone()));
     inner
         .write_alloc_lifecycle(
             running_row(

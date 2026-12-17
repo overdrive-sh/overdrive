@@ -559,7 +559,7 @@ impl Node {
         Self {
             tmp,
             clock: Arc::new(SimClock::new()),
-            obs: HoldObs::over(Arc::new(SimObservationStore::single_peer(node_id(), 0))),
+            obs: HoldObs::over(Arc::new(SimObservationStore::single_peer(node_id()))),
             ca: Arc::new(ToggleCa {
                 inner: SimCa::new(Arc::new(SimEntropy::new(0x2d1))),
                 fail: AtomicBool::new(false),

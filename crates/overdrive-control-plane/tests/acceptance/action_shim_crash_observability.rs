@@ -237,7 +237,7 @@ async fn drive_rejected_start(
     fail_first_teardown: bool,
     finalize_replay: bool,
 ) -> RejectedStartResult {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let terminal_calls = Arc::new(AtomicUsize::new(0));
     let driver: Arc<dyn Driver> = Arc::new(ScriptedDriver {
         outcome: StartOutcome::Reject,
@@ -390,7 +390,7 @@ fn seeded_failed_row(
 /// Dispatch `action` against a store seeded with `seed`, and return the
 /// LWW-winner row afterwards.
 async fn dispatch_against_seed(seed: AllocStatusRow, action: Action) -> AllocStatusRow {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     obs.write_alloc_lifecycle(
         seed,
@@ -834,8 +834,7 @@ async fn assert_terminal_write_partition(arm: TerminalActionArm, outcome: Termin
         prior.terminal = Some(arm.terminal());
     }
 
-    let inner =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let inner = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     inner
         .write_alloc_lifecycle(prior.clone(), TransitionSource::Reconciler)
         .await
@@ -1094,7 +1093,7 @@ async fn stop_allocation_rebases_terminal_write_on_exit_observer_winner() {
     running.reason = Some(TransitionReason::Started);
     running.terminal = None;
 
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     obs.write_alloc_lifecycle(running.clone(), TransitionSource::Reconciler)
         .await
         .expect("seed prior Running row");
@@ -1304,7 +1303,7 @@ async fn same_job_finalization_is_terminal_and_count_preserving() {
     let terminal = Some(TerminalCondition::Failed { exit_code: Some(78) });
     let action = Action::FinalizeFailed { alloc_id: alloc_id(), terminal: terminal.clone() };
 
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let terminal_calls = Arc::new(AtomicUsize::new(0));
     let driver: Arc<dyn Driver> = Arc::new(ScriptedDriver {
         outcome: StartOutcome::Accept,

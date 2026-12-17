@@ -93,7 +93,7 @@ async fn compose(seed: u64) -> Composition {
     let tmp = tempfile::tempdir().expect("tempdir");
     let node = node_id();
     let clock = Arc::new(SimClock::new());
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let runtime =
         ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
     let store_path = tmp.path().join("intent.redb");

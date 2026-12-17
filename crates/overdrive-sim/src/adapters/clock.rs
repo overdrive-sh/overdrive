@@ -9,27 +9,35 @@
 //! [`SimClock::sleep`] is a *deterministic park*: it registers a waker
 //! on a deadline and returns Pending; only [`SimClock::tick`] advances
 //! logical time and wakes any timers whose deadline has passed. This
-//! mirrors how every credible DST framework (turmoil, madsim,
-//! `FoundationDB` flow sim) implements `sleep`. The harness — never the
+//! mirrors how every credible DST framework (madsim, `FoundationDB`
+//! flow sim) implements `sleep`. The harness — never the
 //! system under test — drives logical time. Auto-advancing inside
 //! `sleep` would defeat tests whose entire purpose is to control time
 //! externally to verify a deadline-bound behavior in the SUT.
 //!
 //! The clock's internal counter is stored in nanoseconds as an
 //! [`AtomicU64`] behind an [`Arc`], so clones share state. This shape
-//! matches how turmoil exposes its own clock and keeps multi-task test
-//! setups coherent without a lock on the read path.
+//! keeps multi-task test setups coherent without a lock on the read path.
+//!
+//! The wall clock starts at the fixed constant `WALL_CLOCK_EPOCH_SECS` and
+//! reads no real time, so two clocks built at different real times agree
+//! on `unix_now` (ADR-0390).
 
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
 
 use overdrive_core::traits::clock::Clock;
+
+/// The wall-clock reading of a freshly built [`SimClock`], in seconds since
+/// the UNIX epoch (2023-11-14T22:13:20Z). A fixed constant, identical in every
+/// process.
+const WALL_CLOCK_EPOCH_SECS: u64 = 1_700_000_000;
 
 /// Deterministic clock backed by a shared [`AtomicU64`] counter and a
 /// shared waker registry.
@@ -41,13 +49,13 @@ use overdrive_core::traits::clock::Clock;
 /// passage and never through `sleep` (which parks until `tick` advances
 /// past its deadline).
 pub struct SimClock {
-    /// Real [`Instant`] captured at construction. Used as the base for
-    /// the returned `now()` — never queried after construction.
+    /// Real [`Instant`] captured at construction. An opaque base that
+    /// logical elapsed time is added to for `now()` — never queried after
+    /// construction, and never rendered into a trace.
     epoch: Instant,
-    /// Wall-clock epoch captured at construction. `unix_now()` returns
-    /// `unix_epoch + elapsed_logical` so UNIX timestamps are stable and
-    /// reproducible across runs when paired with the same logical
-    /// advance sequence.
+    /// Fixed wall-clock epoch. `unix_now()` returns
+    /// `unix_epoch + elapsed_logical` so UNIX timestamps are reproducible
+    /// across runs when paired with the same logical advance sequence.
     unix_epoch: Duration,
     /// Logical time elapsed since construction, in nanoseconds.
     elapsed_nanos: Arc<AtomicU64>,
@@ -66,12 +74,9 @@ impl SimClock {
     /// Construct a fresh sim clock at logical-time zero.
     #[must_use]
     pub fn new() -> Self {
-        let unix_epoch = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_else(|_| Duration::from_secs(0));
         Self {
             epoch: Instant::now(),
-            unix_epoch,
+            unix_epoch: Duration::from_secs(WALL_CLOCK_EPOCH_SECS),
             elapsed_nanos: Arc::new(AtomicU64::new(0)),
             timers: Arc::new(Mutex::new(Vec::new())),
             wall_back_nanos: Arc::new(AtomicU64::new(0)),

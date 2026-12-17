@@ -176,7 +176,7 @@ impl Node {
         let tmp = Arc::new(tempfile::tempdir().expect("tempdir"));
         let node = NodeId::new("local").expect("node id");
         let clock = Arc::new(SimClock::new());
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let guest_dial = Arc::new(SimGuestStreamDial::new());
         // The guest refuses every probe until a test lets it accept.
         guest_dial.script_default(SimDialScript::Refuse(

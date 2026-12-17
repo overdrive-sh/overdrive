@@ -39,7 +39,7 @@ async fn submitted_job_reaches_running_via_simulated_vm_driver() {
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open store"));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let sim_clock = Arc::new(overdrive_sim::adapters::clock::SimClock::new());
     let driver: Arc<dyn Driver> =
         Arc::new(SimDriver::with_clock(DriverType::Vm, sim_clock.clone()));

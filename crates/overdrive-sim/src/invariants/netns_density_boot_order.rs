@@ -593,7 +593,6 @@ mod tests {
         .boot;
         boot.observation = Arc::new(SimObservationStore::single_peer(
             NodeId::new("nd295-s13-node").expect("node id"),
-            0,
         )) as Arc<dyn ObservationStore>;
         boot.vm_host_state = Arc::new(host) as Arc<dyn VmHostState>;
         boot.dataplane =

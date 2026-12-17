@@ -57,7 +57,7 @@ async fn engine_writes_workflow_terminal_observation_row_on_run_terminal() {
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     let target: SocketAddr = "127.0.0.1:9000".parse().expect("valid addr");
 
@@ -175,7 +175,7 @@ async fn start_writes_started_at_command_index_0_idempotent_on_resume() {
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     let target: SocketAddr = "127.0.0.1:9100".parse().expect("valid addr");
 

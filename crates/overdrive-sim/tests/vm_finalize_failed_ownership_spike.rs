@@ -216,7 +216,7 @@ async fn drive(seed: u64) {
     };
     let node = NodeId::new("local").unwrap();
     let clock = Arc::new(SimClock::new());
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let vmm = Arc::new(RecordedVmm {
         inner: SimVmm::new(std::sync::Arc::new(overdrive_sim::adapters::clock::SimClock::new())),
         controls: Mutex::new(vec![]),

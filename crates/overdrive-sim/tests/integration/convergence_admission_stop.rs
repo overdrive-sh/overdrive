@@ -309,7 +309,7 @@ async fn closing_admission_drains_eight_pending_stops_without_admitting_a_ninth(
 
     let directory = tempfile::tempdir().unwrap();
     let clock = Arc::new(SimClock::new());
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").unwrap(), SEED));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").unwrap()));
     let (stop_entered, mut entries) = mpsc::unbounded_channel();
     let driver = Arc::new(ParkedStopDriver {
         inner: SimDriver::with_clock(DriverType::Vm, clock.clone()),

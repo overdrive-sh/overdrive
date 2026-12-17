@@ -742,7 +742,6 @@ async fn run_uninterrupted(seed: u64) -> (Vec<LoadedEntry>, Option<WorkflowStatu
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let (engine, _inbox) = provision_engine(seed, Arc::clone(&journal), Arc::clone(&obs)).await;
     // Subscribe BEFORE driving — the WorkflowTerminal row is broadcast
@@ -861,7 +860,6 @@ pub async fn evaluate_replay_equivalence_provision_record(seed: u64) -> Invarian
     // (3) Resume from the persisted journal through the engine.
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let (engine, mut resume_inbox) =
         provision_engine(seed, Arc::clone(&journal), Arc::clone(&obs)).await;
@@ -1047,7 +1045,6 @@ async fn run_signal_uninterrupted(seed: u64) -> (Vec<LoadedEntry>, Option<Workfl
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let (engine, clock) = provision_signal_engine(seed, Arc::clone(&journal), Arc::clone(&obs));
     let _emits = engine.take_action_emit_receiver().await;
@@ -1117,7 +1114,6 @@ async fn check_replay_equivalence_across_signal_emit(seed: u64) -> Option<String
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let (crash_pre_emits, pre_resume) = match run_signal_until_crash_while_blocked(
         seed,
@@ -1435,7 +1431,6 @@ async fn run_sleep_uninterrupted(seed: u64) -> (Vec<LoadedEntry>, Option<Workflo
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let (engine, clock, _pre, _post) =
         provision_sleep_engine(seed, Arc::clone(&journal), Arc::clone(&obs)).await;
@@ -1497,7 +1492,6 @@ async fn check_replay_equivalence_across_sleep(seed: u64) -> Option<String> {
     let (correlation, _wid, _spec2) = provision_sleep_instance();
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let (engine, clock, mut resume_pre_inbox, mut resume_post_inbox) =
         provision_sleep_engine(seed, Arc::clone(&journal), Arc::clone(&obs)).await;
@@ -1984,7 +1978,6 @@ pub async fn evaluate_workflow_exactly_once_effect_on_resume(seed: u64) -> Invar
     // Resume: zero additional fires, reach terminal.
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local valid")),
-        0,
     ));
     let (engine, mut inbox) = provision_engine(seed, Arc::clone(&journal), Arc::clone(&obs)).await;
     // Subscribe BEFORE driving — the terminal row is broadcast live.
@@ -2166,7 +2159,6 @@ pub async fn evaluate_workflow_terminal_status_projection(seed: u64) -> Invarian
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let engine = failure_engine(seed, Arc::clone(&journal), Arc::clone(&obs)).await;
     // Subscribe BEFORE driving — the `WorkflowTerminal` row is broadcast live
@@ -2419,7 +2411,6 @@ pub async fn evaluate_workflow_budget_exhaustion_mints_terminal(seed: u64) -> In
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
 
     // Build the engine over the SHARED journal + obs, with the attempts
@@ -2652,7 +2643,6 @@ pub async fn evaluate_workflow_step_terminal_short_circuits(seed: u64) -> Invari
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
 
     let second_step_runs = Arc::new(AtomicUsize::new(0));
@@ -2827,7 +2817,6 @@ async fn run_per_step_policy_drive(
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("local").unwrap_or_else(|_| unreachable!("local is a valid node id")),
-        0,
     ));
     let sim_clock = Arc::new(SimClock::new());
     let clock: Arc<dyn Clock> = Arc::clone(&sim_clock) as Arc<dyn Clock>;

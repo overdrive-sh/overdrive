@@ -1017,7 +1017,7 @@ mod tests {
     /// A fresh single-peer `SimObservationStore` (the in-process DST double —
     /// tests NEVER reach for a host/production `ObservationStore`).
     fn fresh_store() -> Arc<SimObservationStore> {
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0))
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")))
     }
 
     fn v4(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddrV4 {
@@ -1980,7 +1980,6 @@ mod tests {
             Self {
                 inner: SimObservationStore::single_peer(
                     NodeId::new("local").expect("valid node id"),
-                    0,
                 ),
                 watch_mode,
                 list_fault_armed: StdAtomicBool::new(false),

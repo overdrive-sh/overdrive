@@ -101,7 +101,7 @@ async fn start_registers_instance_in_live_set_while_running() {
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     let spec = BlockingWorkflow::spec();
     let mut registry = WorkflowRegistry::new();

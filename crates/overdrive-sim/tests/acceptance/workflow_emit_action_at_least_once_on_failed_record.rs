@@ -130,7 +130,7 @@ async fn a_send_whose_action_emitted_record_fails_re_emits_on_resume() {
     let workflow_id = WorkflowId::new("wf-emit-at-least-once-0001").expect("valid instance id");
     let spec = ProvisionRecordWithSignalEmit::spec();
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")));
 
     // Pre-seed the journal with the recorded signal wait so `emit_action` is
     // the FIRST LIVE append. The body's `ctx.wait_for_signal` replays these

@@ -416,7 +416,7 @@ pub fn boot<W: Workflow + 'static>(
     entropy_seed: u64,
     make: impl Fn() -> W + Send + Sync + 'static,
 ) -> Process {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node")));
     let mut registry = WorkflowRegistry::new();
     registry.register(spec().name, make);
     let journal_port: Arc<dyn JournalStore> = journal.clone();

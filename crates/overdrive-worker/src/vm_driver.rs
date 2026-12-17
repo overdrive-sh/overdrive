@@ -39,8 +39,8 @@ use overdrive_core::traits::driver::{
     OomFacts, Resources, STDERR_TAIL_LINES, VmStartFailure, VolumePayload,
 };
 use overdrive_core::traits::vmm::{
-    Result as VmmResult, VMM_CONSOLE_TAIL_MAX_BYTES, VM_BOOT_DEADLINE, VmControl, VmExitWatch, VmTermination, Vmm,
-    VmmDiagnostics, VmmError, VmmExit,
+    Result as VmmResult, VM_BOOT_DEADLINE, VMM_CONSOLE_TAIL_MAX_BYTES, VmControl, VmExitWatch,
+    VmTermination, Vmm, VmmDiagnostics, VmmError, VmmExit,
 };
 use overdrive_core::traits::volume_backing::{ClaimState, VolumeBackingError};
 use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo, BeaconMessage, BeaconSocket};
@@ -1960,19 +1960,18 @@ impl Driver for VmDriver {
                 let beacon_witness = Arc::downgrade(&beacon);
                 let end_level = {
                     let mut live = self.live.lock();
-                    let end_level = if let Some(VmSupervision::Live(live_vm)) =
-                        live.get_mut(&spec.alloc)
-                    {
-                        live_vm.beacon = Some(beacon);
-                        live_vm.pending_exec = Some(Box::new(exec_message));
-                        live_vm.gate_sender = Some(gate_sender);
-                        live_vm.end.clone()
-                    } else {
-                        // No `Live` entry to read the level from: nobody can
-                        // observe this one, so a detached sender is the
-                        // honest watcher-side half.
-                        watch::channel(false).0
-                    };
+                    let end_level =
+                        if let Some(VmSupervision::Live(live_vm)) = live.get_mut(&spec.alloc) {
+                            live_vm.beacon = Some(beacon);
+                            live_vm.pending_exec = Some(Box::new(exec_message));
+                            live_vm.gate_sender = Some(gate_sender);
+                            live_vm.end.clone()
+                        } else {
+                            // No `Live` entry to read the level from: nobody can
+                            // observe this one, so a detached sender is the
+                            // honest watcher-side half.
+                            watch::channel(false).0
+                        };
                     // If the entry is no longer `Live` (a concurrent stop
                     // raced in), `gate_sender` drops here — the watcher's
                     // `gate_receiver.await` then resolves `Err(RecvError)`
@@ -2684,7 +2683,7 @@ async fn run_exit_watcher(
     // `RecvError` and the gate would never actually block.
     // `tokio::sync::oneshot` is not
     // `Clock`-dependent — this is a logical edge, identical under
-    // `SimClock`, turmoil, and real tokio (`.claude/rules/development.md`
+    // `SimClock` and real tokio (`.claude/rules/development.md`
     // § "Production code is not shaped by simulation").
     if gate_receiver.await.is_err() {
         tracing::debug!(
@@ -2764,7 +2763,6 @@ mod tests {
             Arc::new(SimClock::new()),
             Arc::new(SimObservationStore::single_peer(
                 NodeId::new("vm-driver-unit").expect("valid node ID"),
-                0,
             )) as Arc<dyn ObservationStore>,
             Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
             Arc::clone(board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,

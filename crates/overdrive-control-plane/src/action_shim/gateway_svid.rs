@@ -149,7 +149,7 @@ mod acceptance {
     #[tokio::test]
     async fn successful_issue_audits_the_material_the_slot_then_holds() {
         let ca = ca(0x51D);
-        let observation = SimObservationStore::single_peer(node(), 0x51D);
+        let observation = SimObservationStore::single_peer(node());
         let epoch = GatewayIdentityEpoch::first();
         let target = EpochCheckingTarget::desiring(epoch);
 
@@ -181,7 +181,7 @@ mod acceptance {
     #[tokio::test]
     async fn audit_failure_refuses_the_hold_and_leaves_no_audit_row() {
         let ca = ca(0xBAD);
-        let observation = SimObservationStore::single_peer(node(), 0xBAD);
+        let observation = SimObservationStore::single_peer(node());
         observation.inject_write_failure(ObservationStoreError::Io(std::io::Error::other(
             "injected gateway audit failure",
         )));
@@ -210,7 +210,7 @@ mod acceptance {
     #[tokio::test]
     async fn stale_epoch_issue_is_audited_and_never_held() {
         let ca = ca(0x57A1E);
-        let observation = SimObservationStore::single_peer(node(), 0x57A1E);
+        let observation = SimObservationStore::single_peer(node());
         let target = EpochCheckingTarget::desiring(second_epoch());
 
         let outcome = dispatch_issue(
@@ -276,7 +276,7 @@ mod acceptance {
     #[tokio::test]
     async fn a_ca_signing_failure_is_recorded_once_as_a_ca_cause_and_holds_nothing() {
         let ca = SigningFailsCa { delegate: ca(0xCA) };
-        let observation = SimObservationStore::single_peer(node(), 0xCA);
+        let observation = SimObservationStore::single_peer(node());
         let clock = SimClock::new();
         clock.tick(std::time::Duration::from_secs(90));
         let epoch = GatewayIdentityEpoch::first();
@@ -311,7 +311,7 @@ mod acceptance {
     #[tokio::test]
     async fn an_audit_write_failure_is_recorded_once_as_an_audit_cause() {
         let ca = ca(0xA0D1);
-        let observation = SimObservationStore::single_peer(node(), 0xA0D1);
+        let observation = SimObservationStore::single_peer(node());
         observation.inject_write_failure(ObservationStoreError::Io(std::io::Error::other(
             "injected gateway audit failure",
         )));
@@ -341,7 +341,7 @@ mod acceptance {
     #[tokio::test]
     async fn a_successful_or_stale_issue_records_no_failure() {
         let ca = ca(0x600D);
-        let observation = SimObservationStore::single_peer(node(), 0x600D);
+        let observation = SimObservationStore::single_peer(node());
         let clock = SimClock::new();
 
         let current = EpochCheckingTarget::desiring(GatewayIdentityEpoch::first());

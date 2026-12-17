@@ -128,7 +128,6 @@ async fn shared_vm_driver() -> (VmDriver, Arc<ProbeRunner>) {
     let clock: Arc<dyn Clock> = Arc::new(SimClock::default());
     let observation_store: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("svm-hook-driver").expect("valid node ID"),
-        0,
     ));
     let guest_listener_board = Arc::new(overdrive_worker::GuestListenerBoard::new());
     let probe_runner = Arc::new(ProbeRunner::new(
@@ -245,9 +244,7 @@ proptest! {
         runtime.block_on(async {
             let clock = Arc::new(SimClock::default());
             let obs = Arc::new(SimObservationStore::single_peer(
-                NodeId::new("svm-13-property").expect("valid node ID"),
-                0,
-            ));
+                NodeId::new("svm-13-property").expect("valid node ID")));
             let dial = Arc::new(SimGuestStreamDial::new());
             dial.script_default(SimDialScript::accept());
             let (runner, tcp) = dial_runner(
@@ -286,10 +283,8 @@ proptest! {
 async fn vm_default_and_wildcard_network_probe_targets_resolve_to_workload_addr_once() {
     let http = Arc::new(CapturingHttpProber::new(ProbeOutcome::Pass));
     let clock = Arc::new(SimClock::default());
-    let observation_store = Arc::new(SimObservationStore::single_peer(
-        NodeId::new("svm-10").expect("valid node ID"),
-        0,
-    ));
+    let observation_store =
+        Arc::new(SimObservationStore::single_peer(NodeId::new("svm-10").expect("valid node ID")));
     let dial = Arc::new(SimGuestStreamDial::new());
     dial.script_default(SimDialScript::Accept {
         reply: b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
@@ -340,10 +335,8 @@ async fn explicit_network_probe_hosts_are_preserved_for_vm() {
     let http = Arc::new(CapturingHttpProber::new(ProbeOutcome::Pass));
     let clock = Arc::new(SimClock::default());
     let node_id = format!("svm-11-{name}");
-    let observation_store = Arc::new(SimObservationStore::single_peer(
-        NodeId::new(&node_id).expect("valid node ID"),
-        0,
-    ));
+    let observation_store =
+        Arc::new(SimObservationStore::single_peer(NodeId::new(&node_id).expect("valid node ID")));
     let dial = Arc::new(SimGuestStreamDial::new());
     let runner = ProbeRunner::new(
         Arc::clone(&tcp) as Arc<dyn overdrive_core::traits::prober::TcpProber>,
@@ -380,10 +373,8 @@ async fn explicit_network_probe_hosts_are_preserved_for_vm() {
 #[tokio::test]
 async fn vm_tcp_probe_records_guest_connect_outcome_without_owning_running() {
     let clock = Arc::new(SimClock::default());
-    let obs = Arc::new(SimObservationStore::single_peer(
-        NodeId::new("svm-13").expect("valid node ID"),
-        0,
-    ));
+    let obs =
+        Arc::new(SimObservationStore::single_peer(NodeId::new("svm-13").expect("valid node ID")));
     let dial = Arc::new(SimGuestStreamDial::new());
     let refusal = GuestDialError::Refused { errno: KernelErrno::ECONNREFUSED };
     dial.script_default(SimDialScript::Refuse(refusal));
@@ -428,7 +419,6 @@ async fn vm_http_probe_preserves_status_policy_and_bounded_body_handling() {
         let clock = Arc::new(SimClock::default());
         let observation_store = Arc::new(SimObservationStore::single_peer(
             NodeId::new(&format!("svm-14-{status}")).expect("valid node ID"),
-            0,
         ));
         let dial = Arc::new(SimGuestStreamDial::new());
         // An oversized body after the status line: the probe decides from

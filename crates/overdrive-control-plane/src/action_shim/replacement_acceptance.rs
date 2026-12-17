@@ -476,7 +476,7 @@ async fn seeded_predecessor(
     let workload = wid(&format!("{stem}-ordering"));
     let predecessor = aid(&format!("alloc-{stem}-ordering-0"));
     let successor = aid(&format!("alloc-{stem}-ordering-1"));
-    let obs = Arc::new(SimObservationStore::single_peer(nid("local"), SEED));
+    let obs = Arc::new(SimObservationStore::single_peer(nid("local")));
     obs.write_alloc_lifecycle(
         predecessor_row(&predecessor, &workload, AllocState::Failed),
         TransitionSource::Reconciler,

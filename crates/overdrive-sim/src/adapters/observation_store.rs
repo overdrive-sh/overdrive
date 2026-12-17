@@ -91,8 +91,6 @@ const DEFAULT_FANOUT_CAPACITY: usize = 1024;
 /// cluster with injectable gossip delay and partitions.
 pub struct SimObservationStore {
     node_id: NodeId,
-    #[allow(dead_code)]
-    seed: u64,
     inner: Arc<PeerState>,
     /// `Some` when this peer belongs to a cluster; `None` when it is a
     /// lone peer constructed via [`SimObservationStore::single_peer`].
@@ -253,7 +251,7 @@ fn log_lww_reject(
 }
 
 impl PeerState {
-    fn new(_seed: u64) -> Arc<Self> {
+    fn new() -> Arc<Self> {
         let (fan_out, _rx) = broadcast::channel(DEFAULT_FANOUT_CAPACITY);
         Arc::new(Self {
             rows: Mutex::new(Vec::new()),
@@ -584,11 +582,10 @@ impl PeerState {
 }
 
 impl SimObservationStore {
-    /// Construct a single-peer store for the given node identity and
-    /// seed. Backwards-compatible with step 04-01's acceptance test.
+    /// Construct a single-peer store for the given node identity.
     #[must_use]
-    pub fn single_peer(node_id: NodeId, seed: u64) -> Self {
-        Self { node_id, seed, inner: PeerState::new(seed), router: None }
+    pub fn single_peer(node_id: NodeId) -> Self {
+        Self { node_id, inner: PeerState::new(), router: None }
     }
 
     /// Start building a multi-peer cluster. See
@@ -1244,18 +1241,17 @@ pub fn check_lww_convergence(cluster: &SimObservationCluster) -> ConvergenceRepo
 // ---------------------------------------------------------------------------
 
 /// Builder for [`SimObservationCluster`]. Every knob is explicit; there
-/// are no hidden defaults for seed or gossip delay — forgetting either
-/// would silently yield a non-deterministic test.
+/// is no hidden default for the gossip delay — forgetting it would
+/// silently yield a non-deterministic test.
 pub struct SimObservationClusterBuilder {
     peers: Vec<NodeId>,
     gossip_delay: Option<Duration>,
     partitions: Vec<(NodeId, NodeId)>,
-    seed: Option<u64>,
 }
 
 impl SimObservationClusterBuilder {
     const fn new() -> Self {
-        Self { peers: Vec::new(), gossip_delay: None, partitions: Vec::new(), seed: None }
+        Self { peers: Vec::new(), gossip_delay: None, partitions: Vec::new() }
     }
 
     /// Declare the peers in this cluster. Panics at [`build`] if called
@@ -1290,14 +1286,6 @@ impl SimObservationClusterBuilder {
         self
     }
 
-    /// Seed carried on each peer. Required; omitting it means callers
-    /// are writing a test that DST cannot reproduce.
-    #[must_use]
-    pub const fn seed(mut self, seed: u64) -> Self {
-        self.seed = Some(seed);
-        self
-    }
-
     /// Finalise the cluster. Panics when required fields are missing or
     /// the peer set is degenerate — these are test-author bugs.
     #[must_use]
@@ -1307,10 +1295,6 @@ impl SimObservationClusterBuilder {
             "SimObservationCluster requires at least 2 peers; use \
              SimObservationStore::single_peer for a lone peer"
         );
-        // DISTILL scaffold (dst-seed-exploration, ADR-0392): the seed is dead — DELIVER deletes the
-        // `seed` method and the peer field. Until then it is optional so a cluster is built in
-        // its final shape (no seed).
-        let seed = self.seed.unwrap_or(0);
         let Some(gossip_delay) = self.gossip_delay else {
             panic!("cluster builder requires .gossip_delay(_)");
         };
@@ -1325,8 +1309,7 @@ impl SimObservationClusterBuilder {
         for node_id in self.peers {
             let store = Arc::new(SimObservationStore {
                 node_id: node_id.clone(),
-                seed,
-                inner: PeerState::new(seed),
+                inner: PeerState::new(),
                 router: Some(Arc::clone(&router)),
             });
             peers.insert(node_id, store);

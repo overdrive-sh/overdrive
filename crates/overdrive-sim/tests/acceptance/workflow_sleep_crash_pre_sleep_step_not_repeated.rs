@@ -199,7 +199,7 @@ async fn crash_during_sleep_window_does_not_repeat_the_pre_sleep_step() {
     //      post-sleep RunResult, NO Terminal. ----
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node")));
     let (crash_pre_fires, crash_post_fires) = crash_during_sleep(&journal, &workflow_id).await;
     assert_eq!(crash_pre_fires, 1, "the pre-crash run fired the pre-sleep effect once");
     assert_eq!(crash_post_fires, 0, "the crash happened DURING the sleep — post-sleep never fired");

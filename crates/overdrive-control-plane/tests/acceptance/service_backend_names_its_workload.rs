@@ -72,7 +72,7 @@ async fn a_running_allocation_is_published_behind_its_workloads_identity() {
     runtime.register(service_lifecycle()).await.expect("register service-lifecycle");
     let store = Arc::new(LocalIntentStore::open(tmp.path().join("intent.redb")).expect("store"));
     let node = NodeId::new("local").expect("node id");
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), SEED));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let clock = Arc::new(SimClock::new());
     let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
     let mtls_worker = crate::acceptance::serve_ports::worker();

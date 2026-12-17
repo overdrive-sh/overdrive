@@ -156,7 +156,6 @@ impl Harness {
             Arc::new(SimClock::new()),
             Arc::new(SimObservationStore::single_peer(
                 NodeId::new("guest-listener-board").expect("valid node ID"),
-                0,
             )) as Arc<dyn ObservationStore>,
             Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
             Arc::clone(&board) as Arc<dyn GuestListenerReports>,

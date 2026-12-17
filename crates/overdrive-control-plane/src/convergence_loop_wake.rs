@@ -79,7 +79,7 @@ async fn parked_loop() -> Loop {
     let node = NodeId::new("wake-node").expect("node id");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let clock = Arc::new(SimClock::new());
     let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
     let mtls_worker = crate::shared_network_test_ports::mtls_worker();

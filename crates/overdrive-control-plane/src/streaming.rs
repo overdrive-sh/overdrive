@@ -1500,7 +1500,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
@@ -1522,7 +1522,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
@@ -1545,7 +1545,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
@@ -1567,7 +1567,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
@@ -1596,7 +1596,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 3).await;
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let event = make_lifecycle_event(&alloc_id, &wl_id);
         let cond = TerminalCondition::Completed { exit_code: 0 };
 
@@ -1618,7 +1618,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 2).await;
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let event = make_lifecycle_event(&alloc_id, &wl_id);
         let cond = TerminalCondition::Failed { exit_code: Some(137) };
 
@@ -1641,7 +1641,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 1).await;
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
         let event = make_lifecycle_event(&alloc_id, &wl_id);
         let cond = TerminalCondition::Stopped { by: StoppedBy::Operator };
 
@@ -1665,7 +1665,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
 
@@ -1686,7 +1686,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let other_wl = WorkloadId::from_str("job-other").expect("other wl id");
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
@@ -1713,7 +1713,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
 
@@ -1745,7 +1745,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
 
@@ -1778,7 +1778,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
 
@@ -1810,7 +1810,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
 
@@ -1849,7 +1849,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 4).await;
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
 
         let row = make_alloc_status_row(
             &alloc_id,
@@ -1883,7 +1883,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 3).await;
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
 
         let row = make_alloc_status_row(&alloc_id, &wl_id, &node, None);
         obs.write_alloc_lifecycle(
@@ -1903,7 +1903,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node, 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node));
 
         let count = best_effort_attempt_count(&*obs, &runtime, &wl_id).await;
         assert_eq!(count, 1, "no obs rows → default 1");
@@ -1917,7 +1917,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 5).await;
         let node = NodeId::from_str("node-a").expect("node id");
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
 
         let row = make_alloc_status_row(&alloc_id, &wl_id, &node, None);
         obs.write_alloc_lifecycle(

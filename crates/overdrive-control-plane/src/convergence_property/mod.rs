@@ -162,7 +162,7 @@ impl Composed {
         }
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
-        let obs = Arc::new(SimObservationStore::single_peer(node("local"), 42));
+        let obs = Arc::new(SimObservationStore::single_peer(node("local")));
         let dataplane = Arc::new(SimDataplane::new());
         let ca = Arc::new(SimCa::new(Arc::new(SimEntropy::new(0))));
         let driver =

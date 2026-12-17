@@ -106,7 +106,7 @@ struct Rig {
 impl Rig {
     /// Opens the allocation's reported-set entry, then starts the allocation.
     async fn start(declared: Vec<Listener>) -> Self {
-        let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("n").expect("node"), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("n").expect("node")));
         let clock = Arc::new(SimClock::new());
         let reports = Arc::new(SimGuestListenerReports::new());
         let runner = ProbeRunner::new(

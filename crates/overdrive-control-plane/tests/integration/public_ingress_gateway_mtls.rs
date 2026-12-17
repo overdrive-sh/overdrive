@@ -217,7 +217,7 @@ async fn production_client(
         Arc::new(LocalIntentStore::open(&site.intent_path).expect("real intent store"));
     let node = NodeId::new("gateway-node").expect("node ID");
     let observations: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node.clone(), 64));
+        Arc::new(SimObservationStore::single_peer(node.clone()));
     let clock: Arc<dyn Clock> = Arc::new(WallClock);
     let builder = UnboundGatewayBuilder::new(
         node,

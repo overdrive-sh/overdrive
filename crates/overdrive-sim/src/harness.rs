@@ -1,5 +1,5 @@
 //! DST harness — composes a real `LocalIntentStore` with every `Sim*` adapter
-//! on each of three turmoil-style hosts, evaluates a catalogue of
+//! on each of three simulated hosts, evaluates a catalogue of
 //! invariants, and returns a structured [`RunReport`].
 //!
 //! # Phase 1 scope
@@ -23,9 +23,8 @@
 //! * `Harness::run(seed)` iterates the invariant catalogue (or a
 //!   filtered subset) and collects one [`InvariantResult`] per entry.
 //!
-//! `turmoil` itself is kept deliberately thin in Phase 1 — the full
-//! `turmoil::Builder` scheduler lands in 06-02 together with the
-//! invariants whose evaluators actually need a scheduled tick loop.
+//! The harness is kept deliberately thin in Phase 1: invariants whose
+//! evaluators need a scheduled tick loop get one when they land.
 //! `Harness::run` here is synchronous so the xtask binary can call it
 //! without imposing an async boundary on CI.
 
@@ -54,7 +53,7 @@ use crate::invariants::{Invariant, evaluators};
 pub const DEFAULT_HOST_COUNT: usize = 3;
 
 /// A single tick budget placeholder — 06-02 refines this once the
-/// turmoil-driven evaluators land.
+/// scheduled-tick evaluators land.
 const DEFAULT_TICK_BUDGET: u64 = 1_000;
 
 /// Outcome of a single invariant evaluation.
@@ -274,7 +273,7 @@ impl Harness {
         // evaluator. Each host retains its own single-peer observation
         // store for unrelated invariants; the cluster is constructed
         // anew here with its own gossip router.
-        let observation_cluster = build_observation_cluster(seed, &hosts);
+        let observation_cluster = build_observation_cluster(&hosts);
 
         // Evaluate the invariant subset we were configured with.
         let catalogue = self.catalogue();
@@ -371,7 +370,7 @@ impl Harness {
             driver: Arc::new(SimDriver::new(DriverType::Vm)),
             vmm: Arc::new(SimVmm::new(clock)),
             llm: Arc::new(SimLlm::new(Vec::new())),
-            observation: Arc::new(SimObservationStore::single_peer(node_id, host_seed)),
+            observation: Arc::new(SimObservationStore::single_peer(node_id)),
         };
 
         Ok(Host {
@@ -964,12 +963,11 @@ fn harness_purity_reconciler() -> overdrive_reconcilers::AnyReconciler {
 /// Each host's single-peer `SimObservationStore` in its adapter bundle
 /// is separate from the cluster — the cluster is constructed here
 /// specifically to drive the `SimObservationLwwConverges` evaluator.
-fn build_observation_cluster(seed: u64, hosts: &[Host]) -> SimObservationCluster {
+fn build_observation_cluster(hosts: &[Host]) -> SimObservationCluster {
     let peers: Vec<NodeId> = hosts.iter().filter_map(|h| NodeId::new(&h.name).ok()).collect();
     SimObservationStore::cluster_builder()
         .peers(peers)
         .gossip_delay(std::time::Duration::from_millis(10))
-        .seed(seed)
         .build()
 }
 

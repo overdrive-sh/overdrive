@@ -73,7 +73,7 @@ impl VmDispatchPorts {
         let node_id = NodeId::new("local").expect("valid node id");
         Self {
             driver,
-            obs: Arc::new(SimObservationStore::single_peer(node_id.clone(), 0)),
+            obs: Arc::new(SimObservationStore::single_peer(node_id.clone())),
             clock: Arc::new(SimClock::new()),
             dataplane: overdrive_control_plane::DataplanePorts::new(Arc::new(SimDataplane::new())),
             ca: Arc::new(SimCa::new(Arc::new(SimEntropy::new(0)))),

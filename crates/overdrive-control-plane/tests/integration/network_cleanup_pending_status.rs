@@ -329,7 +329,7 @@ impl Node {
         boot.guest_dns = guest_dns;
         boot.clock = Arc::clone(&clock_port);
         let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
         let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::clone(&clock_port)));
         let driver_port: Arc<dyn Driver> = driver.clone();
         let wiring = GuestNetworkExecWiring::new(Arc::clone(&clock_port));

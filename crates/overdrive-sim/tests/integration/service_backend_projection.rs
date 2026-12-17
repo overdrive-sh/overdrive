@@ -225,7 +225,7 @@ impl World {
         let directory = tempfile::tempdir().unwrap();
         let node = NodeId::new("local").unwrap();
         let clock = Arc::new(SimClock::new());
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let tcp = Arc::new(SimTcpProber::new());
         let http = Arc::new(SimHttpProber::new());
         let guest_dial =

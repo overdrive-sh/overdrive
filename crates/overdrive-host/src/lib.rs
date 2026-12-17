@@ -5,7 +5,7 @@
 //! matching sim implementation in `overdrive-sim` (classed
 //! `adapter-sim`) and a matching host implementation here (classed
 //! `adapter-host`). Wiring crates pick host impls for production;
-//! test crates pick Sim impls under the turmoil harness.
+//! test crates pick Sim impls under the DST harness.
 //!
 //! Crate boundary: depending on `overdrive-host` is the opt-in to
 //! real I/O — there is no feature flag. `overdrive-core` stays

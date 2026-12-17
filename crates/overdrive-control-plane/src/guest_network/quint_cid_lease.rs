@@ -488,7 +488,6 @@ impl Node {
             clock,
             obs: Arc::new(SimObservationStore::single_peer(
                 NodeId::new("cid-lease").expect("valid node ID"),
-                0,
             )),
             tmp,
         }

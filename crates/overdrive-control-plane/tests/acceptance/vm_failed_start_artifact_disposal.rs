@@ -72,7 +72,6 @@ fn probe_runner(board: &Arc<overdrive_worker::GuestListenerBoard>) -> Arc<ProbeR
         Arc::new(SimClock::new()),
         Arc::new(SimObservationStore::single_peer(
             NodeId::new("vm-artifact-disposal").expect("valid node ID"),
-            0,
         )),
         Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
         Arc::clone(board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,
@@ -261,7 +260,7 @@ async fn failed_vm_cleanup_hands_only_stranded_vm_artifacts_to_disposal() {
         std::sync::Arc::new(overdrive_sim::SimVmHostState::new()),
         false,
     ));
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let owner = Arc::new(SimSharedGuestNetworkOwner::default());
     let host = Arc::new(RealVmHostState::new(
         layout.cgroup_root.clone(),

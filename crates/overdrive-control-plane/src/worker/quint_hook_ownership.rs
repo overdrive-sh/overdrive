@@ -498,7 +498,7 @@ impl HookOwnershipDriver {
         let tmp = TempDir::new().expect("tempdir");
         let rt = Builder::new_current_thread().enable_all().build().expect("observer runtime");
         let obs =
-            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
         let clock = Arc::new(SimClock::new());
         let runner = Arc::new(ProbeRunner::new(
             Arc::new(SimTcpProber::new()),

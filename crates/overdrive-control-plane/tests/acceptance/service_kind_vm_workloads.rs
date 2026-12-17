@@ -91,7 +91,6 @@ async fn one_server_boot_shares_exactly_one_trusted_probe_runner_with_vm_driver(
     let clock = Arc::new(SimClock::default());
     let observation_store: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("svm-22-composition").expect("valid node ID"),
-        0,
     ));
     let runner = compose_and_probe_runner_gate(
         Arc::clone(&tcp) as Arc<dyn TcpProber>,

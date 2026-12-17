@@ -85,10 +85,8 @@ struct Process {
 
 async fn process() -> Process {
     let clock = Arc::new(SimClock::new());
-    let obs = Arc::new(SimObservationStore::single_peer(
-        NodeId::new("liveness-gate").expect("node id"),
-        0,
-    ));
+    let obs =
+        Arc::new(SimObservationStore::single_peer(NodeId::new("liveness-gate").expect("node id")));
     let tcp = Arc::new(SimTcpProber::new());
     let guest_listener_board = Arc::new(overdrive_worker::GuestListenerBoard::new());
     let runner = Arc::new(ProbeRunner::new(

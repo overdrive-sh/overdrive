@@ -48,3 +48,11 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+# `--cfg tokio_unstable` for every unix build (ADR-0391): the DST harness seeds its runtime
+# through `tokio::runtime::Builder::rng_seed`, which exists only under the cfg. It is
+# `target.'cfg(unix)'.rustflags`, not `build.rustflags`: cargo ignores `build.rustflags` when a
+# `target.<triple>.rustflags` matches, and the two target forms are joined, so the mold entries
+# above are kept. The BPF object builds for `bpfel-unknown-none`, which is not unix.
+[target.'cfg(unix)']
+rustflags = ["--cfg", "tokio_unstable"]

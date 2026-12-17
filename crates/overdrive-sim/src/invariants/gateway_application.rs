@@ -411,7 +411,7 @@ impl Rig {
                 .map_err(|error| format!("intent store: {error}"))?,
         );
         let node = node_id()?;
-        let observations = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+        let observations = Arc::new(SimObservationStore::single_peer(node.clone()));
         let vip_view = persist_api_service(&intent, addresses.vip).await?;
         listener
             .set_nonblocking(true)

@@ -379,7 +379,7 @@ impl ProbeWorld {
         let intent = service_intent(probes);
         declare_workload(store.as_ref(), &intent).await;
 
-        let obs = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+        let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let clock = Arc::new(SimClock::new());
         let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
         let dial = Arc::new(SimGuestStreamDial::new());

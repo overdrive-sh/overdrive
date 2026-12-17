@@ -136,7 +136,7 @@ impl Rig {
         let intent =
             Arc::new(LocalIntentStore::open(dir.path().join("intent.redb")).expect("intent"));
         let node = NodeId::new("gateway-node").expect("node ID");
-        let observations = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+        let observations = Arc::new(SimObservationStore::single_peer(node.clone()));
         let vip_view = persist_api_service(&intent, vip).await;
         let listener = std::net::TcpListener::bind((vip, SERVICE_PORT)).expect("frontend");
         listener.set_nonblocking(true).expect("nonblocking frontend");

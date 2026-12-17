@@ -111,7 +111,6 @@ async fn given_passing_tcp_prober_when_probe_gate_runs_then_returns_probe_runner
     let clock: Arc<dyn Clock> = Arc::new(SimClock::default());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("probe-gate-pass-test").expect("valid NodeId"),
-        0,
     ));
 
     let result = compose_and_probe_runner_gate(
@@ -158,7 +157,6 @@ async fn given_failing_tcp_prober_when_probe_gate_runs_then_returns_typed_refusa
     let clock: Arc<dyn Clock> = Arc::new(SimClock::default());
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
         NodeId::new("probe-gate-fail-test").expect("valid NodeId"),
-        0,
     ));
 
     let result = compose_and_probe_runner_gate(

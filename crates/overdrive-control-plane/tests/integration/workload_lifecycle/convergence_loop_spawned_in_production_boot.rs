@@ -120,7 +120,7 @@ async fn submitted_job_reaches_running_via_real_server_boot() {
     // production wiring (`Arc<dyn Clock>`).
     let clock = Arc::new(SimClock::new());
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
 
     // The `clock` and `tick_cadence` field references below are

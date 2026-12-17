@@ -474,7 +474,7 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
             .map_err(|e| format!("open store: {e:?}"))?,
     );
     let node_id = NodeId::new("local").map_err(|e| format!("node id: {e:?}"))?;
-    let sim_obs = Arc::new(SimObservationStore::single_peer(node_id.clone(), 0));
+    let sim_obs = Arc::new(SimObservationStore::single_peer(node_id.clone()));
     let obs: Arc<dyn ObservationStore> = sim_obs.clone();
     let sim_clock = Arc::new(SimClock::new());
     let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, sim_clock.clone()));

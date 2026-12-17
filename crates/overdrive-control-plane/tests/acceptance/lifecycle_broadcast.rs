@@ -305,7 +305,7 @@ proptest! {
         runtime.block_on(async move {
             let driver: Arc<dyn Driver> = Arc::new(AlwaysOkDriver);
             let obs: Arc<dyn ObservationStore> =
-                Arc::new(SimObservationStore::single_peer(fresh_node(), 0));
+                Arc::new(SimObservationStore::single_peer(fresh_node()));
             let fixture = boot_fixture(driver, obs).await;
             // Subscribe to the lifecycle bus BEFORE dispatch.
             let mut rx = fixture.state.lifecycle_events.subscribe();
@@ -370,8 +370,7 @@ async fn run_classifier_scenario(
     expected_reason: TransitionReason,
 ) {
     let driver: Arc<dyn Driver> = Arc::new(FailingDriver::new(class, reason_text));
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(fresh_node(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(fresh_node()));
     let fixture = boot_fixture(driver, Arc::clone(&obs)).await;
     let mut rx = fixture.state.lifecycle_events.subscribe();
 
@@ -479,7 +478,7 @@ async fn barriered_starting_and_live_duplicate_actions_preserve_the_real_shim_ro
         last_terminated: None,
         restart_count: 0,
     };
-    let obs = Arc::new(SimObservationStore::single_peer(fresh_node(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(fresh_node()));
     obs.write_alloc_lifecycle(
         pending.clone(),
         overdrive_core::traits::observation_store::TransitionSource::Reconciler,
@@ -564,8 +563,7 @@ async fn s_cp_05_classifier_unclassified_falls_through_to_driver_internal_error(
 #[tokio::test]
 async fn stop_action_also_broadcasts_lifecycle_event() {
     let driver: Arc<dyn Driver> = Arc::new(AlwaysOkDriver);
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(fresh_node(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(fresh_node()));
     let fixture = boot_fixture(driver, Arc::clone(&obs)).await;
     let mut rx = fixture.state.lifecycle_events.subscribe();
 

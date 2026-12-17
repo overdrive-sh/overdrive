@@ -162,7 +162,7 @@ async fn persist_and_allocate(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn listener_fact_guard_never_held_across_await_under_contention() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
     let state = Arc::new(build_app_state(&tmp, obs.clone() as Arc<dyn ObservationStore>));
 
     let listeners = vec![

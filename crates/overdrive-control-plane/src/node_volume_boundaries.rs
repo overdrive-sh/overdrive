@@ -417,7 +417,7 @@ mod loop_shutdown {
             let store_path = tmp.path().join("intent.redb");
             let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
             let obs: Arc<dyn ObservationStore> =
-                Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+                Arc::new(SimObservationStore::single_peer(node.clone()));
             let clock = Arc::new(SimClock::new());
             let sim = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
             let allocator =

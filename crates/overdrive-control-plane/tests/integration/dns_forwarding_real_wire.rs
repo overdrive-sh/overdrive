@@ -136,7 +136,7 @@ impl Node {
     /// points the host resolver file at it.
     async fn boot(permits: usize) -> Self {
         let store =
-            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
         let frontend = FrontendAddrAllocator::new();
         let dns = HostGuestDnsFactory::host().responder(deps(&store, &frontend, permits));
         dns.probe().await.expect("probe binds the responder's sockets and List-seeds");
@@ -646,7 +646,7 @@ guest_test! {
 guest_test! {
     async fn the_probe_refuses_when_the_gateway_tcp_port_is_held() {
         let store =
-            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
         let frontend = FrontendAddrAllocator::new();
         let _held = TcpListener::bind(SocketAddrV4::new(GATEWAY, 53)).expect("hold the TCP port");
         let dns = HostGuestDnsFactory::host().responder(deps(&store, &frontend, 8));

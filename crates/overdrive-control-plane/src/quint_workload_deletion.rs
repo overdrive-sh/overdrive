@@ -979,7 +979,6 @@ impl WdDriver {
                 .expect("current-thread runtime"),
             obs: Mutex::new(Arc::new(SimObservationStore::single_peer(
                 NodeId::new("node-wd").expect("a valid node id"),
-                0,
             ))),
             node: None,
             last_vip: Mutex::new(None),

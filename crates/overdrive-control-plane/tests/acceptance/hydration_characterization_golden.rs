@@ -407,8 +407,8 @@ async fn regenerate_hydration_characterization_goldens() {
 /// committed golden per `mode`.
 async fn drive_characterization(mode: GoldenMode) {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 0))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     // --- seed the fixed representative row set ---

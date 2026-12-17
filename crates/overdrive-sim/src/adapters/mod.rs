@@ -6,7 +6,7 @@
 //! * [`clock`] — `SimClock`, logical-time clock driven by harness ticks.
 //! * [`transport`] — `SimTransport`, in-process datagram router with
 //!   injectable partition matrix.
-//! * [`entropy`] — `SimEntropy`, seeded `StdRng`.
+//! * [`entropy`] — `SimEntropy`, seeded `ChaCha8Rng`.
 //! * [`dataplane`] — `SimDataplane`, in-memory policy / service /
 //!   flow-event storage.
 //! * [`driver`] — `SimDriver`, in-memory allocation table with

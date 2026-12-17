@@ -160,7 +160,7 @@ async fn step_terminal_short_circuits_body_with_no_redrive() {
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     let second_step_runs = Arc::new(AtomicUsize::new(0));
     let second_step_runs_for_factory = Arc::clone(&second_step_runs);

@@ -34,15 +34,10 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-/// Fixed seed for this harness invocation. Mirrors the seed-style used
-/// in `sim_observation_lww_converges.rs` so the conformance run is
-/// reproducible.
-const STEP_SEED: u64 = 0x01_01_BB_BB_BB_BB_BB_BB;
-
 #[tokio::test]
 async fn sim_observation_store_satisfies_lww_conformance() {
     let peer_node = NodeId::from_str("node-a").expect("valid node id");
-    let store = SimObservationStore::single_peer(peer_node, STEP_SEED);
+    let store = SimObservationStore::single_peer(peer_node);
 
     overdrive_core::testing::observation_store::run_lww_conformance(&store).await;
 }

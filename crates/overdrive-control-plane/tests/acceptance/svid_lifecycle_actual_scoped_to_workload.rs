@@ -192,7 +192,7 @@ async fn payments_tick_does_not_drop_inventory_held_svid() {
     let tmp = TempDir::new().expect("tmpdir");
     let clock = Arc::new(SimClock::new());
     let obs =
-        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME), 0)) as Arc<dyn ObservationStore>;
+        Arc::new(SimObservationStore::single_peer(nid(NODE_NAME))) as Arc<dyn ObservationStore>;
     // ONE IdentityMgr holds the node's GLOBAL held set — both workloads' SVIDs
     // land here. The bug is that the actual-side hydration read this whole set
     // unfiltered against a single workload's desired set.

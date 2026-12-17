@@ -789,7 +789,7 @@ impl World {
         let intent =
             Arc::new(LocalIntentStore::open(&site.intent_path).expect("real intent store"));
         let node = NodeId::new("gateway-node").expect("node ID");
-        let observations = Arc::new(SimObservationStore::single_peer(node.clone(), 54));
+        let observations = Arc::new(SimObservationStore::single_peer(node.clone()));
         let frontend = FrontendDrain::start(
             std::net::TcpListener::bind((slot.vip(spec.ordinal), SERVICE_PORT))
                 .expect("Service frontend listener"),
@@ -1002,7 +1002,7 @@ async fn start_behind_substrate(
     let clock = Arc::new(SimClock::new());
     let intent = Arc::new(LocalIntentStore::open(&site.intent_path).expect("real intent store"));
     let node = NodeId::new("gateway-node").expect("node ID");
-    let observations = Arc::new(SimObservationStore::single_peer(node.clone(), 54));
+    let observations = Arc::new(SimObservationStore::single_peer(node.clone()));
     let frontend = FrontendDrain::start(
         std::net::TcpListener::bind((slot.vip(ordinal), SERVICE_PORT))
             .expect("Service frontend listener"),

@@ -163,7 +163,6 @@ tracing-subscriber  = { version = "0.3", features = ["env-filter"] }
 tracing-error       = "0.2"
 
 # --- DST ------------------------------------------------------------------
-turmoil         = "0.6"
 rand            = "0.8"
 rand_chacha     = "0.3"
 
@@ -287,6 +286,8 @@ overdrive-testing-macros = { path = "crates/overdrive-testing-macros" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn  = "deny"
+# `tokio_unstable` is set for every unix build by `.cargo/config.toml` (ADR-0391); declare it known.
+unexpected_cfgs         = { level = "warn", check-cfg = ['cfg(tokio_unstable)'] }
 rust_2024_compatibility = { level = "warn", priority = -1 }
 # `missing_docs` is opt-in per crate via `#![warn(missing_docs)]`. Applying
 # it workspace-wide generates too much noise on partially-stubbed types

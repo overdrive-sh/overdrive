@@ -120,7 +120,7 @@ async fn undecodable_input_terminates_failed_malformed_input_without_running_the
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     // Bind a target into the fixture so its constructor matches the
     // registry's `Fn() -> W` shape; the body never uses it (it fails to

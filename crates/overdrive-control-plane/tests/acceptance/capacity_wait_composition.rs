@@ -180,7 +180,7 @@ impl Node {
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
         let node_id = NodeId::new(NODE).expect("node id");
         let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(node_id.clone(), 0));
+            Arc::new(SimObservationStore::single_peer(node_id.clone()));
         let clock = Arc::new(SimClock::new());
         let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
         let allocator =

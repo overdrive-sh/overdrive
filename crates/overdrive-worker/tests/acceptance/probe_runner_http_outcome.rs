@@ -141,13 +141,13 @@ async fn http_connection_refused_outcome_flows_through_probe_runner_to_store() {
         Arc::new(SimTcpProber::new()),
         http,
         Arc::new(SimClock::default()) as Arc<dyn Clock>,
-        Arc::new(SimObservationStore::single_peer(node_id_for_obs_store(), 0))
+        Arc::new(SimObservationStore::single_peer(node_id_for_obs_store()))
             as Arc<dyn ObservationStore>,
         Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
         Arc::new(overdrive_worker::GuestListenerBoard::new()),
     );
     let clock = SimClock::default();
-    let obs = SimObservationStore::single_peer(node_id_for_obs_store(), 0);
+    let obs = SimObservationStore::single_peer(node_id_for_obs_store());
 
     let alloc = alloc_id("alloc-http-refused");
     let descriptor = descriptor_http("/healthz", 8080);
@@ -185,13 +185,13 @@ async fn http_pass_outcome_flows_through_probe_runner_to_store() {
         Arc::new(SimTcpProber::new()),
         http,
         Arc::new(SimClock::default()) as Arc<dyn Clock>,
-        Arc::new(SimObservationStore::single_peer(node_id_for_obs_store(), 0))
+        Arc::new(SimObservationStore::single_peer(node_id_for_obs_store()))
             as Arc<dyn ObservationStore>,
         Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
         Arc::new(overdrive_worker::GuestListenerBoard::new()),
     );
     let clock = SimClock::default();
-    let obs = SimObservationStore::single_peer(node_id_for_obs_store(), 0);
+    let obs = SimObservationStore::single_peer(node_id_for_obs_store());
 
     let alloc = alloc_id("alloc-http-pass");
     let descriptor = descriptor_http("/healthz", 8080);

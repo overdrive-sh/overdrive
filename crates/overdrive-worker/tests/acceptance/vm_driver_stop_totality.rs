@@ -76,7 +76,6 @@ fn probe_runner(
         std::sync::Arc::new(SimClock::new()),
         std::sync::Arc::new(SimObservationStore::single_peer(
             NodeId::new("vm-stop-totality").expect("valid node ID"),
-            0,
         )) as std::sync::Arc<dyn ObservationStore>,
         std::sync::Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
         std::sync::Arc::clone(board)

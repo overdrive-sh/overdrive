@@ -17,7 +17,6 @@ use overdrive_testing::placement;
 placement!(host_pure);
 
 #[test]
-#[should_panic(expected = "a SimClock must start at a fixed epoch, not at the host's wall clock")]
 fn two_sim_clocks_built_at_different_real_times_read_the_same_wall_clock() {
     let first = SimClock::new();
     std::thread::sleep(Duration::from_millis(5));

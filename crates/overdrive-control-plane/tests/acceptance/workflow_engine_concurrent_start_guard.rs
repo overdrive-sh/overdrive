@@ -119,7 +119,7 @@ async fn second_start_for_live_instance_does_not_spawn_a_second_drive() {
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     // Shared run-entry counter, captured by the registry factory so every
     // instance the engine resolves increments the SAME counter.

@@ -265,7 +265,7 @@ proptest! {
             .enable_all().build().expect("rt");
         rt.block_on(async move {
             let tmp = TempDir::new().expect("tmpdir");
-            let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+            let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
             let state = build_app_state(&tmp, obs.clone() as Arc<dyn ObservationStore>);
 
             let workload = "be1";
@@ -322,7 +322,7 @@ proptest! {
 #[tokio::test]
 async fn hydrate_desired_unresolvable_proto_skips_and_emits_no_tcp_default() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
     let state = build_app_state(&tmp, obs.clone() as Arc<dyn ObservationStore>);
 
     // Allocate a VIP + derive the ServiceId, write the service_backends
@@ -391,7 +391,7 @@ proptest! {
             .enable_all().build().expect("rt");
         rt.block_on(async move {
             let tmp = TempDir::new().expect("tmpdir");
-            let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+            let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
             let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
             let mut total_listeners = 0usize;
@@ -483,7 +483,7 @@ proptest! {
 #[tokio::test]
 async fn empty_workflow_live_set_triggers_crash_resume_start_workflow() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
     let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
     // Persist ONE workflow-instance desired-intent at `workflows/<correlation>`
@@ -563,7 +563,7 @@ async fn empty_workflow_live_set_triggers_crash_resume_start_workflow() {
 #[tokio::test]
 async fn listener_facts_miss_skips_service_never_defaults_tcp_via_port() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
     let state = build_app_state(&tmp, obs.clone() as Arc<dyn ObservationStore>);
 
     let workload = "be6";
@@ -645,7 +645,7 @@ async fn listener_facts_miss_skips_service_never_defaults_tcp_via_port() {
 #[tokio::test]
 async fn service_vip_view_memo_absent_defers_tick_and_logs() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
     let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
     let workload = "be7";
@@ -717,7 +717,7 @@ async fn service_vip_view_memo_absent_defers_tick_and_logs() {
 #[tokio::test]
 async fn held_svid_view_global_set_is_filtered_to_target_workload() {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
     let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
     let target_wl = WorkloadId::new("be8").expect("wid");

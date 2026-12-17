@@ -242,7 +242,6 @@ mod tests {
     async fn write_with_id_override_resolves_to_override_and_uses_clock() {
         let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
             NodeId::new("test-writer").expect("valid writer"),
-            0,
         ));
         // Advance logical time so the test asserts on an
         // unambiguously-non-default counter value — a SimClock at
@@ -311,7 +310,6 @@ mod tests {
     async fn start_local_node_wrapper_observably_writes_row() {
         let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
             NodeId::new("test-writer").expect("valid writer"),
-            0,
         ));
         let clock: Arc<dyn Clock> = Arc::new(SimClock::new());
 

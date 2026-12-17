@@ -105,7 +105,8 @@ async fn node_setup(data_dir: &Path) -> VmHostLayout {
     let parent = staging.parent().expect("the staging root has a parent").to_path_buf();
     std::fs::create_dir_all(&staging).expect("create the clone-staging root");
     for path in [&parent, &staging] {
-        std::os::unix::fs::chown(path, Some(0), Some(CONFINED_GID)).expect("chown the staging root");
+        std::os::unix::fs::chown(path, Some(0), Some(CONFINED_GID))
+            .expect("chown the staging root");
         std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(STAGING_MODE))
             .expect("chmod the staging root");
     }
@@ -137,7 +138,6 @@ fn probe_runner(board: &Arc<GuestListenerBoard>) -> Arc<ProbeRunner> {
         Arc::new(SystemClock),
         Arc::new(SimObservationStore::single_peer(
             NodeId::new("end-observed-real").expect("node id"),
-            0,
         )) as Arc<dyn ObservationStore>,
         Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
         Arc::clone(board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,
@@ -216,7 +216,8 @@ async fn start_real_vm(fixture: &VmFixture, name: &str) -> RunningVm {
     let alloc = AllocationId::new(name).expect("allocation id");
     let handle = tokio::time::timeout(
         Duration::from_secs(120),
-        driver.start(&spec(fixture, &alloc), &overdrive_sim::adapters::SimLaunchSupersession::new()),
+        driver
+            .start(&spec(fixture, &alloc), &overdrive_sim::adapters::SimLaunchSupersession::new()),
     )
     .await
     .expect("the stock guest reports READY within the launch bound")
@@ -248,7 +249,11 @@ async fn the_end_of_a_real_vmm_is_observed_while_the_exit_gate_is_still_closed()
     assert!(!reader.is_finished(), "the VMM is up: its end is unresolved");
 
     let pid = vm.handle.pid.expect("the handle names the VMM");
-    let killed = std::process::Command::new("kill").arg("-KILL").arg(pid.to_string()).status().expect("kill");
+    let killed = std::process::Command::new("kill")
+        .arg("-KILL")
+        .arg(pid.to_string())
+        .status()
+        .expect("kill");
     assert!(killed.success(), "kill -KILL {pid} must succeed");
     tokio::time::timeout(Duration::from_secs(30), reader)
         .await

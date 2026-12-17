@@ -96,7 +96,7 @@ async fn vm_reclamation_hydrate_actual_projects_host_observation_and_supervision
     //     HydrationContext borrow bundle requires them) ---
     let intent_path = tmp.path().join("intent.redb");
     let intent = LocalIntentStore::open(&intent_path).expect("LocalIntentStore::open");
-    let obs = SimObservationStore::single_peer(node_id("local"), 0);
+    let obs = SimObservationStore::single_peer(node_id("local"));
 
     // --- the Vm driver: ONE live allocation supervised ---
     let vm_driver: Arc<SimDriver> = Arc::new(SimDriver::new(DriverType::Vm));

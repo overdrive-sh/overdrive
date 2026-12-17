@@ -121,7 +121,7 @@ async fn two_crash_cycles_use_fresh_successors_and_preserve_each_terminal() {
     let driver: Arc<dyn Driver> = driver_concrete.clone();
     let node_id = NodeId::new("local").expect("valid node id");
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(node_id.clone(), 0));
+        Arc::new(SimObservationStore::single_peer(node_id.clone()));
     let mut ports = VmDispatchPorts::sim(Arc::clone(&driver));
     ports.obs = Arc::clone(&obs);
     ports.clock = Arc::clone(&clock);

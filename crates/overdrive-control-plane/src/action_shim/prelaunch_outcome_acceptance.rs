@@ -675,7 +675,7 @@ impl Rig {
         runtime.register(crate::vm_reclamation()).await.expect("register vm-reclamation");
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
-        let obs = FaultObs::over(Arc::new(SimObservationStore::single_peer(node_id(), 0)));
+        let obs = FaultObs::over(Arc::new(SimObservationStore::single_peer(node_id())));
         let ca = Arc::new(FailingCa::new());
         let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
         let state = crate::AppState::new(

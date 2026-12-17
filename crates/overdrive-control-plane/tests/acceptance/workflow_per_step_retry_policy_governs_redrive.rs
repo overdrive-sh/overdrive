@@ -179,7 +179,7 @@ async fn per_step_retry_policy_governs_redrive_count_not_the_global_budget() {
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     let attempts = Arc::new(AtomicUsize::new(0));
     let attempts_for_factory = Arc::clone(&attempts);

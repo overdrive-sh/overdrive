@@ -777,7 +777,7 @@ mod tests {
     #[tokio::test]
     async fn rebuild_from_intent_projects_service_intents_only() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         // (a) Service WITH a VIP → contributes its listeners.
@@ -963,7 +963,7 @@ mod tests {
     #[tokio::test]
     async fn app_state_boot_rebuilds_listener_facts_from_intent() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 11));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
 
         // Seed two VIP-allocated Services through the SAME state (its
         // allocator memo is what the rebuild joins against).
@@ -1007,7 +1007,7 @@ mod tests {
     #[tokio::test]
     async fn app_state_empty_intent_yields_empty_store() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 12));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
 
         // No intent seeded — the boot rebuild runs over an empty store.
         let seed_state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
@@ -1108,7 +1108,7 @@ mod tests {
         set: &IntentSet,
     ) -> (ListenerFactStore, ListenerFactStore) {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 7));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         // Persist + allocate; record the (workload, issued-vip, listeners)
@@ -1197,7 +1197,7 @@ mod tests {
     #[tokio::test]
     async fn edge_maintained_store_byte_equivalent_to_rebuild_three_listener_example() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 7));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         // "web" with (80,Tcp)(443,Tcp)(53,Udp).
@@ -1329,7 +1329,7 @@ mod tests {
     #[tokio::test]
     async fn submit_inserted_upserts_listener_facts() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 21));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         submit_via_handler(&state, wire_service("web", &[(80, Proto::Tcp), (53, Proto::Udp)]))
@@ -1378,7 +1378,7 @@ mod tests {
     #[tokio::test]
     async fn submit_job_inserts_no_listener_facts() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 22));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         submit_via_handler(&state, wire_job("batch")).await.expect("Job submit must succeed");
@@ -1394,7 +1394,7 @@ mod tests {
     #[tokio::test]
     async fn conflict_release_leaves_store_unchanged() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 23));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         submit_via_handler(&state, wire_service("api", &[(9000, Proto::Tcp)]))
@@ -1422,7 +1422,7 @@ mod tests {
     #[tokio::test]
     async fn stop_leaves_workload_facts_unchanged() {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 24));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         submit_via_handler(&state, wire_service("web", &[(80, Proto::Tcp), (443, Proto::Tcp)]))
@@ -1459,7 +1459,7 @@ mod tests {
         stopped: &[bool],
     ) -> (ListenerFactStore, ListenerFactStore) {
         let tmp = TempDir::new().expect("tmpdir");
-        let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 7));
+        let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
         let state = build_app_state(&tmp, obs as Arc<dyn ObservationStore>);
 
         for (name, _vip, listeners) in &set.services {

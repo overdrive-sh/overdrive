@@ -185,7 +185,7 @@ fn service_with(wid: &WorkloadId, descriptor: ProbeDescriptor) -> Service {
 async fn stop_emitted(mechanic: Mechanic, latest: Latest, elapsed_secs: u64) -> bool {
     let tmp = TempDir::new().expect("tmpdir");
     let obs =
-        Arc::new(SimObservationStore::single_peer(node("local"), 0)) as Arc<dyn ObservationStore>;
+        Arc::new(SimObservationStore::single_peer(node("local"))) as Arc<dyn ObservationStore>;
     let state = build_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = WorkloadId::new("startup-gate").expect("workload id");

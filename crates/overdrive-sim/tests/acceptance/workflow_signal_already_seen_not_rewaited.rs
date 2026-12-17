@@ -81,7 +81,7 @@ async fn a_signal_seen_before_the_crash_is_not_rewaited_on_resume() {
     let spec = ProvisionRecordWithSignalEmit::spec();
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")));
 
     // ---- (1) Pre-crash run: signal PRESENT, so the wait records
     //          SignalSeen. We crash AFTER SignalSeen but BEFORE terminal by
@@ -152,7 +152,7 @@ async fn a_signal_seen_before_the_crash_is_not_rewaited_on_resume() {
     // ---- (3) Resume with the signal REMOVED from the surface. A re-read
     //          would block forever; replaying SignalSeen proceeds. ----
     let obs_no_signal: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")));
     let clock_b = Arc::new(SimClock::new());
     let engine_b =
         build_engine(Arc::clone(&resume_journal), Arc::clone(&obs_no_signal), clock_b.clone());

@@ -98,7 +98,6 @@ impl Node {
         let supervisor = wiring.supervisor();
         let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(
             NodeId::new("nd295-supervisor-healthy").expect("node id"),
-            0,
         ));
         let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
         let handle = run_server_with_obs_and_driver(

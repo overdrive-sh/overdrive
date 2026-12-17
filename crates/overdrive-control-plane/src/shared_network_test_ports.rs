@@ -1125,7 +1125,7 @@ pub mod composed {
                 entropy,
                 transport: Arc::new(SimTransport::new()),
                 kek: Arc::new(SimKek::for_boot()),
-                observation: Arc::new(SimObservationStore::single_peer(node_id(), 0)),
+                observation: Arc::new(SimObservationStore::single_peer(node_id())),
                 vm_host_state: Arc::new(SimVmHostState::new()),
                 stores,
                 ca: CaAdapters::host(),

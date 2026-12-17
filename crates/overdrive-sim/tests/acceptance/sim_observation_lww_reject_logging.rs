@@ -58,8 +58,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-const STEP_SEED: u64 = 0x1A_11_DE_AD_BE_EF_00_01;
-
 /// Records every event the subscriber sees as `"<name> | target=<t> f=v …"`.
 /// Same shape as the host adapter's harness so a reader comparing the two
 /// suites sees one pattern, not two.
@@ -131,7 +129,7 @@ async fn losing_alloc_status_write_emits_lww_rejected_and_winning_writes_do_not(
     let captured = CapturedEvents::default();
     let _guard = set_default(Registry::default().with(captured.clone()));
 
-    let store = SimObservationStore::single_peer(peer_node(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer_node());
     let alloc = "alloc-lww-reject-01";
 
     // ACCEPT #1 — fresh key, no prior to lose to.

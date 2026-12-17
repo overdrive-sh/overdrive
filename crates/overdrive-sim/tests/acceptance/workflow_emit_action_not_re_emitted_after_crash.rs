@@ -114,7 +114,7 @@ async fn an_action_emitted_before_the_crash_is_not_re_emitted_on_resume() {
     let spec = ProvisionRecordWithSignalEmit::spec();
     let journal: Arc<dyn JournalStore> = Arc::new(SimJournalStore::new());
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("valid node id")));
 
     // ---- (1) Pre-crash run: signal present, emit fires exactly once. ----
     let clock_a = Arc::new(SimClock::new());

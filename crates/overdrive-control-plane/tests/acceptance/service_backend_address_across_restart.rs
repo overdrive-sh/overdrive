@@ -67,7 +67,7 @@ async fn drive(seed: u64) {
     runtime.register(service_lifecycle()).await.unwrap();
     let store = Arc::new(LocalIntentStore::open(tmp.path().join("intent.redb")).unwrap());
     let node = NodeId::new("local").unwrap();
-    let obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+    let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let clock = Arc::new(SimClock::new());
     let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
     let mtls_worker = crate::acceptance::serve_ports::worker();

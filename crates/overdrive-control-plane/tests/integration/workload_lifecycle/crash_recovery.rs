@@ -55,7 +55,7 @@ async fn killed_workload_is_restarted_with_fresh_alloc_id() {
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("open store"));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     // Share the simulated VM driver's logical clock with the test so the
     // injected guest exit can be delivered deterministically.
     let sim_clock = Arc::new(SimClock::new());

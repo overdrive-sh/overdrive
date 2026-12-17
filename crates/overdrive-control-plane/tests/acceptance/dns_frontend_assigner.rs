@@ -96,7 +96,7 @@ fn build_app_state(tmp: &TempDir) -> (AppState, Arc<dyn IntentStore>, std::path:
     let store: Arc<dyn IntentStore> =
         Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::from_str("local").expect("NodeId"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::from_str("local").expect("NodeId")));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
     let allocator = overdrive_control_plane::test_default_allocator(Arc::clone(&store));
     let state = AppState::new(
@@ -535,7 +535,7 @@ async fn writer_feeds_the_same_allocator_instance_the_name_index_reads() {
     //     ObservationStore seeded with a running-AND-healthy backend for
     //     <workload>=api (so `api` is RESOLVABLE). `probe()` Lists the seeded row.
     let obs: Arc<SimObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::from_str("reader").expect("NodeId"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::from_str("reader").expect("NodeId")));
     obs.write(overdrive_core::traits::observation_store::ObservationWrite::ServiceBackend(
         running_healthy_row("api"),
     ))

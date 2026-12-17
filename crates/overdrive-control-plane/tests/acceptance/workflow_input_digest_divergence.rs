@@ -81,7 +81,7 @@ fn engine_with_journal() -> (WorkflowEngine, Arc<dyn JournalStore>) {
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let target: SocketAddr = "127.0.0.1:9200".parse().expect("valid addr");
 
     let mut registry = WorkflowRegistry::new();

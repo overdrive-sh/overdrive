@@ -4010,9 +4010,9 @@ mod fail_closed_mtls_tests {
 
     #[async_trait::async_trait]
     impl Driver for RecordingDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
-    }
+        async fn await_end_observed(&self, _handle: &AllocationHandle) {
+            std::future::pending::<()>().await;
+        }
 
         fn r#type(&self) -> DriverType {
             DriverType::Vm
@@ -4272,7 +4272,7 @@ mod fail_closed_mtls_tests {
         reject_write: bool,
     ) -> (AllocStatusRow, Observed) {
         let (alloc, workload, node) = ids();
-        let store = SimObservationStore::single_peer(node.clone(), 0);
+        let store = SimObservationStore::single_peer(node.clone());
         let running_row = seeded_running_row(&alloc, &workload, &node);
         store
             .write_alloc_lifecycle(
@@ -4838,7 +4838,7 @@ mod admission_refusal_acceptance {
             let store_path = tmp.path().join("intent.redb");
             let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
             let obs: Arc<dyn ObservationStore> =
-                Arc::new(SimObservationStore::single_peer(node_id(), 0));
+                Arc::new(SimObservationStore::single_peer(node_id()));
             let allocator =
                 crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
             // The fixture and provisioner share their one owner instance.

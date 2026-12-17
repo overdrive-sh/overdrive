@@ -353,7 +353,7 @@ fn start_responder(netns: &str, names: u32, observer: Arc<Recorder>) -> Result<S
 /// address and one healthy backend, observed by `observer`.
 async fn build_responder(names: u32, observer: Arc<Recorder>) -> Result<Arc<DnsResponder>, String> {
     let node = NodeId::new("local").map_err(|error| format!("node id: {error}"))?;
-    let store = Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+    let store = Arc::new(SimObservationStore::single_peer(node.clone()));
     let frontend = FrontendAddrAllocator::new();
     for index in 0..names {
         let label = workload_label(index);

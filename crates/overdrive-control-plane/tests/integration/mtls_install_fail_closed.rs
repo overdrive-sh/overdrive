@@ -175,7 +175,7 @@ fn build_worker(intercept: Arc<dyn MtlsIntercept>) -> Arc<MtlsInterceptWorker> {
 /// A shared in-process `SimObservationStore` — the dispatch path writes the
 /// alloc rows here; the assertions read them off its subscription surface.
 fn build_obs() -> Arc<SimObservationStore> {
-    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0))
+    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")))
 }
 
 /// A VIP allocator the dispatch signature requires but neither arm under test

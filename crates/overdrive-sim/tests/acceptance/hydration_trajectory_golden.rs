@@ -231,8 +231,8 @@ async fn project_rows(state: &AppState, wid: &WorkloadId) -> String {
 /// observation-row projection, the emitted `Action`s, and the next `View`.
 async fn run_trajectory() -> String {
     let tmp = TempDir::new().expect("tmpdir");
-    let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), TRAJECTORY_SEED))
-        as Arc<dyn ObservationStore>;
+    let obs =
+        Arc::new(SimObservationStore::single_peer(node_id("local"))) as Arc<dyn ObservationStore>;
     let state = build_seeded_app_state(&tmp, Arc::clone(&obs)).await;
 
     let wid = workload_id("traj-job");

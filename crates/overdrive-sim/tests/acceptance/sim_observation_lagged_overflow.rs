@@ -32,10 +32,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-/// Fixed seed — overflow detection is independent of the seed, but a pinned
-/// seed keeps the run reproducible.
-const STEP_SEED: u64 = 0x01_03_FD_FD_FD_FD_FD_FD;
-
 fn peer_node() -> NodeId {
     NodeId::from_str("node-a").expect("valid node id")
 }
@@ -67,7 +63,7 @@ async fn real_broadcast_overflow_yields_lagged() {
     const CAPACITY: usize = 1024;
     const OVERFLOW: usize = CAPACITY + 16;
 
-    let store = SimObservationStore::single_peer(peer_node(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer_node());
 
     // Subscribe BEFORE the writes — but NEVER drain until after the overflow.
     let mut subscription: LagAwareSubscription =

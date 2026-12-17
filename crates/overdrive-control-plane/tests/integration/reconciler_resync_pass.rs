@@ -257,7 +257,6 @@ impl Ports {
         Self {
             observation: Some(Arc::new(SimObservationStore::single_peer(
                 NodeId::new("local").expect("node id"),
-                0,
             ))),
             ..Self::new()
         }

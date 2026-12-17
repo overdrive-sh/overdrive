@@ -78,7 +78,7 @@ fn sim_clock() -> Arc<SimClock> {
 // ---------------------------------------------------------------------------
 
 fn fresh_store() -> Arc<dyn ObservationStore> {
-    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0))
+    Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")))
 }
 
 /// Test-owned observation-store delegate for the router's existing typed
@@ -96,7 +96,6 @@ impl PointReadFailureStore {
         Self {
             inner: Arc::new(SimObservationStore::single_peer(
                 NodeId::new("local").expect("node id"),
-                0,
             )),
             fail_next_point_read: AtomicBool::new(false),
             point_read_calls: AtomicUsize::new(0),

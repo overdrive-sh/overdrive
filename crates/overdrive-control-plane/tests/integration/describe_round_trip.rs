@@ -400,7 +400,7 @@ fn build_in_process_state(tmp: &TempDir) -> AppState {
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::from_str("local").expect("NodeId"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::from_str("local").expect("NodeId")));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
     let allocator = Arc::new(tokio::sync::Mutex::new(PersistentServiceVipAllocator::new(
         VipRange::default(),

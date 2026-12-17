@@ -745,7 +745,7 @@ impl Composition {
         let frontend = TcpListener::bind((frontend_ip, SERVICE_PORT)).expect("frontend listener");
         frontend.set_nonblocking(true).expect("nonblocking frontend listener");
         let node = NodeId::new("gateway-node").expect("node ID");
-        let observations = Arc::new(SimObservationStore::single_peer(node.clone(), 54));
+        let observations = Arc::new(SimObservationStore::single_peer(node.clone()));
         let clock = Arc::new(SimClock::new());
         let intent_port: Arc<dyn IntentStore> = intent.clone();
         let observation_port: Arc<dyn ObservationStore> = observations;

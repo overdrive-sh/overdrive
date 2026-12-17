@@ -248,7 +248,7 @@ async fn hydrate_backend(state: &mut ServiceLifecycleState, store: &SimObservati
 async fn terminal_state_wins_and_dead_vm_backend_never_returns_to_eligibility() {
     eprintln!("service-kind-vm terminal invariant seed={SEED}");
     let node = NodeId::new("svm-025717").expect("static node ID is valid");
-    let store = SimObservationStore::single_peer(node, SEED);
+    let store = SimObservationStore::single_peer(node);
     let reconciler = ServiceLifecycleReconciler::new();
     let alloc_id = alloc_id();
 
@@ -555,7 +555,7 @@ async fn seeded_probe_result_wake_converges_vm_readiness_without_restart() {
 
     let node = NodeId::new("svm-025717").expect("static node ID is valid");
     let clock = Arc::new(SimClock::new());
-    let sim_obs = Arc::new(SimObservationStore::single_peer(node.clone(), seed));
+    let sim_obs = Arc::new(SimObservationStore::single_peer(node.clone()));
     let obs: Arc<dyn ObservationStore> = sim_obs.clone();
     let guest_dial =
         Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new());

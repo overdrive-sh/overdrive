@@ -121,7 +121,6 @@ async fn driver_over_vmm(
         Arc::new(SimClock::new()),
         Arc::new(SimObservationStore::single_peer(
             NodeId::new("vsock-beacon-intake").expect("valid node ID"),
-            0,
         )) as Arc<dyn ObservationStore>,
         Arc::new(overdrive_sim::adapters::guest_stream_dial::SimGuestStreamDial::new()),
         Arc::clone(&guest_listener_board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,

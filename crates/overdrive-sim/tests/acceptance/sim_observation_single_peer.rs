@@ -38,10 +38,6 @@ use overdrive_testing::placement;
 
 placement!(host_pure);
 
-/// Fixed seed for this step. Multi-peer / gossip determinism lives in
-/// steps 04-02 / 04-03.
-const STEP_SEED: u64 = 0x04_01_AA_AA_AA_AA_AA_AA;
-
 /// Canonical node id used as the sole peer in this scenario.
 fn peer_node() -> NodeId {
     NodeId::from_str("node-a").expect("valid node id")
@@ -72,7 +68,7 @@ fn sample_alloc_status() -> AllocStatusRow {
 #[tokio::test]
 async fn written_alloc_status_is_observable_on_same_peer() {
     // Given a single-peer SimObservationStore with a fixed seed.
-    let store = SimObservationStore::single_peer(peer_node(), STEP_SEED);
+    let store = SimObservationStore::single_peer(peer_node());
 
     // Given a subscription opened before the write so no event is
     // silently dropped on the peer's fan-out.
@@ -114,7 +110,7 @@ async fn written_alloc_status_is_observable_on_same_peer() {
 #[tokio::test]
 async fn accepted_probe_result_emits_once_and_lww_losers_are_silent() {
     let node = peer_node();
-    let store = SimObservationStore::single_peer(node, STEP_SEED);
+    let store = SimObservationStore::single_peer(node);
     let alloc_id = AllocationId::from_str("alloc-probe-event").expect("valid alloc id");
     let initial = ProbeResultRow {
         alloc_id: alloc_id.clone(),

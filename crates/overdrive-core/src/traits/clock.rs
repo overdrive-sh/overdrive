@@ -1,7 +1,7 @@
 //! [`Clock`] — the sole source of time for Overdrive logic.
 //!
-//! Production wires this to a `SystemClock`; DST wires it to `turmoil`'s
-//! controllable clock. `Instant::now()` and `tokio::time::sleep` are
+//! Production wires this to a `SystemClock`; DST wires it to the
+//! controllable `SimClock`. `Instant::now()` and `tokio::time::sleep` are
 //! forbidden outside wiring crates.
 
 use std::time::{Duration, Instant};

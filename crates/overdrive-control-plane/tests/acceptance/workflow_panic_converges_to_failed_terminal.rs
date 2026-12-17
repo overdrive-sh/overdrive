@@ -113,7 +113,7 @@ async fn panicking_workflow_converges_to_failed_terminal_and_tears_down_live_ins
     let transport: Arc<dyn Transport> = Arc::new(SimTransport::new());
     let entropy: Arc<dyn Entropy> = Arc::new(SimEntropy::new(0x5eed));
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
 
     let mut registry = WorkflowRegistry::new();
     registry.register(PanickingWorkflow::spec().name, || PanickingWorkflow);

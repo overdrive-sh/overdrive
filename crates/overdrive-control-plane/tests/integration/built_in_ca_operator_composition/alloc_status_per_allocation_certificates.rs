@@ -54,8 +54,7 @@ fn build_app_state(tmp: &TempDir) -> AppState {
         ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(writer_node(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(writer_node()));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
     let allocator =
         overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);

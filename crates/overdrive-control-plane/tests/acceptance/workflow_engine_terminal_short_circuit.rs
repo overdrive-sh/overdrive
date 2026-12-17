@@ -126,7 +126,7 @@ async fn restart_over_terminal_journal_does_not_append_second_terminal() {
     // the WorkflowTerminal row stays absent across BOTH starts — the
     // persistent-failure loop that re-drives the engine.
     let obs_concrete =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     obs_concrete.inject_write_failure(ObservationStoreError::Io(io::Error::from(
         io::ErrorKind::Interrupted,
     )));

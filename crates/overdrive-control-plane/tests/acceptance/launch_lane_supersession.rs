@@ -292,7 +292,7 @@ impl Rig {
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
         let node = NodeId::new("lane-node").expect("node id");
         let obs: Arc<dyn ObservationStore> =
-            Arc::new(SimObservationStore::single_peer(node.clone(), 0));
+            Arc::new(SimObservationStore::single_peer(node.clone()));
         let sim = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
         let driver = Arc::new(RecordingDriver::new(Arc::clone(&sim)));
         let owner = Arc::new(SimSharedGuestNetworkOwner::default());

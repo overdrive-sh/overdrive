@@ -225,7 +225,7 @@ proptest! {
             prop_assume!(!services.is_empty());
 
             let tmp = TempDir::new().expect("tmpdir");
-            let obs = Arc::new(SimObservationStore::single_peer(node_id("local"), 42));
+            let obs = Arc::new(SimObservationStore::single_peer(node_id("local")));
             let state = build_app_state(&tmp, obs.clone() as Arc<dyn ObservationStore>);
 
             // (target ServiceId, expected port, expected proto, vip)

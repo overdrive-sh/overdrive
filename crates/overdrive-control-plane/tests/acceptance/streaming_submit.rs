@@ -91,8 +91,7 @@ fn build_app_state(tmp: &TempDir, clock: Arc<dyn Clock>) -> AppState {
         ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(sample_node(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(sample_node()));
     let driver: Arc<dyn Driver> = Arc::new(SimDriver::new(DriverType::Vm));
     let allocator = overdrive_control_plane::test_default_allocator(
         Arc::clone(&store) as Arc<dyn overdrive_core::traits::intent_store::IntentStore>
@@ -948,8 +947,7 @@ async fn s_cp_11_stop_while_streaming_closes_stream_with_stopped_result() {
 
 #[tokio::test]
 async fn s_lt_01_lifecycle_transition_from_reflects_prior_alloc_state() {
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(sample_node(), 0));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(sample_node()));
     let mut ports =
         VmDispatchPorts::sim(Arc::new(SimDriver::new(DriverType::Vm)) as Arc<dyn Driver>);
     ports.obs = obs;

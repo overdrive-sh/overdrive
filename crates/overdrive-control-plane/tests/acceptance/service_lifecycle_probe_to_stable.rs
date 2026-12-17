@@ -221,7 +221,6 @@ async fn given_probe_runner_writes_pass_row_when_service_lifecycle_reconciles_th
     let clock = Arc::new(SimClock::default());
     let obs = Arc::new(SimObservationStore::single_peer(
         NodeId::new("probe-to-stable-test").expect("valid NodeId"),
-        0,
     ));
 
     let runner = ProbeRunner::new(

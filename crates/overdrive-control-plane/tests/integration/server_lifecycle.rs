@@ -267,7 +267,7 @@ async fn graceful_shutdown_propagates_worker_failure_without_a_retry_capability(
     boot.mtls.intercept = intercept_port;
     boot.guest_dns = guest_dns;
     let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+        Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
     let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, Arc::clone(&clock_port)));
     let driver_port: Arc<dyn Driver> = driver.clone();
     let handle = run_server_with_obs_and_driver(

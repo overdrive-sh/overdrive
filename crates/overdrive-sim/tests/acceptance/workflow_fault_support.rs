@@ -113,7 +113,7 @@ pub fn engine_over(
     entropy_seed: u64,
     registry: WorkflowRegistry,
 ) -> (WorkflowEngine, Arc<SimObservationStore>) {
-    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node"), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node")));
     let journal_port: Arc<dyn JournalStore> = journal.clone();
     let clock_port: Arc<dyn Clock> = clock.clone();
     let transport_port: Arc<dyn Transport> = Arc::new(transport);

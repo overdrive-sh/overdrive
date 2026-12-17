@@ -98,8 +98,7 @@ fn make_tick(tick_n: u64) -> TickContext {
 async fn issue_svid_executor_audits_before_hold() {
     // GIVEN the action-shim driving port wired with a sim CA, a sim observation
     // store (the audit PORT), a held-SVID store, and the non-CA shim ports.
-    let obs: Arc<dyn ObservationStore> =
-        Arc::new(SimObservationStore::single_peer(issuing_node(), 0xCA_02));
+    let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(issuing_node()));
     let identity = Arc::new(IdentityMgr::new(None));
     let mut ports =
         VmDispatchPorts::sim(Arc::new(SimDriver::new(DriverType::Vm)) as Arc<dyn Driver>);
@@ -146,7 +145,7 @@ async fn audit_write_failure_refuses_hold() {
     // GIVEN a sim CA but an observation store whose NEXT write fails — the
     // audit-write fault injected through the sim adapter's queue (the audit
     // path flows through ObservationStore::write, so the fault lands there).
-    let obs = SimObservationStore::single_peer(issuing_node(), 0xCA_07);
+    let obs = SimObservationStore::single_peer(issuing_node());
     obs.inject_write_failure(ObservationStoreError::Io(std::io::Error::other(
         "audit store unavailable (injected)",
     )));

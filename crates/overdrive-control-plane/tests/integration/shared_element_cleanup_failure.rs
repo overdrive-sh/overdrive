@@ -809,7 +809,7 @@ impl Harness {
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("open intent store"));
         let obs =
-            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id"), 0));
+            Arc::new(SimObservationStore::single_peer(NodeId::new("local").expect("node id")));
         let log: Log = Arc::new(Mutex::new(Vec::new()));
         let trace = tracing::subscriber::set_default(
             tracing_subscriber::registry().with(LeaseLayer(Arc::clone(&log))),

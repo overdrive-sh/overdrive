@@ -387,7 +387,7 @@ impl ShimFixture {
         }
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
-        let obs_sim = Arc::new(SimObservationStore::single_peer(node_id(), 0));
+        let obs_sim = Arc::new(SimObservationStore::single_peer(node_id()));
         let obs: Arc<dyn ObservationStore> = Arc::clone(&obs_sim) as Arc<dyn ObservationStore>;
         let allocator = crate::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
         let state = crate::AppState::new(

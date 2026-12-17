@@ -115,7 +115,7 @@ async fn probe_row_merges_by_run_sequence_identically_in_both_stores() {
     let temp = TempDir::new().expect("tempdir");
     let local = LocalObservationStore::open(temp.path().join("observation.redb"))
         .expect("open local observation store");
-    let sim = SimObservationStore::single_peer(NodeId::new("merge-node").expect("node id"), 0);
+    let sim = SimObservationStore::single_peer(NodeId::new("merge-node").expect("node id"));
     let mut local_sub = local.subscribe_all_events().await.expect("subscribe local");
     let mut sim_sub = sim.subscribe_all_events().await.expect("subscribe sim");
 
@@ -155,7 +155,7 @@ async fn each_key_keeps_its_own_greatest_run_in_both_stores() {
     let temp = TempDir::new().expect("tempdir");
     let local = LocalObservationStore::open(temp.path().join("observation.redb"))
         .expect("open local observation store");
-    let sim = SimObservationStore::single_peer(NodeId::new("merge-node").expect("node id"), 0);
+    let sim = SimObservationStore::single_peer(NodeId::new("merge-node").expect("node id"));
 
     let keyed = |role: ProbeRole, idx: u32, run_seq: u64, observed_at: u64| ProbeResultRow {
         role,

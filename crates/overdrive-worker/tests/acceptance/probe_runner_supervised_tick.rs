@@ -156,7 +156,7 @@ async fn given_start_alloc_with_one_tcp_descriptor_when_clock_ticks_interval_the
     tcp.enqueue_outcome(ProbeOutcome::Pass);
     let http = Arc::new(SimHttpProber::new());
     let clock = Arc::new(SimClock::default());
-    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store()));
 
     let runner = ProbeRunner::new(
         tcp,
@@ -244,7 +244,7 @@ async fn given_started_alloc_when_stop_alloc_then_no_further_probe_result_rows()
     }
     let http = Arc::new(SimHttpProber::new());
     let clock = Arc::new(SimClock::default());
-    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store()));
 
     let runner = ProbeRunner::new(
         tcp,
@@ -327,7 +327,7 @@ async fn given_start_alloc_called_twice_then_no_duplicate_probe_tasks() {
     let tcp = Arc::new(SimTcpProber::new());
     let http = Arc::new(SimHttpProber::new());
     let clock = Arc::new(SimClock::default());
-    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store()));
 
     let runner = ProbeRunner::new(
         Arc::clone(&tcp) as Arc<dyn overdrive_core::traits::prober::TcpProber>,
@@ -416,7 +416,7 @@ async fn start_alloc_writes_each_probe_at_its_per_role_index_not_its_flat_positi
         tcp.enqueue_outcome(ProbeOutcome::Pass);
     }
     let clock = Arc::new(SimClock::default());
-    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store()));
 
     let runner = ProbeRunner::new(
         tcp,
@@ -476,7 +476,7 @@ async fn start_alloc_preserves_per_role_indices_across_a_multi_probe_role() {
         tcp.enqueue_outcome(ProbeOutcome::Pass);
     }
     let clock = Arc::new(SimClock::default());
-    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store(), 0));
+    let obs = Arc::new(SimObservationStore::single_peer(node_id_for_obs_store()));
 
     let runner = ProbeRunner::new(
         tcp,

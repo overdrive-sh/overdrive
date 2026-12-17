@@ -119,7 +119,7 @@ impl World {
             _dir: dir,
             intent_path,
             intent,
-            observation: SimObservationStore::single_peer(node(), 0x61),
+            observation: SimObservationStore::single_peer(node()),
             drivers: DriverRegistry::new(),
             vm_host: SimVmHostState::new(),
             listener_facts: SimListenerFacts::new(BTreeMap::new()),

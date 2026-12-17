@@ -9,7 +9,7 @@ use overdrive_core::traits::clock::Clock;
 /// `tokio::time::sleep`.
 ///
 /// The sim counterpart is `overdrive_sim::adapters::SimClock`, which
-/// advances turmoil's virtual time deterministically. Swap at the
+/// advances logical time deterministically. Swap at the
 /// wiring boundary; no call site should need both.
 #[derive(Debug, Clone, Default)]
 pub struct SystemClock;
