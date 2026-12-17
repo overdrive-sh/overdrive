@@ -122,7 +122,7 @@ impl Vmm for CreateRecordingVmm {
 }
 
 // Kept as an alias: the inlined tuple trips `clippy::type_complexity` under `-D warnings`.
-pub(super) type RecordingPorts = (Arc<dyn Vmm>, Arc<dyn BeaconIo>, Arc<Mutex<Vec<String>>>);
+type RecordingPorts = (Arc<dyn Vmm>, Arc<dyn BeaconIo>, Arc<Mutex<Vec<String>>>);
 
 pub(super) fn recording_vmm(guest_dials: bool) -> RecordingPorts {
     let created = Arc::new(Mutex::new(Vec::new()));
@@ -174,7 +174,7 @@ pub(super) async fn deploy_job(tmp: &Path, id: &str, body: &str, expectation: &s
         .unwrap_or_else(|e| panic!("{CONTRACT}: {expectation} ({id}): {e}"));
 }
 
-pub(super) async fn describe_until(
+async fn describe_until(
     tmp: &Path,
     id: &str,
     wanted: impl Fn(&WorkloadDescribeOutput) -> bool,

@@ -21,9 +21,9 @@
 //! - every attempt ends (`assert_eventually`): once the deadline's time has
 //!   passed the dispatch has returned, with the allocation Failed at the
 //!   guest-network activation stage;
-//! - no spin (`assert_always`): the owner's `activate` calls never exceed the
-//!   count of the owner's own state changes plus one, however many scheduler
-//!   turns pass;
+//! - no spin (`assert_always`): the owner's `activate` calls do not grow with
+//!   scheduler turns while its state is unchanged; a script that never wakes the
+//!   shim's wait is asked exactly once;
 //! - no lost wake (`assert_always`): an owner state that became ready before
 //!   the deadline, with no higher-precedence end, never ends as a deadline
 //!   failure.
@@ -329,10 +329,11 @@ mod tests {
         }
     }
 
-    /// No spin: while the owner's state does not change, the owner is asked no
-    /// more often than the count of its state changes plus one, however many
-    /// scheduler turns pass; each owner state change (one scripted answer
-    /// change) may cause one more ask.
+    /// No spin: while the owner's state does not change, the owner is asked once,
+    /// however many scheduler turns pass. The scripted answer changes here swap one
+    /// refusal for another without ever waking the shim's wait, so none of them is
+    /// an owner state change the shim can observe: the true bound for this script
+    /// is one ask.
     /// CONTRACT_SHAPE: bounded-change.
     #[tokio::test(flavor = "current_thread")]
     #[should_panic(expected = "more times with no owner state change")]
@@ -343,12 +344,10 @@ mod tests {
             world.owner.script_standing_activation(Some(refusal(&mut seed)));
             let (_alloc, action) = World::start(&format!("act-bound-spin-{seed0}"));
             let mut dispatch = world.dispatch(action);
-            let mut state_changes = 0_usize;
             for _ in 0..(next(&mut seed) % 5) {
-                // an owner state change that stays refused (another refusal)
+                // a scripted answer change that stays refused and never wakes the wait
                 assert!(poll_for(&mut dispatch, 64).await.is_none(), "seed={seed0}");
                 world.owner.script_standing_activation(Some(refusal(&mut seed)));
-                state_changes += 1;
             }
             assert!(poll_for(&mut dispatch, TURNS).await.is_none(), "seed={seed0}");
             let asked = world.owner.activation_outcomes().len();
@@ -360,9 +359,9 @@ mod tests {
                 "seed={seed0}: the shim asked the owner {} more times with no owner state change",
                 asked_later - asked
             );
-            assert!(
-                asked <= state_changes + 1,
-                "seed={seed0}: {asked} owner calls exceed {state_changes} owner state changes plus one"
+            assert_eq!(
+                asked, 1,
+                "seed={seed0}: the owner was asked {asked} times; with no wake the true bound is one"
             );
         }
     }

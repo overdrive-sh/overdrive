@@ -47,6 +47,7 @@ use overdrive_worker::VmDriver;
 use overdrive_worker::probe_runner::ProbeRunner;
 use overdrive_worker::vm_driver::VmHostLayout;
 use tempfile::TempDir;
+use tokio::sync::mpsc::error::TryRecvError;
 
 use super::support::BeaconHarness;
 
@@ -180,7 +181,10 @@ async fn the_end_of_the_vmm_is_observed_while_the_exit_gate_is_still_closed() {
         .expect("the end read resolves while the exit gate is closed")
         .expect("the read joins");
     yields().await;
-    assert!(exits.try_recv().is_err(), "no ExitEvent is emitted before the gate is released");
+    assert!(
+        matches!(exits.try_recv(), Err(TryRecvError::Empty)),
+        "no ExitEvent is emitted before the gate is released"
+    );
     assert_eq!(
         driver.status(&handle).await.expect("status"),
         status_before,

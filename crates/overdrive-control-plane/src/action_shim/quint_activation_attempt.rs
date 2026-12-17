@@ -191,6 +191,14 @@ struct GatedOwner {
     waiting: std::sync::atomic::AtomicUsize,
 }
 
+impl GatedOwner {
+    /// Owner `activate` calls parked at the gate: the shim's own calls the trace has not yet
+    /// named an `Activate*` step for.
+    fn waiting(&self) -> usize {
+        self.waiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 #[async_trait::async_trait]
 impl GuestNetworkProvisioner for GatedOwner {
     async fn provision(&self, plan: &GuestNetworkPlan) -> crate::guest_network::Result<()> {
@@ -501,8 +509,27 @@ impl AttemptDriver {
         if self.attempt.is_none() {
             return Err(not_playable(action, "no attempt is running"));
         }
+        // The model's `Activate*` step is the shim's own owner call, already parked at the gate
+        // (`AttemptBegin` / `AttemptWake` / `AttemptNext` drove it there). A trace that names an
+        // owner call the shim is not making is a driver error, not a state to compare.
+        let parked = self.owner.waiting();
+        if parked != 1 {
+            return Err(not_playable(
+                action,
+                format!("{parked} owner calls are parked at the gate; the step names exactly one"),
+            ));
+        }
         self.owner.admitted.add_permits(1);
-        self.drive()
+        self.drive()?;
+        // The permit was consumed by that one call; one left over is a call that never came.
+        let idle = self.owner.admitted.available_permits();
+        if idle != 0 {
+            return Err(not_playable(
+                action,
+                format!("{idle} gate permits were left unconsumed after the owner call"),
+            ));
+        }
+        Ok(())
     }
 
     /// Polls the attempt future to its next park or end, settling the owner's
@@ -529,6 +556,17 @@ impl AttemptDriver {
     // ----- projection -----
 
     fn project(&self) -> Result<AttemptState> {
+        // A call parked at the gate is the shim's owner call awaiting its `Activate*` step; it
+        // exists only while an attempt runs, and never more than one at a time. Anything else is
+        // an owner call the model does not contain (a spin), which would otherwise compare as a
+        // vacuous `running`.
+        let parked = self.owner.waiting();
+        if parked > usize::from(self.attempt.is_some()) {
+            return Err(not_playable(
+                "projection",
+                format!("{parked} unmodelled owner calls are parked at the gate"),
+            ));
+        }
         let observed = self.rt.block_on(self.c.owner.flow_observation());
         let leases = self.pool.lease_observation();
         let mut state = AttemptState {
