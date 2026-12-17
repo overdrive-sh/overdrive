@@ -1,14 +1,15 @@
 //! Ordered scenario traces, their two digests, the twin comparison and the sensitivity gate
 //! (ADR-0396).
 //!
-//! SCAFFOLD: true — DISTILL for `dst-seed-exploration`. `TraceDigest` is the public type the
-//! feature-delta pins. `TraceEvent`, `EventOrigin`, `full_digest`, `semantic_digest`,
-//! `first_divergence` and `sensitivity` are crate-private shapes chosen by DISTILL so the pure
-//! contracts (ADR-0396) have an executable oracle; their
-//! tests live in this file. Every behaviour panics with a `RED scaffold` message.
+//! `TraceDigest` is the public type the feature-delta pins. `TraceEvent`, `EventOrigin`,
+//! `full_digest`, `semantic_digest`, `first_divergence` and `sensitivity` are the pure
+//! contracts of ADR-0396; their tests live in this file.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
+
+use sha2::{Digest, Sha256};
 
 /// SHA-256 digest of a trace. `Display` / `FromStr` are 64 lowercase hex characters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -16,8 +17,7 @@ pub struct TraceDigest([u8; 32]);
 
 impl fmt::Display for TraceDigest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        panic!("RED scaffold: TraceDigest Display (64 lowercase hex) is not implemented (ADR-0396)")
+        f.write_str(&hex::encode(self.0))
     }
 }
 
@@ -32,8 +32,14 @@ impl FromStr for TraceDigest {
     type Err = TraceDigestParseError;
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        let _ = raw;
-        panic!("RED scaffold: TraceDigest FromStr (64 lowercase hex) is not implemented (ADR-0396)")
+        let reject = || TraceDigestParseError { raw: raw.to_owned() };
+        let is_lowercase_hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+        if raw.len() != 64 || !raw.chars().all(is_lowercase_hex) {
+            return Err(reject());
+        }
+        let mut bytes = [0_u8; 32];
+        hex::decode_to_slice(raw, &mut bytes).map_err(|_| reject())?;
+        Ok(Self(bytes))
     }
 }
 
@@ -62,15 +68,32 @@ pub struct TraceEvent {
 /// Full digest: SHA-256 over every event, driver row-boundary events included:
 /// `at_ns_le8 ‖ len_le4 ‖ label ‖ len_le4 ‖ detail`.
 pub fn full_digest(events: &[TraceEvent]) -> TraceDigest {
-    let _ = events;
-    panic!("RED scaffold: full_digest is not implemented (ADR-0396)")
+    digest_of(events.iter(), true)
 }
 
 /// Semantic digest: SHA-256 over the scenario-emitted events only (no times, no driver events),
 /// in order.
 pub fn semantic_digest(events: &[TraceEvent]) -> TraceDigest {
-    let _ = events;
-    panic!("RED scaffold: semantic_digest is not implemented (ADR-0396)")
+    digest_of(events.iter().filter(|event| event.origin == EventOrigin::Scenario), false)
+}
+
+/// Hash events as `[at_ns_le8 ‖] len_le4 ‖ label ‖ len_le4 ‖ detail`; the time prefix is
+/// written only when `with_time` is set.
+fn digest_of<'a>(events: impl Iterator<Item = &'a TraceEvent>, with_time: bool) -> TraceDigest {
+    let mut hasher = Sha256::new();
+    for event in events {
+        if with_time {
+            hasher.update(event.at_ns.to_le_bytes());
+        }
+        for text in [&event.label, &event.detail] {
+            // A label or detail beyond u32::MAX bytes is not a trace event; saturate rather
+            // than panic so the digest stays total.
+            let len = u32::try_from(text.len()).unwrap_or(u32::MAX);
+            hasher.update(len.to_le_bytes());
+            hasher.update(text.as_bytes());
+        }
+    }
+    TraceDigest(hasher.finalize().into())
 }
 
 /// The first place two traces differ.
@@ -87,8 +110,10 @@ pub struct Divergence {
 
 /// Twin comparison over two event lists.
 pub fn first_divergence(a: &[TraceEvent], b: &[TraceEvent]) -> Option<Divergence> {
-    let _ = (a, b);
-    panic!("RED scaffold: first_divergence is not implemented (ADR-0396)")
+    (0..a.len().max(b.len())).find_map(|index| {
+        let (left, right) = (a.get(index), b.get(index));
+        (left != right).then(|| Divergence { index, left: left.cloned(), right: right.cloned() })
+    })
 }
 
 /// Fewest fresh seeds over which sensitivity is evaluated.
@@ -107,8 +132,11 @@ pub enum Sensitivity {
 
 /// The sensitivity gate: a pure function over per-seed semantic digests of fresh seeds.
 pub fn sensitivity(semantic_digests: &[TraceDigest]) -> Sensitivity {
-    let _ = semantic_digests;
-    panic!("RED scaffold: sensitivity is not implemented (ADR-0396)")
+    if semantic_digests.len() < SENSITIVITY_MIN_SEEDS {
+        return Sensitivity::NotEvaluated;
+    }
+    let distinct: BTreeSet<&TraceDigest> = semantic_digests.iter().collect();
+    if distinct.len() == 1 { Sensitivity::Insensitive } else { Sensitivity::Sensitive }
 }
 
 #[cfg(test)]
@@ -130,7 +158,6 @@ mod tests {
     /// layout with an independent SHA-256) for a small fixed event list. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: full_digest is not implemented")]
     fn the_full_digest_of_a_fixed_trace_is_the_pinned_golden() {
         let events = [
             event(0, EventOrigin::Driver, "row-begin", "0"),
@@ -150,7 +177,6 @@ mod tests {
     /// look insensitive). Oracle: both digests over two traces differing only in times. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: full_digest is not implemented")]
     fn event_times_move_the_full_digest_but_not_the_semantic_digest() {
         let early = [scenario("applied", "a"), event(5, EventOrigin::Scenario, "final-state", "s")];
         let late =
@@ -164,7 +190,6 @@ mod tests {
     /// events do not enter it. Oracle: equality across a trace with and without driver events.
     /// Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: semantic_digest is not implemented")]
     fn driver_events_do_not_enter_the_semantic_digest() {
         let bare = [scenario("applied", "a"), scenario("final-state", "s")];
         let with_driver = [
@@ -182,7 +207,6 @@ mod tests {
     /// scenario events, final-state event included. Oracle: inequality of digests over traces
     /// that differ in exactly one of them. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: semantic_digest is not implemented")]
     fn the_semantic_digest_depends_on_order_label_detail_and_the_final_state() {
         let base = [scenario("a", "1"), scenario("b", "2"), scenario("final-state", "s")];
         let reordered = [scenario("b", "2"), scenario("a", "1"), scenario("final-state", "s")];
@@ -204,7 +228,6 @@ mod tests {
     /// Contract: the twin comparison of two identical traces reports no divergence. Oracle: the
     /// comparison result. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: first_divergence is not implemented")]
     fn identical_traces_have_no_divergence() {
         let trace = [scenario("a", "1"), scenario("final-state", "s")];
 
@@ -215,7 +238,6 @@ mod tests {
     /// Contract: a differing event is reported by its index and both events. Oracle: the
     /// divergence value. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: first_divergence is not implemented")]
     fn a_differing_event_is_reported_with_its_index_and_both_events() {
         let left = [scenario("a", "1"), scenario("b", "2"), scenario("c", "3")];
         let right = [scenario("a", "1"), scenario("b", "9"), scenario("c", "4")];
@@ -231,7 +253,6 @@ mod tests {
     /// with an absent event on the short side. Oracle: the divergence value. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: first_divergence is not implemented")]
     fn a_trace_that_stops_early_diverges_where_it_stops() {
         let short = [scenario("a", "1")];
         let long = [scenario("a", "1"), scenario("b", "2")];
@@ -257,7 +278,6 @@ mod tests {
     /// ignores its seed. Oracle: the verdict over a synthetic set. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: sensitivity is not implemented")]
     fn one_distinct_digest_over_thirty_two_seeds_is_insensitive() {
         assert_eq!(sensitivity(&digests(1, 32)), Sensitivity::Insensitive);
         assert_eq!(sensitivity(&digests(1, 200)), Sensitivity::Insensitive);
@@ -267,7 +287,6 @@ mod tests {
     /// repeats fall. Oracle: the verdict over synthetic sets. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: sensitivity is not implemented")]
     fn two_distinct_digests_over_thirty_two_seeds_is_sensitive() {
         assert_eq!(sensitivity(&digests(2, 32)), Sensitivity::Sensitive);
         assert_eq!(sensitivity(&digests(32, 32)), Sensitivity::Sensitive);
@@ -276,7 +295,6 @@ mod tests {
     /// Contract: fewer than 32 seeds is not evaluated, even when every digest is equal. Oracle:
     /// the verdict at the boundary (31 vs 32). Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: sensitivity is not implemented")]
     fn fewer_than_thirty_two_seeds_is_not_evaluated() {
         assert_eq!(sensitivity(&digests(1, 31)), Sensitivity::NotEvaluated);
         assert_eq!(sensitivity(&digests(1, 0)), Sensitivity::NotEvaluated);
@@ -289,7 +307,6 @@ mod tests {
     /// Oracle: the digests and the gate verdict over 32 synthetic seeds. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: semantic_digest is not implemented")]
     fn a_scenario_whose_rows_move_but_whose_events_do_not_fails_the_sensitivity_gate() {
         let trace = |seed: u64, detail: &str| {
             [
@@ -316,7 +333,6 @@ mod tests {
     /// Contract: a trace digest prints and parses as 64 lowercase hex characters and nothing
     /// else. Oracle: the round trip and the rejections. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: TraceDigest Display")]
     fn a_trace_digest_prints_as_sixty_four_lowercase_hex_characters_and_parses_back() {
         let mut bytes = [0_u8; 32];
         bytes[0] = 0xab;

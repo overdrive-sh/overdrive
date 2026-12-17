@@ -35,7 +35,7 @@ pub mod invariants;
 mod schedule;
 mod seed;
 mod spec_trace;
-mod trace;
+pub mod trace;
 
 mod shrink;
 
