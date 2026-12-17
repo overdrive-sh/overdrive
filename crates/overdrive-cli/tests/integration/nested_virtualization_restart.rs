@@ -122,9 +122,9 @@ impl Vmm for CreateRecordingVmm {
 }
 
 // Kept as an alias: the inlined tuple trips `clippy::type_complexity` under `-D warnings`.
-type RecordingPorts = (Arc<dyn Vmm>, Arc<dyn BeaconIo>, Arc<Mutex<Vec<String>>>);
+pub(super) type RecordingPorts = (Arc<dyn Vmm>, Arc<dyn BeaconIo>, Arc<Mutex<Vec<String>>>);
 
-fn recording_vmm(guest_dials: bool) -> RecordingPorts {
+pub(super) fn recording_vmm(guest_dials: bool) -> RecordingPorts {
     let created = Arc::new(Mutex::new(Vec::new()));
     let inner = SimVmm::new(Arc::new(overdrive_sim::adapters::clock::SimClock::new()));
     // A simulated VMM travels with the simulated beacon coupled to it (DG-4).
@@ -138,7 +138,7 @@ fn recording_vmm(guest_dials: bool) -> RecordingPorts {
     (Arc::new(vmm), beacon, created)
 }
 
-async fn boot(
+pub(super) async fn boot(
     tmp: &Path,
     node_file: &Path,
     vmm: Arc<dyn Vmm>,
@@ -156,7 +156,7 @@ async fn boot(
     .expect("serve boots from the node file")
 }
 
-fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> String {
+pub(super) fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> String {
     let opt = if nested { "nested_virtualization = true\n" } else { "" };
     format!(
         "[job]\nid = \"{id}\"\n\n[vm]\ncommand = \"/sbin/true\"\nargs = []\nkernel = \"{}\"\n\
@@ -166,7 +166,7 @@ fn vm_job(id: &str, nested: bool, fixture: &VmFixture) -> String {
     )
 }
 
-async fn deploy_job(tmp: &Path, id: &str, body: &str, expectation: &str) {
+pub(super) async fn deploy_job(tmp: &Path, id: &str, body: &str, expectation: &str) {
     let spec = tmp.join(format!("{id}.toml"));
     std::fs::write(&spec, body).expect("write spec");
     deploy(DeployArgs { spec, config_path: tmp.join("conf").join(".overdrive").join("config") })
@@ -174,7 +174,7 @@ async fn deploy_job(tmp: &Path, id: &str, body: &str, expectation: &str) {
         .unwrap_or_else(|e| panic!("{CONTRACT}: {expectation} ({id}): {e}"));
 }
 
-async fn describe_until(
+pub(super) async fn describe_until(
     tmp: &Path,
     id: &str,
     wanted: impl Fn(&WorkloadDescribeOutput) -> bool,
@@ -330,6 +330,9 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
     // Known cause of a shutdown that does not complete: a simulated guest never opens the
     // guest-network control session, so `activate_guest_network` (action_shim/mod.rs) keeps
     // retrying for `plain-probe` and the node's drain waits on it. The bound is kept; the result
-    // is dropped because that hang is the known cause, and no assertion rests on shutdown.
+    // is dropped because that hang is the known cause, and no assertion rests on shutdown here.
+    // The restored clean-shutdown assertion is the pending obligation
+    // `a_node_shutdown_during_a_hung_guest_activation_completes_cleanly` in
+    // `guest_activation_bound.rs` (feature `guest-network-activation-bound`).
     let _ = tokio::time::timeout(Duration::from_secs(5), second.shutdown()).await;
 }

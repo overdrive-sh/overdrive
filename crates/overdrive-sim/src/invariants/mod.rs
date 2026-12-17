@@ -149,6 +149,9 @@ pub mod maglev_deterministic;
 // netns-density-295 S-ND295-13 — production-composed boot ordering over the
 // same injected SimVmHostState and the actual shared-owner sweep port call.
 pub mod netns_density_boot_order;
+// guest-network-activation-bound (ADR-0380) — seeded progress, no-spin and
+// no-lost-wake evidence over the production shim and the sim owner.
+pub mod guest_activation_bound;
 // phase-2-xdp-service-map Slice 05 (US-05; S-2.2-20). The
 // `ReverseNatLockstep` invariant pins the lockstep contract between
 // `SimDataplane.services` and `SimDataplane.reverse_nat`: every

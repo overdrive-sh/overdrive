@@ -31,6 +31,9 @@ mod integration {
     mod nested_virtualization_admission;
     mod nested_virtualization_guest;
     mod nested_virtualization_restart;
+    // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
+    // waiting activation.
+    mod guest_activation_bound;
     mod node_configuration;
 
     mod cluster_and_node_commands;

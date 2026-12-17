@@ -144,6 +144,12 @@ struct RecordingVmDriver {
     /// Armed by a test: the next `start` makes the observation store refuse the
     /// next write (the allocation's `Running` row, which follows `start`).
     refuse_next_write: Mutex<Option<Arc<SimObservationStore>>>,
+    /// Allocations whose VMM a test ended (the scripted end the exit watcher
+    /// observes, independent of the exit-event gate).
+    vmm_ended: Mutex<std::collections::BTreeSet<AllocationId>>,
+    vmm_end_raised: tokio::sync::Notify,
+    /// Allocations the shim registered as running (`on_alloc_running`).
+    running_hooks: Mutex<Vec<AllocationId>>,
 }
 
 impl RecordingVmDriver {
@@ -156,7 +162,41 @@ impl RecordingVmDriver {
             probe: OnceLock::new(),
             samples: Mutex::new(Vec::new()),
             refuse_next_write: Mutex::new(None),
+            vmm_ended: Mutex::new(std::collections::BTreeSet::new()),
+            vmm_end_raised: tokio::sync::Notify::new(),
+            running_hooks: Mutex::new(Vec::new()),
         }
+    }
+
+    /// The VMM of `alloc` ends (a test stimulus at the driver port).
+    fn raise_vmm_end(&self, alloc: &AllocationId) {
+        self.vmm_ended.lock().insert(alloc.clone());
+        self.vmm_end_raised.notify_waiters();
+    }
+
+    /// The level `Driver::await_end_observed` reports for this double: it
+    /// resolves once the VMM of `handle` ended, on its first poll if it
+    /// already has. The `impl Driver` below forwards the trait method to this
+    /// one when the trait gains it (feature
+    /// `guest-network-activation-bound`, contract C-2).
+    #[allow(
+        dead_code,
+        reason = "forwarded to by the Driver impl once the trait has await_end_observed"
+    )]
+    async fn end_observed(&self, handle: &AllocationHandle) {
+        loop {
+            let raised = self.vmm_end_raised.notified();
+            tokio::pin!(raised);
+            raised.as_mut().enable();
+            if self.vmm_ended.lock().contains(&handle.alloc) {
+                return;
+            }
+            raised.await;
+        }
+    }
+
+    fn running_hooks(&self) -> Vec<AllocationId> {
+        self.running_hooks.lock().clone()
     }
 
     fn samples(&self) -> Vec<StopSample> {
@@ -222,6 +262,10 @@ impl Driver for RecordingVmDriver {
         self.exec_released.lock().push(handle.alloc.clone());
     }
 
+    fn on_alloc_running(&self, spec: &AllocationSpec) {
+        self.running_hooks.lock().push(spec.alloc.clone());
+    }
+
     async fn stop(&self, handle: &AllocationHandle) -> Result<(), DriverError> {
         self.stopped.lock().push(handle.alloc.clone());
         if let Some(probe) = self.probe.get() {
@@ -271,6 +315,7 @@ impl Driver for RecordingVmDriver {
 // ---------------------------------------------------------------------------
 
 struct ShimFixture {
+    clock: Arc<SimClock>,
     state: crate::AppState,
     driver: Arc<RecordingVmDriver>,
     owner: Arc<HostSharedGuestNetworkOwner>,
@@ -287,6 +332,13 @@ impl ShimFixture {
     /// opened as `run_server` does after boot (`open_after_boot`), and an
     /// `AppState` over them.
     async fn build() -> Self {
+        Self::build_registering(false).await
+    }
+
+    /// As [`Self::build`]; `lifecycle` registers the production
+    /// `workload-lifecycle` reconciler so a convergence tick of a workload
+    /// declared through the operator handlers drives the shim.
+    async fn build_registering(lifecycle: bool) -> Self {
         let tmp = TempDir::new().expect("tempdir");
         let clock = Arc::new(SimClock::new());
         let intercept = Arc::new(SimMtlsIntercept::new());
@@ -325,7 +377,14 @@ impl ShimFixture {
                 tmp.path(),
             )
             .expect("runtime");
-        runtime.register(crate::noop_heartbeat()).await.expect("register reconciler");
+        if lifecycle {
+            runtime
+                .register(crate::workload_lifecycle())
+                .await
+                .expect("register workload-lifecycle");
+        } else {
+            runtime.register(crate::noop_heartbeat()).await.expect("register reconciler");
+        }
         let store_path = tmp.path().join("intent.redb");
         let store = Arc::new(LocalIntentStore::open(&store_path).expect("intent store"));
         let obs_sim = Arc::new(SimObservationStore::single_peer(node_id(), 0));
@@ -337,7 +396,7 @@ impl ShimFixture {
             obs,
             Arc::new(runtime),
             Arc::clone(&driver) as Arc<dyn Driver>,
-            clock,
+            clock.clone(),
             Arc::new(SimDataplane::new()),
             Arc::new(SimCa::new(Arc::new(SimEntropy::new(295)))),
             Arc::new(crate::identity_mgr::IdentityMgr::new(None)),
@@ -351,7 +410,12 @@ impl ShimFixture {
             Arc::clone(&pool),
             false,
         );
-        Self { state, driver, owner, io, pool, obs: obs_sim, _wiring: wiring, _tmp: tmp }
+        Self { clock, state, driver, owner, io, pool, obs: obs_sim, _wiring: wiring, _tmp: tmp }
+    }
+
+    #[allow(clippy::used_underscore_binding, reason = "the wiring is held for its gate's lifetime")]
+    fn wiring_supervisor(&self) -> Arc<overdrive_core::guest_network::GuestNetworkExecSupervisor> {
+        self._wiring.supervisor()
     }
 
     /// From here the driver samples the production ports each time it stops a
@@ -969,3 +1033,10 @@ async fn a_restart_successors_unwind_retires_the_lease_before_the_vm_is_stopped(
 
     fixture.assert_lease_retired_before_the_vm_was_stopped(name, "restart successor unwind");
 }
+
+/// The bound on the activation attempt (feature `guest-network-activation-bound`).
+mod bound;
+
+/// The typed ends of the attempt and the precedence of its select. Pending the
+/// owner API they name (the gate is the first line of the file).
+mod typed;
