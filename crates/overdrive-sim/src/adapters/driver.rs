@@ -114,6 +114,13 @@ pub struct SimDriver {
     /// Scripted one-shot park of the next [`Driver::start`] (test support: the
     /// seam that holds a launch between the tick and its outcome).
     next_start_park: Mutex<Option<StartPark>>,
+    /// Per-alloc end level [`Driver::await_end_observed`] reads: raised by the
+    /// scheduled exit of [`SimDriver::inject_exit_after`] once its delay has
+    /// elapsed, independent of the Running-confirmed gate. Shared with the
+    /// spawned emit task. An entry is removed by `stop` and
+    /// `release_supervision`, which drops its sender and so resolves any
+    /// parked reader (the allocation is no longer held).
+    end_levels: Arc<Mutex<HashMap<AllocationId, watch::Sender<bool>>>>,
 }
 
 /// What a parked [`Driver::start`] does when released.
@@ -218,6 +225,7 @@ impl SimDriver {
             next_start_rejection: Mutex::new(None),
             next_start_park: Mutex::new(None),
             stop_calls: Mutex::new(Vec::new()),
+            end_levels: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -317,6 +325,7 @@ impl SimDriver {
         let alloc = alloc.clone();
         let exit_tx = self.exit_tx.clone();
         let clock = self.clock.clone();
+        let end_levels = Arc::clone(&self.end_levels);
         // Take the Running-confirmed gate receiver. Three cases:
         //
         // 1. `start` was already called for this alloc → receiver was
@@ -409,6 +418,13 @@ impl SimDriver {
             // past the deadline — at which point the timer wakes and
             // the body runs.
             clock.sleep(after).await;
+            // The scripted exit is raised: the end level resolves
+            // `Driver::await_end_observed`, independent of the gate below.
+            end_levels
+                .lock()
+                .entry(alloc.clone())
+                .or_insert_with(|| watch::channel(false).0)
+                .send_replace(true);
             // Sim-internal: cooperative yield so a peer task awaiting
             // on the mpsc receiver actually gets scheduled before this
             // task continues. Required because the spawned task and
@@ -635,6 +651,9 @@ impl Driver for SimDriver {
         // was never called for this alloc (test never simulated an
         // exit), the receiver was sitting idle. No leak.
         let _dropped_receiver = self.gate_receivers.lock().remove(&handle.alloc);
+        // The allocation is no longer held: dropping the end level's sender
+        // resolves any parked `await_end_observed`.
+        let _dropped_end_level = self.end_levels.lock().remove(&handle.alloc);
         Ok(())
     }
 
@@ -654,6 +673,22 @@ impl Driver for SimDriver {
             return Err(DriverError::NotFound { alloc: handle.alloc.clone() });
         }
         Ok(())
+    }
+
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        let mut end = {
+            // Not supervised (never started, stopped, released): resolved.
+            if !self.allocations.lock().contains_key(&handle.alloc) {
+                return;
+            }
+            self.end_levels
+                .lock()
+                .entry(handle.alloc.clone())
+                .or_insert_with(|| watch::channel(false).0)
+                .subscribe()
+        };
+        // `Err` is the sender dropped by `stop` / `release_supervision`.
+        let _ended = end.wait_for(|ended| *ended).await;
     }
 
     fn take_exit_receiver(&self) -> Option<mpsc::Receiver<ExitEvent>> {
@@ -729,6 +764,7 @@ impl Driver for SimDriver {
         }
         self.ending_in_flight.lock().remove(alloc);
         self.allocations.lock().remove(alloc);
+        let _dropped_end_level = self.end_levels.lock().remove(alloc);
     }
 }
 

@@ -375,6 +375,10 @@ struct JournalDriver {
 
 #[async_trait::async_trait]
 impl Driver for JournalDriver {
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.inner.await_end_observed(handle).await;
+    }
+
     fn r#type(&self) -> DriverType {
         self.inner.r#type()
     }
@@ -1325,6 +1329,10 @@ impl Drop for HeldReleaseDrop<'_> {
 
 #[async_trait::async_trait]
 impl Driver for HoldingReleaseDriver {
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.inner.await_end_observed(handle).await;
+    }
+
     fn r#type(&self) -> DriverType {
         self.inner.r#type()
     }
@@ -1634,6 +1642,10 @@ struct RestartAbortDriver {
 
 #[async_trait::async_trait]
 impl Driver for RestartAbortDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }

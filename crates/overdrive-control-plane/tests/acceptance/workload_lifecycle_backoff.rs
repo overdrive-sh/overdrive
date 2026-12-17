@@ -61,6 +61,10 @@ impl AlwaysFailDriver {
 
 #[async_trait]
 impl Driver for AlwaysFailDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }

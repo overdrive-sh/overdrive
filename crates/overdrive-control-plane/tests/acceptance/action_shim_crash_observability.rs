@@ -90,6 +90,10 @@ struct ScriptedDriver {
 
 #[async_trait::async_trait]
 impl Driver for ScriptedDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         self.driver_type
     }
@@ -711,6 +715,10 @@ impl TerminalFenceDriver {
 
 #[async_trait::async_trait]
 impl Driver for TerminalFenceDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }

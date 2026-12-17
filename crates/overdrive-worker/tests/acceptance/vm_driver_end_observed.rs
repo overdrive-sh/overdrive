@@ -1,7 +1,3 @@
-// pending-owner-api: Driver::await_end_observed (ADR-0380 contract C-2), added by the work that
-// bounds `activate_guest_network`. The module below compiles only once the trait has the method;
-// that work removes the gate on the next line and nothing else in this file.
-#![cfg(any())]
 //! The VM driver's end read is independent of the exit-event gate (feature
 //! `guest-network-activation-bound`, ADR-0380 contract C-2, boundary scenario
 //! "the exit read is independent of the gate").

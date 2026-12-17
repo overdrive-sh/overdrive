@@ -4010,6 +4010,10 @@ mod fail_closed_mtls_tests {
 
     #[async_trait::async_trait]
     impl Driver for RecordingDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
         fn r#type(&self) -> DriverType {
             DriverType::Vm
         }

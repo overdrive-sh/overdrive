@@ -39,7 +39,7 @@ use overdrive_core::traits::driver::{
     OomFacts, Resources, STDERR_TAIL_LINES, VmStartFailure, VolumePayload,
 };
 use overdrive_core::traits::vmm::{
-    Result as VmmResult, VMM_CONSOLE_TAIL_MAX_BYTES, VmControl, VmExitWatch, VmTermination, Vmm,
+    Result as VmmResult, VMM_CONSOLE_TAIL_MAX_BYTES, VM_BOOT_DEADLINE, VmControl, VmExitWatch, VmTermination, Vmm,
     VmmDiagnostics, VmmError, VmmExit,
 };
 use overdrive_core::traits::volume_backing::{ClaimState, VolumeBackingError};
@@ -58,13 +58,6 @@ use tracing::warn;
 use crate::beacon_intake::{BeaconIntake, BeaconState};
 use crate::cgroup_manager::{CgroupManager, CgroupPath};
 use crate::probe_runner::ProbeRunner;
-
-/// ADR-0082 §D3 — the boot race's give-up bound. A policy constant in
-/// the driver, not persisted and not test-overridable: the slowest
-/// measured substrate is 8.7 s (nested aarch64), plus guest fsck and
-/// the three `CONFIG_VSOCKETS=m` module loads; 30 s is ~3.4x the worst
-/// observation.
-const VM_BOOT_DEADLINE: Duration = Duration::from_secs(30);
 
 /// ADR-0082 §D4 — bounds `stop`'s step 1: the `SHUTDOWN` write's chance
 /// to take effect before escalating to `Vmm::terminate`. A guest not
@@ -1047,6 +1040,11 @@ struct LiveVm {
     /// and emit proceeds (orphan path), per the `Driver::start` rustdoc
     /// § "Sender drop (orphan path)".
     gate_sender: Option<oneshot::Sender<()>>,
+    /// The end level [`Driver::await_end_observed`] reads: raised by the exit
+    /// watcher once the guest report drained, independent of the exit-event
+    /// gate above. The watcher holds a clone of this sender; when both are
+    /// dropped a parked reader resolves (the allocation is no longer held).
+    end: watch::Sender<bool>,
 }
 
 /// The authorship claim on one allocation's ending, in one of three
@@ -1728,6 +1726,7 @@ impl VmDriver {
         limit_bytes: u64,
         gate_receiver: oneshot::Receiver<()>,
         beacon: Weak<BeaconWriter>,
+        end_level: watch::Sender<bool>,
     ) {
         let watcher_live = Arc::clone(&self.live);
         let watcher_tx = self.exit_tx.clone();
@@ -1750,6 +1749,7 @@ impl VmDriver {
                 gate_receiver,
                 beacon,
                 watcher_beacon_state,
+                end_level,
             )
             .await;
         });
@@ -1898,6 +1898,7 @@ impl Driver for VmDriver {
                     // dialled and the exit watcher is about to spawn — there
                     // is no watcher to gate until then.
                     gate_sender: None,
+                    end: watch::channel(false).0,
                 }),
             );
             drop(live);
@@ -1957,19 +1958,29 @@ impl Driver for VmDriver {
                     Arc::clone(&self.guest_listener_board),
                 );
                 let beacon_witness = Arc::downgrade(&beacon);
-                {
+                let end_level = {
                     let mut live = self.live.lock();
-                    if let Some(VmSupervision::Live(live_vm)) = live.get_mut(&spec.alloc) {
+                    let end_level = if let Some(VmSupervision::Live(live_vm)) =
+                        live.get_mut(&spec.alloc)
+                    {
                         live_vm.beacon = Some(beacon);
                         live_vm.pending_exec = Some(Box::new(exec_message));
                         live_vm.gate_sender = Some(gate_sender);
-                    }
+                        live_vm.end.clone()
+                    } else {
+                        // No `Live` entry to read the level from: nobody can
+                        // observe this one, so a detached sender is the
+                        // honest watcher-side half.
+                        watch::channel(false).0
+                    };
                     // If the entry is no longer `Live` (a concurrent stop
                     // raced in), `gate_sender` drops here — the watcher's
                     // `gate_receiver.await` then resolves `Err(RecvError)`
                     // and emit proceeds via the orphan path, which is
                     // correct: there is no Running row to gate against.
-                }
+                    drop(live);
+                    end_level
+                };
                 self.spawn_exit_watcher_task(
                     spec.alloc.clone(),
                     exit,
@@ -1978,6 +1989,7 @@ impl Driver for VmDriver {
                     memory.cgroup_max_bytes(),
                     gate_receiver,
                     beacon_witness,
+                    end_level,
                 );
                 Ok(AllocationHandle { alloc: spec.alloc.clone(), pid: Some(control.pid) })
             }
@@ -2265,6 +2277,31 @@ impl Driver for VmDriver {
             Some(VmSupervision::Starting | VmSupervision::Live(_)) => Ok(AllocationState::Running),
             Some(VmSupervision::EndingInFlight) | None => {
                 Err(DriverError::NotFound { alloc: handle.alloc.clone() })
+            }
+        }
+    }
+
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        // `None`: not supervised (the cases `status()` answers `NotFound`) —
+        // resolved. `Some(None)`: the boot race is still running; `start` has
+        // not returned a handle, so there is no workload end to observe yet and
+        // the read stays unresolved (cancel-safe; the caller bounds it).
+        let held = {
+            let live = self.live.lock();
+            match live.get(&handle.alloc) {
+                Some(VmSupervision::Live(live_vm)) => Some(Some(live_vm.end.subscribe())),
+                Some(VmSupervision::Starting) => Some(None),
+                Some(VmSupervision::EndingInFlight) | None => None,
+            }
+        };
+        match held {
+            None => {}
+            Some(None) => std::future::pending::<()>().await,
+            // `Err` means every sender dropped: the watcher finished and the
+            // live entry left, so the allocation is no longer held. Either way:
+            // resolved.
+            Some(Some(mut end)) => {
+                let _ended = end.wait_for(|ended| *ended).await;
             }
         }
     }
@@ -2597,8 +2634,14 @@ async fn run_exit_watcher(
     gate_receiver: oneshot::Receiver<()>,
     beacon: Weak<BeaconWriter>,
     beacon_state: Arc<Mutex<BeaconState>>,
+    end_level: watch::Sender<bool>,
 ) {
     let (guest_report, vmm_signal) = drain_guest_report(&mut exit, exit_lines).await;
+    // The end is observed. Raise the level `Driver::await_end_observed` reads
+    // BEFORE the Running-confirmed gate below: the activation wait must learn
+    // of the end while the gate is still closed. Raising neither releases the
+    // gate nor touches the exit event or `status()`.
+    end_level.send_replace(true);
     if let Some(writer) = beacon.upgrade()
         && let Some(task) = writer.request_stop()
     {
@@ -3267,6 +3310,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
+                end: tokio::sync::watch::channel(false).0,
             }),
         )])));
 
@@ -3303,6 +3347,7 @@ mod tests {
                 gate_receiver,
                 beacon_witness,
                 Arc::new(Mutex::new(BeaconState::default())),
+                tokio::sync::watch::channel(false).0,
             )
             .await;
             exit_rx.recv().await
@@ -3398,6 +3443,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
+                end: tokio::sync::watch::channel(false).0,
             }),
         )])));
         let mut pre_beacon_guard =
@@ -3436,6 +3482,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
+                end: tokio::sync::watch::channel(false).0,
             }),
         )])));
         let mut replacement_guard =
@@ -3475,6 +3522,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
+                end: tokio::sync::watch::channel(false).0,
             }),
         )])));
         let mut original_guard =

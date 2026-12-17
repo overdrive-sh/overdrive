@@ -236,6 +236,13 @@ pub struct VmProcess {
 /// value: a reap after SIGKILL takes milliseconds when nothing is stuck.
 pub const VMM_REAP_BOUND: Duration = Duration::from_secs(5);
 
+/// ADR-0082 §D3 — the boot race's give-up bound, and the bound on the guest
+/// network activation attempt (ADR-0380 C-4). A policy constant, not persisted
+/// and not test-overridable: the slowest measured substrate is 8.7 s (nested
+/// aarch64), plus guest fsck and the three `CONFIG_VSOCKETS=m` module loads;
+/// 30 s is ~3.4x the worst observation.
+pub const VM_BOOT_DEADLINE: Duration = Duration::from_secs(30);
+
 /// Upper bound on RETAINED capture bytes, independent of the line bound
 /// (ADR-0082 §D1.1). Whichever bound binds first applies, so a single
 /// unterminated line cannot grow without limit.

@@ -117,6 +117,10 @@ impl ClaimTrackingDriver {
 
 #[async_trait]
 impl Driver for ClaimTrackingDriver {
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.inner.await_end_observed(handle).await;
+    }
+
     fn r#type(&self) -> DriverType {
         self.inner.r#type()
     }

@@ -364,6 +364,10 @@ impl StartFaultDriver {
 
 #[async_trait]
 impl DriverPort for StartFaultDriver {
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.inner.await_end_observed(handle).await;
+    }
+
     fn r#type(&self) -> DriverType {
         self.inner.r#type()
     }

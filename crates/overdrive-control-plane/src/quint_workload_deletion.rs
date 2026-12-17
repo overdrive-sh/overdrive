@@ -499,6 +499,10 @@ impl ProductionDriver for RecordingDriver {
         self.inner.release_for_exit_emission(handle).await;
     }
 
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.inner.await_end_observed(handle).await;
+    }
+
     async fn stop(&self, handle: &AllocationHandle) -> std::result::Result<(), DriverError> {
         self.inner.stop(handle).await
     }

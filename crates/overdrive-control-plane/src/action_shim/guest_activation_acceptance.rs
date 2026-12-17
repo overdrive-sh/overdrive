@@ -177,12 +177,8 @@ impl RecordingVmDriver {
     /// The level `Driver::await_end_observed` reports for this double: it
     /// resolves once the VMM of `handle` ended, on its first poll if it
     /// already has. The `impl Driver` below forwards the trait method to this
-    /// one when the trait gains it (feature
+    /// one (feature
     /// `guest-network-activation-bound`, contract C-2).
-    #[allow(
-        dead_code,
-        reason = "forwarded to by the Driver impl once the trait has await_end_observed"
-    )]
     async fn end_observed(&self, handle: &AllocationHandle) {
         loop {
             let raised = self.vmm_end_raised.notified();
@@ -227,6 +223,10 @@ impl RecordingVmDriver {
 
 #[async_trait::async_trait]
 impl Driver for RecordingVmDriver {
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.end_observed(handle).await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }

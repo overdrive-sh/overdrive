@@ -229,9 +229,6 @@ async fn start_real_vm(fixture: &VmFixture, name: &str) -> RunningVm {
 /// resolves without the gate being released, an `ExitEvent` emitted, or `status()` changing. The
 /// exit event follows only when the gate is released.
 /// CONTRACT_SHAPE: pure-function.
-// pending-owner-api: Driver::await_end_observed (ADR-0380 contract C-2). The work that adds the
-// method removes the next line and nothing else.
-#[cfg(any())]
 #[overdrive_testing::overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial(cgroup)]

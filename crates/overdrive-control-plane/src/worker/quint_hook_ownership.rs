@@ -309,6 +309,10 @@ impl PacedDriver {
 
 #[async_trait]
 impl DriverPort for PacedDriver {
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.sim.await_end_observed(handle).await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }

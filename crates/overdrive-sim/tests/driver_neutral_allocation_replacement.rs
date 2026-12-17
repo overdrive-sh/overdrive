@@ -383,6 +383,10 @@ impl RecordingDriver {
 
 #[async_trait]
 impl Driver for RecordingDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         self.driver_type
     }
@@ -474,6 +478,10 @@ impl OwnerPathDriver {
 
 #[async_trait]
 impl Driver for OwnerPathDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         self.driver_type
     }

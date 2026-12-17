@@ -768,6 +768,38 @@ pub trait Driver: Send + Sync + 'static {
     /// `Ok(AllocationState::Terminated)`.
     async fn status(&self, handle: &AllocationHandle) -> Result<AllocationState, DriverError>;
 
+    /// Resolve when the driver no longer holds a running workload for `handle`.
+    ///
+    /// Required, no default: a default could only resolve at once or never, and
+    /// either is a wrong answer for some driver. The action shim's guest
+    /// activation wait reads it as the "the VMM ended" input.
+    ///
+    /// # Postconditions
+    /// - Resolves when (a) the driver's exit watcher observed the end of the
+    ///   workload (for the VM driver: the guest report drained, or the VMM
+    ///   ended; a guest reset ends the VMM, so it counts), or (b) the
+    ///   allocation is not supervised (stopped, ended, reclaimed, never
+    ///   started: the cases `status()` answers `NotFound` for).
+    /// - A level, not an edge: if the end is already observed, or the
+    ///   allocation is not supervised, it resolves on its first poll with no
+    ///   scheduler turn.
+    ///
+    /// # Independence from the exit-event gate
+    /// Resolving neither requires nor causes `release_for_exit_emission`; it
+    /// does not take, consume, emit or reorder an `ExitEvent`; and it does not
+    /// change `status()`. A driver whose exit watcher is parked at the
+    /// Running-confirmed gate still resolves this read once the end is
+    /// observed, while `status()` keeps answering `Running`.
+    ///
+    /// # Edge cases
+    /// - Unknown allocation (never started, or already released): resolves on
+    ///   its first poll.
+    /// - A driver with no separable end observation (a scripted double):
+    ///   resolves when its scripted exit is raised.
+    /// - Never errors. Cancel-safe: dropping the future loses nothing. It is
+    ///   not `status()` polling and not a read of the exit-event channel.
+    async fn await_end_observed(&self, handle: &AllocationHandle);
+
     async fn resize(
         &self,
         handle: &AllocationHandle,

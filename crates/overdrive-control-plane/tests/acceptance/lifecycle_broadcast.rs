@@ -70,6 +70,10 @@ struct AlwaysOkDriver;
 
 #[async_trait]
 impl Driver for AlwaysOkDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }
@@ -115,6 +119,10 @@ struct BarrieredOwnerDriver {
 
 #[async_trait]
 impl Driver for BarrieredOwnerDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }
@@ -170,6 +178,10 @@ impl FailingDriver {
 
 #[async_trait]
 impl Driver for FailingDriver {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+        std::future::pending::<()>().await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }

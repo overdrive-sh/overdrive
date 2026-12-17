@@ -234,6 +234,10 @@ enum DriverEvent {
 
 #[async_trait]
 impl Driver for DelayedDriver {
+    async fn await_end_observed(&self, handle: &AllocationHandle) {
+        self.inner.await_end_observed(handle).await;
+    }
+
     fn r#type(&self) -> DriverType {
         DriverType::Vm
     }
