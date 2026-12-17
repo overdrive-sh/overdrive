@@ -2,7 +2,7 @@ State 1: <Initial predicate>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
   creates |-> 0,
-  floor |-> 0,
+  floor |-> 1,
   body |-> FALSE,
   stopF |-> FALSE,
   spec |-> 0,
@@ -31,11 +31,11 @@ State 1: <Initial predicate>
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 2: <wd_bugBodyAtDelete_workload_deletion_CreateRead line 486, col 3 to line 504, col 55 of module wd_bugBodyAtDelete>
+State 2: <wd_bugBodyAtDelete_workload_deletion_CreateRead line 477, col 3 to line 495, col 54 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
   creates |-> 0,
-  floor |-> 0,
+  floor |-> 1,
   body |-> FALSE,
   stopF |-> FALSE,
   spec |-> 0,
@@ -64,11 +64,11 @@ State 2: <wd_bugBodyAtDelete_workload_deletion_CreateRead line 486, col 3 to lin
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 3: <wd_bugBodyAtDelete_workload_deletion_CreateCommit line 510, col 3 to line 585, col 49 of module wd_bugBodyAtDelete>
+State 3: <wd_bugBodyAtDelete_workload_deletion_CreateCommit line 501, col 3 to line 576, col 49 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> TRUE,
   stopF |-> FALSE,
   spec |-> 2,
@@ -97,17 +97,50 @@ State 3: <wd_bugBodyAtDelete_workload_deletion_CreateCommit line 510, col 3 to l
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 4: <wd_bugBodyAtDelete_workload_deletion_WlPlace line 1291, col 3 to line 1317, col 44 of module wd_bugBodyAtDelete>
+State 4: <wd_bugBodyAtDelete_workload_deletion_DeleteRead line 709, col 3 to line 725, col 61 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> TRUE,
   stopF |-> FALSE,
   spec |-> 2,
   dreq |-> FALSE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<2, 0, 0, 0>>,
+  hp |-> <<-1, -1, -1, 1>>,
+  hpArg |-> <<2, 0, 0, 1>>,
+  supDue |-> FALSE,
+  row |-> <<0, 0>>,
+  lp |-> <<0, 0>>,
+  alive |-> <<FALSE, FALSE>>,
+  nxt |-> 1,
+  cbase |-> 1,
+  vol |-> 0,
+  claim |-> 0,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> TRUE,
+  fr |-> TRUE,
+  facts |-> TRUE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE ]
+/\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 5: <wd_bugBodyAtDelete_workload_deletion_WlPlace line 1263, col 3 to line 1289, col 44 of module wd_bugBodyAtDelete>
+/\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 1,
+  hv |-> 1,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 2,
+  dreq |-> FALSE,
+  hp |-> <<-1, -1, -1, 1>>,
+  hpArg |-> <<2, 0, 0, 1>>,
   supDue |-> FALSE,
   row |-> <<1, 0>>,
   lp |-> <<1, 0>>,
@@ -130,17 +163,17 @@ State 4: <wd_bugBodyAtDelete_workload_deletion_WlPlace line 1291, col 3 to line 
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 5: <wd_bugBodyAtDelete_workload_deletion_VmmSpawn line 864, col 3 to line 890, col 80 of module wd_bugBodyAtDelete>
+State 6: <wd_bugBodyAtDelete_workload_deletion_VmmSpawn line 855, col 3 to line 881, col 80 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> TRUE,
   stopF |-> FALSE,
   spec |-> 2,
   dreq |-> FALSE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<2, 0, 0, 0>>,
+  hp |-> <<-1, -1, -1, 1>>,
+  hpArg |-> <<2, 0, 0, 1>>,
   supDue |-> FALSE,
   row |-> <<1, 0>>,
   lp |-> <<3, 0>>,
@@ -163,44 +196,11 @@ State 5: <wd_bugBodyAtDelete_workload_deletion_VmmSpawn line 864, col 3 to line 
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 6: <wd_bugBodyAtDelete_workload_deletion_GuestReady line 896, col 3 to line 924, col 82 of module wd_bugBodyAtDelete>
+State 7: <wd_bugBodyAtDelete_workload_deletion_GuestReady line 887, col 3 to line 915, col 82 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
-  floor |-> 0,
-  body |-> TRUE,
-  stopF |-> FALSE,
-  spec |-> 2,
-  dreq |-> FALSE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<2, 0, 0, 0>>,
-  supDue |-> FALSE,
-  row |-> <<2, 0>>,
-  lp |-> <<0, 0>>,
-  alive |-> <<TRUE, FALSE>>,
-  nxt |-> 2,
-  cbase |-> 1,
-  vol |-> 0,
-  claim |-> 0,
-  dirty |-> FALSE,
-  rph |-> 0,
-  vip |-> TRUE,
-  fr |-> TRUE,
-  facts |-> TRUE,
-  backends |-> FALSE,
-  prog |-> FALSE,
-  down |-> FALSE,
-  faults |-> 0,
-  leaked |-> FALSE,
-  stray |-> FALSE,
-  redeploy |-> FALSE ]
-/\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-
-State 7: <wd_bugBodyAtDelete_workload_deletion_DeleteRead line 718, col 3 to line 734, col 61 of module wd_bugBodyAtDelete>
-/\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 1,
-  hv |-> 1,
-  creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> TRUE,
   stopF |-> FALSE,
   spec |-> 2,
@@ -229,11 +229,11 @@ State 7: <wd_bugBodyAtDelete_workload_deletion_DeleteRead line 718, col 3 to lin
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 8: <wd_bugBodyAtDelete_workload_deletion_ServiceSync line 1323, col 3 to line 1338, col 48 of module wd_bugBodyAtDelete>
+State 8: <wd_bugBodyAtDelete_workload_deletion_ServiceSync line 1295, col 3 to line 1310, col 48 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> TRUE,
   stopF |-> FALSE,
   spec |-> 2,
@@ -262,11 +262,11 @@ State 8: <wd_bugBodyAtDelete_workload_deletion_ServiceSync line 1323, col 3 to l
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 9: <wd_bugBodyAtDelete_workload_deletion_DeleteCommit line 740, col 3 to line 774, col 49 of module wd_bugBodyAtDelete>
+State 9: <wd_bugBodyAtDelete_workload_deletion_DeleteCommit line 731, col 3 to line 765, col 49 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> FALSE,
   stopF |-> FALSE,
   spec |-> 2,
@@ -295,11 +295,11 @@ State 9: <wd_bugBodyAtDelete_workload_deletion_DeleteCommit line 740, col 3 to l
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 10: <wd_bugBodyAtDelete_workload_deletion_WlEnd line 930, col 3 to line 950, col 77 of module wd_bugBodyAtDelete>
+State 10: <wd_bugBodyAtDelete_workload_deletion_WlEnd line 921, col 3 to line 956, col 77 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> FALSE,
   stopF |-> FALSE,
   spec |-> 2,
@@ -307,9 +307,9 @@ State 10: <wd_bugBodyAtDelete_workload_deletion_WlEnd line 930, col 3 to line 95
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<2, 0, 0, 1>>,
   supDue |-> TRUE,
-  row |-> <<3, 0>>,
+  row |-> <<4, 0>>,
   lp |-> <<0, 0>>,
-  alive |-> <<TRUE, FALSE>>,
+  alive |-> <<FALSE, FALSE>>,
   nxt |-> 2,
   cbase |-> 1,
   vol |-> 0,
@@ -328,44 +328,11 @@ State 10: <wd_bugBodyAtDelete_workload_deletion_WlEnd line 930, col 3 to line 95
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 11: <wd_bugBodyAtDelete_workload_deletion_DeleteSupersede line 1279, col 3 to line 1285, col 52 of module wd_bugBodyAtDelete>
+State 11: <wd_bugBodyAtDelete_workload_deletion_DeleteSupersede line 1251, col 3 to line 1257, col 52 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
-  floor |-> 0,
-  body |-> FALSE,
-  stopF |-> FALSE,
-  spec |-> 2,
-  dreq |-> TRUE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<2, 0, 0, 1>>,
-  supDue |-> FALSE,
-  row |-> <<3, 0>>,
-  lp |-> <<0, 0>>,
-  alive |-> <<TRUE, FALSE>>,
-  nxt |-> 2,
-  cbase |-> 1,
-  vol |-> 0,
-  claim |-> 0,
-  dirty |-> FALSE,
-  rph |-> 0,
-  vip |-> TRUE,
-  fr |-> TRUE,
-  facts |-> TRUE,
-  backends |-> TRUE,
-  prog |-> FALSE,
-  down |-> FALSE,
-  faults |-> 0,
-  leaked |-> FALSE,
-  stray |-> FALSE,
-  redeploy |-> FALSE ]
-/\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-
-State 12: <wd_bugBodyAtDelete_workload_deletion_WorkerEnd line 956, col 3 to line 984, col 81 of module wd_bugBodyAtDelete>
-/\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 2,
-  hv |-> 2,
-  creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> FALSE,
   stopF |-> FALSE,
   spec |-> 2,
@@ -394,11 +361,11 @@ State 12: <wd_bugBodyAtDelete_workload_deletion_WorkerEnd line 956, col 3 to lin
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 13: <wd_bugBodyAtDelete_workload_deletion_HydratorProgram line 1002, col 3 to line 1010, col 52 of module wd_bugBodyAtDelete>
+State 12: <wd_bugBodyAtDelete_workload_deletion_HydratorProgram line 974, col 3 to line 982, col 52 of module wd_bugBodyAtDelete>
 /\ wd_bugBodyAtDelete_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
-  floor |-> 0,
+  floor |-> 1,
   body |-> FALSE,
   stopF |-> FALSE,
   spec |-> 2,
@@ -427,4 +394,4 @@ State 13: <wd_bugBodyAtDelete_workload_deletion_HydratorProgram line 1002, col 3
   redeploy |-> FALSE ]
 /\ wd_bugBodyAtDelete_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 14: Stuttering
+State 13: Stuttering

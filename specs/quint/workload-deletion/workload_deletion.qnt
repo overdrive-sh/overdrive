@@ -17,14 +17,13 @@
  *                             Commit with a changed head is a Conflict with no write; hazard `unguarded` drops the `Require`.
  *                             The delete handler's lane supersession is a separate step after its commit (`supDue`).
  *   workload-lifecycle (DD-5) places in phase Declared only (`WlPlace`, `Pending` row + launch lane), ends `Running` rows when
- *                             stopped or Deleting (`WlEnd`), and in the Deleting branch plans each stage from OBSERVED state
+ *                             stopped or Deleting (`WlEnd`: one executor step, `Running -> Ended`, VMM killed, claim lingers until `Drain`), and in the Deleting branch plans each stage from OBSERVED state
  *                             every tick, nothing persists "done": EndingAllocations, PurgingService, ReleasingAddresses,
  *                             ErasingVolume, Completion. Each stage action is one atomic step (tick decision + executor effect;
  *                             a crash between them equals a crash before); the crash can fall between any two steps.
  *   launch lane               `Pending -> Running` (`LaunchEnsure` creates/activates the volume, `VmmSpawn` takes the kernel
  *                             claim and starts the VMM, `GuestReady` writes `Running`); the delete handler's supersession
  *                             abandons every launch (row `Ended`, VMM killed, claim lingers until `Drain`).
- *   worker                    `Draining -> Ended` (VMM killed, claim lingers).
  *   service owners            `ServiceSync` (backend row), `HydratorProgram` / `HydratorPurge` (dataplane entry; both need
  *                             the listener facts and the VIP, which is why the purge precedes the release, G-4).
  *   address owners (DD-6)     VIP (durable allocator), `F` and listener facts (in-memory: lost by a control-plane crash,
@@ -57,7 +56,7 @@ module workload_deletion_conf {
     | RestartRead | RestartCommit | RestartConflict
     | DeleteRead({ vol: bool }) | DeleteCommit | DeleteConflict | DeleteSupersede
     | WlPlace | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int })
-    | WlEnd({ a: int }) | WorkerEnd({ a: int })
+    | WlEnd({ a: int })
     | ServiceSync | HydratorProgram | HydratorPurge
     | TickEvict | TickRelF | TickRelVip | TickRelVipFail
     | ReclaimBegin | ReclaimClaim | ReclaimHeld | ReclaimZero | ReclaimRelease | ReclaimRemove
@@ -91,7 +90,6 @@ module workload_deletion {
   val R_UNM = 0
   val R_PEND = 1
   val R_RUN = 2
-  val R_DRAIN = 3
   val R_END = 4
   // launch lane phase (control-plane memory)
   val LP_NONE = 0
@@ -142,7 +140,8 @@ module workload_deletion {
 
   action init = all {
     st' = {
-      ph: H_NONE, hv: 0, creates: 0, floor: 0, body: false, stopF: false, spec: 0, dreq: false,
+      // model index = production index + 1: production indices are 0-based, the driver projects alloc_floor + 1
+      ph: H_NONE, hv: 0, creates: 0, floor: 1, body: false, stopF: false, spec: 0, dreq: false,
       hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), supDue: false,
       row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false),
       nxt: 1, cbase: 0, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
@@ -155,7 +154,7 @@ module workload_deletion {
   // ---------------------------------------------------------------- helpers
   // DD-4: a row is visible to the head's incarnation iff its index is at or above the head's alloc floor
   def vis(s: S, a: int): bool = s.row.get(a) != R_UNM and a >= s.floor
-  def live(s: S, a: int): bool = s.row.get(a) == R_PEND or s.row.get(a) == R_RUN or s.row.get(a) == R_DRAIN
+  def live(s: S, a: int): bool = s.row.get(a) == R_PEND or s.row.get(a) == R_RUN
   def liveVis(s: S): bool = AL.exists(a => vis(s, a) and live(s, a))
   def anyLive(s: S): bool = AL.exists(a => live(s, a))
   def runVis(s: S): bool = AL.exists(a => vis(s, a) and s.row.get(a) == R_RUN)
@@ -281,17 +280,14 @@ module workload_deletion {
   }
 
   // ---------------------------------------------------------------- ending allocations (DD-5, stage EndingAllocations)
-  // StopAllocation for a Running row: when Declared and stopped, or Deleting. A Pending / Draining row emits nothing.
+  // StopAllocation for a Running row: when Declared and stopped, or Deleting. A Pending row emits nothing. One executor step
+  // ends the allocation (feature-delta G-8; nothing writes Draining): the VMM is killed and the row becomes Ended; the kernel
+  // claim lingers until Drain (spike B2b, A3).
   action WlEnd(a: int): bool = all {
     not(cur.down), vis(cur, a), cur.row.get(a) == R_RUN,
     (cur.ph == H_DECL and cur.stopF) or cur.ph == H_DELETING,
-    commit({ ...cur, row: cur.row.set(a, R_DRAIN) }, variant("WlEnd", { a: a })),
-  }
-  // the worker finishes a Draining row: the VMM is gone, its claim lingers until Drain (spike B2b, A3)
-  action WorkerEnd(a: int): bool = all {
-    not(cur.down), cur.row.get(a) == R_DRAIN,
     commit({ ...cur, row: cur.row.set(a, R_END), lp: cur.lp.set(a, LP_NONE), alive: cur.alive.set(a, false) },
-      variant("WorkerEnd", { a: a })),
+      variant("WlEnd", { a: a })),
   }
 
   // ---------------------------------------------------------------- service owners (ServiceLifecycle, ServiceMapHydrator)
@@ -430,7 +426,7 @@ module workload_deletion {
     any {
       CreateRead(sp), CreateCommit, CreateConflict, StopRead, StopCommit, StopConflict, RestartRead, RestartCommit,
       RestartConflict, DeleteRead(v), DeleteCommit, DeleteConflict, DeleteSupersede,
-      WlPlace, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), WlEnd(a), WorkerEnd(a),
+      WlPlace, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), WlEnd(a),
       ServiceSync, HydratorProgram, HydratorPurge, TickEvict, TickRelF, TickRelVip, TickRelVipFail,
       ReclaimBegin, ReclaimClaim, ReclaimHeld, ReclaimZero, ReclaimRelease, ReclaimRemove,
       LvKill, TickComplete, GuestWrite, Drain, CpCrash, Boot,
@@ -478,7 +474,6 @@ module workload_deletion {
   // ---------------------------------------------------------------- liveness
   action fSupersede = DeleteSupersede
   action fWlEnd = { nondet a = AL.oneOf() WlEnd(a) }
-  action fWorkerEnd = { nondet a = AL.oneOf() WorkerEnd(a) }
   action fTickEvict = TickEvict
   action fTickRelF = TickRelF
   action fTickRelVip = TickRelVip
@@ -497,7 +492,7 @@ module workload_deletion {
   // (ending, release, reclaim steps, completion), the worker, the service owners' syncs and boot reclamation. NOT fair: the
   // guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators (every handler read and commit) and every fault.
   temporal FairProgress = and {
-    weakFair(fSupersede, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fWorkerEnd, (st, conf_step)),
+    weakFair(fSupersede, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)),
     weakFair(fTickEvict, (st, conf_step)), weakFair(fTickRelF, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
     weakFair(fSync, (st, conf_step)), weakFair(fProgram, (st, conf_step)), weakFair(fPurge, (st, conf_step)),
     weakFair(fBegin, (st, conf_step)), weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
@@ -524,7 +519,7 @@ module workload_deletion {
     .expect(st.ph == H_DELETING and st.body and not(st.dreq) and st.supDue and not(canPlace(st)) and Safety)
     .then(DeleteSupersede)
     .expect(not(canComplete(st)) and st.row.get(1) == R_RUN)
-    .then(WlEnd(1)).then(WorkerEnd(1))
+    .then(WlEnd(1))
     .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and canComplete(st) and Safety)
     .then(TickComplete)
     .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and st.nxt == 2 and not(liveVis(st))
@@ -535,7 +530,7 @@ module workload_deletion {
     .expect(st.vip and st.fr and st.facts and st.backends and st.prog and st.dirty and Safety)
     .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
     .expect(st.ph == H_DELETING and st.dreq and st.body and not(canEvict(st)) and not(canReclaim(st)) and Safety)
-    .then(WlEnd(1)).then(WorkerEnd(1))
+    .then(WlEnd(1))
     .expect(st.row.get(1) == R_END and st.claim == 1 and not(canEvict(st)) and canReclaim(st) and not(canComplete(st)))
     .then(ServiceSync)
     .expect(not(st.backends) and st.prog and not(canEvict(st)))
@@ -606,7 +601,7 @@ module workload_deletion {
   run redeploy_refused_then_fresh = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(VmmSpawn(1)).then(GuestReady(1))
     .then(DeleteRead(false)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and not(canCreateRead(st, 0)) and not(canCreateRead(st, 1)) and not(st.redeploy) and Safety)
-    .then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1)).then(TickComplete)
+    .then(DeleteSupersede).then(WlEnd(1)).then(TickComplete)
     .expect(st.ph == H_DELETED and st.floor == 2 and canCreateRead(st, 0) and Safety)
     .then(CreateRead(0)).then(CreateCommit)
     .expect(st.ph == H_DECL and st.creates == 2 and st.floor == 2 and AL.forall(a => not(vis(st, a)))
@@ -619,7 +614,7 @@ module workload_deletion {
   // completion is allowed
   run release_failure_retried_until_free = init.then(CreateRead(2)).then(CreateCommit).then(WlPlace)
     .then(VmmSpawn(1)).then(GuestReady(1)).then(ServiceSync).then(HydratorProgram)
-    .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1))
+    .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1))
     .then(ServiceSync).then(HydratorPurge).then(TickEvict).then(TickRelF)
     .expect(st.vip and not(st.facts) and not(st.fr) and not(canComplete(st)) and Safety)
     .then(TickRelVipFail)
@@ -639,7 +634,7 @@ module workload_deletion {
     .expect(st.hv != st.hp.get(K_ST) and st.ph == H_DELETING and not(canStopCommit(st)) and Safety)
     .then(StopConflict)
     .expect(st.hp.get(K_ST) == -1 and not(st.stopF) and not(st.stray) and st.ph == H_DELETING and st.body and Safety)
-    .then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1)).then(TickComplete)
+    .then(DeleteSupersede).then(WlEnd(1)).then(TickComplete)
     .expect(st.ph == H_DELETED and not(st.stopF) and not(st.stray) and not(st.body) and Safety)
 
   // a killed lvremove leaves the volume present and inactive: presence still reports Present, the next reclaim activates it,
@@ -659,7 +654,7 @@ module workload_deletion {
   // the VMM is gone and its row ended, but its claim lingers (in-flight I/O): the reclaim gets Held, zeroes nothing, removes
   // nothing and waits; after the drain it erases the volume including what the dead VMM wrote
   run volume_held_by_draining_vmm_waits = volRunning(1).then(GuestWrite)
-    .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1)).then(WorkerEnd(1))
+    .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1))
     .expect(st.row.get(1) == R_END and st.claim == 1 and not(st.alive.get(1)) and deadHolder(st) and st.dirty
             and canReclaim(st) and Safety)
     .then(ReclaimBegin).then(ReclaimHeld)
