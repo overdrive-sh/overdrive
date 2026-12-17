@@ -34,7 +34,7 @@ State 1: <Initial predicate>
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 1
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 
-State 2: <lease_bugReclaimNeverCompletes_cid_lease_Assign line 1834, col 3 to line 1929, col 62 of module lease_bugReclaimNeverCompletes>
+State 2: <lease_bugReclaimNeverCompletes_cid_lease_Assign line 1539, col 3 to line 1631, col 62 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = TRUE
@@ -70,7 +70,7 @@ State 2: <lease_bugReclaimNeverCompletes_cid_lease_Assign line 1834, col 3 to li
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 1
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 2 @@ 1 :> 0 @@ 2 :> 0)
 
-State 3: <lease_bugReclaimNeverCompletes_cid_lease_Assign line 1834, col 3 to line 1929, col 62 of module lease_bugReclaimNeverCompletes>
+State 3: <lease_bugReclaimNeverCompletes_cid_lease_Assign line 1539, col 3 to line 1631, col 62 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = TRUE
@@ -106,7 +106,7 @@ State 3: <lease_bugReclaimNeverCompletes_cid_lease_Assign line 1834, col 3 to li
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 1
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 2 @@ 1 :> 1 @@ 2 :> 0)
 
-State 4: <lease_bugReclaimNeverCompletes_cid_lease_Launch line 2016, col 3 to line 2128, col 62 of module lease_bugReclaimNeverCompletes>
+State 4: <lease_bugReclaimNeverCompletes_cid_lease_Launch line 2086, col 3 to line 2188, col 62 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = TRUE
@@ -121,16 +121,16 @@ State 4: <lease_bugReclaimNeverCompletes_cid_lease_Launch line 2016, col 3 to li
   pendingGen |-> <<"", "">>,
   fin |-> {},
   unreapedOrphans |-> {} ]
-/\ lease_bugReclaimNeverCompletes_cid_lease_dev = (0 :> 0 @@ 1 :> 1 @@ 2 :> 0)
+/\ lease_bugReclaimNeverCompletes_cid_lease_dev = (0 :> 2 @@ 1 :> 0 @@ 2 :> 0)
 /\ lease_bugReclaimNeverCompletes_cid_lease_recorded = (0 :> 2 @@ 1 :> 1 @@ 2 :> 0)
-/\ lease_bugReclaimNeverCompletes_cid_lease_al = << [ st |-> "running",
+/\ lease_bugReclaimNeverCompletes_cid_lease_al = << [ st |-> "leased",
      off |-> 1,
      retry |-> FALSE,
      ex |-> FALSE,
      chg |-> FALSE,
      pred |-> -1,
      pst |-> "none" ],
-   [ st |-> "leased",
+   [ st |-> "running",
      off |-> 0,
      retry |-> FALSE,
      ex |-> FALSE,
@@ -142,7 +142,7 @@ State 4: <lease_bugReclaimNeverCompletes_cid_lease_Launch line 2016, col 3 to li
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 1
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 2 @@ 1 :> 1 @@ 2 :> 0)
 
-State 5: <lease_bugReclaimNeverCompletes_cid_lease_Launch line 2016, col 3 to line 2128, col 62 of module lease_bugReclaimNeverCompletes>
+State 5: <lease_bugReclaimNeverCompletes_cid_lease_Launch line 2086, col 3 to line 2188, col 62 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = TRUE
@@ -178,7 +178,7 @@ State 5: <lease_bugReclaimNeverCompletes_cid_lease_Launch line 2016, col 3 to li
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 1
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 2 @@ 1 :> 1 @@ 2 :> 0)
 
-State 6: <lease_bugReclaimNeverCompletes_cid_lease_Stop line 2134, col 3 to line 2213, col 62 of module lease_bugReclaimNeverCompletes>
+State 6: <lease_bugReclaimNeverCompletes_cid_lease_Stop line 835, col 3 to line 911, col 62 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = TRUE
@@ -214,7 +214,7 @@ State 6: <lease_bugReclaimNeverCompletes_cid_lease_Stop line 2134, col 3 to line
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 1
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 2 @@ 1 :> 1 @@ 2 :> 0)
 
-State 7: <lease_bugReclaimNeverCompletes_cid_lease_Crash line 1561, col 3 to line 1682, col 62 of module lease_bugReclaimNeverCompletes>
+State 7: <lease_bugReclaimNeverCompletes_cid_lease_Crash line 1813, col 3 to line 1934, col 62 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = FALSE
@@ -250,7 +250,7 @@ State 7: <lease_bugReclaimNeverCompletes_cid_lease_Crash line 1561, col 3 to lin
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 0
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 
-State 8: <lease_bugReclaimNeverCompletes_cid_lease_Restart line 1128, col 3 to line 1155, col 62 of module lease_bugReclaimNeverCompletes>
+State 8: <lease_bugReclaimNeverCompletes_cid_lease_Restart line 1415, col 3 to line 1442, col 62 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = FALSE
@@ -286,7 +286,7 @@ State 8: <lease_bugReclaimNeverCompletes_cid_lease_Restart line 1128, col 3 to l
 /\ lease_bugReclaimNeverCompletes_cid_lease_bootLeft = 0
 /\ lease_bugReclaimNeverCompletes_cid_lease_lease = (0 :> 0 @@ 1 :> 0 @@ 2 :> 0)
 
-State 9: <lease_bugReclaimNeverCompletes_cid_lease_Reclaim line 1688, col 3 to line 1784, col 53 of module lease_bugReclaimNeverCompletes>
+State 9: <lease_bugReclaimNeverCompletes_cid_lease_Reclaim line 1940, col 3 to line 2036, col 53 of module lease_bugReclaimNeverCompletes>
 /\ lease_bugReclaimNeverCompletes_cid_lease_scope = (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE)
 /\ lease_bugReclaimNeverCompletes_cid_lease_att = <<0, 0>>
 /\ lease_bugReclaimNeverCompletes_cid_lease_reclaimed = FALSE

@@ -568,17 +568,25 @@ allocation with that outcome: the stop completes (the workload is `done`) while 
 stays held, recorded in the model-level map `late` (offset to the workload; a workload can accumulate several, so it is
 not a per-workload field). `Reap(o)` is the process's reap, which frees its device and does not remove the scope.
 
-The combined dispatch (user ruling 2026-12-17). Every tick of a workload emits `ReclaimAllocationNetwork` for each terminal
-allocation of that workload that still holds a lease, skipping only one owned by another action of the tick and the
-pending-restart owner (`reclaimable_allocations` / `append_reclaim_actions`, `workload_lifecycle.rs`); with the scope absent
-the shim releases that lease in the same dispatch. The model has one shared definition, `afterLate(a, m)`, which clears every
-`late` entry of workload `a` whose scope is absent (`freedBy`) from the lease, `late` and `recorded` maps. It is applied by
-every action that is a tick of workload `a`: `Assign`, `AssignRefused`, `Stop`, `StopUnreaped`, `Finalize`, and `Launch` (the
-restart dispatch's cleanup, as before). `Redeploy` (an intent write), `Release` and `LateRelease` are not ticks. The
-hazard-only `AssignPick` / `AssignTake` keep their old behaviour. The conformance tag and value of every changed action are
-unchanged (`{ a }`); a step now frees the leases of `a`'s late holders whose scope is absent, in addition to its own effect.
-Named run `StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder` (on `lease_conf_ok`) encodes the combined
-stop-unreaped plus late-release scenario.
+The queued late-holder reclaim (user ruling 2026-12-17). Every tick of a workload APPENDS `ReclaimAllocationNetwork` for each
+terminal allocation of that workload that still holds a lease, skipping only one owned by another action of the tick and the
+pending-restart owner (`reclaimable_allocations` / `append_reclaim_actions`, `workload_lifecycle.rs:424-500`), after the
+tick's own action(s). The action-shim dispatches a tick's actions in order (`action_shim/mod.rs:1081-1117`), so the tick's own
+action runs to completion first, parking at its own boundaries: the provision (`Assign`, until `Launch`), the placement
+lease's teardown (`Stop`, `AssignRefused`, `Finalize`; returned by `Release`) and a predecessor's teardown (returned by
+`Release`). Only then does the queued reclaim run, and `reclaim_guest_network` reads the scope at that time
+(`teardown_guest_network`, `action_shim/mod.rs:1396-1426`): absent releases the lease, present keeps it Retiring. The model
+has one shared definition, `afterReclaim(a, x2, m)`: it clears every `late` entry of workload `a` whose scope is absent
+(`freedBy`) from the lease, `late` and `recorded` maps, in the step whose post-state record `x2` of `a` is not `parked`
+(`leased`, `retiring`, or a predecessor teardown `pst` retiring). So the steps that free are `StopUnreaped` (its own
+action has no boundary: the stop completes), `Finalize` without a lease, `Launch` when the start leaves no teardown to
+pass, and `Release` when it returns the last held teardown. `Assign`, `AssignRefused` and `Stop` free nothing in their own
+step. The late holders of `a` cannot change between the tick and that step, so no queue state is kept. `Redeploy`,
+`LateRelease` and `RemoveScope` are not ticks of the workload; the hazard-only `AssignPick` / `AssignTake` queue nothing.
+The conformance tag and value of every action are unchanged. Named runs
+`StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder` and
+`StopTickQueuedReclaimReleasesTheLateHolderWhenTheOwnTeardownReturns` (the seed `0x93c0b9f7` scenario) encode it; no new
+hazard (it is the already-modelled release gate, evaluated at the correct step).
 
 The scope (decisions 16 and N-1; ADR-0349, ADR-0351). `scope` (per offset) is present from a kill that did not reap
 (`StopUnreaped`, or a boot kill that left a busy scope) and is removed only by `RemoveScope(o)`, enabled only when the

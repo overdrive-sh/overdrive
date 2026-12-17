@@ -1485,13 +1485,24 @@ backend = "evaluator"
 expect = "holds"
 ci = true
 
-# combined dispatch (2026-12-17): a workload's tick (StopUnreaped, Assign, Stop, ...) also releases its own late holders
-# whose scope is absent, in the same dispatch
+# queued reclaim (2026-12-17): a workload's tick queues the release of its own late holders behind its own action; the
+# dispatch frees those whose scope is absent when it passes its last boundary (StopUnreaped: same step)
 [[check]]
 name = "cid-lease-run-stop-unreaped-tick-releases-the-workloads-absent-scope-late-holder"
 spec = "cid_lease.qnt"
 main = "lease_conf_ok"
 run = "StopUnreapedTickReleasesTheWorkloadsAbsentScopeLateHolder"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+# queued reclaim behind a parked own teardown (conformance seed 0x93c0b9f7): Stop with a present-scope late holder, the scope
+# removed while the dispatch is parked, and the Release that returns the stop's teardown frees the holder
+[[check]]
+name = "cid-lease-run-stop-tick-queued-reclaim-releases-the-late-holder-when-the-own-teardown-returns"
+spec = "cid_lease.qnt"
+main = "lease_conf_ok"
+run = "StopTickQueuedReclaimReleasesTheLateHolderWhenTheOwnTeardownReturns"
 backend = "evaluator"
 expect = "holds"
 ci = true
