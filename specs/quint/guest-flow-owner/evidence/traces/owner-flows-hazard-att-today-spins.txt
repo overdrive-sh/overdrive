@@ -1,4 +1,4 @@
-# owner-flows-hazard-att-today-spins: counterexample, 16 state(s) (from the TLC trace)
+# owner-flows-hazard-att-today-spins: counterexample, 12 state(s) (from the TLC trace)
 
 State 1
   toGuestAbort = {}
@@ -40,55 +40,40 @@ State 2 [Provision]
   gen = 1
   alloc = "Provisioned"
 
-State 3 [VmStart]
-  vmGen = 1
-  vmUp = TRUE
-
-State 4 [Teardown]
+State 3 [Teardown]
   alloc = "Retiring"
 
-State 5 [step]
-  sess = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
-  gSess = 1
-
-State 6 [VmStop]
-  vmUp = FALSE
-  gSess = 0
-
-State 7 [Release]
+State 4 [Release]
   alloc = "Absent"
 
-State 8 [step]
-  sess = <<[st |-> "closed", gen |-> 1], [st |-> "none", gen |-> 0]>>
-
-State 9 [Provision]
+State 5 [Provision]
   gen = 2
   alloc = "Provisioned"
 
-State 10 [step]
-  sup = TRUE
-
-State 11 [VmStart]
+State 6 [VmStart]
   vmGen = 2
   vmUp = TRUE
 
-State 12 [step]
+State 7 [step]
   att = "ready"
 
-State 13 [step]
-  sess = <<[st |-> "closed", gen |-> 1], [st |-> "pending", gen |-> 2]>>
+State 8 [step]
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 2]>>
   gSess = 2
 
-State 14 [step]
-  sess = <<[st |-> "closed", gen |-> 1], [st |-> "reading", gen |-> 2]>>
+State 9 [step]
+  sup = TRUE
 
-State 15 [VmStop]
-  sess = <<[st |-> "closed", gen |-> 1], [st |-> "closed", gen |-> 2]>>
+State 10 [step]
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "reading", gen |-> 2]>>
+
+State 11 [VmStop]
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "closed", gen |-> 2]>>
   vmUp = FALSE
   gSess = 0
 
-State 16 [ActivatePending]
+State 12 [ActivatePending]
   att = "refusedP"
   act = "ControlSessionPending"
 
--> loops back to State 15
+-> loops back to State 11

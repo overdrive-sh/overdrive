@@ -1,4 +1,4 @@
-# owner-flows-hazard-beacon-peer-cid-only: counterexample, 10 state(s) (from the TLC trace)
+# owner-flows-hazard-beacon-peer-cid-only: counterexample, 9 state(s) (from the TLC trace)
 
 State 1
   resurrected = FALSE
@@ -46,28 +46,26 @@ State 3 [VmStart]
   drvLive = TRUE
 
 State 4 [step]
-  drvLive = FALSE
-
-State 5 [step]
   bcn = <<[st |-> "pending", gen |-> 1], [st |-> "none", gen |-> 0]>>
   bq = <<1>>
 
-State 6 [VmStop]
+State 5 [VmStop]
   vmUp = FALSE
+  drvLive = FALSE
 
-State 7 [Provision]
+State 6 [Provision]
   gen = 2
 
-State 8 [VmStart]
+State 7 [VmStart]
   vmGen = 2
   vmUp = TRUE
   drvLive = TRUE
 
-State 9 [step]
+State 8 [step]
   bcn = <<[st |-> "reading", gen |-> 1], [st |-> "none", gen |-> 0]>>
   bq = <<>>
 
-State 10 [step]
+State 9 [step]
   bcn = <<[st |-> "live", gen |-> 1], [st |-> "none", gen |-> 0]>>
   bclaim = 1
   readyCross = TRUE

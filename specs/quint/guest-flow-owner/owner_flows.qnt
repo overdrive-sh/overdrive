@@ -524,6 +524,12 @@ module owner_flows {
   // steps, the deadline timer, the host's accept / read / dead-session-loss steps. The guest's actions, the VMM's
   // exit, quiescence's start and end, an operator's stop have none: they may never happen.
   val activatable: bool = alloc == "Provisioned" and sessLive and not(quiesced)
+  // S-2 projection for conformance: the driver compares `att` through this view. The in-flight phases are the shim's
+  // internal steps (one future, polled to its next park); the driver sees `running` until the attempt's end value:
+  // `none`, `Activated` (ActivationOutcome::Activated), `Failed:*` (Err(ShimError::GuestNetwork | GuestActivation)),
+  // `Withdrawn` (ActivationOutcome::Withdrawn). ActivationOutcome::FailStopped is the EXEC-claim wait's end (D2), which
+  // the model does not represent (that wait is outside the modelled protocol).
+  def attView: str = if (attInProgress) "running" else att
   def refusedCause: str = if (att.in(Set("refusedP", "parkedP"))) "Pending" else "Quiesced"
   def deadlineEnd: str = if (refusedCause == "Pending") "Failed:Deadline:Pending" else "Failed:Deadline:Quiesced"
   action attFrame = all {
@@ -1667,6 +1673,15 @@ module owner_flows {
     .then(VmStop).expect(Safety and att == "parkedP" and not(vmUp))
     .then(AttemptWake).expect(Safety and att == "Failed:VmExit" and not(attInProgress))
 
+  // candidate A only: a stop or restart commit while the shim is parked: the supersession signal wakes it, it withdraws,
+  // and the freed lane lets the stop's teardown run
+  run ParkedActivationIsWithdrawnWhenTheLaunchIsSuperseded = InitWith("g")
+    .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending).then(AttemptNext)
+    .expect(Safety and att == "parkedP" and not(sup))
+    .then(Supersede).expect(Safety and sup and att == "parkedP")
+    .then(AttemptWake).expect(Safety and att == "Withdrawn" and not(attInProgress))
+    .then(Teardown).expect(Safety and alloc == "Retiring")
+
   // non-vacuity witness kept: no named run reaches the phantom connect (violated: the state is reachable)
   val WitnessNoPhantomConnect: bool = not(phantom)
 }
@@ -1683,6 +1698,8 @@ module flows_sess { import owner_flows(OFF = Set(), CFG = "sess", REC = false).*
 // ended by supersession). The user decides between them; both are checked. Today's loop is the hazard
 // `flows_att_today` (hazard/owner_flows_activation_hazards.qnt).
 module flows_att_a { import owner_flows(OFF = Set("attA"), CFG = "att", REC = false).* from "./owner_flows" }
+// conformance main of the activation attempt (design variant A; S-1): the shim's driver replays the att_a runs on it
+module flows_att_a_conf { import owner_flows(OFF = Set("attA"), CFG = "att", REC = true).* from "./owner_flows" }
 module flows_att_b { import owner_flows(OFF = Set("attB"), CFG = "att", REC = false).* from "./owner_flows" }
 // the design, core, two host-opened flows (two dial slots): the instance of the bounded Safety check of two concurrent dials
 module flows_two { import owner_flows(OFF = Set(), CFG = "core2", REC = false).* from "./owner_flows" }

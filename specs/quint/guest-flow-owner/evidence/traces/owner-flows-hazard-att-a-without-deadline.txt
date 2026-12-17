@@ -36,74 +36,73 @@ State 1
   gf = << >>
   gSess = 0
 
-State 2 [Provision]
+State 2 [step]
+  quiesced = TRUE
+
+State 3 [Provision]
   gen = 1
   alloc = "Provisioned"
 
-State 3 [Teardown]
+State 4 [Teardown]
   alloc = "Retiring"
 
-State 4 [Release]
+State 5 [Release]
   alloc = "Absent"
 
-State 5 [Provision]
+State 6 [Provision]
   gen = 2
   alloc = "Provisioned"
 
-State 6 [VmStart]
+State 7 [VmStart]
   vmUp = TRUE
   vmGen = 2
 
-State 7 [step]
-  sess = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 2]>>
-  gSess = 2
-
 State 8 [step]
-  att = "ready"
+  sess = <<[st |-> "pending", gen |-> 2], [st |-> "none", gen |-> 0]>>
+  gSess = 1
 
 State 9 [step]
-  sess = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+  att = "ready"
 
-State 10 [step]
-  sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
-
-State 11 [step]
-  sess = <<[st |-> "live", gen |-> 2], [st |-> "pending", gen |-> 2]>>
-  claim = 1
-
-State 12 [step]
-  sess = <<[st |-> "closed", gen |-> 2], [st |-> "pending", gen |-> 2]>>
-  claim = 0
-
-State 13 [step]
-  quiesced = TRUE
-
-State 14 [ActivateQuiesced]
+State 10 [ActivateQuiesced]
   att = "refusedQ"
   act = "QuiescenceLatched"
 
-State 15 [step]
+State 11 [step]
+  sess = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
   act = "none"
-  quiesced = FALSE
 
-State 16 [step]
-  sess = <<[st |-> "closed", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+State 12 [step]
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
 
-State 17 [step]
+State 13 [step]
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+
+State 14 [step]
   att = "parkedQ"
 
-State 18 [step]
-  sess = <<[st |-> "closed", gen |-> 2], [st |-> "live", gen |-> 2]>>
-  claim = 2
+State 15 [step]
+  sess = <<[st |-> "live", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+  claim = 1
 
-State 19 [step]
+State 16 [step]
+  sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+
+State 17 [step]
+  quiesced = FALSE
+
+State 18 [step]
   att = "ready"
 
-State 20 [step]
-  sess = <<[st |-> "closed", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-  claim = 0
+State 19 [step]
+  quiesced = TRUE
+
+State 20 [ActivateQuiesced]
+  att = "refusedQ"
+  act = "QuiescenceLatched"
 
 State 21 [step]
-  gSess = 0
+  att = "parkedQ"
+  act = "none"
 
--> loops back to State 12
+-> loops back to State 17
