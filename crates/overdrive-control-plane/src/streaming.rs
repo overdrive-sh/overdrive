@@ -127,7 +127,6 @@ pub enum ServiceStreamError {
 use crate::AppState;
 use crate::action_shim::LifecycleEvent;
 use crate::api::{AllocStateWire, DeleteEvent, IdempotencyOutcome};
-use crate::handlers::TeardownProgress;
 use crate::reconciler_runtime::DEFAULT_TICK_CADENCE;
 use crate::reconciler_runtime::{ReconcilerRuntime, build_hydration_context};
 use overdrive_core::aggregate::lineage::TeardownStage;
@@ -392,19 +391,19 @@ pub fn build_delete_stream(
                 return;
             }
         }
+        // Subscribe before the first read so no row write is missed.
+        let mut sub = Some(state.lifecycle_events.subscribe());
         let cap_future = state.clock.sleep(state.streaming_cap);
         tokio::pin!(cap_future);
         let mut previous: Option<Vec<TeardownStage>> = None;
+        let mut recheck_at = state.clock.now();
         loop {
-            let progress = match crate::handlers::teardown_progress(&state, &workload_id).await {
-                Ok(progress) => progress,
-                Err(err) => {
-                    yield Err(std::io::Error::other(err));
-                    return;
-                }
-            };
-            let remaining = match progress {
-                TeardownProgress::Finished => {
+            // The head read is one store get; the hydration behind `remaining`
+            // runs only when this workload's rows moved or the recheck interval
+            // elapsed (the level backstop for inputs no row write announces).
+            match crate::handlers::is_deleting(&state, &workload_id).await {
+                Ok(true) => {}
+                Ok(false) => {
                     let terminal = DeleteEvent::Deleted { workload_id: workload_id.to_string() };
                     match emit_delete_line(&terminal) {
                         Ok(line) => yield Ok(line),
@@ -412,23 +411,70 @@ pub fn build_delete_stream(
                     }
                     return;
                 }
-                TeardownProgress::Deleting(remaining) => remaining,
-            };
-            if previous.as_ref() != Some(&remaining) {
-                let line = emit_delete_line(&DeleteEvent::Progress { remaining: remaining.clone() });
-                previous = Some(remaining);
-                match line {
-                    Ok(line) => yield Ok(line),
-                    Err(err) => {
-                        yield Err(err);
-                        return;
+                Err(err) => {
+                    yield Err(std::io::Error::other(err));
+                    return;
+                }
+            }
+            if state.clock.now() >= recheck_at {
+                let remaining =
+                    match crate::handlers::teardown_remaining(&state, &workload_id).await {
+                        Ok(remaining) => remaining,
+                        Err(err) => {
+                            yield Err(std::io::Error::other(err));
+                            return;
+                        }
+                    };
+                recheck_at = state.clock.now() + DELETE_RECHECK_INTERVAL;
+                if previous.as_ref() != Some(&remaining) {
+                    let line =
+                        emit_delete_line(&DeleteEvent::Progress { remaining: remaining.clone() });
+                    previous = Some(remaining);
+                    match line {
+                        Ok(line) => yield Ok(line),
+                        Err(err) => {
+                            yield Err(err);
+                            return;
+                        }
                     }
                 }
             }
             tokio::select! {
                 biased;
                 () = &mut cap_future => return,
+                moved = next_workload_row(&mut sub, &workload_id) => {
+                    if moved {
+                        recheck_at = state.clock.now();
+                    }
+                }
                 () = state.clock.sleep(DEFAULT_TICK_CADENCE) => {}
+            }
+        }
+    }
+}
+
+/// How long the delete stream goes between hydrations when no row of the workload
+/// moved: the level backstop for teardown inputs no observation write announces.
+const DELETE_RECHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Resolve `true` when a lifecycle event of `workload_id` arrives or the bus lagged,
+/// `false` when the bus closed (the subscription is dropped; the recheck interval
+/// then carries the stream alone). Pending forever once the subscription is gone.
+async fn next_workload_row(
+    sub: &mut Option<broadcast::Receiver<LifecycleEvent>>,
+    workload_id: &WorkloadId,
+) -> bool {
+    loop {
+        let Some(receiver) = sub.as_mut() else {
+            return std::future::pending().await;
+        };
+        match receiver.recv().await {
+            Ok(event) if event.workload_id == *workload_id => return true,
+            Ok(_) => {}
+            Err(broadcast::error::RecvError::Lagged(_)) => return true,
+            Err(broadcast::error::RecvError::Closed) => {
+                *sub = None;
+                return false;
             }
         }
     }

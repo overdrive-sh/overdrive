@@ -19,7 +19,6 @@
 
 use std::path::PathBuf;
 
-use bytes::BytesMut;
 use futures::StreamExt as _;
 use overdrive_control_plane::api::{
     AllocStatusResponse, DeleteEvent, DeleteOutcome, ProbeResultRowJson, RestartOutcome,
@@ -31,6 +30,8 @@ use serde::Serialize;
 use url::Url;
 
 use crate::http_client::{ApiClient, CliError};
+
+use super::ndjson::NdjsonLines;
 
 /// Arguments to [`restart`]. Mirrors `crate::commands::deploy::StopArgs`.
 #[derive(Debug, Clone)]
@@ -174,26 +175,14 @@ pub async fn delete_streaming(
     let response = client.delete_workload_streaming(&args.id, args.volumes).await?;
 
     let mut stream = response.bytes_stream();
-    let mut buf = BytesMut::new();
+    let mut lines = NdjsonLines::<DeleteEvent>::new("DeleteEvent");
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| CliError::Transport {
             endpoint: endpoint.clone(),
             cause: format!("stream chunk error: {e}"),
         })?;
-        buf.extend_from_slice(&chunk);
-        while let Some(newline) = buf.iter().position(|&b| b == b'\n') {
-            let line = buf.split_to(newline + 1);
-            let line = &line[..line.len() - 1];
-            if line.is_empty() {
-                continue;
-            }
-            let event: DeleteEvent =
-                serde_json::from_slice(line).map_err(|e| CliError::BodyDecode {
-                    cause: format!(
-                        "failed to deserialise NDJSON line as DeleteEvent: {e}; line bytes: {}",
-                        String::from_utf8_lossy(line)
-                    ),
-                })?;
+        lines.extend(&chunk);
+        while let Some(event) = lines.next_event()? {
             on_event(&event);
             if matches!(event, DeleteEvent::Deleted { .. }) {
                 return Ok(());

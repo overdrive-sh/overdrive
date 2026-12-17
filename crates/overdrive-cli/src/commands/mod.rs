@@ -8,6 +8,7 @@
 
 pub mod cluster;
 pub mod deploy;
+mod ndjson;
 pub mod node;
 pub mod serve;
 pub mod serve_lifetime;

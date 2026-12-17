@@ -23,7 +23,6 @@
 
 use std::path::PathBuf;
 
-use bytes::BytesMut;
 use futures::StreamExt as _;
 use overdrive_control_plane::api::{IdempotencyOutcome, StopOutcome, SubmitWorkloadRequest};
 use overdrive_control_plane::streaming::JobSubmitEvent;
@@ -39,6 +38,8 @@ use overdrive_core::public_ingress::{PublicRouteInput, PublicRouteSpecInput};
 use url::Url;
 
 use crate::http_client::{ApiClient, CliError};
+
+use super::ndjson::NdjsonLines;
 
 // ---------------------------------------------------------------------------
 // IsTerminal auto-detach — Slice 03 step 03-02.
@@ -703,7 +704,7 @@ async fn consume_stream(
     use overdrive_control_plane::streaming::ServiceSubmitEvent;
 
     let mut stream = response.bytes_stream();
-    let mut buf = BytesMut::new();
+    let mut lines = NdjsonLines::<ServiceSubmitEvent>::new("ServiceSubmitEvent");
     let mut accepted: Option<AcceptedFields> = None;
 
     while let Some(chunk_result) = stream.next().await {
@@ -711,23 +712,9 @@ async fn consume_stream(
             endpoint: endpoint.to_string(),
             cause: format!("stream chunk error: {e}"),
         })?;
-        buf.extend_from_slice(&chunk);
+        lines.extend(&chunk);
 
-        while let Some(newline_pos) = buf.iter().position(|&b| b == b'\n') {
-            let line = buf.split_to(newline_pos + 1);
-            let line_bytes = &line[..line.len() - 1];
-            if line_bytes.is_empty() {
-                continue;
-            }
-            let event: ServiceSubmitEvent =
-                serde_json::from_slice(line_bytes).map_err(|e| CliError::BodyDecode {
-                    cause: format!(
-                        "failed to deserialise NDJSON line as ServiceSubmitEvent: {e}; \
-                         line bytes: {}",
-                        String::from_utf8_lossy(line_bytes)
-                    ),
-                })?;
-
+        while let Some(event) = lines.next_event()? {
             match event {
                 ServiceSubmitEvent::Accepted { spec_digest, intent_key, outcome } => {
                     accepted = Some(AcceptedFields {
@@ -861,7 +848,7 @@ async fn consume_stream_job(
     submit_echo: String,
 ) -> Result<DeployStreamingOutput, CliError> {
     let mut stream = response.bytes_stream();
-    let mut buf = BytesMut::new();
+    let mut lines = NdjsonLines::<JobSubmitEvent>::new("JobSubmitEvent");
     let stream_started = std::time::Instant::now();
 
     let mut accepted: Option<AcceptedFields> = None;
@@ -878,23 +865,9 @@ async fn consume_stream_job(
             endpoint: endpoint.to_string(),
             cause: format!("stream chunk error: {e}"),
         })?;
-        buf.extend_from_slice(&chunk);
+        lines.extend(&chunk);
 
-        while let Some(newline_pos) = buf.iter().position(|&b| b == b'\n') {
-            let line = buf.split_to(newline_pos + 1);
-            // mutants::skip — `-` → `/` is `len/1 == len`; serde_json tolerates trailing whitespace so mutation is a behavioral no-op
-            let line_bytes = &line[..line.len() - 1];
-            if line_bytes.is_empty() {
-                continue;
-            }
-            let event: JobSubmitEvent =
-                serde_json::from_slice(line_bytes).map_err(|e| CliError::BodyDecode {
-                    cause: format!(
-                        "failed to deserialise NDJSON line as JobSubmitEvent: {e}; line bytes: {}",
-                        String::from_utf8_lossy(line_bytes)
-                    ),
-                })?;
-
+        while let Some(event) = lines.next_event()? {
             match event {
                 JobSubmitEvent::Accepted { spec_digest, intent_key, outcome } => {
                     accepted = Some(AcceptedFields {
