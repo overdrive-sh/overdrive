@@ -149,7 +149,7 @@ module owner_flows_conf {
     | GuestAcceptedError({ h: int }) | HostRecvAbort({ h: int }) | GuestSessionLossObserved({ c: int })
     | GuestQueueReset({ h: int })
     | GuestOpenBeacon({ b: int }) | HostAcceptBeacon({ b: int }) | HostReadReady({ b: int }) | DriverStop
-    | AttemptBegin | AttemptNext | AttemptWake | DeadlineFires | Supersede | AttemptStutter
+    | AttemptBegin | AttemptNext | AttemptWake | DeadlineFires | Supersede
 }
 
 module owner_flows {
@@ -185,10 +185,9 @@ module owner_flows {
                                                                             // release the CID's beacon claim
   val BUG_DEAD_LOSS_UNPROCESSED: bool = OFF.contains("deadLossUnprocessed") // the owner never processes the loss of a session whose VM is gone
   val BUG_BEACON_READ_STALLS: bool = OFF.contains("beaconReadStalls")       // the driver never reads the READY of an accepted beacon connection
-  // ACT-1: the shim's activation wait. Exactly one of the three: today's loop (the default, no flag), (A) event-driven, (B) bounded poll.
-  val ATT_A: bool = OFF.contains("attA")                                    // candidate A: the wait parks on the owner's events; a deadline is the backstop
-  val ATT_B: bool = OFF.contains("attB")                                    // candidate B: the loop retries under a deadline and ends on supersession
-  val ATT_NO_DEADLINE: bool = OFF.contains("attNoDeadline")                 // A without its deadline backstop
+  // ACT-1: the shim's activation wait (ADR-0380, event-driven).
+  val ATT_A: bool = OFF.contains("attA")                                    // the design: the wait parks on the owner's events; a deadline is the backstop
+  val ATT_NO_DEADLINE: bool = OFF.contains("attNoDeadline")                 // the design without its deadline backstop
   val BUG_DIAL_NO_ADMISSION: bool = OFF.contains("dialNoAdmission")         // the owner opens a dial without the Active ∧ session ∧ not-quiesced check
   val BUG_REFUSAL_REGISTERS: bool = OFF.contains("refusalRegisters")        // a typed admission refusal registers (and closes) the dial slot
   val BUG_ACTIVATE_NO_GUARD: bool = OFF.contains("activateNoGuard")         // G-V3 off: activate marks the CID Active without a live session / while quiesced
@@ -263,7 +262,7 @@ module owner_flows {
   var badAct: bool         // ghost: the CID was marked Active without a live session, or while quiesced
   // ACT-1: the shim's activation attempt (CFG "att"; "none" and constant elsewhere). att: none | ready (the shim is about
   // to call the owner's activate) | refusedP / refusedQ (the owner answered ControlSessionPending / QuiescenceLatched; the
-  // shim decides what to do next) | parkedP / parkedQ (candidate A: the shim waits for an event) | the attempt's ends:
+  // shim decides what to do next) | parkedP / parkedQ (the shim waits for an event) | the attempt's ends:
   // Activated | Failed:LeaseRetiring | Failed:VmExit | Failed:Deadline:Pending | Failed:Deadline:Quiesced | Withdrawn
   var att: str
   var sup: bool            // the launch lane's supersession signal (ADR-0334: a level, raised by a stop / restart commit or node shutdown)
@@ -510,16 +509,13 @@ module owner_flows {
   // The shim's `activate_guest_network` starts after the allocation's Running row (the VM booted and sent READY). Each
   // iteration is one owner call, `activate` (the owner's per-CID step: Activate, ActivatePending, ActivateQuiesced or
   // ActivateRetiring above, gated by `att == "ready"`); an Activated result or a LeaseRetiring error ends the attempt,
-  // a ControlSessionPending / QuiescenceLatched result is retried. What the shim does after a refusal is the mode:
-  //   today (no flag): yield and retry, with no bound and no event;
-  //   candidate B ("attB", bounded poll): retry; end on supersession, or when the deadline (the VM boot deadline,
-  //     measured from the attempt's start) has passed;
-  //   candidate A ("attA", event-driven): park until the owner reports that activation can proceed, or the VMM
-  //     exited, or the lane is superseded, or the deadline passed (the backstop; "attNoDeadline" removes it).
+  // a ControlSessionPending / QuiescenceLatched result is parked on: the shim waits until the owner reports that
+  // activation can proceed, or the VMM exited, or the lane is superseded, or the deadline (the VM boot deadline,
+  // measured from the attempt's start) passed (the backstop; "attNoDeadline" removes it).
   // Inputs the model reads, each already in the design: `sup` (ADR-0334 LaunchSupersession::is_superseded, a level
   // raised by a stop or restart commit, or node shutdown); `vmUp` (the VM driver's observation of the VMM's exit,
-  // D-UP-9); `dlExp` (an Overdrive timer). Candidate A also reads `activatable`: the owner's per-CID state, which
-  // the owner would have to expose as a wait (session became live, quiescence ended): not in the design today.
+  // D-UP-9); `dlExp` (an Overdrive timer). The wait also reads `activatable`: the owner's per-CID state (session became live,
+  // quiescence ended), which the owner exposes as a wait (ADR-0380).
   // FAIRNESS POLICY (user ruling 2026-11-30): weak fairness only on actions Overdrive itself controls: the shim's
   // steps, the deadline timer, the host's accept / read / dead-session-loss steps. The guest's actions, the VMM's
   // exit, quiescence's start and end, an operator's stop have none: they may never happen.
@@ -546,14 +542,12 @@ module owner_flows {
   // the shim's decision after a refusal (ControlSessionPending / QuiescenceLatched), at its step boundary
   action AttemptNext = all {
     conf_step' = if (REC) variant("AttemptNext", ()) else conf_step,
-    CFG == "att", att.in(Set("refusedP", "refusedQ")),
+    CFG == "att", ATT_A, att.in(Set("refusedP", "refusedQ")),
     sup' = sup, dlExp' = dlExp, attFrame,
-    att' = if (ATT_A) (if (sup) "Withdrawn" else if (not(vmUp)) "Failed:VmExit" else if (dlExp) deadlineEnd
-                       else if (att == "refusedP") "parkedP" else "parkedQ")
-           else if (ATT_B) (if (sup) "Withdrawn" else if (dlExp) deadlineEnd else "ready")
-           else "ready",
+    att' = if (sup) "Withdrawn" else if (not(vmUp)) "Failed:VmExit" else if (dlExp) deadlineEnd
+           else if (att == "refusedP") "parkedP" else "parkedQ",
   }
-  // candidate A: the parked shim wakes on an event
+  // the parked shim wakes on an event
   action AttemptWake = all {
     conf_step' = if (REC) variant("AttemptWake", ()) else conf_step,
     CFG == "att", ATT_A, att.in(Set("parkedP", "parkedQ")),
@@ -564,7 +558,7 @@ module owner_flows {
   // the deadline timer (Overdrive's): fires once while the attempt runs; today's loop has none
   action DeadlineFires = all {
     conf_step' = if (REC) variant("DeadlineFires", ()) else conf_step,
-    CFG == "att", ATT_A or ATT_B, not(ATT_NO_DEADLINE), attInProgress, not(dlExp),
+    CFG == "att", ATT_A, not(ATT_NO_DEADLINE), attInProgress, not(dlExp),
     dlExp' = true, sup' = sup, att' = att, attFrame,
   }
   // a stop or restart commit, or node shutdown, raises the launch lane's supersession signal (operator: no fairness)
@@ -572,11 +566,6 @@ module owner_flows {
     conf_step' = if (REC) variant("Supersede", ()) else conf_step,
     CFG == "att", not(sup),
     sup' = true, dlExp' = dlExp, att' = att, attFrame,
-  }
-  // no change (a named run's step that exists only in one candidate)
-  action AttemptStutter = all {
-    conf_step' = if (REC) variant("AttemptStutter", ()) else conf_step,
-    CFG == "att", sup' = sup, dlExp' = dlExp, att' = att, attFrame,
   }
   // the owner's activate call of one iteration
   action AttemptTry = any { Activate, ActivatePending, ActivateQuiesced, ActivateRetiring }
@@ -1632,9 +1621,7 @@ module owner_flows {
     .expect(BeaconSafety and bcn.get(1).st == "closed" and bclaim == 0)
 
 
-  // ---- activation attempt (ACT-1), instances flows_att_a (candidate A) and flows_att_b (candidate B); `Safety` holds throughout.
-  // the step of a named run that exists in one candidate only: A's parked shim wakes; B's loop is already at its next try
-  action AttemptSettle = if (ATT_A) AttemptWake else AttemptStutter
+  // ---- activation attempt (ACT-1): the named runs live on the conformance main flows_att_a_conf; `Safety` holds throughout.
   // the session is live when the attempt starts: the first try activates
   run ActivationSucceedsWhenTheSessionIsAlreadyLive = InitWith("g")
     .then(Provision).then(VmStart).then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1))
@@ -1658,7 +1645,7 @@ module owner_flows {
     .then(ActivatePending).expect(Safety and att == "refusedP")
     .then(AttemptNext).expect(Safety and attInProgress and not(dlExp))
     .then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1)).expect(Safety and sessLive and attInProgress)
-    .then(AttemptSettle).expect(Safety and att == "ready")
+    .then(AttemptWake).expect(Safety and att == "ready")
     .then(Activate).expect(Safety and att == "Activated" and alloc == "Active" and badAct == false and not(dlExp))
   // a stop during the wait: the supersession signal withdraws the attempt, which frees the lane, so the stop's teardown runs
   run ActivationIsWithdrawnWhenTheLaunchIsSuperseded = InitWith("g")
@@ -1666,14 +1653,14 @@ module owner_flows {
     .then(Supersede).expect(Safety and sup and attInProgress)
     .then(AttemptNext).expect(Safety and att == "Withdrawn" and not(attInProgress))
     .then(Teardown).expect(Safety and alloc == "Retiring")
-  // candidate A only: a parked shim wakes on the VMM's exit (the guest crashed after READY; guest reset ends the VMM)
+  // a parked shim wakes on the VMM's exit (the guest crashed after READY; guest reset ends the VMM)
   run ParkedActivationEndsWhenTheVmmExits = InitWith("g")
     .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending).then(AttemptNext)
     .expect(Safety and att == "parkedP" and vmUp)
     .then(VmStop).expect(Safety and att == "parkedP" and not(vmUp))
     .then(AttemptWake).expect(Safety and att == "Failed:VmExit" and not(attInProgress))
 
-  // candidate A only: a stop or restart commit while the shim is parked: the supersession signal wakes it, it withdraws,
+  // a stop or restart commit while the shim is parked: the supersession signal wakes it, it withdraws,
   // and the freed lane lets the stop's teardown run
   run ParkedActivationIsWithdrawnWhenTheLaunchIsSuperseded = InitWith("g")
     .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending).then(AttemptNext)
@@ -1681,6 +1668,36 @@ module owner_flows {
     .then(Supersede).expect(Safety and sup and att == "parkedP")
     .then(AttemptWake).expect(Safety and att == "Withdrawn" and not(attInProgress))
     .then(Teardown).expect(Safety and alloc == "Retiring")
+
+  // quiescence latched, then lifted before the deadline: the owner's wake (`activatable`) lets the parked shim activate
+  run ActivationActivatesWhenQuiescenceLiftsWithinTheBound = InitWith("g")
+    .then(Provision).then(VmStart).then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1)).then(Quiesce)
+    .then(AttemptBegin).then(ActivateQuiesced).expect(Safety and att == "refusedQ" and act == "QuiescenceLatched")
+    .then(AttemptNext).expect(Safety and att == "parkedQ" and not(activatable) and not(dlExp))
+    .then(Restore).expect(Safety and att == "parkedQ" and activatable and not(dlExp))
+    .then(AttemptWake).expect(Safety and att == "ready")
+    .then(Activate).expect(Safety and att == "Activated" and alloc == "Active" and badAct == false and not(dlExp))
+  // the session goes live and the parked shim wakes, but the session is lost before `activate` succeeds: activate is
+  // refused again, the shim re-parks (no wake until a new event: no spin) and the attempt later ends at the deadline
+  run ActivationReparksWhenTheSessionIsLostBeforeActivate = InitWith("g")
+    .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending).then(AttemptNext)
+    .expect(Safety and att == "parkedP" and not(activatable))
+    .then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1)).expect(Safety and att == "parkedP" and activatable)
+    .then(AttemptWake).expect(Safety and att == "ready")
+    .then(HostSessionLoss(1)).then(GuestSessionLossObserved(1)).expect(Safety and att == "ready" and not(sessLive))
+    .then(ActivatePending).expect(Safety and att == "refusedP" and act == "ControlSessionPending" and alloc == "Provisioned")
+    .then(AttemptNext).expect(Safety and att == "parkedP" and not(activatable) and attInProgress)
+    .expect(not(or { sup, not(vmUp), dlExp, activatable }))   // AttemptWake's guard is false: the shim stays parked
+    .then(DeadlineFires).then(AttemptWake).expect(Safety and att == "Failed:Deadline:Pending" and not(attInProgress))
+  // the attempt has ended (here: at the deadline); the session becomes live afterwards: nothing wakes or activates,
+  // and the end value stays
+  run LateReadinessAfterTheAttemptEndsIsIgnored = InitWith("g")
+    .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending).then(AttemptNext)
+    .then(DeadlineFires).then(AttemptWake).expect(Safety and att == "Failed:Deadline:Pending" and not(attInProgress))
+    .then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1))
+    .expect(Safety and sessLive and att == "Failed:Deadline:Pending" and alloc == "Provisioned")
+    .expect(att != "parkedP" and att != "parkedQ")   // no wake: AttemptWake requires a parked attempt
+    .then(Activate).fail()                           // no activation: Activate requires att == "ready"
 
   // non-vacuity witness kept: no named run reaches the phantom connect (violated: the state is reachable)
   val WitnessNoPhantomConnect: bool = not(phantom)
@@ -1694,13 +1711,10 @@ module flows_ok { import owner_flows(OFF = Set(), CFG = "core", REC = false).* f
 // the design, core, without guest-opened flows and dials: the instance of the SessionConnectionsResolve liveness check
 module flows_sess { import owner_flows(OFF = Set(), CFG = "sess", REC = false).* from "./owner_flows" }
 // the activation attempt (ACT-1): sessions, quiescence, VM start / exit, supersession and the shim's wait; no flows, no
-// dials. Candidate A (event-driven wait with a deadline backstop) and candidate B (bounded poll under a deadline,
-// ended by supersession). The user decides between them; both are checked. Today's loop is the hazard
-// `flows_att_today` (hazard/owner_flows_activation_hazards.qnt).
+// dials. The design (ADR-0380): an event-driven wait with a deadline backstop.
 module flows_att_a { import owner_flows(OFF = Set("attA"), CFG = "att", REC = false).* from "./owner_flows" }
-// conformance main of the activation attempt (design variant A; S-1): the shim's driver replays the att_a runs on it
+// conformance main of the activation attempt: the shim's driver pins the named runs on it
 module flows_att_a_conf { import owner_flows(OFF = Set("attA"), CFG = "att", REC = true).* from "./owner_flows" }
-module flows_att_b { import owner_flows(OFF = Set("attB"), CFG = "att", REC = false).* from "./owner_flows" }
 // the design, core, two host-opened flows (two dial slots): the instance of the bounded Safety check of two concurrent dials
 module flows_two { import owner_flows(OFF = Set(), CFG = "core2", REC = false).* from "./owner_flows" }
 // the design, beacon: one CID reused by 2 allocations, VM start / exit and driver.stop, 2 beacon connections

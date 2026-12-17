@@ -15,8 +15,9 @@ none is read: the guest opens its session or quiescence ends (the wait's own pur
 (ADR-0334). A guest that never opens its control session, or a quiescence that is never lifted, spins the action forever. The action holds the
 allocation's convergence lane (ADR-0102), so `workload stop` and node shutdown stall behind it.
 
-The model `specs/quint/guest-flow-owner/` (instance `att`) reproduces this (`owner-flows-hazard-att-today-spins`, violating
-`ActivationAttemptEnds`) and checks two candidate fixes, both passing `ActivationAttemptEnds`, `AttemptEndCauses` and every safety invariant.
+The defect is the unconditional `yield_now` retry in `activate_guest_network` (`action_shim/mod.rs:1501`). The model
+`specs/quint/guest-flow-owner/` (instance `att`) checks the chosen design against the progress property `ActivationAttemptEnds`, the end-cause
+property `AttemptEndCauses` and every safety invariant.
 
 ## Decision
 
@@ -36,12 +37,12 @@ mapping): `docs/feature/guest-network-activation-bound/feature-delta.md`.
 
 ## Alternatives considered
 
-- **Today's loop (yield and retry, no bound).** Rejected: no input ends it; the model's hazard `att-today-spins` is the counterexample.
-- **B: a bounded poll (retry on every refusal; end on supersession or the deadline).** Passes the model, rejected by the user's ruling
-  (2026-11-30): it keeps a poll where the owner has events, it burns CPU for the whole of a hung guest's 30 s, and it cannot end early on a
-  VMM exit (a dead VM is found only at the deadline). A passes the same properties with an event for every cause.
-- **A without the deadline.** Rejected: a guest that never opens its session while the VMM stays up parks the attempt forever
-  (`att-a-without-deadline`).
+- **Today's loop (yield and retry, no bound).** Rejected: no input ends it, so a hung guest holds the lane forever.
+- **B: a bounded poll (retry on every refusal; end on supersession or the deadline).** Rejected by the user's ruling (2026-11-30): it keeps a
+  poll where the owner has events, it burns CPU for the whole of a hung guest's 30 s, and it cannot end early on a VMM exit (a dead VM is found
+  only at the deadline). A ends on an event for every cause.
+- **A without the deadline.** Rejected: a guest that never opens its session while the VMM stays up parks the attempt forever (hazard
+  `att-a-without-deadline`).
 - **A with the deadline only (no end-observation read).** Rejected: a VMM that exits during the wait would hold the lane for the full deadline;
   the model's `ParkedActivationEndsWhenTheVmmExits` run requires the exit to end the attempt.
 
@@ -59,17 +60,18 @@ mapping): `docs/feature/guest-network-activation-bound/feature-delta.md`.
   deadline with a typed cause; a dead VMM ends the attempt at once; no CPU burn.
 - Positive: `activate`'s non-awaiting contract and ACTPRIORITY1 are unchanged.
 - Negative: two new required trait methods (one on `GuestNetworkProvisioner`, one on `Driver`); every implementer, test doubles included, takes
-  a position (33 `Driver` implementers). ADR-0334 rejected a default-provided method for the same reason.
+  a position (the list is in the feature delta, C-2). ADR-0334 rejected a default-provided method for the same reason.
 - Negative: ADR-0334's supersession observation points, pinned inside `Driver::start`, gain a second place (the shim's activation wait).
 - Negative: a VMM exit during the wait is recorded as a failure of the activation, without the exit kind or out-of-memory facts the exit
   observer would have recorded.
 - Positive: a superseded restart successor's predecessor cleanup is no longer skipped on a live node.
-- Bound: the deadline is the VM boot deadline's value, 30 s, with no config surface; a scope limitation tracked by GitHub issue
+- Bound: the deadline is the VM boot deadline, 30 s, one definition shared by the driver and the shim, with no config surface; a scope
+  limitation tracked by GitHub issue
   [#416](https://github.com/overdrive-sh/overdrive/issues/416).
 
 ## Links
 
 - [Feature delta](../../feature/guest-network-activation-bound/feature-delta.md)
-- Formal model: `specs/quint/guest-flow-owner/` (`flows_att_a`, hazards `att-today-spins`, `att-a-without-deadline`)
+- Formal model: `specs/quint/guest-flow-owner/` (`flows_att_a_conf`, hazard `att-a-without-deadline`)
 - [ADR-0334](adr-0334-a-superseding-stop-or-restart-interrupts-an-in-flight-launchs-waits.md), ADR-0102, ADR-0131,
   `docs/feature/netns-density-295/feature-delta.md` gates G-V2 and G-V3

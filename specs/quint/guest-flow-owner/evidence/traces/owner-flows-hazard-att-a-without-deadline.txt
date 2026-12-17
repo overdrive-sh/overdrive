@@ -1,4 +1,4 @@
-# owner-flows-hazard-att-a-without-deadline: counterexample, 21 state(s) (from the TLC trace)
+# owner-flows-hazard-att-a-without-deadline: counterexample, 16 state(s) (from the TLC trace)
 
 State 1
   hf = << >>
@@ -36,41 +36,41 @@ State 1
   gf = << >>
   gSess = 0
 
-State 2 [step]
-  quiesced = TRUE
-
-State 3 [Provision]
+State 2 [Provision]
   gen = 1
   alloc = "Provisioned"
 
-State 4 [Teardown]
+State 3 [Teardown]
   alloc = "Retiring"
 
-State 5 [Release]
+State 4 [Release]
   alloc = "Absent"
 
-State 6 [Provision]
+State 5 [Provision]
   gen = 2
   alloc = "Provisioned"
 
-State 7 [VmStart]
+State 6 [VmStart]
   vmUp = TRUE
   vmGen = 2
+
+State 7 [step]
+  att = "ready"
 
 State 8 [step]
   sess = <<[st |-> "pending", gen |-> 2], [st |-> "none", gen |-> 0]>>
   gSess = 1
 
-State 9 [step]
-  att = "ready"
+State 9 [ActivatePending]
+  att = "refusedP"
+  act = "ControlSessionPending"
 
-State 10 [ActivateQuiesced]
-  att = "refusedQ"
-  act = "QuiescenceLatched"
+State 10 [step]
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "none", gen |-> 0]>>
+  act = "none"
 
 State 11 [step]
-  sess = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
-  act = "none"
+  att = "parkedP"
 
 State 12 [step]
   sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
@@ -79,30 +79,14 @@ State 13 [step]
   sess = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
 
 State 14 [step]
-  att = "parkedQ"
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "live", gen |-> 2]>>
+  claim = 2
 
 State 15 [step]
-  sess = <<[st |-> "live", gen |-> 2], [st |-> "reading", gen |-> 2]>>
-  claim = 1
+  sess = <<[st |-> "reading", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+  claim = 0
 
 State 16 [step]
-  sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-
-State 17 [step]
-  quiesced = FALSE
-
-State 18 [step]
-  att = "ready"
-
-State 19 [step]
   quiesced = TRUE
 
-State 20 [ActivateQuiesced]
-  att = "refusedQ"
-  act = "QuiescenceLatched"
-
-State 21 [step]
-  att = "parkedQ"
-  act = "none"
-
--> loops back to State 17
+-> loops back to State 15

@@ -2434,23 +2434,13 @@ backend = "tlc"
 expect = "violation"
 ci = true
 
-# ==== ACT-1: the shim's activation attempt (activate_guest_network). Instances: flows_att_a (candidate A: event-driven wait,
-# deadline backstop), flows_att_b (candidate B: bounded poll under the VM boot deadline, ended by supersession). Today's
-# loop is the hazard flows_att_today. Fairness: the shim's steps and the deadline timer only; the guest, the VMM's exit,
-# quiescence and the operator's stop have none.
+# ==== ACT-1: the shim's activation attempt (activate_guest_network; ADR-0380, event-driven wait with a deadline backstop).
+# Instance flows_att_a (safety, liveness); the named runs are on the conformance main flows_att_a_conf. Fairness: the
+# shim's steps and the deadline timer only; the guest, the VMM's exit, quiescence and the operator's stop have none.
 [[check]]
 name = "owner-flows-att-a-safety"
 spec = "owner_flows.qnt"
 main = "flows_att_a"
-invariant = "Safety"
-backend = "tlc"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-att-b-safety"
-spec = "owner_flows.qnt"
-main = "flows_att_b"
 invariant = "Safety"
 backend = "tlc"
 expect = "holds"
@@ -2465,27 +2455,7 @@ backend = "tlc"
 expect = "holds"
 ci = true
 
-[[check]]
-name = "owner-flows-att-b-activation-attempt-ends"
-spec = "owner_flows.qnt"
-main = "flows_att_b"
-temporal = "ActivationAttemptEnds"
-backend = "tlc"
-expect = "holds"
-ci = true
-
-# TODAY's behaviour: the shim yields and retries on ControlSessionPending / QuiescenceLatched with no bound and no event.
-# Prediction: violated (a guest that never opens its session keeps the attempt, and the lane's tick, running forever)
-[[check]]
-name = "owner-flows-hazard-att-today-spins"
-spec = "hazard/owner_flows_activation_hazards.qnt"
-main = "flows_att_today"
-temporal = "ActivationAttemptEnds"
-backend = "tlc"
-expect = "violation"
-ci = true
-
-# candidate A without the deadline: a hung guest with the VMM still up parks the shim forever. Prediction: violated
+# the design without its deadline: a hung guest with the VMM still up parks the shim forever. Prediction: violated
 [[check]]
 name = "owner-flows-hazard-att-a-without-deadline"
 spec = "hazard/owner_flows_activation_hazards.qnt"
@@ -2514,106 +2484,7 @@ backend = "tlc"
 expect = "violation"
 ci = true
 
-[[check]]
-name = "owner-flows-run-att-a-activation-succeeds-when-the-session-is-already-live"
-spec = "owner_flows.qnt"
-main = "flows_att_a"
-run = "ActivationSucceedsWhenTheSessionIsAlreadyLive"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-b-activation-succeeds-when-the-session-is-already-live"
-spec = "owner_flows.qnt"
-main = "flows_att_b"
-run = "ActivationSucceedsWhenTheSessionIsAlreadyLive"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-a-activation-ends-when-the-guest-never-opens-its-session"
-spec = "owner_flows.qnt"
-main = "flows_att_a"
-run = "ActivationEndsWhenTheGuestNeverOpensItsSession"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-b-activation-ends-when-the-guest-never-opens-its-session"
-spec = "owner_flows.qnt"
-main = "flows_att_b"
-run = "ActivationEndsWhenTheGuestNeverOpensItsSession"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-a-activation-ends-when-quiescence-is-never-lifted"
-spec = "owner_flows.qnt"
-main = "flows_att_a"
-run = "ActivationEndsWhenQuiescenceIsNeverLifted"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-b-activation-ends-when-quiescence-is-never-lifted"
-spec = "owner_flows.qnt"
-main = "flows_att_b"
-run = "ActivationEndsWhenQuiescenceIsNeverLifted"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-a-activation-activates-when-the-session-opens-within-the-bound"
-spec = "owner_flows.qnt"
-main = "flows_att_a"
-run = "ActivationActivatesWhenTheSessionOpensWithinTheBound"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-b-activation-activates-when-the-session-opens-within-the-bound"
-spec = "owner_flows.qnt"
-main = "flows_att_b"
-run = "ActivationActivatesWhenTheSessionOpensWithinTheBound"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-a-activation-is-withdrawn-when-the-launch-is-superseded"
-spec = "owner_flows.qnt"
-main = "flows_att_a"
-run = "ActivationIsWithdrawnWhenTheLaunchIsSuperseded"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-b-activation-is-withdrawn-when-the-launch-is-superseded"
-spec = "owner_flows.qnt"
-main = "flows_att_b"
-run = "ActivationIsWithdrawnWhenTheLaunchIsSuperseded"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-[[check]]
-name = "owner-flows-run-att-a-parked-activation-ends-when-the-vmm-exits"
-spec = "owner_flows.qnt"
-main = "flows_att_a"
-run = "ParkedActivationEndsWhenTheVmmExits"
-backend = "evaluator"
-expect = "holds"
-ci = true
-
-# S-1: conformance main of the activation attempt (design variant A). The shim's quint-connect driver pins these runs.
+# Conformance main of the activation attempt. The shim's quint-connect driver pins these runs.
 
 [[check]]
 name = "owner-flows-run-att-a-conf-succeeds-when-the-session-is-already-live"
@@ -2679,10 +2550,28 @@ expect = "holds"
 ci = true
 
 [[check]]
-name = "owner-flows-run-att-a-parked-activation-is-withdrawn-when-the-launch-is-superseded"
+name = "owner-flows-run-att-a-conf-activates-when-quiescence-lifts-within-the-bound"
 spec = "owner_flows.qnt"
-main = "flows_att_a"
-run = "ParkedActivationIsWithdrawnWhenTheLaunchIsSuperseded"
+main = "flows_att_a_conf"
+run = "ActivationActivatesWhenQuiescenceLiftsWithinTheBound"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-conf-reparks-when-the-session-is-lost-before-activate"
+spec = "owner_flows.qnt"
+main = "flows_att_a_conf"
+run = "ActivationReparksWhenTheSessionIsLostBeforeActivate"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "owner-flows-run-att-a-conf-late-readiness-after-the-attempt-ends-is-ignored"
+spec = "owner_flows.qnt"
+main = "flows_att_a_conf"
+run = "LateReadinessAfterTheAttemptEndsIsIgnored"
 backend = "evaluator"
 expect = "holds"
 ci = true

@@ -55,14 +55,14 @@ State 6 [VmStart]
   vmUp = TRUE
 
 State 7 [step]
-  sess = <<[st |-> "pending", gen |-> 2], [st |-> "none", gen |-> 0]>>
-  gSess = 1
+  sess = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 2]>>
+  gSess = 2
 
 State 8 [step]
-  sess = <<[st |-> "reading", gen |-> 2], [st |-> "none", gen |-> 0]>>
+  sess = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
 
 State 9 [step]
-  sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+  sess = <<[st |-> "pending", gen |-> 2], [st |-> "reading", gen |-> 2]>>
 
 State 10 [step]
   sess = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
@@ -71,17 +71,17 @@ State 11 [step]
   sess = <<[st |-> "live", gen |-> 2], [st |-> "reading", gen |-> 2]>>
   claim = 1
 
-State 12 [Activate]
-  alloc = "Active"
-  act = "Activated"
-
-State 13 [VmStop]
+State 12 [VmStop]
   sess = <<[st |-> "dead", gen |-> 2], [st |-> "closed", gen |-> 2]>>
   gSess = 0
   vmUp = FALSE
-  act = "none"
+
+State 13 [Activate]
+  alloc = "Active"
+  act = "Activated"
 
 State 14 [step]
+  act = "none"
   quiesced = TRUE
 
 State 15 [step]

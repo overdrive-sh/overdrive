@@ -34,43 +34,7 @@ State 1: <Initial predicate>
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 0
 
-State 2: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 0
-/\ flows_att_a_no_deadline_owner_flows_att = "none"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Absent"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 0
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 0
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 0
-
-State 3: <flows_att_a_no_deadline_owner_flows_Provision line 835, col 3 to line 874, col 58 of module flows_att_a_no_deadline>
+State 2: <flows_att_a_no_deadline_owner_flows_Provision line 829, col 3 to line 868, col 58 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 1
@@ -81,7 +45,7 @@ State 3: <flows_att_a_no_deadline_owner_flows_Provision line 835, col 3 to line 
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = FALSE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -106,7 +70,7 @@ State 3: <flows_att_a_no_deadline_owner_flows_Provision line 835, col 3 to line 
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 0
 
-State 4: <flows_att_a_no_deadline_owner_flows_Teardown line 1443, col 3 to line 1501, col 48 of module flows_att_a_no_deadline>
+State 3: <flows_att_a_no_deadline_owner_flows_Teardown line 1437, col 3 to line 1495, col 48 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 1
@@ -117,7 +81,7 @@ State 4: <flows_att_a_no_deadline_owner_flows_Teardown line 1443, col 3 to line 
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = FALSE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -142,7 +106,7 @@ State 4: <flows_att_a_no_deadline_owner_flows_Teardown line 1443, col 3 to line 
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 0
 
-State 5: <flows_att_a_no_deadline_owner_flows_Release line 1507, col 3 to line 1536, col 48 of module flows_att_a_no_deadline>
+State 4: <flows_att_a_no_deadline_owner_flows_Release line 1501, col 3 to line 1530, col 48 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 1
@@ -153,7 +117,7 @@ State 5: <flows_att_a_no_deadline_owner_flows_Release line 1507, col 3 to line 1
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = FALSE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -178,7 +142,7 @@ State 5: <flows_att_a_no_deadline_owner_flows_Release line 1507, col 3 to line 1
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 0
 
-State 6: <flows_att_a_no_deadline_owner_flows_Provision line 835, col 3 to line 874, col 58 of module flows_att_a_no_deadline>
+State 5: <flows_att_a_no_deadline_owner_flows_Provision line 829, col 3 to line 868, col 58 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
@@ -189,7 +153,7 @@ State 6: <flows_att_a_no_deadline_owner_flows_Provision line 835, col 3 to line 
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = FALSE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -214,7 +178,7 @@ State 6: <flows_att_a_no_deadline_owner_flows_Provision line 835, col 3 to line 
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 0
 
-State 7: <flows_att_a_no_deadline_owner_flows_VmStart line 880, col 3 to line 921, col 50 of module flows_att_a_no_deadline>
+State 6: <flows_att_a_no_deadline_owner_flows_VmStart line 874, col 3 to line 915, col 50 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
@@ -225,7 +189,7 @@ State 7: <flows_att_a_no_deadline_owner_flows_VmStart line 880, col 3 to line 92
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -250,18 +214,18 @@ State 7: <flows_att_a_no_deadline_owner_flows_VmStart line 880, col 3 to line 92
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 0
 
-State 8: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
+State 7: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "none"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "pending", gen |-> 2], [st |-> "none", gen |-> 0]>>
+/\ flows_att_a_no_deadline_owner_flows_att = "ready"
+/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
 /\ flows_att_a_no_deadline_owner_flows_bclaim = 0
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -284,9 +248,9 @@ State 8: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205
 /\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
 /\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
+/\ flows_att_a_no_deadline_owner_flows_gSess = 0
 
-State 9: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
+State 8: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
@@ -297,7 +261,7 @@ State 9: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -322,18 +286,18 @@ State 9: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 1
 
-State 10: <flows_att_a_no_deadline_owner_flows_ActivateQuiesced line 1402, col 3 to line 1417, col 51 of module flows_att_a_no_deadline>
+State 9: <flows_att_a_no_deadline_owner_flows_ActivatePending line 1374, col 3 to line 1390, col 51 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "refusedQ"
+/\ flows_att_a_no_deadline_owner_flows_att = "refusedP"
 /\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "pending", gen |-> 2], [st |-> "none", gen |-> 0]>>
 /\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
 /\ flows_att_a_no_deadline_owner_flows_bclaim = 0
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "QuiescenceLatched"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_act = "ControlSessionPending"
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -358,18 +322,18 @@ State 10: <flows_att_a_no_deadline_owner_flows_ActivateQuiesced line 1402, col 3
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 1
 
-State 11: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
+State 10: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "refusedQ"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+/\ flows_att_a_no_deadline_owner_flows_att = "refusedP"
+/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "none", gen |-> 0]>>
 /\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
 /\ flows_att_a_no_deadline_owner_flows_bclaim = 0
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -394,18 +358,54 @@ State 11: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 420
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 1
 
-State 12: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
+State 11: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "refusedQ"
+/\ flows_att_a_no_deadline_owner_flows_att = "parkedP"
+/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "none", gen |-> 0]>>
+/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
+/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
+/\ flows_att_a_no_deadline_owner_flows_claim = 0
+/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
+/\ flows_att_a_no_deadline_owner_flows_act = "none"
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
+/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_flows = << >>
+/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
+/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
+/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
+/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
+/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
+/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
+/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
+/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
+/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gf = << >>
+/\ flows_att_a_no_deadline_owner_flows_gSess = 1
+
+State 12: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
+/\ flows_att_a_no_deadline_owner_flows_hf = << >>
+/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gen = 2
+/\ flows_att_a_no_deadline_owner_flows_att = "parkedP"
 /\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
 /\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
 /\ flows_att_a_no_deadline_owner_flows_bclaim = 0
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
 /\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
 /\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
 /\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
 /\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
 /\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
@@ -430,12 +430,120 @@ State 12: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 420
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 1
 
-State 13: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
+State 13: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
 /\ flows_att_a_no_deadline_owner_flows_hf = << >>
 /\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
 /\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "refusedQ"
+/\ flows_att_a_no_deadline_owner_flows_att = "parkedP"
 /\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
+/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
+/\ flows_att_a_no_deadline_owner_flows_claim = 0
+/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
+/\ flows_att_a_no_deadline_owner_flows_act = "none"
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
+/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_flows = << >>
+/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
+/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
+/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
+/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
+/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
+/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
+/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
+/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
+/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gf = << >>
+/\ flows_att_a_no_deadline_owner_flows_gSess = 1
+
+State 14: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
+/\ flows_att_a_no_deadline_owner_flows_hf = << >>
+/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gen = 2
+/\ flows_att_a_no_deadline_owner_flows_att = "parkedP"
+/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "live", gen |-> 2]>>
+/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
+/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
+/\ flows_att_a_no_deadline_owner_flows_claim = 2
+/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
+/\ flows_att_a_no_deadline_owner_flows_act = "none"
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
+/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_flows = << >>
+/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
+/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
+/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
+/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
+/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
+/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
+/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
+/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
+/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gf = << >>
+/\ flows_att_a_no_deadline_owner_flows_gSess = 1
+
+State 15: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
+/\ flows_att_a_no_deadline_owner_flows_hf = << >>
+/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gen = 2
+/\ flows_att_a_no_deadline_owner_flows_att = "parkedP"
+/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
+/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
+/\ flows_att_a_no_deadline_owner_flows_claim = 0
+/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
+/\ flows_att_a_no_deadline_owner_flows_act = "none"
+/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
+/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
+/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_flows = << >>
+/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
+/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
+/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
+/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
+/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
+/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
+/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
+/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
+/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
+/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
+/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
+/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gf = << >>
+/\ flows_att_a_no_deadline_owner_flows_gSess = 1
+
+State 16: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>
+/\ flows_att_a_no_deadline_owner_flows_hf = << >>
+/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
+/\ flows_att_a_no_deadline_owner_flows_gen = 2
+/\ flows_att_a_no_deadline_owner_flows_att = "parkedP"
+/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "closed", gen |-> 2]>>
 /\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
 /\ flows_att_a_no_deadline_owner_flows_bclaim = 0
 /\ flows_att_a_no_deadline_owner_flows_claim = 0
@@ -466,292 +574,4 @@ State 13: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 420
 /\ flows_att_a_no_deadline_owner_flows_gf = << >>
 /\ flows_att_a_no_deadline_owner_flows_gSess = 1
 
-State 14: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "parkedQ"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 0
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-State 15: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "parkedQ"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "live", gen |-> 2], [st |-> "reading", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 1
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-State 16: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "parkedQ"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 1
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-State 17: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "parkedQ"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 1
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-State 18: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "ready"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 1
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-State 19: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "ready"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 1
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-State 20: <flows_att_a_no_deadline_owner_flows_ActivateQuiesced line 1402, col 3 to line 1417, col 51 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "refusedQ"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 1
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "QuiescenceLatched"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-State 21: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
-/\ flows_att_a_no_deadline_owner_flows_hf = << >>
-/\ flows_att_a_no_deadline_owner_flows_badAct = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gen = 2
-/\ flows_att_a_no_deadline_owner_flows_att = "parkedQ"
-/\ flows_att_a_no_deadline_owner_flows_sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-/\ flows_att_a_no_deadline_owner_flows_alloc = "Provisioned"
-/\ flows_att_a_no_deadline_owner_flows_bclaim = 0
-/\ flows_att_a_no_deadline_owner_flows_claim = 1
-/\ flows_att_a_no_deadline_owner_flows_phantom = FALSE
-/\ flows_att_a_no_deadline_owner_flows_act = "none"
-/\ flows_att_a_no_deadline_owner_flows_quiesced = TRUE
-/\ flows_att_a_no_deadline_owner_flows_vmUp = TRUE
-/\ flows_att_a_no_deadline_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_att_a_no_deadline_owner_flows_toHostPaired = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostRefused = {}
-/\ flows_att_a_no_deadline_owner_flows_toHostAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_flows = << >>
-/\ flows_att_a_no_deadline_owner_flows_badPaired = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_att_a_no_deadline_owner_flows_sup = FALSE
-/\ flows_att_a_no_deadline_owner_flows_vmGen = 2
-/\ flows_att_a_no_deadline_owner_flows_drvLive = FALSE
-/\ flows_att_a_no_deadline_owner_flows_heldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bq = <<>>
-/\ flows_att_a_no_deadline_owner_flows_abortDiscarded = {}
-/\ flows_att_a_no_deadline_owner_flows_dl = [res |-> << >>, adm |-> {}, tout |-> {}, earlyDl |-> FALSE, lateReply |-> FALSE]
-/\ flows_att_a_no_deadline_owner_flows_toGuestAbort = {}
-/\ flows_att_a_no_deadline_owner_flows_crossMsg = FALSE
-/\ flows_att_a_no_deadline_owner_flows_resurrected = FALSE
-/\ flows_att_a_no_deadline_owner_flows_dlExp = FALSE
-/\ flows_att_a_no_deadline_owner_flows_readyCross = FALSE
-/\ flows_att_a_no_deadline_owner_flows_bHeldByOther = FALSE
-/\ flows_att_a_no_deadline_owner_flows_gf = << >>
-/\ flows_att_a_no_deadline_owner_flows_gSess = 1
-
-Back to state 17: <flows_att_a_no_deadline_owner_flows_step line 4204, col 9 to line 4205, col 52 of module flows_att_a_no_deadline>
+Back to state 15: <flows_att_a_no_deadline_owner_flows_step line 4190, col 9 to line 4191, col 52 of module flows_att_a_no_deadline>

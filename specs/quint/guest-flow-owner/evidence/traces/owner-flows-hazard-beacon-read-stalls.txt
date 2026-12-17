@@ -1,4 +1,4 @@
-# owner-flows-hazard-beacon-read-stalls: counterexample, 11 state(s) (from the TLC trace)
+# owner-flows-hazard-beacon-read-stalls: counterexample, 8 state(s) (from the TLC trace)
 
 State 1
   gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
@@ -45,35 +45,23 @@ State 3 [VmStart]
   vmUp = TRUE
   drvLive = TRUE
 
-State 4 [VmStop]
-  vmUp = FALSE
-  drvLive = FALSE
-
-State 5 [Provision]
-  gen = 2
-
-State 6 [VmStart]
-  vmGen = 2
-  vmUp = TRUE
-  drvLive = TRUE
-
-State 7 [step]
-  bcn = <<[st |-> "pending", gen |-> 2], [st |-> "none", gen |-> 0]>>
-  bq = <<1>>
-
-State 8 [step]
-  bcn = <<[st |-> "reading", gen |-> 2], [st |-> "none", gen |-> 0]>>
-  bq = <<>>
-
-State 9 [step]
-  bcn = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+State 4 [step]
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 1]>>
   bq = <<2>>
 
-State 10 [step]
-  bcn = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
-  bq = <<>>
+State 5 [step]
+  bcn = <<[st |-> "pending", gen |-> 1], [st |-> "pending", gen |-> 1]>>
+  bq = <<2, 1>>
 
-State 11 [step]
+State 6 [step]
+  bcn = <<[st |-> "pending", gen |-> 1], [st |-> "reading", gen |-> 1]>>
+  bq = <<1>>
+
+State 7 [step]
   drvLive = FALSE
 
--> stutters forever in State 11
+State 8 [step]
+  bcn = <<[st |-> "closed", gen |-> 1], [st |-> "reading", gen |-> 1]>>
+  bq = <<>>
+
+-> stutters forever in State 8
