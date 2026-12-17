@@ -25,9 +25,8 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use overdrive_core::aggregate::lineage::{
-    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, TeardownStage,
-    WORKLOAD_REVISION_RETENTION, WorkloadHead, WorkloadHeadEnvelope, WorkloadRevision,
-    WorkloadRevisionBody, WorkloadRevisionEnvelope,
+    AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, TeardownStage, WorkloadHead,
+    WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionBody, WorkloadRevisionEnvelope,
 };
 use overdrive_core::aggregate::{
     AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind, scan_workload_intents,
@@ -62,6 +61,7 @@ use crate::api::{
 use crate::AppState;
 use crate::api;
 use crate::error::ControlPlaneError;
+use crate::revision_retention::{self, RevisionScanError};
 use crate::tunnel::session::{self, Session};
 use crate::tunnel::wire::TUNNEL_UPGRADE_TOKEN;
 use crate::tunnel::{TunnelRefusal, refusal_of_dial, select_tunnel_allocation};
@@ -1036,7 +1036,7 @@ type Declaration = (IntentKey, Bytes, Bytes, Vec<Bytes>);
 /// The declaration a create commits for `id`: a first declaration (generation
 /// 1, floor zero) over no head, or a fresh declare over the `Deleted` head
 /// `prior_head` was read as (generation + 1, the floor it carries), and the
-/// revision rows beyond [`WORKLOAD_REVISION_RETENTION`] the append evicts.
+/// revision rows beyond `WORKLOAD_REVISION_RETENTION` the append evicts.
 async fn declaration(
     state: &AppState,
     id: &WorkloadId,
@@ -1075,25 +1075,19 @@ async fn declaration(
 }
 
 /// The retained revision rows of `id` that appending one more row evicts: the
-/// lowest-generation rows beyond [`WORKLOAD_REVISION_RETENTION`]. The appended
+/// lowest-generation rows beyond `WORKLOAD_REVISION_RETENTION`. The appended
 /// row carries the highest generation, so it is never among them, and the head
 /// being written names it.
 async fn evicted_by_append(
     state: &AppState,
     id: &WorkloadId,
 ) -> Result<Vec<Bytes>, ControlPlaneError> {
-    let rows = state.store.scan_prefix(IntentKey::workload_revision_prefix(id).as_bytes()).await?;
-    let excess = (rows.len() + 1).saturating_sub(WORKLOAD_REVISION_RETENTION);
-    let mut generations = Vec::with_capacity(rows.len());
-    for (key, value) in rows {
-        let revision = rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&value)
-            .map_err(|e| ControlPlaneError::internal("decode workload revision", e))?
-            .into_latest()
-            .map_err(|e| ControlPlaneError::internal("project workload revision", e))?;
-        generations.push((revision.generation, key));
-    }
-    generations.sort();
-    Ok(generations.into_iter().take(excess).map(|(_, key)| key).collect())
+    revision_retention::evicted_revisions(&*state.store, id, 1, |_rows| Ok(Vec::new()))
+        .await
+        .map_err(|error| match error {
+            RevisionScanError::Intent(source) => ControlPlaneError::from(source),
+            other => ControlPlaneError::internal("decode workload revision", other),
+        })
 }
 
 /// The VIP an `Unchanged` Service answer reports: the digest's memoised entry.
@@ -1405,7 +1399,6 @@ async fn decide_and_commit_delete(
                     ])
                     .await?;
                 if matches!(committed, TxnOutcome::Committed) {
-                    supersede_workload_lane(state, id)?;
                     return Ok((DeleteOutcome::Accepted, volumes));
                 }
             }
@@ -1477,8 +1470,12 @@ pub async fn delete_workload(
     Query(query): Query<DeleteWorkloadQuery>,
 ) -> Result<Response, ControlPlaneError> {
     let workload_id = parse_workload_id_path(&workload_id_str)?;
-    let (outcome, volumes) = decide_and_commit_delete(&state, &workload_id, query.volumes).await?;
+    // Read before the commit: nothing after it may turn a committed delete into an error.
     let routes = routes_naming(&state, &workload_id).await?;
+    let (outcome, volumes) = decide_and_commit_delete(&state, &workload_id, query.volumes).await?;
+    if matches!(outcome, DeleteOutcome::Accepted) {
+        wake_after_committed_delete(&state, &workload_id);
+    }
     if wants_ndjson(&headers) {
         let accepted =
             DeleteEvent::Accepted { workload_id: workload_id.to_string(), volumes, routes };
@@ -1498,27 +1495,40 @@ pub async fn delete_workload(
     .into_response())
 }
 
-/// Where the teardown of a workload stands, as the delete stream observes it.
-pub(crate) enum TeardownProgress {
-    /// The head is `Deleting`; these stages are still to finish.
-    Deleting(Vec<TeardownStage>),
-    /// The head is no longer `Deleting`: the completion transaction landed.
-    Finished,
+/// Supersede the open lane and enqueue the teardown evaluation of a delete that has
+/// committed. The delete already happened, so a failure here is logged and not
+/// answered: the 30 s resync pass re-evaluates the target regardless.
+fn wake_after_committed_delete(state: &AppState, workload_id: &WorkloadId) {
+    let woken = supersede_workload_lane(state, workload_id)
+        .and_then(|()| enqueue_workload_lifecycle_eval(state, workload_id));
+    if let Err(error) = woken {
+        tracing::error!(
+            name: "workload.delete.wake_failed",
+            workload = %workload_id,
+            error = ?error,
+        );
+    }
 }
 
-/// The head of `id` and, while it is `Deleting`, `remaining` as describe and
-/// the 409 body read it (`remaining_stages_of`).
-pub(crate) async fn teardown_progress(
+/// Whether the head of `id` is still `Deleting`: one store read, no hydration.
+/// `false` means the completion transaction landed.
+pub(crate) async fn is_deleting(
     state: &AppState,
     id: &WorkloadId,
-) -> Result<TeardownProgress, ControlPlaneError> {
+) -> Result<bool, ControlPlaneError> {
     let Some(read) = read_head(state, id).await? else {
         return Err(undeclared_workload(state, id).await);
     };
-    if !matches!(read.head.phase, LifecyclePhase::Deleting) {
-        return Ok(TeardownProgress::Finished);
-    }
-    Ok(TeardownProgress::Deleting(remaining_stages_of(state, id).await?))
+    Ok(matches!(read.head.phase, LifecyclePhase::Deleting))
+}
+
+/// The stages still to finish, as describe and the 409 body read them
+/// (`remaining_stages_of`): the reconciler's own hydration, so it is the costly read.
+pub(crate) async fn teardown_remaining(
+    state: &AppState,
+    id: &WorkloadId,
+) -> Result<Vec<TeardownStage>, ControlPlaneError> {
+    remaining_stages_of(state, id).await
 }
 
 /// `POST /v1/workloads/{id}/stop` — record a stop intent for a previously-
