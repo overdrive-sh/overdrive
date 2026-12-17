@@ -23,7 +23,7 @@
 //! | `DeleteCommit` / `DeleteSupersede` | **one** `DELETE` call. `DeleteCommit` releases the request's guarded commit; the intent-store wrapper then holds the *return* of the committed transaction (a post-commit park, at the same driven port), so the head has left `Declared` while the handler has not yet reached its lane supersession. `DeleteSupersede` releases that return: the handler supersedes the lane and answers `accepted`. The trace's steps between the two (a launch step, a crash that loses the supersession) interleave exactly as the spec says; no spec change and no production gate |
 //! | `WlPlace` | the convergence loop (`WorkloadLifecycle` places), advanced one injected tick at a time until the next `Pending` row; the row's write is held at the observation port (`GatedObs`, a driven-port wrapper) until this step's ticks |
 //! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the `VmDriver`'s `start` held before its ensure and released / its parked `Vmm::create` released and the VMM's claim taken / the guest's READY through `SimBeaconIo` |
-//! | `WlEnd(a)` / `WorkerEnd(a)` | the convergence loop (stop dispatch, exit observer), advanced until the row reaches the named state |
+//! | `WlEnd(a)` | the convergence loop (stop dispatch, exit observer), advanced until the Running row reads `Terminated` or `Failed`; the model ends the allocation in one step, and production keeps the row Running while the driver stops it, then writes the terminal row |
 //! | `ServiceSync` / `HydratorProgram` / `HydratorPurge` | the convergence loop, advanced until the backend rows / the dataplane port change; the backend row write (`GatedObs`) and the dataplane `update_service` (`GatedDataplane`) are each held until the ticks of the step that owns them |
 //! | `TickEvict` / `TickRelF` / `TickRelVip` / `TickRelVipFail` | the convergence loop, advanced until `F` (`FrontendAddrView`) / the allocator's persisted entries change; the failing write is `ScriptedStore::fail_allocator_deletes` at the intent-store port |
 //! | `ReclaimBegin` .. `ReclaimRemove`, `LvKill` | the convergence loop (`ReclaimWorkloadVolume` through the pool): each step checks its guard in production first (a guard production does not show is `not enabled`, never a silent pass). The Sim's step gate (`SimVolumeBacking::step_reclaim`, user-approved test support, 2026-12-07) parks the one `reclaim` call after each phase: `ReclaimBegin` advances injected ticks until the planner's reclaim is parked after `Begun`, and each later step releases exactly one phase (`release_reclaim_phase`) and waits for the park after the next phase (`ReclaimClaim` → `Claimed`, `ReclaimZero` → `Zeroed`, `ReclaimRelease` → `Released`), then checks the claim the spec names; `ReclaimHeld` releases from `Begun` and the call ends `Err(Held)`; `ReclaimRemove` releases from `Released` and waits for the report to read absent; `LvKill` arms `SimVolumeBacking::fail_next_command` and releases from `Released`, so the removal fails and the volume is left present and inactive |
@@ -38,7 +38,7 @@
 //!
 //! | Variable | Accessor |
 //! |---|---|
-//! | `ph`, `floor` | `IntentStore::get(IntentKey::for_workload_head)` decoded to `WorkloadHead` (`ph` from `phase`, `floor` from `alloc_floor`; no incarnation id exists) |
+//! | `ph`, `floor` | `IntentStore::get(IntentKey::for_workload_head)` decoded to `WorkloadHead` (`ph` from `phase`, `floor` from `alloc_floor + 1`, the model index being the production index plus one, and 1 with no head; no incarnation id exists) |
 //! | declared spec digest (for `vip`) | the revision the head names (`WorkloadRevisionBody`), `spec_digest` of the declared intent |
 //! | `body`, `stopF` | `IntentStore::get` of the declaration and `/stop` keys |
 //! | `row` | `ObservationStore::alloc_status_rows` |
@@ -188,6 +188,10 @@ const MAIN: &str = "wd_conf";
 const MODULE: &str = "workload_deletion";
 /// The conformance main's allocation indices (`NA`).
 const NA: i64 = 4;
+
+/// Real pauses (no injected time) after a delete supersession answers, for its asynchronous
+/// effects to land before the step is projected.
+const SUPERSEDE_PUMPS: usize = 50;
 /// The one workload of the model.
 const WORKLOAD: &str = "wd-w";
 /// The convergence tick cadence the injected clock is advanced by.
@@ -1627,6 +1631,12 @@ impl WdDriver {
             .ok_or_else(|| not_enabled("DeleteSupersede", "the delete has not committed"))?;
         post.release();
         let reply = self.join("DeleteSupersede", held.reply)?;
+        // Production's reaction to the supersession reaches the observation store through the
+        // exit observer after the handler has answered, with no injected tick: let it land before
+        // the step is projected, so the projection never races it.
+        for _ in 0..SUPERSEDE_PUMPS {
+            self.pump();
+        }
         if reply.ok() && reply.body.contains("accepted") {
             Ok(())
         } else {
@@ -1818,19 +1828,8 @@ impl WdDriver {
             "WlEnd",
             (|d: &Self| d.row_is(a, &[AllocState::Running]), "the row is not Running"),
             (
-                |d: &Self| d.row_is(a, &[AllocState::Draining]),
-                "the Deleting branch stops the Running row (Draining)",
-            ),
-        )
-    }
-
-    fn worker_end(&self, a: i64) -> Res {
-        self.advance(
-            "WorkerEnd",
-            (|d: &Self| d.row_is(a, &[AllocState::Draining]), "the row is not Draining"),
-            (
                 |d: &Self| d.row_is(a, &[AllocState::Terminated, AllocState::Failed]),
-                "the worker ends the Draining row",
+                "the Deleting branch stops the Running row and it ends",
             ),
         )
     }
@@ -2167,7 +2166,6 @@ impl Driver for WdDriver {
             VmmSpawn(a: i64) => Self::at(run, n, "VmmSpawn", self.vmm_spawn(a))?,
             GuestReady(a: i64) => Self::at(run, n, "GuestReady", self.guest_ready(a))?,
             WlEnd(a: i64) => Self::at(run, n, "WlEnd", self.wl_end(a))?,
-            WorkerEnd(a: i64) => Self::at(run, n, "WorkerEnd", self.worker_end(a))?,
             ServiceSync => Self::at(run, n, "ServiceSync", self.service_sync())?,
             HydratorProgram => Self::at(run, n, "HydratorProgram", self.hydrator_program())?,
             HydratorPurge => Self::at(run, n, "HydratorPurge", self.hydrator_purge())?,
@@ -2310,7 +2308,7 @@ impl State<WdDriver> for WdState {
             // The head first: every other variable is read only once the head is readable.
             let head = driver.head("project")?;
             let (ph, floor) = match &head {
-                None => (H_NONE, 0),
+                None => (H_NONE, 1),
                 Some(head) => {
                     let phase = match head.phase.as_str() {
                         "declared" => H_DECL,
@@ -2320,9 +2318,10 @@ impl State<WdDriver> for WdState {
                             return Err(StepError::NoPreImage(format!("lifecycle phase {other}")));
                         }
                     };
+                    // The model's allocation index is the production index plus one.
                     let floor = head.alloc_floor.to_string().parse::<i64>().map_err(|error| {
                         StepError::Production(format!("the alloc floor: {error}"))
-                    })?;
+                    })? + 1;
                     (phase, floor)
                 }
             };
@@ -2361,7 +2360,11 @@ impl State<WdDriver> for WdState {
                         match rows.iter().find(|row| row.alloc_id == id).map(|row| row.state) {
                             Some(AllocState::Pending) => 1,
                             Some(AllocState::Running) => 2,
-                            Some(AllocState::Draining) => 3,
+                            Some(AllocState::Draining) => {
+                                return Err(StepError::NoPreImage(format!(
+                                    "allocation {id} is Draining: the model ends an allocation in one step"
+                                )));
+                            }
                             Some(AllocState::Terminated | AllocState::Failed) => 4,
                             Some(other) => {
                                 return Err(StepError::NoPreImage(format!(
@@ -2430,9 +2433,7 @@ impl State<WdDriver> for WdState {
     test = "delete_volume_less_job",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run delete_volume_less_job] step 10 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
 }
@@ -2446,9 +2447,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     test = "delete_service_with_volume",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run delete_service_with_volume] step 14 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
 }
@@ -2491,9 +2490,7 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     test = "redeploy_refused_then_fresh",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run redeploy_refused_then_fresh] step 10 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
 }
@@ -2507,9 +2504,7 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     test = "release_failure_retried_until_free",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run release_failure_retried_until_free] step 12 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
 }
@@ -2522,9 +2517,7 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     test = "stop_racing_delete_conflicts",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run stop_racing_delete_conflicts] step 12 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
 }
@@ -2550,9 +2543,7 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     test = "volume_held_by_draining_vmm_waits",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run volume_held_by_draining_vmm_waits] step 12 WlEnd: the step did not settle within the settle bound: WlEnd: the Deleting branch stops the Running row (Draining) within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
 }
@@ -2564,7 +2555,9 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     main = "wd_conf",
     seed = "1"
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "[run randomized] step 12 WlPlace: the step did not settle within the settle bound: the loop places an allocation within 600 ticks"
+)]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }
