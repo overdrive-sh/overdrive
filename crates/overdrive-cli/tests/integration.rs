@@ -34,7 +34,7 @@ mod integration {
     // guest-network-activation-bound (ADR-0380): a stop or shutdown supersedes a hung guest's
     // waiting activation.
     mod guest_activation_bound;
-    // The end read over a real hypervisor with the exit gate closed (pending Driver::await_end_observed).
+    // The end read over a real hypervisor with the exit gate closed.
     mod guest_end_observed_real_vmm;
     mod node_configuration;
 

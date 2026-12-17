@@ -114,10 +114,11 @@ pub struct SimDriver {
     /// Scripted one-shot park of the next [`Driver::start`] (test support: the
     /// seam that holds a launch between the tick and its outcome).
     next_start_park: Mutex<Option<StartPark>>,
-    /// Per-alloc end level [`Driver::await_end_observed`] reads: raised by the
-    /// scheduled exit of [`SimDriver::inject_exit_after`] once its delay has
-    /// elapsed, independent of the Running-confirmed gate. Shared with the
-    /// spawned emit task. An entry is removed by `stop` and
+    /// Per-alloc end level [`Driver::await_end_observed`] reads: created by
+    /// `start`, raised by the scheduled exit of
+    /// [`SimDriver::inject_exit_after`] once its delay has elapsed,
+    /// independent of the Running-confirmed gate. Shared with the spawned
+    /// emit task. An entry is removed by `stop` and
     /// `release_supervision`, which drops its sender and so resolves any
     /// parked reader (the allocation is no longer held).
     end_levels: Arc<Mutex<HashMap<AllocationId, watch::Sender<bool>>>>,
@@ -420,11 +421,10 @@ impl SimDriver {
             clock.sleep(after).await;
             // The scripted exit is raised: the end level resolves
             // `Driver::await_end_observed`, independent of the gate below.
-            end_levels
-                .lock()
-                .entry(alloc.clone())
-                .or_insert_with(|| watch::channel(false).0)
-                .send_replace(true);
+            // Only a held run has a level; a stopped or released one is gone.
+            if let Some(end) = end_levels.lock().get(&alloc) {
+                end.send_replace(true);
+            }
             // Sim-internal: cooperative yield so a peer task awaiting
             // on the mpsc receiver actually gets scheduled before this
             // task continues. Required because the spawned task and
@@ -583,6 +583,8 @@ impl Driver for SimDriver {
         // receiver was parked into the spawned exit-emit task.
         // Reuse the existing sender so `release_for_exit_emission`
         // fires the SAME oneshot the spawned task is awaiting.
+        // A fresh level per run: a re-started id never inherits a stale `true`.
+        self.end_levels.lock().insert(spec.alloc.clone(), watch::channel(false).0);
         let mut senders = self.gate_senders.lock();
         if !senders.contains_key(&spec.alloc) {
             let (gate_sender, gate_receiver) = oneshot::channel::<()>();
@@ -676,16 +678,11 @@ impl Driver for SimDriver {
     }
 
     async fn await_end_observed(&self, handle: &AllocationHandle) {
-        let mut end = {
-            // Not supervised (never started, stopped, released): resolved.
-            if !self.allocations.lock().contains_key(&handle.alloc) {
-                return;
-            }
-            self.end_levels
-                .lock()
-                .entry(handle.alloc.clone())
-                .or_insert_with(|| watch::channel(false).0)
-                .subscribe()
+        // One lock is both the presence check and the subscribe. No level:
+        // not supervised (never started, stopped, released): resolved.
+        let Some(mut end) = self.end_levels.lock().get(&handle.alloc).map(watch::Sender::subscribe)
+        else {
+            return;
         };
         // `Err` is the sender dropped by `stop` / `release_supervision`.
         let _ended = end.wait_for(|ended| *ended).await;

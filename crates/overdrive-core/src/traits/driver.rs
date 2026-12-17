@@ -794,6 +794,9 @@ pub trait Driver: Send + Sync + 'static {
     /// # Edge cases
     /// - Unknown allocation (never started, or already released): resolves on
     ///   its first poll.
+    /// - Start in progress (claimed, `start` not yet returned): stays
+    ///   unresolved until the end is observed, or resolves if the start fails
+    ///   and the claim is released.
     /// - A driver with no separable end observation (a scripted double):
     ///   resolves when its scripted exit is raised.
     /// - Never errors. Cancel-safe: dropping the future loses nothing. It is

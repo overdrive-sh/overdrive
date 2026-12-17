@@ -86,7 +86,7 @@ tower-service.workspace = true
 quint-connect.workspace = true
 itf.workspace           = true
 anyhow.workspace        = true
-futures.workspace   = true
+futures.workspace       = true
 overdrive-sim.path  = "../overdrive-sim"
 # `test-util`: the paused-clock probe-run numbering tests
 # (`probe_runner/run_numbering_tests.rs`, `#[tokio::test(start_paused = true)]`).

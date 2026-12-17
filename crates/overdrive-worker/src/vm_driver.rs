@@ -1057,8 +1057,10 @@ struct LiveVm {
 /// hand-off to an ending-authoring or reclamation path.
 enum VmSupervision {
     /// Claimed; the boot race is in progress (step 0, before the run
-    /// directory exists).
-    Starting,
+    /// directory exists). Carries the end-level sender that moves into
+    /// [`LiveVm`] on success; a failed start drops it, which resolves a
+    /// parked [`Driver::await_end_observed`] reader.
+    Starting(watch::Sender<bool>),
     /// Running: the claim plus the per-allocation live state.
     Live(LiveVm),
     /// The ending is being authored; the live state has been released.
@@ -1507,7 +1509,7 @@ impl VmDriver {
                     ));
                 }
                 Entry::Vacant(entry) => {
-                    entry.insert(VmSupervision::Starting);
+                    entry.insert(VmSupervision::Starting(watch::channel(false).0));
                 }
             }
         }
@@ -1885,6 +1887,12 @@ impl Driver for VmDriver {
         {
             let mut live = self.live.lock();
             let mut beacon_state = self.beacon_state.lock();
+            // The end level the claim created carries over, so a reader
+            // parked during the boot race keeps watching the same channel.
+            let end = match live.remove(&spec.alloc) {
+                Some(VmSupervision::Starting(end)) => end,
+                _ => watch::channel(false).0,
+            };
             live.insert(
                 spec.alloc.clone(),
                 VmSupervision::Live(LiveVm {
@@ -1898,7 +1906,7 @@ impl Driver for VmDriver {
                     // dialled and the exit watcher is about to spawn — there
                     // is no watcher to gate until then.
                     gate_sender: None,
-                    end: watch::channel(false).0,
+                    end,
                 }),
             );
             drop(live);
@@ -1967,9 +1975,7 @@ impl Driver for VmDriver {
                             live_vm.gate_sender = Some(gate_sender);
                             live_vm.end.clone()
                         } else {
-                            // No `Live` entry to read the level from: nobody can
-                            // observe this one, so a detached sender is the
-                            // honest watcher-side half.
+                            // No `Live` entry: nobody can observe this level.
                             watch::channel(false).0
                         };
                     // If the entry is no longer `Live` (a concurrent stop
@@ -2273,7 +2279,9 @@ impl Driver for VmDriver {
     async fn status(&self, handle: &AllocationHandle) -> Result<AllocationState, DriverError> {
         let live = self.live.lock();
         match live.get(&handle.alloc) {
-            Some(VmSupervision::Starting | VmSupervision::Live(_)) => Ok(AllocationState::Running),
+            Some(VmSupervision::Starting(_) | VmSupervision::Live(_)) => {
+                Ok(AllocationState::Running)
+            }
             Some(VmSupervision::EndingInFlight) | None => {
                 Err(DriverError::NotFound { alloc: handle.alloc.clone() })
             }
@@ -2282,26 +2290,20 @@ impl Driver for VmDriver {
 
     async fn await_end_observed(&self, handle: &AllocationHandle) {
         // `None`: not supervised (the cases `status()` answers `NotFound`) —
-        // resolved. `Some(None)`: the boot race is still running; `start` has
-        // not returned a handle, so there is no workload end to observe yet and
-        // the read stays unresolved (cancel-safe; the caller bounds it).
+        // resolved. A `Starting` claim shares its channel with the `Live`
+        // entry it becomes; a failed start drops it and resolves the reader.
         let held = {
             let live = self.live.lock();
             match live.get(&handle.alloc) {
-                Some(VmSupervision::Live(live_vm)) => Some(Some(live_vm.end.subscribe())),
-                Some(VmSupervision::Starting) => Some(None),
+                Some(VmSupervision::Live(live_vm)) => Some(live_vm.end.subscribe()),
+                Some(VmSupervision::Starting(end)) => Some(end.subscribe()),
                 Some(VmSupervision::EndingInFlight) | None => None,
             }
         };
-        match held {
-            None => {}
-            Some(None) => std::future::pending::<()>().await,
-            // `Err` means every sender dropped: the watcher finished and the
-            // live entry left, so the allocation is no longer held. Either way:
-            // resolved.
-            Some(Some(mut end)) => {
-                let _ended = end.wait_for(|ended| *ended).await;
-            }
+        // `Err` means every sender dropped: the allocation is no longer held.
+        // Either way: resolved.
+        if let Some(mut end) = held {
+            let _ended = end.wait_for(|ended| *ended).await;
         }
     }
 
@@ -2360,7 +2362,7 @@ impl Driver for VmDriver {
                 live_vm.gate_sender.take(),
                 live_vm.control.clone(),
             )),
-            VmSupervision::Starting | VmSupervision::EndingInFlight => None,
+            VmSupervision::Starting(_) | VmSupervision::EndingInFlight => None,
         });
         let Some((beacon, pending_exec, gate_sender, control)) = release else {
             return;
@@ -3186,7 +3188,7 @@ mod tests {
             false,
         );
         let alloc = AllocationId::new("alloc-cleanup-partitions").expect("valid allocation");
-        driver.live.lock().insert(alloc.clone(), VmSupervision::Starting);
+        driver.live.lock().insert(alloc.clone(), VmSupervision::Starting(watch::channel(false).0));
         let scope = CgroupPath::for_alloc(&alloc);
         let master = temp.path().join("master.img");
         std::fs::write(&master, b"master").expect("write master");
@@ -3408,8 +3410,10 @@ mod tests {
         // Starting is still Held for supervision, but an exit watcher may
         // claim only a Live entry carrying its own accepted-session writer.
         let (starting_beacon, starting_witness, _starting_lines) = test_beacon_writer().await;
-        let starting_live =
-            Arc::new(Mutex::new(BTreeMap::from([(alloc.clone(), VmSupervision::Starting)])));
+        let starting_live = Arc::new(Mutex::new(BTreeMap::from([(
+            alloc.clone(),
+            VmSupervision::Starting(watch::channel(false).0),
+        )])));
         let mut starting_guard =
             ClaimGuard::new(alloc.clone(), Arc::clone(&starting_live), starting_witness);
         assert!(starting_guard.try_begin_ending().is_none());
@@ -3417,7 +3421,7 @@ mod tests {
         {
             let starting_map = starting_live.lock();
             assert_eq!(starting_map.len(), 1);
-            assert!(matches!(starting_map.get(&alloc), Some(VmSupervision::Starting)));
+            assert!(matches!(starting_map.get(&alloc), Some(VmSupervision::Starting(_))));
             drop(starting_map);
         }
         drop(starting_beacon);

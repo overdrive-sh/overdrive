@@ -237,7 +237,7 @@ pub struct VmProcess {
 pub const VMM_REAP_BOUND: Duration = Duration::from_secs(5);
 
 /// ADR-0082 §D3 — the boot race's give-up bound, and the bound on the guest
-/// network activation attempt (ADR-0380 C-4). A policy constant, not persisted
+/// network activation attempt. A policy constant, not persisted
 /// and not test-overridable: the slowest measured substrate is 8.7 s (nested
 /// aarch64), plus guest fsck and the three `CONFIG_VSOCKETS=m` module loads;
 /// 30 s is ~3.4x the worst observation.
