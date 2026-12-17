@@ -30,7 +30,34 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30)
+# One run shares ONE ssh connection. A run issues ~25 ssh/rsync invocations
+# (probes, checkout binding, lease holder, rsync, markers, preflight, the
+# started poll, collect); opened separately they look like a port scan to the
+# provider's network protection, which blacklists the client IP. OpenSSH
+# multiplexing (ControlMaster=auto) opens the first connection as a master and
+# runs every later ssh and rsync (`-e "ssh ${SSH_OPTS[*]}"`) as a channel on it.
+#  - ControlPath is short (macOS caps unix socket paths near 104 bytes); %C
+#    hashes local host, remote host, port and user, so concurrent runs from
+#    different worktrees to the same target share one master. Nothing here
+#    assumes per-run connection isolation: a run's state is the remote run
+#    directory and lease, never the TCP connection.
+#  - ControlPersist leaves the master to expire on its own 10 minutes after its
+#    last channel closes. It is deliberately never closed with `ssh -O exit`,
+#    which would kill another run's sessions (its lease holder) on the shared
+#    master.
+#  - The lease holder is multiplexed too. It signals loss through its channel:
+#    when its ssh client exits or dies, the master closes the channel and the
+#    remote holder sees EOF on stdin, exactly as with a dedicated connection. If
+#    the master itself dies (network loss, ServerAliveInterval), every channel
+#    closes, again as a dedicated connection would.
+SSH_OPTS=(
+  -o StrictHostKeyChecking=accept-new
+  -o ServerAliveInterval=30
+  -o ConnectTimeout=15
+  -o ControlMaster=auto
+  -o ControlPath=/tmp/ovd-metal-%C
+  -o ControlPersist=10m
+)
 
 checkout_identity_invalid() {
   printf 'OVERDRIVE_METAL_RUNNER_ERROR error=checkout_identity_invalid\n' >&2
@@ -645,7 +672,7 @@ fi
 log "preflight: ssh to ${TARGET}"
 # ---------------------------------------------------------------------------
 # Fail here with a clear message rather than halfway through an rsync.
-if ! ssh "${SSH_OPTS[@]}" -o ConnectTimeout=10 -o BatchMode=yes \
+if ! ssh "${SSH_OPTS[@]}" -o BatchMode=yes \
         "${TARGET}" 'echo ok' >/dev/null 2>&1; then
   echo "FATAL: cannot ssh to ${TARGET} non-interactively." >&2
   echo >&2
@@ -1223,7 +1250,7 @@ if [ "${RUN_MODE}" -eq 1 ]; then
   else
     printf -v REMOTE_STARTED_QUERY 'bash -lc %q' "${STARTED_QUERY_BODY}"
   fi
-  STARTED_POLL_ATTEMPTS=$(( (METAL_LEASE_TIMEOUT_SECONDS + 5) * 10 ))
+  STARTED_POLL_ATTEMPTS=$(( METAL_LEASE_TIMEOUT_SECONDS + 5 ))
   for _attempt in $(seq 1 "${STARTED_POLL_ATTEMPTS}"); do
     if ssh "${SSH_OPTS[@]}" "${TARGET}" "${REMOTE_STARTED_QUERY}" >/dev/null 2>&1; then
       STARTED=1
@@ -1232,7 +1259,7 @@ if [ "${RUN_MODE}" -eq 1 ]; then
     if ! kill -0 "${LEASE_PID}" 2>/dev/null; then
       break
     fi
-    sleep 0.1
+    sleep 1
   done
   if [ "${STARTED}" -eq 1 ]; then
     printf 'OVERDRIVE_METAL_RUN_STARTED run_id=%s\n' "${RUN_ID}" >&2
