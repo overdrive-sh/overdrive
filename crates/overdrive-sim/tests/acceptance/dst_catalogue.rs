@@ -40,7 +40,6 @@ const TIMELINE_SCENARIOS: [&str; 19] = [
 /// Oracle: the set of canonical names in `Invariant::ALL` equals the 19 timeline scenarios, with
 /// no duplicates. `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "the catalogue must hold exactly the 19 timeline scenarios")]
 fn the_catalogue_holds_exactly_the_nineteen_timeline_scenarios() {
     let held: Vec<&str> = Invariant::ALL.iter().map(|i| i.as_canonical()).collect();
     let held_set: BTreeSet<&str> = held.iter().copied().collect();

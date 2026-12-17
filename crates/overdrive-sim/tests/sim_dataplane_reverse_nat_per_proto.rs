@@ -243,23 +243,6 @@ async fn a_set_with_an_ipv6_backend_is_refused_and_leaves_the_service_unchanged(
     );
 }
 
-/// S-03-B (criterion 8) / S-03-C (criterion 9) — the `ReverseNatLockstep`
-/// invariant passes when the per-proto fan-out is correct (it walks every
-/// service's declared proto and asserts exact set-equality, fail-closed
-/// on both missing and phantom keys). The DST harness runs the negative
-/// arms; here we assert the invariant evaluates Pass under the corrected
-/// per-proto fan-out (the structural guard the negative arms protect).
-#[tokio::test]
-async fn reverse_nat_lockstep_passes_under_per_proto_fan_out() {
-    let result =
-        overdrive_sim::invariants::reverse_nat_lockstep::evaluate_reverse_nat_lockstep().await;
-    assert!(
-        matches!(result.status, overdrive_sim::harness::InvariantStatus::Pass),
-        "ReverseNatLockstep must pass under the per-proto fan-out: {:?}",
-        result.cause
-    );
-}
-
 /// Criterion 15 — sctp boundary: parsing the listener protocol token
 /// `"sctp"` returns `Err(UnknownProto)` so sctp can never produce a
 /// `ServiceFrontend`. Proves the udp-support slice does NOT widen the

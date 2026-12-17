@@ -1,27 +1,19 @@
-//! `ServiceMapHydrator` ESR invariants — Slice 08 (US-08;
-//! ASR-2.2-04).
+//! `ServiceMapHydrator` ESR invariant — Slice 08 (US-08; ASR-2.2-04).
 //!
-//! Two named DST invariants per
-//! `docs/feature/phase-2-xdp-service-map/distill/test-scenarios.md`
-//! S-2.2-26 / S-2.2-27:
+//! [`evaluate_hydrator_eventually_converges`] — eventual: from a cold
+//! start (nothing programmed) for each service shape, repeated reconcile
+//! ticks drive the programmed fingerprint to the desired survivor-set
+//! fingerprint, and once converged no further
+//! `Action::DataplaneUpdateService` is emitted on subsequent ticks given
+//! unchanged inputs (the idempotent steady state, ADR-0393).
 //!
-//! - [`evaluate_hydrator_eventually_converges`] — eventual: from
-//!   a cold start (nothing programmed) for each service shape,
-//!   repeated reconcile ticks drive the programmed fingerprint to
-//!   the desired survivor-set fingerprint.
-//! - [`evaluate_hydrator_idempotent_steady_state`] — always: once
-//!   converged, no further `Action::DataplaneUpdateService` is
-//!   emitted on subsequent ticks given unchanged inputs.
-//!
-//! Both invariants drive the typed `ServiceMapHydrator::reconcile`
+//! The evaluator drives the typed `ServiceMapHydrator::reconcile`
 //! function directly via the `AnyReconciler::ServiceMapHydrator`
-//! dispatch — port-to-port at the domain scope per
-//! `nw-tdd-methodology` Mandate 2 (the reconciler is a pure
+//! dispatch — port-to-port at the domain scope (the reconciler is a pure
 //! function; calling it with typed inputs IS port-to-port).
 //!
-//! Wired into the existing `Invariant` enum's exhaustive match at
-//! `crates/overdrive-sim/src/invariants/mod.rs` as additive variants
-//! `HydratorEventuallyConverges` and `HydratorIdempotentSteadyState`.
+//! Wired into the `Invariant` enum's exhaustive match as
+//! `HydratorEventuallyConverges`.
 
 #![allow(
     clippy::cast_precision_loss,
@@ -66,10 +58,10 @@ use crate::harness::{InvariantResult, InvariantStatus};
 /// convergence (e.g. dispatch ordering by priority).
 const CONVERGENCE_TICK_BUDGET: u32 = 8;
 
-/// Number of idempotent steady-state ticks the always-invariant
-/// asserts. `1` would be brittle — the property is "every
-/// post-convergence tick emits zero actions"; running through
-/// several confirms the steady state holds.
+/// Number of idempotent steady-state ticks asserted after convergence.
+/// `1` would be brittle — the property is "every post-convergence tick
+/// emits zero actions"; running through several confirms the steady
+/// state holds.
 const STEADY_STATE_TICKS: u32 = 5;
 
 /// Drive the eventual-convergence scenario.
@@ -167,7 +159,7 @@ fn drive_one_shape_to_convergence(shape: &ShapeFixture) -> Result<(), String> {
                     shape.max_converge_ticks
                 ));
             }
-            return Ok(());
+            return assert_idempotent_steady_state(&any_reconciler, &state, view, tick_idx + 1);
         }
     }
 
@@ -178,56 +170,20 @@ fn drive_one_shape_to_convergence(shape: &ShapeFixture) -> Result<(), String> {
     ))
 }
 
-/// Drive the idempotent-steady-state scenario.
-///
-/// # Scenario
-///
-/// 1. Construct a converged `ServiceMapHydratorState` directly:
-///    `desired` and `actual` carry matching fingerprints for every
-///    service.
-/// 2. Tick the reconciler `STEADY_STATE_TICKS` times.
-/// 3. Every tick must emit zero actions.
-///
-/// A non-empty action set on any post-convergence tick is a
-/// load-bearing bug — the hydrator would re-dispatch on every tick
-/// forever, saturating the dataplane and the action shim with
-/// no-op writes.
-pub fn evaluate_hydrator_idempotent_steady_state() -> InvariantResult {
-    const NAME: &str = "hydrator-idempotent-steady-state";
-
-    // EACH of the three shapes must emit ZERO actions per tick once
-    // converged (convergence-model.md § 10.2) — the all-mesh
-    // shape must NOT re-emit the empty purge once
-    // the slot is observed empty.
-    for shape in shape_fixtures() {
-        if let Err(reason) = drive_one_shape_steady_state(&shape) {
-            return fail(NAME, format!("shape '{}': {reason}", shape.label));
-        }
-    }
-    pass(NAME)
-}
-
-/// Drive one shape to its converged `actual` (the same programmed-subset
-/// fingerprint the dataplane carries), then tick `STEADY_STATE_TICKS` times
-/// and assert every tick emits zero actions.
-fn drive_one_shape_steady_state(shape: &ShapeFixture) -> Result<(), String> {
-    let any_reconciler =
-        AnyReconciler::ServiceMapHydrator(ServiceMapHydrator::canonical(MESH_SUBNET));
-
-    // Build the converged `actual`: for each service, the fingerprint the
-    // dataplane carries for this shape (nothing for all-mesh, the remote
-    // survivor set for remote-only / mixed).
-    let mut state = shape.state.clone();
-    for (service_id, desired) in &shape.state.desired {
-        let programmed = programmed_subset(desired);
-        if !programmed.is_empty() {
-            state.actual.insert(*service_id, fingerprint(&desired.vip, &programmed));
-        }
-    }
-
-    let mut view = ServiceMapHydratorView::default();
-
-    for tick_idx in 0..STEADY_STATE_TICKS {
+/// Once converged, tick `STEADY_STATE_TICKS` more times over the unchanged
+/// converged state and assert every tick emits zero actions. A non-empty
+/// action set on any post-convergence tick is a load-bearing bug — the
+/// hydrator would re-dispatch on every tick forever, saturating the
+/// dataplane and the action shim with no-op writes. Each of the three
+/// shapes must hold this: the all-mesh shape must NOT re-emit the empty
+/// purge once the slot is observed empty.
+fn assert_idempotent_steady_state(
+    any_reconciler: &AnyReconciler,
+    state: &ServiceMapHydratorState,
+    mut view: ServiceMapHydratorView,
+    first_tick: u32,
+) -> Result<(), String> {
+    for tick_idx in first_tick..first_tick + STEADY_STATE_TICKS {
         let tick = make_tick(tick_idx);
         let (actions, next_view) = any_reconciler.reconcile(
             &AnyState::ServiceMapHydrator(state.clone()),
@@ -390,38 +346,6 @@ fn fail(name: &str, cause: String) -> InvariantResult {
 
 fn cluster_host() -> String {
     NodeId::new("cluster").map_or_else(|_| "cluster".to_owned(), |id| id.to_string())
-}
-
-// ---------------------------------------------------------------------------
-// Compatibility shim — old `assert_*` entry points retained until the
-// harness call sites swap over to the new `evaluate_*` names. The
-// `evaluate_*` shape returns `InvariantResult` directly per the
-// `MaglevDeterministic` precedent; the `assert_*` shape was
-// RED-scaffold-only.
-//
-// Placed BEFORE the `#[cfg(test)]` retry-budget module to satisfy
-// `clippy::items-after-test-module`.
-// ---------------------------------------------------------------------------
-
-/// Compatibility: invoke the eventual-convergence evaluator and
-/// panic on failure. Retained only so the harness's existing
-/// `assert_hydrator_eventually_converges` symbol resolves until the
-/// dispatch arm in `harness.rs` swaps to `evaluate_*`.
-#[doc(hidden)]
-pub fn assert_hydrator_eventually_converges() {
-    let result = evaluate_hydrator_eventually_converges();
-    if matches!(result.status, InvariantStatus::Fail) {
-        panic!("HydratorEventuallyConverges failed: {:?}", result.cause);
-    }
-}
-
-/// Compatibility shim for the always-invariant. See above.
-#[doc(hidden)]
-pub fn assert_hydrator_idempotent_steady_state() {
-    let result = evaluate_hydrator_idempotent_steady_state();
-    if matches!(result.status, InvariantStatus::Fail) {
-        panic!("HydratorIdempotentSteadyState failed: {:?}", result.cause);
-    }
 }
 
 // ---------------------------------------------------------------------------

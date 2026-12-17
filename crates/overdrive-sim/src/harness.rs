@@ -402,9 +402,8 @@ impl Harness {
         cluster: &SimObservationCluster,
     ) -> InvariantResult {
         // The harness guarantees `hosts` is non-empty via `DEFAULT_HOST_COUNT`;
-        // `if let Some` keeps clippy's `expect_used` lint satisfied and
-        // documents the invariant for the reader.
-        let Some(first_host) = hosts.first() else {
+        // the guard documents the invariant for the reader.
+        if hosts.is_empty() {
             return InvariantResult {
                 name: invariant.to_string(),
                 status: InvariantStatus::Fail,
@@ -415,29 +414,9 @@ impl Harness {
                 semantic_digest: crate::TraceDigest::default(),
                 spec_trace: None,
             };
-        };
+        }
 
         match invariant {
-            Invariant::SingleLeader => {
-                // Stubbed 3-host leader election per US-06 Technical
-                // Note 3: the "leader" is host-0 deterministically for
-                // every epoch in Phase 1. Phase 2 replaces this with a
-                // read against the real Raft leader term.
-                let hosts_ids: Vec<NodeId> =
-                    hosts.iter().filter_map(|h| NodeId::new(&h.name).ok()).collect();
-                let leader = hosts_ids.first().cloned();
-                evaluators::evaluate_single_leader_from_topology(&hosts_ids, leader.as_ref())
-            }
-            Invariant::IntentNeverCrossesIntoObservation => {
-                evaluators::evaluate_intent_crossing(
-                    first_host.intent.as_ref(),
-                    first_host.adapters.observation.as_ref(),
-                )
-                .await
-            }
-            Invariant::SnapshotRoundtripBitIdentical => {
-                evaluators::evaluate_snapshot_roundtrip(first_host.intent.as_ref()).await
-            }
             Invariant::SimObservationLwwConverges => {
                 evaluators::evaluate_sim_observation_lww(cluster).await
             }
@@ -456,170 +435,12 @@ impl Harness {
             Invariant::WorkflowExactlyOnceEffectOnResume => {
                 evaluators::evaluate_workflow_exactly_once_effect_on_resume(seed).await
             }
-            Invariant::EntropyDeterminismUnderReseed => {
-                evaluators::evaluate_entropy_determinism(seed)
-            }
-            // Step 04-05 — reconciler-primitive runtime invariants per
-            // ADR-0013 §2 / §8 and whitepaper §18. The harness does not
-            // depend on `overdrive-control-plane` (that would be a
-            // dependency cycle), so each evaluator receives the minimal
-            // state it needs: the count for registry size, an inline
-            // LWW simulation of the broker for collapse, and a
-            // locally-constructed deterministic reconciler for purity.
-            // Production wiring is exercised separately in step 05-05's
-            // walking skeleton.
-            Invariant::AtLeastOneReconcilerRegistered => {
-                evaluators::evaluate_at_least_one_reconciler_registered(
-                    harness_registered_reconcilers(hosts),
-                )
-            }
-            Invariant::DuplicateEvaluationsCollapse => {
-                let (n, counters) = drive_broker_collapse();
-                evaluators::evaluate_duplicate_evaluations_collapse(n, counters)
-            }
-            Invariant::BrokerDrainOrderIsDeterministic => {
-                // Drive the multi-key submit-and-drain sequence twice
-                // with identical inputs and feed both order snapshots
-                // to the evaluator. Two passes is the minimum that can
-                // catch order divergence; if the underlying drain
-                // depends on `HashSet` iteration or any other implicit
-                // state, the two snapshots will differ at some
-                // position and the evaluator returns Fail. See the RCA
-                // at `docs/feature/fix-eval-broker-drain-determinism/`.
-                let (_, _, order_a) = drive_broker_collapse_multi_key();
-                let (_, _, order_b) = drive_broker_collapse_multi_key();
-                evaluators::evaluate_broker_drain_order_is_deterministic(&order_a, &order_b)
-            }
-            Invariant::DispatchRoutingIsNameRestricted => {
-                // Drive the §8 storm-proofing dispatch-routing contract.
-                // The harness mirrors `lib.rs:465-481`'s post-fix shape
-                // (drain_pending → for eval in pending → run_convergence_tick)
-                // without depending on `overdrive-control-plane` (per
-                // ADR-0004 sim/host split). The mirror dispatches each
-                // drained eval against its named reconciler exactly once;
-                // the evaluator asserts the contract holds. See the RCA
-                // at `docs/feature/fix-dst-dispatch-routing-invariant/`.
-                let (submitted, record) = drive_dispatch_routing();
-                evaluators::evaluate_dispatch_routing_is_name_restricted(&submitted, &record)
-            }
-            Invariant::ReconcilerIsPure => {
-                let reconciler = harness_purity_reconciler();
-                // Pull the `TickContext::now` snapshot from the first
-                // host's injected `SimClock` rather than wall-clock.
-                // `first_host` is bound by the outer `let Some(...)`
-                // guard above. Under DST this is seed-deterministic;
-                // the sim crate is `adapter-sim`-class so dst-lint does
-                // not scan it, but pulling from the injected clock
-                // preserves the ADR-0013 §2c "time is input state"
-                // contract even at the harness-evaluator callsite and
-                // matches the shape any future production evaluator
-                // will use.
-                evaluators::evaluate_reconciler_is_pure(
-                    &reconciler,
-                    first_host.adapters.clock.as_ref(),
-                )
-            }
-            Invariant::IntentStoreReturnsCallerBytes => {
-                // ADR-0020 §Enforcement structural-regression guard.
-                // Uses an evaluator-owned tempdir-backed
-                // `LocalIntentStore` rather than the harness's per-host
-                // store so it cannot interact with state other
-                // invariants leave behind.
-                evaluators::evaluate_intent_store_returns_caller_bytes().await
-            }
-            // -------------------------------------------------------------
-            // phase-1-first-workload — slice 3 (US-03) — convergence
-            // invariants. The harness does not yet drive a full runtime
-            // tick loop with a real `WorkloadLifecycle` reconciler against
-            // host-owned IntentStore + ObservationStore (that wiring lives
-            // in `overdrive-control-plane` as of step 02-03 and would
-            // invert the dep graph). At the harness level we therefore
-            // evaluate against a baseline empty observation snapshot —
-            // the invariants are vacuous-pass here, which is the
-            // correct K3 behaviour: "no submissions, no rows" is
-            // self-consistent. End-to-end exercise lives in
-            // `crates/overdrive-control-plane/tests/integration/workload_lifecycle/*`.
-            // -------------------------------------------------------------
-            Invariant::JobScheduledAfterSubmission => {
-                evaluators::evaluate_workload_scheduled_after_submission(&[], &[])
-            }
-            Invariant::DesiredReplicaCountConverges => {
-                evaluators::evaluate_desired_replica_count_converges(&[], &[])
-            }
-            Invariant::NoDoubleScheduling => evaluators::evaluate_no_double_scheduling(&[]),
-            // -------------------------------------------------------------
-            // reconciler-memory-redb step 01-07 — ViewStore DST
-            // invariants per ADR-0035 §6. The evaluators construct
-            // their own `SimViewStore` (and a `ReconcilerRuntime` for
-            // the WriteThroughOrdering case) — the harness-owned
-            // `host` adapters carry no `ViewStore`, and `view_store`
-            // state is per-evaluator (each invariant builds a fresh
-            // store so fixtures cannot leak across runs).
-            // -------------------------------------------------------------
-            Invariant::ViewStoreRoundtripIsLossless => {
-                evaluators::evaluate_view_store_roundtrip_is_lossless(seed).await
-            }
-            Invariant::BulkLoadIsDeterministic => {
-                evaluators::evaluate_bulk_load_is_deterministic().await
-            }
             Invariant::WriteThroughOrdering => evaluators::evaluate_write_through_ordering().await,
-            // phase-2-xdp-service-map Slice 03 (US-03; S-2.2-09).
-            // GREEN of step 03-01 lands the real evaluator body
-            // in `crate::invariants::backend_set_swap_atomic`. The
-            // RED-scaffold body panics when invoked.
-            Invariant::BackendSetSwapAtomic => {
-                crate::invariants::backend_set_swap_atomic::evaluate_backend_set_swap_atomic().await
-            }
-            // phase-2-xdp-service-map Slice 04 (US-04; S-2.2-13 sibling).
-            // GREEN of step 04-03 lands the real evaluator body in
-            // `crate::invariants::maglev_distribution`. Sibling to the
-            // disruption-bound proptest at
-            // `crates/overdrive-sim/tests/integration/maglev_churn.rs`.
-            Invariant::MaglevDistributionEven => {
-                crate::invariants::maglev_distribution::evaluate_maglev_distribution_even()
-            }
-            // phase-2-xdp-service-map Slice 04 (US-04; S-2.2-14 sibling).
-            // GREEN of step 04-05 lands the real evaluator body in
-            // `crate::invariants::maglev_deterministic`. Sibling to
-            // `MaglevDistributionEven` — both ride on the same pure
-            // `maglev::generate` function.
-            Invariant::MaglevDeterministic => {
-                crate::invariants::maglev_deterministic::evaluate_maglev_deterministic()
-            }
-            // phase-2-xdp-service-map Slice 05 (US-05; S-2.2-20).
-            // GREEN of step 05-01 lands the real evaluator body in
-            // `crate::invariants::reverse_nat_lockstep`. The
-            // RED-scaffold body panics when invoked.
-            Invariant::ReverseNatLockstep => {
-                crate::invariants::reverse_nat_lockstep::evaluate_reverse_nat_lockstep().await
-            }
-            // phase-2-xdp-service-map Slice 06 (US-06; S-2.2-22
-            // sibling). GREEN of step 12-01 lands the real evaluator
-            // body in `crate::invariants::sanity_checks_fire`. Sibling
-            // to the Tier 3 mixed-batch test at
-            // `crates/overdrive-dataplane/tests/integration/sanity_mixed_batch.rs`.
-            Invariant::SanityChecksFireBeforeServiceMap => {
-                crate::invariants::sanity_checks_fire::evaluate_sanity_checks_fire_before_service_map().await
-            }
-            // phase-2-xdp-service-map DISTILL — RED scaffolds per
-            // `docs/feature/phase-2-xdp-service-map/distill/wave-decisions.md`
-            // DWD-4. Bodies panic when invoked. DELIVER's Slice 08
-            // wires real evaluators via
-            // `crate::invariants::service_map_hydrator::*` and
-            // returns `InvariantResult` from real fixtures.
-            // phase-2-xdp-service-map Slice 08 (US-08; ASR-2.2-04).
-            // GREEN of step 08-02 lands the real evaluator bodies in
-            // `crate::invariants::service_map_hydrator`. Both ESR
-            // invariants drive the typed `ServiceMapHydrator::reconcile`
-            // function directly via `AnyReconciler::ServiceMapHydrator`
-            // dispatch; no I/O, no async — matches `MaglevDeterministic`
-            // shape.
+            // phase-2-xdp-service-map Slice 08 (US-08; ASR-2.2-04). Drives the
+            // typed `ServiceMapHydrator::reconcile` function directly via
+            // `AnyReconciler::ServiceMapHydrator` dispatch; no I/O, no async.
             Invariant::HydratorEventuallyConverges => {
                 crate::invariants::service_map_hydrator::evaluate_hydrator_eventually_converges()
-            }
-            Invariant::HydratorIdempotentSteadyState => {
-                crate::invariants::service_map_hydrator::evaluate_hydrator_idempotent_steady_state(
-                )
             }
             // fix-exit-observer-running-gate step 01-05 (Solution 4).
             // Drives the live action_shim + exit_observer + SimDriver
@@ -657,20 +478,6 @@ impl Harness {
                 crate::invariants::workload_gc_absent_intent::evaluate_resubmit_after_gc_creates_fresh_alloc()
                     .await
             }
-            // workflow-result-error-model step 02-01 (ADR-0065 §3, D3) —
-            // GREEN. Drives an always-failing `AlwaysExplicitFailure` workflow
-            // (body returns `Err(TerminalError::explicit)`) through the real
-            // `WorkflowEngine` + `SimJournalStore` and asserts the engine
-            // projects the body's `Err` to `WorkflowStatus::Failed { terminal }`
-            // carrying the authored kind + detail, AND that the SAME status
-            // round-trips byte-equal through BOTH the durable journal
-            // `Terminal { status }` and the observable `WorkflowTerminal {
-            // status }` obs row (D3 lossless projection). Now in
-            // `Invariant::ALL` (wired in `crate::invariants::mod`), so
-            // `cargo dst` dispatches it on every run.
-            Invariant::WorkflowTerminalStatusProjection => {
-                evaluators::evaluate_workflow_terminal_status_projection(seed).await
-            }
             // workflow-result-error-model step 04-02 (ADR-0065 §D4) — the DST
             // counterpart to NEW-5 (`workflow_budget_exhaustion_mints_terminal`).
             // Drives an always-transient workflow (a `ctx.run` step
@@ -683,17 +490,6 @@ impl Harness {
             // (D4). Authored GREEN directly (the retry loop landed in 04-01).
             Invariant::WorkflowBudgetExhaustionMintsTerminal => {
                 evaluators::evaluate_workflow_budget_exhaustion_mints_terminal(seed).await
-            }
-            // workflow-result-error-model ADR-0065 Amendment (2026-06-07)
-            // Gap 1 — the DST counterpart to the step-terminal short-circuit
-            // acceptance. Drives a workflow whose `ctx.run` step resolves to
-            // `Err(StepError::Terminal)` through the real `WorkflowEngine` +
-            // `SimJournalStore` and asserts the engine projects `Failed {
-            // Explicit }` with NO `RetryAttempted` (terminal is never
-            // re-driven). Authored GREEN directly (the `StepError` union's
-            // terminal arm landed in the same diff).
-            Invariant::WorkflowStepTerminalShortCircuits => {
-                evaluators::evaluate_workflow_step_terminal_short_circuits(seed).await
             }
             // workflow-result-error-model ADR-0065 Amendment (2026-06-07)
             // Gap 2 — the DST counterpart to the per-step-policy acceptance.
@@ -721,38 +517,10 @@ impl Harness {
             Invariant::SvidRunningSetHoldsValidSvid => {
                 crate::invariants::svid_running_set::evaluate_running_set_holds_valid_svid().await
             }
-            // microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7,
-            // brief.md §105a.11, GH #42) — the four `VmReclamation` ESR
-            // invariants. Each evaluator drives the pure
-            // `plan_reclamation` reconciler directly against a REAL
-            // `SimVmHostState` for the host half of `VmReclamationState`;
-            // the supervision half is constructed in-fixture (no Sim-side
-            // `Driver` counterpart exists yet — see the module doc in
-            // `crate::invariants::vm_reclamation`). Single-node,
-            // in-memory — `hosts` / `cluster` unused, matching
-            // `SvidRunningSetHoldsValidSvid` immediately above.
-            Invariant::SupervisedVmSurvivesEveryTick => {
-                crate::invariants::vm_reclamation::evaluate_supervised_vm_survives_every_tick()
-                    .await
-            }
-            Invariant::VmReclamationIdempotentSteadyState => {
-                crate::invariants::vm_reclamation::evaluate_vm_reclamation_idempotent_steady_state()
-                    .await
-            }
             Invariant::VmReclamationConverges => {
                 crate::invariants::vm_reclamation::evaluate_vm_reclamation_converges().await
             }
-            Invariant::EndingInFlightIsNeverReclaimed => {
-                crate::invariants::vm_reclamation::evaluate_ending_in_flight_is_never_reclaimed()
-            }
-            // no-host-ip-backend-fallback (ADR-0276).
-            Invariant::ServiceBackendKeysAreDisjoint => {
-                crate::invariants::service_backend_keys_disjoint::evaluate_service_backend_keys_are_disjoint()
-                    .await
-            }
-            // public-ingress-gateway (ADR-0222): reachable only through
-            // `Harness::only(..)`; neither variant is in `Invariant::ALL` until the
-            // pending activation key `gateway-application-invariants`.
+            // public-ingress-gateway (ADR-0222).
             Invariant::GatewayApplicationGenerationLifecycleIsSafe => {
                 crate::invariants::gateway_application::evaluate_generation_lifecycle_is_safe(seed)
                     .await
@@ -760,9 +528,7 @@ impl Harness {
             Invariant::GatewayApplicationShutdownConverges => {
                 crate::invariants::gateway_application::evaluate_shutdown_converges(seed).await
             }
-            // node-local-persistent-volume (GH #348): reachable only through
-            // `Harness::only(..)`; none of the three is in `Invariant::ALL` until
-            // the volume launch path and `SimVolumeBacking` land.
+            // node-local-persistent-volume (GH #348).
             Invariant::VolumeSingleWriter => {
                 crate::invariants::volume_launch::evaluate_single_writer(seed).await
             }
@@ -775,186 +541,6 @@ impl Harness {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Step 04-05 — in-harness fixtures for the three reconciler invariants
-// ---------------------------------------------------------------------------
-
-/// How many reconcilers the harness treats as "registered" for the
-/// `AtLeastOneReconcilerRegistered` evaluator. Matches the Phase 1
-/// production boot path in `overdrive-control-plane::run_server_with_obs`,
-/// which registers `noop-heartbeat` before the server starts. Taking
-/// `_hosts` as input pins the evaluator to per-run state rather than a
-/// free constant — a future regression that drops registration still
-/// has somewhere observable to manifest.
-const fn harness_registered_reconcilers(_hosts: &[Host]) -> usize {
-    // Phase 1 boot always registers `noop-heartbeat`. Future phases
-    // that add more reconcilers will grow this count. A zero return
-    // would make the invariant fail, which is the intended behaviour.
-    1
-}
-
-/// Drive the broker-collapse sequence described by ADR-0013 §8 in
-/// isolation: submit `N ≥ 3` evaluations at the same `(ReconcilerName,
-/// TargetResource)` key, drain once, and return the observed counters.
-///
-/// Uses the real `EvaluationBroker` from `overdrive-core` — the broker
-/// is pure logic over core types with no I/O, so the sim crate imports
-/// it directly. The contract the evaluator checks — `dispatched == 1`,
-/// `cancelled == n - 1`, `queued == 0` — is asserted against the real
-/// broker's `counters()` snapshot.
-#[allow(clippy::expect_used)] // `ReconcilerName::new` / `TargetResource::new` are total on literals.
-fn drive_broker_collapse() -> (u64, evaluators::BrokerCountersSnapshot) {
-    use overdrive_core::eval_broker::{Evaluation, EvaluationBroker, EvaluationEligibility};
-    use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
-
-    const N: u64 = 3;
-
-    let reconciler =
-        ReconcilerName::new("noop-heartbeat").expect("noop-heartbeat is a valid ReconcilerName");
-    let target = TargetResource::new("workload/payments")
-        .expect("workload/payments is a valid TargetResource");
-
-    let mut broker = EvaluationBroker::new();
-    for _ in 0..N {
-        broker.submit(
-            Evaluation { reconciler: reconciler.clone(), target: target.clone() },
-            Instant::now(),
-            EvaluationEligibility::Immediate,
-        );
-    }
-    let _ = broker.drain_pending(
-        usize::MAX,
-        &std::collections::BTreeSet::new(),
-        Instant::now(),
-        overdrive_core::UnixInstant::from_unix_duration(std::time::Duration::ZERO),
-    );
-
-    (N, broker.counters())
-}
-
-/// Drive the broker-collapse sequence across **two distinct keys** with
-/// interleaved submits, drain once, and return the observed counters
-/// plus the drain-order snapshot.
-///
-/// Multi-key sibling of [`drive_broker_collapse`]. Uses the real
-/// `EvaluationBroker` from `overdrive-core` — the broker's
-/// `BTreeMap`-backed `drain_pending` yields deterministic ascending
-/// key order, which is exactly what the
-/// `BrokerDrainOrderIsDeterministic` evaluator asserts.
-///
-/// ## Submit pattern
-///
-/// Two keys (`K1 = ("noop-heartbeat", "workload/payments")` and
-/// `K2 = ("noop-heartbeat", "workload/frontend")`), `N = 3` submits per key,
-/// strictly interleaved as `[K1, K2, K1, K2, K1, K2]`. After all six
-/// submits land, drain once.
-///
-/// ## Expected snapshot
-///
-/// - `dispatched = 2` — two distinct keys remain in `pending` at drain
-///   time, so drain emits one invocation per key.
-/// - `cancelled = 4` — each key was submitted N times; the first submit
-///   per key occupies `pending`, every subsequent same-key submit
-///   evicts the prior version into the cancelable count. With N=3 and
-///   2 keys: `2 * (N - 1) = 4`.
-/// - `queued = 0` — drain emptied `pending`.
-#[allow(clippy::expect_used)] // `ReconcilerName::new` / `TargetResource::new` are total on literals.
-fn drive_broker_collapse_multi_key()
--> (u64, evaluators::BrokerCountersSnapshot, evaluators::BrokerDrainOrderSnapshot) {
-    use overdrive_core::eval_broker::{Evaluation, EvaluationBroker, EvaluationEligibility};
-    use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
-
-    const N: u64 = 3;
-
-    let reconciler =
-        ReconcilerName::new("noop-heartbeat").expect("noop-heartbeat is a valid ReconcilerName");
-    let target_a = TargetResource::new("workload/payments")
-        .expect("workload/payments is a valid TargetResource");
-    let target_b = TargetResource::new("workload/frontend")
-        .expect("workload/frontend is a valid TargetResource");
-
-    let mut broker = EvaluationBroker::new();
-    for _ in 0..N {
-        broker.submit(
-            Evaluation { reconciler: reconciler.clone(), target: target_a.clone() },
-            Instant::now(),
-            EvaluationEligibility::Immediate,
-        );
-        broker.submit(
-            Evaluation { reconciler: reconciler.clone(), target: target_b.clone() },
-            Instant::now(),
-            EvaluationEligibility::Immediate,
-        );
-    }
-    let drained = broker.drain_pending(
-        usize::MAX,
-        &std::collections::BTreeSet::new(),
-        Instant::now(),
-        overdrive_core::UnixInstant::from_unix_duration(std::time::Duration::ZERO),
-    );
-    let dispatched_order: Vec<(ReconcilerName, TargetResource)> =
-        drained.into_iter().map(|(e, _)| (e.reconciler, e.target)).collect();
-
-    (N, broker.counters(), evaluators::BrokerDrainOrderSnapshot { dispatched_order })
-}
-
-/// Drive the dispatch path for the `DispatchRoutingIsNameRestricted`
-/// invariant.
-///
-/// Mirrors `lib.rs:465-481`'s post-fix shape (`drain_pending` → for eval
-/// in pending → `run_convergence_tick`) without depending on
-/// `overdrive-control-plane` (per ADR-0004 sim/host split). Submits a
-/// fixed set of evals naming `workload-lifecycle` against distinct targets,
-/// drains, and records each dispatch as a `(reconciler, target)` tuple.
-/// The recorded dispatcher honours the §8 contract: each drained eval
-/// dispatches exactly one (R, T) where R is the eval's named reconciler.
-///
-/// The mirror's role is the SAT-side witness that the contract is
-/// satisfiable on a clean run — exactly as `drive_broker_collapse`
-/// proves the broker's collapse invariant is satisfiable. Production
-/// code coverage for dispatch routing remains the acceptance test at
-/// `runtime_convergence_loop.rs:209-309`
-/// (`eval_dispatch_runs_only_the_named_reconciler`, commit `e6f5e5e`)
-/// plus this DST harness pass — jointly closing the §8 storm-proofing
-/// contract at unit and DST tiers.
-#[allow(clippy::expect_used)] // `ReconcilerName::new` / `TargetResource::new` are total on literals.
-fn drive_dispatch_routing() -> (Vec<evaluators::Evaluation>, evaluators::DispatchRecord) {
-    use overdrive_core::eval_broker::Evaluation;
-    use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
-
-    let r_jl = ReconcilerName::new("workload-lifecycle")
-        .expect("workload-lifecycle is a valid ReconcilerName");
-    let t_a = TargetResource::new("workload/payments")
-        .expect("workload/payments is a valid TargetResource");
-    let t_b = TargetResource::new("workload/frontend")
-        .expect("workload/frontend is a valid TargetResource");
-
-    let submitted = vec![
-        Evaluation { reconciler: r_jl.clone(), target: t_a },
-        Evaluation { reconciler: r_jl, target: t_b },
-    ];
-
-    // Mirrored dispatcher: for each drained eval, dispatch the named
-    // reconciler against the named target — single dispatch per drained
-    // eval, named by the Evaluation. A registry-iteration regression
-    // would manifest here as multiple entries per drained eval naming
-    // reconcilers other than the submitted one; the evaluator's
-    // smoking-gun branch would catch it.
-    let mut dispatched: Vec<(ReconcilerName, TargetResource)> = Vec::new();
-    for eval in &submitted {
-        dispatched.push((eval.reconciler.clone(), eval.target.clone()));
-    }
-
-    (submitted, evaluators::DispatchRecord { dispatched })
-}
-
-/// Construct the reconciler the harness twin-invokes for the
-/// `ReconcilerIsPure` invariant.
-fn harness_purity_reconciler() -> overdrive_reconcilers::AnyReconciler {
-    use overdrive_reconcilers::{AnyReconciler, NoopHeartbeat};
-    AnyReconciler::NoopHeartbeat(NoopHeartbeat::canonical())
 }
 
 /// Build a `SimObservationCluster` mirroring the harness's host set.
@@ -1008,7 +594,7 @@ mod tests {
             invariants: Vec::new(),
             wall_clock: Duration::ZERO,
             failures: vec![Failure {
-                invariant: "single-leader".to_owned(),
+                invariant: "sim-observation-lww-converges".to_owned(),
                 tick: 1,
                 host: "host-0".to_owned(),
                 cause: "boom".to_owned(),
@@ -1027,9 +613,9 @@ mod tests {
 
     #[test]
     fn only_catalogue_is_the_single_requested_invariant() {
-        let h = Harness::new().only(Invariant::SingleLeader);
+        let h = Harness::new().only(Invariant::SimObservationLwwConverges);
         let cat = h.catalogue();
-        assert_eq!(cat, vec![Invariant::SingleLeader]);
+        assert_eq!(cat, vec![Invariant::SimObservationLwwConverges]);
     }
 
     // Phase 01-05 (closes #174) GREEN: the three
@@ -1061,11 +647,11 @@ mod tests {
     #[test]
     fn run_with_only_produces_one_invariant_result() {
         let report = Harness::new()
-            .only(Invariant::EntropyDeterminismUnderReseed)
+            .only(Invariant::SimObservationLwwConverges)
             .run(7)
             .expect("harness must compose");
         assert_eq!(report.invariants.len(), 1);
-        assert_eq!(report.invariants[0].name, "entropy-determinism-under-reseed");
+        assert_eq!(report.invariants[0].name, "sim-observation-lww-converges");
         assert_eq!(report.invariants[0].status, InvariantStatus::Pass);
     }
 
@@ -1078,40 +664,13 @@ mod tests {
     }
 
     #[test]
-    fn drive_broker_collapse_multi_key_returns_expected_snapshot() {
-        // Pins the counter snapshot for the multi-key drain driver.
-        // Two distinct keys, N=3 submits each, interleaved → drain
-        // should leave dispatched=2 (one per key still in pending),
-        // cancelled=4 (each key superseded N-1=2 times), queued=0
-        // (drain emptied pending). Step 01-04 prerequisite for the
-        // BrokerDrainOrderIsDeterministic invariant in step 01-05.
-        //
-        // The driver's return tuple was extended additively in 01-05
-        // to also yield a `BrokerDrainOrderSnapshot` for the new
-        // invariant; this test continues to pin the counters and now
-        // also asserts the order snapshot is non-empty (the order
-        // contract itself is exercised by the evaluator unit test).
-        let (per_key_n, counters, order) = drive_broker_collapse_multi_key();
-        assert_eq!(per_key_n, 3);
-        assert_eq!(
-            counters,
-            evaluators::BrokerCountersSnapshot { queued: 0, cancelled: 4, dispatched: 2 }
-        );
-        assert_eq!(
-            order.dispatched_order.len(),
-            2,
-            "drain order must hold exactly the two distinct keys after dedup"
-        );
-    }
-
-    #[test]
     fn evaluator_failure_produces_a_corresponding_failure_entry() {
         // Synthesise a hand-crafted failure via a custom evaluation path.
         // The real evaluator always returns Pass in Phase 1, so we test
         // the `if result.status == Fail` branch by constructing a
         // RunReport directly.
         let fail = Failure {
-            invariant: "single-leader".to_owned(),
+            invariant: "sim-observation-lww-converges".to_owned(),
             tick: 42,
             host: "host-1".to_owned(),
             cause: "synthetic".to_owned(),
@@ -1119,7 +678,7 @@ mod tests {
         let report = RunReport {
             seed: 1,
             invariants: vec![InvariantResult {
-                name: "single-leader".to_owned(),
+                name: "sim-observation-lww-converges".to_owned(),
                 status: InvariantStatus::Fail,
                 tick: 42,
                 host: "host-1".to_owned(),

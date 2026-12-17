@@ -5,14 +5,9 @@
 //! `target/dst/summary.json`. `Display` emits kebab-case, lowercase;
 //! [`FromStr`] accepts any ASCII-case spelling of a canonical name. A name
 //! printed by the harness MUST round-trip losslessly through
-//! `FromStr → Display` — the proptest in
-//! `crates/overdrive-sim/tests/invariant_roundtrip.rs` enforces that.
+//! `FromStr → Display`.
 //!
-//! Phase 1 ships the catalogue definition and canonical-name machinery.
-//! The invariant *evaluators* — the code that decides whether an
-//! invariant holds in a given run — land in step 06-02. Every name in
-//! this enum is already known to `cargo dst`, so CI wiring and
-//! artifact shape are stable even before the evaluators exist.
+//! The catalogue holds only the timeline scenarios (ADR-0393).
 
 #![allow(clippy::missing_errors_doc)]
 
@@ -122,56 +117,15 @@ pub(crate) fn tcp_frontend(vip: std::net::Ipv4Addr) -> overdrive_core::dataplane
 }
 
 pub mod evaluators;
-// phase-2-xdp-service-map Slice 03 (US-03; S-2.2-09). The
-// `BackendSetSwapAtomic` invariant pins the SimDataplane's
-// `update_service` to a single mutex-guarded reassignment so
-// observers see either the pre- or post-swap backend set,
-// never a torn state. Mirrors the production `EbpfDataplane`'s
-// atomic HASH_OF_MAPS outer-map swap.
-pub mod backend_set_swap_atomic;
-// no-host-ip-backend-fallback (ADR-0276): no BackendKey is shared by two Services.
-pub mod service_backend_keys_disjoint;
-// phase-2-xdp-service-map Slice 04 (US-04; S-2.2-13 sibling).
-// The `MaglevDistributionEven` invariant pins the steady-state
-// distribution property of `maglev::generate` — under equal
-// weights, every backend occupies its expected share ±5 %. The
-// disruption-bound proptest at `tests/integration/maglev_churn.rs`
-// pins the churn property; this invariant pins the distribution
-// property, both ride on the same pure function.
-pub mod maglev_distribution;
-// phase-2-xdp-service-map Slice 04 (US-04; S-2.2-14 sibling).
-// The `MaglevDeterministic` invariant pins the K3 twin-run identity
-// property of `maglev::generate` — two calls with identical inputs
-// return bit-identical `Vec<BackendId>` outputs. Sibling to
-// `MaglevDistributionEven`: that invariant pins the steady-state
-// distribution property, this one pins the determinism property.
-pub mod maglev_deterministic;
 // netns-density-295 S-ND295-13 — production-composed boot ordering over the
 // same injected SimVmHostState and the actual shared-owner sweep port call.
 pub mod netns_density_boot_order;
 // guest-network-activation-bound (ADR-0380) — seeded progress, no-spin and
 // no-lost-wake evidence over the production shim and the sim owner.
 pub mod guest_activation_bound;
-// phase-2-xdp-service-map Slice 05 (US-05; S-2.2-20). The
-// `ReverseNatLockstep` invariant pins the lockstep contract between
-// `SimDataplane.services` and `SimDataplane.reverse_nat`: every
-// forward-path service backend has a matching `REVERSE_NAT` entry
-// pointing back to the original VIP, written/removed under one
-// mutex acquisition. Mirrors the production `EbpfDataplane`'s
-// `REVERSE_NAT_MAP` lockstep contract.
-pub mod reverse_nat_lockstep;
-// phase-2-xdp-service-map Slice 06 (US-06; S-2.2-22 sibling). The
-// `SanityChecksFireBeforeServiceMap` invariant pins the kernel-side
-// contract that every sanity-rule-violating packet produces
-// `XDP_DROP` (slot `MalformedHeader` increments) AND short-circuits
-// before SERVICE_MAP lookup. Sibling to the Tier 3 mixed-batch test
-// at `crates/overdrive-dataplane/tests/integration/sanity_mixed_batch.rs`.
-pub mod sanity_checks_fire;
-// phase-2-xdp-service-map DISTILL — RED scaffolds per
-// `docs/feature/phase-2-xdp-service-map/distill/wave-decisions.md`
-// DWD-4. Hosts `assert_hydrator_eventually_converges` +
-// `assert_hydrator_idempotent_steady_state` (both panic until DELIVER
-// fills them per Slice 08).
+// phase-2-xdp-service-map Slice 08 (ADR-0042). Hosts the
+// `HydratorEventuallyConverges` evaluator, which also asserts the
+// idempotent steady state after convergence.
 pub mod service_map_hydrator;
 // fix-exit-observer-running-gate step 01-05 (Solution 4). The
 // `ExitEventObservableOutcome` invariant pins the post-condition
@@ -251,14 +205,6 @@ pub mod volume_launch;
 /// against this enum via [`FromStr`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Invariant {
-    /// At most one leader across the Raft cluster at any simulated tick.
-    SingleLeader,
-    /// No row in any `ObservationStore` carries intent-class data, and
-    /// no key in any `IntentStore` carries observation-class data.
-    IntentNeverCrossesIntoObservation,
-    /// `IntentStore::export_snapshot` → `bootstrap_from` →
-    /// `export_snapshot` is byte-identical.
-    SnapshotRoundtripBitIdentical,
     /// LWW convergence across a `SimObservationStore` cluster under
     /// arbitrary seeded delivery orders reaches the same row set on
     /// every peer.
@@ -276,86 +222,6 @@ pub enum Invariant {
     /// (`assert_eventually!(is_terminal)`, bounded progress). The evaluator
     /// body lives in `crate::invariants::evaluators`.
     ReplayEquivalenceProvisionRecord,
-    /// `SimEntropy` seeded with the same `u64` twice produces the same
-    /// draw sequence — the twin-run identity property.
-    EntropyDeterminismUnderReseed,
-    /// SCAFFOLD: true — phase-1-control-plane-core DISTILL per ADR-0013.
-    /// At least one reconciler is registered with the runtime after
-    /// boot; the registry is never empty. The evaluator body panics
-    /// until DELIVER wires the control-plane runtime into the harness.
-    AtLeastOneReconcilerRegistered,
-    /// SCAFFOLD: true — phase-1-control-plane-core DISTILL per ADR-0013.
-    /// N (≥3) concurrent evaluations at the same `(ReconcilerName,
-    /// TargetResource)` key collapse to exactly one dispatched
-    /// invocation and `N - 1` cancellations. The evaluator body panics
-    /// until DELIVER ships the broker.
-    DuplicateEvaluationsCollapse,
-    /// Two drain passes against identical submit sequences produce
-    /// element-equal `dispatched_order` vecs at every position. Closes
-    /// `docs/feature/fix-eval-broker-drain-determinism` RCA — the
-    /// broker's drain order MUST be deterministic, not dependent on
-    /// `HashSet` iteration order or other implicit state. Sibling to
-    /// `DuplicateEvaluationsCollapse`: that invariant pins counters,
-    /// this one pins ordering.
-    BrokerDrainOrderIsDeterministic,
-    /// SCAFFOLD: true — phase-1-control-plane-core DISTILL per ADR-0013.
-    /// Twin invocation of a reconciler's `reconcile` with identical
-    /// inputs produces bit-identical `Vec<Action>` outputs. The
-    /// evaluator body panics until DELIVER wires the noop-heartbeat
-    /// reconciler into the harness.
-    ReconcilerIsPure,
-    /// phase-1-control-plane-core / fix-eval-reconciler-discarded follow-up.
-    /// For any drained `Evaluation { reconciler: R, target: T }`, exactly
-    /// one reconciler — R — runs through the dispatch path against T per
-    /// tick. The DST-tier peer of the unit/acceptance pin at
-    /// `crates/overdrive-control-plane/tests/acceptance/runtime_convergence_loop.rs::eval_dispatch_runs_only_the_named_reconciler`
-    /// (commit `e6f5e5e`). Closes the §8 storm-proofing dispatch-routing
-    /// contract end-to-end. Sibling to `DuplicateEvaluationsCollapse`:
-    /// that invariant pins broker-side entry collapse, this one pins
-    /// dispatcher-side routing.
-    DispatchRoutingIsNameRestricted,
-    /// `IntentStore::put(k, v)` followed by `IntentStore::get(k)`
-    /// returns `Some(v)` byte-for-byte — no framing, no prefix, no
-    /// transformation. Closes ADR-0020 §Enforcement: the structural-
-    /// regression guard against re-introducing inline row encoding
-    /// in `LocalIntentStore`.
-    IntentStoreReturnsCallerBytes,
-    /// phase-1-first-workload (slice 3, US-03) — eventually invariant.
-    /// For every submitted Job, an `AllocStatusRow{state: Running}`
-    /// exists within budget N ticks. The harness drives the
-    /// convergence loop forward N ticks and inspects the
-    /// `ObservationStore` for at least one `Running` row per
-    /// submitted job. Lives in
-    /// `crates/overdrive-sim/src/invariants/evaluators.rs` per the
-    /// existing single-file evaluator pattern.
-    JobScheduledAfterSubmission,
-    /// phase-1-first-workload (slice 3, US-03) — eventually invariant.
-    /// `count(state == Running) == job.replicas` per submitted job.
-    /// Vacuous-pass at N=1 (a 1-replica job has at most one Running
-    /// row), but the evaluator still has to walk the rows and tally
-    /// per job to catch the failure mode where a Running row leaks
-    /// across jobs.
-    DesiredReplicaCountConverges,
-    /// phase-1-first-workload (slice 3, US-03) — always invariant.
-    /// Each `alloc_id` agrees on a single `node_id` across the
-    /// `alloc_status` snapshot. Two rows for the same `alloc_id`
-    /// pinned to different nodes is a double-scheduling violation.
-    NoDoubleScheduling,
-    /// reconciler-memory-redb step 01-07 — always invariant.
-    /// For arbitrary `View` values, `ViewStore::write_through` followed
-    /// by `ViewStore::bulk_load` returns byte-equal values. proptest-
-    /// backed; covers `WorkloadLifecycleView` (the only meaningful production
-    /// View today) and `()` (the unit-View case used by `NoopHeartbeat`).
-    /// Catches CBOR encode/decode regressions, ciborium-version skew,
-    /// and serde-derive oversights per ADR-0035 §6.
-    ViewStoreRoundtripIsLossless,
-    /// reconciler-memory-redb step 01-07 — always invariant.
-    /// Two `bulk_load` calls against the same backing store produce
-    /// `PartialEq`-equal `BTreeMap` results. Catches iteration-order
-    /// regressions in the `BTreeMap`-backed `SimViewStore` storage —
-    /// any future mutation that swaps `BTreeMap` for `HashMap` or
-    /// otherwise destabilises iteration order would surface here.
-    BulkLoadIsDeterministic,
     /// reconciler-memory-redb step 01-07 — always invariant.
     /// Under `SimViewStore::inject_fsync_failure`, the runtime's
     /// in-memory `BTreeMap` visible through
@@ -368,64 +234,6 @@ pub enum Invariant {
     /// inverse ordering at PR time.
     WriteThroughOrdering,
 
-    /// phase-2-xdp-service-map Slice 03 (US-03; S-2.2-09) — always
-    /// invariant. Every observation of
-    /// `SimDataplane.services[service]` made concurrent with an
-    /// `update_service` call sees either the pre-swap backend set or
-    /// the post-swap backend set — never a torn / mixed state. DST
-    /// mirror of the production `EbpfDataplane`'s atomic outer-map
-    /// swap (`HASH_OF_MAPS`). The evaluator body lives in
-    /// `crate::invariants::backend_set_swap_atomic`.
-    BackendSetSwapAtomic,
-
-    /// phase-2-xdp-service-map Slice 04 (US-04; S-2.2-13 sibling) —
-    /// always invariant. Under equal weights, the Maglev permutation
-    /// distributes slots within ±5 % of the per-backend expectation
-    /// (`M / N`). Sibling to the `single_backend_removal_shifts_at_
-    /// most_two_percent_of_flows` proptest in
-    /// `crates/overdrive-sim/tests/integration/maglev_churn.rs`: the
-    /// proptest pins the churn property, this invariant pins the
-    /// steady-state distribution property. Both ride on the same
-    /// `maglev::generate` pure function. The evaluator body lives in
-    /// `crate::invariants::maglev_distribution`.
-    MaglevDistributionEven,
-
-    /// phase-2-xdp-service-map Slice 04 (US-04; S-2.2-14 sibling) —
-    /// always invariant. Two successive `maglev::generate` calls with
-    /// identical inputs return bit-identical `Vec<BackendId>` outputs.
-    /// The K3 reproducibility property (whitepaper §21) projected onto
-    /// the Maglev permutation: any seeded fixture's BPF inner-map
-    /// contents must be byte-equal across twin runs. Sibling to
-    /// `MaglevDistributionEven`: that invariant pins the steady-state
-    /// distribution property, this one pins the determinism property.
-    /// The evaluator body lives in
-    /// `crate::invariants::maglev_deterministic`.
-    MaglevDeterministic,
-
-    /// phase-2-xdp-service-map Slice 05 (US-05; S-2.2-20) — always
-    /// invariant. Every forward-path `SimDataplane.services[vip]`
-    /// entry has a matching `reverse_nat[BackendKey::from(backend)]`
-    /// entry mapping back to the original VIP; removing a backend
-    /// purges both in lockstep. DST mirror of the production
-    /// `EbpfDataplane`'s `REVERSE_NAT_MAP` lockstep contract — one
-    /// mutex acquisition guards both maps. The evaluator body lives
-    /// in `crate::invariants::reverse_nat_lockstep`.
-    ReverseNatLockstep,
-
-    /// phase-2-xdp-service-map Slice 06 (US-06; S-2.2-22 sibling) —
-    /// always invariant. Every packet whose classification violates
-    /// a sanity-prologue rule (truncated IPv4 header, pathological
-    /// TCP flags, IPv6 `EtherType` when the LB is IPv4-only, ...)
-    /// MUST cause the kernel-side dataplane to drop the frame and
-    /// MUST short-circuit BEFORE `SERVICE_MAP` lookup. Mirror of the
-    /// production XDP / TC sanity prologue: `MalformedHeader` slot
-    /// increments and the program returns `XDP_DROP` / `TC_ACT_SHOT`
-    /// before any `HoM` lookup. The evaluator body lives in
-    /// `crate::invariants::sanity_checks_fire`. Sibling to the Tier 3
-    /// mixed-batch test at
-    /// `crates/overdrive-dataplane/tests/integration/sanity_mixed_batch.rs`.
-    SanityChecksFireBeforeServiceMap,
-
     /// phase-2-xdp-service-map per ADR-0042
     /// + architecture.md § 8 *ESR pair*. Eventual: from a cold start
     /// (nothing programmed) for each of three fixed service shapes
@@ -435,15 +243,6 @@ pub enum Invariant {
     /// sweep arbitrary `service_backends` rows or starting BPF map
     /// state, and fabricates no `Completed` receipt.
     HydratorEventuallyConverges,
-
-    /// SCAFFOLD: true — phase-2-xdp-service-map DISTILL per ADR-0042
-    /// + architecture.md § 8 *ESR pair*. Always: once
-    /// `actual.fingerprint == desired.fingerprint` for all services,
-    /// the hydrator emits zero `Action::DataplaneUpdateService`
-    /// actions per tick. The evaluator body panics with a
-    /// `RED scaffold` message until DELIVER ships the body per
-    /// Slice 08 / S-2.2-27.
-    HydratorIdempotentSteadyState,
 
     /// fix-exit-observer-running-gate step 01-05 (Solution 4) —
     /// eventually invariant. For every `ExitEvent` consumed by the
@@ -538,20 +337,6 @@ pub enum Invariant {
     /// `crate::invariants::evaluators`.
     WorkflowExactlyOnceEffectOnResume,
 
-    /// workflow-result-error-model step 02-01 (ADR-0065 §3) — RED scaffold.
-    /// Always invariant: under the migrated terminal model, an
-    /// uninterrupted `ProvisionRecord` run writes a
-    /// `WorkflowStatus::Completed { output }` terminal whose erased CBOR
-    /// `output` round-trips back to the workflow's typed `Output` (`()` for
-    /// the reference fixtures), and an authored-failure / panic run writes
-    /// `WorkflowStatus::Failed { terminal }` carrying the structured
-    /// `TerminalError`. Pins the engine's body-`Result` → `WorkflowStatus`
-    /// projection at the DST tier. NOT wired into the default catalogue
-    /// (`ALL`) yet — the evaluator body is a `todo!` RED scaffold that
-    /// lands GREEN in step 02-01, so `cargo dst` (which iterates `ALL`)
-    /// stays green until then.
-    WorkflowTerminalStatusProjection,
-
     /// workflow-result-error-model step 04-02 (ADR-0065 §D4) — always
     /// invariant. The DST counterpart to NEW-5 (the example-based
     /// acceptance at `crates/overdrive-control-plane/tests/acceptance/
@@ -574,22 +359,6 @@ pub enum Invariant {
     /// `todo!` scaffold phase needed). The evaluator body lives in
     /// `crate::invariants::evaluators`.
     WorkflowBudgetExhaustionMintsTerminal,
-
-    /// workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 1 —
-    /// always invariant. The DST counterpart to the example-based acceptance
-    /// at `crates/overdrive-control-plane/tests/acceptance/
-    /// workflow_step_terminal_short_circuits.rs`. Drives a workflow whose
-    /// `ctx.run` step resolves to `Err(StepError::Terminal)` through the real
-    /// `WorkflowEngine` + `SimJournalStore` and asserts the engine projects
-    /// `WorkflowStatus::Failed { terminal: Explicit }`, records ZERO
-    /// `RetryAttempted` commands (the terminal is NEVER re-driven — the
-    /// structural contrast with `WorkflowBudgetExhaustionMintsTerminal`'s
-    /// `budget`-many), and a step AFTER the terminal one never runs. Pins the
-    /// `retryable | terminal` step-error union's terminal arm (Gap 1) as a
-    /// forever property. Authored GREEN directly (the terminal arm landed with
-    /// the `StepError` union in the same diff). The evaluator body lives in
-    /// `crate::invariants::evaluators`.
-    WorkflowStepTerminalShortCircuits,
 
     /// workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 2 —
     /// always invariant. The DST counterpart to the example-based acceptance at
@@ -627,25 +396,6 @@ pub enum Invariant {
     SvidRunningSetHoldsValidSvid,
 
     /// microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7, brief.md
-    /// §105a.10 AC4 / §105a.11, GH #42) — always invariant (safety,
-    /// `assert_always!`). An allocation that is non-terminal AND a member
-    /// of the OBSERVED supervision set has its cgroup scope, run
-    /// directory and rootfs clone intact, and its row unmodified, on
-    /// EVERY reclamation tick. Without this, the reconciler passes its
-    /// whole suite by killing everything (S-VM-24, AC4). The evaluator
-    /// body lives in `crate::invariants::vm_reclamation`.
-    SupervisedVmSurvivesEveryTick,
-
-    /// microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7, brief.md
-    /// §105a.11, GH #42) — always invariant (stability, `assert_always!`).
-    /// A second `plan_reclamation` reconcile over an unchanged
-    /// `VmReclamationState` observation ALWAYS returns an empty
-    /// `Vec<Action>`. Mirrors `HydratorIdempotentSteadyState` (`:360`
-    /// above). The evaluator body lives in
-    /// `crate::invariants::vm_reclamation`. Closes S-VM-87.
-    VmReclamationIdempotentSteadyState,
-
-    /// microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7, brief.md
     /// §105a.11, GH #42) — eventually invariant (liveness,
     /// `assert_eventually!`). Seeding an arbitrary mix of live, terminal
     /// and unknown VM allocations against `SimVmHostState`, with a
@@ -655,29 +405,6 @@ pub enum Invariant {
     /// allocation. The evaluator body lives in
     /// `crate::invariants::vm_reclamation`. Closes S-VM-88.
     VmReclamationConverges,
-
-    /// microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7, brief.md
-    /// §105a.11, GH #42) — always invariant (safety, `assert_always!`),
-    /// `@mandatory:mutation_target`. An allocation whose ending is IN
-    /// FLIGHT — its VMM has exited, or its stop has been issued, and its
-    /// terminal row is not yet written — is ALWAYS absent from
-    /// `plan_reclamation`'s `ReclaimAllocation` output. The fourth
-    /// invariant (iteration-2 review NEW-1): NOT foldable into
-    /// `SupervisedVmSurvivesEveryTick`, which is scoped to membership in
-    /// the OBSERVED supervision set — the exit window is precisely the
-    /// interval a process-death handle reading has just REMOVED the
-    /// allocation from that set, so the safety invariant above is
-    /// vacuously satisfied exactly where the release-point regression
-    /// this invariant exists to catch would live. The evaluator body
-    /// lives in `crate::invariants::vm_reclamation`. Closes S-VM-89.
-    EndingInFlightIsNeverReclaimed,
-
-    /// no-host-ip-backend-fallback (ADR-0276) — always invariant. No
-    /// `BackendKey` (backend ip, port, proto) appears in the backend sets of
-    /// two different Services' service-map entries: a colliding install is
-    /// refused and every accepted state has pairwise-disjoint key sets. The
-    /// evaluator body lives in `crate::invariants::service_backend_keys_disjoint`.
-    ServiceBackendKeysAreDisjoint,
 
     /// public-ingress-gateway (ADR-0222) — always invariant (safety). Staged
     /// precedes promotion, the displaced Current drains while a retained
@@ -721,64 +448,15 @@ impl Invariant {
     /// `ALL` is the default catalogue the harness iterates when
     /// `--only <NAME>` is absent.
     pub const ALL: &'static [Self] = &[
-        Self::SingleLeader,
-        Self::IntentNeverCrossesIntoObservation,
-        Self::SnapshotRoundtripBitIdentical,
         Self::SimObservationLwwConverges,
         // workflow-primitive step 01-07 — graduates the slice-1
         // `ReplayEquivalentEmptyWorkflow` placeholder into a real journal
         // replay against the `WorkflowEngine` + `SimJournalStore`. K4 on
         // the `cargo dst` critical path (ADR-0064 §3/§6).
         Self::ReplayEquivalenceProvisionRecord,
-        Self::EntropyDeterminismUnderReseed,
-        // SCAFFOLD: true — phase-1-control-plane-core DISTILL per ADR-0013.
-        Self::AtLeastOneReconcilerRegistered,
-        Self::DuplicateEvaluationsCollapse,
-        Self::BrokerDrainOrderIsDeterministic,
-        Self::ReconcilerIsPure,
-        Self::DispatchRoutingIsNameRestricted,
-        Self::IntentStoreReturnsCallerBytes,
-        // SCAFFOLD: false — phase-1-first-workload slice 3 (US-03).
-        Self::JobScheduledAfterSubmission,
-        Self::DesiredReplicaCountConverges,
-        Self::NoDoubleScheduling,
-        // reconciler-memory-redb step 01-07 — ViewStore DST invariants
-        // per ADR-0035 §6.
-        Self::ViewStoreRoundtripIsLossless,
-        Self::BulkLoadIsDeterministic,
         Self::WriteThroughOrdering,
-        // phase-2-xdp-service-map Slice 03 (US-03; S-2.2-09). The
-        // `BackendSetSwapAtomic` invariant body lands in GREEN of
-        // step 03-01; the variant is registered up front so the
-        // canonical name is stable.
-        Self::BackendSetSwapAtomic,
-        // phase-2-xdp-service-map Slice 04 (US-04; S-2.2-13 sibling).
-        // The `MaglevDistributionEven` invariant body lives in
-        // `crate::invariants::maglev_distribution`. Sibling to the
-        // disruption-bound proptest at
-        // `tests/integration/maglev_churn.rs`.
-        Self::MaglevDistributionEven,
-        // phase-2-xdp-service-map Slice 04 (US-04; S-2.2-14 sibling).
-        // The `MaglevDeterministic` invariant body lives in
-        // `crate::invariants::maglev_deterministic`. Sibling to
-        // `MaglevDistributionEven` — both ride on the same pure
-        // `maglev::generate` function.
-        Self::MaglevDeterministic,
-        // phase-2-xdp-service-map Slice 05 (US-05; S-2.2-20). The
-        // `ReverseNatLockstep` invariant body lives in
-        // `crate::invariants::reverse_nat_lockstep`.
-        Self::ReverseNatLockstep,
-        // phase-2-xdp-service-map Slice 06 (US-06; S-2.2-22 sibling).
-        // The `SanityChecksFireBeforeServiceMap` invariant body lives
-        // in `crate::invariants::sanity_checks_fire`. Sibling to the
-        // Tier 3 mixed-batch test at
-        // `crates/overdrive-dataplane/tests/integration/sanity_mixed_batch.rs`.
-        Self::SanityChecksFireBeforeServiceMap,
-        // phase-2-xdp-service-map DISTILL — RED scaffolds per
-        // `docs/feature/phase-2-xdp-service-map/distill/wave-decisions.md`
-        // DWD-4. Evaluator bodies panic until DELIVER fills them.
+        // The evaluator body lives in `crate::invariants::service_map_hydrator`.
         Self::HydratorEventuallyConverges,
-        Self::HydratorIdempotentSteadyState,
         // fix-exit-observer-running-gate step 01-05 (Solution 4).
         // The evaluator body lives in
         // `crate::invariants::exit_event_observable_outcome`.
@@ -789,14 +467,7 @@ impl Invariant {
         Self::TerminalContentionConverges,
         // workload-gc-absent-stale-allocs steps 01-03 + 01-04.
         // Evaluator bodies live in
-        // `crate::invariants::workload_gc_absent_intent`. Both
-        // variants are in the default catalogue: step 01-04 closed
-        // the resurrection-protection gap (the
-        // `is_intentionally_stopped` helper, the
-        // `active_allocs_vec` Run-branch filter, and the
-        // `mint_alloc_id(workload_id, attempt)` extension) so
-        // `WorkloadGcResubmitCreatesFresh` now passes against the
-        // production reconciler.
+        // `crate::invariants::workload_gc_absent_intent`.
         Self::WorkloadGcOrphanConverges,
         Self::WorkloadGcResubmitCreatesFresh,
         // workflow-primitive step 01-07 — the two sibling workflow
@@ -804,55 +475,19 @@ impl Invariant {
         // `crate::invariants::evaluators`.
         Self::WorkflowJournalWriteOrdering,
         Self::WorkflowExactlyOnceEffectOnResume,
-        // workflow-result-error-model step 02-01 (ADR-0065 §3, D3) — the
-        // body-`Result` → `WorkflowStatus` projection invariant. Wired into
-        // the default catalogue in GREEN of step 02-01 once the evaluator
-        // body landed in `crate::invariants::evaluators`. Pins the engine's
-        // `Err(TerminalError)` → `WorkflowStatus::Failed { terminal }`
-        // projection AND the lossless terminal round-trip through both the
-        // journal `Terminal` command and the `WorkflowTerminal` obs row.
-        Self::WorkflowTerminalStatusProjection,
-        // workflow-result-error-model step 04-02 (ADR-0065 §D4) — the DST
-        // counterpart to NEW-5. Authored GREEN directly (the retry re-drive
-        // loop + `WORKFLOW_RETRY_BUDGET` + engine-minted `BudgetExhausted`
-        // landed in step 04-01); the evaluator body lives in
-        // `crate::invariants::evaluators`. Pins the engine-owns-retry /
-        // body-owns-only-terminal split (D4) as a forever property,
-        // complementing NEW-5's example-based acceptance.
+        // workflow-result-error-model step 04-02 (ADR-0065 §D4). The evaluator
+        // body lives in `crate::invariants::evaluators`.
         Self::WorkflowBudgetExhaustionMintsTerminal,
-        // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 1 —
-        // the DST counterpart to the step-terminal short-circuit acceptance.
-        // Authored GREEN directly (the `StepError` union's terminal arm landed
-        // in the same diff); the evaluator body lives in
-        // `crate::invariants::evaluators`. Pins the engine propagating a step's
-        // `StepError::Terminal` as `Failed { Explicit }` with NO re-drive.
-        Self::WorkflowStepTerminalShortCircuits,
-        // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 2 —
-        // the DST counterpart to the per-step-policy acceptance. Authored GREEN
-        // directly (the per-step `RunRetryPolicy` + `RunStep` builder + journal
-        // `started_at_unix` landed in the same diff); the evaluator body lives
-        // in `crate::invariants::evaluators`. Pins the FAILING step's policy
-        // (not the global `WORKFLOW_RETRY_BUDGET`) governing the re-drive count,
-        // plus the `max_duration` elapsed-window gate.
+        // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 2.
+        // The evaluator body lives in `crate::invariants::evaluators`.
         Self::WorkflowPerStepRetryPolicyGovernsRedrive,
         // workload-identity-manager step 01-07 (Slice 01 CAPSTONE; ADR-0067 D9,
-        // O1 / K1) — the North-Star held-SVID convergence invariant. Authored
-        // GREEN directly (the svid-lifecycle reconciler + issue/drop executors
-        // landed in steps 01-04 / 01-06); the evaluator body lives in
-        // `crate::invariants::svid_running_set`. On the `cargo dst` critical
-        // path — the whole subsystem exists to satisfy this relation.
+        // O1 / K1). The evaluator body lives in
+        // `crate::invariants::svid_running_set`.
         Self::SvidRunningSetHoldsValidSvid,
-        // microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7,
-        // brief.md §105a.11, GH #42) — the four `VmReclamation` ESR
-        // invariants. Evaluator bodies live in
-        // `crate::invariants::vm_reclamation`.
-        Self::SupervisedVmSurvivesEveryTick,
-        Self::VmReclamationIdempotentSteadyState,
+        // microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7). The
+        // evaluator body lives in `crate::invariants::vm_reclamation`.
         Self::VmReclamationConverges,
-        Self::EndingInFlightIsNeverReclaimed,
-        // no-host-ip-backend-fallback (ADR-0276). The evaluator body lives in
-        // `crate::invariants::service_backend_keys_disjoint`.
-        Self::ServiceBackendKeysAreDisjoint,
         // public-ingress-gateway step 04-06 (ADR-0222). The evaluator
         // bodies live in `crate::invariants::gateway_application`.
         Self::GatewayApplicationGenerationLifecycleIsSafe,
@@ -870,67 +505,28 @@ impl Invariant {
     #[must_use]
     pub const fn as_canonical(self) -> &'static str {
         match self {
-            Self::SingleLeader => "single-leader",
-            Self::IntentNeverCrossesIntoObservation => "intent-never-crosses-into-observation",
-            Self::SnapshotRoundtripBitIdentical => "snapshot-roundtrip-bit-identical",
             Self::SimObservationLwwConverges => "sim-observation-lww-converges",
             Self::ReplayEquivalenceProvisionRecord => "replay-equivalence-provision-record",
-            Self::EntropyDeterminismUnderReseed => "entropy-determinism-under-reseed",
-            // SCAFFOLD: true — phase-1-control-plane-core DISTILL per ADR-0013.
-            Self::AtLeastOneReconcilerRegistered => "at-least-one-reconciler-registered",
-            Self::DuplicateEvaluationsCollapse => "duplicate-evaluations-collapse",
-            Self::BrokerDrainOrderIsDeterministic => "broker-drain-order-is-deterministic",
-            Self::ReconcilerIsPure => "reconciler-is-pure",
-            Self::DispatchRoutingIsNameRestricted => "dispatch-routing-is-name-restricted",
-            Self::IntentStoreReturnsCallerBytes => "intent-store-returns-caller-bytes",
-            // phase-1-first-workload slice 3 (US-03).
-            Self::JobScheduledAfterSubmission => "job-scheduled-after-submission",
-            Self::DesiredReplicaCountConverges => "desired-replica-count-converges",
-            Self::NoDoubleScheduling => "no-double-scheduling",
-            // reconciler-memory-redb step 01-07.
-            Self::ViewStoreRoundtripIsLossless => "view-store-roundtrip-is-lossless",
-            Self::BulkLoadIsDeterministic => "bulk-load-is-deterministic",
             Self::WriteThroughOrdering => "write-through-ordering",
-            Self::BackendSetSwapAtomic => "backend-set-swap-atomic",
-            Self::MaglevDistributionEven => "maglev-distribution-even",
-            Self::MaglevDeterministic => "maglev-deterministic",
-            Self::ReverseNatLockstep => "reverse-nat-lockstep",
-            Self::SanityChecksFireBeforeServiceMap => "sanity-checks-fire-before-service-map",
             Self::HydratorEventuallyConverges => "hydrator-eventually-converges",
-            Self::HydratorIdempotentSteadyState => "hydrator-idempotent-steady-state",
             Self::ExitEventObservableOutcome => "exit-event-observable-outcome",
             Self::TerminalContentionConverges => "terminal-contention-converges",
-            // workload-gc-absent-stale-allocs step 01-03.
             Self::WorkloadGcOrphanConverges => "workload-gc-orphan-converges",
             Self::WorkloadGcResubmitCreatesFresh => "workload-gc-resubmit-creates-fresh",
             Self::WorkflowJournalWriteOrdering => "workflow-journal-write-ordering",
             Self::WorkflowExactlyOnceEffectOnResume => "workflow-exactly-once-effect-on-resume",
-            // workflow-result-error-model step 02-01.
-            Self::WorkflowTerminalStatusProjection => "workflow-terminal-status-projection",
-            // workflow-result-error-model step 04-02 (ADR-0065 §D4).
             Self::WorkflowBudgetExhaustionMintsTerminal => {
                 "workflow-budget-exhaustion-mints-terminal"
             }
-            // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 1.
-            Self::WorkflowStepTerminalShortCircuits => "workflow-step-terminal-short-circuits",
-            // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 2.
             Self::WorkflowPerStepRetryPolicyGovernsRedrive => {
                 "workflow-per-step-retry-policy-governs-redrive"
             }
-            // workload-identity-manager step 01-07 (Slice 01 CAPSTONE).
             Self::SvidRunningSetHoldsValidSvid => "svid-running-set-holds-valid-svid",
-            // microvm-driver-cloud-hypervisor step 02-04 (ADR-0083 §D7).
-            Self::SupervisedVmSurvivesEveryTick => "supervised-vm-survives-every-tick",
-            Self::VmReclamationIdempotentSteadyState => "vm-reclamation-idempotent-steady-state",
             Self::VmReclamationConverges => "vm-reclamation-converges",
-            Self::EndingInFlightIsNeverReclaimed => "ending-in-flight-is-never-reclaimed",
-            Self::ServiceBackendKeysAreDisjoint => "service-backend-keys-are-disjoint",
-            // public-ingress-gateway (ADR-0222); pending, outside `ALL`.
             Self::GatewayApplicationGenerationLifecycleIsSafe => {
                 "gateway-application-generation-lifecycle-is-safe"
             }
             Self::GatewayApplicationShutdownConverges => "gateway-application-shutdown-converges",
-            // node-local-persistent-volume (GH #348).
             Self::VolumeSingleWriter => "volume-single-writer",
             Self::VolumeDataSurvivesRestart => "volume-data-survives-restart",
             Self::VolumeNoDrainFailureChargesBudget => "volume-no-drain-failure-charges-budget",

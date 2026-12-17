@@ -117,8 +117,6 @@ mod acceptance {
     mod dst_workflow_terminal;
     mod workflow_fault_support;
 
-    // Step 04-05 — Reconciler-primitive DST invariants.
-    mod reconciler_invariants_pass;
     // guest-stack-transparent-mtls-intercept BTR-1 — fixed-seed catalogue pin
     // for the registered Stop/exit-observer contention invariant.
     mod terminal_contention;

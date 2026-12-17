@@ -43,6 +43,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-17T22:10:54Z"
+    },
+    {
+      "sid": "01-03",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: pre-authored AT already proven RED by its should_panic marker on every run at HEAD; marker removed in the same pass as the deletions",
+      "t": "2026-12-17T22:34:01Z"
+    },
+    {
+      "sid": "01-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-17T23:00:58Z"
+    },
+    {
+      "sid": "01-03",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-17T23:00:58Z"
     }
   ]
 }
