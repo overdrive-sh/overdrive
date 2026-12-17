@@ -118,6 +118,10 @@ are unchanged. The two shim arms (`action_shim/mod.rs`, the `StartSuperseded` br
 write, and the `launch.superseded` event text and the tests that assert no row are rewritten. Pinned in the feature delta § "Launches that end
 before running".
 
+## Note 2026-12-11
+
+The shim's guest-network activation wait is a further place a launch observes this signal, together with the VMM's end; see [ADR-0380](adr-0380-a-guest-network-activation-attempt-ends-on-readiness-vmm-exit-supersession-or-a-deadline.md).
+
 ## Links
 
 - [Feature delta](../../feature/node-local-persistent-volume/feature-delta.md) § Superseding a launch, § Node shutdown raises the signal, § Gate G-3, § Formal protocol model

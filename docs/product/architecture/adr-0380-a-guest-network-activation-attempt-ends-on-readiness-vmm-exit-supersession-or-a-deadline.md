@@ -2,8 +2,8 @@
 
 ## Status
 
-**Proposed** 2026-12-01. The variant (A, event-driven) and the named end causes are **user-ruled** (2026-11-30 and 2026-12-01). The
-mechanism decisions D1 to D5 in the feature delta are **proposed and not yet approved**; this ADR is not Accepted until the user rules on them.
+**Accepted** 2026-12-11. The variant (A, event-driven) and the named end causes are user-ruled (2026-11-30 and 2026-12-01). The mechanism
+decisions D1 to D5 in the feature delta are approved by the user (2026-12-11).
 
 ## Context
 
@@ -24,6 +24,13 @@ The model `specs/quint/guest-flow-owner/` (instance `att`) reproduces this (`own
 allocation's VMM end is observed, the launch is superseded, or a deadline armed once at the attempt's start expires. Each of the last three
 ends the attempt with a named cause. Nothing spins.**
 
+The VMM-end read is a required method on the `Driver` trait with no default: a default would silently never resolve, and during the wait
+`status()` reports the workload as running for a VMM that has already ended, because the driver's exit gate stays closed until activation
+succeeds. The wait for the EXEC claim stays outside this race: it is already bounded by the shared network's recovery deadline and ends the
+node on expiry. The attempt reports a typed outcome (activated, withdrawn by supersession, or ended at fail-stop), so a restart successor that
+is superseded still runs its predecessor's cleanup, while a fail-stop keeps its deliberate abandon-to-shutdown. A VMM exit during the wait
+fails the allocation closed as "the VMM exited"; the exit kind and out-of-memory facts are not carried onto that failure.
+
 Exact shapes (the owner-side wait, the end-observation read, the supersession read, the deadline, the failure projections, the conformance
 mapping): `docs/feature/guest-network-activation-bound/feature-delta.md`.
 
@@ -38,15 +45,27 @@ mapping): `docs/feature/guest-network-activation-bound/feature-delta.md`.
 - **A with the deadline only (no end-observation read).** Rejected: a VMM that exits during the wait would hold the lane for the full deadline;
   the model's `ParkedActivationEndsWhenTheVmmExits` run requires the exit to end the attempt.
 
+- **The VMM-end read as a narrow capability passed to the shim** (beside the EXEC gate) instead of a `Driver` method. Rejected: it adds
+  composition plumbing and loses per-handle semantics for no gain over a required trait method.
+- **A default-provided `Driver` method.** Rejected, as in ADR-0334: a default silently never resolves.
+- **Racing the EXEC-claim wait against the same inputs.** Rejected: that wait is already bounded and fail-stops the node on expiry; the race
+  adds a mechanism for a wait that cannot hang.
+- **Releasing the exit gate early on a VMM exit**, so the exit observer records the crash. Rejected: it breaks the order "EXEC after
+  Active" and writes the activation beacon to a dead VM.
+
 ## Consequences
 
 - Positive: a stop, a restart or node shutdown during the wait returns at supersession (not at the deadline); a hung guest ends at the
   deadline with a typed cause; a dead VMM ends the attempt at once; no CPU burn.
 - Positive: `activate`'s non-awaiting contract and ACTPRIORITY1 are unchanged.
 - Negative: two new required trait methods (one on `GuestNetworkProvisioner`, one on `Driver`); every implementer, test doubles included, takes
-  a position. ADR-0334 rejected a default-provided method for the same reason.
+  a position (33 `Driver` implementers). ADR-0334 rejected a default-provided method for the same reason.
 - Negative: ADR-0334's supersession observation points, pinned inside `Driver::start`, gain a second place (the shim's activation wait).
-- Bound: the deadline is the VM boot deadline's value, 30 s, with no config surface (D5 in the feature delta).
+- Negative: a VMM exit during the wait is recorded as a failure of the activation, without the exit kind or out-of-memory facts the exit
+  observer would have recorded.
+- Positive: a superseded restart successor's predecessor cleanup is no longer skipped on a live node.
+- Bound: the deadline is the VM boot deadline's value, 30 s, with no config surface; a scope limitation tracked by GitHub issue
+  [#416](https://github.com/overdrive-sh/overdrive/issues/416).
 
 ## Links
 
