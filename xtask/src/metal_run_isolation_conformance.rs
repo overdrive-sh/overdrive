@@ -774,10 +774,8 @@ impl World {
     /// `MaintenanceTimeout`, both to 3, no mutation), so both drive this path.
     fn maintenance_deadline(&mut self) -> Result {
         let barrier = self.fixture.temp.path().join("maintenance.lock");
-        let _holder = HeldLock::shared(
-            &barrier,
-            &self.fixture.temp.path().join("maintenance-blocker.held"),
-        )?;
+        let _holder =
+            HeldLock::shared(&barrier, &self.fixture.temp.path().join("maintenance-blocker.held"))?;
         let unit = self.spawn_maintainer()?;
         unit.gate("short-wait")?;
         unit.gate("checkout")?;
