@@ -2653,7 +2653,7 @@ mod tests {
             let guest_addr = super::running_fixture_addr(3);
             write_alloc_status_with_addr(
                 &state,
-                "payments-mesh",
+                "payments-0",
                 AllocState::Running,
                 1,
                 Some(mesh_addr),
@@ -2661,7 +2661,7 @@ mod tests {
             .await;
             write_alloc_status_with_addr(
                 &state,
-                "payments-guest",
+                "payments-1",
                 AllocState::Running,
                 2,
                 Some(guest_addr),

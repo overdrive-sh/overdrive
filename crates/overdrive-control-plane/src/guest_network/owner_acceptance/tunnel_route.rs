@@ -304,6 +304,12 @@ fn refusal_of(result: Opened) -> TunnelRefusal {
     }
 }
 
+/// An allocation id as production mints it: `alloc-<workload>-<attempt>`. The
+/// attempt index is what an incarnation's allocation floor owns rows by.
+pub(crate) fn minted(workload: &str, attempt: u32) -> String {
+    format!("alloc-{workload}-{attempt}")
+}
+
 fn alloc(name: &str) -> AllocationId {
     AllocationId::from_str(name).expect("allocation id")
 }
@@ -327,7 +333,7 @@ fn no_dial_was_made(f: &Fixture) {
 async fn a_request_that_is_not_the_tunnel_upgrade_is_a_validation_refusal_and_dials_nothing() {
     let f = fixture(1000).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, _session) = f.c.active_lease("tunnel-v", &[PORT]).await;
+    let (lease, _session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
 
     let plain = Request::builder()
@@ -410,7 +416,7 @@ async fn a_job_and_an_undeclared_port_are_refused_with_their_own_causes() {
     let f = fixture(1002).await;
     seed_job(&f, "nightly-batch").await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, _session) = f.c.active_lease("tunnel-p", &[PORT]).await;
+    let (lease, _session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
 
     assert_eq!(
@@ -435,7 +441,7 @@ async fn a_job_and_an_undeclared_port_are_refused_with_their_own_causes() {
 async fn a_service_with_no_running_instance_is_refused_with_the_states_seen() {
     let f = fixture(1003).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let stopped = alloc("tunnel-stopped");
+    let stopped = alloc(&minted(BOX, 3));
     seed_row(&f, &stopped, BOX, AllocState::Terminated, 3, None).await;
 
     let TunnelRefusal::NoRunningInstance { workload, observed } =
@@ -446,7 +452,7 @@ async fn a_service_with_no_running_instance_is_refused_with_the_states_seen() {
     assert_eq!(workload, WorkloadId::new(BOX).expect("workload id"));
     assert_eq!(observed, vec![AllocState::Terminated]);
     assert_eq!(
-        refusal_of(open(&f.state, BOX, PORT, Some("tunnel-stopped")).await),
+        refusal_of(open(&f.state, BOX, PORT, Some(&minted(BOX, 3))).await),
         TunnelRefusal::AllocNotRunning
     );
     no_dial_was_made(&f);
@@ -466,7 +472,7 @@ async fn a_service_with_no_running_instance_is_refused_with_the_states_seen() {
 async fn a_stale_running_row_never_opens_a_tunnel() {
     let f = fixture(1004).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, _session) = f.c.active_lease("tunnel-stale", &[PORT]).await;
+    let (lease, _session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
     assert!(f.c.pool.retire(&lease.alloc));
     f.c.owner.teardown(&lease.plan).await.expect("teardown");
@@ -479,7 +485,7 @@ async fn a_stale_running_row_never_opens_a_tunnel() {
     no_dial_was_made(&f);
     assert_eq!(f.state.tunnels.live_count(), 0, "the refused session holds no permit");
 
-    let provisioned = f.c.lease("tunnel-prov", &[PORT]).await;
+    let provisioned = f.c.lease(&minted("payments-box", 0), &[PORT]).await;
     seed_running(&f, &provisioned, "payments-box", 2).await;
     seed_service(&f, "payments-box", &[PORT]).await;
     assert_eq!(
@@ -499,7 +505,7 @@ async fn a_stale_running_row_never_opens_a_tunnel() {
 async fn each_guest_side_failure_is_its_own_refusal_and_leaves_nothing_held() {
     let f = fixture(1005).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, session) = f.c.active_lease("tunnel-g", &[PORT]).await;
+    let (lease, session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
 
     let mut refused = spawn_open(&f.state, BOX, PORT, None);
@@ -547,7 +553,7 @@ async fn each_guest_side_failure_is_its_own_refusal_and_leaves_nothing_held() {
 async fn an_exhausted_flow_quota_refuses_the_tunnel_before_any_101() {
     let f = fixture(1006).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, _session) = f.c.active_lease("tunnel-c", &[PORT]).await;
+    let (lease, _session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
     for seq in 1..=GUEST_FLOW_MAX_PAIRS_PER_ALLOCATION {
         let _opened = f.c.open_tcp_flow(&lease, seq, remote(443), 10_000 + seq);
@@ -567,7 +573,7 @@ async fn an_exhausted_flow_quota_refuses_the_tunnel_before_any_101() {
 async fn quiescence_and_a_shutting_down_serve_are_unavailable() {
     let f = fixture(1007).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, _session) = f.c.active_lease("tunnel-u", &[PORT]).await;
+    let (lease, _session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
 
     let (hold, _) = f.c.owner.quiesce().await;
@@ -593,11 +599,12 @@ async fn quiescence_and_a_shutting_down_serve_are_unavailable() {
 async fn the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alone() {
     let f = fixture(1008).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (old, old_session) = f.c.active_lease("tunnel-old", &[PORT]).await;
-    let (new, new_session) = f.c.active_lease("tunnel-new", &[PORT]).await;
-    let (other, _other_session) = f.c.active_lease("tunnel-other", &[PORT]).await;
+    let (old, old_session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
+    let (new, new_session) = f.c.active_lease(&minted(BOX, 1), &[PORT]).await;
+    let (other, _other_session) = f.c.active_lease(&minted("payments-box", 0), &[PORT]).await;
     seed_running(&f, &old, BOX, 1).await;
     seed_running(&f, &new, BOX, 2).await;
+    seed_service(&f, "payments-box", &[PORT]).await;
     seed_running(&f, &other, "payments-box", 9).await;
     let before_other = f.c.observe().await.cids[&other.cid].clone();
 
@@ -610,7 +617,7 @@ async fn the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alon
     let response = finished(newest).await.expect("the dial paired");
     assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
 
-    let mut pinned = spawn_open(&f.state, BOX, PORT, Some("tunnel-old"));
+    let mut pinned = spawn_open(&f.state, BOX, PORT, Some(&minted(BOX, 0)));
     parked(&f, &mut pinned).await;
     assert_eq!(f.c.io.dials()[1].cid, old.cid, "the pin dials that instance");
     let flow = f.c.dial_flow(1);
@@ -639,7 +646,7 @@ async fn the_tunnel_dials_the_selected_instance_and_leaves_an_unrelated_one_alon
 async fn the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitted() {
     let f = fixture(1009).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, session) = f.c.active_lease("tunnel-s", &[PORT]).await;
+    let (lease, session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
 
     let mut task = spawn_open(&f.state, BOX, PORT, None);
@@ -673,7 +680,7 @@ async fn the_101_is_sent_only_after_the_guest_paired_and_the_session_was_admitte
 async fn a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener() {
     let f = fixture(1010).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, session) = f.c.active_lease("tunnel-r", &[PORT]).await;
+    let (lease, session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
     let binds_before =
         f.c.io
@@ -714,7 +721,7 @@ async fn a_session_whose_upgrade_fails_releases_everything_and_binds_no_listener
 async fn shutdown_cancels_a_dial_in_flight_and_releases_its_place() {
     let f = fixture(1011).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, session) = f.c.active_lease("tunnel-d", &[PORT]).await;
+    let (lease, session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
 
     let mut task = spawn_open(&f.state, BOX, PORT, None);
@@ -750,7 +757,7 @@ async fn shutdown_cancels_a_dial_in_flight_and_releases_its_place() {
 async fn a_client_that_vanishes_mid_dial_releases_the_permit_and_the_slot() {
     let f = fixture(1012).await;
     seed_service(&f, BOX, &[PORT]).await;
-    let (lease, session) = f.c.active_lease("tunnel-x", &[PORT]).await;
+    let (lease, session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
     seed_running(&f, &lease, BOX, 1).await;
 
     let mut task = spawn_open(&f.state, BOX, PORT, None);

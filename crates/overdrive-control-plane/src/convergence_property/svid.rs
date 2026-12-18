@@ -99,6 +99,8 @@ struct Fixture {
 async fn fixture(world: &World) -> Fixture {
     let node = Composed::new(vec![crate::svid_lifecycle()]).await;
     let target = target_of("workload", WORKLOAD);
+    // Production declares a workload before any allocation row exists for it.
+    node.put_job(WORKLOAD).await;
     let mut retry = BTreeMap::new();
     for (alloc_world, alloc) in world.allocs.iter().zip(ALLOCS) {
         let state = if alloc_world.running { AllocState::Running } else { AllocState::Terminated };

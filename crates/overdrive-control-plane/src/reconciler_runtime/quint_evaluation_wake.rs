@@ -108,12 +108,13 @@ use itf::Value;
 use overdrive_core::SpiffeId;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
+    DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::eval_broker::{Evaluation, EvaluationEligibility};
 use overdrive_core::id::{AllocationId, NodeId, ServiceId, ServiceVip, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::{Backend, DataplaneError};
 use overdrive_core::traits::driver::{
@@ -618,24 +619,11 @@ impl WakeWorld {
 
     // ------------------------------------------------------------ world changes
 
+    /// Declare `orders` as the submit handler does (body, kind, revision and
+    /// head); declaring the identical spec again writes nothing.
     async fn persist_orders_intent(&self) {
-        let id = Self::orders();
-        let svc = Self::orders_service();
-        let archived =
-            WorkloadIntent::Service(svc).archive_for_store().expect("rkyv archive of the intent");
-        self.state
-            .store
-            .put(IntentKey::for_workload(&id).as_bytes(), archived.as_ref())
-            .await
-            .expect("put intent");
-        self.state
-            .store
-            .put(
-                IntentKey::for_workload_kind(&id).as_bytes(),
-                &[WorkloadKind::Service.discriminator_byte()],
-            )
-            .await
-            .expect("put kind");
+        declare_workload(&*self.state.store, &WorkloadIntent::Service(Self::orders_service()))
+            .await;
     }
 
     async fn orders_rows(&self) -> Vec<AllocStatusRow> {

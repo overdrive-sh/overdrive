@@ -201,6 +201,7 @@ fn applying_the_hydrators_dataplane_update_twice_equals_applying_it_once() {
 fn applying_the_svid_issuance_twice_equals_applying_it_once() {
     async fn build() -> (Composed, TargetResource) {
         let world = Composed::new(vec![crate::svid_lifecycle()]).await;
+        world.put_job("payments").await;
         world
             .write_alloc_row("payments", "payments-0", AllocState::Running, WorkloadKind::Job, None)
             .await;
@@ -228,6 +229,7 @@ fn applying_the_svid_issuance_twice_equals_applying_it_once() {
 fn applying_the_svid_drop_twice_equals_applying_it_once() {
     async fn build() -> (Composed, TargetResource) {
         let world = Composed::new(vec![crate::svid_lifecycle()]).await;
+        world.put_job("payments").await;
         world
             .write_alloc_row(
                 "payments",

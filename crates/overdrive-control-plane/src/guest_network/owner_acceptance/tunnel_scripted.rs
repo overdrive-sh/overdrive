@@ -37,7 +37,9 @@ use overdrive_sim::adapters::guest_network::SimSharedGuestNetworkOwner;
 use overdrive_sim::adapters::guest_stream_dial::{SimDial, SimDialScript};
 
 use super::tunnel_harness::{Seen, WireClient};
-use super::tunnel_route::{BOX, Fixture, PORT, fixture, seed_row, seed_running, seed_service};
+use super::tunnel_route::{
+    BOX, Fixture, PORT, fixture, minted, seed_row, seed_running, seed_service,
+};
 use crate::guest_network::GuestNetworkProvisioner as _;
 use crate::tunnel::session::TUNNEL_END_WRITE_DEADLINE;
 use crate::tunnel::wire::{TunnelEnd, TunnelFrame};
@@ -47,7 +49,6 @@ use overdrive_testing::placement;
 placement!(host_pure);
 
 const SEEDS: [u64; 3] = [7, 2024, 31_337];
-const NAME: &str = "scripted-instance";
 
 struct World {
     f: Fixture,
@@ -63,7 +64,7 @@ impl World {
         eprintln!("tunnel scripted-guest seed={seed}");
         let mut f = fixture(seed).await;
         seed_service(&f, BOX, &[PORT]).await;
-        let alloc = AllocationId::new(NAME).expect("allocation id");
+        let alloc = AllocationId::new(&minted(BOX, 0)).expect("allocation id");
         seed_row(&f, &alloc, BOX, AllocState::Running, 1, Some(Ipv4Addr::new(10, 250, 0, 2))).await;
         let sim = Arc::new(SimSharedGuestNetworkOwner::default());
         f.state.guest_alloc_dial = Arc::clone(&sim) as Arc<dyn GuestAllocationDial>;
@@ -384,7 +385,7 @@ async fn the_tunnels_stage_ends_a_live_session_before_the_owner_tears_its_lease_
         eprintln!("tunnel serve-shutdown ordering seed={seed}");
         let f = fixture(seed).await;
         seed_service(&f, BOX, &[PORT]).await;
-        let (lease, session) = f.c.active_lease("tunnel-shutdown", &[PORT]).await;
+        let (lease, session) = f.c.active_lease(&minted(BOX, 0), &[PORT]).await;
         seed_running(&f, &lease, BOX, 1).await;
 
         // The operator opens the tunnel; the scripted guest pairs the dial.
