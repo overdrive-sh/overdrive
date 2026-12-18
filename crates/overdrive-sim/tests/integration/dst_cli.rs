@@ -243,7 +243,7 @@ fn sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_sch
 /// `ScheduleFile::write`, then `dst --replay`, against `dst --seed S --only X`. Oracle: the full
 /// digests on the two result lines. CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "a planned schedule replays green")]
 fn a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run() {
     let seed = 42_u64;
     let invariant: Invariant = CLUSTER_SCENARIO.parse().expect("a catalogue scenario");
@@ -270,7 +270,7 @@ fn a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run()
 /// cluster schedule with a gossip partition whose `heal` row is removed, replayed by the binary.
 /// Oracle: exit status, stderr, `summary.json`. CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "over 32 seeds the cluster scenario must plan a gossip partition")]
 fn sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fields_ci_parses() {
     let invariant: Invariant = CLUSTER_SCENARIO.parse().expect("a catalogue scenario");
     let dir = tempfile::tempdir().expect("tempdir");

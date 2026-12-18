@@ -98,18 +98,18 @@ fn every_corpus_entry_replays_green_and_belongs_to_a_catalogue_scenario() {
 }
 
 /// Fault stimulus: a well-formed entry whose row op no longer exists in the scenario's row enum.
-/// Oracle: the schedule reader rejects it and the walk's error names the entry. RED-scaffold until
-/// `ScheduleFile::read` exists.
+/// Oracle: the schedule reader rejects it and the walk's error names the entry. The entry belongs
+/// to the cluster scenario, the one scenario with a schedule file type, so the rejection is the
+/// removed row op and nothing else.
 #[test]
-#[should_panic(expected = "RED scaffold: ScheduleFile::read is not implemented")]
 fn an_entry_with_a_row_op_that_no_longer_exists_is_rejected_with_its_path() {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = write_entry(
         dir.path(),
-        "volume-single-writer",
+        "sim-observation-lww-converges",
         "11.toml",
-        "invariant = \"volume-single-writer\"\nseed = \"11\"\ngit_sha = \"0\"\n\n\
-         [draws]\nentropy_seed = \"1\"\nids_seed = \"2\"\nruntime_rng_seed = \"3\"\n\n\
+        "invariant = \"sim-observation-lww-converges\"\nseed = \"11\"\ngit_sha = \"0\"\n\n\
+         [draws]\nentropy_seed = \"1\"\nids_seed = \"2\"\nruntime_rng_seed = \"3\"\ngossip_delay_ms = 10\n\n\
          [[row]]\nat_ms = 0\nop = \"a-row-op-that-was-removed\"\n",
     );
 

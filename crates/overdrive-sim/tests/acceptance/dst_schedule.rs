@@ -168,7 +168,6 @@ fn a_planned_schedule_names_its_scenario_seed_and_every_run_time_draw() {
 /// deliveries land before the heal. Oracle: `draws.gossip_delay_ms` for 32 seeds.
 /// `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_cluster_scenario_draws_its_gossip_delay_from_the_declared_range() {
     let dir = scratch();
     let mut distinct = BTreeSet::new();
@@ -191,7 +190,7 @@ fn the_cluster_scenario_draws_its_gossip_delay_from_the_declared_range() {
 /// scenario with declared fault classes plans at least one fault row. `CONTRACT_SHAPE`:
 /// pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "a swarm picks at least one fault class")]
 fn a_planned_schedule_ends_in_one_heal_row_after_every_fault_row() {
     let dir = scratch();
     for name in timeline_scenarios() {

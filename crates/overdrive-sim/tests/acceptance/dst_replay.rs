@@ -105,7 +105,7 @@ fn is_partition_row(row: &toml::Value) -> bool {
 /// has teeth). Fault stimulus: a gossip partition. Oracle: the scenario verdict with and without
 /// the heal row. Seeds are scanned until one plans a partition. `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "over 32 seeds the cluster scenario must plan a gossip partition")]
 fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() {
     let dir = scratch();
     let invariant = scenario(CLUSTER_SCENARIO);
@@ -137,7 +137,7 @@ fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() 
 /// semantic digest with and without the fault row, over 32 seeds, per class.
 /// `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "over 32 seeds the cluster scenario must plan gossip-loss")]
 fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes() {
     let dir = scratch();
     let invariant = scenario(CLUSTER_SCENARIO);

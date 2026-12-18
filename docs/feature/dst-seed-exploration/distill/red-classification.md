@@ -8,8 +8,12 @@ Every pending test is `#[should_panic(expected = "...")]` over a complete body, 
 |---|---|---|
 | `dst_catalogue`, `dst_sim_clock` | RED-real | "the catalogue must hold exactly the 19 timeline scenarios"; "a SimClock must start at a fixed epoch, not at the host's wall clock" |
 | `dst_corpus` real-corpus walk | GREEN-guard | corpus walk has teeth once an entry exists |
-| `dst_corpus` stale row op | RED-scaffold | `RED scaffold: ScheduleFile::read is not implemented` |
-| `dst_corpus` planned entry; `dst_schedule` (all but the file-error test); `dst_replay` (including the two spec-bounds proptests); `trace.rs` composed sensitivity test (`semantic_digest is not implemented`); `dst_workflow_terminal` | RED-scaffold | `RED scaffold: Harness::plan is not implemented` |
+| `dst_corpus` stale row op | GREEN-guard | the entry is now a cluster-scenario entry (the one scenario with a schedule file type), so the reader's unknown-op rejection is what the walk reports; the earlier body used `volume-single-writer`, which any reader rejects with "has no schedule file type yet", a vacuous pass |
+| `dst_corpus` planned entry; `dst_schedule` (all but the file-error test and the ones re-pinned below); `dst_replay` (including the two spec-bounds proptests, except the ones re-pinned below); `trace.rs` composed sensitivity test (`semantic_digest is not implemented`); `dst_workflow_terminal` | RED-scaffold | `RED scaffold: Harness::plan is not implemented` (the cluster scenario only is planned now; every other scenario still panics here) |
+| `dst_replay::removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check` | RED-real | "over 32 seeds the cluster scenario must plan a gossip partition" |
+| `dst_replay::the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes` | RED-real | "over 32 seeds the cluster scenario must plan gossip-loss" |
+| `dst_schedule::a_planned_schedule_ends_in_one_heal_row_after_every_fault_row` | RED-real | "a swarm picks at least one fault class" |
+| `dst_schedule::the_cluster_scenario_draws_its_gossip_delay_from_the_declared_range` | GREEN-guard | pending marker removed after the cluster planner landed |
 | `dst_schedule` missing-versus-unparseable file | RED-scaffold | `RED scaffold: ScheduleFile::read is not implemented` |
 | `dst_sim_hooks` | RED-scaffold | `RED scaffold: SimObservationCluster::lose_pending is not implemented`; `...::reorder_pending...`; `...::stall...`; the LWW proptest `RED scaffold: SimObservationCluster::`; `clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_updates` `RED scaffold: SimDataplane::clear_update_service_failures is not implemented` |
 | `workflow_journal_write_ordering::a_failed_step_record_is_retried_in_place_and_the_body_does_not_advance` | RED-real | "the instance must stay live while its step append is retried" |
@@ -38,8 +42,8 @@ The binary does not accept `--validate-every` yet, so any test that passes it ex
 | `dst_cli::a_budgeted_sweep_runs_at_least_one_seed` | RED-real | "a budgeted sweep must pass" |
 | `dst_cli::sad_an_unknown_or_removed_scenario_name_is_a_usage_error` | RED-real | "an unknown scenario name is a usage error" |
 | `dst_cli::sad_a_replay_of_an_unreadable_or_unparseable_file_...` | RED-real | "an unreadable schedule file is a DST failure" |
-| `dst_cli::a_planned_schedule_replayed_by_the_binary_...` | RED-scaffold | `RED scaffold: Harness::plan is not implemented` |
-| `dst_cli::sad_a_replay_that_fails_a_scenario_check_exits_one_...` | RED-scaffold | `RED scaffold: Harness::plan is not implemented` |
+| `dst_cli::a_planned_schedule_replayed_by_the_binary_...` | RED-real | "a planned schedule replays green" (`--replay` not implemented) |
+| `dst_cli::sad_a_replay_that_fails_a_scenario_check_exits_one_...` | RED-real | "over 32 seeds the cluster scenario must plan a gossip partition" |
 | `dst_harness_smoke` fixed-seed first line, `--only` narrowing | GREEN-guard | |
 
 The substrings of the walking-skeleton, sweep, budget, unknown-scenario and unreadable-replay tests were set when the tests were authored; whether each is still the first failing assertion (and not the missing `--validate-every` flag) has not been re-verified individually.
