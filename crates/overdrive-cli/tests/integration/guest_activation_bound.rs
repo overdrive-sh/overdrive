@@ -111,7 +111,6 @@ async fn a_node_shutdown_during_a_hung_guest_activation_completes_cleanly() {
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "the stop did not take effect before the activation deadline")]
 async fn a_stop_during_a_hung_guest_activation_takes_effect_before_the_deadline() {
     let fixture = VmFixture::provision(&overdrive_testing::vm_fixture::default_staging_root())
         .expect("fixture");

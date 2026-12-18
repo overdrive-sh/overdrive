@@ -1481,6 +1481,9 @@ async fn reclaim_guest_network(
 enum ActivationOutcome {
     /// Forwarding is Active; the caller continues.
     Activated,
+    /// The launch was superseded (a stop or restart) before forwarding
+    /// activated; the attempt ends without failing and EXEC is not released.
+    Withdrawn,
     /// The EXEC claim was refused at fail-stop; the node is ending.
     FailStopped,
 }
@@ -1524,12 +1527,17 @@ pub enum GuestActivationFailure {
 /// One activation attempt. The attempt's deadline is fixed once from the
 /// injected clock; after each owner refusal the attempt parks until the
 /// deadline, the VMM's end, or the owner reporting it would no longer refuse.
-/// The end-observed arm ranks ahead of the deadline and readiness; it fails
-/// the attempt without stopping the driver, which the fail-closed path owns.
+/// Precedence, one biased select: supersession withdraws the attempt, then the
+/// end-observed arm, the deadline and readiness. The select is entered only
+/// after an owner refusal, so the effect-running activate call is never raced
+/// against the signal; a signal already raised resolves on the first poll. The
+/// end-observed arm fails the attempt without stopping the driver, which the
+/// fail-closed path owns.
 async fn activate_guest_network(
     plan: &crate::guest_network::GuestNetworkPlan,
     guest_provisioner: &dyn GuestNetworkProvisioner,
     guest_network_exec: Option<&overdrive_core::guest_network::GuestNetworkExecGate>,
+    supersession: &dyn LaunchSupersession,
     driver: &dyn Driver,
     handle: &AllocationHandle,
     clock: &dyn Clock,
@@ -1565,6 +1573,9 @@ async fn activate_guest_network(
         };
         tokio::select! {
             biased;
+            () = supersession.superseded() => {
+                return Ok(withdrawn(plan));
+            }
             () = driver.await_end_observed(handle) => {
                 return Err(vmm_exited(plan));
             }
@@ -1593,6 +1604,15 @@ async fn activate_guest_network(
 
 fn vmm_exited(plan: &crate::guest_network::GuestNetworkPlan) -> ShimError {
     ShimError::GuestActivation(GuestActivationFailure::VmmExited { alloc: plan.alloc().clone() })
+}
+
+fn withdrawn(plan: &crate::guest_network::GuestNetworkPlan) -> ActivationOutcome {
+    tracing::info!(
+        name: "guest_network.activation_withdrawn",
+        alloc = %plan.alloc(),
+        "guest network activation withdrawn: the launch was superseded"
+    );
+    ActivationOutcome::Withdrawn
 }
 
 fn withhold_at_fail_stop(plan: &crate::guest_network::GuestNetworkPlan) -> ActivationOutcome {
@@ -2616,6 +2636,7 @@ async fn dispatch_single(
                         plan,
                         guest_provisioner,
                         guest_network_exec,
+                        &*supersession,
                         driver.as_ref(),
                         handle,
                         clock,
@@ -2623,6 +2644,10 @@ async fn dispatch_single(
                     .await
                     {
                         Ok(ActivationOutcome::Activated) => {}
+                        Ok(ActivationOutcome::Withdrawn) => {
+                            emit_lifecycle_occurrence(bus, occurrence.as_ref());
+                            return Ok(());
+                        }
                         Ok(ActivationOutcome::FailStopped) => return Ok(()),
                         Err(activation_error) => {
                             return fail_closed_on_guest_network_activation(
@@ -3242,6 +3267,7 @@ async fn dispatch_single(
                             plan,
                             guest_provisioner,
                             guest_network_exec,
+                            &*supersession,
                             driver.as_ref(),
                             handle,
                             clock,
@@ -3249,6 +3275,19 @@ async fn dispatch_single(
                         .await
                         {
                             Ok(ActivationOutcome::Activated) => {}
+                            Ok(ActivationOutcome::Withdrawn) => {
+                                emit_lifecycle_occurrence(bus, occurrence.as_ref());
+                                return finish_restart(
+                                    Ok(()),
+                                    &prior_drivers,
+                                    &predecessor_handle,
+                                    alloc_drivers,
+                                    mtls_lifecycle,
+                                    guest_network,
+                                    host,
+                                )
+                                .await;
+                            }
                             Ok(ActivationOutcome::FailStopped) => return Ok(()),
                             Err(activation_error) => {
                                 let successor_outcome = fail_closed_on_guest_network_activation(

@@ -731,7 +731,6 @@ fn running_occurrences(
 /// the lifecycle bus carries the launch's Running transition once, and the
 /// next tick (the queued stop) ends the allocation Terminated.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the launch was still waiting after the stop superseded it")]
 async fn a_stop_during_the_wait_withdraws_the_first_launch_and_the_stop_proceeds() {
     let fx = ShimFixture::build_registering(true).await;
     let mut events = fx.state.lifecycle_events.subscribe();
@@ -826,7 +825,6 @@ async fn successor_waits<'a>(
 /// launch ran), and the lifecycle bus carries the successor's Running
 /// transition once.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the successor was still waiting after the stop superseded it")]
 async fn a_stop_during_the_wait_withdraws_the_restart_successor_and_cleans_up_the_predecessor() {
     let fx = ShimFixture::build_registering(true).await;
     let mut events = fx.state.lifecycle_events.subscribe();
