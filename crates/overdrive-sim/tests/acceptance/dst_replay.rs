@@ -177,7 +177,7 @@ fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes(
 /// the four scenarios that declare the class (ruling 2026-12-09 dropped it from the workload-GC
 /// orphan scenario and the per-step retry scenario). `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "declares clock-wall-step-back; some seed must plan it")]
 fn liveness_holds_after_a_wall_clock_step_back() {
     let dir = scratch();
     let declaring = [
@@ -221,7 +221,9 @@ fn is_off_spec_row(row: &toml::Value) -> bool {
 /// of the replay against the rows of the schedule, over 64 seeds per scenario.
 /// `CONTRACT_SHAPE`: pure-function (the decision is a function of the rows and apply-time guards).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(
+    expected = "spec_trace must be None exactly when an attack or unmapped fault row is planned"
+)]
 fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
     let dir = scratch();
     for name in SPEC_SCENARIOS {
@@ -250,7 +252,7 @@ fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
 /// a pure function of the rows, not a stored flag). Oracle: `spec_trace` before and after, on the
 /// first seed of each volume scenario that plans an off-spec row. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "without its off-spec rows the schedule is validated again")]
 fn a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again() {
     let dir = scratch();
     for name in ["volume-single-writer", "volume-data-survives-restart"] {
@@ -293,7 +295,7 @@ proptest! {
     /// replay (owner effects and `application_status()` reads), for any seed.
     /// CONTRACT_SHAPE: pure-function (the plan is a function of the seed).
     #[test]
-    #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+    #[should_panic(expected = "a fresh gateway plan must yield a gateway spec trace")]
     fn the_gateway_planner_stays_within_the_specs_route_generation_and_connection_bounds(
         seed in any::<u64>(),
     ) {
@@ -345,7 +347,7 @@ proptest! {
     /// `SpecTrace` of the replay, for any seed, over the three volume scenarios.
     /// CONTRACT_SHAPE: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+    #[should_panic(expected = "a fresh on-spec plan lost its spec trace")]
     fn the_volume_planners_respect_the_specs_launch_and_reclaim_guards(
         seed in any::<u64>(),
         index in 1..SPEC_SCENARIOS.len(),

@@ -263,7 +263,6 @@ fn draws_of(table: &mut Table) -> &mut Table {
 /// and an unknown invariant. Oracle: `ScheduleFile::read` of the
 /// mutated file. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_malformed_schedule_is_a_parse_error_that_names_its_path() {
     let landing = LANDING_SCENARIOS[0];
     let cases: [(&str, &str, Mutation); 8] = [
@@ -434,7 +433,7 @@ const fn class_ops(class: FaultClass) -> &'static [&'static str] {
 /// Seeds are scanned, all scenarios per seed, only until every class has been drawn. Oracle: the
 /// ops of the written files against the class table. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "a class that no scenario declares is dead vocabulary")]
 fn every_fault_class_is_declared_by_some_scenario_and_every_fault_op_belongs_to_one_class() {
     let dir = scratch();
     let mut drawn = BTreeSet::new();
@@ -515,7 +514,7 @@ const EXIT_SCENARIO: &str = "exit-event-observable-outcome";
 /// event itself is not on the public report, so the digest difference is the reachable witness.
 /// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "must plan a write-failure row for exit-event-observable-outcome")]
 fn write_failure_fault_rows_drive_the_exit_scenario_to_its_escalation_outcome() {
     let dir = scratch();
     let invariant = scenario(EXIT_SCENARIO);
@@ -652,7 +651,6 @@ fn view_store_fsync_failure_rows_fall_under_writes_and_leave_no_partial_view() {
 /// not counted against that last assertion. Oracle: verdict and semantic digest of the replays.
 /// `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn journal_fsync_failure_rows_hold_the_instance_until_heal() {
     let dir = scratch();
     let invariant = scenario(JOURNAL_ORDERING_SCENARIO);
@@ -712,7 +710,6 @@ fn journal_fsync_failure_rows_hold_the_instance_until_heal() {
 /// Oracle: the plan's rows, the verdict, and the semantic digest with and without the restart
 /// rows. `CONTRACT_SHAPE`: bounded-change (only the restart rows differ between the two replays).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn restart_engine_rows_follow_a_start_and_leave_the_terminal_a_restart_free_run_reaches() {
     let dir = scratch();
     for (name, every_plan_restarts) in [(REPLAY_SCENARIO, false), (EXACTLY_ONCE_SCENARIO, true)] {
@@ -807,7 +804,6 @@ const BACKING_RESUME_OP: &str = "fault-volume-backing-resume-ensure";
 /// the plan's rows, the verdict, and the semantic digest with and without those rows.
 /// `CONTRACT_SHAPE`: bounded-change (only the removed rows differ between the two replays).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn gateway_hold_release_restart_and_shutdown_rows_reach_the_owner() {
     let dir = scratch();
     let mut held = 0_u32;
@@ -915,7 +911,6 @@ fn gateway_hold_release_restart_and_shutdown_rows_reach_the_owner() {
 /// the plan's rows, the verdict, and the semantic digest with and without the fault rows.
 /// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn volume_fault_and_restart_rows_reach_the_launch_path_and_leave_one_writer() {
     let dir = scratch();
     for name in [VOLUME_SINGLE_WRITER_SCENARIO, VOLUME_SURVIVES_SCENARIO] {
@@ -986,7 +981,6 @@ fn volume_fault_and_restart_rows_reach_the_launch_path_and_leave_one_writer() {
 /// the release. Oracle: the plan's rows and offsets, the verdict, and the semantic digest with
 /// and without the drain row. `CONTRACT_SHAPE`: bounded-change (only the drain row differs).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_no_drain_scenario_plans_launch_kill_successor_and_a_seeded_drain() {
     let dir = scratch();
     let invariant = scenario(VOLUME_NO_DRAIN_SCENARIO);

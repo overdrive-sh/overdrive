@@ -119,9 +119,8 @@ fn an_entry_with_a_row_op_that_no_longer_exists_is_rejected_with_its_path() {
 }
 
 /// A planned entry (planned through `Harness::plan`, written with `ScheduleFile::write`) replays
-/// green and is counted. Oracle: the walk's count. RED-scaffold until `Harness::plan` exists.
+/// green and is counted. Oracle: the walk's count.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_planned_entry_in_its_scenarios_directory_replays_green() {
     let dir = tempfile::tempdir().expect("tempdir");
     let invariant: Invariant = "write-through-ordering".parse().expect("a catalogue scenario");

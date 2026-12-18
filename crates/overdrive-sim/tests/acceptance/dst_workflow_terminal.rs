@@ -6,8 +6,8 @@
 //! that the schedules a seed draws reach the failed-append then restart path and carry the
 //! landing draw. The terminal-publication contract itself (P1 to P8) is covered by the
 //! control-plane acceptance tests and the `workflow-terminal` conformance driver; DELIVER lifts
-//! its checks into the two scenario evaluators. Pending tests are RED-scaffold until
-//! `Harness::plan` exists. Evidence tier: Tier 1, default lane. `CONTRACT_SHAPE`: bounded-change.
+//! its checks into the two scenario evaluators. A test that still carries a pending marker is RED until the
+//! roadmap step that completes its behaviour lands. Evidence tier: Tier 1, default lane. `CONTRACT_SHAPE`: bounded-change.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -57,7 +57,7 @@ fn seeds(count: u64) -> impl Iterator<Item = u64> {
 /// by a `restart-engine` row, `restart-engine` carries no `fault-` prefix, and the `heal` row is
 /// last. Oracle: the written schedule files. `CONTRACT_SHAPE`: pure-function. RED-scaffold.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "some of 256 seeds must plan a restart-engine row after a journal fault")]
 fn the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds() {
     let dir = scratch();
     for name in WORKFLOW_SCENARIOS {
@@ -81,9 +81,8 @@ fn the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds() {
 /// Contract: the landing draw is a seeded draw of the two workflow scenarios only, and a seed
 /// sweep exercises both outcomes of the first failing append. Oracle: `[draws].journal_landing_seed`
 /// of 64 planned schedules per scenario, replayed through `SimJournalStore::with_landing`.
-/// `CONTRACT_SHAPE`: pure-function. RED-scaffold.
+/// `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_planned_landing_seeds_of_a_sweep_exercise_both_outcomes_of_a_failing_append() {
     let dir = scratch();
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
@@ -111,7 +110,7 @@ fn the_planned_landing_seeds_of_a_sweep_exercise_both_outcomes_of_a_failing_appe
 /// publishes only from a durable `Terminal`. Oracle: the scenario verdict.
 /// `CONTRACT_SHAPE`: bounded-change. RED-scaffold.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(expected = "some seed must plan the failed-append-then-restart path")]
 fn a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal() {
     let dir = scratch();
     for name in WORKFLOW_SCENARIOS {
@@ -146,7 +145,9 @@ fn a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal(
 /// semantic digests of the two replays. `CONTRACT_SHAPE`: bounded-change (only the landing draw
 /// differs). RED-scaffold.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+#[should_panic(
+    expected = "the landing draw must change the observed trace for some failed-append then restart schedule"
+)]
 fn the_landing_draw_changes_what_a_failed_append_then_restart_schedule_observes() {
     let dir = scratch();
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
