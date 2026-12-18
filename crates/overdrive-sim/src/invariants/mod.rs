@@ -120,7 +120,8 @@ pub mod service_map_hydrator;
 // `tracing::error!` naming the alloc. Closes the gap predecessor
 // RCA `fix-exit-observer-write-retry/deliver/rca.md:107-109`
 // named and `docs/evolution/2026-05-02-fix-exit-observer-write-
-// retry.md:64` left open.
+// retry.md:64` left open. Outcome (b) is reached through the scenario's
+// observation-write-failure fault rows.
 pub mod exit_event_observable_outcome;
 // guest-stack-transparent-mtls-intercept BTR-1. The
 // `TerminalContentionConverges` invariant drives the production

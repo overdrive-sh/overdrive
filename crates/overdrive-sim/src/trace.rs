@@ -13,8 +13,15 @@ use std::str::FromStr;
 use sha2::{Digest, Sha256};
 
 /// SHA-256 digest of a trace. `Display` / `FromStr` are 64 lowercase hex characters.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TraceDigest([u8; 32]);
+
+impl TraceDigest {
+    /// The digest of a result that carries no trace: every byte zero.
+    pub(crate) const fn unmeasured() -> Self {
+        Self([0; 32])
+    }
+}
 
 impl fmt::Display for TraceDigest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

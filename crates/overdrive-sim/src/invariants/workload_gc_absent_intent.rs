@@ -40,8 +40,7 @@ use rand::{Rng as _, RngCore as _};
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
-    Execution, InvariantResult, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation,
-    execute_off_runtime, run_world, settle,
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack};
@@ -297,14 +296,23 @@ impl<const LIVENESS_TICKS: u64> GcWorld<LIVENESS_TICKS> {
                     trace.scenario(
                         "fresh",
                         format!(
-                            "alloc={} original={} original-claim=system-gc",
+                            "alloc={} original={} original-claim={}",
                             row.alloc_id,
-                            id_list(held)
+                            id_list(held),
+                            self.claims_of(held)
                         ),
                     );
                 }
             }
         }
+    }
+
+    /// The terminal each original allocation's observed row carries.
+    fn claims_of(&self, held: &BTreeSet<AllocationId>) -> String {
+        held.iter()
+            .map(|alloc| self.rows.get(alloc).map_or_else(|| "absent".to_owned(), terminal_text))
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     async fn put_intent(&self, workload: &WorkloadId) -> Result<(), Violation> {
@@ -468,8 +476,9 @@ impl<const LIVENESS_TICKS: u64> TimelineWorld for GcWorld<LIVENESS_TICKS> {
     }
 
     async fn final_state(&mut self) -> String {
-        // A failed read renders as the rows of the last refresh.
-        let _ = self.refresh().await;
+        if let Err(violation) = self.refresh().await {
+            return format!("unreadable: {}", violation.cause);
+        }
         self.workloads
             .keys()
             .map(|workload| {
@@ -522,44 +531,4 @@ impl TimelineScenario for WorkloadGcResubmitScenario {
         let name = Invariant::WorkloadGcResubmitCreatesFresh.as_canonical();
         run_world(name, GcWorld::<RESUBMIT_LIVENESS_TICKS>::build(plan), &plan.rows).await
     }
-}
-
-/// The canonical churn: one workload submitted, orphaned once Running and, when `resubmit` is
-/// set, resubmitted after the GC settled. One point of the scenarios' draw space.
-fn canonical_plan(resubmit: bool) -> GcPlan {
-    let workload = WorkloadId::new("workload-gc-absent-intent")
-        .unwrap_or_else(|_| unreachable!("a literal valid workload id"));
-    let orphan_at = RUNNING_BOUND_MS;
-    let mut rows = vec![
-        GcRow::Submit { at_ms: 0, workload: workload.clone() },
-        GcRow::Orphan { at_ms: orphan_at, workload: workload.clone() },
-    ];
-    let mut last = orphan_at;
-    if resubmit {
-        last = orphan_at + GC_SETTLE_MS;
-        rows.push(GcRow::Resubmit { at_ms: last, workload });
-    }
-    let heal_at = last + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
-    rows.push(GcRow::Heal { at_ms: heal_at });
-    GcPlan { runtime_rng_seed: 0, entropy_seed: 0, rows }
-}
-
-fn failed(name: &str, cause: String) -> InvariantResult {
-    crate::harness::failed_execution(name, &violation(cause)).result
-}
-
-/// Run the canonical orphan churn on its own paused runtime and return the verdict.
-pub async fn evaluate_orphan_workload_converges_to_terminal_gc() -> InvariantResult {
-    let name = Invariant::WorkloadGcOrphanConverges.as_canonical();
-    execute_off_runtime::<WorkloadGcOrphanScenario>(canonical_plan(false))
-        .await
-        .unwrap_or_else(|cause| failed(name, cause))
-}
-
-/// Run the canonical orphan-then-resubmit churn on its own paused runtime and return the verdict.
-pub async fn evaluate_resubmit_after_gc_creates_fresh_alloc() -> InvariantResult {
-    let name = Invariant::WorkloadGcResubmitCreatesFresh.as_canonical();
-    execute_off_runtime::<WorkloadGcResubmitScenario>(canonical_plan(true))
-        .await
-        .unwrap_or_else(|cause| failed(name, cause))
 }

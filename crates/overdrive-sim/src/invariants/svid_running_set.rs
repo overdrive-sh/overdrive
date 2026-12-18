@@ -50,8 +50,8 @@ use rand::{Rng as _, RngCore as _};
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
-    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, execute_off_runtime,
-    run_world, settle,
+    Execution, InvariantResult, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation,
+    paused_runtime, run_world, settle,
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
@@ -503,8 +503,10 @@ impl TimelineWorld for SvidWorld {
 
     async fn final_state(&mut self) -> String {
         let held = self.stack.state.identity.held_snapshot();
-        // A failed audit read renders no serials.
-        let audit = self.audit_serials().await.unwrap_or_default();
+        let audit = match self.audit_serials().await {
+            Ok(audit) => audit,
+            Err(violation) => return format!("unreadable: {}", violation.cause),
+        };
         let held_text = join(held.iter().map(|(alloc, facts)| {
             format!(
                 "{alloc}:{}#{}",
@@ -564,6 +566,20 @@ fn canonical_churn(defect: Option<ExecutorDefect>) -> SvidPlan {
             SvidRow::Heal { at_ms: 1_100 },
         ],
     }
+}
+
+/// Execute `plan` of `S` on its own paused runtime from async code: the runtime is built and run
+/// on the blocking pool, so a caller already inside a runtime can wait for it.
+async fn execute_off_runtime<S: TimelineScenario>(plan: S::Plan) -> Result<InvariantResult, String>
+where
+    S::Plan: Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        let runtime = paused_runtime(S::runtime_rng_seed(&plan)).map_err(|e| e.to_string())?;
+        Ok(runtime.block_on(S::execute(&plan)).result)
+    })
+    .await
+    .map_err(|error| format!("scenario thread failed: {error}"))?
 }
 
 /// Drive the fixed churn through the REAL convergence loop on its own paused runtime, optionally

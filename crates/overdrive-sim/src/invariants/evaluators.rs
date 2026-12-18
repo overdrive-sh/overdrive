@@ -90,8 +90,8 @@ fn result(
         tick: REPORT_TICK,
         host: host.to_owned(),
         cause,
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
+        trace_digest: crate::TraceDigest::unmeasured(),
+        semantic_digest: crate::TraceDigest::unmeasured(),
         spec_trace: None,
     }
 }

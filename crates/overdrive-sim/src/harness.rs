@@ -435,7 +435,7 @@ impl Default for Harness {
 // ---------------------------------------------------------------------------
 
 /// A paused-clock `current_thread` runtime for a scenario on the timeline driver.
-fn paused_runtime(rng_seed: u64) -> Result<tokio::runtime::Runtime, HarnessError> {
+pub(crate) fn paused_runtime(rng_seed: u64) -> Result<tokio::runtime::Runtime, HarnessError> {
     let mut builder = tokio::runtime::Builder::new_current_thread();
     builder.enable_time().start_paused(true);
     seeded(builder, rng_seed)
@@ -610,22 +610,6 @@ fn timeline<S: TimelineScenario>(seed: crate::RootSeed) -> Planned {
     })
 }
 
-/// Execute `plan` of `S` on its own paused runtime from async code: the runtime is built and run
-/// on the blocking pool, so a caller already inside a runtime can wait for it.
-pub(crate) async fn execute_off_runtime<S: TimelineScenario>(
-    plan: S::Plan,
-) -> Result<InvariantResult, String>
-where
-    S::Plan: Send + 'static,
-{
-    tokio::task::spawn_blocking(move || {
-        let runtime = paused_runtime(S::runtime_rng_seed(&plan)).map_err(|e| e.to_string())?;
-        Ok(runtime.block_on(S::execute(&plan)).result)
-    })
-    .await
-    .map_err(|error| format!("scenario thread failed: {error}"))?
-}
-
 /// A scenario stopped by a violation, and the tick it was observed at.
 struct Stopped {
     tick: u64,
@@ -749,8 +733,8 @@ pub(crate) fn failed_execution(name: &str, violation: &Violation) -> Execution {
             tick: 0,
             host: violation.host.clone(),
             cause: Some(violation.cause.clone()),
-            trace_digest: crate::TraceDigest::default(),
-            semantic_digest: crate::TraceDigest::default(),
+            trace_digest: crate::TraceDigest::unmeasured(),
+            semantic_digest: crate::TraceDigest::unmeasured(),
             spec_trace: None,
         },
         events: Vec::new(),
@@ -858,8 +842,8 @@ mod tests {
                 tick: 42,
                 host: "host-1".to_owned(),
                 cause: Some("synthetic".to_owned()),
-                trace_digest: crate::TraceDigest::default(),
-                semantic_digest: crate::TraceDigest::default(),
+                trace_digest: crate::TraceDigest::unmeasured(),
+                semantic_digest: crate::TraceDigest::unmeasured(),
                 spec_trace: None,
             }],
             wall_clock: Duration::ZERO,

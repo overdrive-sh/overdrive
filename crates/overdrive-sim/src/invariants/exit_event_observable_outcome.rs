@@ -449,8 +449,9 @@ impl TimelineWorld for ExitWorld {
     }
 
     async fn final_state(&mut self) -> String {
-        // A failed read renders the rows of the last refresh.
-        let _ = self.refresh().await;
+        if let Err(violation) = self.refresh().await {
+            return format!("unreadable: {}", violation.cause);
+        }
         self.rows
             .iter()
             .map(|(alloc, row)| format!("{alloc}=[{}]", describe(row)))
