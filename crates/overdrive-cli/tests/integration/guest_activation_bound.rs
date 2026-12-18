@@ -34,11 +34,21 @@ use super::nested_virtualization_restart::{boot, deploy_job, recording_vmm, vm_j
 /// effect within a fraction of it took effect at the supersession, not at the deadline.
 const ACTIVATION_DEADLINE: Duration = Duration::from_secs(30);
 
+/// How long after the activation began waiting a supersession must have taken effect. The
+/// activation began waiting no later than `HungGuestNode::waiting_since`, so the deadline path
+/// cannot complete before `waiting_since + ACTIVATION_DEADLINE`; meeting this window, which is half
+/// of that, is only possible through the supersession.
+const SUPERSEDED_WITHIN: Duration = Duration::from_secs(ACTIVATION_DEADLINE.as_secs() / 2);
+
 /// A node whose one plain VM workload is Running with its activation waiting on a guest that never
 /// opens its control session.
 struct HungGuestNode {
     serve: overdrive_cli::commands::serve::ServeHandle,
     tmp: tempfile::TempDir,
+    /// When the allocation was first observed Running with its VMM created. The activation began
+    /// waiting at or before this instant, so its deadline expires no earlier than
+    /// `waiting_since + ACTIVATION_DEADLINE`.
+    waiting_since: tokio::time::Instant,
 }
 
 impl HungGuestNode {
@@ -72,7 +82,7 @@ async fn node_with_a_waiting_activation(id: &str, fixture: &VmFixture) -> HungGu
     let serve = boot(tmp.path(), &node_file, vmm, beacon).await;
     deploy_job(tmp.path(), id, &vm_job(id, false, fixture), "a plain workload must be admitted")
         .await;
-    let node = HungGuestNode { serve, tmp };
+    let mut node = HungGuestNode { serve, tmp, waiting_since: tokio::time::Instant::now() };
     let reached = tokio::time::Instant::now() + Duration::from_secs(60);
     while !(created.lock().expect("created").iter().len() > 0
         && node.state_of(id).await.contains(&AllocStateWire::Running))
@@ -83,12 +93,14 @@ async fn node_with_a_waiting_activation(id: &str, fixture: &VmFixture) -> HungGu
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    node.waiting_since = tokio::time::Instant::now();
     node
 }
 
 /// The restored clean-shutdown assertion of `nested_virtualization_restart`: a node whose guest
 /// never opens its control session shuts down cleanly, because the node's shutdown supersedes the
-/// waiting activation.
+/// waiting activation: it completes within half the activation deadline of the activation's start,
+/// which the deadline path cannot meet.
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -97,9 +109,13 @@ async fn a_node_shutdown_during_a_hung_guest_activation_completes_cleanly() {
     let fixture = VmFixture::provision(&overdrive_testing::vm_fixture::default_staging_root())
         .expect("fixture");
     let node = node_with_a_waiting_activation("hung-shutdown", &fixture).await;
-    let ended = tokio::time::timeout(Duration::from_secs(60), node.serve.shutdown()).await;
+    let ended = tokio::time::timeout_at(node.waiting_since + SUPERSEDED_WITHIN, node.serve.shutdown())
+        .await;
     let shutdown = ended.unwrap_or_else(|_| {
-        panic!("the node's shutdown did not complete while a guest's activation waits")
+        panic!(
+            "the node's shutdown did not supersede the waiting activation within \
+             {SUPERSEDED_WITHIN:?} of its start"
+        )
     });
     shutdown.expect("clean shutdown");
 }
@@ -120,7 +136,7 @@ async fn a_stop_during_a_hung_guest_activation_takes_effect_before_the_deadline(
         .await
         .expect("the operator's stop is recorded");
 
-    let bound = tokio::time::Instant::now() + ACTIVATION_DEADLINE / 2;
+    let bound = node.waiting_since + SUPERSEDED_WITHIN;
     loop {
         let states = node.state_of(id).await;
         if !states.is_empty() && states.iter().all(|state| *state == AllocStateWire::Terminated) {
