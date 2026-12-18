@@ -1,555 +1,582 @@
-//! workload-identity-manager step 01-07 (Slice 01 CAPSTONE) — the North-Star
-//! held-SVID convergence invariant (ADR-0067 D9, O1 / K1).
+//! The North-Star held-SVID convergence invariant (workload-identity-manager capstone; ADR-0067
+//! D9, O1 / K1) on the seeded timeline.
 //!
-//! This is where the held-identity walking skeleton is PROVEN converged: the
-//! riskiest Slice-01 assumption — "identity warrants its own convergence
-//! target" — is validated by driving the REAL convergence loop (the pure
-//! `SvidLifecycle` reconciler + the `issue_svid` / `drop_svid` action-shim
-//! executors over `SimCa` + `SimObservationStore` + `IdentityMgr`) through
-//! allocations churning Running↔Stopped, and asserting the held `BTreeMap`
-//! converges against the running-allocation set:
+//! The riskiest Slice-01 assumption — "identity warrants its own convergence target" — is proven
+//! converged by driving the REAL convergence loop (the pure `SvidLifecycle` reconciler and the
+//! `issue_svid` / `drop_svid` action-shim executors over `SimCa`, `SimObservationStore` and
+//! `IdentityMgr`) through allocations churning Running to Terminated:
 //!
-//! - **K1/O1** — eventually every Running alloc holds a valid SVID (the
-//!   `issue_svid` executor minted + held it, an `issued_certificates` audit
-//!   row exists, the held `spiffe_id` is the pure-derived
+//! * **K1/O1** — eventually every Running alloc holds a valid SVID (the executor minted and held
+//!   it, an `issued_certificates` audit row exists, the held `spiffe_id` is the pure-derived
 //!   `SpiffeId::for_workload` identity);
-//! - **K2/O2** — no Stopped alloc holds an SVID (the `drop_svid` executor
-//!   removed the held leaf key — leak resistance on stop).
+//! * **K2/O2** — no Terminated alloc holds an SVID (the `drop_svid` executor removed the held
+//!   leaf key — leak resistance on stop).
 //!
-//! The invariant is `assert_eventually!`, not `assert_always!`: the bounded
-//! convergence window (an alloc Running but its `IssueSvid` not yet executed)
-//! is fail-CLOSED, not an exposure — the held-vs-running relation is the
-//! steady-state target reached within a tick budget, not a per-tick
-//! invariant (ADR-0067 D9 / the held-vs-running relation framing).
+//! The plan is 2..=5 allocations over 1..=3 workloads: each reaches `running` at a seed-drawn
+//! offset and may later reach `terminated`. Ids come from the `ids` stream; the serial a `SimCa`
+//! mints follows the `entropy_seed`. Every owner tick is the world's response to a driver
+//! advance, one `svid-lifecycle` pass per workload that has written a row.
 //!
-//! # TEETH (ADR-0067 D9, load-bearing)
+//! Safety, after every row and owner tick: an alloc holds an SVID only if it has been Running,
+//! with its workload's identity and an `issued_certificates` audit row (audit-before-hold,
+//! ADR-0063 D6). Liveness, from the `heal` row, is `assert_eventually!`, not `assert_always!`:
+//! the held set equals the running set (the bounded convergence window is fail-CLOSED, ADR-0067
+//! D9). Each Running alloc converges in one `svid-lifecycle` tick (`running ∧ ¬held → IssueSvid`)
+//! and each Terminated alloc in one (`¬running ∧ held → DropSvid`); `LIVENESS_BOUND_TICKS` keeps
+//! headroom for a multi-tick shape while a regression that drops convergence still fails.
 //!
-//! A scenario test without teeth is a smell (`.claude/rules/testing.md` §
-//! Tier 1). [`evaluate_running_set_holds_valid_svid`] proves the HAPPY path
-//! converges; [`drive_churn_with_executor_defect`] proves the invariant has
-//! TEETH — under a deliberately-broken executor (one that DROPS the hold the
-//! real executor just made, or FAILS to drop on stop) the held-vs-running
-//! relation is violated and the bounded-tick eventual check returns `Err`.
-//! The acceptance test asserts BOTH: the healthy run converges AND each
-//! broken variant fails — the falsifiability gate that a neutral stub would
-//! silently pass.
+//! # Teeth
 //!
-//! # Twin-run determinism (K5)
-//!
-//! The scenario reproduces bit-identically from a seed: the held `BTreeMap`
-//! iterates in deterministic `AllocationId` order, `SimCa` draws serials from
-//! the seeded [`SimEntropy`], and the fixture cert/key bytes are `const`. Two
-//! runs at the same seed produce the same verdict — surfaced through the
-//! harness's `RunReport` (`cargo dst --seed <N>` reproduces). Flaky DST is a
-//! sim-layer bug, never a rerun (`.claude/rules/testing.md` § Tier 1).
-//!
-//! # Wiring
-//!
-//! Sibling pattern: [`crate::invariants::workload_gc_absent_intent`]. The
-//! harness lives at the simulation layer because `overdrive-sim` already
-//! depends on `overdrive-control-plane` (for `SimViewStore` per ADR-0035 §3),
-//! so driving the production action-shim + reconciler-runtime wiring against
-//! `Sim*` adapters is structurally supported here — no new dep. The driving
-//! port is `run_convergence_tick` for the `svid-lifecycle` reconciler against
-//! a `workload/<workload>` target; the observable assertions land at the
-//! `IdentityMgr::held_snapshot` + `ObservationStore::issued_certificate_rows`
-//! + `ObservationStore::alloc_status_rows` driven-port boundaries. No
-//! reconciler / executor internals are exercised directly.
+//! [`drive_churn_with_executor_defect`] injects a deliberately-broken executor into the same
+//! world — one that drops the hold the real `IssueSvid` just made, or re-holds what the real
+//! `DropSvid` just dropped — and the liveness check must fail: a scenario without teeth is a
+//! smell (`.claude/rules/testing.md` § Tier 1).
 
-#![allow(clippy::large_futures)]
-
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use overdrive_core::traits::clock::Clock as _;
-
-use overdrive_control_plane::identity_mgr::IdentityMgr;
-use overdrive_control_plane::reconciler_runtime::{ReconcilerRuntime, run_convergence_tick};
-use overdrive_control_plane::{AppState, noop_heartbeat, svid_lifecycle};
+use overdrive_core::CertSerial;
 use overdrive_core::SpiffeId;
 use overdrive_core::ca::issued_certificate_row::IssuedFor;
-use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
+use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
-use overdrive_core::traits::ca::{SvidMaterial, TrustBundle};
-use overdrive_core::traits::driver::{Driver, DriverType};
-use overdrive_core::traits::intent_store::IntentStore;
+use overdrive_core::traits::ca::SvidMaterial;
 use overdrive_core::traits::observation_store::{
-    AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore, TransitionSource,
+    AllocState, AllocStatusRow, LogicalTimestamp, TransitionSource,
 };
-use tempfile::TempDir;
+use rand::{Rng as _, RngCore as _};
 
-use crate::adapters::ca::SimCa;
+use crate::RootSeed;
 use crate::adapters::clock::SimClock;
-use crate::adapters::dataplane::SimDataplane;
-use crate::adapters::driver::SimDriver;
-use crate::adapters::entropy::SimEntropy;
-use crate::adapters::observation_store::SimObservationStore;
-use crate::harness::{InvariantResult, InvariantStatus};
-use overdrive_store_local::LocalIntentStore;
+use crate::harness::{
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, execute_off_runtime,
+    run_world, settle,
+};
+use crate::invariants::Invariant;
+use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
+use crate::seed::StreamKind;
 
-/// Tick budget for the held-vs-running relation to converge. Each Running
-/// alloc converges in ONE svid-lifecycle tick (`running ∧ ¬held → IssueSvid`
-/// → executor mints + holds), each Stopped alloc in one tick
-/// (`¬running ∧ held → DropSvid` → executor drops). The budget is kept loose
-/// so a future multi-tick convergence shape has headroom; a regression that
-/// drops convergence entirely still fails within the budget.
-const CONVERGENCE_TICK_BUDGET: u64 = 8;
+/// The owner tick period: one `svid-lifecycle` pass per workload per tick.
+const OWNER_TICK: Duration = Duration::from_millis(100);
+/// Heal ticks the liveness check may consume (see the module docs).
+const LIVENESS_BOUND_TICKS: u64 = 8;
+/// Offsets, in whole milliseconds, allocations reach Running within.
+const RUNNING_WINDOW_MS: u64 = 600;
+/// The logical time between an allocation reaching Running and reaching Terminated.
+const RUNNING_SPAN_MS: std::ops::RangeInclusive<u64> = 100..=600;
+/// Allocations a plan holds.
+const ALLOCATIONS: std::ops::RangeInclusive<usize> = 2..=5;
+/// Workloads a plan spreads its allocations over.
+const WORKLOADS: std::ops::RangeInclusive<usize> = 1..=3;
 
-/// The workload every alloc in the churn scenario belongs to. The
-/// svid-lifecycle reconciler ticks against `workload/<WORKLOAD_NAME>` (the
-/// `workload_id_from_target` shape the runtime's `hydrate_svid_desired`
-/// arm requires).
-const WORKLOAD_NAME: &str = "workload-identity-capstone";
-
-/// The node every alloc runs on (single-node, Phase 1).
-const NODE_NAME: &str = "host-0";
-
-/// Which executor-defect to inject after the production executor runs, to
-/// prove the invariant has teeth (ADR-0067 D9). `None` is the healthy path.
+/// Which executor-defect to inject after the production executor runs, to prove the invariant has
+/// teeth (ADR-0067 D9). `None` is the healthy path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutorDefect {
-    /// A broken `IssueSvid` executor that mints the SVID but FAILS to hold it
-    /// — the held leaf key never enters the held map, so a Running alloc reads
-    /// `¬held` forever. Modelled by dropping the hold the real executor just
-    /// made. Violates K1/O1.
+    /// A broken `IssueSvid` executor that mints the SVID but FAILS to hold it — the held leaf key
+    /// never enters the held map, so a Running alloc reads `¬held` forever. Modelled by dropping
+    /// the hold the real executor just made. Violates K1/O1.
     DropsTheHold,
-    /// A broken `DropSvid` executor that FAILS to drop on stop — the held leaf
-    /// key for a Stopped alloc stays reachable in the held map. Modelled by
-    /// re-holding the entry the real executor just dropped. Violates K2/O2.
+    /// A broken `DropSvid` executor that FAILS to drop on stop — the held leaf key for a
+    /// Terminated alloc stays reachable in the held map. Modelled by re-holding the entry the
+    /// real executor just dropped. Violates K2/O2.
     FailsToDropOnStop,
 }
 
-/// North-Star evaluator (ADR-0067 D9, O1 / K1).
-///
-/// Drives the HEALTHY churn scenario and asserts the held-vs-running relation
-/// converges within the tick budget. Registered in the `Invariant` catalogue
-/// and on the `cargo dst` critical path.
-///
-/// Returns `Pass` iff, after churning allocs Running↔Stopped and ticking the
-/// real svid-lifecycle convergence loop, EVERY Running alloc holds a valid
-/// SVID (held `spiffe_id == SpiffeId::for_workload(workload)` AND an
-/// `issued_certificates` audit row exists for it) AND NO Stopped alloc holds
-/// one. `Fail` with a triage cause otherwise.
-pub async fn evaluate_running_set_holds_valid_svid() -> InvariantResult {
-    const NAME: &str = "svid-running-set-holds-valid-svid";
+/// The state an `alloc-state` row writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Written {
+    Running,
+    Terminated,
+}
 
-    match drive_churn_with_executor_defect(None).await {
-        Ok(()) => pass(NAME),
-        Err(cause) => fail(NAME, cause),
+impl Written {
+    const fn state(self) -> AllocState {
+        match self {
+            Self::Running => AllocState::Running,
+            Self::Terminated => AllocState::Terminated,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Terminated => "terminated",
+        }
     }
 }
 
-/// Drive the churn scenario through the REAL convergence loop, optionally
-/// injecting `defect` after each production-executor tick to prove teeth.
-///
-/// Scenario (a fixed three-alloc churn):
-///
-/// 1. `alloc-a`, `alloc-b` reach Running → tick → both held with valid SVIDs.
-/// 2. `alloc-a` stops (its `alloc_status` row leaves Running) → tick →
-///    `alloc-a` dropped, `alloc-b` still held.
-/// 3. `alloc-c` reaches Running, `alloc-b` stops → tick → steady state:
-///    `alloc-b`, `alloc-c` are the running set; `alloc-c` held, `alloc-b`
-///    dropped, `alloc-a` still dropped.
-///
-/// After EACH tick the held-vs-running relation is checked against the
-/// current running set; convergence must hold within
-/// [`CONVERGENCE_TICK_BUDGET`] ticks per churn step. With `defect = None`
-/// the relation converges (the North-Star). With a defect injected the
-/// relation is violated and this returns `Err` — the teeth proof.
-///
-/// # Errors
-///
-/// Returns `Err(cause)` naming the violated sub-relation (`running ∧ ¬held`,
-/// or `¬running ∧ held`, or `held identity mismatch`, or `no audit row`) and
-/// the offending alloc / tick for triage.
-pub async fn drive_churn_with_executor_defect(
+/// One row of the scenario's timeline.
+#[derive(Debug, Clone)]
+pub(crate) enum SvidRow {
+    /// The allocation's `alloc_status` row reaches `state`.
+    AllocState { at_ms: u64, alloc: AllocationId, workload: WorkloadId, state: Written },
+    /// The fault phase ends.
+    Heal { at_ms: u64 },
+}
+
+/// A planned run: the run-time draws, the executor defect (none in a seeded run) and the rows.
+pub(crate) struct SvidPlan {
+    runtime_rng_seed: u64,
+    entropy_seed: u64,
     defect: Option<ExecutorDefect>,
-) -> Result<(), String> {
-    let tmp = TempDir::new().map_err(|e| format!("tempdir: {e}"))?;
-    let h = build_harness(&tmp).await?;
-
-    // Churn step 1 — alloc-a, alloc-b reach Running.
-    write_alloc_state(&h, "alloc-a", AllocState::Running).await?;
-    write_alloc_state(&h, "alloc-b", AllocState::Running).await?;
-    converge_and_assert(&h, defect, &["alloc-a", "alloc-b"]).await?;
-
-    // Churn step 2 — alloc-a stops (leaves Running); alloc-b still Running.
-    write_alloc_state(&h, "alloc-a", AllocState::Terminated).await?;
-    converge_and_assert(&h, defect, &["alloc-b"]).await?;
-
-    // Churn step 3 — alloc-c reaches Running, alloc-b stops.
-    write_alloc_state(&h, "alloc-c", AllocState::Running).await?;
-    write_alloc_state(&h, "alloc-b", AllocState::Terminated).await?;
-    converge_and_assert(&h, defect, &["alloc-c"]).await?;
-
-    Ok(())
+    rows: Vec<SvidRow>,
 }
 
-/// Tick the svid-lifecycle convergence loop up to [`CONVERGENCE_TICK_BUDGET`]
-/// times, applying `defect` after each tick, until the held-vs-running
-/// relation holds against `expected_running` (the Running alloc ids). On a
-/// healthy run the relation converges; under a defect it never does and this
-/// returns `Err` once the budget is exhausted.
-async fn converge_and_assert(
-    h: &Harness,
-    defect: Option<ExecutorDefect>,
-    expected_running: &[&str],
-) -> Result<(), String> {
-    let start_tick = h.next_tick.load(std::sync::atomic::Ordering::Relaxed);
-    let mut last_cause = String::from("scenario did not run any ticks");
-    for tick_n in start_tick..(start_tick + CONVERGENCE_TICK_BUDGET) {
-        run_convergence_tick(
-            &h.state,
-            &h.reconciler_name,
-            &h.target,
-            h.start + Duration::from_millis(tick_n.saturating_mul(100)),
-            tick_n,
-            h.deadline,
-        )
-        .await
-        .map_err(|e| format!("tick {tick_n}: {e:?}"))?;
-        yield_a_few().await;
+/// Plan the scenario: a pure function of the seed (ADR-0392). Offsets and the runtime seed come
+/// from `schedule`; counts, spans and the entropy seed from `workload`; ids from `ids`.
+fn plan_svid(seed: RootSeed) -> SvidPlan {
+    let invariant = Invariant::SvidRunningSetHoldsValidSvid;
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
 
-        // TEETH (ADR-0067 D9): model a broken executor as a mutation on the
-        // observable held set AFTER the real executor ran this tick. The
-        // production executor's hold/drop is genuine (the SVID was minted by
-        // SimCa and audited); the defect then breaks the held-vs-running
-        // relation exactly as a broken executor would, so the assertion below
-        // must catch it. `None` leaves the genuine production outcome intact.
-        apply_executor_defect(h, defect, expected_running);
+    let runtime_rng_seed = schedule.next_u64();
+    let entropy_seed = workload.next_u64();
+    let allocations = workload.gen_range(ALLOCATIONS);
+    let workload_count = workload.gen_range(WORKLOADS).min(allocations);
 
-        match check_held_vs_running(h, expected_running).await {
-            Ok(()) => {
-                h.next_tick.store(tick_n.saturating_add(1), std::sync::atomic::Ordering::Relaxed);
-                return Ok(());
-            }
-            Err(cause) => last_cause = cause,
+    let mut taken = BTreeSet::new();
+    let mut fresh = |ids: &mut rand_chacha::ChaCha8Rng, prefix: &str| loop {
+        let text = format!("{prefix}-{:08x}", ids.next_u32());
+        if taken.insert(text.clone()) {
+            break text;
         }
-    }
-    h.next_tick.store(
-        start_tick.saturating_add(CONVERGENCE_TICK_BUDGET),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    Err(format!(
-        "held-vs-running relation did not converge within {CONVERGENCE_TICK_BUDGET} ticks \
-         (expected running={expected_running:?}): {last_cause}"
-    ))
-}
-
-/// Model a broken executor as a mutation on the observable held set — the
-/// teeth mechanism (ADR-0067 D9). The mutation breaks the SAME observable
-/// surface (`IdentityMgr::held_snapshot`) the invariant asserts on, so a
-/// genuine broken executor would surface identically.
-fn apply_executor_defect(h: &Harness, defect: Option<ExecutorDefect>, expected_running: &[&str]) {
-    match defect {
-        None => {}
-        Some(ExecutorDefect::DropsTheHold) => {
-            // A broken IssueSvid that minted but never held: drop the hold the
-            // real executor just made for each Running alloc.
-            for raw in expected_running {
-                if let Ok(alloc) = AllocationId::new(raw) {
-                    h.state.identity.drop_svid(&alloc);
-                }
-            }
-        }
-        Some(ExecutorDefect::FailsToDropOnStop) => {
-            // A broken DropSvid that never removed the held entry: re-hold any
-            // alloc that is held-or-was-held but is NOT in the running set.
-            // We re-hold every non-running alloc id the scenario uses so a
-            // Stopped alloc stays reachable in the held map.
-            for raw in ["alloc-a", "alloc-b", "alloc-c"] {
-                if expected_running.contains(&raw)
-                    && let Ok(_alloc) = AllocationId::new(raw)
-                {
-                    continue;
-                }
-                if let Ok(alloc) = AllocationId::new(raw) {
-                    h.state.identity.hold(alloc, defect_svid());
-                }
-            }
-        }
-    }
-}
-
-/// Assert the held-vs-running relation: every alloc in `expected_running` is
-/// held with a valid SVID (correct identity + an `issued_certificates` audit
-/// row), and no alloc outside the running set is held.
-///
-/// This is the `assert_eventually!("running allocs hold a valid SVID")`
-/// body — the K1/O1 + K2/O2 acceptance surface. All assertions read the
-/// observable driven-port boundaries: `IdentityMgr::held_snapshot` (the held
-/// `BTreeMap`), `ObservationStore::issued_certificate_rows` (the audit
-/// surface), never internal reachability.
-async fn check_held_vs_running(h: &Harness, expected_running: &[&str]) -> Result<(), String> {
-    let held = h.state.identity.held_snapshot();
-    let workload = WorkloadId::new(WORKLOAD_NAME).map_err(|e| format!("workload id: {e:?}"))?;
-
-    // K1/O1 — every Running alloc holds a valid SVID.
-    for raw in expected_running {
-        let alloc = AllocationId::new(raw).map_err(|e| format!("alloc id {raw:?}: {e:?}"))?;
-        let Some(facts) = held.get(&alloc) else {
-            return Err(format!(
-                "running ∧ ¬held: Running alloc `{raw}` holds NO SVID — the issue executor \
-                 did not mint+hold (held set: {:?})",
-                held.keys().collect::<Vec<_>>()
-            ));
-        };
-        // The held identity is the pure-derived SpiffeId::for_workload identity.
-        let expected_id = SpiffeId::for_workload(&workload);
-        if facts.spiffe_id != expected_id {
-            return Err(format!(
-                "held identity mismatch for `{raw}`: held {:?}, expected {:?}",
-                facts.spiffe_id, expected_id
-            ));
-        }
-    }
-
-    // K1/O1 audit binding — every Running alloc has an issued_certificates
-    // audit row for its identity (the issue executor wrote it via
-    // ca_issuance::issue_and_audit; audit-before-hold, ADR-0063 D6).
-    let audit_rows = h
-        .state
-        .obs
-        .issued_certificate_rows()
-        .await
-        .map_err(|e| format!("read audit rows: {e:?}"))?;
-    for raw in expected_running {
-        let alloc = AllocationId::new(raw).map_err(|e| format!("alloc id {raw:?}: {e:?}"))?;
-        let expected_id = SpiffeId::for_workload(&workload);
-        if !audit_rows.iter().any(|r| {
-            r.spiffe_id == expected_id && r.issued_for == IssuedFor::Allocation(alloc.clone())
-        }) {
-            return Err(format!(
-                "no audit row for Running alloc `{raw}` (identity {expected_id}): the issue \
-                 executor must write an issued_certificates row before holding"
-            ));
-        }
-    }
-
-    // K2/O2 — no Stopped alloc holds an SVID. Every held alloc must be in the
-    // running set; a held alloc outside it is a leaked leaf key on stop.
-    for held_alloc in held.keys() {
-        if !expected_running.iter().any(|raw| held_alloc.as_str() == *raw) {
-            return Err(format!(
-                "¬running ∧ held: alloc `{held_alloc}` is held but NOT in the running set \
-                 {expected_running:?} — the drop executor did not remove the held leaf key \
-                 (leak resistance on stop, O2/K2)"
-            ));
-        }
-    }
-
-    Ok(())
-}
-
-/// Write an `AllocStatusRow` for `alloc_raw` in `state` through the
-/// `ObservationStore` port — the churn driver. A `Running` row puts the alloc
-/// in the svid reconciler's `desired` (Running) set; a `Terminated` row drops
-/// it out (leaving the running set), so the next tick's
-/// `¬running ∧ held → DropSvid` fires. Newer writes win under LWW (the
-/// counter advances with the tick), so a later state overwrites an earlier one
-/// for the same alloc.
-async fn write_alloc_state(h: &Harness, alloc_raw: &str, state: AllocState) -> Result<(), String> {
-    let counter = h.next_tick.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let writer = NodeId::new(NODE_NAME).map_err(|e| format!("writer node id: {e:?}"))?;
-    let row = AllocStatusRow {
-        alloc_id: AllocationId::new(alloc_raw).map_err(|e| format!("alloc id: {e:?}"))?,
-        workload_id: WorkloadId::new(WORKLOAD_NAME).map_err(|e| format!("workload id: {e:?}"))?,
-        node_id: NodeId::new(NODE_NAME).map_err(|e| format!("node id: {e:?}"))?,
-        state,
-        // LWW timestamp — counter advances per write so a later state wins.
-        updated_at: LogicalTimestamp { counter: counter.saturating_add(1), writer },
-        reason: None,
-        detail: None,
-        terminal: None,
-        stderr_tail: None,
-        kind: overdrive_core::aggregate::WorkloadKind::Job,
-        listeners: Vec::new(),
-        started_at: None,
-        // svid-churn driver rows are host-netns shapes — no canonical
-        // workload address (AllocStatusRowV2 additive field, GH #241).
-        workload_addr: None,
-        last_terminated: None,
-        restart_count: 0,
     };
-    h.state
-        .obs
-        .write_alloc_lifecycle(row, TransitionSource::Reconciler)
-        .await
-        .map_err(|e| format!("write alloc_status row for {alloc_raw}: {e:?}"))?;
-    Ok(())
-}
+    let workloads: Vec<WorkloadId> = (0..workload_count)
+        .map(|_| {
+            let text = fresh(&mut ids, "wl");
+            WorkloadId::new(&text).unwrap_or_else(|_| unreachable!("{text} is a valid workload id"))
+        })
+        .collect();
 
-/// Yield a few times to let spawned action-shim tasks settle before the next
-/// tick. Mirrors `workload_gc_absent_intent::yield_a_few`.
-async fn yield_a_few() {
-    for _ in 0..4 {
-        tokio::task::yield_now().await;
+    let mut rows = Vec::new();
+    let mut last_ms = 0;
+    for index in 0..allocations {
+        let text = fresh(&mut ids, "alloc");
+        let alloc = AllocationId::new(&text)
+            .unwrap_or_else(|_| unreachable!("{text} is a valid allocation id"));
+        let owner = workloads[index % workloads.len()].clone();
+        let running_at = schedule.gen_range(0..RUNNING_WINDOW_MS);
+        last_ms = last_ms.max(running_at);
+        rows.push(SvidRow::AllocState {
+            at_ms: running_at,
+            alloc: alloc.clone(),
+            workload: owner.clone(),
+            state: Written::Running,
+        });
+        if workload.gen_bool(0.6) {
+            let terminated_at = running_at + workload.gen_range(RUNNING_SPAN_MS);
+            last_ms = last_ms.max(terminated_at);
+            rows.push(SvidRow::AllocState {
+                at_ms: terminated_at,
+                alloc,
+                workload: owner,
+                state: Written::Terminated,
+            });
+        }
     }
+    let heal_at = last_ms + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
+    rows.push(SvidRow::Heal { at_ms: heal_at });
+    SvidPlan { runtime_rng_seed, entropy_seed, defect: None, rows }
 }
 
-/// Build a placeholder `SvidMaterial` for the `FailsToDropOnStop` teeth
-/// variant — the held-set assertion reads only the `held_snapshot`
-/// projection (presence + identity), so the cert/key bytes are placeholders.
-fn defect_svid() -> SvidMaterial {
-    use overdrive_core::CertSerial;
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
+
+/// A placeholder `SvidMaterial` for the `FailsToDropOnStop` defect — the invariant reads only the
+/// held map's projection (presence and identity), so the cert and key bytes are placeholders.
+fn defect_svid(workload: &WorkloadId) -> SvidMaterial {
     use overdrive_core::traits::ca::{CaCertDer, CaCertPem, CaKeyPem};
     use overdrive_core::wall_clock::UnixInstant;
 
-    let workload =
-        WorkloadId::new(WORKLOAD_NAME).unwrap_or_else(|_| unreachable!("WORKLOAD_NAME is valid"));
     SvidMaterial::new(
         CaCertPem::new("-----BEGIN CERTIFICATE-----\nLEAKED\n-----END CERTIFICATE-----\n".into()),
         CaCertDer::new(vec![0xDE, 0xAD]),
         CertSerial::new("0badc0de").unwrap_or_else(|_| unreachable!("serial is valid hex")),
-        SpiffeId::for_workload(&workload),
+        SpiffeId::for_workload(workload),
         CaKeyPem::new("-----BEGIN PRIVATE KEY-----\nLEAKED\n-----END PRIVATE KEY-----\n".into()),
         UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000)),
     )
 }
 
-// ---------------------------------------------------------------------------
-// Harness — mirrors `workload_gc_absent_intent::build_harness` but registers
-// the svid-lifecycle reconciler and ticks it against the workload target.
-// ---------------------------------------------------------------------------
-
-struct Harness {
-    state: AppState,
-    target: TargetResource,
-    reconciler_name: ReconcilerName,
-    start: Instant,
-    deadline: Instant,
-    /// Monotonic counter shared across churn phases — used both for the
-    /// `run_convergence_tick` `tick_n` and the LWW `updated_at.counter` on
-    /// written alloc rows. `AtomicU64` because the evaluator's futures must be
-    /// `Send`.
-    next_tick: std::sync::atomic::AtomicU64,
-    #[allow(dead_code)]
-    sim_clock: Arc<SimClock>,
+fn join(ids: impl Iterator<Item = String>) -> String {
+    ids.collect::<Vec<_>>().join(",")
 }
 
-async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-        .map_err(|e| format!("runtime: {e:?}"))?;
-    runtime.register(noop_heartbeat()).await.map_err(|e| format!("register noop: {e:?}"))?;
-    runtime
-        .register(svid_lifecycle())
+struct SvidWorld {
+    stack: OwnerStack,
+    reconciler: ReconcilerName,
+    pacer: TickPacer,
+    tick: u64,
+    defect: Option<ExecutorDefect>,
+    /// The workload each written alloc belongs to.
+    workload_of: BTreeMap<AllocationId, WorkloadId>,
+    /// Allocs whose latest written state is Running.
+    running: BTreeSet<AllocationId>,
+    /// Allocs that have ever been written Running.
+    ever_running: BTreeSet<AllocationId>,
+    /// Monotonic LWW counter for the rows the driver writes.
+    writes: u64,
+    /// The held set and the audit serials the trace last recorded.
+    reported_held: BTreeSet<AllocationId>,
+    reported_audit: BTreeMap<AllocationId, String>,
+}
+
+impl SvidWorld {
+    async fn build(plan: &SvidPlan) -> Result<Self, Violation> {
+        let clock = Arc::new(SimClock::new());
+        let stack = OwnerStack::build(
+            clock,
+            plan.entropy_seed,
+            vec![overdrive_control_plane::svid_lifecycle()],
+        )
         .await
-        .map_err(|e| format!("register svid-lifecycle: {e:?}"))?;
+        .map_err(violation)?;
+        let reconciler = ReconcilerName::new(
+            <overdrive_reconcilers::svid_lifecycle::SvidLifecycle as overdrive_core::reconcilers::Reconciler>::NAME,
+        )
+        .map_err(|error| violation(format!("reconciler name: {error:?}")))?;
+        Ok(Self {
+            stack,
+            reconciler,
+            pacer: TickPacer::new(OWNER_TICK),
+            tick: 0,
+            defect: plan.defect,
+            workload_of: BTreeMap::new(),
+            running: BTreeSet::new(),
+            ever_running: BTreeSet::new(),
+            writes: 0,
+            reported_held: BTreeSet::new(),
+            reported_audit: BTreeMap::new(),
+        })
+    }
 
-    let store = Arc::new(
-        LocalIntentStore::open(tmp.path().join("intent.redb"))
-            .map_err(|e| format!("open store: {e:?}"))?,
-    );
-    let node_id = NodeId::new(NODE_NAME).map_err(|e| format!("node id: {e:?}"))?;
-    let sim_obs = Arc::new(SimObservationStore::single_peer(node_id.clone()));
-    let obs: Arc<dyn ObservationStore> = sim_obs;
-    let sim_clock = Arc::new(SimClock::new());
-    let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, sim_clock.clone()));
-    let driver: Arc<dyn Driver> = sim_driver;
+    fn held(&self) -> BTreeSet<AllocationId> {
+        self.stack.state.identity.held_snapshot().into_keys().collect()
+    }
 
-    let allocator =
-        overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
+    /// The serial of the latest audit row per allocation.
+    async fn audit_serials(&self) -> Result<BTreeMap<AllocationId, String>, Violation> {
+        let rows = self
+            .stack
+            .state
+            .obs
+            .issued_certificate_rows()
+            .await
+            .map_err(|error| violation(format!("read audit rows: {error:?}")))?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| match row.issued_for {
+                IssuedFor::Allocation(alloc) => Some((alloc, row.serial.to_string())),
+                IssuedFor::Gateway => None,
+            })
+            .collect())
+    }
 
-    // Boot trust bundle — the IdentityMgr starts with the SimCa's bundle so
-    // the read surface is current (the issue executor refreshes it, D6).
-    let boot_bundle: Option<TrustBundle> = None;
-    let state = AppState::new(
-        store,
-        tmp.path().join("intent.redb"),
-        obs,
-        Arc::new(runtime),
-        driver,
-        sim_clock.clone(),
-        Arc::new(SimDataplane::new()),
-        // SimCa over the seeded entropy — serials are drawn deterministically
-        // from the seed (K5).
-        Arc::new(SimCa::new(Arc::new(SimEntropy::new(0)))),
-        Arc::new(IdentityMgr::new(boot_bundle)),
-        node_id,
-        allocator,
-        overdrive_control_plane::test_empty_listener_facts(),
-        std::net::Ipv4Addr::LOCALHOST,
-        crate::invariants::serve_ports::worker(),
-        crate::invariants::serve_ports::owner(),
-        crate::invariants::serve_ports::exec_gate(),
-        crate::invariants::serve_ports::pool(),
-        false,
-    );
+    /// Model a broken executor as a mutation on the observable held set — the teeth mechanism.
+    /// It breaks the same surface (`IdentityMgr::held_snapshot`) the invariant asserts on, so a
+    /// genuine broken executor would surface identically.
+    fn apply_defect(&self, held_before: &BTreeSet<AllocationId>) {
+        let identity = &self.stack.state.identity;
+        match self.defect {
+            None => {}
+            Some(ExecutorDefect::DropsTheHold) => {
+                for alloc in &self.running {
+                    identity.drop_svid(alloc);
+                }
+            }
+            Some(ExecutorDefect::FailsToDropOnStop) => {
+                let held_now = self.held();
+                for alloc in held_before.difference(&held_now) {
+                    if let Some(workload) = self.workload_of.get(alloc) {
+                        identity.hold(alloc.clone(), defect_svid(workload));
+                    }
+                }
+            }
+        }
+    }
 
-    // The svid-lifecycle reconciler ticks against a `workload/<workload>` target —
-    // the `workload_id_from_target` shape its `hydrate_svid_desired` arm
-    // requires (the reconciler is keyed by name, the target is the workload).
-    let target_str = format!("workload/{WORKLOAD_NAME}");
-    let target = TargetResource::new(&target_str).map_err(|e| format!("valid target: {e:?}"))?;
-    let reconciler_name = ReconcilerName::new(
-        <overdrive_reconcilers::svid_lifecycle::SvidLifecycle as overdrive_core::reconcilers::Reconciler>::NAME,
-    )
-    .map_err(|e| format!("reconciler name: {e:?}"))?;
+    async fn owner_tick(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        settle().await;
+        let held_before = self.held();
+        let workloads: BTreeSet<WorkloadId> = self.workload_of.values().cloned().collect();
+        for workload in workloads {
+            let target = TargetResource::new(&format!("workload/{workload}"))
+                .map_err(|error| violation(format!("target for {workload}: {error:?}")))?;
+            self.stack.tick(&self.reconciler, &target, self.tick).await.map_err(violation)?;
+        }
+        self.tick += 1;
+        settle().await;
+        self.apply_defect(&held_before);
+        self.record(trace).await
+    }
 
-    let start = sim_clock.now();
-    let deadline = start + Duration::from_secs(120);
+    /// Record the SVIDs the executors issued, the holds they dropped and the audit rows written
+    /// since the last owner tick.
+    async fn record(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let held = self.stack.state.identity.held_snapshot();
+        let audit = self.audit_serials().await?;
+        for (alloc, serial) in &audit {
+            if self.reported_audit.get(alloc) != Some(serial) {
+                trace.scenario("audit", format!("alloc={alloc} serial={serial}"));
+                self.reported_audit.insert(alloc.clone(), serial.clone());
+            }
+        }
+        let now: BTreeSet<AllocationId> = held.keys().cloned().collect();
+        for alloc in now.difference(&self.reported_held) {
+            let spiffe = &held[alloc].spiffe_id;
+            let serial = audit.get(alloc).map_or("none", String::as_str);
+            trace.scenario("issue-svid", format!("alloc={alloc} spiffe={spiffe} serial={serial}"));
+        }
+        for alloc in self.reported_held.difference(&now) {
+            trace.scenario("drop-svid", format!("alloc={alloc}"));
+        }
+        if now != self.reported_held {
+            trace.scenario("held", format!("set=[{}]", join(now.iter().map(ToString::to_string))));
+            self.reported_held = now;
+        }
+        Ok(())
+    }
 
-    Ok(Harness {
-        state,
-        target,
-        reconciler_name,
-        start,
-        deadline,
-        next_tick: std::sync::atomic::AtomicU64::new(0),
-        sim_clock,
-    })
+    async fn write_alloc_state(
+        &mut self,
+        alloc: &AllocationId,
+        workload: &WorkloadId,
+        state: Written,
+    ) -> Result<(), Violation> {
+        self.writes += 1;
+        let node = host_node().map_err(violation)?;
+        let row = AllocStatusRow {
+            alloc_id: alloc.clone(),
+            workload_id: workload.clone(),
+            node_id: node.clone(),
+            state: state.state(),
+            // LWW timestamp — the counter advances per write so a later state wins.
+            updated_at: LogicalTimestamp { counter: self.writes, writer: node },
+            reason: None,
+            detail: None,
+            terminal: None,
+            stderr_tail: None,
+            kind: overdrive_core::aggregate::WorkloadKind::Job,
+            listeners: Vec::new(),
+            started_at: None,
+            workload_addr: None,
+            last_terminated: None,
+            restart_count: 0,
+        };
+        self.stack
+            .state
+            .obs
+            .write_alloc_lifecycle(row, TransitionSource::Reconciler)
+            .await
+            .map_err(|error| violation(format!("write alloc_status row for {alloc}: {error:?}")))?;
+        Ok(())
+    }
+}
+
+impl TimelineWorld for SvidWorld {
+    type Row = SvidRow;
+
+    const HOST: &'static str = HOST;
+    const HEAL_TICK: Duration = OWNER_TICK;
+    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+
+    fn at_ms(row: &SvidRow) -> u64 {
+        match row {
+            SvidRow::AllocState { at_ms, .. } | SvidRow::Heal { at_ms } => *at_ms,
+        }
+    }
+
+    fn op(row: &SvidRow) -> &'static str {
+        match row {
+            SvidRow::AllocState { .. } => "alloc-state",
+            SvidRow::Heal { .. } => "heal",
+        }
+    }
+
+    async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
+        for (step, owner_tick) in self.pacer.steps(delta) {
+            self.stack.clock.tick(step);
+            trace.advance(step);
+            if owner_tick {
+                self.owner_tick(trace).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, row: &SvidRow, trace: &mut Trace) -> Result<(), Violation> {
+        let SvidRow::AllocState { alloc, workload, state, .. } = row else {
+            return Ok(());
+        };
+        self.write_alloc_state(alloc, workload, *state).await?;
+        self.workload_of.insert(alloc.clone(), workload.clone());
+        match state {
+            Written::Running => {
+                self.running.insert(alloc.clone());
+                self.ever_running.insert(alloc.clone());
+            }
+            Written::Terminated => {
+                self.running.remove(alloc);
+            }
+        }
+        trace.scenario(
+            "alloc-state",
+            format!("alloc={alloc} workload={workload} state={}", state.as_str()),
+        );
+        Ok(())
+    }
+
+    async fn safety(&mut self) -> Result<(), Violation> {
+        let audit = self.audit_serials().await?;
+        for (alloc, facts) in self.stack.state.identity.held_snapshot() {
+            if !self.ever_running.contains(&alloc) {
+                return Err(violation(format!("alloc `{alloc}` holds an SVID but never ran")));
+            }
+            let Some(workload) = self.workload_of.get(&alloc) else {
+                return Err(violation(format!("alloc `{alloc}` holds an SVID with no workload")));
+            };
+            let expected = SpiffeId::for_workload(workload);
+            if facts.spiffe_id != expected {
+                return Err(violation(format!(
+                    "held identity mismatch for `{alloc}`: held {:?}, expected {expected:?}",
+                    facts.spiffe_id
+                )));
+            }
+            if !audit.contains_key(&alloc) {
+                return Err(violation(format!(
+                    "alloc `{alloc}` holds an SVID with no issued_certificates audit row: the \
+                     issue executor must write the audit row before holding"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    async fn liveness(&mut self) -> Result<(), Violation> {
+        let held = self.stack.state.identity.held_snapshot();
+        let audit = self.audit_serials().await?;
+        let held_ids = || join(held.keys().map(ToString::to_string));
+        // K1/O1 — every Running alloc holds a valid SVID, with an audit row.
+        for alloc in &self.running {
+            let Some(facts) = held.get(alloc) else {
+                return Err(violation(format!(
+                    "running ∧ ¬held: Running alloc `{alloc}` holds NO SVID — the issue executor \
+                     did not mint+hold (held set: [{}])",
+                    held_ids()
+                )));
+            };
+            let expected = self
+                .workload_of
+                .get(alloc)
+                .map(SpiffeId::for_workload)
+                .ok_or_else(|| violation(format!("Running alloc `{alloc}` has no workload")))?;
+            if facts.spiffe_id != expected {
+                return Err(violation(format!(
+                    "held identity mismatch for `{alloc}`: held {:?}, expected {expected:?}",
+                    facts.spiffe_id
+                )));
+            }
+            if !audit.contains_key(alloc) {
+                return Err(violation(format!(
+                    "no audit row for Running alloc `{alloc}` (identity {expected}): the issue \
+                     executor must write an issued_certificates row before holding"
+                )));
+            }
+        }
+        // K2/O2 — no Terminated alloc holds an SVID.
+        for alloc in held.keys() {
+            if !self.running.contains(alloc) {
+                return Err(violation(format!(
+                    "¬running ∧ held: alloc `{alloc}` is held but NOT in the running set \
+                     [{}] — the drop executor did not remove the held leaf key (leak resistance \
+                     on stop, O2/K2)",
+                    join(self.running.iter().map(ToString::to_string))
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    async fn final_state(&mut self) -> String {
+        let held = self.stack.state.identity.held_snapshot();
+        // A failed audit read renders no serials.
+        let audit = self.audit_serials().await.unwrap_or_default();
+        let held_text = join(held.iter().map(|(alloc, facts)| {
+            format!(
+                "{alloc}:{}#{}",
+                facts.spiffe_id,
+                audit.get(alloc).map_or("none", String::as_str)
+            )
+        }));
+        format!(
+            "held=[{held_text}] running=[{}]",
+            join(self.running.iter().map(ToString::to_string))
+        )
+    }
 }
 
 /// `svid-running-set-holds-valid-svid` on the timeline driver.
 pub(crate) struct SvidRunningSetScenario;
 
-impl crate::harness::PhasedScenario for SvidRunningSetScenario {
-    type Phase = crate::harness::OnePhase;
+impl TimelineScenario for SvidRunningSetScenario {
+    type Plan = SvidPlan;
 
-    const INVARIANT: crate::invariants::Invariant =
-        crate::invariants::Invariant::SvidRunningSetHoldsValidSvid;
-    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
-
-    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
-        "drive"
+    fn runtime_rng_seed(plan: &SvidPlan) -> u64 {
+        plan.runtime_rng_seed
     }
 
-    async fn run(
-        _phase: crate::harness::OnePhase,
-        _draw: u64,
-        _clock: &crate::adapters::clock::SimClock,
-    ) -> Result<String, String> {
-        evaluate_running_set_holds_valid_svid().await.into_outcome()?;
-        Ok("held-matches-running-set".to_owned())
+    fn plan(seed: RootSeed) -> SvidPlan {
+        plan_svid(seed)
+    }
+
+    async fn execute(plan: &SvidPlan) -> Execution {
+        let name = Invariant::SvidRunningSetHoldsValidSvid.as_canonical();
+        run_world(name, SvidWorld::build(plan), &plan.rows).await
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers — pin the canonical name + host string in `InvariantResult`.
-// ---------------------------------------------------------------------------
-
-fn pass(name: &str) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Pass,
-        tick: 1,
-        host: NODE_NAME.to_owned(),
-        cause: None,
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
+/// The fixed three-alloc churn — one point of the scenario's draw space: `alloc-a` and `alloc-b`
+/// reach Running; `alloc-a` stops; `alloc-c` reaches Running and `alloc-b` stops.
+fn canonical_churn(defect: Option<ExecutorDefect>) -> SvidPlan {
+    let workload = WorkloadId::new("workload-identity-capstone")
+        .unwrap_or_else(|_| unreachable!("a literal valid workload id"));
+    let row = |at_ms: u64, alloc: &str, state: Written| SvidRow::AllocState {
+        at_ms,
+        alloc: AllocationId::new(alloc)
+            .unwrap_or_else(|_| unreachable!("{alloc} is a valid allocation id")),
+        workload: workload.clone(),
+        state,
+    };
+    SvidPlan {
+        runtime_rng_seed: 0,
+        entropy_seed: 0,
+        defect,
+        rows: vec![
+            row(0, "alloc-a", Written::Running),
+            row(0, "alloc-b", Written::Running),
+            row(500, "alloc-a", Written::Terminated),
+            row(1_000, "alloc-c", Written::Running),
+            row(1_000, "alloc-b", Written::Terminated),
+            SvidRow::Heal { at_ms: 1_100 },
+        ],
     }
 }
 
-fn fail(name: &str, cause: String) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Fail,
-        tick: 1,
-        host: NODE_NAME.to_owned(),
-        cause: Some(cause),
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
-    }
+/// Drive the fixed churn through the REAL convergence loop on its own paused runtime, optionally
+/// injecting `defect` after each production-executor tick to prove teeth.
+///
+/// # Errors
+///
+/// Returns `Err(cause)` naming the violated sub-relation (`running ∧ ¬held`, `¬running ∧ held`,
+/// `held identity mismatch`, or `no audit row`) for triage. With `defect = None` the relation
+/// converges (the North-Star); with a defect it is violated.
+pub async fn drive_churn_with_executor_defect(
+    defect: Option<ExecutorDefect>,
+) -> Result<(), String> {
+    let result = execute_off_runtime::<SvidRunningSetScenario>(canonical_churn(defect)).await?;
+    result.cause.map_or(Ok(()), Err)
 }

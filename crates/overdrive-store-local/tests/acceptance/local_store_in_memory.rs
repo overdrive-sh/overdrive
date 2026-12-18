@@ -19,7 +19,9 @@ fn redb_files(dir: &Path) -> BTreeSet<String> {
             entries
                 .filter_map(Result::ok)
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| name.ends_with(".redb"))
+                .filter(|name| {
+                    Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("redb"))
+                })
                 .collect()
         })
         .unwrap_or_default()

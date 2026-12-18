@@ -1,484 +1,170 @@
-//! workload-gc-absent-stale-allocs step 01-03 — DST scenarios for
-//! the absent-intent workload GC arm AND the resubmit-after-GC race.
+//! Seeded timeline scenarios for the absent-intent workload GC arm and the resubmit-after-GC race
+//! (#148 AC §1.3).
 //!
-//! Two scenarios drive end-to-end through the live `SimIntentStore +
-//! SimObservationStore + WorkloadLifecycle` runtime stack via the
-//! public `submit` (intent put) / `tick` (run_convergence_tick_with_guest_network_provisioner_for_test)
-//! harness driving ports. Assertions land at the
-//! `ObservationStore::alloc_status_rows()` driven port boundary.
-//! No reconciler internals are exercised directly.
+//! Both drive the production `WorkloadLifecycle` reconciler through the action shim over the
+//! `SimDriver` and `SimObservationStore` ports. The plan is 1..=3 workloads, each submitted at a
+//! seed-drawn offset (an intent `put`) and, once it has had `RUNNING_BOUND_MS` to reach Running,
+//! orphaned (an intent `delete`); `workload-gc-resubmit-creates-fresh` also resubmits a seed-drawn
+//! subset of the orphaned workloads after the GC has had `GC_SETTLE_MS` to converge. Workload
+//! ids come from the `ids` stream; every owner tick is the world's response to a driver advance.
 //!
-//! ## Scenario 1 — `orphan_workload_converges_to_terminal_gc`
+//! Safety, after every row and heal tick:
 //!
-//! 1. Submit `Job(id=X)` (driving port: IntentStore::put + the
-//!    workload-kind discriminator key).
-//! 2. Drive convergence ticks until at least one `AllocStatusRow`
-//!    for X reaches `Running`.
-//! 3. **Fault inject**: `IntentStore::delete("jobs/X")` — primitive
-//!    already exists at
-//!    `crates/overdrive-core/src/traits/intent_store.rs:193`.
-//! 4. Drive up to `MAX_TICKS_GC = 3` more ticks (per architecture.md
-//!    § 7 bound).
-//! 5. Assert three invariants:
-//!    - **gc.converges**: every alloc row for X is terminal
-//!      (`Terminated | Failed`).
-//!    - **gc.terminal_claim**: every alloc row for X carries
-//!      `terminal == Some(Stopped { by: SystemGc })`.
-//!    - **gc.no_fresh_alloc**: `assert_always!` — no alloc row for
-//!      X with `alloc_id` outside the pre-fault snapshot is
-//!      created during the post-fault tick window.
+//! * `gc.no_fresh_alloc` — a workload whose intent is absent acquires no allocation beyond the
+//!   ones it held when its intent was deleted;
+//! * `resubmit.preserves_prior_gc_terminal` — an allocation the GC stamped
+//!   `Stopped { by: SystemGc }` keeps the stamp.
 //!
-//! ## Scenario 2 — `resubmit_after_gc_creates_fresh_alloc`
-//!
-//! 1. Sets up the same harness and runs scenario 1's flow to
-//!    quiescence.
-//! 2. **Action**: resubmit `Job(id=X)` to intent.
-//! 3. Drive up to `MAX_TICKS_RESUBMIT = 5` more ticks (per
-//!    architecture.md § 7 bound).
-//! 4. Assert two invariants:
-//!    - **resubmit.places_fresh**: ≥1 alloc row for X reaches
-//!      `Running` AND its `alloc_id != original_alloc_id`
-//!      (durable distinctness — the GC'd row is not resurrected).
-//!    - **resubmit.preserves_prior_gc_terminal**: the original
-//!      alloc row's `terminal` field stays
-//!      `Some(Stopped { by: SystemGc })` for every tick after
-//!      resubmit.
-//!
-//! ## Mutation-killability targets (per step 01-03 AC)
-//!
-//! - A mutant flipping the `SystemGc` stamp to `Operator` fails
-//!   gc.terminal_claim AND resubmit.preserves_prior_gc_terminal.
-//! - A mutant skipping the `StopAllocation` emission entirely
-//!   (returning `Vec::new()`) fails gc.converges.
-//! - A mutant turning `actual.allocations` filter into bare
-//!   `.collect_vec()` (no `Running` predicate) produces stray
-//!   actions that violate the existing reconciler-purity / no-
-//!   duplicate-stop invariants in `overdrive-core` tests.
-//!
-//! ## Wiring
-//!
-//! Sibling pattern: `exit_event_observable_outcome.rs`. The harness
-//! lives at the simulation-harness layer because `overdrive-sim`
-//! already depends on `overdrive-control-plane` (for `SimViewStore`
-//! per ADR-0035 §3) — driving the production action-shim +
-//! reconciler-runtime wiring against `Sim*` adapters is structurally
-//! supported here. No additional dep introduced.
+//! Liveness, from the `heal` row: every orphaned workload's allocations are terminal and
+//! stamped (`gc.converges`, `gc.terminal_claim`), every resubmitted workload runs a fresh
+//! allocation (`resubmit.places_fresh`), every other workload runs. The bound is
+//! `GC_LIVENESS_TICKS` / `RESUBMIT_LIVENESS_TICKS` owner ticks: architecture.md § 7 gives the GC
+//! arm three ticks (stop, terminal write, quiescence) and a resubmit five (hydrate, schedule,
+//! driver Running, broker settle).
 
-#![allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::large_futures
-)]
-// Module-level narrative docstrings reference scenario sub-invariant
-// names (gc.converges, gc.terminal_claim, gc.no_fresh_alloc,
-// resubmit.places_fresh, resubmit.preserves_prior_gc_terminal),
-// `StoppedBy` variant words used as concepts (`SystemGc`, `Operator`),
-// driver method names embedded in narrative prose, and the
-// `IntentStore::put` / `IntentStore::delete` driving-port references.
-// Forcing every occurrence into backticks degrades readability of the
-// scenario specifications without changing meaning. Scoped expect, not
-// crate-wide allow; lifts the moment the docstrings stop firing the
-// lint (typically when the narrative is replaced by structured
-// reference tables in COMMIT-phase polish).
-#![expect(
-    clippy::doc_markdown,
-    reason = "narrative scenario docstrings reference concept words (gc.converges, SystemGc, Operator, IntentStore::delete) — see module header"
-)]
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
-use overdrive_core::byte_size::ByteSize;
-use overdrive_core::cpu_quantity::CpuQuantity;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-use overdrive_core::traits::clock::Clock as _;
-
-use overdrive_control_plane::identity_mgr::IdentityMgr;
-use overdrive_control_plane::reconciler_runtime::{
-    ReconcilerRuntime, run_convergence_tick_with_guest_network_provisioner_for_test,
-};
-use overdrive_control_plane::{AppState, noop_heartbeat, workload_lifecycle};
+use overdrive_core::TerminalCondition;
 use overdrive_core::aggregate::{
     DriverInput, IntentKey, Job, JobSpecInput, ResourcesInput, VmInput, WorkloadIntent,
 };
-use overdrive_core::id::{AllocationId, NodeId};
+use overdrive_core::byte_size::ByteSize;
+use overdrive_core::cpu_quantity::CpuQuantity;
+use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
-use overdrive_core::traits::driver::{Driver, DriverType};
-use overdrive_core::traits::intent_store::IntentStore;
-use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationStore};
+use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 use overdrive_core::transition_reason::StoppedBy;
-use overdrive_core::{TerminalCondition, WorkloadId};
-use tempfile::TempDir;
+use rand::{Rng as _, RngCore as _};
 
-use crate::adapters::ca::SimCa;
+use crate::RootSeed;
 use crate::adapters::clock::SimClock;
-use crate::adapters::dataplane::SimDataplane;
-use crate::adapters::driver::SimDriver;
-use crate::adapters::entropy::SimEntropy;
-use crate::adapters::observation_store::SimObservationStore;
-use crate::harness::{InvariantResult, InvariantStatus};
-use overdrive_store_local::LocalIntentStore;
+use crate::harness::{
+    Execution, InvariantResult, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation,
+    execute_off_runtime, run_world, settle,
+};
+use crate::invariants::Invariant;
+use crate::invariants::owner_stack::{HOST, OwnerStack};
+use crate::seed::StreamKind;
 
-/// Tick budget for the orphan-converges scenario. Per architecture.md
-/// § 7: at one tick the GC arm emits StopAllocation per Running row;
-/// the action shim writes terminal + state on the next tick boundary;
-/// by the third tick all rows for X are terminal. Anything slower is
-/// a bug in the GC arm or the shim's terminal-write ordering.
-const MAX_TICKS_GC: u64 = 3;
+/// The owner tick period: one reconcile pass per workload per tick.
+const OWNER_TICK: Duration = Duration::from_millis(100);
+/// Heal ticks the GC-only scenario's liveness check may consume (architecture.md § 7).
+const GC_LIVENESS_TICKS: u64 = 3;
+/// Heal ticks the resubmit scenario's liveness check may consume (architecture.md § 7).
+const RESUBMIT_LIVENESS_TICKS: u64 = 5;
+/// Offsets, in whole milliseconds, workloads are submitted within.
+const SUBMIT_WINDOW_MS: u64 = 400;
+/// Logical time a submitted workload is given to reach Running before its intent is deleted.
+const RUNNING_BOUND_MS: u64 = 1_000;
+/// Extra logical time, drawn per workload, between the Running bound and the orphaning.
+const ORPHAN_JITTER_MS: u64 = 300;
+/// Logical time the GC is given to converge before a resubmit.
+const GC_SETTLE_MS: u64 = 400;
+/// Extra logical time, drawn per workload, between the GC settling and the resubmit.
+const RESUBMIT_JITTER_MS: u64 = 300;
+/// Workloads a plan holds.
+const WORKLOADS: std::ops::RangeInclusive<usize> = 1..=3;
 
-/// Tick budget for the resubmit-creates-fresh scenario. Per
-/// architecture.md § 7: resubmit writes intent; one tick to hydrate,
-/// one to schedule, one for the driver to mark Running. Five ticks
-/// is a generous ceiling that accommodates the broker re-enqueue
-/// settling.
-const MAX_TICKS_RESUBMIT: u64 = 5;
-
-/// Convergence-to-Running budget. Same shape as the
-/// `exit_event_observable_outcome` harness's `drive_to_running`
-/// budget — the test bails Fail if the alloc never reaches Running,
-/// which is a different bug class than the GC behavior under test.
-const MAX_TICKS_TO_RUNNING: u64 = 30;
-
-const WORKLOAD_NAME: &str = "workload-gc-absent-intent";
-const RECONCILER_NAME: &str = "workload-lifecycle";
-
-/// Drive scenario 1 and return an `InvariantResult` pinned to the
-/// canonical kebab-case name.
-pub async fn evaluate_orphan_workload_converges_to_terminal_gc() -> InvariantResult {
-    const NAME: &str = "workload-gc-orphan-converges";
-
-    match drive_orphan_converges().await {
-        Ok(()) => pass(NAME),
-        Err(cause) => fail(NAME, cause),
-    }
+/// One row of the scenario's timeline.
+#[derive(Debug, Clone)]
+pub(crate) enum GcRow {
+    /// Put the workload's intent.
+    Submit { at_ms: u64, workload: WorkloadId },
+    /// Delete the workload's intent.
+    Orphan { at_ms: u64, workload: WorkloadId },
+    /// Put the workload's intent again.
+    Resubmit { at_ms: u64, workload: WorkloadId },
+    /// The fault phase ends.
+    Heal { at_ms: u64 },
 }
 
-/// Drive scenario 2 and return an `InvariantResult` pinned to the
-/// canonical kebab-case name.
-pub async fn evaluate_resubmit_after_gc_creates_fresh_alloc() -> InvariantResult {
-    const NAME: &str = "workload-gc-resubmit-creates-fresh";
-
-    match drive_resubmit_creates_fresh().await {
-        Ok(()) => pass(NAME),
-        Err(cause) => fail(NAME, cause),
-    }
+/// A planned run: the run-time draws and the rows.
+pub(crate) struct GcPlan {
+    runtime_rng_seed: u64,
+    entropy_seed: u64,
+    rows: Vec<GcRow>,
 }
 
-/// Body of scenario 1. Returns `Err(cause)` on any invariant
-/// violation; the cause string names the violated sub-invariant
-/// (gc.converges / gc.terminal_claim / gc.no_fresh_alloc) and
-/// the offending tick / row for triage.
-async fn drive_orphan_converges() -> Result<(), String> {
-    let tmp = TempDir::new().map_err(|e| format!("tempdir: {e}"))?;
-    let h = build_harness(&tmp).await?;
-
-    // Phase A — drive to Running.
-    let pre_fault_alloc_ids = drive_to_running(&h).await?;
-
-    // Phase B — fault inject: delete intent.
-    fault_inject_delete_intent(&h).await?;
-
-    // Phase C — drive ≤ MAX_TICKS_GC ticks; assert always
-    // gc.no_fresh_alloc per tick; once gc.converges + gc.terminal_claim
-    // hold within the budget, scenario passes.
-    let start_tick = h.next_tick.load(std::sync::atomic::Ordering::Relaxed);
-    let mut converged = false;
-    for tick_n in start_tick..(start_tick + MAX_TICKS_GC) {
-        run_convergence_tick_with_guest_network_provisioner_for_test(
-            &h.state,
-            &h.reconciler_name,
-            &h.target,
-            h.start + Duration::from_millis(tick_n.saturating_mul(100)),
-            tick_n,
-            h.deadline,
-            h.vm.owner.as_ref(),
-        )
-        .await
-        .map_err(|e| format!("tick {tick_n}: {e:?}"))?;
-        yield_a_few().await;
-
-        let rows = read_rows_for_workload(&h).await?;
-
-        // gc.no_fresh_alloc — assert_always: no alloc row for X
-        // outside the pre-fault snapshot may exist.
-        for row in &rows {
-            if !pre_fault_alloc_ids.contains(&row.alloc_id) {
-                return Err(format!(
-                    "gc.no_fresh_alloc violated at tick {tick_n}: a fresh alloc \
-                     `{alloc}` was placed for workload `{wid}` while intent was absent. \
-                     Pre-fault allocs: {pre:?}",
-                    alloc = row.alloc_id,
-                    wid = row.workload_id,
-                    pre = pre_fault_alloc_ids,
-                ));
-            }
-        }
-
-        // gc.converges + gc.terminal_claim — assert_eventually
-        // (within MAX_TICKS_GC).
-        let all_terminal = !rows.is_empty()
-            && rows.iter().all(|r| matches!(r.state, AllocState::Terminated | AllocState::Failed));
-        let all_system_gc_stamped = !rows.is_empty()
-            && rows.iter().all(|r| {
-                matches!(r.terminal, Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }))
-            });
-        if all_terminal && all_system_gc_stamped {
-            converged = true;
-            break;
+/// A fresh workload id from the `ids` stream, distinct from `taken`.
+fn draw_workload_id(ids: &mut impl rand::RngCore, taken: &mut BTreeSet<String>) -> WorkloadId {
+    loop {
+        let text = format!("gc-{:08x}", ids.next_u32());
+        if taken.insert(text.clone()) {
+            return WorkloadId::new(&text)
+                .unwrap_or_else(|_| unreachable!("{text} is a valid workload id"));
         }
     }
-
-    if !converged {
-        let rows = read_rows_for_workload(&h).await?;
-        let budget = MAX_TICKS_GC;
-        let wid = WORKLOAD_NAME;
-        return Err(format!(
-            "gc.converges / gc.terminal_claim violated: after {budget} ticks, not every \
-             alloc for workload `{wid}` reached a terminal state with \
-             `Some(Stopped {{ by: SystemGc }})`. Rows snapshot: {rows:?}",
-        ));
-    }
-
-    Ok(())
 }
 
-/// Body of scenario 2. Sets up the same harness, runs scenario 1's
-/// flow to quiescence, then resubmits `Job(X)` and asserts the
-/// resubmit invariants.
-async fn drive_resubmit_creates_fresh() -> Result<(), String> {
-    let tmp = TempDir::new().map_err(|e| format!("tempdir: {e}"))?;
-    let h = build_harness(&tmp).await?;
+/// Plan one of the two GC scenarios: a pure function of the seed (ADR-0392). Offsets and the
+/// runtime seed come from `schedule`, the workload count, the orphan and resubmit choices and the
+/// entropy seed from `workload`, the ids from `ids`.
+fn plan_gc(seed: RootSeed, invariant: Invariant, resubmits: bool) -> GcPlan {
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
 
-    // Phase A — drive to Running, then through scenario 1's GC
-    // convergence to quiescence. Capture the original alloc id(s).
-    let pre_fault_alloc_ids = drive_to_running(&h).await?;
-    fault_inject_delete_intent(&h).await?;
+    let runtime_rng_seed = schedule.next_u64();
+    let entropy_seed = workload.next_u64();
+    let count = workload.gen_range(WORKLOADS);
 
-    let start_tick = h.next_tick.load(std::sync::atomic::Ordering::Relaxed);
-    let mut converged = false;
-    for tick_n in start_tick..(start_tick + MAX_TICKS_GC) {
-        run_convergence_tick_with_guest_network_provisioner_for_test(
-            &h.state,
-            &h.reconciler_name,
-            &h.target,
-            h.start + Duration::from_millis(tick_n.saturating_mul(100)),
-            tick_n,
-            h.deadline,
-            h.vm.owner.as_ref(),
-        )
-        .await
-        .map_err(|e| format!("tick {tick_n}: {e:?}"))?;
-        yield_a_few().await;
-        let rows = read_rows_for_workload(&h).await?;
-        if !rows.is_empty()
-            && rows.iter().all(|r| matches!(r.state, AllocState::Terminated | AllocState::Failed))
-            && rows.iter().all(|r| {
-                matches!(r.terminal, Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }))
-            })
-        {
-            converged = true;
-            h.next_tick.store(tick_n.saturating_add(1), std::sync::atomic::Ordering::Relaxed);
-            break;
+    let mut taken = BTreeSet::new();
+    let mut rows = Vec::new();
+    let mut last_ms = 0;
+    for index in 0..count {
+        let id = draw_workload_id(&mut ids, &mut taken);
+        let submit_at = schedule.gen_range(0..SUBMIT_WINDOW_MS);
+        rows.push(GcRow::Submit { at_ms: submit_at, workload: id.clone() });
+        last_ms = last_ms.max(submit_at + RUNNING_BOUND_MS);
+        // The first workload is always orphaned so the GC arm is always exercised.
+        if index > 0 && !workload.gen_bool(0.75) {
+            continue;
+        }
+        let orphan_at = submit_at + RUNNING_BOUND_MS + schedule.gen_range(0..ORPHAN_JITTER_MS);
+        rows.push(GcRow::Orphan { at_ms: orphan_at, workload: id.clone() });
+        last_ms = last_ms.max(orphan_at);
+        if resubmits && (index == 0 || workload.gen_bool(0.75)) {
+            let resubmit_at = orphan_at + GC_SETTLE_MS + schedule.gen_range(0..RESUBMIT_JITTER_MS);
+            rows.push(GcRow::Resubmit { at_ms: resubmit_at, workload: id });
+            last_ms = last_ms.max(resubmit_at);
         }
     }
-    if !converged {
-        return Err("scenario 2 setup: scenario 1's GC convergence did not complete \
-                    within budget — cannot proceed to resubmit phase"
-            .to_owned());
-    }
-
-    // Phase B — resubmit Job(X) to intent.
-    resubmit_intent(&h).await?;
-
-    // Phase C — drive ≤ MAX_TICKS_RESUBMIT ticks; assert
-    // resubmit.places_fresh (eventually) AND
-    // resubmit.preserves_prior_gc_terminal (always per tick).
-    let resubmit_start_tick = h.next_tick.load(std::sync::atomic::Ordering::Relaxed);
-    let mut placed_fresh = false;
-    for tick_n in resubmit_start_tick..(resubmit_start_tick + MAX_TICKS_RESUBMIT) {
-        run_convergence_tick_with_guest_network_provisioner_for_test(
-            &h.state,
-            &h.reconciler_name,
-            &h.target,
-            h.start + Duration::from_millis(tick_n.saturating_mul(100)),
-            tick_n,
-            h.deadline,
-            h.vm.owner.as_ref(),
-        )
-        .await
-        .map_err(|e| format!("tick {tick_n}: {e:?}"))?;
-        yield_a_few().await;
-
-        let rows = read_rows_for_workload(&h).await?;
-
-        // resubmit.preserves_prior_gc_terminal — assert_always: the
-        // original alloc rows MUST stay terminal-stamped with
-        // SystemGc for every tick after resubmit. The SystemGc stamp
-        // is durable through the resubmit cycle.
-        for row in rows.iter().filter(|r| pre_fault_alloc_ids.contains(&r.alloc_id)) {
-            if !matches!(row.terminal, Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }))
-            {
-                return Err(format!(
-                    "resubmit.preserves_prior_gc_terminal violated at tick {tick_n}: \
-                     original alloc `{alloc}` lost its SystemGc terminal stamp. \
-                     Current row: {row:?}",
-                    alloc = row.alloc_id,
-                ));
-            }
-        }
-
-        // resubmit.places_fresh — assert_eventually: ≥1 alloc with a
-        // fresh alloc_id (NOT in pre_fault_alloc_ids) reaches Running.
-        // The "alloc_id distinctness" half is the durable-distinctness
-        // claim from architecture.md § 7 + step 01-03 prompt: the GC'd
-        // row is NOT resurrected. A reconciler that reuses the prior
-        // alloc_id and overwrites the SystemGc terminal row with a
-        // fresh Running row violates BOTH this invariant AND
-        // preserves_prior_gc_terminal — the structural defence
-        // against the resurrection class.
-        let fresh_running = rows
-            .iter()
-            .any(|r| !pre_fault_alloc_ids.contains(&r.alloc_id) && r.state == AllocState::Running);
-        if fresh_running {
-            placed_fresh = true;
-            break;
-        }
-    }
-
-    if !placed_fresh {
-        let rows = read_rows_for_workload(&h).await?;
-        let budget = MAX_TICKS_RESUBMIT;
-        let pre = &pre_fault_alloc_ids;
-        return Err(format!(
-            "resubmit.places_fresh violated: after {budget} ticks, no fresh alloc \
-             (alloc_id NOT in pre-fault set {pre:?}) reached Running. Rows snapshot: \
-             {rows:?}",
-        ));
-    }
-
-    Ok(())
+    let heal_at = last_ms + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
+    rows.push(GcRow::Heal { at_ms: heal_at });
+    GcPlan { runtime_rng_seed, entropy_seed, rows }
 }
 
-/// Drive convergence ticks until at least one alloc row for X reaches
-/// `Running`. Returns the set of `alloc_id`s observed in the
-/// pre-fault snapshot (used to defend against fresh-alloc placement
-/// during the post-fault window).
-async fn drive_to_running(h: &Harness) -> Result<Vec<AllocationId>, String> {
-    let mut reached_running = false;
-    let start_tick = h.next_tick.load(std::sync::atomic::Ordering::Relaxed);
-    let mut last_tick = start_tick;
-    for tick_n in start_tick..(start_tick + MAX_TICKS_TO_RUNNING) {
-        last_tick = tick_n;
-        run_convergence_tick_with_guest_network_provisioner_for_test(
-            &h.state,
-            &h.reconciler_name,
-            &h.target,
-            h.start + Duration::from_millis(tick_n.saturating_mul(100)),
-            tick_n,
-            h.deadline,
-            h.vm.owner.as_ref(),
-        )
-        .await
-        .map_err(|e| format!("drive_to_running tick {tick_n}: {e:?}"))?;
-        yield_a_few().await;
-        let rows = read_rows_for_workload(h).await?;
-        if rows.iter().any(|r| matches!(r.state, AllocState::Running)) {
-            reached_running = true;
-            break;
-        }
-    }
-    if !reached_running {
-        return Err(format!(
-            "alloc never reached Running within {MAX_TICKS_TO_RUNNING} ticks — \
-             the GC scenario cannot test the absent-intent shape without first \
-             observing a Running alloc to be GC'd"
-        ));
-    }
-    h.next_tick.store(last_tick.saturating_add(1), std::sync::atomic::Ordering::Relaxed);
-    let rows = read_rows_for_workload(h).await?;
-    Ok(rows.into_iter().map(|r| r.alloc_id).collect())
+/// What the world knows about one workload's intent.
+enum Intent {
+    /// The intent is present and the workload has not been orphaned.
+    Present,
+    /// The intent was deleted; `held` are the allocations the workload held at that moment.
+    Absent { held: BTreeSet<AllocationId> },
+    /// The intent was put again after being deleted.
+    Resubmitted { held: BTreeSet<AllocationId> },
 }
 
-/// Snapshot the obs store and return rows whose `workload_id`
-/// matches the test's workload.
-async fn read_rows_for_workload(h: &Harness) -> Result<Vec<AllocStatusRow>, String> {
-    let workload_id = WorkloadId::new(WORKLOAD_NAME).map_err(|e| format!("workload id: {e:?}"))?;
-    let rows = h.state.obs.alloc_status_rows().await.map_err(|e| format!("read rows: {e:?}"))?;
-    Ok(rows.into_iter().filter(|r| r.workload_id == workload_id).collect())
+/// The world of both GC scenarios; `LIVENESS_TICKS` is the scenario's liveness bound.
+struct GcWorld<const LIVENESS_TICKS: u64> {
+    stack: OwnerStack,
+    reconciler: ReconcilerName,
+    pacer: TickPacer,
+    tick: u64,
+    workloads: BTreeMap<WorkloadId, Intent>,
+    /// The workloads' allocation rows as of the last refresh.
+    rows: BTreeMap<AllocationId, AllocStatusRow>,
+    /// The last description of each allocation the trace recorded.
+    reported: BTreeMap<AllocationId, String>,
+    /// Allocations the GC stamped `Stopped { by: SystemGc }`, once observed.
+    stamped: BTreeSet<AllocationId>,
+    /// Fresh allocations the trace recorded for resubmitted workloads.
+    fresh: BTreeSet<AllocationId>,
 }
 
-/// Fault inject — delete the `jobs/X` intent record. Mirrors the
-/// hard-delete shape from architecture.md § 7. Drive port:
-/// `IntentStore::delete`.
-async fn fault_inject_delete_intent(h: &Harness) -> Result<(), String> {
-    let workload_id = WorkloadId::new(WORKLOAD_NAME).map_err(|e| format!("workload id: {e:?}"))?;
-    let key = IntentKey::for_workload(&workload_id);
-    h.state.store.delete(key.as_bytes()).await.map_err(|e| format!("intent delete: {e:?}"))?;
-    Ok(())
-}
-
-/// Resubmit `Job(X)` to intent — same shape as initial submit.
-async fn resubmit_intent(h: &Harness) -> Result<(), String> {
-    let job = build_job_spec()?;
-    let intent = WorkloadIntent::Job(job.clone());
-    let archived =
-        intent.archive_for_store().map_err(|e| format!("rkyv archive (resubmit): {e:?}"))?;
-    let key = IntentKey::for_workload(&job.id);
-    h.state
-        .store
-        .put(key.as_bytes(), archived.as_ref())
-        .await
-        .map_err(|e| format!("intent put (resubmit): {e:?}"))?;
-    Ok(())
-}
-
-/// Yield a few times to give the spawned tasks chances to run before
-/// the next tick. Mirrors the convention in
-/// `exit_event_observable_outcome.rs`.
-async fn yield_a_few() {
-    for _ in 0..4 {
-        tokio::task::yield_now().await;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Harness — mirrors `exit_event_observable_outcome::build_harness` but
-// without the exit_observer wiring (this scenario does not inject
-// driver exits; the GC arm is exercised by deleting intent).
-// ---------------------------------------------------------------------------
-
-struct Harness {
-    /// The VM-path composition (converged owner, opened EXEC gate) the ticks drive over.
-    vm: crate::invariants::serve_ports::VmComposition,
-    state: AppState,
-    target: TargetResource,
-    reconciler_name: ReconcilerName,
-    start: Instant,
-    deadline: Instant,
-    /// Monotonic tick counter shared across the scenario phases. Each
-    /// `run_convergence_tick_with_guest_network_provisioner_for_test` call uses this value and the harness
-    /// bumps it after the call. `AtomicU64` (not `Cell`) because the
-    /// futures returned by the evaluator must be `Send` so the harness
-    /// can run them via `tokio::spawn` / Send-bound combinators —
-    /// `Cell<u64>` is `!Sync` and propagates to the future as
-    /// `!Send`.
-    next_tick: std::sync::atomic::AtomicU64,
-    #[allow(dead_code)]
-    sim_clock: Arc<SimClock>,
-    /// Background ticker task. Aborted on drop so the tokio runtime
-    /// can shut down cleanly between scenarios.
-    ticker_handle: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for Harness {
-    fn drop(&mut self) {
-        self.ticker_handle.abort();
-    }
-}
-
-fn build_job_spec() -> Result<Job, String> {
+fn job_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
     Job::from_submit(JobSpecInput {
-        id: WORKLOAD_NAME.to_owned(),
+        id: workload.to_string(),
         replicas: 1,
         resources: ResourcesInput {
             cpu: CpuQuantity::from_millis(100),
@@ -493,179 +179,387 @@ fn build_job_spec() -> Result<Job, String> {
             nested_virtualization: false,
         }),
     })
-    .map_err(|e| format!("valid job spec: {e:?}"))
+    .map(WorkloadIntent::Job)
+    .map_err(|error| violation(format!("valid job spec for {workload}: {error:?}")))
 }
 
-async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
-    let mut runtime = ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path())
-        .map_err(|e| format!("runtime: {e:?}"))?;
-    runtime.register(noop_heartbeat()).await.map_err(|e| format!("register noop: {e:?}"))?;
-    runtime
-        .register(workload_lifecycle())
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
+
+const fn stamped_by_gc(row: &AllocStatusRow) -> bool {
+    matches!(row.terminal, Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }))
+}
+
+fn terminal_text(row: &AllocStatusRow) -> String {
+    row.terminal.as_ref().map_or_else(|| "none".to_owned(), |terminal| format!("{terminal:?}"))
+}
+
+fn describe(row: &AllocStatusRow) -> String {
+    format!("state={:?} terminal={}", row.state, terminal_text(row))
+}
+
+fn id_list(ids: &BTreeSet<AllocationId>) -> String {
+    ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+}
+
+impl<const LIVENESS_TICKS: u64> GcWorld<LIVENESS_TICKS> {
+    async fn build(plan: &GcPlan) -> Result<Self, Violation> {
+        let clock = std::sync::Arc::new(SimClock::new());
+        let stack = OwnerStack::build(
+            clock,
+            plan.entropy_seed,
+            vec![overdrive_control_plane::workload_lifecycle()],
+        )
         .await
-        .map_err(|e| format!("register {RECONCILER_NAME}: {e:?}"))?;
+        .map_err(violation)?;
+        let reconciler = ReconcilerName::new("workload-lifecycle")
+            .map_err(|error| violation(format!("reconciler name: {error:?}")))?;
+        Ok(Self {
+            stack,
+            reconciler,
+            pacer: TickPacer::new(OWNER_TICK),
+            tick: 0,
+            workloads: BTreeMap::new(),
+            rows: BTreeMap::new(),
+            reported: BTreeMap::new(),
+            stamped: BTreeSet::new(),
+            fresh: BTreeSet::new(),
+        })
+    }
 
-    let store = Arc::new(
-        LocalIntentStore::open(tmp.path().join("intent.redb"))
-            .map_err(|e| format!("open store: {e:?}"))?,
-    );
-    let node_id = NodeId::new("local").map_err(|e| format!("node id: {e:?}"))?;
-    let sim_obs = Arc::new(SimObservationStore::single_peer(node_id.clone()));
-    let obs: Arc<dyn ObservationStore> = sim_obs;
-    let sim_clock = Arc::new(SimClock::new());
-    let sim_driver = Arc::new(SimDriver::with_clock(DriverType::Vm, sim_clock.clone()));
-    let driver: Arc<dyn Driver> = sim_driver;
+    /// Reload the workloads' allocation rows from the observation port.
+    async fn refresh(&mut self) -> Result<(), Violation> {
+        let rows = self
+            .stack
+            .state
+            .obs
+            .alloc_status_rows()
+            .await
+            .map_err(|error| violation(format!("read alloc rows: {error:?}")))?;
+        self.rows = rows
+            .into_iter()
+            .filter(|row| self.workloads.contains_key(&row.workload_id))
+            .map(|row| (row.alloc_id.clone(), row))
+            .collect();
+        Ok(())
+    }
 
-    let allocator =
-        overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
-    let vm = crate::invariants::serve_ports::VmComposition::boot().await?;
-    let state = AppState::new(
-        store,
-        tmp.path().join("intent.redb"),
-        obs,
-        Arc::new(runtime),
-        driver,
-        sim_clock.clone(),
-        Arc::new(SimDataplane::new()),
-        Arc::new(SimCa::new(Arc::new(SimEntropy::new(0)))),
-        Arc::new(IdentityMgr::new(None)),
-        NodeId::new("writer-1").map_err(|e| format!("writer node id: {e:?}"))?,
-        allocator,
-        overdrive_control_plane::test_empty_listener_facts(),
-        std::net::Ipv4Addr::LOCALHOST,
-        Arc::clone(&vm.worker),
-        Arc::clone(&vm.owner)
-            as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
-        Arc::clone(&vm.gate),
-        Arc::clone(&vm.pool),
-        false,
-    );
+    fn rows_of<'a>(
+        &'a self,
+        workload: &'a WorkloadId,
+    ) -> impl Iterator<Item = &'a AllocStatusRow> + 'a {
+        self.rows.values().filter(move |row| &row.workload_id == workload)
+    }
 
-    // Initial submit — Job(X). The kind discriminator key is omitted;
-    // `WorkloadKind::from_discriminator_byte` defaults to Service for
-    // an absent byte, which the WorkloadLifecycle reconciler handles
-    // as the kind-agnostic shape (the GC arm is kind-agnostic per
-    // architecture.md § 6).
-    let job = build_job_spec()?;
-    let intent = WorkloadIntent::Job(job.clone());
-    let archived = intent.archive_for_store().map_err(|e| format!("rkyv archive: {e:?}"))?;
-    let key = IntentKey::for_workload(&job.id);
-    state
-        .store
-        .put(key.as_bytes(), archived.as_ref())
-        .await
-        .map_err(|e| format!("put job: {e:?}"))?;
+    fn held_by(&self, workload: &WorkloadId) -> BTreeSet<AllocationId> {
+        self.rows_of(workload).map(|row| row.alloc_id.clone()).collect()
+    }
 
-    let target_str = format!("workload/{WORKLOAD_NAME}");
-    let target = TargetResource::new(&target_str).map_err(|e| format!("valid target: {e:?}"))?;
-    let reconciler_name =
-        ReconcilerName::new(RECONCILER_NAME).map_err(|e| format!("reconciler name: {e:?}"))?;
-
-    let start = sim_clock.now();
-    let deadline = start + Duration::from_secs(120);
-
-    // Background ticker — same convention as
-    // `exit_event_observable_outcome.rs`.
-    let ticker_clock = sim_clock.clone();
-    let ticker_handle = tokio::spawn(async move {
-        loop {
-            ticker_clock.tick(Duration::from_millis(50));
-            tokio::task::yield_now().await;
+    /// One owner tick: one reconcile pass per submitted workload, in id order, then the trace
+    /// records what the owner wrote.
+    async fn owner_tick(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        settle().await;
+        let targets: Vec<WorkloadId> = self.workloads.keys().cloned().collect();
+        for workload in targets {
+            let target = TargetResource::new(&format!("workload/{workload}"))
+                .map_err(|error| violation(format!("target for {workload}: {error:?}")))?;
+            self.stack.tick(&self.reconciler, &target, self.tick).await.map_err(violation)?;
         }
-    });
+        self.tick += 1;
+        settle().await;
+        self.refresh().await?;
+        self.record(trace);
+        Ok(())
+    }
 
-    Ok(Harness {
-        vm,
-        state,
-        target,
-        reconciler_name,
-        start,
-        deadline,
-        next_tick: std::sync::atomic::AtomicU64::new(0),
-        sim_clock,
-        ticker_handle,
-    })
+    /// Record the allocation transitions, the GC stops and the fresh placements since the last
+    /// owner tick.
+    fn record(&mut self, trace: &mut Trace) {
+        for (alloc, row) in &self.rows {
+            let line = describe(row);
+            if self.reported.get(alloc) != Some(&line) {
+                trace.scenario(
+                    "alloc",
+                    format!("workload={} alloc={alloc} {line}", row.workload_id),
+                );
+                self.reported.insert(alloc.clone(), line);
+            }
+            if stamped_by_gc(row) && self.stamped.insert(alloc.clone()) {
+                trace.scenario("gc-stop", format!("alloc={alloc} by=system-gc"));
+            }
+        }
+        for (workload, intent) in &self.workloads {
+            let Intent::Resubmitted { held } = intent else { continue };
+            for row in self.rows.values().filter(|row| &row.workload_id == workload) {
+                let is_fresh = !held.contains(&row.alloc_id) && row.state == AllocState::Running;
+                if is_fresh && self.fresh.insert(row.alloc_id.clone()) {
+                    trace.scenario(
+                        "fresh",
+                        format!(
+                            "alloc={} original={} original-claim=system-gc",
+                            row.alloc_id,
+                            id_list(held)
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    async fn put_intent(&self, workload: &WorkloadId) -> Result<(), Violation> {
+        let archived = job_intent(workload)?
+            .archive_for_store()
+            .map_err(|error| violation(format!("archive intent of {workload}: {error:?}")))?;
+        let key = IntentKey::for_workload(workload);
+        self.stack
+            .state
+            .store
+            .put(key.as_bytes(), archived.as_ref())
+            .await
+            .map_err(|error| violation(format!("put intent of {workload}: {error:?}")))?;
+        Ok(())
+    }
+}
+
+impl<const LIVENESS_TICKS: u64> TimelineWorld for GcWorld<LIVENESS_TICKS> {
+    type Row = GcRow;
+
+    const HOST: &'static str = HOST;
+    const HEAL_TICK: Duration = OWNER_TICK;
+    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_TICKS;
+
+    fn at_ms(row: &GcRow) -> u64 {
+        match row {
+            GcRow::Submit { at_ms, .. }
+            | GcRow::Orphan { at_ms, .. }
+            | GcRow::Resubmit { at_ms, .. }
+            | GcRow::Heal { at_ms } => *at_ms,
+        }
+    }
+
+    fn op(row: &GcRow) -> &'static str {
+        match row {
+            GcRow::Submit { .. } => "submit",
+            GcRow::Orphan { .. } => "orphan",
+            GcRow::Resubmit { .. } => "resubmit",
+            GcRow::Heal { .. } => "heal",
+        }
+    }
+
+    async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
+        for (step, owner_tick) in self.pacer.steps(delta) {
+            self.stack.clock.tick(step);
+            trace.advance(step);
+            if owner_tick {
+                self.owner_tick(trace).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, row: &GcRow, trace: &mut Trace) -> Result<(), Violation> {
+        match row {
+            GcRow::Heal { .. } => {}
+            GcRow::Submit { workload, .. } => {
+                self.put_intent(workload).await?;
+                self.workloads.insert(workload.clone(), Intent::Present);
+                trace.scenario("submit", format!("workload={workload} intent=present"));
+            }
+            GcRow::Orphan { workload, .. } => {
+                self.refresh().await?;
+                let held = self.held_by(workload);
+                let key = IntentKey::for_workload(workload);
+                self.stack.state.store.delete(key.as_bytes()).await.map_err(|error| {
+                    violation(format!("delete intent of {workload}: {error:?}"))
+                })?;
+                trace.scenario(
+                    "orphan",
+                    format!("workload={workload} intent=absent held={}", id_list(&held)),
+                );
+                self.workloads.insert(workload.clone(), Intent::Absent { held });
+            }
+            GcRow::Resubmit { workload, .. } => {
+                self.put_intent(workload).await?;
+                let held = match self.workloads.remove(workload) {
+                    Some(Intent::Absent { held } | Intent::Resubmitted { held }) => held,
+                    Some(Intent::Present) | None => BTreeSet::new(),
+                };
+                trace.scenario(
+                    "resubmit",
+                    format!("workload={workload} intent=present prior={}", id_list(&held)),
+                );
+                self.workloads.insert(workload.clone(), Intent::Resubmitted { held });
+            }
+        }
+        self.refresh().await
+    }
+
+    async fn safety(&mut self) -> Result<(), Violation> {
+        self.refresh().await?;
+        for (workload, intent) in &self.workloads {
+            let Intent::Absent { held } = intent else { continue };
+            if let Some(row) = self.rows_of(workload).find(|row| !held.contains(&row.alloc_id)) {
+                return Err(violation(format!(
+                    "gc.no_fresh_alloc violated: a fresh alloc `{}` was placed for workload \
+                     `{workload}` while its intent was absent; allocs held when it was deleted: \
+                     [{}]",
+                    row.alloc_id,
+                    id_list(held)
+                )));
+            }
+        }
+        for alloc in &self.stamped {
+            let kept = self.rows.get(alloc).is_some_and(stamped_by_gc);
+            if !kept {
+                return Err(violation(format!(
+                    "resubmit.preserves_prior_gc_terminal violated: alloc `{alloc}` lost its \
+                     SystemGc terminal stamp; row: {:?}",
+                    self.rows.get(alloc)
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    async fn liveness(&mut self) -> Result<(), Violation> {
+        self.refresh().await?;
+        for (workload, intent) in &self.workloads {
+            let mut rows = self.rows_of(workload).peekable();
+            match intent {
+                Intent::Present => {
+                    if !rows.any(|row| row.state == AllocState::Running) {
+                        return Err(violation(format!(
+                            "workload `{workload}` never reached Running"
+                        )));
+                    }
+                }
+                Intent::Absent { .. } => {
+                    let converged = rows.peek().is_some()
+                        && rows.all(|row| {
+                            matches!(row.state, AllocState::Terminated | AllocState::Failed)
+                                && stamped_by_gc(row)
+                        });
+                    if !converged {
+                        return Err(violation(format!(
+                            "gc.converges / gc.terminal_claim: not every alloc of workload \
+                             `{workload}` reached a terminal state stamped \
+                             `Some(Stopped {{ by: SystemGc }})`; rows: {:?}",
+                            self.rows_of(workload).collect::<Vec<_>>()
+                        )));
+                    }
+                }
+                Intent::Resubmitted { held } => {
+                    let placed = rows.any(|row| {
+                        !held.contains(&row.alloc_id) && row.state == AllocState::Running
+                    });
+                    if !placed {
+                        return Err(violation(format!(
+                            "resubmit.places_fresh: no fresh alloc (outside [{}]) of workload \
+                             `{workload}` reached Running; rows: {:?}",
+                            id_list(held),
+                            self.rows_of(workload).collect::<Vec<_>>()
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn final_state(&mut self) -> String {
+        // A failed read renders as the rows of the last refresh.
+        let _ = self.refresh().await;
+        self.workloads
+            .keys()
+            .map(|workload| {
+                let rows: Vec<String> = self
+                    .rows_of(workload)
+                    .map(|row| format!("{}={}", row.alloc_id, describe(row)))
+                    .collect();
+                format!("{workload}=[{}]", rows.join(";"))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 /// `workload-gc-orphan-converges` on the timeline driver.
 pub(crate) struct WorkloadGcOrphanScenario;
 
-impl crate::harness::PhasedScenario for WorkloadGcOrphanScenario {
-    type Phase = crate::harness::OnePhase;
+impl TimelineScenario for WorkloadGcOrphanScenario {
+    type Plan = GcPlan;
 
-    const INVARIANT: crate::invariants::Invariant =
-        crate::invariants::Invariant::WorkloadGcOrphanConverges;
-    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
-
-    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
-        "drive"
+    fn runtime_rng_seed(plan: &GcPlan) -> u64 {
+        plan.runtime_rng_seed
     }
 
-    async fn run(
-        _phase: crate::harness::OnePhase,
-        _draw: u64,
-        _clock: &crate::adapters::clock::SimClock,
-    ) -> Result<String, String> {
-        drive_orphan_converges().await?;
-        Ok("orphan-converged-to-terminal-gc".to_owned())
+    fn plan(seed: RootSeed) -> GcPlan {
+        plan_gc(seed, Invariant::WorkloadGcOrphanConverges, false)
+    }
+
+    async fn execute(plan: &GcPlan) -> Execution {
+        let name = Invariant::WorkloadGcOrphanConverges.as_canonical();
+        run_world(name, GcWorld::<GC_LIVENESS_TICKS>::build(plan), &plan.rows).await
     }
 }
 
 /// `workload-gc-resubmit-creates-fresh` on the timeline driver.
 pub(crate) struct WorkloadGcResubmitScenario;
 
-impl crate::harness::PhasedScenario for WorkloadGcResubmitScenario {
-    type Phase = crate::harness::OnePhase;
+impl TimelineScenario for WorkloadGcResubmitScenario {
+    type Plan = GcPlan;
 
-    const INVARIANT: crate::invariants::Invariant =
-        crate::invariants::Invariant::WorkloadGcResubmitCreatesFresh;
-    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
-
-    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
-        "drive"
+    fn runtime_rng_seed(plan: &GcPlan) -> u64 {
+        plan.runtime_rng_seed
     }
 
-    async fn run(
-        _phase: crate::harness::OnePhase,
-        _draw: u64,
-        _clock: &crate::adapters::clock::SimClock,
-    ) -> Result<String, String> {
-        drive_resubmit_creates_fresh().await?;
-        Ok("resubmit-placed-fresh-alloc".to_owned())
+    fn plan(seed: RootSeed) -> GcPlan {
+        plan_gc(seed, Invariant::WorkloadGcResubmitCreatesFresh, true)
+    }
+
+    async fn execute(plan: &GcPlan) -> Execution {
+        let name = Invariant::WorkloadGcResubmitCreatesFresh.as_canonical();
+        run_world(name, GcWorld::<RESUBMIT_LIVENESS_TICKS>::build(plan), &plan.rows).await
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers — pin the canonical name + the host string used in
-// `InvariantResult` to mirror sibling invariants in this catalogue.
-// ---------------------------------------------------------------------------
-
-fn pass(name: &str) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Pass,
-        tick: 1,
-        host: cluster_host(),
-        cause: None,
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
+/// The canonical churn: one workload submitted, orphaned once Running and, when `resubmit` is
+/// set, resubmitted after the GC settled. One point of the scenarios' draw space.
+fn canonical_plan(resubmit: bool) -> GcPlan {
+    let workload = WorkloadId::new("workload-gc-absent-intent")
+        .unwrap_or_else(|_| unreachable!("a literal valid workload id"));
+    let orphan_at = RUNNING_BOUND_MS;
+    let mut rows = vec![
+        GcRow::Submit { at_ms: 0, workload: workload.clone() },
+        GcRow::Orphan { at_ms: orphan_at, workload: workload.clone() },
+    ];
+    let mut last = orphan_at;
+    if resubmit {
+        last = orphan_at + GC_SETTLE_MS;
+        rows.push(GcRow::Resubmit { at_ms: last, workload });
     }
+    let heal_at = last + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
+    rows.push(GcRow::Heal { at_ms: heal_at });
+    GcPlan { runtime_rng_seed: 0, entropy_seed: 0, rows }
 }
 
-fn fail(name: &str, cause: String) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Fail,
-        tick: 1,
-        host: cluster_host(),
-        cause: Some(cause),
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
-    }
+fn failed(name: &str, cause: String) -> InvariantResult {
+    crate::harness::failed_execution(name, &violation(cause)).result
 }
 
-fn cluster_host() -> String {
-    NodeId::new("cluster").map_or_else(|_| "cluster".to_owned(), |id| id.to_string())
+/// Run the canonical orphan churn on its own paused runtime and return the verdict.
+pub async fn evaluate_orphan_workload_converges_to_terminal_gc() -> InvariantResult {
+    let name = Invariant::WorkloadGcOrphanConverges.as_canonical();
+    execute_off_runtime::<WorkloadGcOrphanScenario>(canonical_plan(false))
+        .await
+        .unwrap_or_else(|cause| failed(name, cause))
+}
+
+/// Run the canonical orphan-then-resubmit churn on its own paused runtime and return the verdict.
+pub async fn evaluate_resubmit_after_gc_creates_fresh_alloc() -> InvariantResult {
+    let name = Invariant::WorkloadGcResubmitCreatesFresh.as_canonical();
+    execute_off_runtime::<WorkloadGcResubmitScenario>(canonical_plan(true))
+        .await
+        .unwrap_or_else(|cause| failed(name, cause))
 }

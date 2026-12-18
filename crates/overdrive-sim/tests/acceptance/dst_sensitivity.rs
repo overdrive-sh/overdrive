@@ -72,57 +72,36 @@ fn assert_scenario_is_sensitive(invariant: Invariant) {
 }
 
 #[test]
-#[should_panic(
-    expected = "hydrator-eventually-converges: the semantic digest never varies over 32 seeds"
-)]
 fn hydrator_eventually_converges_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::HydratorEventuallyConverges);
 }
 
 #[test]
-#[should_panic(
-    expected = "exit-event-observable-outcome: the semantic digest never varies over 32 seeds"
-)]
 fn exit_event_observable_outcome_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::ExitEventObservableOutcome);
 }
 
 #[test]
-#[should_panic(
-    expected = "terminal-contention-converges: the semantic digest never varies over 32 seeds"
-)]
 fn terminal_contention_converges_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::TerminalContentionConverges);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-orphan-converges: the semantic digest never varies over 32 seeds"
-)]
 fn workload_gc_orphan_converges_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::WorkloadGcOrphanConverges);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-resubmit-creates-fresh: the semantic digest never varies over 32 seeds"
-)]
 fn workload_gc_resubmit_creates_fresh_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::WorkloadGcResubmitCreatesFresh);
 }
 
 #[test]
-#[should_panic(
-    expected = "svid-running-set-holds-valid-svid: the semantic digest never varies over 32 seeds"
-)]
 fn svid_running_set_holds_valid_svid_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::SvidRunningSetHoldsValidSvid);
 }
 
 #[test]
-#[should_panic(
-    expected = "vm-reclamation-converges: the semantic digest never varies over 32 seeds"
-)]
 fn vm_reclamation_converges_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::VmReclamationConverges);
 }

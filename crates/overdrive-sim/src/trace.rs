@@ -1,9 +1,10 @@
 //! Ordered scenario traces, their two digests, the twin comparison and the sensitivity gate
 //! (ADR-0396).
 //!
-//! `TraceDigest` is the public type the feature-delta pins. `TraceEvent`, `EventOrigin`,
-//! `full_digest`, `semantic_digest`, `first_divergence` and `sensitivity` are the pure
-//! contracts of ADR-0396; their tests live in this file.
+//! The module is crate-private. The crate root re-exports `TraceDigest`, `TraceDigestParseError`,
+//! `Sensitivity`, `sensitivity` and `SENSITIVITY_MIN_SEEDS`; `TraceEvent`, `EventOrigin`,
+//! `full_digest`, `semantic_digest` and `first_divergence` are crate-private pure contracts of
+//! ADR-0396, and their tests live in this file.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -50,6 +51,16 @@ pub enum EventOrigin {
     Scenario,
     /// Emitted by the driver at a row boundary.
     Driver,
+}
+
+impl EventOrigin {
+    /// The origin as the word a rendered event carries.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Scenario => "scenario",
+            Self::Driver => "driver",
+        }
+    }
 }
 
 /// One trace event: a logical time, one label and a detail string.

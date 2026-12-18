@@ -59,7 +59,7 @@ use crate::adapters::observation_store::{
 };
 use crate::adapters::transport::{SimInbox, SimTransport};
 use crate::harness::{
-    InvariantResult, InvariantStatus, TimelineWorld, Trace, Violation, drive, failed_result,
+    Execution, InvariantResult, InvariantStatus, TimelineWorld, Trace, Violation, run_world,
 };
 use crate::schedule::{
     ClusterDraws, ClusterFile, ClusterRow, HealRow, ScheduleFile, WriteRow, WriteState,
@@ -176,12 +176,9 @@ pub(crate) fn plan_sim_observation_lww(seed: RootSeed) -> ScheduleFile {
 }
 
 /// Run one cluster schedule on the timeline driver.
-pub(crate) async fn run_sim_observation_lww(file: &ClusterFile) -> InvariantResult {
+pub(crate) async fn run_sim_observation_lww(file: &ClusterFile) -> Execution {
     let name = Invariant::SimObservationLwwConverges.as_canonical();
-    match ClusterWorld::build(&file.draws) {
-        Ok(mut world) => drive(name, &mut world, &file.row).await,
-        Err(violation) => failed_result(name, &violation),
-    }
+    run_world(name, async { ClusterWorld::build(&file.draws) }, &file.row).await
 }
 
 /// The cluster scenario's world.
@@ -259,16 +256,14 @@ impl TimelineWorld for ClusterWorld {
         }
     }
 
-    async fn advance(&mut self, delta: Duration) {
+    async fn advance(&mut self, delta: Duration, _trace: &mut Trace) -> Result<(), Violation> {
         self.cluster.advance(delta).await;
+        Ok(())
     }
 
     async fn apply(&mut self, row: &ClusterRow, trace: &mut Trace) -> Result<(), Violation> {
         match row {
-            ClusterRow::Heal(_) => {
-                trace.scenario("heal", "faults-cleared=0");
-                Ok(())
-            }
+            ClusterRow::Heal(_) => Ok(()),
             ClusterRow::Write(write) => {
                 let peer = self.peer(&write.writer)?;
                 let state = match write.state {
@@ -316,7 +311,7 @@ impl TimelineWorld for ClusterWorld {
         }
     }
 
-    fn safety(&self) -> Result<(), Violation> {
+    async fn safety(&mut self) -> Result<(), Violation> {
         for (node, peer) in self.cluster.peers() {
             let held_unwritten =
                 peer.alloc_status_snapshot().values().any(|row| !self.written.contains(row));
@@ -330,7 +325,7 @@ impl TimelineWorld for ClusterWorld {
         Ok(())
     }
 
-    fn liveness(&self) -> Result<(), Violation> {
+    async fn liveness(&mut self) -> Result<(), Violation> {
         let merged = self.merged();
         let report = check_lww_convergence(&self.cluster);
         let diverged = report.peer_views().iter().find(|(_, view)| **view != merged);
@@ -344,7 +339,7 @@ impl TimelineWorld for ClusterWorld {
         }
     }
 
-    fn final_state(&self) -> String {
+    async fn final_state(&mut self) -> String {
         let report = check_lww_convergence(&self.cluster);
         report
             .peer_views()

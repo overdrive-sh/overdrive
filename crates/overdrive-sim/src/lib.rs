@@ -35,7 +35,7 @@ pub mod invariants;
 mod schedule;
 mod seed;
 mod spec_trace;
-pub mod trace;
+mod trace;
 
 mod shrink;
 
@@ -47,7 +47,9 @@ pub use adapters::{
     SimCgroupAccounting, SimCgroupFs, SimEntry, SimOp, SimVmHostState, SimVmm, SimVmmProbeFault,
 };
 pub use fault_class::FaultClass;
-pub use harness::{Failure, Harness, InvariantResult, InvariantStatus, RunReport};
+pub use harness::{
+    Failure, Harness, InvariantResult, InvariantStatus, RunReport, TwinMismatch, TwinnedReport,
+};
 pub use invariants::Invariant;
 pub use schedule::{ScheduleFile, ScheduleFileError};
 pub use seed::RootSeed;
@@ -55,7 +57,9 @@ pub use spec_trace::{
     ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, LaunchClaim, SpecTrace,
     StartOutcome, VolumeEffect, VolumeStep,
 };
-pub use trace::TraceDigest;
+pub use trace::{
+    SENSITIVITY_MIN_SEEDS, Sensitivity, TraceDigest, TraceDigestParseError, sensitivity,
+};
 
 #[cfg(test)]
 use overdrive_testing::overdrive_test_default;

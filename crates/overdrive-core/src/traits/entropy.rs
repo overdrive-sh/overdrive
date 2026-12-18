@@ -1,7 +1,7 @@
 //! [`Entropy`] — the sole source of randomness for Overdrive logic.
 //!
 //! Production wires this to the OS RNG (`getrandom`); DST wires it to a
-//! seeded `StdRng` so every "random" value is reproducible from the test seed.
+//! seeded `ChaCha8Rng` so every "random" value is reproducible from the test seed.
 //! `rand::random()` and `rand::thread_rng()` are forbidden outside wiring
 //! crates.
 

@@ -72,6 +72,7 @@ impl ScheduleFile {
             Invariant::SimObservationLwwConverges => {
                 let file: ClusterFile =
                     table.try_into().map_err(|error: toml::de::Error| error.to_string())?;
+                file.check_offsets()?;
                 Ok(Self::cluster(file))
             }
             other => Err(format!("scenario {other} has no schedule file type yet")),
@@ -112,6 +113,24 @@ pub struct ClusterFile {
     pub git_sha: String,
     pub draws: ClusterDraws,
     pub row: Vec<ClusterRow>,
+}
+
+/// The latest offset, in whole milliseconds, a row may carry: one day of logical time. The planner
+/// places rows within a scenario's fault phase (minutes at most); a larger offset is not a plan
+/// of any scenario, and the driver advances a paused clock by the offset, which must not overflow.
+pub const MAX_AT_MS: u64 = 86_400_000;
+
+impl ClusterFile {
+    /// Reject a row whose `at_ms` exceeds [`MAX_AT_MS`].
+    fn check_offsets(&self) -> Result<(), String> {
+        match self.row.iter().enumerate().find(|(_, row)| row.at_ms() > MAX_AT_MS) {
+            Some((index, row)) => Err(format!(
+                "row {index}: at_ms {} exceeds the ceiling of {MAX_AT_MS} ms",
+                row.at_ms()
+            )),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Every run-time draw of the cluster scenario (feature-delta § "Seed streams").

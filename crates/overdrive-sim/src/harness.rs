@@ -6,12 +6,13 @@
 //!
 //! * [`Harness::plan`] turns `(RootSeed, Invariant)` into a [`ScheduleFile`]: pure, no I/O.
 //! * [`Harness::replay`] executes one stored schedule; [`Harness::run`] plans and executes every
-//!   selected scenario. A scenario with a timeline gets one paused runtime seeded from its
-//!   schedule's `runtime_rng_seed` (ADR-0391).
-//! * The timeline driver ([`drive`]) advances the paused tokio clock and the world's own clock
-//!   to each row's offset, settles, applies the row, settles, and checks the scenario's safety
-//!   property; after the last row it ticks the heal phase until liveness holds or the bound is
-//!   spent.
+//!   selected scenario; [`Harness::run_twinned`] executes each plan twice and compares the two
+//!   traces. A scenario with a timeline gets one paused runtime seeded from its plan's
+//!   `runtime_rng_seed` (ADR-0391).
+//! * The timeline driver ([`drive`]) advances the paused tokio clock and then the world, which
+//!   ticks its own `SimClock` and runs its owners' ticks, settles, applies the row, settles, and
+//!   checks the scenario's safety property; after the last row it ticks the heal phase until
+//!   liveness holds or the bound is spent.
 //! * Scenarios not yet converted to a timeline keep the legacy path: one evaluator call per
 //!   scenario under the root seed's number, on a seeded runtime whose clock is not paused.
 //!
@@ -19,10 +20,9 @@
 
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc, clippy::large_futures)]
 
-use std::marker::PhantomData;
+use std::fmt;
 use std::time::{Duration, Instant};
 
-use crate::adapters::clock::SimClock;
 use crate::invariants::exit_event_observable_outcome::ExitEventScenario;
 use crate::invariants::service_map_hydrator::HydratorScenario;
 use crate::invariants::svid_running_set::SvidRunningSetScenario;
@@ -33,7 +33,7 @@ use crate::invariants::workload_gc_absent_intent::{
 };
 use crate::invariants::{Invariant, evaluators};
 use crate::schedule::Body;
-use crate::trace::{EventOrigin, TraceEvent, full_digest, semantic_digest};
+use crate::trace::{EventOrigin, TraceEvent, first_divergence, full_digest, semantic_digest};
 
 /// Outcome of a single invariant evaluation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +146,83 @@ pub enum HarnessError {
     },
 }
 
+/// A scenario's planned execution: runs the same plan each time it is called.
+type Planned = Box<dyn Fn() -> Result<Execution, HarnessError>>;
+
+/// One executed scenario: its verdict and the ordered events both digests were taken over.
+pub(crate) struct Execution {
+    pub(crate) result: InvariantResult,
+    pub(crate) events: Vec<TraceEvent>,
+}
+
+impl Execution {
+    /// A scenario with no timeline has no events: its digests are the zero digest.
+    const fn untraced(result: InvariantResult) -> Self {
+        Self { result, events: Vec::new() }
+    }
+}
+
+/// The result of [`Harness::run_twinned`]: the first execution's report, and every scenario
+/// whose two executions of one plan differ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwinnedReport {
+    /// The first execution's report; exactly what [`Harness::run`] reports for the seed.
+    pub report: RunReport,
+    /// One entry per scenario whose two full digests differ, in catalogue order.
+    pub mismatches: Vec<TwinMismatch>,
+}
+
+/// The first place two executions of one plan differ. Both sides are the events rendered as
+/// `t=<at_ns>ns <scenario|driver> <label>: <detail>`; a side is `None` when that trace ended
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwinMismatch {
+    /// Canonical name of the scenario.
+    pub invariant: String,
+    /// 0-based position in the full event list (driver events included) of the first
+    /// difference.
+    pub index: usize,
+    /// The first execution's event at `index`.
+    pub first: Option<String>,
+    /// The second execution's event at `index`.
+    pub second: Option<String>,
+}
+
+impl fmt::Display for TwinMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let side = |event: &Option<String>| event.clone().unwrap_or_else(|| "none".to_owned());
+        write!(
+            f,
+            "{}: event {}: first={} second={}",
+            self.invariant,
+            self.index,
+            side(&self.first),
+            side(&self.second)
+        )
+    }
+}
+
+impl TwinMismatch {
+    /// The mismatch between two executions of `invariant`'s plan, if their full digests differ.
+    fn between(invariant: Invariant, first: &Execution, second: &Execution) -> Option<Self> {
+        if first.result.trace_digest == second.result.trace_digest {
+            return None;
+        }
+        let divergence = first_divergence(&first.events, &second.events)?;
+        Some(Self {
+            invariant: invariant.as_canonical().to_owned(),
+            index: divergence.index,
+            first: divergence.left.as_ref().map(render_event),
+            second: divergence.right.as_ref().map(render_event),
+        })
+    }
+}
+
+/// `t=<at_ns>ns <scenario|driver> <label>: <detail>`.
+fn render_event(event: &TraceEvent) -> String {
+    format!("t={}ns {} {}: {}", event.at_ns, event.origin.as_str(), event.label, event.detail)
+}
+
 /// DST harness entry point. Construct via [`Harness::new`], run via
 /// [`Harness::run`].
 pub struct Harness {
@@ -180,42 +257,40 @@ impl Harness {
         let started = Instant::now();
         let mut invariants = Vec::new();
         for invariant in self.catalogue() {
-            invariants.push(match invariant {
-                Invariant::SimObservationLwwConverges => {
-                    Self::execute(&Self::plan(seed, invariant))?
-                }
-                Invariant::HydratorEventuallyConverges => run_phased::<HydratorScenario>(seed)?,
-                Invariant::ExitEventObservableOutcome => run_phased::<ExitEventScenario>(seed)?,
-                Invariant::TerminalContentionConverges => {
-                    run_phased::<TerminalContentionScenario>(seed)?
-                }
-                Invariant::WorkloadGcOrphanConverges => {
-                    run_phased::<WorkloadGcOrphanScenario>(seed)?
-                }
-                Invariant::WorkloadGcResubmitCreatesFresh => {
-                    run_phased::<WorkloadGcResubmitScenario>(seed)?
-                }
-                Invariant::SvidRunningSetHoldsValidSvid => {
-                    run_phased::<SvidRunningSetScenario>(seed)?
-                }
-                Invariant::VmReclamationConverges => run_phased::<VmReclamationScenario>(seed)?,
-                legacy => Self::run_legacy(legacy, seed)?,
-            });
+            invariants.push(Self::planned(invariant, seed)()?.result);
         }
         Ok(RunReport::collect(seed, invariants, started))
     }
 
+    /// [`Self::run`], plus the twin check: each selected scenario is planned once (planning is
+    /// pure) and executed twice, one after the other, each on its own paused runtime built from
+    /// the plan's `runtime_rng_seed`. `report` is the first execution's. A scenario whose two full
+    /// digests differ yields one [`TwinMismatch`], in catalogue order.
+    pub fn run_twinned(self, seed: crate::RootSeed) -> Result<TwinnedReport, HarnessError> {
+        let started = Instant::now();
+        let mut invariants = Vec::new();
+        let mut mismatches = Vec::new();
+        for invariant in self.catalogue() {
+            let execute = Self::planned(invariant, seed);
+            let first = execute()?;
+            let second = execute()?;
+            mismatches.extend(TwinMismatch::between(invariant, &first, &second));
+            invariants.push(first.result);
+        }
+        Ok(TwinnedReport { report: RunReport::collect(seed, invariants, started), mismatches })
+    }
+
     /// The schedule the seed plans for one scenario. Pure: no I/O, no clock (ADR-0390, ADR-0392).
     ///
-    /// A scenario not yet on the timeline driver has no plan: it panics with a `RED scaffold`
-    /// message until its conversion lands.
+    /// A scenario whose plan is not yet a schedule file panics with a `RED scaffold` message
+    /// until its schedule file type lands.
     #[must_use]
     pub fn plan(seed: crate::RootSeed, invariant: Invariant) -> crate::ScheduleFile {
         match invariant {
             Invariant::SimObservationLwwConverges => evaluators::plan_sim_observation_lww(seed),
             unconverted => panic!(
                 "RED scaffold: Harness::plan is not implemented for {unconverted}: the scenario \
-                 has no timeline yet (ADR-0390)"
+                 has no schedule file type yet (ADR-0390)"
             ),
         }
     }
@@ -223,7 +298,7 @@ impl Harness {
     /// Execute one stored schedule (no planning). Never spawns Quint.
     pub fn replay(file: &crate::ScheduleFile) -> Result<RunReport, HarnessError> {
         let started = Instant::now();
-        let result = Self::execute(file)?;
+        let result = Self::execute(file)?.result;
         Ok(RunReport::collect(file.seed(), vec![result], started))
     }
 
@@ -231,8 +306,29 @@ impl Harness {
         self.only.map_or_else(|| Invariant::ALL.to_vec(), |only| vec![only])
     }
 
+    /// Plan `invariant` under `seed` once; the returned closure executes that plan each time it
+    /// is called, so a twin check runs one plan twice.
+    fn planned(invariant: Invariant, seed: crate::RootSeed) -> Planned {
+        match invariant {
+            Invariant::SimObservationLwwConverges => {
+                let file = evaluators::plan_sim_observation_lww(seed);
+                Box::new(move || Self::execute(&file))
+            }
+            Invariant::HydratorEventuallyConverges => timeline::<HydratorScenario>(seed),
+            Invariant::ExitEventObservableOutcome => timeline::<ExitEventScenario>(seed),
+            Invariant::TerminalContentionConverges => timeline::<TerminalContentionScenario>(seed),
+            Invariant::WorkloadGcOrphanConverges => timeline::<WorkloadGcOrphanScenario>(seed),
+            Invariant::WorkloadGcResubmitCreatesFresh => {
+                timeline::<WorkloadGcResubmitScenario>(seed)
+            }
+            Invariant::SvidRunningSetHoldsValidSvid => timeline::<SvidRunningSetScenario>(seed),
+            Invariant::VmReclamationConverges => timeline::<VmReclamationScenario>(seed),
+            legacy => Box::new(move || Self::run_legacy(legacy, seed).map(Execution::untraced)),
+        }
+    }
+
     /// Execute `file` on a paused runtime seeded from its `runtime_rng_seed`.
-    fn execute(file: &crate::ScheduleFile) -> Result<InvariantResult, HarnessError> {
+    fn execute(file: &crate::ScheduleFile) -> Result<Execution, HarnessError> {
         match file.body() {
             Body::Cluster(cluster) => {
                 let runtime = paused_runtime(cluster.draws.runtime_rng_seed)?;
@@ -251,30 +347,27 @@ impl Harness {
     }
 
     /// Dispatch to the matching per-invariant evaluator in
-    /// [`crate::invariants::evaluators`]. Every invariant in the
-    /// catalogue maps to exactly one evaluator; unknown variants cannot
-    /// compile because the enum is exhaustive.
-    ///
-    /// `#[allow(clippy::too_many_lines)]`: the body is a pure
-    /// `match` over `Invariant::ALL` — one arm per variant, with each
-    /// arm's body being a single delegating call. Extracting the arms
-    /// to a per-invariant helper would split the exhaustive match
-    /// across two files without removing any logic. Documentation
-    /// comments per arm push the line count over the 100-line lint
-    /// threshold; the dispatch shape is the right one.
-    #[allow(clippy::too_many_lines)]
+    /// [`crate::invariants::evaluators`]. Every invariant that has no timeline yet maps to
+    /// exactly one evaluator; unknown variants cannot compile because the enum is exhaustive.
     async fn evaluate(invariant: Invariant, seed: u64) -> InvariantResult {
         match invariant {
-            Invariant::SimObservationLwwConverges => {
-                unreachable!("the cluster scenario runs on the timeline driver")
+            Invariant::SimObservationLwwConverges
+            | Invariant::HydratorEventuallyConverges
+            | Invariant::ExitEventObservableOutcome
+            | Invariant::TerminalContentionConverges
+            | Invariant::WorkloadGcOrphanConverges
+            | Invariant::WorkloadGcResubmitCreatesFresh
+            | Invariant::SvidRunningSetHoldsValidSvid
+            | Invariant::VmReclamationConverges => {
+                unreachable!("{invariant} runs on the timeline driver")
             }
+            // workflow-primitive step 01-07 — graduates the slice-1
+            // two-SimEntropy-transcripts placeholder into a real
+            // journal replay driving the `WorkflowEngine` +
+            // `SimJournalStore` through the three-run crash-resume
+            // shape (ADR-0064 §3/§6). K4, on the `cargo dst` critical
+            // path.
             Invariant::ReplayEquivalenceProvisionRecord => {
-                // workflow-primitive step 01-07 — graduates the slice-1
-                // two-SimEntropy-transcripts placeholder into a real
-                // journal replay driving the `WorkflowEngine` +
-                // `SimJournalStore` through the three-run crash-resume
-                // shape (ADR-0064 §3/§6). K4, on the `cargo dst` critical
-                // path.
                 evaluators::evaluate_replay_equivalence_provision_record(seed).await
             }
             Invariant::WorkflowJournalWriteOrdering => {
@@ -284,15 +377,6 @@ impl Harness {
                 evaluators::evaluate_workflow_exactly_once_effect_on_resume(seed).await
             }
             Invariant::WriteThroughOrdering => evaluators::evaluate_write_through_ordering().await,
-            Invariant::HydratorEventuallyConverges
-            | Invariant::ExitEventObservableOutcome
-            | Invariant::TerminalContentionConverges
-            | Invariant::WorkloadGcOrphanConverges
-            | Invariant::WorkloadGcResubmitCreatesFresh
-            | Invariant::SvidRunningSetHoldsValidSvid
-            | Invariant::VmReclamationConverges => {
-                unreachable!("{invariant} runs on the timeline driver")
-            }
             // workflow-result-error-model step 04-02 (ADR-0065 §D4) — the DST
             // counterpart to NEW-5 (`workflow_budget_exhaustion_mints_terminal`).
             // Drives an always-transient workflow (a `ctx.run` step
@@ -379,8 +463,41 @@ fn seeded(
 /// Run the runtime until no task can make progress. On the paused clock the sleep resolves only
 /// once the scheduler parks with nothing runnable, so everything a clock advance or a row apply
 /// woke has run first. tokio rounds the deadline up to its 1 ms timer granularity.
-async fn settle() {
+pub(crate) async fn settle() {
     tokio::time::sleep(Duration::from_nanos(1)).await;
+}
+
+/// Splits the time a driver advance covers into the world's clock steps and the owner ticks that
+/// fall on them: one owner tick per elapsed owner tick period, however the advances divide the
+/// time.
+pub(crate) struct TickPacer {
+    period: Duration,
+    carry: Duration,
+}
+
+impl TickPacer {
+    pub(crate) const fn new(period: Duration) -> Self {
+        Self { period, carry: Duration::ZERO }
+    }
+
+    /// The clock steps one advance of `delta` takes, each with whether an owner tick follows it.
+    pub(crate) fn steps(&mut self, delta: Duration) -> Vec<(Duration, bool)> {
+        let mut steps = Vec::new();
+        let mut left = delta;
+        loop {
+            let to_next_tick = self.period.saturating_sub(self.carry);
+            if left < to_next_tick {
+                self.carry += left;
+                if !left.is_zero() {
+                    steps.push((left, false));
+                }
+                return steps;
+            }
+            steps.push((to_next_tick, true));
+            left = left.saturating_sub(to_next_tick);
+            self.carry = Duration::ZERO;
+        }
+    }
 }
 
 /// A scenario property that did not hold: where, and why.
@@ -415,29 +532,48 @@ impl Trace {
         self.push(EventOrigin::Scenario, label, detail);
     }
 
+    /// Move logical time forward by `by`; a world calls it for each clock step it takes.
+    pub(crate) fn advance(&mut self, by: Duration) {
+        let nanos = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
+        self.now_ns = self.now_ns.saturating_add(nanos);
+    }
+
     fn driver(&mut self, label: &str, detail: impl Into<String>) {
         self.push(EventOrigin::Driver, label, detail);
     }
 }
 
+/// The op name of the row that ends the fault phase.
+const HEAL_OP: &str = "heal";
+/// Every fault row's op name starts with this (feature-delta § "Schedule file").
+const FAULT_OP_PREFIX: &str = "fault-";
+
 /// What a scenario provides to the timeline driver (feature-delta § "Timeline driver").
+///
+/// The driver owns ticking (feature-delta § "Timeline semantics" rule 6): the world's `SimClock`
+/// moves only inside [`Self::advance`], which the driver calls once per row offset and heal tick.
 pub(crate) trait TimelineWorld: Send {
     /// The scenario's closed row type.
     type Row: Sync;
 
-    /// The host name a verdict that names no peer reports.
+    /// The host name a verdict that names no peer reports: the world's node name.
     const HOST: &'static str;
-    /// One heal-phase tick.
+    /// One heal-phase tick: the scenario's owner tick period.
     const HEAL_TICK: Duration;
     /// Heal ticks the liveness check may consume.
     const LIVENESS_BOUND_TICKS: u64;
 
     /// The row's logical offset, whole milliseconds.
     fn at_ms(row: &Self::Row) -> u64;
-    /// The row's op name.
+    /// The row's op name: `heal` for the row that ends the fault phase, `fault-…` for a fault.
     fn op(row: &Self::Row) -> &'static str;
-    /// Tick the world's own clock by `delta`.
-    fn advance(&mut self, delta: Duration) -> impl Future<Output = ()> + Send;
+    /// Tick the world's own clock by `delta` and run every owner tick that elapses, each awaited
+    /// to completion, recording what the owners did in `trace`.
+    fn advance(
+        &mut self,
+        delta: Duration,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send;
     /// Apply one row.
     fn apply(
         &mut self,
@@ -445,11 +581,49 @@ pub(crate) trait TimelineWorld: Send {
         trace: &mut Trace,
     ) -> impl Future<Output = Result<(), Violation>> + Send;
     /// The safety property; checked after every row and heal tick.
-    fn safety(&self) -> Result<(), Violation>;
+    fn safety(&mut self) -> impl Future<Output = Result<(), Violation>> + Send;
     /// The liveness property; checked after every heal tick.
-    fn liveness(&self) -> Result<(), Violation>;
-    /// The world's final state, rendered with ordered collections.
-    fn final_state(&self) -> String;
+    fn liveness(&mut self) -> impl Future<Output = Result<(), Violation>> + Send;
+    /// The world's final state, rendered with ordered collections from owner-observed values.
+    fn final_state(&mut self) -> impl Future<Output = String> + Send;
+}
+
+/// A scenario on the timeline driver: it plans from a seed and executes a plan on its own world.
+pub(crate) trait TimelineScenario: 'static {
+    /// Everything a run needs: the run-time draws and the rows.
+    type Plan;
+
+    /// The seed of the runtime the plan executes on (ADR-0391).
+    fn runtime_rng_seed(plan: &Self::Plan) -> u64;
+    /// Plan the scenario. Pure function of the seed (ADR-0392).
+    fn plan(seed: crate::RootSeed) -> Self::Plan;
+    /// Build the world and drive the plan's rows.
+    fn execute(plan: &Self::Plan) -> impl Future<Output = Execution>;
+}
+
+/// Plan `S` once; each call of the returned closure executes that plan on a fresh runtime.
+fn timeline<S: TimelineScenario>(seed: crate::RootSeed) -> Planned {
+    let plan = S::plan(seed);
+    Box::new(move || {
+        let runtime = paused_runtime(S::runtime_rng_seed(&plan))?;
+        Ok(runtime.block_on(S::execute(&plan)))
+    })
+}
+
+/// Execute `plan` of `S` on its own paused runtime from async code: the runtime is built and run
+/// on the blocking pool, so a caller already inside a runtime can wait for it.
+pub(crate) async fn execute_off_runtime<S: TimelineScenario>(
+    plan: S::Plan,
+) -> Result<InvariantResult, String>
+where
+    S::Plan: Send + 'static,
+{
+    tokio::task::spawn_blocking(move || {
+        let runtime = paused_runtime(S::runtime_rng_seed(&plan)).map_err(|e| e.to_string())?;
+        Ok(runtime.block_on(S::execute(&plan)).result)
+    })
+    .await
+    .map_err(|error| format!("scenario thread failed: {error}"))?
 }
 
 /// A scenario stopped by a violation, and the tick it was observed at.
@@ -458,15 +632,28 @@ struct Stopped {
     violation: Violation,
 }
 
+/// Build the scenario's world and drive `rows` against it; a world that cannot be built is a
+/// failed result.
+pub(crate) async fn run_world<W: TimelineWorld>(
+    name: &str,
+    build: impl Future<Output = Result<W, Violation>>,
+    rows: &[W::Row],
+) -> Execution {
+    match build.await {
+        Ok(mut world) => drive(name, &mut world, rows).await,
+        Err(violation) => failed_execution(name, &violation),
+    }
+}
+
 /// Execute `rows` against `world` and build the scenario's result.
 pub(crate) async fn drive<W: TimelineWorld>(
     name: &str,
     world: &mut W,
     rows: &[W::Row],
-) -> InvariantResult {
+) -> Execution {
     let mut trace = Trace::new();
     let outcome = run_timeline(world, rows, &mut trace).await;
-    let state = world.final_state();
+    let state = world.final_state().await;
     trace.scenario("final-state", state);
 
     let (status, tick, host, cause) = match outcome {
@@ -475,7 +662,7 @@ pub(crate) async fn drive<W: TimelineWorld>(
             (InvariantStatus::Fail, tick, violation.host, Some(violation.cause))
         }
     };
-    InvariantResult {
+    let result = InvariantResult {
         name: name.to_owned(),
         status,
         tick,
@@ -484,7 +671,8 @@ pub(crate) async fn drive<W: TimelineWorld>(
         trace_digest: full_digest(&trace.events),
         semantic_digest: semantic_digest(&trace.events),
         spec_trace: None,
-    }
+    };
+    Execution { result, events: trace.events }
 }
 
 /// The rows in `(at, file order)` order, then the heal phase. Returns the heal ticks consumed.
@@ -497,25 +685,31 @@ async fn run_timeline<W: TimelineWorld>(
     ordered.sort_by_key(|row| W::at_ms(row));
 
     let mut now_ms = 0;
+    let mut armed_faults: Vec<&'static str> = Vec::new();
     for (ordinal, row) in (0_u64..).zip(ordered) {
+        let stop = |violation| Stopped { tick: ordinal, violation };
         let at_ms = W::at_ms(row);
-        advance_clocks(world, Duration::from_millis(at_ms - now_ms)).await;
+        let op = W::op(row);
+        advance_clocks(world, Duration::from_millis(at_ms - now_ms), trace).await.map_err(stop)?;
         now_ms = at_ms;
         trace.now_ns = at_ms.saturating_mul(1_000_000);
-        trace.driver("row", format!("{ordinal} {}", W::op(row)));
-        world.apply(row, trace).await.map_err(|violation| Stopped { tick: ordinal, violation })?;
+        trace.driver("row", format!("{ordinal} {op}"));
+        world.apply(row, trace).await.map_err(stop)?;
+        note_fault_phase(op, &mut armed_faults, trace);
         settle().await;
-        world.safety().map_err(|violation| Stopped { tick: ordinal, violation })?;
+        world.safety().await.map_err(stop)?;
     }
 
     let tick_ns = u64::try_from(W::HEAL_TICK.as_nanos()).unwrap_or(u64::MAX);
     let mut last = Violation { host: W::HOST.to_owned(), cause: "no heal tick ran".to_owned() };
     for tick in 1..=W::LIVENESS_BOUND_TICKS {
-        advance_clocks(world, W::HEAL_TICK).await;
-        trace.now_ns = trace.now_ns.saturating_add(tick_ns);
+        let stop = |violation| Stopped { tick, violation };
+        let tick_start_ns = trace.now_ns;
+        advance_clocks(world, W::HEAL_TICK, trace).await.map_err(stop)?;
+        trace.now_ns = tick_start_ns.saturating_add(tick_ns);
         trace.driver("heal-tick", tick.to_string());
-        world.safety().map_err(|violation| Stopped { tick, violation })?;
-        match world.liveness() {
+        world.safety().await.map_err(stop)?;
+        match world.liveness().await {
             Ok(()) => return Ok(tick),
             Err(violation) => last = violation,
         }
@@ -523,202 +717,43 @@ async fn run_timeline<W: TimelineWorld>(
     Err(Stopped { tick: W::LIVENESS_BOUND_TICKS, violation: last })
 }
 
-/// Advance the paused tokio clock and the world's own clock by `delta`, then settle.
-async fn advance_clocks<W: TimelineWorld>(world: &mut W, delta: Duration) {
+/// Track the faults the fault rows armed; the `heal` row clears every one that remains and the
+/// trace records how many it cleared and which.
+fn note_fault_phase(op: &'static str, armed: &mut Vec<&'static str>, trace: &mut Trace) {
+    if op == HEAL_OP {
+        trace.scenario("heal", format!("faults-cleared={} [{}]", armed.len(), armed.join(",")));
+        armed.clear();
+    } else if op.starts_with(FAULT_OP_PREFIX) {
+        armed.push(op);
+    }
+}
+
+/// Advance the paused tokio clock and the world, then settle.
+async fn advance_clocks<W: TimelineWorld>(
+    world: &mut W,
+    delta: Duration,
+    trace: &mut Trace,
+) -> Result<(), Violation> {
     tokio::time::advance(delta).await;
-    world.advance(delta).await;
+    world.advance(delta, trace).await?;
     settle().await;
+    Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Phased scenarios: a few named workload phases on the timeline
-// ---------------------------------------------------------------------------
-
-/// The one workload phase of a scenario that drives a single production-path run.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum OnePhase {
-    /// Drive the scenario once.
-    Drive,
-}
-
-/// A scenario whose workload is a short list of named phases (feature-delta § "Timeline driver"):
-/// the planner places one `run` row per phase and the `heal` row ends the fault phase.
-pub(crate) trait PhasedScenario: Send + Sync + 'static {
-    /// The scenario's closed set of workload phases.
-    type Phase: Copy + Send + Sync + 'static;
-
-    /// The scenario's catalogue entry.
-    const INVARIANT: Invariant;
-    /// The phases, in plan order.
-    const PHASES: &'static [Self::Phase];
-
-    /// The row's op name.
-    fn phase_name(phase: Self::Phase) -> &'static str;
-
-    /// Run one phase against the world's logical `clock`. `draw` is the scenario's `workload`
-    /// stream draw. Returns the deterministic outcome detail the trace records.
-    fn run(
-        phase: Self::Phase,
-        draw: u64,
-        clock: &SimClock,
-    ) -> impl Future<Output = Result<String, String>> + Send;
-}
-
-/// A row of a phased scenario: one `run` of a phase at an offset, or the `heal` row.
-pub(crate) enum PhaseRow<P> {
-    /// Run a workload phase.
-    Run {
-        /// Logical offset, whole milliseconds.
-        at_ms: u64,
-        /// The phase.
-        phase: P,
-    },
-    /// The fault phase ends.
-    Heal {
-        /// Logical offset, whole milliseconds.
-        at_ms: u64,
-    },
-}
-
-/// Logical spacing of a phase's slot; the planner draws the offset within the slot.
-const PHASE_SLOT_MS: u64 = 100;
-
-/// A phased scenario's plan: the run-time draws and the rows. Pure function of the seed
-/// (ADR-0392): offsets and the runtime seed from `schedule`, the scenario draw from `workload`.
-struct PhasePlan<P> {
-    runtime_rng_seed: u64,
-    draw: u64,
-    rows: Vec<PhaseRow<P>>,
-}
-
-fn plan_phases<S: PhasedScenario>(seed: crate::RootSeed) -> PhasePlan<S::Phase> {
-    use rand::{Rng as _, RngCore as _};
-
-    use crate::seed::StreamKind;
-
-    let mut schedule = seed.stream(S::INVARIANT, StreamKind::Schedule);
-    let mut workload = seed.stream(S::INVARIANT, StreamKind::Workload);
-    let runtime_rng_seed = schedule.next_u64();
-    let draw = workload.next_u64();
-    let mut rows: Vec<PhaseRow<S::Phase>> = (0_u64..)
-        .zip(S::PHASES)
-        .map(|(slot, phase)| PhaseRow::Run {
-            at_ms: slot * PHASE_SLOT_MS + schedule.gen_range(0..PHASE_SLOT_MS),
-            phase: *phase,
-        })
-        .collect();
-    let heal_at_ms =
-        u64::try_from(S::PHASES.len()).unwrap_or(u64::MAX).saturating_mul(PHASE_SLOT_MS);
-    rows.push(PhaseRow::Heal { at_ms: heal_at_ms });
-    PhasePlan { runtime_rng_seed, draw, rows }
-}
-
-/// Plan and execute a phased scenario on a paused runtime seeded from its plan.
-fn run_phased<S: PhasedScenario>(seed: crate::RootSeed) -> Result<InvariantResult, HarnessError> {
-    let plan = plan_phases::<S>(seed);
-    let runtime = paused_runtime(plan.runtime_rng_seed)?;
-    let mut world = PhasedWorld::<S>::new(plan.draw);
-    Ok(runtime.block_on(drive(S::INVARIANT.as_canonical(), &mut world, &plan.rows)))
-}
-
-/// The world of a phased scenario: its logical clock and the phases that have completed.
-struct PhasedWorld<S> {
-    clock: SimClock,
-    draw: u64,
-    completed: Vec<&'static str>,
-    scenario: PhantomData<fn() -> S>,
-}
-
-impl<S: PhasedScenario> PhasedWorld<S> {
-    fn new(draw: u64) -> Self {
-        Self { clock: SimClock::new(), draw, completed: Vec::new(), scenario: PhantomData }
-    }
-}
-
-impl<S: PhasedScenario> TimelineWorld for PhasedWorld<S> {
-    type Row = PhaseRow<S::Phase>;
-
-    const HOST: &'static str = "cluster";
-    const HEAL_TICK: Duration = Duration::from_millis(100);
-    const LIVENESS_BOUND_TICKS: u64 = 1;
-
-    fn at_ms(row: &Self::Row) -> u64 {
-        match row {
-            PhaseRow::Run { at_ms, .. } | PhaseRow::Heal { at_ms } => *at_ms,
-        }
-    }
-
-    fn op(row: &Self::Row) -> &'static str {
-        match row {
-            PhaseRow::Run { phase, .. } => S::phase_name(*phase),
-            PhaseRow::Heal { .. } => "heal",
-        }
-    }
-
-    async fn advance(&mut self, delta: Duration) {
-        self.clock.tick(delta);
-    }
-
-    async fn apply(&mut self, row: &Self::Row, trace: &mut Trace) -> Result<(), Violation> {
-        match row {
-            PhaseRow::Heal { .. } => {
-                trace.scenario("heal", "faults-cleared=0");
-                Ok(())
-            }
-            PhaseRow::Run { phase, .. } => {
-                let name = S::phase_name(*phase);
-                let detail = S::run(*phase, self.draw, &self.clock)
-                    .await
-                    .map_err(|cause| Violation { host: Self::HOST.to_owned(), cause })?;
-                trace.scenario("phase", format!("{name} {detail}"));
-                self.completed.push(name);
-                Ok(())
-            }
-        }
-    }
-
-    fn safety(&self) -> Result<(), Violation> {
-        Ok(())
-    }
-
-    fn liveness(&self) -> Result<(), Violation> {
-        if self.completed.len() == S::PHASES.len() {
-            return Ok(());
-        }
-        Err(Violation {
-            host: Self::HOST.to_owned(),
-            cause: format!("{} of {} phases ran", self.completed.len(), S::PHASES.len()),
-        })
-    }
-
-    fn final_state(&self) -> String {
-        format!("completed={}", self.completed.join(","))
-    }
-}
-
-impl InvariantResult {
-    /// The scenario's verdict as a phase outcome: `Ok` on a pass, the cause on a failure.
-    pub(crate) fn into_outcome(self) -> Result<(), String> {
-        match self.status {
-            InvariantStatus::Pass => Ok(()),
-            InvariantStatus::Fail => {
-                Err(self.cause.unwrap_or_else(|| "invariant evaluator reported failure".to_owned()))
-            }
-        }
-    }
-}
-
-/// A failed result for a world that could not be built.
-pub(crate) fn failed_result(name: &str, violation: &Violation) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Fail,
-        tick: 0,
-        host: violation.host.clone(),
-        cause: Some(violation.cause.clone()),
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
+/// A failed execution for a world that could not be built.
+pub(crate) fn failed_execution(name: &str, violation: &Violation) -> Execution {
+    Execution {
+        result: InvariantResult {
+            name: name.to_owned(),
+            status: InvariantStatus::Fail,
+            tick: 0,
+            host: violation.host.clone(),
+            cause: Some(violation.cause.clone()),
+            trace_digest: crate::TraceDigest::default(),
+            semantic_digest: crate::TraceDigest::default(),
+            spec_trace: None,
+        },
+        events: Vec::new(),
     }
 }
 
@@ -777,23 +812,14 @@ mod tests {
         assert_eq!(cat, vec![Invariant::SimObservationLwwConverges]);
     }
 
-    // Phase 01-05 (closes #174) GREEN: the three
-    // backend-discovery-bridge evaluators landed; the prior
-    // `#[should_panic(expected = "RED scaffold")]` downstream-fallout
-    // guard (documented in `.claude/rules/testing.md` § "Downstream
-    // fallout on pre-existing tests") is removed per the same
-    // section's "removing the underlying todo!() / panic!() will fire
-    // a different panic message, trip #[should_panic], and flag the
-    // test for review at the moment the scaffold goes GREEN" handoff.
     #[test]
-    fn run_boots_the_default_number_of_hosts_and_reports_every_invariant() {
+    fn run_reports_every_catalogue_scenario_green_under_its_canonical_name() {
         let report = Harness::new().run(crate::RootSeed::new(42)).expect("harness must compose");
         // One result per invariant in the default catalogue.
         assert_eq!(report.invariants.len(), Invariant::ALL.len());
-        // Phase 1 stubs all pass — failures array empty.
         assert!(report.is_green());
         assert!(report.failures.is_empty());
-        // Every invariant result carries a canonical name and a host.
+        // Every invariant result carries its canonical name and the host that judged it.
         for (result, canonical) in report.invariants.iter().zip(Invariant::ALL.iter()) {
             assert_eq!(result.name, canonical.to_string());
             assert_eq!(result.status, InvariantStatus::Pass);
@@ -816,10 +842,8 @@ mod tests {
 
     #[test]
     fn evaluator_failure_produces_a_corresponding_failure_entry() {
-        // Synthesise a hand-crafted failure via a custom evaluation path.
-        // The real evaluator always returns Pass in Phase 1, so we test
-        // the `if result.status == Fail` branch by constructing a
-        // RunReport directly.
+        // Synthesise a hand-crafted failure: the catalogue passes on every seed, so the
+        // `status == Fail` branch is exercised by constructing a RunReport directly.
         let fail = Failure {
             invariant: "sim-observation-lww-converges".to_owned(),
             tick: 42,

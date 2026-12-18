@@ -4,7 +4,7 @@
 //!
 //! Tier 1: production composition (`Node`), the injected clock advanced by the
 //! test. The crash schedule is derived from its seed alone (`SimEntropy`, a
-//! seeded `StdRng` behind the `Entropy` port) and printed with the seed on
+//! seeded `ChaCha8Rng` behind the `Entropy` port) and printed with the seed on
 //! failure, so a failing run reproduces. The faults enter through driven ports:
 //! the allocator's durable delete at the intent store, the dataplane's update
 //! failure. Nothing is seeded by hand.

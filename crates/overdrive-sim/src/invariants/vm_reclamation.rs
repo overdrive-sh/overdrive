@@ -1,280 +1,402 @@
-//! `VmReclamation` ESR invariants (`brief.md` §105a.11).
+//! `VmReclamation` ESR scenario (`brief.md` §105a.11) on the seeded timeline.
 //!
-//! The `vm-reclamation-converges` scenario (`brief.md` §105a.11). Its
-//! evaluator also carries the two properties that fold into it
-//! (ADR-0393): a supervised, non-terminal VM survives every tick (a
-//! per-event safety check), and a second reconcile over the converged,
-//! unchanged observation is a no-op (the post-convergence check).
+//! `vm-reclamation-converges` carries two properties that fold into it (ADR-0393): a supervised,
+//! non-terminal VM survives every sweep (a per-event safety check), and a sweep over the
+//! converged, unchanged observation is a no-op (the post-convergence check).
 //!
-//! Per §105a.11, DST reachability is `plan_reclamation` (in-memory,
-//! driven directly — matches S-VM-88's "Driving port" in
-//! `docs/feature/microvm-driver-cloud-hypervisor/distill/
-//! test-scenarios.md`) composed with the REAL [`SimVmHostState`] port
-//! adapter for the `host` half of `VmReclamationState` — the reason
-//! `VmHostState::observe()` is a port at all (#197's generalisation
-//! target). The `supervision` half has no Sim-side `Driver` counterpart
-//! today (`live_allocations` / `release_supervision` are implemented only
-//! by the real `VmDriver` in `overdrive-worker`, exercised at Tier 3 —
-//! `overdrive-sim` cannot drive a real VMM's claim lifecycle without one),
-//! so `SupervisionSet` values are constructed directly by the evaluator —
-//! exactly as `overdrive-core`'s own `plan_reclamation` proptest suite
-//! (`tests/acceptance/vm_reclamation_plan_purity.rs`) already does.
+//! The plan is 1..=6 VM allocations, at least one not supervised, each landing at a seed-drawn
+//! offset over a fault phase of four sweep intervals so some rows land after a sweep and need a
+//! later one. A `vm-alloc` row seeds the host surfaces its category implies on the world's
+//! [`SimVmHostState`] and the facts the reconciler reads:
+//!
+//! * `terminal` — scope and run directory present, `AllocState` terminal;
+//! * `unknown` — run directory only, no allocation row at all (decision-table row 4);
+//! * `live-unsupervised` — scope present, non-terminal, not in the supervision set;
+//! * `supervised` — scope holding 1..=3 drawn pids, run directory, non-terminal, supervised.
+//!
+//! Per §105a.11 the owner is `plan_reclamation` (pure, driven directly — S-VM-88's driving port)
+//! composed with the REAL `SimVmHostState` for the host half of `VmReclamationState` — the reason
+//! `VmHostState::observe()` is a port. The supervision half has no Sim-side `Driver` counterpart
+//! (`live_allocations` is implemented only by the real `VmDriver`, exercised at Tier 3), so the
+//! `SupervisionSet` is built from the rows, as `overdrive-core`'s own `plan_reclamation` suite
+//! does. One owner tick is one sweep, every `VM_RECLAMATION_SWEEP_INTERVAL`: observe, plan,
+//! apply each action exactly as `execute_reclaim_allocation` / `execute_discard_stranded_artifacts`
+//! touch the host half (`kill_scope` then `discard_artifacts`), observing each result. The row
+//! write and broker evaluations the executors also perform are outside `VmHostObservation`'s
+//! universe and are Tier-3-covered (`vm_reclamation_tier3.rs`).
+//!
+//! Safety, after every row and sweep: no action names a supervised, non-terminal VM and its scope
+//! and artifacts are intact (`brief.md` §105a.10 AC4). Liveness, from the `heal` row: the latest
+//! sweep emitted no action and no host surface is attributable to a terminal, unknown or
+//! live-unsupervised allocation. A sweep plans and applies every reclamation in one pass, so one
+//! sweep reclaims what the last row seeded and a second observes the zero-action steady state;
+//! `LIVENESS_BOUND_TICKS` leaves two more sweeps of headroom.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::Action;
 use overdrive_core::traits::vm_host_state::VmHostState;
+use overdrive_reconcilers::vm_reclamation::VM_RECLAMATION_SWEEP_INTERVAL;
 use overdrive_reconcilers::{SupervisionSet, VmAllocFacts, VmReclamationState, plan_reclamation};
+use rand::{Rng as _, RngCore as _};
 
+use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::vm_host_state::SimVmHostState;
-use crate::harness::{InvariantResult, InvariantStatus};
+use crate::harness::{
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+};
+use crate::invariants::Invariant;
+use crate::invariants::owner_stack::HOST;
+use crate::seed::StreamKind;
 
-/// Node string every evaluator reports its `InvariantResult` against —
-/// these evaluators are single-node, in-memory (no simulated hosts).
-const NODE_NAME: &str = "host-0";
+/// The owner tick period: one reclamation sweep.
+const SWEEP: Duration = VM_RECLAMATION_SWEEP_INTERVAL;
+/// Sweeps the liveness check may consume after the `heal` row (see the module docs).
+const LIVENESS_BOUND_TICKS: u64 = 4;
+/// The fault phase: four sweep intervals, in whole milliseconds.
+const FAULT_PHASE_MS: u64 = 120_000;
+/// Allocations a plan holds.
+const ALLOCATIONS: std::ops::RangeInclusive<usize> = 1..=6;
+/// Pids a supervised VM's scope holds.
+const PIDS: std::ops::RangeInclusive<usize> = 1..=3;
 
-/// Tick budget for the [`evaluate_vm_reclamation_converges`] "eventually"
-/// convergence loop — generous headroom over a handful of
-/// generated allocations' worth of decision-table rows, so a genuine
-/// regression (not merely a slow convergence) is what trips the budget.
-const TICK_BUDGET: u32 = 8;
-
-fn wl(s: &str) -> WorkloadId {
-    WorkloadId::new(s).unwrap_or_else(|_| unreachable!("fixture id {s:?} is a valid WorkloadId"))
+/// What a `vm-alloc` row leaves on the host and in the reconciler's facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Category {
+    Terminal,
+    Unknown,
+    LiveUnsupervised,
+    Supervised,
 }
 
-fn aid(s: &str) -> AllocationId {
-    AllocationId::new(s)
-        .unwrap_or_else(|_| unreachable!("fixture id {s:?} is a valid AllocationId"))
-}
-
-fn pass(name: &str) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Pass,
-        tick: 1,
-        host: NODE_NAME.to_owned(),
-        cause: None,
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
+impl Category {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Unknown => "unknown",
+            Self::LiveUnsupervised => "live-unsupervised",
+            Self::Supervised => "supervised",
+        }
     }
 }
 
-fn fail(name: &str, cause: String) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Fail,
-        tick: 1,
-        host: NODE_NAME.to_owned(),
-        cause: Some(cause),
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
-    }
+/// One row of the scenario's timeline.
+#[derive(Debug, Clone)]
+pub(crate) enum VmRow {
+    /// A VM allocation appears on the host.
+    VmAlloc {
+        at_ms: u64,
+        alloc: AllocationId,
+        workload: WorkloadId,
+        category: Category,
+        pids: BTreeSet<u32>,
+    },
+    /// The fault phase ends.
+    Heal { at_ms: u64 },
 }
 
-/// Apply `actions` to `sim` exactly as `execute_reclaim_allocation` /
-/// `execute_discard_stranded_artifacts` touch the HOST half (`brief.md`
-/// §105a.5): both executors call `kill_scope` then `discard_artifacts` and
-/// nothing else mutates `VmHostObservation`'s three surfaces. The row
-/// write + broker evaluations `execute_reclaim_allocation` also performs
-/// are outside `VmHostObservation`'s universe and are Tier-3-covered
-/// (`vm_reclamation_tier3.rs`) — these Tier-1 evaluators assert ONLY on
-/// the host-state convergence `plan_reclamation` and these two port calls
-/// are jointly responsible for.
-async fn apply_actions(sim: &SimVmHostState, actions: &[Action]) {
-    for action in actions {
-        let (Action::ReclaimAllocation { alloc_id }
-        | Action::DiscardStrandedArtifacts { alloc_id }) = action
-        else {
-            continue;
+/// A planned run: the run-time draws and the rows.
+pub(crate) struct VmPlan {
+    runtime_rng_seed: u64,
+    rows: Vec<VmRow>,
+}
+
+/// Plan the scenario: a pure function of the seed (ADR-0392). Offsets and the runtime seed come
+/// from `schedule`; counts, categories and pids from `workload`; ids from `ids`.
+fn plan_vm(seed: RootSeed) -> VmPlan {
+    let invariant = Invariant::VmReclamationConverges;
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
+
+    let runtime_rng_seed = schedule.next_u64();
+    let count = workload.gen_range(ALLOCATIONS);
+    let mut categories: Vec<Category> = (0..count)
+        .map(|_| match workload.gen_range(0..4) {
+            0 => Category::Terminal,
+            1 => Category::Unknown,
+            2 => Category::LiveUnsupervised,
+            _ => Category::Supervised,
+        })
+        .collect();
+    // At least one allocation has something to reclaim.
+    if categories.iter().all(|category| *category == Category::Supervised) {
+        categories[0] = Category::Terminal;
+    }
+
+    let mut taken = BTreeSet::new();
+    let mut rows: Vec<VmRow> = categories
+        .into_iter()
+        .map(|category| {
+            let suffix = loop {
+                let candidate = ids.next_u32();
+                if taken.insert(candidate) {
+                    break candidate;
+                }
+            };
+            let pids = if category == Category::Supervised {
+                let wanted = workload.gen_range(PIDS);
+                let mut pids = BTreeSet::new();
+                while pids.len() < wanted {
+                    pids.insert(workload.gen_range(100..=65_000));
+                }
+                pids
+            } else {
+                BTreeSet::new()
+            };
+            VmRow::VmAlloc {
+                at_ms: schedule.gen_range(0..FAULT_PHASE_MS),
+                alloc: AllocationId::new(&format!("vm-{suffix:08x}"))
+                    .unwrap_or_else(|_| unreachable!("a hex suffix is a valid allocation id")),
+                workload: WorkloadId::new(&format!("wl-{suffix:08x}"))
+                    .unwrap_or_else(|_| unreachable!("a hex suffix is a valid workload id")),
+                category,
+                pids,
+            }
+        })
+        .collect();
+    rows.push(VmRow::Heal { at_ms: FAULT_PHASE_MS });
+    VmPlan { runtime_rng_seed, rows }
+}
+
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
+
+fn result_text(result: &std::io::Result<()>) -> String {
+    result.as_ref().map_or_else(|error| format!("err({})", error.kind()), |()| "ok".to_owned())
+}
+
+/// The world: the production host-state port (`SimVmHostState`) under the pure planner.
+struct VmWorld {
+    clock: SimClock,
+    host: SimVmHostState,
+    pacer: TickPacer,
+    desired: VmReclamationState,
+    supervised: BTreeSet<AllocationId>,
+    categories: BTreeMap<AllocationId, Category>,
+    sweeps: u64,
+    last_sweep_actions: Option<usize>,
+}
+
+impl VmWorld {
+    fn build() -> Self {
+        Self {
+            clock: SimClock::new(),
+            host: SimVmHostState::new(),
+            pacer: TickPacer::new(SWEEP),
+            desired: VmReclamationState::default(),
+            supervised: BTreeSet::new(),
+            categories: BTreeMap::new(),
+            sweeps: 0,
+            last_sweep_actions: None,
+        }
+    }
+
+    /// The per-event safety property of every supervised, non-terminal VM: its scope and
+    /// artifacts are present on the host.
+    fn supervised_violation(&self) -> Option<String> {
+        self.supervised.iter().find_map(|alloc| {
+            (!self.host.has_scope(alloc) || self.host.artifacts_absent(alloc))
+                .then(|| format!("the supervised VM {alloc}'s host state was mutated"))
+        })
+    }
+
+    /// One sweep: observe the host, plan, apply each action and record the observed results.
+    async fn sweep(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        settle().await;
+        let host = self
+            .host
+            .observe()
+            .await
+            .map_err(|error| violation(format!("observe failed: {error}")))?;
+        let actual = VmReclamationState {
+            allocations: BTreeMap::new(),
+            host,
+            supervision: SupervisionSet::Observed(self.supervised.clone()),
         };
-        let _ = sim.kill_scope(&CgroupPath::for_alloc(alloc_id)).await;
-        let _ = sim.discard_artifacts(alloc_id).await;
+        let actions = plan_reclamation(&self.desired, &actual);
+        let ordinal = self.sweeps;
+        self.sweeps += 1;
+        trace.scenario("sweep", format!("n={ordinal} actions={}", actions.len()));
+
+        for action in &actions {
+            let (label, alloc_id) = match action {
+                Action::ReclaimAllocation { alloc_id } => ("reclaim", alloc_id),
+                Action::DiscardStrandedArtifacts { alloc_id } => ("discard-artifacts", alloc_id),
+                _ => continue,
+            };
+            if self.supervised.contains(alloc_id) {
+                return Err(violation(format!(
+                    "sweep {ordinal}: a supervised, non-terminal VM must survive EVERY sweep; \
+                     an action names {alloc_id}: {actions:?}"
+                )));
+            }
+            let killed = self.host.kill_scope(&CgroupPath::for_alloc(alloc_id)).await;
+            let discarded = self.host.discard_artifacts(alloc_id).await;
+            trace.scenario(
+                label,
+                format!(
+                    "alloc={alloc_id} kill-scope={} discard-artifacts={}",
+                    result_text(&killed),
+                    result_text(&discarded)
+                ),
+            );
+            if killed.is_err() || discarded.is_err() {
+                return Err(violation(format!(
+                    "sweep {ordinal}: reclaiming {alloc_id} failed with no fault armed: \
+                     kill-scope={killed:?} discard-artifacts={discarded:?}"
+                )));
+            }
+        }
+        self.last_sweep_actions = Some(actions.len());
+        settle().await;
+        Ok(())
     }
 }
 
-/// The per-event safety property of the supervised, non-terminal VM
-/// (`brief.md` §105a.10 AC4): no action names it, and its scope and
-/// artifacts are still present on the host.
-fn supervised_vm_violation(
-    sim: &SimVmHostState,
-    alloc: &AllocationId,
-    actions: &[Action],
-) -> Option<String> {
-    let names_alloc = actions.iter().any(|action| {
-        matches!(
-            action,
-            Action::ReclaimAllocation { alloc_id } | Action::DiscardStrandedArtifacts { alloc_id }
-                if alloc_id == alloc
-        )
-    });
-    if names_alloc {
-        return Some(format!(
-            "a supervised, non-terminal VM must survive EVERY tick; an action names {alloc}: \
-             {actions:?}"
-        ));
-    }
-    if !sim.has_scope(alloc) || sim.artifacts_absent(alloc) {
-        return Some(format!("the supervised VM {alloc}'s host state was mutated"));
-    }
-    None
-}
+impl TimelineWorld for VmWorld {
+    type Row = VmRow;
 
-// ---------------------------------------------------------------------------
-// S-VM-88 — VmReclamationConverges (liveness, assert_eventually!)
-// ---------------------------------------------------------------------------
+    const HOST: &'static str = HOST;
+    const HEAL_TICK: Duration = SWEEP;
+    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+
+    fn at_ms(row: &VmRow) -> u64 {
+        match row {
+            VmRow::VmAlloc { at_ms, .. } | VmRow::Heal { at_ms } => *at_ms,
+        }
+    }
+
+    fn op(row: &VmRow) -> &'static str {
+        match row {
+            VmRow::VmAlloc { .. } => "vm-alloc",
+            VmRow::Heal { .. } => "heal",
+        }
+    }
+
+    async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
+        for (step, sweep) in self.pacer.steps(delta) {
+            self.clock.tick(step);
+            trace.advance(step);
+            if sweep {
+                self.sweep(trace).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, row: &VmRow, trace: &mut Trace) -> Result<(), Violation> {
+        let VmRow::VmAlloc { alloc, workload, category, pids, .. } = row else {
+            return Ok(());
+        };
+        match category {
+            Category::Terminal => {
+                self.host.set_scope(alloc.clone(), BTreeSet::new());
+                self.host.set_run_dir(alloc.clone());
+            }
+            Category::Unknown => self.host.set_run_dir(alloc.clone()),
+            Category::LiveUnsupervised => self.host.set_scope(alloc.clone(), BTreeSet::new()),
+            Category::Supervised => {
+                self.host.set_scope(alloc.clone(), pids.clone());
+                self.host.set_run_dir(alloc.clone());
+                self.supervised.insert(alloc.clone());
+            }
+        }
+        if *category != Category::Unknown {
+            self.desired.allocations.insert(
+                alloc.clone(),
+                VmAllocFacts {
+                    workload_id: workload.clone(),
+                    terminal: *category == Category::Terminal,
+                },
+            );
+        }
+        self.categories.insert(alloc.clone(), *category);
+        self.last_sweep_actions = None;
+        trace.scenario(
+            "vm-alloc",
+            format!(
+                "alloc={alloc} workload={workload} category={} pids=[{}]",
+                category.as_str(),
+                pids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
+            ),
+        );
+        Ok(())
+    }
+
+    async fn safety(&mut self) -> Result<(), Violation> {
+        self.supervised_violation().map_or(Ok(()), |cause| Err(violation(cause)))
+    }
+
+    async fn liveness(&mut self) -> Result<(), Violation> {
+        if self.last_sweep_actions != Some(0) {
+            return Err(violation(format!(
+                "no sweep over the converged, unchanged observation emitted an EMPTY \
+                 Vec<Action> yet; the latest sweep emitted {:?}",
+                self.last_sweep_actions
+            )));
+        }
+        for (alloc, category) in &self.categories {
+            let reclaimed = !self.host.has_scope(alloc) && self.host.artifacts_absent(alloc);
+            match category {
+                Category::Supervised if !self.host.has_scope(alloc) => {
+                    return Err(violation(format!(
+                        "the supervised, non-terminal VM {alloc}'s scope was swept during \
+                         convergence — selectivity violated"
+                    )));
+                }
+                Category::Supervised => {}
+                other if !reclaimed => {
+                    return Err(violation(format!(
+                        "{} allocation {alloc} is still attributable on a host surface after \
+                         convergence",
+                        other.as_str()
+                    )));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    async fn final_state(&mut self) -> String {
+        self.categories
+            .keys()
+            .map(|alloc| {
+                format!(
+                    "alloc={alloc} scope={} run-dir={}",
+                    self.host.has_scope(alloc),
+                    !self.host.artifacts_absent(alloc)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
 
 /// `vm-reclamation-converges` on the timeline driver.
 pub(crate) struct VmReclamationScenario;
 
-impl crate::harness::PhasedScenario for VmReclamationScenario {
-    type Phase = crate::harness::OnePhase;
+impl TimelineScenario for VmReclamationScenario {
+    type Plan = VmPlan;
 
-    const INVARIANT: crate::invariants::Invariant =
-        crate::invariants::Invariant::VmReclamationConverges;
-    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
-
-    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
-        "drive"
+    fn runtime_rng_seed(plan: &VmPlan) -> u64 {
+        plan.runtime_rng_seed
     }
 
-    async fn run(
-        _phase: crate::harness::OnePhase,
-        _draw: u64,
-        _clock: &crate::adapters::clock::SimClock,
-    ) -> Result<String, String> {
-        evaluate_vm_reclamation_converges().await.into_outcome()?;
-        Ok("host-state-reclaimed".to_owned())
-    }
-}
-
-/// `brief.md` §105a.11: convergence under an arbitrary mix of allocations.
-///
-/// Seeding a mix of live, terminal and unknown VM allocations against
-/// `SimVmHostState`, repeated ticks EVENTUALLY leave no host state on any
-/// surface attributable to a terminal or unknown allocation — while a
-/// genuinely live, supervised VM survives (the selectivity half, shared
-/// with S-VM-24's fixture shape).
-pub async fn evaluate_vm_reclamation_converges() -> InvariantResult {
-    const NAME: &str = "vm-reclamation-converges";
-
-    let sim = SimVmHostState::new();
-    // DST-controllable stand-in for the 30s sweep cadence
-    // (`overdrive_reconcilers::vm_reclamation::VM_RECLAMATION_SWEEP_INTERVAL`) —
-    // `plan_reclamation` itself consults no clock (pure over `(desired,
-    // actual)` alone), so advancing the SAME ratified constant here
-    // documents the simulated pacing a real `spawn_convergence_loop` tick
-    // runs at, per `brief.md` §105a.11's "driven with a SimClock" framing.
-    let clock = SimClock::new();
-
-    let alloc_terminal = aid("vm-converges-terminal");
-    let alloc_unknown = aid("vm-converges-unknown");
-    let alloc_live_unsupervised = aid("vm-converges-live-unsupervised");
-    let alloc_supervised = aid("vm-converges-supervised");
-
-    sim.set_scope(alloc_terminal.clone(), BTreeSet::new());
-    sim.set_run_dir(alloc_terminal.clone());
-    sim.set_run_dir(alloc_unknown.clone());
-    sim.set_scope(alloc_live_unsupervised.clone(), BTreeSet::new());
-    sim.set_scope(alloc_supervised.clone(), BTreeSet::from([777]));
-    sim.set_run_dir(alloc_supervised.clone());
-
-    let mut desired = VmReclamationState::default();
-    desired.allocations.insert(
-        alloc_terminal.clone(),
-        VmAllocFacts { workload_id: wl("wl-converges-terminal"), terminal: true },
-    );
-    desired.allocations.insert(
-        alloc_live_unsupervised.clone(),
-        VmAllocFacts { workload_id: wl("wl-converges-live"), terminal: false },
-    );
-    desired.allocations.insert(
-        alloc_supervised.clone(),
-        VmAllocFacts { workload_id: wl("wl-converges-supervised"), terminal: false },
-    );
-    // alloc_unknown: deliberately no entry — the unknown-allocation sweep
-    // (decision-table row 4).
-
-    let supervision = SupervisionSet::Observed(BTreeSet::from([alloc_supervised.clone()]));
-
-    let mut converged = false;
-    for tick_n in 0..TICK_BUDGET {
-        clock.tick(overdrive_reconcilers::vm_reclamation::VM_RECLAMATION_SWEEP_INTERVAL);
-        let host = match sim.observe().await {
-            Ok(h) => h,
-            Err(e) => return fail(NAME, format!("observe failed: {e}")),
-        };
-        let actual = VmReclamationState {
-            allocations: BTreeMap::new(),
-            host,
-            supervision: supervision.clone(),
-        };
-        let actions = plan_reclamation(&desired, &actual);
-        // Per-event safety (folded `supervised-vm-survives-every-tick`): the
-        // supervised, non-terminal VM is never named by a reclamation action
-        // and its host state is intact on every tick, converged or not.
-        if let Some(violation) = supervised_vm_violation(&sim, &alloc_supervised, &actions) {
-            return fail(NAME, format!("tick {tick_n}: {violation}"));
-        }
-        if actions.is_empty() {
-            converged = true;
-            break;
-        }
-        apply_actions(&sim, &actions).await;
+    fn plan(seed: RootSeed) -> VmPlan {
+        plan_vm(seed)
     }
 
-    if !converged {
-        return fail(NAME, format!("did not converge to zero actions within {TICK_BUDGET} ticks"));
+    async fn execute(plan: &VmPlan) -> Execution {
+        let name = Invariant::VmReclamationConverges.as_canonical();
+        run_world(name, async { Ok(VmWorld::build()) }, &plan.rows).await
     }
-
-    for (label, alloc) in [
-        ("terminal", &alloc_terminal),
-        ("unknown", &alloc_unknown),
-        ("live-unsupervised", &alloc_live_unsupervised),
-    ] {
-        if sim.has_scope(alloc) || !sim.artifacts_absent(alloc) {
-            return fail(
-                NAME,
-                format!(
-                    "{label} allocation {alloc} is still attributable on a host surface after convergence"
-                ),
-            );
-        }
-    }
-    if !sim.has_scope(&alloc_supervised) {
-        return fail(
-            NAME,
-            "the supervised, non-terminal VM's scope was swept during convergence — selectivity \
-             violated"
-                .to_owned(),
-        );
-    }
-
-    // Post-convergence (folded `vm-reclamation-idempotent-steady-state`): a
-    // second reconcile over an UNCHANGED observation is a no-op.
-    let host_after = match sim.observe().await {
-        Ok(h) => h,
-        Err(e) => return fail(NAME, format!("post-convergence observe failed: {e}")),
-    };
-    let actual_after =
-        VmReclamationState { allocations: BTreeMap::new(), host: host_after, supervision };
-    let second = plan_reclamation(&desired, &actual_after);
-    if !second.is_empty() {
-        return fail(
-            NAME,
-            format!(
-                "a reconcile over the converged, unchanged observation must return an EMPTY \
-                 Vec<Action>; got {second:?}"
-            ),
-        );
-    }
-
-    pass(NAME)
 }
 
 #[cfg(all(test, feature = "integration-tests"))]

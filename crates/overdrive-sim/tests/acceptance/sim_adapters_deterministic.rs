@@ -8,7 +8,7 @@
 //!   reflects the cumulative logical time.
 //! * `SimTransport` — an in-process echo-pair round-trips a datagram;
 //!   partition blocks it; repair restores delivery.
-//! * `SimEntropy` — a seeded `StdRng`; two independent instances produce
+//! * `SimEntropy` — a seeded `ChaCha8Rng`; two independent instances produce
 //!   identical first-N `u64()` draws on the same seed.
 //! * `SimDataplane` — in-memory policy/service maps; `drain_flow_events`
 //!   returns pre-queued synthetic events.

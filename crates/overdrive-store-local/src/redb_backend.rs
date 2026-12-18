@@ -77,6 +77,9 @@ const ENTRIES_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("entri
 /// subsequent events — the stream does not close on lag (see module docs).
 const WATCH_CHANNEL_CAPACITY: usize = 1024;
 
+/// The path an in-memory store names in diagnostics.
+const IN_MEMORY_PATH: &str = "<in-memory>";
+
 #[derive(Debug, Clone)]
 struct WatchEvent {
     key: Bytes,
@@ -118,7 +121,24 @@ impl LocalIntentStore {
             std::fs::create_dir_all(parent).map_err(IntentStoreError::Io)?;
         }
         let db = Database::create(path).map_err(map_database_error)?;
+        Self::from_database(db, path)
+    }
 
+    /// A `LocalIntentStore` over redb's `InMemoryBackend`. Same `entries` table, same
+    /// boot-validation walk (over an empty table), same envelope codec, same `watch`, same
+    /// `IntentStore` behaviour as [`Self::open`]; nothing is created on disk and the contents end
+    /// with the value. The diagnostic path the store names in `health.startup.refused` is the
+    /// literal `<in-memory>`.
+    pub fn open_in_memory() -> Result<Self, IntentStoreError> {
+        let db = Database::builder()
+            .create_with_backend(redb::backends::InMemoryBackend::new())
+            .map_err(map_database_error)?;
+        Self::from_database(db, Path::new(IN_MEMORY_PATH))
+    }
+
+    /// Materialize the table, run the boot-validation walk and wire the change channel over an
+    /// opened database. `path` is the name diagnostics give the store.
+    fn from_database(db: Database, path: &Path) -> Result<Self, IntentStoreError> {
         // Materialize the table on open so the first read doesn't have
         // to open a write transaction to create it.
         {

@@ -7,7 +7,7 @@
 //! This binary lives in `overdrive-control-plane`, not `overdrive-sim`: the invariant is driven
 //! through the real `stop_workload` / `restart_workload` / `submit_workload` handlers, whose
 //! signatures are axum extractors, and `overdrive-sim` has no axum edge. Seeds are drawn from
-//! `SimEntropy` (a `StdRng::seed_from_u64` behind the `Entropy` port), because this crate has no
+//! `SimEntropy` (a `ChaCha8Rng::seed_from_u64` behind the `Entropy` port), because this crate has no
 //! `rand` edge.
 //!
 //! # Scenario family

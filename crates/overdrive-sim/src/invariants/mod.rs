@@ -19,7 +19,7 @@ pub(crate) mod serve_ports {
     use std::net::Ipv4Addr;
     use std::sync::Arc;
 
-    use overdrive_control_plane::guest_network::{GuestAddressPool, SharedGuestNetworkOwner};
+    use overdrive_control_plane::guest_network::{GuestAddressPool, SharedGuestNetworkOwner as _};
     use overdrive_core::guest_network::{
         GuestNetworkExecGate, GuestNetworkExecSupervisor, GuestNetworkExecWiring,
     };
@@ -31,7 +31,9 @@ pub(crate) mod serve_ports {
     use crate::adapters::mtls_enforcement::SimMtlsEnforcement;
     use crate::adapters::{SimIdentityRead, SimMtlsIntercept, SimMtlsResolve};
 
-    pub fn worker() -> Arc<overdrive_worker::mtls_intercept_worker::MtlsInterceptWorker> {
+    pub fn worker(
+        clock: Arc<SimClock>,
+    ) -> Arc<overdrive_worker::mtls_intercept_worker::MtlsInterceptWorker> {
         let enforcement: Arc<dyn MtlsEnforcement> = Arc::new(SimMtlsEnforcement::new(
             Arc::new(SimIdentityRead::new(BTreeMap::new(), None)),
             MtlsLimits::default(),
@@ -44,7 +46,7 @@ pub(crate) mod serve_ports {
         Arc::new(overdrive_worker::mtls_intercept_worker::MtlsInterceptWorker::new(
             enforcement,
             resolve,
-            Arc::new(SimClock::new()),
+            clock,
             intercept,
         ))
     }
@@ -67,15 +69,15 @@ pub(crate) mod serve_ports {
     }
 
     impl VmComposition {
-        pub async fn boot() -> Result<Self, String> {
-            let worker = worker();
+        pub async fn boot(clock: Arc<SimClock>) -> Result<Self, String> {
+            let worker = worker(Arc::clone(&clock));
             worker
                 .start_shared_owner()
                 .await
                 .map_err(|e| format!("shared mTLS owner start: {e:?}"))?;
             let owner = owner();
             owner.converge_shared().await.map_err(|e| format!("shared owner converge: {e:?}"))?;
-            let wiring = GuestNetworkExecWiring::new(Arc::new(SimClock::new()));
+            let wiring = GuestNetworkExecWiring::new(clock);
             let gate = wiring.gate();
             let supervisor = wiring.supervisor();
             if !supervisor.open_after_boot() {
@@ -83,10 +85,6 @@ pub(crate) mod serve_ports {
             }
             Ok(Self { worker, owner, gate, pool: pool(), _supervisor: supervisor })
         }
-    }
-
-    pub fn exec_gate() -> Arc<GuestNetworkExecGate> {
-        GuestNetworkExecWiring::new(Arc::new(SimClock::new())).gate()
     }
 
     #[allow(clippy::expect_used, reason = "the fixture parses one checked-in static guest prefix")]
@@ -99,24 +97,10 @@ pub(crate) mod serve_ports {
     }
 }
 
-/// Build a TCP `ServiceFrontend` for `vip` on a fixed listener port —
-/// the default shape for invariant evaluators that exercised the legacy
-/// proto-agnostic `update_service(vip, ...)` surface. The port (8080) is
-/// not load-bearing for these invariants; only the VIP and (TCP) proto
-/// drive the observed reverse-NAT/forward state.
-#[must_use]
-pub(crate) fn tcp_frontend(vip: std::net::Ipv4Addr) -> overdrive_core::dataplane::ServiceFrontend {
-    let service_vip = overdrive_core::id::ServiceVip::new(std::net::IpAddr::V4(vip))
-        .unwrap_or_else(|_| unreachable!("ServiceVip::new is total over IPv4"));
-    overdrive_core::dataplane::ServiceFrontend::new(
-        service_vip,
-        std::num::NonZeroU16::new(8080).unwrap_or_else(|| unreachable!("8080 is non-zero")),
-        overdrive_core::dataplane::backend_key::Proto::Tcp,
-    )
-    .unwrap_or_else(|_| unreachable!("IPv4 ServiceFrontend constructs"))
-}
-
 pub mod evaluators;
+// The production owner stack (reconciler runtime, action shim state, `SimObservationStore`,
+// `SimDriver`) the convergence scenarios drive, over in-memory stores and the world's clock.
+pub(crate) mod owner_stack;
 // netns-density-295 S-ND295-13 — production-composed boot ordering over the
 // same injected SimVmHostState and the actual shared-owner sweep port call.
 pub mod netns_density_boot_order;
@@ -187,8 +171,6 @@ pub mod vm_reclamation;
 // `GatewayRouteCommands`, `GatewayStatusReads`, `GatewayBuilder::start` and
 // `GatewayHandle::shutdown`;
 // the evaluator bodies live in `crate::invariants::gateway_application`.
-// Neither variant is in `Invariant::ALL` until the pending activation key
-// `gateway-application-invariants` lands.
 pub mod gateway_application;
 
 // node-local-persistent-volume (GH #348, ADR-0317, ADR-0318) — the three seeded
@@ -411,15 +393,13 @@ pub enum Invariant {
     /// connection is open, a stale connect-probe completion never promotes or
     /// retires its successor, withdrawal converges, and restart relists durable
     /// Route intent without resurrecting a withdrawn or superseded generation.
-    /// NOT in `ALL` (pending activation key `gateway-application-invariants`).
     /// The evaluator body lives in `crate::invariants::gateway_application`.
     GatewayApplicationGenerationLifecycleIsSafe,
 
     /// public-ingress-gateway (ADR-0222) — convergence. After shutdown the
     /// listener is unbound, no Staged or Current application remains, retained
     /// leases are joined, the identity slot and ledger are empty and the
-    /// dataplane holds no intent or receipt. NOT in `ALL` (pending activation
-    /// key `gateway-application-invariants`). The evaluator body lives in
+    /// dataplane holds no intent or receipt. The evaluator body lives in
     /// `crate::invariants::gateway_application`.
     GatewayApplicationShutdownConverges,
 

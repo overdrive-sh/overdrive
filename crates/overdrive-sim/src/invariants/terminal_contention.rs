@@ -1,34 +1,37 @@
-//! Seeded terminal-contention invariant for the real stop/exit composition.
+//! Seeded terminal-contention invariant for the real stop/exit composition, on the timeline.
 //!
-//! The schedule is the production-reachable race described by
-//! `guest-stack-transparent-mtls-intercept` BTR-1:
+//! The race is the production-reachable one described by
+//! `guest-stack-transparent-mtls-intercept` BTR-1. The plan is one `stop-race` row: a workload
+//! and allocation from the `ids` stream, the LWW counter the Running occurrence starts from
+//! (`base_counter`, 16..=1039) and the delay of the driver's exit inside the race
+//! (`emit_delay_ns`, 1..=31) from the `workload` stream. Executing it:
 //!
-//! 1. a VM allocation is Running and supervised by [`SimDriver`];
-//! 2. [`Action::StopAllocation`] reaches its first terminal compound write
-//!    after `Driver::stop` has made the real exit event intentional;
-//! 3. the harness parks that proposal at the [`ObservationStore`] port and
-//!    advances [`SimClock`], letting the real `exit_observer` accept the
+//! 1. a VM allocation is Running and supervised by [`SimDriver`], its exit scheduled
+//!    `emit_delay_ns` ahead on the world's clock;
+//! 2. [`Action::StopAllocation`] reaches its first terminal compound write after `Driver::stop`
+//!    has made the real exit event intentional, and the ordering decorator at the
+//!    [`ObservationStore`] port parks that proposal;
+//! 3. the driver's next clock advance fires the exit and the real `exit_observer` accepts the
 //!    equal-timestamp driver occurrence first;
 //! 4. the parked stop proposal is released and loses the real LWW comparison;
-//! 5. production dispatch fresh-reads, rebases once, and accepts the
-//!    authoritative operator terminal claim.
+//! 5. production dispatch fresh-reads, rebases once, and accepts the authoritative operator
+//!    terminal claim.
 //!
-//! The decorator controls only the ordering at an existing driven port. It
-//! neither authors the competing row nor changes the store verdict: both
-//! accepted writes are produced by production code, and the rejected write is
-//! rejected by [`SimObservationStore`]'s real LWW comparator. The evidence
-//! checker pins current-row convergence, occurrence/event semantics, the
-//! two-proposal bound, route removal, and supervision release. Its negative
-//! control removes the observed LWW loss from a healthy trace; if the checker
-//! still passes, the invariant has lost its teeth.
+//! The decorator controls only the ordering at an existing driven port. It neither authors the
+//! competing row nor changes the store verdict: both accepted writes are produced by production
+//! code, and the rejected write is rejected by [`SimObservationStore`]'s real LWW comparator.
+//! The world never ticks the clock itself: the exit fires on the driver's advance, and the world
+//! then releases the parked proposal and awaits the dispatch to completion.
+//!
+//! Safety, after every row and heal tick: at most two stop proposals reach the store, a rejected
+//! proposal appends no occurrence, and only accepted writes broadcast. Liveness, from the
+//! `heal` row: the evidence checker pins current-row convergence, occurrence and event
+//! semantics, the two-proposal bound, route removal and supervision release; its negative control
+//! removes the observed LWW loss from a healthy trace, and if the checker still passes the
+//! invariant has lost its teeth. The race resolves on the first advance after the row, so the
+//! bound is `LIVENESS_BOUND_TICKS` heal tick of headroom.
 
-#![allow(
-    clippy::missing_errors_doc,
-    clippy::doc_markdown,
-    clippy::too_many_lines,
-    clippy::too_many_arguments,
-    clippy::type_complexity
-)]
+#![allow(clippy::doc_markdown, clippy::too_many_lines)]
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
@@ -40,9 +43,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use overdrive_control_plane::AppState;
 use overdrive_control_plane::action_shim::{
-    LifecycleEvent, dispatch_with_guest_network_provisioner_for_test,
+    LifecycleEvent, ShimError, dispatch_with_guest_network_provisioner_for_test,
 };
-use overdrive_control_plane::identity_mgr::IdentityMgr;
 use overdrive_control_plane::worker::exit_observer;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::WorkloadKind;
@@ -52,13 +54,14 @@ use overdrive_core::id::{
     AllocationId, CorrelationKey, IssuanceOrdinal, NodeId, ServiceId, SpiffeId, WorkloadId,
 };
 use overdrive_core::observation::ProbeResultRow;
+use overdrive_core::public_ingress::{
+    GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
+};
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
-    AllocationSpec, Driver, DriverPayload, DriverRegistry, DriverType, ExitKind, Resources,
-    VmPayload,
+    AllocationSpec, Driver, DriverPayload, DriverType, ExitKind, Resources, VmPayload,
 };
-use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::WorkloadSvidIssueStatusRowV1;
 use overdrive_core::traits::observation_store::{
     AllocLifecycleOccurrenceRow, AllocState, AllocStatusRow, LagAwareSubscription,
@@ -67,25 +70,32 @@ use overdrive_core::traits::observation_store::{
 };
 use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
 use overdrive_core::workflow::{SignalKey, SignalValue, WorkflowStatus};
-use overdrive_store_local::LocalIntentStore;
 use parking_lot::Mutex;
-use tempfile::TempDir;
-use tokio::sync::{Semaphore, oneshot};
+use rand::{Rng as _, RngCore as _};
+use tokio::sync::{Semaphore, broadcast, oneshot};
+use tokio::task::JoinHandle;
 
-use crate::adapters::ca::SimCa;
+use crate::RootSeed;
+use crate::adapters::SimLaunchSupersession;
 use crate::adapters::clock::SimClock;
-use crate::adapters::dataplane::SimDataplane;
-use crate::adapters::driver::SimDriver;
-use crate::adapters::entropy::SimEntropy;
 use crate::adapters::observation_store::SimObservationStore;
-use crate::harness::{InvariantResult, InvariantStatus};
-use overdrive_core::public_ingress::{
-    GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicCertifiedKeyStatusRowV1,
+use crate::harness::{
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
 };
+use crate::invariants::Invariant;
+use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
+use crate::seed::StreamKind;
 
-const NAME: &str = "terminal-contention-converges";
-const HOST: &str = "host-0";
-const COOPERATIVE_BUDGET: usize = 256;
+/// The owner tick period: the cadence the heal phase advances at.
+const OWNER_TICK: Duration = Duration::from_millis(100);
+/// Heal ticks the liveness check may consume (see the module docs).
+const LIVENESS_BOUND_TICKS: u64 = 3;
+/// Offsets, in whole milliseconds, the race starts within.
+const RACE_WINDOW_MS: u64 = 200;
+/// The LWW counter the Running occurrence starts from.
+const BASE_COUNTER: std::ops::RangeInclusive<u64> = 16..=1_039;
+/// Nanoseconds the driver's exit trails the stop proposal by.
+const EMIT_DELAY_NS: std::ops::RangeInclusive<u64> = 1..=31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WriteVerdict {
@@ -103,7 +113,7 @@ struct WriteAttempt {
 
 #[derive(Debug, Clone)]
 struct Evidence {
-    seed: u64,
+    alloc: AllocationId,
     base_counter: u64,
     current: AllocStatusRow,
     occurrences: Vec<AllocLifecycleOccurrenceRow>,
@@ -111,7 +121,6 @@ struct Evidence {
     attempts: Vec<WriteAttempt>,
     route_removed: bool,
     supervision_released: bool,
-    observer_drained: bool,
 }
 
 /// Observation-store scheduling adapter for the one load-bearing partition.
@@ -156,6 +165,10 @@ impl ContentionStore {
 
     fn attempts(&self) -> Vec<WriteAttempt> {
         self.attempts.lock().clone()
+    }
+
+    fn stop_proposals(&self) -> usize {
+        self.stop_proposals.load(Ordering::SeqCst)
     }
 }
 
@@ -316,18 +329,6 @@ impl ObservationStore for ContentionStore {
     }
 }
 
-fn fixture_ids(seed: u64) -> Result<(AllocationId, WorkloadId, NodeId), String> {
-    let suffix = seed % 1_000_000;
-    Ok((
-        AllocationId::new(&format!("alloc-terminal-contention-{suffix}"))
-            .map_err(|error| format!("allocation id: {error:?}"))?,
-        WorkloadId::new(&format!("terminal-contention-{suffix}"))
-            .map_err(|error| format!("workload id: {error:?}"))?,
-        NodeId::new(&format!("node-terminal-contention-{suffix}"))
-            .map_err(|error| format!("node id: {error:?}"))?,
-    ))
-}
-
 fn vm_spec(alloc: &AllocationId, workload: &WorkloadId) -> AllocationSpec {
     AllocationSpec {
         declared_listeners: Vec::new(),
@@ -376,209 +377,6 @@ fn running_row(
     }
 }
 
-async fn await_stop_partition(
-    signal: &mut oneshot::Receiver<()>,
-    dispatch: &mut (
-             impl std::future::Future<
-        Output = Result<(), overdrive_control_plane::action_shim::ShimError>,
-    > + Unpin
-         ),
-) -> Result<(), String> {
-    for _ in 0..COOPERATIVE_BUDGET {
-        tokio::select! {
-            biased;
-            result = &mut *signal => return result.map_err(|error| format!("stop partition signal closed: {error}")),
-            result = &mut *dispatch => return Err(format!("StopAllocation completed before its first terminal proposal was partitioned: {result:?}")),
-            () = tokio::task::yield_now() => {}
-        }
-    }
-    Err("StopAllocation did not reach its first terminal proposal within the cooperative budget"
-        .to_owned())
-}
-
-async fn await_signal(signal: &mut oneshot::Receiver<()>, label: &str) -> Result<(), String> {
-    for _ in 0..COOPERATIVE_BUDGET {
-        match signal.try_recv() {
-            Ok(()) => return Ok(()),
-            Err(oneshot::error::TryRecvError::Closed) => {
-                return Err(format!("{label} signal closed before firing"));
-            }
-            Err(oneshot::error::TryRecvError::Empty) => tokio::task::yield_now().await,
-        }
-    }
-    Err(format!("{label} did not occur within the cooperative budget"))
-}
-
-async fn await_observer_drain(observer: &mut tokio::task::JoinHandle<()>) -> Result<bool, String> {
-    for _ in 0..COOPERATIVE_BUDGET {
-        if observer.is_finished() {
-            return observer
-                .await
-                .map(|()| true)
-                .map_err(|error| format!("exit observer join failed: {error}"));
-        }
-        tokio::task::yield_now().await;
-    }
-    observer.abort();
-    let _ = observer.await;
-    Err("exit observer did not drain after the driver channel closed".to_owned())
-}
-
-async fn drive(seed: u64) -> Result<Evidence, String> {
-    let (alloc, workload, node) = fixture_ids(seed)?;
-    let base_counter = 16 + seed % 1_024;
-    let emit_delay = Duration::from_nanos(1 + seed % 31);
-    let clock = Arc::new(SimClock::new());
-    let inner = Arc::new(SimObservationStore::single_peer(node.clone()));
-    inner
-        .write_alloc_lifecycle(
-            running_row(
-                alloc.clone(),
-                workload.clone(),
-                node.clone(),
-                base_counter,
-                UnixInstant::from_unix_duration(clock.unix_now()),
-            ),
-            TransitionSource::Reconciler,
-        )
-        .await
-        .map_err(|error| format!("seed Running occurrence: {error}"))?;
-
-    let driver = Arc::new(SimDriver::with_clock(DriverType::Vm, clock.clone()));
-    let spec = vm_spec(&alloc, &workload);
-    driver
-        .start(&spec, &crate::adapters::SimLaunchSupersession::new())
-        .await
-        .map_err(|error| format!("seed supervised SimDriver allocation: {error}"))?;
-    driver.inject_exit_after(
-        &alloc,
-        emit_delay,
-        ExitKind::Crashed { exit_code: Some(137), signal: None },
-    );
-
-    let (contention, mut first_stop_entered, mut driver_accepted) =
-        ContentionStore::new(Arc::clone(&inner), alloc.clone());
-    let contention = Arc::new(contention);
-    let observation_port: Arc<dyn ObservationStore> = contention.clone();
-    let driver_port: Arc<dyn Driver> = driver.clone();
-    let mut drivers = DriverRegistry::new();
-    drivers.insert(driver_port.clone());
-
-    let (events_tx, mut events_rx) = tokio::sync::broadcast::channel(8);
-    let mut observer = exit_observer::spawn(
-        observation_port,
-        driver_port.clone(),
-        Arc::new(events_tx.clone()),
-        clock.clone(),
-    );
-
-    let tempdir = TempDir::new().map_err(|error| format!("tempdir: {error}"))?;
-    let store_path = tempdir.path().join("intent.redb");
-    let store = Arc::new(
-        LocalIntentStore::open(&store_path)
-            .map_err(|error| format!("open local intent store: {error}"))?,
-    );
-    let allocator =
-        overdrive_control_plane::test_default_allocator(Arc::clone(&store) as Arc<dyn IntentStore>);
-    let mut runtime = overdrive_control_plane::reconciler_runtime::ReconcilerRuntime::new_with_redb_view_store_for_test(
-        tempdir.path(),
-    )
-    .map_err(|error| format!("runtime: {error:?}"))?;
-    runtime
-        .register(overdrive_control_plane::noop_heartbeat())
-        .await
-        .map_err(|error| format!("register heartbeat: {error:?}"))?;
-    let vm = crate::invariants::serve_ports::VmComposition::boot().await?;
-    let now = clock.now();
-    let tick = TickContext {
-        now,
-        now_unix: UnixInstant::from_unix_duration(clock.unix_now()),
-        tick: base_counter - 1,
-        deadline: now + Duration::from_secs(1),
-    };
-    let writer_node = NodeId::new("writer-terminal-contention")
-        .map_err(|error| format!("writer node: {error:?}"))?;
-    let requested_terminal = TerminalCondition::Stopped { by: StoppedBy::Operator };
-    let mut state = AppState::new(
-        store,
-        store_path,
-        contention.clone() as Arc<dyn ObservationStore>,
-        Arc::new(runtime),
-        driver_port.clone(),
-        clock.clone(),
-        Arc::new(SimDataplane::new()),
-        Arc::new(SimCa::new(Arc::new(SimEntropy::new(seed)))),
-        Arc::new(IdentityMgr::new(None)),
-        writer_node,
-        allocator,
-        overdrive_control_plane::test_empty_listener_facts(),
-        std::net::Ipv4Addr::LOCALHOST,
-        Arc::clone(&vm.worker),
-        Arc::clone(&vm.owner)
-            as Arc<dyn overdrive_control_plane::guest_network::SharedGuestNetworkOwner>,
-        Arc::clone(&vm.gate),
-        Arc::clone(&vm.pool),
-        false,
-    );
-    state.drivers = Arc::new(drivers);
-    state.lifecycle_events = Arc::new(events_tx.clone());
-    state.alloc_drivers.lock().insert(alloc.clone(), DriverType::Vm);
-
-    {
-        let dispatch = dispatch_with_guest_network_provisioner_for_test(
-            vec![Action::StopAllocation {
-                alloc_id: alloc.clone(),
-                terminal: Some(requested_terminal.clone()),
-            }],
-            &state,
-            &tick,
-            vm.owner.as_ref(),
-        );
-        tokio::pin!(dispatch);
-
-        await_stop_partition(&mut first_stop_entered, &mut dispatch).await?;
-        clock.tick(emit_delay);
-        await_signal(&mut driver_accepted, "real exit-observer accepted write").await?;
-        contention.release_first_stop();
-        dispatch.await.map_err(|error| format!("StopAllocation dispatch failed: {error}"))?;
-    }
-
-    let current = inner
-        .alloc_status_row(&alloc)
-        .await
-        .map_err(|error| format!("read current row: {error}"))?
-        .ok_or_else(|| "current allocation row disappeared".to_owned())?;
-    let occurrences = inner
-        .alloc_lifecycle_occurrences(&alloc)
-        .await
-        .map_err(|error| format!("read occurrences: {error}"))?;
-    let attempts = contention.attempts();
-    let route_removed = !state.alloc_drivers.lock().contains_key(&alloc);
-    let supervision_released = driver.live_allocations() == Some(Vec::new());
-
-    drop(state);
-    drop(driver_port);
-    drop(driver);
-    let observer_drained = await_observer_drain(&mut observer).await?;
-
-    let mut events = Vec::new();
-    while let Ok(event) = events_rx.try_recv() {
-        events.push(event);
-    }
-
-    Ok(Evidence {
-        seed,
-        base_counter,
-        current,
-        occurrences,
-        events,
-        attempts,
-        route_removed,
-        supervision_released,
-        observer_drained,
-    })
-}
-
 /// CONTRACT_SHAPE: pure-function.
 fn check_evidence(evidence: &Evidence) -> Result<(), String> {
     let expected_terminal = Some(TerminalCondition::Stopped { by: StoppedBy::Operator });
@@ -587,8 +385,8 @@ fn check_evidence(evidence: &Evidence) -> Result<(), String> {
         || evidence.current.updated_at.counter != evidence.base_counter + 2
     {
         return Err(format!(
-            "seed {}: authoritative terminal did not converge after rebase: current={:?}, expected counter={} and operator terminal",
-            evidence.seed,
+            "alloc {}: authoritative terminal did not converge after rebase: current={:?}, expected counter={} and operator terminal",
+            evidence.alloc,
             evidence.current,
             evidence.base_counter + 2
         ));
@@ -625,15 +423,15 @@ fn check_evidence(evidence: &Evidence) -> Result<(), String> {
     ];
     if evidence.attempts != expected_attempts {
         return Err(format!(
-            "seed {}: expected real exit accept -> equal-timestamp Stop LWW loss -> one rebased Stop accept; attempts={:?}",
-            evidence.seed, evidence.attempts
+            "alloc {}: expected real exit accept -> equal-timestamp Stop LWW loss -> one rebased Stop accept; attempts={:?}",
+            evidence.alloc, evidence.attempts
         ));
     }
 
     if evidence.occurrences.len() != 3 {
         return Err(format!(
-            "seed {}: rejected proposal must append no occurrence; expected Running + driver terminal + rebased operator terminal, got {:?}",
-            evidence.seed, evidence.occurrences
+            "alloc {}: rejected proposal must append no occurrence; expected Running + driver terminal + rebased operator terminal, got {:?}",
+            evidence.alloc, evidence.occurrences
         ));
     }
     let driver_occurrence = &evidence.occurrences[1];
@@ -646,8 +444,8 @@ fn check_evidence(evidence: &Evidence) -> Result<(), String> {
         || operator_occurrence.terminal != expected_terminal
     {
         return Err(format!(
-            "seed {}: occurrence semantics diverged: {:?}",
-            evidence.seed, evidence.occurrences
+            "alloc {}: occurrence semantics diverged: {:?}",
+            evidence.alloc, evidence.occurrences
         ));
     }
 
@@ -671,18 +469,15 @@ fn check_evidence(evidence: &Evidence) -> Result<(), String> {
         .count();
     if evidence.events.len() != 2 || driver_events != 1 || operator_events != 1 {
         return Err(format!(
-            "seed {}: exactly the two accepted terminal occurrences must broadcast (rejected LWW loser emits none); events={:?}",
-            evidence.seed, evidence.events
+            "alloc {}: exactly the two accepted terminal occurrences must broadcast (rejected LWW loser emits none); events={:?}",
+            evidence.alloc, evidence.events
         ));
     }
 
-    if !evidence.route_removed || !evidence.supervision_released || !evidence.observer_drained {
+    if !evidence.route_removed || !evidence.supervision_released {
         return Err(format!(
-            "seed {}: terminal convergence left cleanup ownership behind: route_removed={}, supervision_released={}, observer_drained={}",
-            evidence.seed,
-            evidence.route_removed,
-            evidence.supervision_released,
-            evidence.observer_drained
+            "alloc {}: terminal convergence left cleanup ownership behind: route_removed={}, supervision_released={}",
+            evidence.alloc, evidence.route_removed, evidence.supervision_released
         ));
     }
 
@@ -700,91 +495,480 @@ fn hide_lww_loss(evidence: &Evidence) -> Evidence {
     defective
 }
 
-/// Evaluate the seeded production stop/exit contention invariant.
-pub async fn evaluate(seed: u64) -> InvariantResult {
-    let evidence = match Box::pin(drive(seed)).await {
-        Ok(evidence) => evidence,
-        Err(cause) => return fail(cause),
-    };
-    if let Err(cause) = check_evidence(&evidence) {
-        return fail(cause);
-    }
-    if check_evidence(&hide_lww_loss(&evidence)).is_ok() {
-        return fail(format!(
-            "seed {seed}: negative control hid the observed LWW loss but the invariant still passed"
-        ));
-    }
-    pass()
+/// What one `stop-race` row carries.
+#[derive(Debug, Clone)]
+pub(crate) struct StopRace {
+    workload: WorkloadId,
+    alloc: AllocationId,
+    base_counter: u64,
+    emit_delay_ns: u64,
 }
 
-/// `terminal-contention-converges` on the timeline driver: one production stop/exit contention run
-/// seeded from the scenario's `workload` draw.
+/// One row of the scenario's timeline.
+#[derive(Debug, Clone)]
+pub(crate) enum TerminalRow {
+    /// Start the stop/exit race.
+    StopRace { at_ms: u64, race: StopRace },
+    /// The fault phase ends.
+    Heal { at_ms: u64 },
+}
+
+/// A planned run: the run-time draws and the rows.
+pub(crate) struct TerminalPlan {
+    runtime_rng_seed: u64,
+    entropy_seed: u64,
+    race: StopRace,
+    rows: Vec<TerminalRow>,
+}
+
+/// Plan the scenario: a pure function of the seed (ADR-0392). The offset and the runtime seed
+/// come from `schedule`; the counter, the delay and the entropy seed from `workload`; the ids
+/// from `ids`.
+fn plan_terminal(seed: RootSeed) -> TerminalPlan {
+    let invariant = Invariant::TerminalContentionConverges;
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
+
+    let runtime_rng_seed = schedule.next_u64();
+    let entropy_seed = workload.next_u64();
+    let suffix = ids.next_u32();
+    let race = StopRace {
+        workload: WorkloadId::new(&format!("tc-{suffix:08x}"))
+            .unwrap_or_else(|_| unreachable!("a hex suffix is a valid workload id")),
+        alloc: AllocationId::new(&format!("alloc-tc-{suffix:08x}"))
+            .unwrap_or_else(|_| unreachable!("a hex suffix is a valid allocation id")),
+        base_counter: workload.gen_range(BASE_COUNTER),
+        emit_delay_ns: workload.gen_range(EMIT_DELAY_NS),
+    };
+    let at_ms = schedule.gen_range(0..RACE_WINDOW_MS);
+    let heal_at = at_ms + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
+    TerminalPlan {
+        runtime_rng_seed,
+        entropy_seed,
+        rows: vec![
+            TerminalRow::StopRace { at_ms, race: race.clone() },
+            TerminalRow::Heal { at_ms: heal_at },
+        ],
+        race,
+    }
+}
+
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
+
+/// The stop/exit race's lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// No race has started.
+    Idle,
+    /// The stop proposal is parked at the store; the driver's exit has not been accepted yet.
+    Parked,
+    /// The race ran to completion.
+    Resolved,
+}
+
+struct TerminalWorld {
+    stack: OwnerStack,
+    contention: Arc<ContentionStore>,
+    race: StopRace,
+    pacer: TickPacer,
+    phase: Phase,
+    first_stop_entered: oneshot::Receiver<()>,
+    driver_accepted: oneshot::Receiver<()>,
+    dispatch: Option<JoinHandle<Result<(), ShimError>>>,
+    events_rx: broadcast::Receiver<LifecycleEvent>,
+    events: Vec<LifecycleEvent>,
+}
+
+impl TerminalWorld {
+    async fn build(plan: &TerminalPlan) -> Result<Self, Violation> {
+        let clock = Arc::new(SimClock::new());
+        let mut parts = None;
+        let stack = OwnerStack::build_over(clock.clone(), plan.entropy_seed, Vec::new(), |inner| {
+            let (contention, entered, accepted) =
+                ContentionStore::new(inner, plan.race.alloc.clone());
+            let contention = Arc::new(contention);
+            parts = Some((Arc::clone(&contention), entered, accepted));
+            contention as Arc<dyn ObservationStore>
+        })
+        .await
+        .map_err(violation)?;
+        let (contention, first_stop_entered, driver_accepted) =
+            parts.unwrap_or_else(|| unreachable!("build_over calls the observation closure once"));
+        let events_rx = stack.state.lifecycle_events.subscribe();
+        exit_observer::spawn(
+            stack.state.obs.clone(),
+            stack.sim_driver.clone() as Arc<dyn Driver>,
+            stack.state.lifecycle_events.clone(),
+            clock,
+        );
+        Ok(Self {
+            stack,
+            contention,
+            race: plan.race.clone(),
+            pacer: TickPacer::new(OWNER_TICK),
+            phase: Phase::Idle,
+            first_stop_entered,
+            driver_accepted,
+            dispatch: None,
+            events_rx,
+            events: Vec::new(),
+        })
+    }
+
+    fn drain_events(&mut self) {
+        loop {
+            match self.events_rx.try_recv() {
+                Ok(event) => self.events.push(event),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// Start the race: seed the Running occurrence, start the supervised allocation, schedule its
+    /// exit, and dispatch the operator stop until the ordering decorator parks its first terminal
+    /// proposal.
+    async fn start_race(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let race = self.race.clone();
+        let node = host_node().map_err(violation)?;
+        let clock = &self.stack.clock;
+        self.stack
+            .sim_obs
+            .write_alloc_lifecycle(
+                running_row(
+                    race.alloc.clone(),
+                    race.workload.clone(),
+                    node,
+                    race.base_counter,
+                    UnixInstant::from_unix_duration(clock.unix_now()),
+                ),
+                TransitionSource::Reconciler,
+            )
+            .await
+            .map_err(|error| violation(format!("seed Running occurrence: {error}")))?;
+
+        let spec = vm_spec(&race.alloc, &race.workload);
+        self.stack
+            .sim_driver
+            .start(&spec, &SimLaunchSupersession::new())
+            .await
+            .map_err(|error| violation(format!("seed supervised SimDriver allocation: {error}")))?;
+        self.stack.sim_driver.inject_exit_after(
+            &race.alloc,
+            Duration::from_nanos(race.emit_delay_ns),
+            ExitKind::Crashed { exit_code: Some(137), signal: None },
+        );
+        self.stack.state.alloc_drivers.lock().insert(race.alloc.clone(), DriverType::Vm);
+
+        let now = clock.now();
+        let tick = TickContext {
+            now,
+            now_unix: UnixInstant::from_unix_duration(clock.unix_now()),
+            tick: race.base_counter - 1,
+            deadline: now + Duration::from_secs(1),
+        };
+        let state: AppState = self.stack.state.clone();
+        let owner = Arc::clone(&self.stack.vm.owner);
+        let stop = Action::StopAllocation {
+            alloc_id: race.alloc.clone(),
+            terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
+        };
+        self.dispatch = Some(tokio::spawn(async move {
+            dispatch_with_guest_network_provisioner_for_test(
+                vec![stop],
+                &state,
+                &tick,
+                owner.as_ref(),
+            )
+            .await
+        }));
+        settle().await;
+        if self.first_stop_entered.try_recv().is_err() {
+            return Err(violation(
+                "StopAllocation did not reach its first terminal proposal, or completed \
+                 before it was partitioned"
+                    .to_owned(),
+            ));
+        }
+        self.phase = Phase::Parked;
+        trace.scenario(
+            "stop-race",
+            format!(
+                "workload={} alloc={} base_counter={} emit_delay_ns={}",
+                race.workload, race.alloc, race.base_counter, race.emit_delay_ns
+            ),
+        );
+        Ok(())
+    }
+
+    /// After a clock advance: once the real exit observer accepted the driver's occurrence,
+    /// release the parked stop proposal and await the dispatch to completion.
+    async fn resolve_race(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        if self.phase != Phase::Parked {
+            return Ok(());
+        }
+        settle().await;
+        if self.driver_accepted.try_recv().is_err() {
+            return Ok(());
+        }
+        self.contention.release_first_stop();
+        settle().await;
+        let Some(dispatch) = self.dispatch.take() else {
+            return Err(violation("a parked race has no dispatch".to_owned()));
+        };
+        dispatch
+            .await
+            .map_err(|error| violation(format!("StopAllocation dispatch task failed: {error}")))?
+            .map_err(|error| violation(format!("StopAllocation dispatch failed: {error}")))?;
+        settle().await;
+        self.drain_events();
+        self.phase = Phase::Resolved;
+        self.record(trace).await
+    }
+
+    /// Record the proposals the store judged, the accepted terminal claim and the released
+    /// cleanup ownership.
+    async fn record(&self, trace: &mut Trace) -> Result<(), Violation> {
+        for (ordinal, attempt) in self.contention.attempts().iter().enumerate() {
+            let verdict = match attempt.verdict {
+                WriteVerdict::Accepted => "accepted",
+                WriteVerdict::Rejected => "rejected",
+            };
+            trace.scenario(
+                "proposal",
+                format!(
+                    "n={ordinal} {verdict} counter={} source={:?}",
+                    attempt.at.counter, attempt.source
+                ),
+            );
+        }
+        let current = self.current().await?;
+        let claim = current
+            .terminal
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |terminal| format!("{terminal:?}"));
+        trace.scenario(
+            "terminal-claim",
+            format!(
+                "alloc={} claim={claim} occurrence={}",
+                current.alloc_id, current.updated_at.counter
+            ),
+        );
+        trace.scenario(
+            "cleanup",
+            format!(
+                "route-removed={} supervision-released={}",
+                self.route_removed(),
+                self.supervision_released()
+            ),
+        );
+        Ok(())
+    }
+
+    fn route_removed(&self) -> bool {
+        !self.stack.state.alloc_drivers.lock().contains_key(&self.race.alloc)
+    }
+
+    fn supervision_released(&self) -> bool {
+        self.stack.sim_driver.live_allocations() == Some(Vec::new())
+    }
+
+    async fn current(&self) -> Result<AllocStatusRow, Violation> {
+        self.stack
+            .sim_obs
+            .alloc_status_row(&self.race.alloc)
+            .await
+            .map_err(|error| violation(format!("read current row: {error}")))?
+            .ok_or_else(|| violation("current allocation row disappeared".to_owned()))
+    }
+
+    async fn evidence(&self) -> Result<Evidence, Violation> {
+        let occurrences = self
+            .stack
+            .sim_obs
+            .alloc_lifecycle_occurrences(&self.race.alloc)
+            .await
+            .map_err(|error| violation(format!("read occurrences: {error}")))?;
+        Ok(Evidence {
+            alloc: self.race.alloc.clone(),
+            base_counter: self.race.base_counter,
+            current: self.current().await?,
+            occurrences,
+            events: self.events.clone(),
+            attempts: self.contention.attempts(),
+            route_removed: self.route_removed(),
+            supervision_released: self.supervision_released(),
+        })
+    }
+}
+
+impl TimelineWorld for TerminalWorld {
+    type Row = TerminalRow;
+
+    const HOST: &'static str = HOST;
+    const HEAL_TICK: Duration = OWNER_TICK;
+    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+
+    fn at_ms(row: &TerminalRow) -> u64 {
+        match row {
+            TerminalRow::StopRace { at_ms, .. } | TerminalRow::Heal { at_ms } => *at_ms,
+        }
+    }
+
+    fn op(row: &TerminalRow) -> &'static str {
+        match row {
+            TerminalRow::StopRace { .. } => "stop-race",
+            TerminalRow::Heal { .. } => "heal",
+        }
+    }
+
+    async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
+        for (step, _) in self.pacer.steps(delta) {
+            self.stack.clock.tick(step);
+            trace.advance(step);
+            self.resolve_race(trace).await?;
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, row: &TerminalRow, trace: &mut Trace) -> Result<(), Violation> {
+        match row {
+            TerminalRow::StopRace { .. } => self.start_race(trace).await,
+            TerminalRow::Heal { .. } => Ok(()),
+        }
+    }
+
+    async fn safety(&mut self) -> Result<(), Violation> {
+        if self.phase == Phase::Idle {
+            return Ok(());
+        }
+        self.drain_events();
+        let proposals = self.contention.stop_proposals();
+        if proposals > 2 {
+            return Err(violation(format!(
+                "{proposals} stop proposals reached the store; the one-rebase contract allows two"
+            )));
+        }
+        let accepted = self
+            .contention
+            .attempts()
+            .iter()
+            .filter(|attempt| attempt.verdict == WriteVerdict::Accepted)
+            .count();
+        let occurrences = self
+            .stack
+            .sim_obs
+            .alloc_lifecycle_occurrences(&self.race.alloc)
+            .await
+            .map_err(|error| violation(format!("read occurrences: {error}")))?;
+        // The seeded Running occurrence is written beside the contention store, not through it.
+        if occurrences.len() != accepted + 1 {
+            return Err(violation(format!(
+                "a rejected proposal must append no occurrence: {} occurrences for {accepted} \
+                 accepted writes: {occurrences:?}",
+                occurrences.len()
+            )));
+        }
+        if self.events.len() > accepted {
+            return Err(violation(format!(
+                "only accepted writes broadcast; {} events for {accepted} accepted writes: {:?}",
+                self.events.len(),
+                self.events
+            )));
+        }
+        Ok(())
+    }
+
+    async fn liveness(&mut self) -> Result<(), Violation> {
+        if self.phase != Phase::Resolved {
+            return Err(violation(
+                "the stop proposal stayed parked: the driver's exit was never accepted".to_owned(),
+            ));
+        }
+        self.drain_events();
+        let evidence = self.evidence().await?;
+        check_evidence(&evidence).map_err(violation)?;
+        if check_evidence(&hide_lww_loss(&evidence)).is_ok() {
+            return Err(violation(format!(
+                "alloc {}: negative control hid the observed LWW loss but the invariant still \
+                 passed",
+                self.race.alloc
+            )));
+        }
+        Ok(())
+    }
+
+    async fn final_state(&mut self) -> String {
+        match self.current().await {
+            Ok(row) => format!(
+                "alloc={} state={:?} terminal={:?} counter={}",
+                row.alloc_id, row.state, row.terminal, row.updated_at.counter
+            ),
+            Err(violation) => format!("unreadable: {}", violation.cause),
+        }
+    }
+}
+
+/// `terminal-contention-converges` on the timeline driver: one production stop/exit contention
+/// run.
 pub(crate) struct TerminalContentionScenario;
 
-impl crate::harness::PhasedScenario for TerminalContentionScenario {
-    type Phase = crate::harness::OnePhase;
+impl TimelineScenario for TerminalContentionScenario {
+    type Plan = TerminalPlan;
 
-    const INVARIANT: crate::invariants::Invariant =
-        crate::invariants::Invariant::TerminalContentionConverges;
-    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
-
-    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
-        "drive"
+    fn runtime_rng_seed(plan: &TerminalPlan) -> u64 {
+        plan.runtime_rng_seed
     }
 
-    async fn run(
-        _phase: crate::harness::OnePhase,
-        draw: u64,
-        _clock: &crate::adapters::clock::SimClock,
-    ) -> Result<String, String> {
-        Box::pin(evaluate(draw)).await.into_outcome()?;
-        Ok("lww-loss-rebased".to_owned())
+    fn plan(seed: RootSeed) -> TerminalPlan {
+        plan_terminal(seed)
     }
-}
 
-fn pass() -> InvariantResult {
-    InvariantResult {
-        name: NAME.to_owned(),
-        status: InvariantStatus::Pass,
-        tick: 3,
-        host: HOST.to_owned(),
-        cause: None,
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
-    }
-}
-
-fn fail(cause: String) -> InvariantResult {
-    InvariantResult {
-        name: NAME.to_owned(),
-        status: InvariantStatus::Fail,
-        tick: 3,
-        host: HOST.to_owned(),
-        cause: Some(cause),
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
+    async fn execute(plan: &TerminalPlan) -> Execution {
+        let name = Invariant::TerminalContentionConverges.as_canonical();
+        run_world(name, TerminalWorld::build(plan), &plan.rows).await
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+    use crate::harness::{InvariantStatus, drive};
 
     /// CONTRACT_SHAPE: bounded-change.
-    #[tokio::test(flavor = "current_thread")]
-    async fn fixed_seed_drives_real_lww_loss_and_one_rebase() {
-        let result = Box::pin(evaluate(424_242)).await;
+    #[test]
+    fn fixed_seed_drives_real_lww_loss_and_one_rebase() {
+        let report = crate::Harness::new()
+            .only(Invariant::TerminalContentionConverges)
+            .run(RootSeed::new(424_242))
+            .expect("the harness composes a runtime");
+        let result = &report.invariants[0];
         assert_eq!(result.status, InvariantStatus::Pass, "{:?}", result.cause);
     }
 
     /// CONTRACT_SHAPE: bounded-change.
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn invariant_has_teeth_when_lww_loss_is_hidden() {
-        let evidence = match Box::pin(drive(424_242)).await {
+        let plan = TerminalContentionScenario::plan(RootSeed::new(424_242));
+        let mut world = match TerminalWorld::build(&plan).await {
+            Ok(world) => world,
+            Err(violation) => panic!("fixed seed did not build the world: {}", violation.cause),
+        };
+        let name = Invariant::TerminalContentionConverges.as_canonical();
+        let execution = drive(name, &mut world, &plan.rows).await;
+        assert_eq!(
+            execution.result.status,
+            InvariantStatus::Pass,
+            "fixed seed did not drive contention: {:?}",
+            execution.result.cause
+        );
+        let evidence = match world.evidence().await {
             Ok(evidence) => evidence,
-            Err(cause) => panic!("fixed seed did not drive contention: {cause}"),
+            Err(violation) => panic!("evidence unreadable: {}", violation.cause),
         };
         if let Err(cause) = check_evidence(&evidence) {
             panic!("healthy production trace violated the invariant: {cause}");

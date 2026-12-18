@@ -1,46 +1,47 @@
 //! `ServiceMapHydrator` ESR invariant — Slice 08 (US-08; ASR-2.2-04).
 //!
-//! [`evaluate_hydrator_eventually_converges`] — eventual: from a cold
-//! start (nothing programmed) for each service shape, repeated reconcile
-//! ticks drive the programmed fingerprint to the desired survivor-set
-//! fingerprint, and once converged no further
-//! `Action::DataplaneUpdateService` is emitted on subsequent ticks given
-//! unchanged inputs (the idempotent steady state, ADR-0393).
+//! `hydrator-eventually-converges` on the seeded timeline: 1..=4 services join `desired` at
+//! seed-drawn offsets, each a V4 VIP with a seed-drawn shape (remote-only, all-mesh, mixed) and
+//! 1..=3 backends of each class at distinct drawn addresses. The world is the production
+//! `ServiceMapHydrator` over a `SimDataplane`: every owner tick reads each service's programmed
+//! fingerprint through `ProgrammedServiceView`, runs the pure `reconcile`, and applies each
+//! emitted `Action::DataplaneUpdateService` through the real action-shim dispatch. The trace
+//! records each update and the dataplane's observed result, each service's convergence tick, and
+//! the quiescent steady state.
 //!
-//! The evaluator drives the typed `ServiceMapHydrator::reconcile`
-//! function directly via the `AnyReconciler::ServiceMapHydrator`
-//! dispatch — port-to-port at the domain scope (the reconciler is a pure
-//! function; calling it with typed inputs IS port-to-port).
-//!
-//! Runs on the timeline driver (ADR-0390): one `shape` row per service shape, each ticking the
-//! reconciler on the world's `SimClock`, so no tick reads real time.
+//! Safety, after every row and owner tick: the dataplane programs only the remote survivors of a
+//! desired service and no service outside `desired`; a converged service is never updated again
+//! (the idempotent steady state, ADR-0393). Liveness, from the `heal` row: every service holds
+//! its survivor set and the last owner tick emitted no action. The hydrator converges a service in
+//! one tick (dispatch, then programmed on the next read); `LIVENESS_BOUND_TICKS` is the
+//! ceiling that keeps the scenario honest if convergence becomes multi-tick.
 
 #![allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    // The three-shape fixtures construct ids/addresses that are infallible
-    // by construction (ServiceId::new(42), a literal valid SpiffeId, a
-    // const NonZeroU16). `.expect` documents the construction contract,
-    // consistent with the `#[cfg(test)]` retry-budget module below and the
-    // sibling invariant fixtures.
     clippy::expect_used
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
+use overdrive_control_plane::action_shim::dataplane_update_service;
+use overdrive_core::dataplane::ServiceFrontend;
+use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::dataplane::fingerprint::fingerprint;
 use overdrive_core::id::{ServiceId, ServiceVip, SpiffeId};
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::Backend;
+use overdrive_core::traits::programmed_service_view::ProgrammedServiceView;
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
     AnyReconciler, AnyReconcilerView, AnyState, ServiceDesired, ServiceMapHydrator,
     ServiceMapHydratorState, ServiceMapHydratorView,
 };
+use rand::{Rng as _, RngCore as _};
 
 // The Path-A/mesh workload subnet the hydrator gates against — the
 // canonical `10.99.0.0/16` `WORKLOAD_SUBNET_BASE`. The `canonical(..)`
@@ -49,279 +50,481 @@ use overdrive_reconcilers::{
 // `overdrive-sim` does not depend on it.
 use overdrive_control_plane::veth_provisioner::WORKLOAD_SUBNET_BASE as MESH_SUBNET;
 
+use crate::RootSeed;
 use crate::adapters::clock::SimClock;
-use crate::harness::PhasedScenario;
+use crate::adapters::dataplane::SimDataplane;
+use crate::harness::{
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+};
 use crate::invariants::Invariant;
+use crate::invariants::owner_stack::HOST;
+use crate::seed::StreamKind;
 
-/// Maximum reconcile ticks the eventual-convergence invariant gives
-/// the hydrator before declaring divergence. Today the hydrator
-/// converges in ONE tick (one dispatch → the slot programmed
-/// → next tick emits no actions); this ceiling exists to keep the
-/// fixture honest if a future change introduces multi-tick
-/// convergence (e.g. dispatch ordering by priority).
-const CONVERGENCE_TICK_BUDGET: u32 = 8;
+/// The owner tick period: one hydrator reconcile pass per tick.
+const OWNER_TICK: Duration = Duration::from_secs(1);
+/// Owner ticks the liveness check may consume after the `heal` row.
+const LIVENESS_BOUND_TICKS: u64 = 8;
+/// Offsets, in whole milliseconds, services join `desired` within.
+const JOIN_WINDOW_MS: u64 = 3_500;
+/// Services a plan holds.
+const SERVICES: std::ops::RangeInclusive<usize> = 1..=4;
+/// Backends of one class a service holds.
+const BACKENDS_PER_CLASS: std::ops::RangeInclusive<usize> = 1..=3;
+/// The listener port every service names.
+const PORT: u16 = 8080;
 
-/// Number of idempotent steady-state ticks asserted after convergence.
-/// `1` would be brittle — the property is "every post-convergence tick
-/// emits zero actions"; running through several confirms the steady
-/// state holds.
-const STEADY_STATE_TICKS: u32 = 5;
-
-/// The scenario's workload rows: one per canonical service shape (convergence-model.md § 10.2).
-/// The MIXED shape is the load-bearing one — it is the face the faithless full-set echo made
-/// structurally undetectable (RCA § 10.4); a regression of the fingerprint-domain mismatch
-/// re-fails it within the budget.
+/// The three canonical service shapes (convergence-model.md § 10.2). The mixed shape is the
+/// load-bearing one: the face the faithless full-set echo made structurally undetectable
+/// (RCA § 10.4).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum HydratorShape {
-    /// `[10.96.0.50]` — survives; programmed `fp(vip,[remote])`.
+pub(crate) enum Shape {
+    /// Remote backends only: all survive.
     RemoteOnly,
-    /// `[10.99.0.6]` — gated out; empty purge, nothing programmed.
+    /// Mesh backends only: all gated out, nothing programmed.
     AllMesh,
-    /// One mesh (gated out) plus one remote (survives into the programmed subset).
+    /// Mesh backends (gated out) plus remote ones (programmed).
     MixedMeshRemote,
 }
 
-/// `hydrator-eventually-converges` on the timeline driver.
-pub(crate) struct HydratorScenario;
-
-impl PhasedScenario for HydratorScenario {
-    type Phase = HydratorShape;
-
-    const INVARIANT: Invariant = Invariant::HydratorEventuallyConverges;
-    const PHASES: &'static [HydratorShape] =
-        &[HydratorShape::RemoteOnly, HydratorShape::AllMesh, HydratorShape::MixedMeshRemote];
-
-    fn phase_name(phase: HydratorShape) -> &'static str {
-        match phase {
-            HydratorShape::RemoteOnly => "remote-only",
-            HydratorShape::AllMesh => "all-mesh",
-            HydratorShape::MixedMeshRemote => "mixed-mesh-remote",
+impl Shape {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::RemoteOnly => "remote-only",
+            Self::AllMesh => "all-mesh",
+            Self::MixedMeshRemote => "mixed-mesh-remote",
         }
-    }
-
-    async fn run(phase: HydratorShape, _draw: u64, clock: &SimClock) -> Result<String, String> {
-        let shape = shape_fixture(phase);
-        let converged_at = drive_one_shape_to_convergence(&shape, clock)
-            .map_err(|reason| format!("shape '{}': {reason}", shape.label))?;
-        Ok(format!("converged-at-tick={converged_at}"))
     }
 }
 
-/// Logical time one reconcile tick advances the scenario's clock by — far longer than the
-/// (degenerate) 1-second backoff, so any retry-gated dispatch always fires on the next tick.
-const TICK_STEP: Duration = Duration::from_secs(60);
+/// One service a `service` row joins to `desired`.
+#[derive(Debug, Clone)]
+pub(crate) struct ServiceDraw {
+    service_id: ServiceId,
+    vip: Ipv4Addr,
+    shape: Shape,
+    mesh: Vec<Ipv4Addr>,
+    remote: Vec<Ipv4Addr>,
+}
 
-/// Drive a single service shape from cold start to convergence, modelling
-/// the REAL action-shim's write-back: each emitted `DataplaneUpdateService`
-/// programs `fingerprint(vip, action.backends)` — the PROGRAMMED-subset
-/// fingerprint, NOT the desired full-set echo (convergence-model.md § 10.1);
-/// an empty backend set is the per-proto purge and withdraws the slot. The
-/// convergence predicate is: within the budget, a tick exists where
-/// `actions.is_empty()` AND every desired service is in place.
-fn drive_one_shape_to_convergence(shape: &ShapeFixture, clock: &SimClock) -> Result<u32, String> {
-    let any_reconciler =
-        AnyReconciler::ServiceMapHydrator(ServiceMapHydrator::canonical(MESH_SUBNET));
-    let mut state = shape.state.clone();
-    let mut view = ServiceMapHydratorView::default();
+/// One row of the scenario's timeline.
+#[derive(Debug, Clone)]
+pub(crate) enum HydratorRow {
+    /// The service joins `desired`.
+    Service { at_ms: u64, service: ServiceDraw },
+    /// The fault phase ends.
+    Heal { at_ms: u64 },
+}
 
-    for tick_idx in 0..CONVERGENCE_TICK_BUDGET {
-        clock.tick(TICK_STEP);
-        let tick = make_tick(clock, tick_idx);
-        let (actions, next_view) = any_reconciler.reconcile(
-            &AnyState::ServiceMapHydrator(state.clone()),
-            &AnyState::ServiceMapHydrator(state.clone()),
-            &AnyReconcilerView::ServiceMapHydrator(view.clone()),
-            &tick,
-        );
+/// A planned run: the run-time draws and the rows.
+pub(crate) struct HydratorPlan {
+    runtime_rng_seed: u64,
+    rows: Vec<HydratorRow>,
+}
 
-        // Model the REAL shim (dataplane_update_service::dispatch):
-        // fingerprint over the ACTION's backends (the programmed subset,
-        // possibly EMPTY = the per-proto purge), NOT the desired full-set
-        // echo.
-        for action in &actions {
-            if let Action::DataplaneUpdateService { service_id, vip, backends, .. } = action {
-                if !state.desired.contains_key(service_id) {
-                    return Err(format!(
-                        "tick {tick_idx}: hydrator emitted DataplaneUpdateService for \
-                         {service_id} which is not in state.desired"
-                    ));
-                }
-                if backends.is_empty() {
-                    state.actual.remove(service_id);
-                } else {
-                    state.actual.insert(*service_id, fingerprint(vip, backends));
-                }
-            }
-        }
-
-        let AnyReconcilerView::ServiceMapHydrator(next_view_inner) = next_view else {
-            return Err("reconciler returned non-ServiceMapHydrator view variant".to_string());
-        };
-        view = next_view_inner;
-
-        // Shape-agnostic convergence (§ 10.1): the loop quiesced AND every
-        // desired service carries its survivor set (or nothing, for an
-        // all-mesh service). Holds for remote-only, all-mesh and mixed alike.
-        if actions.is_empty() && every_service_is_programmed(&state) {
-            if tick_idx >= shape.max_converge_ticks {
-                return Err(format!(
-                    "converged at tick {tick_idx} but the shape budget is \
-                     {} ticks — convergence is slower than the model allows",
-                    shape.max_converge_ticks
-                ));
-            }
-            assert_idempotent_steady_state(&any_reconciler, &state, view, clock, tick_idx + 1)?;
-            return Ok(tick_idx);
+/// An address from `draw` not in `used`, recorded as used.
+fn fresh_address(used: &mut BTreeSet<Ipv4Addr>, mut draw: impl FnMut() -> Ipv4Addr) -> Ipv4Addr {
+    loop {
+        let candidate = draw();
+        if used.insert(candidate) {
+            return candidate;
         }
     }
+}
 
-    Err(format!(
-        "did not converge within {CONVERGENCE_TICK_BUDGET} ticks; \
-         final actual={:?}",
-        state.actual,
+/// Plan the hydrator scenario: a pure function of the seed (ADR-0392). Join offsets and the
+/// runtime seed come from `schedule`; shapes, counts and addresses from `workload`; service ids
+/// from `ids`. Mesh backends are workload addresses carved from `WORKLOAD_SUBNET_BASE` (`10.99/16`),
+/// remote backends are outside it (`10.96/16`), VIPs are `10.0/16`; no address repeats.
+fn plan_hydrator(seed: RootSeed) -> HydratorPlan {
+    let invariant = Invariant::HydratorEventuallyConverges;
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
+
+    let runtime_rng_seed = schedule.next_u64();
+    let count = workload.gen_range(SERVICES);
+    let mut used = BTreeSet::new();
+    let mut used_ids = BTreeSet::new();
+    let mut rows = Vec::new();
+    for _ in 0..count {
+        let service_id = loop {
+            let raw = ids.next_u64();
+            if used_ids.insert(raw) {
+                break ServiceId::new(raw).expect("ServiceId accepts any u64");
+            }
+        };
+        let shape = match workload.gen_range(0..3) {
+            0 => Shape::RemoteOnly,
+            1 => Shape::AllMesh,
+            _ => Shape::MixedMeshRemote,
+        };
+        let vip = fresh_address(&mut used, || {
+            Ipv4Addr::new(10, 0, workload.gen_range(0..=255), workload.gen_range(1..=254))
+        });
+        let mut addresses = |second: u8, wanted: bool| -> Vec<Ipv4Addr> {
+            if !wanted {
+                return Vec::new();
+            }
+            (0..workload.gen_range(BACKENDS_PER_CLASS))
+                .map(|_| {
+                    fresh_address(&mut used, || {
+                        Ipv4Addr::new(
+                            10,
+                            second,
+                            workload.gen_range(0..=255),
+                            workload.gen_range(1..=254),
+                        )
+                    })
+                })
+                .collect()
+        };
+        let mesh = addresses(99, matches!(shape, Shape::AllMesh | Shape::MixedMeshRemote));
+        let remote = addresses(96, matches!(shape, Shape::RemoteOnly | Shape::MixedMeshRemote));
+        let at_ms = schedule.gen_range(0..JOIN_WINDOW_MS);
+        rows.push(HydratorRow::Service {
+            at_ms,
+            service: ServiceDraw { service_id, vip, shape, mesh, remote },
+        });
+    }
+    rows.push(HydratorRow::Heal { at_ms: JOIN_WINDOW_MS });
+    HydratorPlan { runtime_rng_seed, rows }
+}
+
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
+
+/// The desired service a draw describes: backends are the mesh addresses then the remote ones,
+/// each on `PORT`, each carrying the service's identity.
+fn desired_of(draw: &ServiceDraw) -> Result<ServiceDesired, Violation> {
+    let vip = ServiceVip::new(IpAddr::V4(draw.vip))
+        .map_err(|error| violation(format!("service vip {}: {error:?}", draw.vip)))?;
+    let identity = SpiffeId::new(&format!(
+        "spiffe://overdrive.local/workload/svc-{:x}",
+        draw.service_id.get()
     ))
+    .map_err(|error| violation(format!("spiffe id of {}: {error:?}", draw.service_id)))?;
+    let backends: Vec<Backend> = draw
+        .mesh
+        .iter()
+        .chain(&draw.remote)
+        .map(|ip| Backend {
+            workload_identity: identity.clone(),
+            addr: SocketAddr::new(IpAddr::V4(*ip), PORT),
+            weight: 1,
+            healthy: true,
+        })
+        .collect();
+    let fp = fingerprint(&vip, &backends);
+    Ok(ServiceDesired {
+        vip,
+        port: const { std::num::NonZeroU16::new(PORT).expect("8080 is non-zero") },
+        proto: Proto::Tcp,
+        backends,
+        fingerprint: fp,
+    })
 }
 
-/// Once converged, tick `STEADY_STATE_TICKS` more times over the unchanged
-/// converged state and assert every tick emits zero actions. A non-empty
-/// action set on any post-convergence tick is a load-bearing bug — the
-/// hydrator would re-dispatch on every tick forever, saturating the
-/// dataplane and the action shim with no-op writes. Each of the three
-/// shapes must hold this: the all-mesh shape must NOT re-emit the empty
-/// purge once the slot is observed empty.
-fn assert_idempotent_steady_state(
-    any_reconciler: &AnyReconciler,
-    state: &ServiceMapHydratorState,
-    mut view: ServiceMapHydratorView,
-    clock: &SimClock,
-    first_tick: u32,
-) -> Result<(), String> {
-    for tick_idx in first_tick..first_tick + STEADY_STATE_TICKS {
-        clock.tick(TICK_STEP);
-        let tick = make_tick(clock, tick_idx);
-        let (actions, next_view) = any_reconciler.reconcile(
-            &AnyState::ServiceMapHydrator(state.clone()),
-            &AnyState::ServiceMapHydrator(state.clone()),
-            &AnyReconcilerView::ServiceMapHydrator(view.clone()),
-            &tick,
-        );
-
-        if !actions.is_empty() {
-            return Err(format!(
-                "tick {tick_idx}: converged hydrator emitted {} action(s); \
-                 expected zero. actions={actions:?}",
-                actions.len(),
-            ));
-        }
-
-        let AnyReconcilerView::ServiceMapHydrator(v) = next_view else {
-            return Err("reconciler returned non-ServiceMapHydrator view variant".to_string());
-        };
-        view = v;
-    }
-
-    Ok(())
-}
-
-/// One service-shape fixture: a label, its `desired`-only state (cold
-/// `actual`), and the convergence-tick budget for the shape.
-struct ShapeFixture {
-    label: &'static str,
-    state: ServiceMapHydratorState,
-    /// The shape converges at or before this 0-based tick index.
-    max_converge_ticks: u32,
-}
-
-/// The PROGRAMMED-remote subset of a service's backends — the exact set
-/// the emitted `DataplaneUpdateService` carries and the shim hashes back.
-/// Mirrors the hydrator's gate: drop mesh (`∈ workload_subnet`) backends.
-fn programmed_subset(desired: &ServiceDesired) -> Vec<Backend> {
-    let subnet = MESH_SUBNET;
+/// The remote survivors of a desired service: the backends the hydrator's gate does not drop.
+fn survivors(desired: &ServiceDesired) -> Vec<Backend> {
     desired
         .backends
         .iter()
-        .filter(|b| match b.addr.ip() {
-            IpAddr::V4(v4) => !subnet.contains(&v4),
+        .filter(|backend| match backend.addr.ip() {
+            IpAddr::V4(v4) => !MESH_SUBNET.contains(&v4),
             IpAddr::V6(_) => true,
         })
         .cloned()
         .collect()
 }
 
-/// The fixture of one canonical shape: a single V4-VIP service with backends in the named
-/// address class.
-fn shape_fixture(shape: HydratorShape) -> ShapeFixture {
-    let label = HydratorScenario::phase_name(shape);
-    match shape {
-        HydratorShape::RemoteOnly => build_shape(label, &[Ipv4Addr::new(10, 96, 0, 50)]),
-        HydratorShape::AllMesh => build_shape(label, &[Ipv4Addr::new(10, 99, 0, 6)]),
-        HydratorShape::MixedMeshRemote => {
-            build_shape(label, &[Ipv4Addr::new(10, 99, 0, 6), Ipv4Addr::new(10, 96, 0, 50)])
+/// The sorted addresses of a backend set, as the trace renders it; `purge` for none.
+fn render_backends(backends: &[Backend]) -> String {
+    if backends.is_empty() {
+        return "purge".to_owned();
+    }
+    let mut addrs: Vec<String> = backends.iter().map(|backend| backend.addr.to_string()).collect();
+    addrs.sort();
+    addrs.join(",")
+}
+
+/// The world: the production hydrator over a `SimDataplane`.
+struct HydratorWorld {
+    clock: SimClock,
+    dataplane: SimDataplane,
+    reconciler: AnyReconciler,
+    pacer: TickPacer,
+    tick: u64,
+    desired: BTreeMap<ServiceId, ServiceDesired>,
+    view: ServiceMapHydratorView,
+    converged: BTreeSet<ServiceId>,
+    quiescent: bool,
+    last_tick_actions: Option<usize>,
+}
+
+impl HydratorWorld {
+    fn build() -> Self {
+        Self {
+            clock: SimClock::new(),
+            dataplane: SimDataplane::new(),
+            reconciler: AnyReconciler::ServiceMapHydrator(ServiceMapHydrator::canonical(
+                MESH_SUBNET,
+            )),
+            pacer: TickPacer::new(OWNER_TICK),
+            tick: 0,
+            desired: BTreeMap::new(),
+            view: ServiceMapHydratorView::default(),
+            converged: BTreeSet::new(),
+            quiescent: false,
+            last_tick_actions: None,
         }
+    }
+
+    fn frontend(desired: &ServiceDesired) -> Result<ServiceFrontend, Violation> {
+        ServiceFrontend::new(desired.vip, desired.port, desired.proto)
+            .map_err(|error| violation(format!("frontend of {}: {error:?}", desired.vip)))
+    }
+
+    /// The backend set the dataplane holds for `desired`'s frontend.
+    fn programmed(&self, desired: &ServiceDesired) -> Result<Vec<Backend>, Violation> {
+        let frontend = Self::frontend(desired)?;
+        Ok(self
+            .dataplane
+            .service_backends_for(frontend.vip_v4(), frontend.port().get(), frontend.proto())
+            .unwrap_or_default())
+    }
+
+    /// The hydrator's `actual`: each desired service's programmed fingerprint, read through the
+    /// `ProgrammedServiceView` port.
+    async fn read_programmed(&self) -> Result<ServiceMapHydratorState, Violation> {
+        let mut actual = BTreeMap::new();
+        for (service_id, desired) in &self.desired {
+            let frontend = Self::frontend(desired)?;
+            let programmed = self
+                .dataplane
+                .programmed_fingerprint(&frontend)
+                .await
+                .map_err(|error| violation(format!("read programmed {service_id}: {error}")))?;
+            if let Some(fp) = programmed {
+                actual.insert(*service_id, fp);
+            }
+        }
+        Ok(ServiceMapHydratorState { desired: self.desired.clone(), actual })
+    }
+
+    /// Whether `service_id` holds exactly its survivor set.
+    fn is_programmed(&self, desired: &ServiceDesired) -> Result<bool, Violation> {
+        let held = render_backends(&self.programmed(desired)?);
+        Ok(held == render_backends(&survivors(desired)))
+    }
+
+    fn tick_context(&mut self) -> TickContext {
+        let now = self.clock.now();
+        let tick = self.tick;
+        self.tick += 1;
+        TickContext {
+            now,
+            now_unix: UnixInstant::from_unix_duration(self.clock.unix_now()),
+            tick,
+            deadline: now + Duration::from_secs(60),
+        }
+    }
+
+    /// One owner tick: read, reconcile, apply each emitted update through the real shim, and
+    /// record the dataplane's observed result.
+    async fn owner_tick(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        settle().await;
+        let state = self.read_programmed().await?;
+        let tick = self.tick_context();
+        let ordinal = tick.tick;
+        let (actions, next_view) = self.reconciler.reconcile(
+            &AnyState::ServiceMapHydrator(state.clone()),
+            &AnyState::ServiceMapHydrator(state),
+            &AnyReconcilerView::ServiceMapHydrator(self.view.clone()),
+            &tick,
+        );
+        let AnyReconcilerView::ServiceMapHydrator(next_view) = next_view else {
+            return Err(violation("reconciler returned a non-hydrator view".to_owned()));
+        };
+        self.view = next_view;
+
+        let mut updated = BTreeSet::new();
+        for action in &actions {
+            let Action::DataplaneUpdateService { service_id, vip, backends, .. } = action else {
+                continue;
+            };
+            let Some(desired) = self.desired.get(service_id) else {
+                return Err(violation(format!(
+                    "tick {ordinal}: hydrator emitted DataplaneUpdateService for {service_id} \
+                     which is not in desired"
+                )));
+            };
+            if self.converged.contains(service_id) {
+                return Err(violation(format!(
+                    "tick {ordinal}: converged service {service_id} was updated again; the \
+                     idempotent steady state emits no action over unchanged inputs"
+                )));
+            }
+            let desired = desired.clone();
+            dataplane_update_service::dispatch(action, &self.dataplane).await;
+            let held = self.programmed(&desired)?;
+            let result =
+                if render_backends(&held) == render_backends(backends) { "ok" } else { "err" };
+            trace.scenario(
+                "update",
+                format!(
+                    "service={service_id} vip={} backends={} result={result}",
+                    vip,
+                    render_backends(backends)
+                ),
+            );
+            updated.insert(*service_id);
+        }
+
+        let mut all_converged = true;
+        for (service_id, desired) in &self.desired {
+            let programmed = self.is_programmed(desired)?;
+            if programmed && !updated.contains(service_id) && self.converged.insert(*service_id) {
+                trace.scenario("converged", format!("service={service_id} tick={ordinal}"));
+            }
+            all_converged &= self.converged.contains(service_id);
+        }
+        if actions.is_empty() && all_converged && !self.desired.is_empty() && !self.quiescent {
+            self.quiescent = true;
+            trace.scenario("quiescent", format!("tick={ordinal}"));
+        }
+        self.last_tick_actions = Some(actions.len());
+        settle().await;
+        Ok(())
     }
 }
 
-/// Build a shape fixture carrying the given V4 backend addresses.
-fn build_shape(label: &'static str, backend_ips: &[Ipv4Addr]) -> ShapeFixture {
-    ShapeFixture { label, state: single_service_state(backend_ips), max_converge_ticks: 2 }
-}
+impl TimelineWorld for HydratorWorld {
+    type Row = HydratorRow;
 
-/// Construct a one-service `ServiceMapHydratorState` carrying the given V4
-/// backend addresses (each port 8080) on a single non-mesh V4 VIP, with an
-/// empty `actual` (cold start). The VIP (10.0.0.1) is itself NOT in the
-/// mesh subnet, so only the backends' classes are under test.
-fn single_service_state(backend_ips: &[Ipv4Addr]) -> ServiceMapHydratorState {
-    let service_id = ServiceId::new(42).expect("ServiceId accepts any u64");
-    let vip = ServiceVip::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))).expect("valid ServiceVip");
-    let backends: Vec<Backend> = backend_ips
-        .iter()
-        .map(|ip| Backend {
-            workload_identity: SpiffeId::new("spiffe://overdrive.local/workload/web")
-                .expect("valid SpiffeId"),
-            addr: SocketAddr::new(IpAddr::V4(*ip), 8080),
-            weight: 1,
-            healthy: true,
-        })
-        .collect();
-    let fp = fingerprint(&vip, &backends);
+    const HOST: &'static str = HOST;
+    const HEAL_TICK: Duration = OWNER_TICK;
+    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    let mut desired = BTreeMap::new();
-    desired.insert(
-        service_id,
-        ServiceDesired {
-            vip,
-            port: const { std::num::NonZeroU16::new(8080).expect("8080 is non-zero") },
-            proto: overdrive_core::dataplane::backend_key::Proto::Tcp,
-            backends,
-            fingerprint: fp,
-        },
-    );
-    ServiceMapHydratorState { desired, actual: BTreeMap::new() }
-}
-
-/// True iff every desired service's slot carries its survivor set: the
-/// programmed fingerprint equals `fingerprint(vip, survivors)`, or nothing is
-/// programmed when the survivor set is empty (all-mesh).
-fn every_service_is_programmed(state: &ServiceMapHydratorState) -> bool {
-    state.desired.iter().all(|(service_id, desired)| {
-        let survivors = programmed_subset(desired);
-        let programmed = state.actual.get(service_id).copied();
-        if survivors.is_empty() {
-            programmed.is_none()
-        } else {
-            programmed == Some(fingerprint(&desired.vip, &survivors))
+    fn at_ms(row: &HydratorRow) -> u64 {
+        match row {
+            HydratorRow::Service { at_ms, .. } | HydratorRow::Heal { at_ms } => *at_ms,
         }
-    })
+    }
+
+    fn op(row: &HydratorRow) -> &'static str {
+        match row {
+            HydratorRow::Service { .. } => "service",
+            HydratorRow::Heal { .. } => "heal",
+        }
+    }
+
+    async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
+        for (step, owner_tick) in self.pacer.steps(delta) {
+            self.clock.tick(step);
+            trace.advance(step);
+            if owner_tick {
+                self.owner_tick(trace).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, row: &HydratorRow, trace: &mut Trace) -> Result<(), Violation> {
+        if let HydratorRow::Service { service, .. } = row {
+            let desired = desired_of(service)?;
+            trace.scenario(
+                "service",
+                format!(
+                    "service={} vip={} shape={} mesh={} remote={}",
+                    service.service_id,
+                    service.vip,
+                    service.shape.as_str(),
+                    service.mesh.len(),
+                    service.remote.len()
+                ),
+            );
+            self.desired.insert(service.service_id, desired);
+            self.quiescent = false;
+        }
+        Ok(())
+    }
+
+    async fn safety(&mut self) -> Result<(), Violation> {
+        for (service_id, desired) in &self.desired {
+            let survivors = render_backends(&survivors(desired));
+            let held = self.programmed(desired)?;
+            let stray = held
+                .iter()
+                .find(|backend| !survivors.split(',').any(|addr| addr == backend.addr.to_string()));
+            if let Some(backend) = stray {
+                return Err(violation(format!(
+                    "service {service_id}: the dataplane programs {} which is not a remote \
+                     survivor of the desired set ({survivors})",
+                    backend.addr
+                )));
+            }
+        }
+        let known: BTreeSet<Ipv4Addr> = self
+            .desired
+            .values()
+            .map(|desired| Self::frontend(desired).map(|frontend| frontend.vip_v4()))
+            .collect::<Result<_, _>>()?;
+        let stray = self.dataplane.service_vip_keys().into_iter().find(|vip| !known.contains(vip));
+        stray.map_or(Ok(()), |vip| {
+            Err(violation(format!("the dataplane programs {vip}, which no desired service names")))
+        })
+    }
+
+    async fn liveness(&mut self) -> Result<(), Violation> {
+        if let Some(desired) =
+            self.desired.values().find(|desired| !self.is_programmed(desired).unwrap_or(false))
+        {
+            return Err(violation(format!(
+                "service {} does not hold its survivor set after {} ticks; programmed: {}",
+                desired.vip,
+                self.tick,
+                render_backends(&self.programmed(desired)?)
+            )));
+        }
+        match self.last_tick_actions {
+            Some(0) => Ok(()),
+            other => Err(violation(format!("the last owner tick emitted {other:?} action(s)"))),
+        }
+    }
+
+    async fn final_state(&mut self) -> String {
+        self.desired
+            .iter()
+            .map(|(service_id, desired)| {
+                let held = self.programmed(desired).map_or_else(
+                    |_| "unreadable".to_owned(),
+                    |backends| render_backends(&backends),
+                );
+                format!("service={service_id} programmed={held}")
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
-/// A `TickContext` read from the scenario's logical clock: no real time enters a tick.
-fn make_tick(clock: &SimClock, tick_idx: u32) -> TickContext {
-    let now = clock.now();
-    TickContext {
-        now,
-        now_unix: UnixInstant::from_unix_duration(clock.unix_now()),
-        tick: u64::from(tick_idx),
-        deadline: now + Duration::from_secs(60),
+/// `hydrator-eventually-converges` on the timeline driver.
+pub(crate) struct HydratorScenario;
+
+impl TimelineScenario for HydratorScenario {
+    type Plan = HydratorPlan;
+
+    fn runtime_rng_seed(plan: &HydratorPlan) -> u64 {
+        plan.runtime_rng_seed
+    }
+
+    fn plan(seed: RootSeed) -> HydratorPlan {
+        plan_hydrator(seed)
+    }
+
+    async fn execute(plan: &HydratorPlan) -> Execution {
+        let name = Invariant::HydratorEventuallyConverges.as_canonical();
+        run_world(name, async { Ok(HydratorWorld::build()) }, &plan.rows).await
     }
 }
 

@@ -42,6 +42,7 @@ use serde::Serialize;
 
 use overdrive_sim::{
     Failure, Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport,
+    TwinMismatch, TwinnedReport,
 };
 
 // SCAFFOLD (DISTILL, dst-seed-exploration): binary-only pure modules. DELIVER wires them in and
@@ -61,7 +62,7 @@ struct Args {
     /// Seed for the harness. Defaults to fresh OS entropy.
     #[arg(long)]
     seed: Option<RootSeed>,
-    /// Run only the named invariant (e.g. `single-leader`).
+    /// Run only the named invariant (e.g. `sim-observation-lww-converges`).
     #[arg(long)]
     only: Option<String>,
 }
@@ -104,12 +105,12 @@ fn run(seed: Option<RootSeed>, only: Option<&str>) -> Result<()> {
     // crash during composition still preserves the seed.
     println!("seed: {effective_seed}");
 
-    // Plan and run the seed, then again on an independent runtime: the two full digests must
-    // agree (ADR-0396 twin check).
-    let harness = || only_variant.map_or_else(Harness::new, |v| Harness::new().only(v));
-    let mut report = harness().run(effective_seed).wrap_err("DST harness failed to compose")?;
-    let twin = harness().run(effective_seed).wrap_err("DST harness failed to compose (twin)")?;
-    report.failures.extend(twin_mismatches(&report, &twin));
+    // Plan the seed once and run the plan twice on independent runtimes: the two full digests
+    // must agree (ADR-0396 twin check).
+    let harness = only_variant.map_or_else(Harness::new, |v| Harness::new().only(v));
+    let TwinnedReport { mut report, mismatches } =
+        harness.run_twinned(effective_seed).wrap_err("DST harness failed to compose")?;
+    fail_twin_mismatches(&mut report, &mismatches);
 
     // Render the human-readable log + structured summary, before we
     // propagate any failure — failure artifacts are *always* required
@@ -172,23 +173,25 @@ fn result_line(result: &InvariantResult) -> String {
     )
 }
 
-/// A failure for every scenario whose full digest differs between two runs of one seed.
-fn twin_mismatches(first: &RunReport, twin: &RunReport) -> Vec<Failure> {
-    first
-        .invariants
-        .iter()
-        .zip(&twin.invariants)
-        .filter(|(a, b)| a.trace_digest != b.trace_digest)
-        .map(|(a, b)| Failure {
-            invariant: a.name.clone(),
-            tick: a.tick,
-            host: a.host.clone(),
-            cause: format!(
-                "twin-mismatch: two runs of seed {} gave different full digests ({} and {})",
-                first.seed, a.trace_digest, b.trace_digest,
-            ),
-        })
-        .collect()
+/// A scenario whose two executions of one plan differ did not pass: its result turns to a
+/// failure, and the failure names the first diverging event.
+fn fail_twin_mismatches(report: &mut RunReport, mismatches: &[TwinMismatch]) {
+    for mismatch in mismatches {
+        let cause = format!("twin-mismatch: {mismatch}");
+        let Some(result) =
+            report.invariants.iter_mut().find(|result| result.name == mismatch.invariant)
+        else {
+            continue;
+        };
+        result.status = InvariantStatus::Fail;
+        result.cause.get_or_insert_with(|| cause.clone());
+        report.failures.push(Failure {
+            invariant: result.name.clone(),
+            tick: result.tick,
+            host: result.host.clone(),
+            cause,
+        });
+    }
 }
 
 /// Directory artifacts land in: `$CARGO_TARGET_DIR/dst/` per ADR-0006
@@ -441,7 +444,7 @@ mod tests {
         let report = RunReport {
             seed: RootSeed::new(1234),
             invariants: vec![overdrive_sim::InvariantResult {
-                name: "single-leader".to_owned(),
+                name: "sim-observation-lww-converges".to_owned(),
                 status: InvariantStatus::Pass,
                 tick: 100,
                 host: "host-0".to_owned(),
@@ -463,13 +466,16 @@ mod tests {
 
         let log = std::fs::read_to_string(&log_path).unwrap();
         assert!(log.starts_with("seed: 1234"), "log line 1 must name the seed; got {log}");
-        assert!(log.contains("single-leader"));
+        assert!(log.contains("sim-observation-lww-converges"));
         assert!(log.contains("1 invariants passed"));
 
         let summary: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&summary_path).unwrap()).unwrap();
         assert_eq!(summary["seed"].as_u64(), Some(1234));
-        assert_eq!(summary["invariants"][0]["name"].as_str(), Some("single-leader"));
+        assert_eq!(
+            summary["invariants"][0]["name"].as_str(),
+            Some("sim-observation-lww-converges")
+        );
         assert_eq!(summary["invariants"][0]["status"].as_str(), Some("pass"));
         assert_eq!(summary["failures"].as_array().map(Vec::len), Some(0));
     }
@@ -482,7 +488,7 @@ mod tests {
         let report = RunReport {
             seed: RootSeed::new(9),
             invariants: vec![overdrive_sim::InvariantResult {
-                name: "single-leader".to_owned(),
+                name: "sim-observation-lww-converges".to_owned(),
                 status: InvariantStatus::Fail,
                 tick: 42,
                 host: "host-1".to_owned(),
@@ -493,7 +499,7 @@ mod tests {
             }],
             wall_clock: std::time::Duration::from_millis(5),
             failures: vec![overdrive_sim::Failure {
-                invariant: "single-leader".to_owned(),
+                invariant: "sim-observation-lww-converges".to_owned(),
                 tick: 42,
                 host: "host-1".to_owned(),
                 cause: "two leaders".to_owned(),
@@ -514,7 +520,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(summary["failures"].as_array().map(Vec::len), Some(1));
-        assert_eq!(summary["failures"][0]["invariant"].as_str(), Some("single-leader"));
+        assert_eq!(
+            summary["failures"][0]["invariant"].as_str(),
+            Some("sim-observation-lww-converges")
+        );
         assert_eq!(summary["failures"][0]["cause"].as_str(), Some("two leaders"));
     }
 

@@ -112,13 +112,9 @@ mod acceptance {
     mod dst_replay;
     mod dst_schedule;
     mod dst_sensitivity;
-    // pending-owner-api: `Harness::run_twinned`, `TwinnedReport`, `TwinMismatch` (feature-delta
-    // § "Twin comparison surface"). The body is authored against the pinned signatures and cannot
-    // compile until they land; the step that lands them removes this gate.
     mod dst_sim_clock;
     mod dst_sim_hooks;
     mod dst_support;
-    #[cfg(any())]
     mod dst_twin;
     mod dst_workflow_terminal;
     mod workflow_fault_support;
