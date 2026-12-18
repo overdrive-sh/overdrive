@@ -1,7 +1,7 @@
 //! fix-exit-observer-running-gate step 01-05 (Solution 4) — DST
 //! integration test for the `ExitEventObservableOutcome` invariant.
 //!
-//! Drives the invariant evaluator (which itself drives the live
+//! Drives the scenario through `Harness::new().only(..).run(..)` (which itself drives the live
 //! `action_shim + exit_observer + SimDriver + SimObservationStore`
 //! wiring through two scenarios — happy path + May-2 degraded
 //! escalation) and asserts the invariant holds. See
@@ -25,15 +25,19 @@
 //! - `docs/feature/fix-exit-observer-write-retry/deliver/rca.md`
 //!   (predecessor; symmetric write-failure leg)
 
-use overdrive_sim::invariants::exit_event_observable_outcome::evaluate_exit_event_observable_outcome;
-use overdrive_sim::{Invariant, InvariantStatus};
+use overdrive_sim::{Harness, Invariant, InvariantStatus, RootSeed};
 
 /// AC1 + AC3 + AC4 + AC6 — the invariant holds across both scenarios
 /// (positive happy-path AND May-2 degraded-escalation negative
 /// scenario) with Solution 1' landed.
-#[tokio::test]
-async fn invariant_holds_across_happy_path_and_degraded_escalation() {
-    let result = evaluate_exit_event_observable_outcome().await;
+#[test]
+fn invariant_holds_across_happy_path_and_degraded_escalation() {
+    let report = Harness::new()
+        .only(Invariant::ExitEventObservableOutcome)
+        .run(RootSeed::new(0x00ff_a11e))
+        .expect("the harness composes a runtime");
+    assert_eq!(report.invariants.len(), 1, "exactly the selected scenario runs");
+    let result = &report.invariants[0];
 
     assert_eq!(
         result.name,
@@ -62,8 +66,8 @@ async fn invariant_holds_across_happy_path_and_degraded_escalation() {
 /// reachable from `Invariant::ALL` and resolves through `FromStr`. If
 /// a future refactor drops the variant from the catalogue or breaks
 /// the round-trip, this test catches it.
-#[tokio::test]
-async fn variant_is_in_catalogue_and_round_trips() {
+#[test]
+fn variant_is_in_catalogue_and_round_trips() {
     let canonical = Invariant::ExitEventObservableOutcome.as_canonical();
     assert_eq!(canonical, "exit-event-observable-outcome");
 

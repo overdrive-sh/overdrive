@@ -23,6 +23,11 @@ mod acceptance {
     //! the counter they asserted no longer exists.
     mod local_store_basic_ops;
     mod local_store_error_paths;
+    // pending-owner-api: `LocalIntentStore::open_in_memory` (feature-delta § "In-memory stores for
+    // scenarios"). The body is authored against the pinned signature and cannot compile until it
+    // lands; the step that lands it removes this gate.
+    #[cfg(any())]
+    mod local_store_in_memory;
     mod phantom_writes;
     mod put_if_absent;
     mod snapshot_roundtrip;
