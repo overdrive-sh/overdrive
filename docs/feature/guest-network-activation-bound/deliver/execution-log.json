@@ -43,6 +43,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-18T00:27:22Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-12-18T01:54:04Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "GREEN",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: 4 activated bound.rs ATs and the sim every_activation_attempt_ends invariant tick the clock before the shim reads attempt_start (until_parked returns before the Running-row write completes); needs acceptance-designer fix, AT not editable by crafter",
+      "t": "2026-12-18T01:54:04Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: GREEN blocked on AT gap; nothing committed, WIP uncommitted in working tree and at /tmp/guest-activation-02-01-wip.patch",
+      "t": "2026-12-18T01:54:04Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T02:10:58Z"
+    },
+    {
+      "sid": "02-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T02:30:55Z"
     }
   ]
 }

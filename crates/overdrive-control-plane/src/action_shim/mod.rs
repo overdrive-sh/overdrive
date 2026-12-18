@@ -41,6 +41,7 @@ use overdrive_core::traits::observation_store::{
     LogicalTimestamp, ObservationStore, ObservationStoreError,
 };
 use overdrive_core::traits::vm_host_state::VmHostState;
+use overdrive_core::traits::vmm::VM_BOOT_DEADLINE;
 use overdrive_core::transition_reason::TerminalCondition;
 use overdrive_dataplane::allocators::{PersistentAllocatorError, PersistentServiceVipAllocator};
 use tokio::sync::broadcast;
@@ -1476,42 +1477,111 @@ async fn reclaim_guest_network(
     Ok(())
 }
 
+/// How one guest-network activation attempt ended without failing.
+enum ActivationOutcome {
+    /// Forwarding is Active; the caller continues.
+    Activated,
+    /// The EXEC claim was refused at fail-stop; the node is ending.
+    FailStopped,
+}
+
+/// A shim-side time or VM-state cause that ends a guest-network activation
+/// attempt as a failure. Not an owner failure, so not a `GuestNetworkError`.
+#[derive(Debug, thiserror::Error)]
+pub enum GuestActivationFailure {
+    /// The guest never opened its control session before the activation
+    /// deadline; the launch is failed and EXEC is never released.
+    #[error(
+        "guest network activation of {alloc} timed out waiting for the guest's control session; \
+         the launch failed and EXEC was not released"
+    )]
+    DeadlineWhilePending {
+        /// The allocation whose activation attempt timed out.
+        alloc: AllocationId,
+    },
+    /// Node forwarding quiescence was not lifted before the activation
+    /// deadline; the launch is failed and EXEC is never released.
+    #[error(
+        "guest network activation of {alloc} timed out waiting for forwarding quiescence to lift; \
+         the launch failed and EXEC was not released"
+    )]
+    DeadlineWhileQuiesced {
+        /// The allocation whose activation attempt timed out.
+        alloc: AllocationId,
+    },
+}
+
+/// One activation attempt. The attempt's deadline is fixed once from the
+/// injected clock; after each owner refusal the attempt parks until the
+/// deadline or the owner reports it would no longer refuse.
 async fn activate_guest_network(
     plan: &crate::guest_network::GuestNetworkPlan,
     guest_provisioner: &dyn GuestNetworkProvisioner,
     guest_network_exec: Option<&overdrive_core::guest_network::GuestNetworkExecGate>,
-) -> Result<bool, ShimError> {
+    clock: &dyn Clock,
+) -> Result<ActivationOutcome, ShimError> {
     let Some(guest_network_exec) = guest_network_exec else {
         return Err(ShimError::GuestNetwork(crate::guest_network::GuestNetworkError::Io {
             operation: crate::guest_network::GuestNetworkOperation::ForwardingActivate,
             source: std::io::Error::other("guest network EXEC gate is not wired"),
         }));
     };
+    let deadline_at = clock.now() + VM_BOOT_DEADLINE;
+    let Some(claim) = guest_network_exec.claim_release().await else {
+        return Ok(withhold_at_fail_stop(plan));
+    };
+    let mut activation = guest_provisioner.activate(plan).await;
+    drop(claim);
     loop {
-        let Some(claim) = guest_network_exec.claim_release().await else {
-            tracing::info!(
-                name: "guest_network.activation_withheld",
-                alloc = %plan.alloc(),
-                reason = "fail_stop",
-                "guest network activation and EXEC are withheld at fail-stop"
-            );
-            return Ok(false);
-        };
-        let activation = guest_provisioner.activate(plan).await;
-        drop(claim);
-        match activation.map_err(ShimError::from)? {
-            crate::guest_network::ForwardingActivation::Activated => return Ok(true),
-            crate::guest_network::ForwardingActivation::QuiescenceLatched
-            | crate::guest_network::ForwardingActivation::ControlSessionPending => {
-                // The owner can report either retryable state without awaiting:
-                // quiescence is serialized by the existing EXEC gate, while a
-                // control session may still be queued on this runtime. Yield
-                // after releasing the claim so the existing accept/session
-                // task can run before the next owner observation.
-                tokio::task::yield_now().await;
+        let refused = match activation.map_err(ShimError::from)? {
+            crate::guest_network::ForwardingActivation::Activated => {
+                return Ok(ActivationOutcome::Activated);
             }
+            refused @ (crate::guest_network::ForwardingActivation::QuiescenceLatched
+            | crate::guest_network::ForwardingActivation::ControlSessionPending) => refused,
+        };
+        let deadline = async {
+            loop {
+                let now = clock.now();
+                if now >= deadline_at {
+                    return;
+                }
+                clock.sleep(deadline_at - now).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = deadline => {
+                let alloc = plan.alloc().clone();
+                return Err(ShimError::GuestActivation(
+                    if matches!(
+                        refused,
+                        crate::guest_network::ForwardingActivation::QuiescenceLatched
+                    ) {
+                        GuestActivationFailure::DeadlineWhileQuiesced { alloc }
+                    } else {
+                        GuestActivationFailure::DeadlineWhilePending { alloc }
+                    },
+                ));
+            }
+            () = guest_provisioner.await_activation_ready(plan) => {}
         }
+        let Some(claim) = guest_network_exec.claim_release().await else {
+            return Ok(withhold_at_fail_stop(plan));
+        };
+        activation = guest_provisioner.activate(plan).await;
+        drop(claim);
     }
+}
+
+fn withhold_at_fail_stop(plan: &crate::guest_network::GuestNetworkPlan) -> ActivationOutcome {
+    tracing::info!(
+        name: "guest_network.activation_withheld",
+        alloc = %plan.alloc(),
+        reason = "fail_stop",
+        "guest network activation and EXEC are withheld at fail-stop"
+    );
+    ActivationOutcome::FailStopped
 }
 
 async fn teardown_for_dispatch(
@@ -2518,10 +2588,11 @@ async fn dispatch_single(
                 if let (Some(plan), Some((guest_provisioner, guest_pool, flow_ports))) =
                     (guest_plan.as_ref(), guest_network)
                 {
-                    match activate_guest_network(plan, guest_provisioner, guest_network_exec).await
+                    match activate_guest_network(plan, guest_provisioner, guest_network_exec, clock)
+                        .await
                     {
-                        Ok(true) => {}
-                        Ok(false) => return Ok(()),
+                        Ok(ActivationOutcome::Activated) => {}
+                        Ok(ActivationOutcome::FailStopped) => return Ok(()),
                         Err(activation_error) => {
                             return fail_closed_on_guest_network_activation(
                                 driver.as_ref(),
@@ -3136,11 +3207,16 @@ async fn dispatch_single(
                     if let (Some(plan), Some((guest_provisioner, guest_pool, flow_ports))) =
                         (plan.as_ref(), guest_network)
                     {
-                        match activate_guest_network(plan, guest_provisioner, guest_network_exec)
-                            .await
+                        match activate_guest_network(
+                            plan,
+                            guest_provisioner,
+                            guest_network_exec,
+                            clock,
+                        )
+                        .await
                         {
-                            Ok(true) => {}
-                            Ok(false) => return Ok(()),
+                            Ok(ActivationOutcome::Activated) => {}
+                            Ok(ActivationOutcome::FailStopped) => return Ok(()),
                             Err(activation_error) => {
                                 let successor_outcome = fail_closed_on_guest_network_activation(
                                     driver.as_ref(),
@@ -3508,6 +3584,10 @@ pub enum ShimError {
     /// operation and lower source intact.
     #[error(transparent)]
     GuestNetwork(#[from] crate::guest_network::GuestNetworkError),
+    /// A guest-network activation attempt ended in a shim-side time cause
+    /// (the activation deadline), not an owner failure.
+    #[error(transparent)]
+    GuestActivation(#[from] GuestActivationFailure),
     /// A driver failure that did not fit the `SpawnFailed` shape (i.e.
     /// the shim cannot record it as `state: Failed`).
     #[error("driver failure")]

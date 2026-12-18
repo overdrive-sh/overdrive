@@ -144,6 +144,14 @@ async fn until_parked(
                 .get(&cid)
                 .is_some_and(|cid| cid.phase == CidPhase::Provisioned && cid.session.is_none());
             if started && pending && !fx.driver.exec_released().contains(&alloc) {
+                // The attempt's deadline is fixed from the clock when the shim
+                // begins it. Give it the turns to begin and ask the owner, with
+                // the clock still, so no scenario advances time before the
+                // attempt's start.
+                assert!(
+                    matches!(poll_for(dispatched, SETTLE_TURNS).await, Polled::Running),
+                    "setup: the attempt of {name} ended before it parked"
+                );
                 return (cid, launch);
             }
         }
@@ -198,7 +206,6 @@ const STILL_AFTER_DEADLINE: &str = "the activation attempt was still running aft
 /// Failed at the guest-network activation stage, the command was never
 /// released, the driver stopped the VM, and the lane is free.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the activation attempt was still running after its deadline")]
 async fn a_guest_that_never_opens_its_session_fails_the_launch_at_the_deadline() {
     let fx = ShimFixture::build().await;
     let name = "act-bound-pending";
@@ -232,7 +239,6 @@ async fn a_guest_that_never_opens_its_session_fails_the_launch_at_the_deadline()
 /// deadline passes with the quiescence still held, then the launch ends Failed
 /// at the guest-network activation stage and the command was never released.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the activation attempt was still running after its deadline")]
 async fn a_quiescence_that_is_never_lifted_fails_the_launch_at_the_deadline() {
     let fx = ShimFixture::build().await;
     let (hold, _quiescence) = fx.owner.quiesce().await;
@@ -414,7 +420,6 @@ impl GuestNetworkProvisioner for CountingOwner {
 /// plus one, however many scheduler turns pass), and the attempt still ends at
 /// 30 s from its start, not 30 s from the re-park.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the shim called the owner's activate again with no owner state change")]
 async fn a_session_lost_between_the_wake_and_the_activate_parks_the_attempt_again() {
     let fx = ShimFixture::build().await;
     let owner = CountingOwner::new(Arc::clone(&fx.owner));
@@ -479,7 +484,6 @@ async fn a_session_lost_between_the_wake_and_the_activate_parks_the_attempt_agai
 /// changes nothing: the launch stays Failed and the command is never released.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the activation attempt was still running after its deadline")]
 async fn a_session_that_opens_after_the_attempt_ended_changes_nothing() {
     let fx = ShimFixture::build().await;
     let owner = CountingOwner::new(Arc::clone(&fx.owner));
@@ -514,7 +518,6 @@ async fn a_session_that_opens_after_the_attempt_ended_changes_nothing() {
 /// is Failed and A's CID is still Active, A's command was released exactly once
 /// (not again), and A's row is still Running.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the activation attempt was still running after its deadline")]
 async fn the_end_of_one_attempt_leaves_another_allocation_unchanged() {
     let fx = ShimFixture::build().await;
     let healthy = "act-bound-healthy";

@@ -327,12 +327,5 @@ async fn a_restart_that_withdraws_the_declaration_stops_admitted_opted_in_worklo
         nested_ids.iter().all(|id| !created.contains(id)),
         "the restarted node created no guest for nested-probe ({nested_ids:?}); created: {created:?}"
     );
-    // Known cause of a shutdown that does not complete: a simulated guest never opens the
-    // guest-network control session, so `activate_guest_network` (action_shim/mod.rs) keeps
-    // retrying for `plain-probe` and the node's drain waits on it. The bound is kept; the result
-    // is dropped because that hang is the known cause, and no assertion rests on shutdown here.
-    // The restored clean-shutdown assertion is the pending obligation
-    // `a_node_shutdown_during_a_hung_guest_activation_completes_cleanly` in
-    // `guest_activation_bound.rs` (feature `guest-network-activation-bound`).
-    let _ = tokio::time::timeout(Duration::from_secs(5), second.shutdown()).await;
+    second.shutdown().await.expect("clean shutdown");
 }

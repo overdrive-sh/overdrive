@@ -93,7 +93,6 @@ async fn node_with_a_waiting_activation(id: &str, fixture: &VmFixture) -> HungGu
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial(cgroup)]
-#[should_panic(expected = "the node's shutdown did not complete while a guest's activation waits")]
 async fn a_node_shutdown_during_a_hung_guest_activation_completes_cleanly() {
     let fixture = VmFixture::provision(&overdrive_testing::vm_fixture::default_staging_root())
         .expect("fixture");

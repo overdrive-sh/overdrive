@@ -289,7 +289,6 @@ mod tests {
     /// attempt ends once the deadline's time has passed, and not before.
     /// CONTRACT_SHAPE: bounded-change.
     #[tokio::test(flavor = "current_thread")]
-    #[should_panic(expected = "the activation attempt was still running after its deadline")]
     async fn every_activation_attempt_ends_once_the_deadline_has_passed() {
         for seed0 in 0..SEEDS {
             let mut seed = seed0;
@@ -304,6 +303,18 @@ mod tests {
                     .await
                     .is_none(),
                 "seed={seed0}: the attempt ended before any time passed"
+            );
+            // The attempt's deadline is fixed when it begins: drive it to the
+            // owner's first refusal before any time passes.
+            for _ in 0..TURNS {
+                if !world.owner.activation_outcomes().is_empty() {
+                    break;
+                }
+                assert!(poll_for(&mut dispatch, 1).await.is_none(), "seed={seed0}");
+            }
+            assert!(
+                !world.owner.activation_outcomes().is_empty(),
+                "seed={seed0}: the attempt never asked the owner"
             );
             world.clock.tick(early);
             assert!(
@@ -335,7 +346,6 @@ mod tests {
     /// is one ask.
     /// CONTRACT_SHAPE: bounded-change.
     #[tokio::test(flavor = "current_thread")]
-    #[should_panic(expected = "more times with no owner state change")]
     async fn owner_activate_calls_do_not_exceed_the_owner_state_changes_plus_one() {
         for seed0 in 0..SEEDS {
             let mut seed = seed0;
