@@ -74,7 +74,6 @@ fn catalogue() -> Vec<&'static str> {
 /// stderr is in the assertion message.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "unexpected argument '--validate-every'")]
 fn default_catalogue_is_green_within_wall_clock_budget() {
     let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
     let out = run_dst(target.path(), &["--seed", "42", "--validate-every", "0"]);

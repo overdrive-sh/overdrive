@@ -2,7 +2,6 @@
 //!
 //! The public shape is the one pinned in
 //! `docs/feature/dst-seed-exploration/feature-delta.md` § "Seed streams and run-time draws".
-//! `sweep_seed` stays a `RED scaffold` until the sweep command lands.
 
 use std::fmt;
 use std::num::ParseIntError;
@@ -31,11 +30,14 @@ impl RootSeed {
         self.0
     }
 
-    /// Seed `index` of a sweep. Pure.
+    /// Seed `index` of a sweep: the first eight bytes (little-endian) of
+    /// `derive(sweep_root, "dst-sweep", decimal(index))`. Pure.
     #[must_use]
     pub fn sweep_seed(sweep_root: Self, index: u64) -> Self {
-        let _ = (sweep_root, index);
-        panic!("RED scaffold: RootSeed::sweep_seed is not implemented (ADR-0392, ADR-0397)")
+        let digest = derive(sweep_root.0, "dst-sweep", &index.to_string());
+        let mut first_eight = [0_u8; 8];
+        first_eight.copy_from_slice(&digest[..8]);
+        Self(u64::from_le_bytes(first_eight))
     }
 }
 

@@ -83,7 +83,6 @@ fn digest_in_a_process(scenario: &str, seed: u64) -> String {
 /// `--validate-every`, so the first run exits 2 and its stderr is in the assertion message.
 /// CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "unexpected argument '--validate-every'")]
 fn one_seed_prints_one_full_digest_in_every_process_and_another_seed_prints_another() {
     for scenario in scenarios() {
         let first = digest_in_a_process(scenario, 42);

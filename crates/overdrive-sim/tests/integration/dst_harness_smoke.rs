@@ -82,7 +82,6 @@ fn catalogue() -> Vec<&'static str> {
 /// stderr is in the assertion message.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "unexpected argument '--validate-every'")]
 fn dst_with_fixed_seed_exits_zero_and_writes_artifacts() {
     let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
     let out = run_dst(target.path(), &["--seed", "42", "--validate-every", "0"]);
@@ -197,7 +196,6 @@ fn first_line_of_stdout_names_the_seed() {
 /// stderr is in the assertion message.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "unexpected argument '--validate-every'")]
 fn first_line_of_stdout_names_the_seed_when_random() {
     let target = tempfile::tempdir().expect("tempdir for CARGO_TARGET_DIR");
     let out = run_dst(target.path(), &["--validate-every", "0"]);

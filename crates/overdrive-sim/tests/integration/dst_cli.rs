@@ -102,7 +102,6 @@ fn walking_skeleton_a_developer_runs_one_seed_and_gets_a_trace_digest_per_scenar
 /// `seeds_run` and `scenarios[].distinct_traces`. Oracle: stdout and summary.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "a sweep of 4 seeds must pass")]
 fn a_sweep_prints_its_root_seed_first_and_reports_the_traces_it_saw() {
     let target = tempfile::tempdir().expect("tempdir");
 
@@ -142,7 +141,6 @@ fn a_sweep_prints_its_root_seed_first_and_reports_the_traces_it_saw() {
 /// a budgeted sweep runs at least one seed. Oracle: exit status and `seeds_run`.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "a budgeted sweep must pass")]
 fn a_budgeted_sweep_runs_at_least_one_seed() {
     let target = tempfile::tempdir().expect("tempdir");
 
@@ -157,7 +155,6 @@ fn a_budgeted_sweep_runs_at_least_one_seed() {
 /// exit 1), the rejected name on stderr, no seed line for a run that never started. Oracle: exit
 /// status, stderr and stdout. CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "an unknown scenario name is a usage error")]
 fn sad_an_unknown_or_removed_scenario_name_is_a_usage_error() {
     for name in ["no-such-scenario", "single-leader"] {
         let target = tempfile::tempdir().expect("tempdir");
@@ -179,7 +176,6 @@ fn sad_an_unknown_or_removed_scenario_name_is_a_usage_error() {
 /// status, the result line's digest, `summary.json`. CONTRACT_SHAPE: unbounded-preservation (no
 /// validation artifact or failure appears anywhere).
 #[test]
-#[should_panic(expected = "unexpected argument '--validate-every'")]
 fn validate_every_zero_runs_a_spec_covered_scenario_without_quint() {
     const SPEC_COVERED: &str = "volume-single-writer";
     let target = tempfile::tempdir().expect("tempdir");
