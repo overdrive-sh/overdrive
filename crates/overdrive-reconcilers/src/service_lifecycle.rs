@@ -26,6 +26,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::workload_lifecycle::read_head;
+use overdrive_core::aggregate::lineage::in_scope_alloc_rows;
 use overdrive_core::dataplane::fingerprint::fingerprint;
 use overdrive_core::id::{AllocationId, ServiceId, ServiceVip, SpiffeId};
 use overdrive_core::observation::{ProbeIdx, ProbeRunSeq, ProbeStatus};
@@ -942,8 +944,16 @@ async fn hydrate_service_alloc_facts(
         .alloc_status_rows()
         .await
         .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
+    // The head is read once and scopes the rows: rows below its allocation floor
+    // belong to an earlier incarnation of the id. A workload with no head has no
+    // incarnation to scope by, so every row naming it stands.
+    let head = read_head(ctx, workload_id).await?;
+    let in_scope: Vec<&AllocStatusRow> = head.as_ref().map_or_else(
+        || rows.iter().filter(|row| &row.workload_id == workload_id).collect(),
+        |head| in_scope_alloc_rows(head, workload_id, &rows),
+    );
     let mut allocs = BTreeMap::new();
-    for row in rows.into_iter().filter(|r| r.workload_id == *workload_id) {
+    for row in in_scope.into_iter().cloned() {
         let probe_rows = ctx
             .observation_store
             .list_probe_results_for_alloc(&row.alloc_id)

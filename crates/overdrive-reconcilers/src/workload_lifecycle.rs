@@ -617,7 +617,7 @@ async fn read_workload_kind(
 
 /// Read and decode the head of `workload_id`; `None` when the id was never
 /// declared. An undecodable head REFUSES (intent is the SSOT, ADR-0048 §3).
-async fn read_head(
+pub(crate) async fn read_head(
     ctx: &HydrationContext<'_>,
     workload_id: &WorkloadId,
 ) -> Result<Option<WorkloadHead>, HydrateError> {
