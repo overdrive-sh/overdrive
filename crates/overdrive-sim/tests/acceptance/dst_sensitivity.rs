@@ -141,39 +141,26 @@ fn workflow_per_step_retry_policy_governs_redrive_is_seed_sensitive() {
 }
 
 #[test]
-#[should_panic(
-    expected = "gateway-application-generation-lifecycle-is-safe: the semantic digest never varies over 32 seeds"
-)]
 fn gateway_application_generation_lifecycle_is_safe_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::GatewayApplicationGenerationLifecycleIsSafe);
 }
 
 #[test]
-#[should_panic(
-    expected = "gateway-application-shutdown-converges: the semantic digest never varies over 32 seeds"
-)]
 fn gateway_application_shutdown_converges_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::GatewayApplicationShutdownConverges);
 }
 
 #[test]
-#[should_panic(expected = "volume-single-writer: the semantic digest never varies over 32 seeds")]
 fn volume_single_writer_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::VolumeSingleWriter);
 }
 
 #[test]
-#[should_panic(
-    expected = "volume-data-survives-restart: the semantic digest never varies over 32 seeds"
-)]
 fn volume_data_survives_restart_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::VolumeDataSurvivesRestart);
 }
 
 #[test]
-#[should_panic(
-    expected = "volume-no-drain-failure-charges-budget: the semantic digest never varies over 32 seeds"
-)]
 fn volume_no_drain_failure_charges_budget_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::VolumeNoDrainFailureChargesBudget);
 }

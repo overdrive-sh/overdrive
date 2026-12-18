@@ -108,7 +108,7 @@ pub mod netns_density_boot_order;
 // no-lost-wake evidence over the production shim and the sim owner.
 pub mod guest_activation_bound;
 // phase-2-xdp-service-map Slice 08 (ADR-0042). Hosts the
-// `HydratorEventuallyConverges` evaluator, which also asserts the
+// `HydratorEventuallyConverges` scenario, which also asserts the
 // idempotent steady state after convergence.
 pub mod service_map_hydrator;
 // fix-exit-observer-running-gate step 01-05 (Solution 4). The
@@ -177,14 +177,14 @@ pub mod vm_reclamation;
 // invariants. They drive the real `GatewayApplicationOwner` through
 // `GatewayRouteCommands`, `GatewayStatusReads`, `GatewayBuilder::start` and
 // `GatewayHandle::shutdown`;
-// the evaluator bodies live in `crate::invariants::gateway_application`.
+// the scenarios live in `crate::invariants::gateway_application`.
 pub mod gateway_application;
 
 // node-local-persistent-volume (GH #348, ADR-0317, ADR-0318) — the three seeded
 // volume launch invariants of the feature delta (`single_writer`,
 // `data_survives_restart`, `no_drain_failure_charges_budget`). They drive the real
 // `VmDriver::start` launch path over `SimVmm`, `SimClock` and `SimVolumeBacking`
-// fault injection; the evaluator bodies live in `crate::invariants::volume_launch`.
+// fault injection; the scenarios live in `crate::invariants::volume_launch`.
 pub mod volume_launch;
 
 /// Catalogue of invariants the DST harness evaluates.

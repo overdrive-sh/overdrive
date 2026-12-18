@@ -45,6 +45,8 @@ use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 use rand::{Rng as _, RngCore as _};
 use tokio::sync::broadcast;
 
+use serde::{Deserialize, Serialize};
+
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
@@ -52,6 +54,7 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack};
+use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 
 /// The owner tick period: one reconcile pass per workload per tick.
@@ -69,7 +72,8 @@ const RUNNING_ALLOWANCE_MS: u64 = 1_000;
 const WORKLOADS: std::ops::RangeInclusive<usize> = 1..=3;
 
 /// How a workload's process exits.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Exit {
     /// Status 0.
     Clean,
@@ -100,7 +104,8 @@ impl Exit {
 }
 
 /// One row of the scenario's timeline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum ExitRow {
     /// Submit a workload whose allocation exits `delay_ms` after submission.
     WorkloadExit {
@@ -114,12 +119,16 @@ pub(crate) enum ExitRow {
     Heal { at_ms: u64 },
 }
 
-/// A planned run: the run-time draws and the rows.
-pub(crate) struct ExitPlan {
-    runtime_rng_seed: u64,
-    entropy_seed: u64,
-    rows: Vec<ExitRow>,
+impl Row for ExitRow {
+    fn at_ms(&self) -> u64 {
+        match self {
+            Self::WorkloadExit { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
+        }
+    }
 }
+
+/// A planned run: the schedule file.
+pub(crate) type ExitPlan = TimelineFile<RunDraws, ExitRow>;
 
 /// Plan the scenario: a pure function of the seed (ADR-0392). Offsets and the runtime seed come
 /// from `schedule`; counts, exits and delays and the entropy seed from `workload`; workload ids
@@ -130,8 +139,7 @@ fn plan_exit(seed: RootSeed) -> ExitPlan {
     let mut workload = seed.stream(invariant, StreamKind::Workload);
     let mut ids = seed.stream(invariant, StreamKind::Ids);
 
-    let runtime_rng_seed = schedule.next_u64();
-    let entropy_seed = workload.next_u64();
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
     let count = workload.gen_range(WORKLOADS);
 
     let mut taken = std::collections::BTreeSet::new();
@@ -169,7 +177,7 @@ fn plan_exit(seed: RootSeed) -> ExitPlan {
         .max()
         .unwrap_or(0);
     rows.push(ExitRow::Heal { at_ms: last_exit_ms + RUNNING_ALLOWANCE_MS });
-    ExitPlan { runtime_rng_seed, entropy_seed, rows }
+    TimelineFile::planned(invariant, seed, draws, rows)
 }
 
 fn violation(cause: String) -> Violation {
@@ -251,7 +259,7 @@ impl ExitWorld {
         let clock = Arc::new(SimClock::new());
         let stack = OwnerStack::build(
             clock.clone(),
-            plan.entropy_seed,
+            plan.draws.entropy_seed,
             vec![overdrive_control_plane::workload_lifecycle()],
         )
         .await
@@ -362,12 +370,6 @@ impl TimelineWorld for ExitWorld {
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn at_ms(row: &ExitRow) -> u64 {
-        match row {
-            ExitRow::WorkloadExit { at_ms, .. } | ExitRow::Heal { at_ms } => *at_ms,
-        }
-    }
-
     fn op(row: &ExitRow) -> &'static str {
         match row {
             ExitRow::WorkloadExit { .. } => "workload-exit",
@@ -466,16 +468,12 @@ pub(crate) struct ExitEventScenario;
 impl TimelineScenario for ExitEventScenario {
     type Plan = ExitPlan;
 
-    fn runtime_rng_seed(plan: &ExitPlan) -> u64 {
-        plan.runtime_rng_seed
-    }
-
     fn plan(seed: RootSeed) -> ExitPlan {
         plan_exit(seed)
     }
 
     async fn execute(plan: &ExitPlan) -> Execution {
         let name = Invariant::ExitEventObservableOutcome.as_canonical();
-        run_world(name, ExitWorld::build(plan), &plan.rows).await
+        run_world(name, ExitWorld::build(plan), &plan.row).await
     }
 }

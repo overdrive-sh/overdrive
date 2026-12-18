@@ -7,14 +7,12 @@
 //! * [`Harness::plan`] turns `(RootSeed, Invariant)` into a [`ScheduleFile`]: pure, no I/O.
 //! * [`Harness::replay`] executes one stored schedule; [`Harness::run`] plans and executes every
 //!   selected scenario; [`Harness::run_twinned`] executes each plan twice and compares the two
-//!   traces. A scenario with a timeline gets one paused runtime seeded from its plan's
-//!   `runtime_rng_seed` (ADR-0391).
+//!   traces. Each execution gets one paused runtime seeded from its plan's
+//!   `runtime_rng_seed` (ADR-0391). Every scenario of [`Invariant::ALL`] is on the timeline.
 //! * The timeline driver ([`drive`]) advances the paused tokio clock and then the world, which
 //!   ticks its own `SimClock` and runs its owners' ticks, settles, applies the row, settles, and
 //!   checks the scenario's safety property; after the last row it ticks the heal phase until
 //!   liveness holds or the bound is spent.
-//! * Scenarios not yet converted to a timeline keep the legacy path: one evaluator call per
-//!   scenario under the root seed's number, on a seeded runtime whose clock is not paused.
 //!
 //! `Harness::run` is synchronous so the `dst` binary's call site stays synchronous.
 
@@ -24,11 +22,15 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use crate::invariants::exit_event_observable_outcome::ExitEventScenario;
+use crate::invariants::gateway_application::{GatewayLifecycleScenario, GatewayShutdownScenario};
 use crate::invariants::service_map_hydrator::HydratorScenario;
 use crate::invariants::svid_running_set::SvidRunningSetScenario;
 use crate::invariants::terminal_contention::TerminalContentionScenario;
 use crate::invariants::view_write_through::WriteThroughOrdering;
 use crate::invariants::vm_reclamation::VmReclamationScenario;
+use crate::invariants::volume_launch::{
+    VolumeDataSurvivesScenario, VolumeNoDrainScenario, VolumeSingleWriterScenario,
+};
 use crate::invariants::workflow_timeline::{
     BudgetExhaustion, ExactlyOnceOnResume, JournalWriteOrdering, PerStepPolicy, ReplayEquivalence,
     WorkflowScenario,
@@ -37,7 +39,7 @@ use crate::invariants::workload_gc_absent_intent::{
     WorkloadGcOrphanScenario, WorkloadGcResubmitScenario,
 };
 use crate::invariants::{Invariant, evaluators};
-use crate::schedule::Body;
+use crate::schedule::{Body, Seeded};
 use crate::trace::{EventOrigin, TraceEvent, first_divergence, full_digest, semantic_digest};
 
 /// Outcome of a single invariant evaluation.
@@ -160,13 +162,6 @@ pub(crate) struct Execution {
     pub(crate) events: Vec<TraceEvent>,
 }
 
-impl Execution {
-    /// A scenario with no timeline has no events: its digests are the zero digest.
-    const fn untraced(result: InvariantResult) -> Self {
-        Self { result, events: Vec::new() }
-    }
-}
-
 /// The result of [`Harness::run_twinned`]: the first execution's report, and every scenario
 /// whose two executions of one plan differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,17 +281,52 @@ impl Harness {
     }
 
     /// The schedule the seed plans for one scenario. Pure: no I/O, no clock (ADR-0390, ADR-0392).
-    ///
-    /// A scenario whose plan is not yet a schedule file panics with a `RED scaffold` message
-    /// until its schedule file type lands.
     #[must_use]
     pub fn plan(seed: crate::RootSeed, invariant: Invariant) -> crate::ScheduleFile {
         match invariant {
             Invariant::SimObservationLwwConverges => evaluators::plan_sim_observation_lww(seed),
-            unconverted => panic!(
-                "RED scaffold: Harness::plan is not implemented for {unconverted}: the scenario \
-                 has no schedule file type yet (ADR-0390)"
-            ),
+            Invariant::HydratorEventuallyConverges => scenario_file::<HydratorScenario>(seed),
+            Invariant::ExitEventObservableOutcome => scenario_file::<ExitEventScenario>(seed),
+            Invariant::TerminalContentionConverges => {
+                scenario_file::<TerminalContentionScenario>(seed)
+            }
+            Invariant::WorkloadGcOrphanConverges => scenario_file::<WorkloadGcOrphanScenario>(seed),
+            Invariant::WorkloadGcResubmitCreatesFresh => {
+                scenario_file::<WorkloadGcResubmitScenario>(seed)
+            }
+            Invariant::SvidRunningSetHoldsValidSvid => {
+                scenario_file::<SvidRunningSetScenario>(seed)
+            }
+            Invariant::VmReclamationConverges => scenario_file::<VmReclamationScenario>(seed),
+            Invariant::ReplayEquivalenceProvisionRecord => {
+                scenario_file::<WorkflowScenario<ReplayEquivalence>>(seed)
+            }
+            Invariant::WriteThroughOrdering => scenario_file::<WriteThroughOrdering>(seed),
+            Invariant::WorkflowJournalWriteOrdering => {
+                scenario_file::<WorkflowScenario<JournalWriteOrdering>>(seed)
+            }
+            Invariant::WorkflowExactlyOnceEffectOnResume => {
+                scenario_file::<WorkflowScenario<ExactlyOnceOnResume>>(seed)
+            }
+            Invariant::WorkflowBudgetExhaustionMintsTerminal => {
+                scenario_file::<WorkflowScenario<BudgetExhaustion>>(seed)
+            }
+            Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
+                scenario_file::<WorkflowScenario<PerStepPolicy>>(seed)
+            }
+            Invariant::GatewayApplicationGenerationLifecycleIsSafe => {
+                scenario_file::<GatewayLifecycleScenario>(seed)
+            }
+            Invariant::GatewayApplicationShutdownConverges => {
+                scenario_file::<GatewayShutdownScenario>(seed)
+            }
+            Invariant::VolumeSingleWriter => scenario_file::<VolumeSingleWriterScenario>(seed),
+            Invariant::VolumeDataSurvivesRestart => {
+                scenario_file::<VolumeDataSurvivesScenario>(seed)
+            }
+            Invariant::VolumeNoDrainFailureChargesBudget => {
+                scenario_file::<VolumeNoDrainScenario>(seed)
+            }
         }
     }
 
@@ -314,38 +344,8 @@ impl Harness {
     /// Plan `invariant` under `seed` once; the returned closure executes that plan each time it
     /// is called, so a twin check runs one plan twice.
     fn planned(invariant: Invariant, seed: crate::RootSeed) -> Planned {
-        match invariant {
-            Invariant::SimObservationLwwConverges => {
-                let file = evaluators::plan_sim_observation_lww(seed);
-                Box::new(move || Self::execute(&file))
-            }
-            Invariant::HydratorEventuallyConverges => timeline::<HydratorScenario>(seed),
-            Invariant::ExitEventObservableOutcome => timeline::<ExitEventScenario>(seed),
-            Invariant::TerminalContentionConverges => timeline::<TerminalContentionScenario>(seed),
-            Invariant::WorkloadGcOrphanConverges => timeline::<WorkloadGcOrphanScenario>(seed),
-            Invariant::WorkloadGcResubmitCreatesFresh => {
-                timeline::<WorkloadGcResubmitScenario>(seed)
-            }
-            Invariant::SvidRunningSetHoldsValidSvid => timeline::<SvidRunningSetScenario>(seed),
-            Invariant::VmReclamationConverges => timeline::<VmReclamationScenario>(seed),
-            Invariant::ReplayEquivalenceProvisionRecord => {
-                timeline::<WorkflowScenario<ReplayEquivalence>>(seed)
-            }
-            Invariant::WriteThroughOrdering => timeline::<WriteThroughOrdering>(seed),
-            Invariant::WorkflowJournalWriteOrdering => {
-                timeline::<WorkflowScenario<JournalWriteOrdering>>(seed)
-            }
-            Invariant::WorkflowExactlyOnceEffectOnResume => {
-                timeline::<WorkflowScenario<ExactlyOnceOnResume>>(seed)
-            }
-            Invariant::WorkflowBudgetExhaustionMintsTerminal => {
-                timeline::<WorkflowScenario<BudgetExhaustion>>(seed)
-            }
-            Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
-                timeline::<WorkflowScenario<PerStepPolicy>>(seed)
-            }
-            legacy => Box::new(move || Self::run_legacy(legacy, seed).map(Execution::untraced)),
-        }
+        let file = Self::plan(seed, invariant);
+        Box::new(move || Self::execute(&file))
     }
 
     /// Execute `file` on a paused runtime seeded from its `runtime_rng_seed`.
@@ -355,58 +355,46 @@ impl Harness {
                 let runtime = paused_runtime(cluster.draws.runtime_rng_seed)?;
                 Ok(runtime.block_on(evaluators::run_sim_observation_lww(cluster)))
             }
-        }
-    }
-
-    /// Evaluate a scenario that has no timeline yet, on a runtime seeded from the root seed.
-    fn run_legacy(
-        invariant: Invariant,
-        seed: crate::RootSeed,
-    ) -> Result<InvariantResult, HarnessError> {
-        let runtime = legacy_runtime(seed.get())?;
-        Ok(runtime.block_on(Self::evaluate(invariant, seed.get())))
-    }
-
-    /// Dispatch to the matching per-invariant evaluator in
-    /// [`crate::invariants::evaluators`]. Every invariant that has no timeline yet maps to
-    /// exactly one evaluator; unknown variants cannot compile because the enum is exhaustive.
-    async fn evaluate(invariant: Invariant, seed: u64) -> InvariantResult {
-        match invariant {
-            Invariant::SimObservationLwwConverges
-            | Invariant::HydratorEventuallyConverges
-            | Invariant::ExitEventObservableOutcome
-            | Invariant::TerminalContentionConverges
-            | Invariant::WorkloadGcOrphanConverges
-            | Invariant::WorkloadGcResubmitCreatesFresh
-            | Invariant::SvidRunningSetHoldsValidSvid
-            | Invariant::VmReclamationConverges
-            | Invariant::ReplayEquivalenceProvisionRecord
-            | Invariant::WriteThroughOrdering
-            | Invariant::WorkflowJournalWriteOrdering
-            | Invariant::WorkflowExactlyOnceEffectOnResume
-            | Invariant::WorkflowBudgetExhaustionMintsTerminal
-            | Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
-                unreachable!("{invariant} runs on the timeline driver")
-            }
-            // public-ingress-gateway (ADR-0222).
-            Invariant::GatewayApplicationGenerationLifecycleIsSafe => {
-                crate::invariants::gateway_application::evaluate_generation_lifecycle_is_safe(seed)
-                    .await
-            }
-            Invariant::GatewayApplicationShutdownConverges => {
-                crate::invariants::gateway_application::evaluate_shutdown_converges(seed).await
-            }
-            // node-local-persistent-volume (GH #348).
-            Invariant::VolumeSingleWriter => {
-                crate::invariants::volume_launch::evaluate_single_writer(seed).await
-            }
-            Invariant::VolumeDataSurvivesRestart => {
-                crate::invariants::volume_launch::evaluate_data_survives_restart(seed).await
-            }
-            Invariant::VolumeNoDrainFailureChargesBudget => {
-                crate::invariants::volume_launch::evaluate_no_drain_failure_charges_budget(seed)
-                    .await
-            }
+            Body::Hydrator(plan) => run_plan::<HydratorScenario>(plan),
+            Body::Exit(plan) => run_plan::<ExitEventScenario>(plan),
+            Body::Terminal(plan) => run_plan::<TerminalContentionScenario>(plan),
+            Body::Gc(plan) => match plan.invariant {
+                Invariant::WorkloadGcResubmitCreatesFresh => {
+                    run_plan::<WorkloadGcResubmitScenario>(plan)
+                }
+                _ => run_plan::<WorkloadGcOrphanScenario>(plan),
+            },
+            Body::Svid(plan) => run_plan::<SvidRunningSetScenario>(plan),
+            Body::Vm(plan) => run_plan::<VmReclamationScenario>(plan),
+            Body::View(plan) => run_plan::<WriteThroughOrdering>(plan),
+            Body::Gateway(plan) => match plan.invariant {
+                Invariant::GatewayApplicationShutdownConverges => {
+                    run_plan::<GatewayShutdownScenario>(plan)
+                }
+                _ => run_plan::<GatewayLifecycleScenario>(plan),
+            },
+            Body::Volume(plan) => match plan.invariant {
+                Invariant::VolumeSingleWriter => run_plan::<VolumeSingleWriterScenario>(plan),
+                Invariant::VolumeDataSurvivesRestart => {
+                    run_plan::<VolumeDataSurvivesScenario>(plan)
+                }
+                _ => run_plan::<VolumeNoDrainScenario>(plan),
+            },
+            Body::Workflow(plan) => match plan.invariant {
+                Invariant::WorkflowJournalWriteOrdering => {
+                    run_plan::<WorkflowScenario<JournalWriteOrdering>>(plan)
+                }
+                Invariant::WorkflowExactlyOnceEffectOnResume => {
+                    run_plan::<WorkflowScenario<ExactlyOnceOnResume>>(plan)
+                }
+                _ => run_plan::<WorkflowScenario<ReplayEquivalence>>(plan),
+            },
+            Body::WorkflowLanding(plan) => match plan.invariant {
+                Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
+                    run_plan::<WorkflowScenario<PerStepPolicy>>(plan)
+                }
+                _ => run_plan::<WorkflowScenario<BudgetExhaustion>>(plan),
+            },
         }
     }
 }
@@ -424,15 +412,7 @@ impl Default for Harness {
 /// A paused-clock `current_thread` runtime for a scenario on the timeline driver.
 pub(crate) fn paused_runtime(rng_seed: u64) -> Result<tokio::runtime::Runtime, HarnessError> {
     let mut builder = tokio::runtime::Builder::new_current_thread();
-    builder.enable_time().start_paused(true);
-    seeded(builder, rng_seed)
-}
-
-/// The runtime a scenario with no timeline yet runs on: it still reads real I/O, so its clock is
-/// not paused.
-fn legacy_runtime(rng_seed: u64) -> Result<tokio::runtime::Runtime, HarnessError> {
-    let mut builder = tokio::runtime::Builder::new_current_thread();
-    builder.enable_all();
+    builder.enable_all().start_paused(true).max_blocking_threads(1);
     seeded(builder, rng_seed)
 }
 
@@ -541,7 +521,7 @@ const FAULT_OP_PREFIX: &str = "fault-";
 /// moves only inside [`Self::advance`], which the driver calls once per row offset and heal tick.
 pub(crate) trait TimelineWorld: Send {
     /// The scenario's closed row type.
-    type Row: Sync;
+    type Row: crate::schedule::Row + Sync;
 
     /// The host name a verdict that names no peer reports: the world's node name.
     const HOST: &'static str;
@@ -550,8 +530,6 @@ pub(crate) trait TimelineWorld: Send {
     /// Heal ticks the liveness check may consume.
     const LIVENESS_BOUND_TICKS: u64;
 
-    /// The row's logical offset, whole milliseconds.
-    fn at_ms(row: &Self::Row) -> u64;
     /// The row's op name: `heal` for the row that ends the fault phase, `fault-…` for a fault.
     fn op(row: &Self::Row) -> &'static str;
     /// Tick the world's own clock by `delta` and run every owner tick that elapses, each awaited
@@ -577,24 +555,25 @@ pub(crate) trait TimelineWorld: Send {
 
 /// A scenario on the timeline driver: it plans from a seed and executes a plan on its own world.
 pub(crate) trait TimelineScenario: 'static {
-    /// Everything a run needs: the run-time draws and the rows.
-    type Plan;
+    /// Everything a run needs: the scenario's typed schedule file (the run-time draws and the
+    /// rows).
+    type Plan: Into<Body> + Seeded;
 
-    /// The seed of the runtime the plan executes on (ADR-0391).
-    fn runtime_rng_seed(plan: &Self::Plan) -> u64;
     /// Plan the scenario. Pure function of the seed (ADR-0392).
     fn plan(seed: crate::RootSeed) -> Self::Plan;
     /// Build the world and drive the plan's rows.
     fn execute(plan: &Self::Plan) -> impl Future<Output = Execution>;
 }
 
-/// Plan `S` once; each call of the returned closure executes that plan on a fresh runtime.
-fn timeline<S: TimelineScenario>(seed: crate::RootSeed) -> Planned {
-    let plan = S::plan(seed);
-    Box::new(move || {
-        let runtime = paused_runtime(S::runtime_rng_seed(&plan))?;
-        Ok(runtime.block_on(S::execute(&plan)))
-    })
+/// The schedule `S` plans for `seed`.
+fn scenario_file<S: TimelineScenario>(seed: crate::RootSeed) -> crate::ScheduleFile {
+    crate::ScheduleFile::of(S::plan(seed))
+}
+
+/// Execute `plan` of `S` on a fresh runtime seeded from the plan.
+fn run_plan<S: TimelineScenario>(plan: &S::Plan) -> Result<Execution, HarnessError> {
+    let runtime = paused_runtime(plan.runtime_rng_seed())?;
+    Ok(runtime.block_on(S::execute(plan)))
 }
 
 /// A scenario stopped by a violation, and the tick it was observed at.
@@ -653,13 +632,13 @@ async fn run_timeline<W: TimelineWorld>(
     trace: &mut Trace,
 ) -> Result<u64, Stopped> {
     let mut ordered: Vec<&W::Row> = rows.iter().collect();
-    ordered.sort_by_key(|row| W::at_ms(row));
+    ordered.sort_by_key(|row| crate::schedule::Row::at_ms(*row));
 
     let mut now_ms = 0;
     let mut armed_faults: Vec<&'static str> = Vec::new();
     for (ordinal, row) in (0_u64..).zip(ordered) {
         let stop = |violation| Stopped { tick: ordinal, violation };
-        let at_ms = W::at_ms(row);
+        let at_ms = crate::schedule::Row::at_ms(row);
         let op = W::op(row);
         advance_clocks(world, Duration::from_millis(at_ms - now_ms), trace).await.map_err(stop)?;
         now_ms = at_ms;

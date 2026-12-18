@@ -43,6 +43,8 @@ use overdrive_reconcilers::vm_reclamation::VM_RECLAMATION_SWEEP_INTERVAL;
 use overdrive_reconcilers::{SupervisionSet, VmAllocFacts, VmReclamationState, plan_reclamation};
 use rand::{Rng as _, RngCore as _};
 
+use serde::{Deserialize, Serialize};
+
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::vm_host_state::SimVmHostState;
@@ -51,6 +53,7 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::HOST;
+use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 
 /// The owner tick period: one reclamation sweep.
@@ -65,7 +68,8 @@ const ALLOCATIONS: std::ops::RangeInclusive<usize> = 1..=6;
 const PIDS: std::ops::RangeInclusive<usize> = 1..=3;
 
 /// What a `vm-alloc` row leaves on the host and in the reconciler's facts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Category {
     Terminal,
     Unknown,
@@ -85,7 +89,8 @@ impl Category {
 }
 
 /// One row of the scenario's timeline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum VmRow {
     /// A VM allocation appears on the host.
     VmAlloc {
@@ -99,11 +104,16 @@ pub(crate) enum VmRow {
     Heal { at_ms: u64 },
 }
 
-/// A planned run: the run-time draws and the rows.
-pub(crate) struct VmPlan {
-    runtime_rng_seed: u64,
-    rows: Vec<VmRow>,
+impl Row for VmRow {
+    fn at_ms(&self) -> u64 {
+        match self {
+            Self::VmAlloc { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
+        }
+    }
 }
+
+/// A planned run: the schedule file.
+pub(crate) type VmPlan = TimelineFile<RunDraws, VmRow>;
 
 /// Plan the scenario: a pure function of the seed (ADR-0392). Offsets and the runtime seed come
 /// from `schedule`; counts, categories and pids from `workload`; ids from `ids`.
@@ -113,7 +123,7 @@ fn plan_vm(seed: RootSeed) -> VmPlan {
     let mut workload = seed.stream(invariant, StreamKind::Workload);
     let mut ids = seed.stream(invariant, StreamKind::Ids);
 
-    let runtime_rng_seed = schedule.next_u64();
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
     let count = workload.gen_range(ALLOCATIONS);
     let mut categories: Vec<Category> = (0..count)
         .map(|_| match workload.gen_range(0..4) {
@@ -160,7 +170,7 @@ fn plan_vm(seed: RootSeed) -> VmPlan {
         })
         .collect();
     rows.push(VmRow::Heal { at_ms: FAULT_PHASE_MS });
-    VmPlan { runtime_rng_seed, rows }
+    TimelineFile::planned(invariant, seed, draws, rows)
 }
 
 fn violation(cause: String) -> Violation {
@@ -265,12 +275,6 @@ impl TimelineWorld for VmWorld {
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = SWEEP;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
-
-    fn at_ms(row: &VmRow) -> u64 {
-        match row {
-            VmRow::VmAlloc { at_ms, .. } | VmRow::Heal { at_ms } => *at_ms,
-        }
-    }
 
     fn op(row: &VmRow) -> &'static str {
         match row {
@@ -385,17 +389,13 @@ pub(crate) struct VmReclamationScenario;
 impl TimelineScenario for VmReclamationScenario {
     type Plan = VmPlan;
 
-    fn runtime_rng_seed(plan: &VmPlan) -> u64 {
-        plan.runtime_rng_seed
-    }
-
     fn plan(seed: RootSeed) -> VmPlan {
         plan_vm(seed)
     }
 
     async fn execute(plan: &VmPlan) -> Execution {
         let name = Invariant::VmReclamationConverges.as_canonical();
-        run_world(name, async { Ok(VmWorld::build()) }, &plan.rows).await
+        run_world(name, async { Ok(VmWorld::build()) }, &plan.row).await
     }
 }
 

@@ -75,6 +75,8 @@ use rand::{Rng as _, RngCore as _};
 use tokio::sync::{Semaphore, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
+use serde::{Deserialize, Serialize};
+
 use crate::RootSeed;
 use crate::adapters::SimLaunchSupersession;
 use crate::adapters::clock::SimClock;
@@ -84,6 +86,7 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
+use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 
 /// The owner tick period: the cadence the heal phase advances at.
@@ -496,7 +499,8 @@ fn hide_lww_loss(evidence: &Evidence) -> Evidence {
 }
 
 /// What one `stop-race` row carries.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct StopRace {
     workload: WorkloadId,
     alloc: AllocationId,
@@ -505,7 +509,8 @@ pub(crate) struct StopRace {
 }
 
 /// One row of the scenario's timeline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum TerminalRow {
     /// Start the stop/exit race.
     StopRace { at_ms: u64, race: StopRace },
@@ -513,12 +518,25 @@ pub(crate) enum TerminalRow {
     Heal { at_ms: u64 },
 }
 
-/// A planned run: the run-time draws and the rows.
-pub(crate) struct TerminalPlan {
-    runtime_rng_seed: u64,
-    entropy_seed: u64,
-    race: StopRace,
-    rows: Vec<TerminalRow>,
+impl Row for TerminalRow {
+    fn at_ms(&self) -> u64 {
+        match self {
+            Self::StopRace { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
+        }
+    }
+}
+
+/// A planned run: the schedule file.
+pub(crate) type TerminalPlan = TimelineFile<RunDraws, TerminalRow>;
+
+impl TerminalRow {
+    /// The race a plan's `stop-race` row carries.
+    const fn race(&self) -> Option<&StopRace> {
+        match self {
+            Self::StopRace { race, .. } => Some(race),
+            Self::Heal { .. } => None,
+        }
+    }
 }
 
 /// Plan the scenario: a pure function of the seed (ADR-0392). The offset and the runtime seed
@@ -530,8 +548,7 @@ fn plan_terminal(seed: RootSeed) -> TerminalPlan {
     let mut workload = seed.stream(invariant, StreamKind::Workload);
     let mut ids = seed.stream(invariant, StreamKind::Ids);
 
-    let runtime_rng_seed = schedule.next_u64();
-    let entropy_seed = workload.next_u64();
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
     let suffix = ids.next_u32();
     let race = StopRace {
         workload: WorkloadId::new(&format!("tc-{suffix:08x}"))
@@ -543,15 +560,12 @@ fn plan_terminal(seed: RootSeed) -> TerminalPlan {
     };
     let at_ms = schedule.gen_range(0..RACE_WINDOW_MS);
     let heal_at = at_ms + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
-    TerminalPlan {
-        runtime_rng_seed,
-        entropy_seed,
-        rows: vec![
-            TerminalRow::StopRace { at_ms, race: race.clone() },
-            TerminalRow::Heal { at_ms: heal_at },
-        ],
-        race,
-    }
+    TimelineFile::planned(
+        invariant,
+        seed,
+        draws,
+        vec![TerminalRow::StopRace { at_ms, race }, TerminalRow::Heal { at_ms: heal_at }],
+    )
 }
 
 fn violation(cause: String) -> Violation {
@@ -584,17 +598,24 @@ struct TerminalWorld {
 
 impl TerminalWorld {
     async fn build(plan: &TerminalPlan) -> Result<Self, Violation> {
+        let race = plan
+            .row
+            .iter()
+            .find_map(TerminalRow::race)
+            .cloned()
+            .ok_or_else(|| violation("the plan holds no stop-race row".to_owned()))?;
         let clock = Arc::new(SimClock::new());
         let mut parts = None;
-        let stack = OwnerStack::build_over(clock.clone(), plan.entropy_seed, Vec::new(), |inner| {
-            let (contention, entered, accepted) =
-                ContentionStore::new(inner, plan.race.alloc.clone());
-            let contention = Arc::new(contention);
-            parts = Some((Arc::clone(&contention), entered, accepted));
-            contention as Arc<dyn ObservationStore>
-        })
-        .await
-        .map_err(violation)?;
+        let stack =
+            OwnerStack::build_over(clock.clone(), plan.draws.entropy_seed, Vec::new(), |inner| {
+                let (contention, entered, accepted) =
+                    ContentionStore::new(inner, race.alloc.clone());
+                let contention = Arc::new(contention);
+                parts = Some((Arc::clone(&contention), entered, accepted));
+                contention as Arc<dyn ObservationStore>
+            })
+            .await
+            .map_err(violation)?;
         let (contention, first_stop_entered, driver_accepted) =
             parts.unwrap_or_else(|| unreachable!("build_over calls the observation closure once"));
         let events_rx = stack.state.lifecycle_events.subscribe();
@@ -607,7 +628,7 @@ impl TerminalWorld {
         Ok(Self {
             stack,
             contention,
-            race: plan.race.clone(),
+            race,
             pacer: TickPacer::new(OWNER_TICK),
             phase: Phase::Idle,
             first_stop_entered,
@@ -812,12 +833,6 @@ impl TimelineWorld for TerminalWorld {
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn at_ms(row: &TerminalRow) -> u64 {
-        match row {
-            TerminalRow::StopRace { at_ms, .. } | TerminalRow::Heal { at_ms } => *at_ms,
-        }
-    }
-
     fn op(row: &TerminalRow) -> &'static str {
         match row {
             TerminalRow::StopRace { .. } => "stop-race",
@@ -919,17 +934,13 @@ pub(crate) struct TerminalContentionScenario;
 impl TimelineScenario for TerminalContentionScenario {
     type Plan = TerminalPlan;
 
-    fn runtime_rng_seed(plan: &TerminalPlan) -> u64 {
-        plan.runtime_rng_seed
-    }
-
     fn plan(seed: RootSeed) -> TerminalPlan {
         plan_terminal(seed)
     }
 
     async fn execute(plan: &TerminalPlan) -> Execution {
         let name = Invariant::TerminalContentionConverges.as_canonical();
-        run_world(name, TerminalWorld::build(plan), &plan.rows).await
+        run_world(name, TerminalWorld::build(plan), &plan.row).await
     }
 }
 
@@ -959,7 +970,7 @@ mod tests {
             Err(violation) => panic!("fixed seed did not build the world: {}", violation.cause),
         };
         let name = Invariant::TerminalContentionConverges.as_canonical();
-        let execution = drive(name, &mut world, &plan.rows).await;
+        let execution = drive(name, &mut world, &plan.row).await;
         assert_eq!(
             execution.result.status,
             InvariantStatus::Pass,

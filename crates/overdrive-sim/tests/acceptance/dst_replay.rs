@@ -46,7 +46,6 @@ const EMPTY_TRACE_DIGEST: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b93
 /// plans. Oracle: the verdict and both digests of the two replays. `CONTRACT_SHAPE`: pure-function
 /// (the run is a function of the schedule).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn every_scenario_replays_green_and_deterministically_with_a_seed_shaped_trace() {
     let dir = scratch();
     for name in timeline_scenarios() {

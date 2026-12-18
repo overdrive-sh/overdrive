@@ -52,6 +52,8 @@ use parking_lot::Mutex;
 use rand::{Rng as _, RngCore as _};
 use tokio_util::sync::CancellationToken;
 
+use serde::{Deserialize, Serialize};
+
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::entropy::SimEntropy;
@@ -62,6 +64,7 @@ use crate::harness::{
     Execution, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
 };
 use crate::invariants::Invariant;
+use crate::schedule::{Body, DrawSet, LandingDraws, Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 
 /// The world's node name: the host a verdict names.
@@ -92,7 +95,8 @@ const FIRST_ROW_MS: u64 = 100;
 const STEP_PAYLOAD: &[u8] = b"provision-record";
 
 /// The shape of one workflow instance.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Shape {
     /// `ProvisionRecord`: one effect on `port`.
     Provision { port: u16 },
@@ -238,19 +242,21 @@ fn unit_spec(name: &str) -> WorkflowStart {
 }
 
 /// One workflow instance a row starts.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct InstanceSpec {
     id: String,
     shape: Shape,
 }
 
 /// One row of the scenario's timeline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum WorkflowRow {
     /// `WorkflowEngine::start` for the instance.
     StartWorkflow { at_ms: u64, instance: InstanceSpec },
     /// Write the signal row the signal instance waits for.
-    WriteSignal { at_ms: u64, value: &'static str },
+    WriteSignal { at_ms: u64, value: String },
     /// Drop the engine, build a successor over the same stores, and resume every unfinished
     /// instance.
     RestartEngine { at_ms: u64 },
@@ -262,24 +268,34 @@ pub(crate) enum WorkflowRow {
     Heal { at_ms: u64 },
 }
 
-/// A planned run: the run-time draws and the rows.
-pub(crate) struct WorkflowPlan {
-    runtime_rng_seed: u64,
-    entropy_seed: u64,
-    /// `Some` for the scenarios whose store lands failing appends by a seeded draw.
-    journal_landing_seed: Option<u64>,
-    /// Whether the rows also run on a fault-free, restart-free reference execution.
-    reference: bool,
-    ports: BTreeSet<u16>,
-    rows: Vec<WorkflowRow>,
+impl Row for WorkflowRow {
+    fn at_ms(&self) -> u64 {
+        Self::at_ms(self)
+    }
+}
+
+/// A planned run of the family: the schedule file, whose draws type `D` is the kind's.
+pub(crate) type WorkflowPlan<D> = TimelineFile<D, WorkflowRow>;
+
+/// The ports every instance and raw step of the rows sends on.
+fn ports_of(rows: &[WorkflowRow]) -> BTreeSet<u16> {
+    rows.iter()
+        .flat_map(|row| match row {
+            WorkflowRow::StartWorkflow { instance, .. } => instance.shape.ports(),
+            WorkflowRow::CtxRun { port, .. } => vec![*port],
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 /// One scenario of the family: its invariant and its planner.
 pub(crate) trait WorkflowKind: 'static {
     const INVARIANT: Invariant;
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow>;
-    /// Whether failing journal appends land by a seeded draw.
-    const LANDING: bool = false;
+    /// The run-time draws the kind's file carries: the run draws, and for a kind whose store
+    /// lands failing appends by a seeded draw, that draw from the `faults` stream.
+    type Draws: DrawSet;
+    fn draws(run: RunDraws, faults: &mut rand_chacha::ChaCha8Rng) -> Self::Draws;
     /// Whether the instances are checked against a fault-free, restart-free reference execution.
     const REFERENCE: bool = false;
 }
@@ -370,6 +386,12 @@ impl WorkflowKind for ReplayEquivalence {
     const INVARIANT: Invariant = Invariant::ReplayEquivalenceProvisionRecord;
     const REFERENCE: bool = true;
 
+    type Draws = RunDraws;
+
+    fn draws(run: RunDraws, _faults: &mut rand_chacha::ChaCha8Rng) -> RunDraws {
+        run
+    }
+
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
         let mut specs = vec![
             Shape::Provision { port: draws.port() },
@@ -394,7 +416,8 @@ impl WorkflowKind for ReplayEquivalence {
             }
             if matches!(shape, Shape::ProvisionSignal) {
                 let write_at = at_ms + draws.schedule.gen_range(200..8_000);
-                let value = SIGNAL_TOKENS[draws.workload.gen_range(0..SIGNAL_TOKENS.len())];
+                let value =
+                    SIGNAL_TOKENS[draws.workload.gen_range(0..SIGNAL_TOKENS.len())].to_owned();
                 rows.push(WorkflowRow::WriteSignal { at_ms: write_at, value });
                 signal_window = Some((at_ms, write_at));
             }
@@ -431,6 +454,12 @@ impl WorkflowKind for ExactlyOnceOnResume {
     const INVARIANT: Invariant = Invariant::WorkflowExactlyOnceEffectOnResume;
     const REFERENCE: bool = true;
 
+    type Draws = RunDraws;
+
+    fn draws(run: RunDraws, _faults: &mut rand_chacha::ChaCha8Rng) -> RunDraws {
+        run
+    }
+
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
         let mut rows = Vec::new();
         let mut windows = Vec::new();
@@ -454,7 +483,7 @@ impl WorkflowKind for ExactlyOnceOnResume {
             } else {
                 draws.schedule.gen_range(3_000..15_000)
             };
-            let value = SIGNAL_TOKENS[draws.workload.gen_range(0..SIGNAL_TOKENS.len())];
+            let value = SIGNAL_TOKENS[draws.workload.gen_range(0..SIGNAL_TOKENS.len())].to_owned();
             rows.push(WorkflowRow::WriteSignal { at_ms: at_ms + span, value });
             windows.push((at_ms, span));
             let id = draws.id();
@@ -479,7 +508,16 @@ pub(crate) struct BudgetExhaustion;
 
 impl WorkflowKind for BudgetExhaustion {
     const INVARIANT: Invariant = Invariant::WorkflowBudgetExhaustionMintsTerminal;
-    const LANDING: bool = true;
+    type Draws = LandingDraws;
+
+    fn draws(run: RunDraws, faults: &mut rand_chacha::ChaCha8Rng) -> LandingDraws {
+        LandingDraws {
+            entropy_seed: run.entropy_seed,
+            ids_seed: run.ids_seed,
+            runtime_rng_seed: run.runtime_rng_seed,
+            journal_landing_seed: faults.next_u64(),
+        }
+    }
 
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
         let mut rows = Vec::new();
@@ -518,7 +556,16 @@ impl PerStepPolicy {
 
 impl WorkflowKind for PerStepPolicy {
     const INVARIANT: Invariant = Invariant::WorkflowPerStepRetryPolicyGovernsRedrive;
-    const LANDING: bool = true;
+    type Draws = LandingDraws;
+
+    fn draws(run: RunDraws, faults: &mut rand_chacha::ChaCha8Rng) -> LandingDraws {
+        LandingDraws {
+            entropy_seed: run.entropy_seed,
+            ids_seed: run.ids_seed,
+            runtime_rng_seed: run.runtime_rng_seed,
+            journal_landing_seed: faults.next_u64(),
+        }
+    }
 
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
         let mut gates = vec![false, true];
@@ -542,6 +589,12 @@ pub(crate) struct JournalWriteOrdering;
 
 impl WorkflowKind for JournalWriteOrdering {
     const INVARIANT: Invariant = Invariant::WorkflowJournalWriteOrdering;
+
+    type Draws = RunDraws;
+
+    fn draws(run: RunDraws, _faults: &mut rand_chacha::ChaCha8Rng) -> RunDraws {
+        run
+    }
 
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
         let fault_at = draws.schedule.gen_range(1_000..1_500);
@@ -1210,11 +1263,13 @@ struct WorkflowWorld {
 }
 
 impl WorkflowWorld {
-    async fn build(plan: &WorkflowPlan) -> Result<Self, Violation> {
-        let live = Stack::build(plan.journal_landing_seed, &plan.ports, plan.entropy_seed).await?;
-        let reference = if plan.reference {
+    async fn build<D: DrawSet>(plan: &WorkflowPlan<D>, reference: bool) -> Result<Self, Violation> {
+        let ports = ports_of(&plan.row);
+        let entropy_seed = plan.draws.entropy_seed();
+        let live = Stack::build(plan.draws.journal_landing_seed(), &ports, entropy_seed).await?;
+        let reference = if reference {
             Some(Reference {
-                stack: Stack::build(None, &plan.ports, plan.entropy_seed).await?,
+                stack: Stack::build(None, &ports, entropy_seed).await?,
                 seen: Observed::default(),
             })
         } else {
@@ -1223,7 +1278,7 @@ impl WorkflowWorld {
         Ok(Self {
             live,
             reference,
-            entropy_seed: plan.entropy_seed,
+            entropy_seed,
             instances: BTreeMap::new(),
             contexts: BTreeMap::new(),
             retry_pending: Vec::new(),
@@ -1429,10 +1484,6 @@ impl TimelineWorld for WorkflowWorld {
     const HEAL_TICK: Duration = HEAL_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn at_ms(row: &WorkflowRow) -> u64 {
-        row.at_ms()
-    }
-
     fn op(row: &WorkflowRow) -> &'static str {
         row.op()
     }
@@ -1489,7 +1540,7 @@ impl TimelineWorld for WorkflowWorld {
                 self.signal_arrived = true;
                 let write = || ObservationWrite::Signal {
                     key: ProvisionRecordWithSignalEmit::signal_key(),
-                    value: SignalValue::new(*value),
+                    value: SignalValue::new(value),
                 };
                 self.live
                     .obs
@@ -1592,45 +1643,28 @@ impl TimelineWorld for WorkflowWorld {
 /// A workflow scenario of kind `K` on the timeline driver.
 pub(crate) struct WorkflowScenario<K>(PhantomData<K>);
 
-impl<K: WorkflowKind> TimelineScenario for WorkflowScenario<K> {
-    type Plan = WorkflowPlan;
+impl<K: WorkflowKind> TimelineScenario for WorkflowScenario<K>
+where
+    WorkflowPlan<K::Draws>: Into<Body>,
+{
+    type Plan = WorkflowPlan<K::Draws>;
 
-    fn runtime_rng_seed(plan: &WorkflowPlan) -> u64 {
-        plan.runtime_rng_seed
-    }
-
-    fn plan(seed: RootSeed) -> WorkflowPlan {
+    fn plan(seed: RootSeed) -> WorkflowPlan<K::Draws> {
         let mut schedule = seed.stream(K::INVARIANT, StreamKind::Schedule);
         let mut workload = seed.stream(K::INVARIANT, StreamKind::Workload);
-        let ids = seed.stream(K::INVARIANT, StreamKind::Ids);
+        let mut ids = seed.stream(K::INVARIANT, StreamKind::Ids);
         let mut faults = seed.stream(K::INVARIANT, StreamKind::Faults);
-        let runtime_rng_seed = schedule.next_u64();
-        let entropy_seed = workload.next_u64();
-        let journal_landing_seed = K::LANDING.then(|| faults.next_u64());
+        let run = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
+        let draws = K::draws(run, &mut faults);
         let first_port = 9_000 + 16 * workload.gen_range(0_u16..1_000);
-        let mut draws =
+        let mut planner =
             Draws { schedule, workload, ids, next_port: first_port, taken: BTreeSet::new() };
-        let rows = K::plan_rows(&mut draws);
-        let ports = rows
-            .iter()
-            .flat_map(|row| match row {
-                WorkflowRow::StartWorkflow { instance, .. } => instance.shape.ports(),
-                WorkflowRow::CtxRun { port, .. } => vec![*port],
-                _ => Vec::new(),
-            })
-            .collect();
-        WorkflowPlan {
-            runtime_rng_seed,
-            entropy_seed,
-            journal_landing_seed,
-            reference: K::REFERENCE,
-            ports,
-            rows,
-        }
+        let rows = K::plan_rows(&mut planner);
+        TimelineFile::planned(K::INVARIANT, seed, draws, rows)
     }
 
-    fn execute(plan: &WorkflowPlan) -> impl Future<Output = Execution> {
-        run_world(K::INVARIANT.as_canonical(), WorkflowWorld::build(plan), &plan.rows)
+    fn execute(plan: &WorkflowPlan<K::Draws>) -> impl Future<Output = Execution> {
+        run_world(K::INVARIANT.as_canonical(), WorkflowWorld::build(plan, K::REFERENCE), &plan.row)
     }
 }
 

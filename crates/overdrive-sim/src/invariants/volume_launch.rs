@@ -1,44 +1,44 @@
-//! Seeded node-local persistent volume launch invariants (GH #348, ADR-0317, ADR-0318).
+//! Seeded node-local persistent volume launch scenarios on the timeline driver (GH #348, ADR-0317,
+//! ADR-0318, ADR-0390): `VolumeSingleWriter`, `VolumeDataSurvivesRestart` and
+//! `VolumeNoDrainFailureChargesBudget`.
 //!
-//! Three invariants of the feature delta's § Required boundary scenarios, each driven over the
-//! production launch path and a seed-chosen schedule:
+//! The composition is the production one at the driver boundary: `VmDriver::start` over `SimVmm`,
+//! a stepped `SimBeaconIo`, `SimClock`, and the pool reaching the driver through
+//! `SimVolumePoolProbe::probe` and `VmDriver::new(.., volumes, ..)`. Faults enter only at driven
+//! ports: `SimVolumeBacking` (a claim held until a drain, a command failure, a crash between the
+//! create and the activation, a node reboot) and `SimVmm` (a killed process). The only
+//! observations are each start's result, the recording `Vmm` double's view of the `VmConfig` it was
+//! asked to create, the pool's volume count and the live processes; no row, claim or volume is
+//! seeded.
 //!
-//! * `VolumeSingleWriter` (`single_writer`): no launch reaches the VMM while the volume's claim is
-//!   held, and at most one VMM is alive, whatever the schedule of launches, kills, delayed claim
-//!   releases, reboots, control-plane restarts and faults.
-//! * `VolumeDataSurvivesRestart` (`data_survives_restart`): one volume is ever created for the
-//!   workload and every launch attaches that one volume's device, across kills, reboots, a crash
-//!   between the create and the attach, and control-plane restarts.
-//! * `VolumeNoDrainFailureChargesBudget` (`no_drain_failure_charges_budget`, with the delivered
-//!   `assert_eventually!`): a successor that finds the claim still held waits for it, never fails
-//!   and never creates a second VMM; once the claim drains, it eventually attaches.
+//! # Rows and the world's responses
 //!
-//! The composition is the production one at the driver boundary: `VmDriver::start` over `SimVmm`, a
-//! stepped `SimBeaconIo`, `SimClock`, and the pool reaching the driver through
-//! `SimVolumePoolProbe::probe` and `VmDriver::new(.., volumes, ..)`. Faults enter only at driven ports:
-//! `SimVolumeBacking` (a claim held until a drain, a command failure, a crash between the create
-//! and the activation, a node reboot) and `SimClock`. The only observations are each start's result
-//! and the recording `Vmm` double's view of the `VmConfig` it was asked to create; no row, claim or
-//! volume is seeded. The restart budget is the reconciler's: a start that returns an error is what
-//! the action shim charges, so "no failure" is observed as the successor's start not returning one.
+//! A `launch` row spawns `VmDriver::start` of the next allocation behind the workload's launch
+//! lane (one `start` at a time, as one convergence lane runs them in production, ADR-0102); the
+//! world keeps the handle. `restart-control-plane` aborts every pending handle (the process that
+//! ran them died; the abort models the death and is not a shutdown mechanism) and rebuilds the
+//! driver over the same node. The guest's READY is the world's response to a VMM appearing, not a
+//! row: after every row and every owner tick it plays READY (queue, accept, read: three releases)
+//! for each pending launch whose VMM exists. The driver owns ticking: simulated time moves only
+//! through the driver's advances, in `OWNER_TICK` steps.
 //!
-//! The schedule derives from the seed alone (`StdRng`), so the seed names the run; a failure prints
-//! the seed and the schedule. NOT in `Invariant::ALL` (pending, until the volume launch path and
-//! `SimVolumeBacking` land): reachable through `Harness::new().only(..).run(seed)`.
+//! # Real files
+//!
+//! The launch path's file work runs under `VmHostLayout` paths (`tokio::fs`), so the world gives it
+//! a `TempDir` holding the staged rootfs and a kernel header. The timeline runtime has one
+//! blocking-pool thread, so the file work completes in the order it started, and a settle covers
+//! it. No path, pid or CID reaches a trace event: allocations are named by launch ordinal.
 
 #![allow(
     clippy::too_many_lines,
     clippy::doc_markdown,
     clippy::large_futures,
     clippy::cast_possible_truncation,
-    clippy::expect_used,
     clippy::similar_names,
     clippy::too_long_first_doc_paragraph,
-    reason = "long owner-driving evaluators; doc comments name pinned identifiers"
+    reason = "long owner-driving world; doc comments name pinned identifiers"
 )]
 
-use overdrive_core::byte_size::ByteSize;
-use overdrive_core::cpu_quantity::CpuQuantity;
 use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -48,6 +48,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use overdrive_core::SpiffeId;
+use overdrive_core::byte_size::ByteSize;
+use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::guest_transport::{
     GUEST_CID_BASE, GuestCid, GuestFlowPorts, GuestTransportAssignment, LaunchToken,
     VsockListenPort,
@@ -55,7 +57,8 @@ use overdrive_core::guest_transport::{
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::testing::volume::volume_size_gib;
 use overdrive_core::traits::driver::{
-    AllocationSpec, Driver as _, DriverError, DriverPayload, Resources, VmPayload, VolumePayload,
+    AllocationSpec, Driver as _, DriverError, DriverPayload, DriverStartClass, Resources,
+    VmPayload, VmStartFailure, VolumePayload,
 };
 use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_core::traits::vmm::{
@@ -67,15 +70,17 @@ use overdrive_core::vm::config::{
     Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfig, VmConfinement, VmmIdentity, VolumeAttachment,
     VsockPort,
 };
+use overdrive_core::volume::VolumeUnavailableCause;
 use overdrive_worker::probe_runner::ProbeRunner;
 use overdrive_worker::vm_driver::VmHostLayout;
 use overdrive_worker::{BeaconIntake, GuestListenerBoard, VmDriver};
 use parking_lot::Mutex;
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{Rng as _, RngCore as _, SeedableRng as _};
+use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tokio::sync::Mutex as LaneMutex;
 
+use crate::RootSeed;
 use crate::adapters::beacon_io::SimBeaconIo;
 use crate::adapters::clock::SimClock;
 use crate::adapters::guest_stream_dial::SimGuestStreamDial;
@@ -84,28 +89,336 @@ use crate::adapters::probers::{SimHttpProber, SimTcpProber};
 use crate::adapters::vmm::SimVmm;
 use crate::adapters::volume_backing::{SimVolumeBacking, SimVolumePoolProbe};
 use crate::adapters::{SimCgroupAccounting, SimCgroupFs};
-use crate::harness::{InvariantResult, InvariantStatus};
+use crate::harness::{
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+};
+use crate::invariants::Invariant;
+use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::seed::StreamKind;
 
 const HOST: &str = "host-0";
-const WORKLOAD: &str = "dev-box";
-/// The claim bound and `ensure` deadline of the launch path (ADR-0317, ADR-0318), in seconds.
-const BOUND_SECS: u64 = 30;
 const GUEST_SOURCE_PORT: u32 = 49_152;
-/// Consecutive settle steps without an observable change that count as quiescent. The rig runs
-/// on its own current-thread runtime with one blocking thread (see [`isolated`]), so simulated time
-/// moves only through `SimClock::tick` and a seed fixes the whole trajectory. A launch's chain of
-/// file operations advances by at least one operation per step and shows nothing observable until
-/// it reaches the VMM, so the quiet run must outlast the longest chain.
-const QUIET_STEPS: usize = 64;
-/// The most settle steps before the rig gives up: a node that never goes quiet is a rig defect,
-/// reported as a panic naming the bound, not a silent return.
-const MAX_STEPS: usize = 4096;
-const SINGLE_WRITER: &str = "volume-single-writer";
-const DATA_SURVIVES: &str = "volume-data-survives-restart";
-const NO_DRAIN_FAILURE: &str = "volume-no-drain-failure-charges-budget";
+/// The owner tick period: the world's response to a driver advance, once per elapsed period.
+const OWNER_TICK: Duration = Duration::from_secs(1);
+/// Heal ticks the liveness check may consume: the claim and `ensure` bound of the launch path
+/// (ADR-0317, ADR-0318), 30 s.
+const LIVENESS_BOUND_TICKS: u64 = 30;
+/// Rows a single-writer or data-survives plan holds before `heal`.
+const PLAN_ROWS: std::ops::RangeInclusive<usize> = 4..=12;
+/// A pass of simulated time between groups of rows, whole milliseconds.
+const PASS_MS: std::ops::RangeInclusive<u64> = 1_000..=40_000;
+/// The gap between rows of one group, whole milliseconds.
+const GROUP_GAP_MS: std::ops::RangeInclusive<u64> = 50..=500;
+/// The gap before a group that follows no pass, whole milliseconds.
+const SHORT_GAP_MS: std::ops::RangeInclusive<u64> = 100..=2_000;
+/// The first launch's READY precedes the kill by this much, whole milliseconds (no-drain plan).
+const KILL_AFTER_LAUNCH_MS: std::ops::RangeInclusive<u64> = 1_000..=5_000;
+/// The successor launches this long after the kill, whole milliseconds (no-drain plan).
+const SUCCESSOR_AFTER_KILL_MS: std::ops::RangeInclusive<u64> = 0..=5_000;
+/// The drain lands this long after the successor's launch, whole milliseconds (no-drain plan).
+const DRAIN_AFTER_SUCCESSOR_MS: std::ops::RangeInclusive<u64> = 0..=29_000;
+/// Live VMM slots a kill row may name.
+const KILL_SLOTS: std::ops::RangeInclusive<u32> = 0..=1;
+/// The heal row follows the last row by this much, whole milliseconds.
+const HEAL_AFTER_MS: u64 = 1_000;
 
-fn workload() -> WorkloadId {
-    WorkloadId::new(WORKLOAD).expect("a valid workload id")
+/// Which of the three scenarios a world runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    SingleWriter,
+    DataSurvives,
+    NoDrain,
+}
+
+impl Kind {
+    const fn invariant(self) -> Invariant {
+        match self {
+            Self::SingleWriter => Invariant::VolumeSingleWriter,
+            Self::DataSurvives => Invariant::VolumeDataSurvivesRestart,
+            Self::NoDrain => Invariant::VolumeNoDrainFailureChargesBudget,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rows and plans
+// ---------------------------------------------------------------------------
+
+/// One row of a volume scenario's timeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+pub(crate) enum VolumeRow {
+    /// Launch the next allocation of the workload.
+    Launch { at_ms: u64 },
+    /// A launch placed while an earlier launch is pending or its VMM is alive. It applies exactly
+    /// as `launch` does and differs only in spec-trace eligibility.
+    AttackConcurrentLaunch { at_ms: u64 },
+    /// The control plane restarts: every in-flight launch ends.
+    RestartControlPlane { at_ms: u64 },
+    /// Kill the live VMM at `slot`; a no-op with none. Its claim lingers until a drain.
+    FaultVmmKill { at_ms: u64, slot: u32 },
+    /// The dead holder's in-flight I/O drains. A no-op while a VMM is alive.
+    FaultVolumeBackingDrain { at_ms: u64 },
+    /// The node reboots: every VMM is gone, the volume inactive, the control plane restarts.
+    FaultVolumeBackingNodeReboot { at_ms: u64 },
+    /// The next `ensure` parks after its create effect.
+    FaultVolumeBackingPauseEnsureAfterCreate { at_ms: u64 },
+    /// A parked `ensure` resumes.
+    FaultVolumeBackingResumeEnsure { at_ms: u64 },
+    /// The next `lvm` command fails.
+    FaultVolumeBackingFailNextCommand { at_ms: u64 },
+    /// The fault phase ends: a parked `ensure` resumes and a claim whose holder is dead drains.
+    Heal { at_ms: u64 },
+}
+
+impl Row for VolumeRow {
+    fn at_ms(&self) -> u64 {
+        match self {
+            Self::Launch { at_ms }
+            | Self::AttackConcurrentLaunch { at_ms }
+            | Self::RestartControlPlane { at_ms }
+            | Self::FaultVmmKill { at_ms, .. }
+            | Self::FaultVolumeBackingDrain { at_ms }
+            | Self::FaultVolumeBackingNodeReboot { at_ms }
+            | Self::FaultVolumeBackingPauseEnsureAfterCreate { at_ms }
+            | Self::FaultVolumeBackingResumeEnsure { at_ms }
+            | Self::FaultVolumeBackingFailNextCommand { at_ms }
+            | Self::Heal { at_ms } => *at_ms,
+        }
+    }
+}
+
+/// A planned run: the schedule file.
+pub(crate) type VolumePlan = TimelineFile<RunDraws, VolumeRow>;
+
+/// What a row group does, before its offsets are drawn.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    Launch,
+    Kill,
+    Drain,
+    Reboot,
+    Restart,
+    /// Pause the next `ensure`, launch into it, restart the control plane, resume.
+    CrashMidEnsure,
+    /// The next `lvm` command fails, then a launch runs into it.
+    CommandFailure,
+}
+
+impl Step {
+    const fn rows(self) -> usize {
+        match self {
+            Self::CrashMidEnsure => 4,
+            Self::CommandFailure => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// Plan the single-writer or data-survives scenario: a pure function of the seed (ADR-0392).
+/// Offsets and the runtime seed come from `schedule`; the op mix and slots from `workload`.
+fn plan_mixed(seed: RootSeed, kind: Kind) -> VolumePlan {
+    let invariant = kind.invariant();
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
+
+    let budget = workload.gen_range(PLAN_ROWS);
+    let mut rows = Vec::new();
+    let mut at_ms = 0_u64;
+    let mut occupied = false;
+    let mut used = 0;
+    while used < budget {
+        let step = match workload.gen_range(0..16_u8) {
+            0..=3 | 8..=10 => Step::Launch,
+            4..=5 => Step::Kill,
+            6..=7 => Step::Drain,
+            11 => Step::Reboot,
+            12 => Step::Restart,
+            13 | 14 => Step::CrashMidEnsure,
+            _ => Step::CommandFailure,
+        };
+        let step = if step.rows() > budget - used { Step::Launch } else { step };
+        at_ms += if workload.gen_range(0..16_u8) < 3 {
+            schedule.gen_range(PASS_MS)
+        } else {
+            schedule.gen_range(SHORT_GAP_MS)
+        };
+        let mut placed = Vec::new();
+        let launch = |occupied: &mut bool| {
+            let attack = std::mem::replace(occupied, true);
+            (attack, 0_u64)
+        };
+        match step {
+            Step::Launch => {
+                let (attack, _) = launch(&mut occupied);
+                placed.push(if attack {
+                    VolumeRow::AttackConcurrentLaunch { at_ms }
+                } else {
+                    VolumeRow::Launch { at_ms }
+                });
+            }
+            Step::Kill => {
+                occupied = false;
+                placed
+                    .push(VolumeRow::FaultVmmKill { at_ms, slot: workload.gen_range(KILL_SLOTS) });
+            }
+            Step::Drain => placed.push(VolumeRow::FaultVolumeBackingDrain { at_ms }),
+            Step::Reboot => {
+                occupied = false;
+                placed.push(VolumeRow::FaultVolumeBackingNodeReboot { at_ms });
+            }
+            Step::Restart => {
+                occupied = false;
+                placed.push(VolumeRow::RestartControlPlane { at_ms });
+            }
+            Step::CrashMidEnsure => {
+                placed.push(VolumeRow::FaultVolumeBackingPauseEnsureAfterCreate { at_ms });
+                let (attack, _) = launch(&mut occupied);
+                let mut next = at_ms + schedule.gen_range(GROUP_GAP_MS);
+                placed.push(if attack {
+                    VolumeRow::AttackConcurrentLaunch { at_ms: next }
+                } else {
+                    VolumeRow::Launch { at_ms: next }
+                });
+                next += schedule.gen_range(GROUP_GAP_MS);
+                placed.push(VolumeRow::RestartControlPlane { at_ms: next });
+                occupied = false;
+                next += schedule.gen_range(GROUP_GAP_MS);
+                placed.push(VolumeRow::FaultVolumeBackingResumeEnsure { at_ms: next });
+                at_ms = next;
+            }
+            Step::CommandFailure => {
+                placed.push(VolumeRow::FaultVolumeBackingFailNextCommand { at_ms });
+                let (attack, _) = launch(&mut occupied);
+                let next = at_ms + schedule.gen_range(GROUP_GAP_MS);
+                placed.push(if attack {
+                    VolumeRow::AttackConcurrentLaunch { at_ms: next }
+                } else {
+                    VolumeRow::Launch { at_ms: next }
+                });
+                at_ms = next;
+            }
+        }
+        used += step.rows();
+        rows.extend(placed);
+    }
+    rows.push(VolumeRow::Heal { at_ms: at_ms + HEAL_AFTER_MS });
+    TimelineFile::planned(invariant, seed, draws, rows)
+}
+
+/// Plan the no-drain scenario: the first launch, the kill of its VMM, the successor, and the drain
+/// at a seeded offset inside the bound.
+fn plan_no_drain(seed: RootSeed) -> VolumePlan {
+    let invariant = Kind::NoDrain.invariant();
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
+
+    let kill_at = schedule.gen_range(KILL_AFTER_LAUNCH_MS);
+    let successor_at = kill_at + schedule.gen_range(SUCCESSOR_AFTER_KILL_MS);
+    let drain_at = successor_at + schedule.gen_range(DRAIN_AFTER_SUCCESSOR_MS);
+    let rows = vec![
+        VolumeRow::Launch { at_ms: 0 },
+        VolumeRow::FaultVmmKill { at_ms: kill_at, slot: 0 },
+        VolumeRow::Launch { at_ms: successor_at },
+        VolumeRow::FaultVolumeBackingDrain { at_ms: drain_at },
+        VolumeRow::Heal { at_ms: drain_at + HEAL_AFTER_MS },
+    ];
+    TimelineFile::planned(invariant, seed, draws, rows)
+}
+
+// ---------------------------------------------------------------------------
+// The oracles: pure functions over what the world observed
+// ---------------------------------------------------------------------------
+
+/// What the world observed of the node at a read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Observed {
+    /// The volume each `Vmm::create` was asked to attach, in order.
+    attachments: Vec<Option<VolumeAttachment>>,
+    volumes_created: usize,
+    /// Creates that found the claim held.
+    refused_while_held: usize,
+    alive: usize,
+}
+
+/// A launch only creates its VMM once the claim was free, and at most one VMM is alive.
+fn check_single_writer(seen: &Observed) -> Result<(), String> {
+    if seen.attachments.iter().any(Option::is_none) {
+        return Err("a launch that declares a volume must hold it through its VMM".to_owned());
+    }
+    if seen.alive > 1 {
+        return Err("two writers were alive at once".to_owned());
+    }
+    if seen.refused_while_held > 0 {
+        return Err("a launch reached the VMM while the claim was held".to_owned());
+    }
+    Ok(())
+}
+
+/// One volume is ever created and every launch attaches its one device.
+fn check_data_survives(seen: &Observed) -> Result<(), String> {
+    let devices: BTreeSet<_> =
+        seen.attachments.iter().flatten().map(|a| a.device.clone()).collect();
+    if seen.attachments.iter().any(Option::is_none) {
+        return Err("every launch must attach the volume's one device".to_owned());
+    }
+    if seen.volumes_created > 1 {
+        return Err("a second volume was created for the workload".to_owned());
+    }
+    if !seen.attachments.is_empty() && seen.volumes_created == 0 {
+        return Err("a launch attached a volume nobody created".to_owned());
+    }
+    if devices.len() > 1 {
+        return Err("launches attached different devices".to_owned());
+    }
+    Ok(())
+}
+
+/// While the dead holder's claim is undrained the successor neither returns nor creates a second
+/// VMM; no `start` ever returns a failure inside the bound.
+fn check_no_drain_safety(
+    seen: &Observed,
+    drained: bool,
+    successor_finished: bool,
+    failures: usize,
+) -> Result<(), String> {
+    if failures > 0 {
+        return Err("a start returned a failure: a drain failure is charged".to_owned());
+    }
+    if !drained && successor_finished {
+        return Err("the successor ended before the claim drained".to_owned());
+    }
+    if !drained && seen.attachments.len() > 1 {
+        return Err("the replacement must wait for the claim, not create a second VMM".to_owned());
+    }
+    Ok(())
+}
+
+/// Once the claim drained, the replacement attached and its start completed.
+fn check_no_drain_liveness(seen: &Observed, successor_finished: bool) -> Result<(), String> {
+    if seen.attachments.len() < 2 {
+        return Err("the replacement must eventually attach once the claim drains".to_owned());
+    }
+    if !successor_finished {
+        return Err("the replacement's start must complete once its guest is ready".to_owned());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The world
+// ---------------------------------------------------------------------------
+
+/// An effect the recording `Vmm` double saw, in the order it saw them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Claim { alloc: u32, claim: &'static str },
+    Accepted { alloc: u32 },
+    Refused { alloc: u32 },
 }
 
 /// The `Vmm` the node composes in simulation: `SimVmm` underneath, recording the volume each
@@ -114,8 +427,14 @@ fn workload() -> WorkloadId {
 struct RecordingVmm {
     inner: SimVmm,
     pool: SimVolumeBacking,
+    workload: WorkloadId,
     creates: Mutex<Vec<Option<VolumeAttachment>>>,
+    events: Mutex<Vec<Seen>>,
     refused_while_held: AtomicUsize,
+}
+
+const fn alloc_ordinal(cid: GuestCid) -> u32 {
+    cid.get().saturating_sub(GUEST_CID_BASE + 2)
 }
 
 #[async_trait]
@@ -129,22 +448,35 @@ impl Vmm for RecordingVmm {
     }
 
     async fn create(&self, config: &VmConfig, cid: GuestCid) -> VmmResult<VmProcess> {
+        let alloc = alloc_ordinal(cid);
         self.creates.lock().push(config.volume.clone());
         if config.volume.is_some() {
-            match self.pool.claim_state(&workload()).await {
-                Ok(ClaimState::Free) => self.pool.hold_claim(&workload()),
+            match self.pool.claim_state(&self.workload).await {
+                Ok(ClaimState::Free) => {
+                    self.events.lock().push(Seen::Claim { alloc, claim: "free" });
+                    self.pool.hold_claim(&self.workload);
+                }
                 Ok(ClaimState::Held) => {
+                    let claim =
+                        if self.inner.live_pids().is_empty() { "held-dead" } else { "held-live" };
+                    self.events.lock().push(Seen::Claim { alloc, claim });
+                    self.events.lock().push(Seen::Refused { alloc });
                     self.refused_while_held.fetch_add(1, Ordering::SeqCst);
                     return Err(VmmError::Create {
                         detail: "the volume's exclusive claim is held (EBUSY)".to_owned(),
                     });
                 }
                 Err(error) => {
+                    self.events.lock().push(Seen::Refused { alloc });
                     return Err(VmmError::Create { detail: format!("no device node: {error}") });
                 }
             }
         }
-        self.inner.create(config, cid).await
+        let created = self.inner.create(config, cid).await;
+        if created.is_ok() {
+            self.events.lock().push(Seen::Accepted { alloc });
+        }
+        created
     }
 
     async fn terminate(&self, control: &VmControl, grace: Duration) -> VmmResult<VmTermination> {
@@ -152,19 +484,57 @@ impl Vmm for RecordingVmm {
     }
 }
 
-/// One spawned `VmDriver::start`. It holds its workload's launch lane for the whole start, so the
-/// workload's launches run one at a time, as one convergence lane runs them in production
-/// (ADR-0102): a launch queued behind another starts only when that one has returned or was ended.
+/// What `VmDriver::start` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Ok,
+    HeldVolume,
+    VolumeUnavailable,
+    CommandFailed,
+    Other,
+}
+
+impl Outcome {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::HeldVolume => "held-volume",
+            Self::VolumeUnavailable => "volume-unavailable",
+            Self::CommandFailed => "command-failed",
+            Self::Other => "other",
+        }
+    }
+
+    const fn of(result: &Result<(), DriverError>) -> Self {
+        match result {
+            Ok(()) => Self::Ok,
+            Err(DriverError::StartRejected { failure }) => match &failure.class {
+                DriverStartClass::Vm(VmStartFailure::VolumeUnavailable { cause }) => match cause {
+                    VolumeUnavailableCause::Held => Self::HeldVolume,
+                    VolumeUnavailableCause::PoolCommandFailed { .. } => Self::CommandFailed,
+                    _ => Self::VolumeUnavailable,
+                },
+                _ => Self::Other,
+            },
+            Err(_) => Self::Other,
+        }
+    }
+}
+
+/// One spawned `VmDriver::start`. It holds its workload's launch lane for the whole start.
 struct Launch {
     index: u32,
     token: LaunchToken,
-    start: tokio::task::JoinHandle<Result<(), DriverError>>,
+    start: Option<tokio::task::JoinHandle<Result<(), DriverError>>>,
+    outcome: Option<Outcome>,
 }
 
-/// One node: a `VmDriver` over the recording `Vmm`, a stepped beacon and the volume pool.
-struct Rig {
+struct VolumeWorld {
+    kind: Kind,
     _tmp: TempDir,
     root: PathBuf,
+    workload: WorkloadId,
+    ids: rand_chacha::ChaCha8Rng,
     vmm: SimVmm,
     recorder: Arc<RecordingVmm>,
     io: Arc<SimBeaconIo>,
@@ -174,35 +544,62 @@ struct Rig {
     next: u32,
     /// The workload's launch lane: one `start` at a time, in arrival order.
     lane: Arc<LaneMutex<()>>,
-    /// Launches the control plane has begun and not ended; a control-plane restart ends them all.
+    /// Launches the control plane has begun and not ended; a restart ends them all.
     pending: Vec<Launch>,
     /// Launches whose guest READY has been played.
     readied: BTreeSet<u32>,
+    pacer: TickPacer,
+    /// How many of the recorder's events and of the pool's created volumes the trace holds.
+    reported_events: usize,
+    reported_volumes: usize,
+    /// The dead holder's claim drained (a drain row or the heal row applied).
+    drained: bool,
+    /// Starts that returned a failure.
+    failures: usize,
+    /// The launch ordinal of the successor in the no-drain plan.
+    successor: Option<u32>,
 }
 
-impl Rig {
-    async fn new() -> Result<Self, String> {
-        let tmp = TempDir::new().map_err(|e| format!("tempdir: {e}"))?;
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
+
+impl VolumeWorld {
+    async fn build(plan: &VolumePlan, kind: Kind) -> Result<Self, Violation> {
+        Self::start(plan, kind).await.map_err(violation)
+    }
+
+    async fn start(plan: &VolumePlan, kind: Kind) -> Result<Self, String> {
+        let mut ids = rand_chacha::ChaCha8Rng::seed_from_u64(plan.draws.ids_seed);
+        let workload = WorkloadId::new(&format!("vol-{:08x}", ids.next_u32()))
+            .map_err(|error| format!("workload id: {error}"))?;
+        let tmp = TempDir::new().map_err(|e| format!("tempdir: {}", e.kind()))?;
         let root = tmp.path().to_path_buf();
         std::fs::write(root.join("master.img"), b"deterministic-fixture-rootfs-bytes")
-            .map_err(|e| format!("stage rootfs: {e}"))?;
+            .map_err(|e| format!("stage rootfs: {}", e.kind()))?;
         let mut header = vec![0_u8; KERNEL_MAGIC_WINDOW];
         header[..4].copy_from_slice(b"\x7fELF");
-        std::fs::write(root.join("vmlinuz"), &header).map_err(|e| format!("stage kernel: {e}"))?;
+        std::fs::write(root.join("vmlinuz"), &header)
+            .map_err(|e| format!("stage kernel: {}", e.kind()))?;
         let clock = SimClock::new();
         let vmm = SimVmm::new(Arc::new(clock.clone()));
         let pool = SimVolumeBacking::with_capacity(volume_size_gib(1024));
         let recorder = Arc::new(RecordingVmm {
             inner: vmm.clone(),
             pool: pool.clone(),
+            workload: workload.clone(),
             creates: Mutex::new(Vec::new()),
+            events: Mutex::new(Vec::new()),
             refused_while_held: AtomicUsize::new(0),
         });
         let io = Arc::new(SimBeaconIo::stepped(vmm.clone()));
         let driver = Self::build_driver(&root, &recorder, &io, &clock, &pool).await?;
         Ok(Self {
+            kind,
             _tmp: tmp,
             root,
+            workload,
+            ids,
             vmm,
             recorder,
             io,
@@ -213,6 +610,12 @@ impl Rig {
             lane: Arc::new(LaneMutex::new(())),
             pending: Vec::new(),
             readied: BTreeSet::new(),
+            pacer: TickPacer::new(OWNER_TICK),
+            reported_events: 0,
+            reported_volumes: 0,
+            drained: false,
+            failures: 0,
+            successor: None,
         })
     }
 
@@ -245,7 +648,7 @@ impl Rig {
             Arc::new(SimHttpProber::new()),
             Arc::new(SimClock::new()),
             Arc::new(SimObservationStore::single_peer(
-                NodeId::new("node-volume-launch").expect("valid node ID"),
+                NodeId::new("node-volume-launch").map_err(|e| format!("node id: {e}"))?,
             )) as Arc<dyn ObservationStore>,
             Arc::new(SimGuestStreamDial::new()),
             Arc::clone(&board) as Arc<dyn overdrive_core::traits::GuestListenerReports>,
@@ -271,39 +674,35 @@ impl Rig {
             intake,
             board,
             volumes,
-            std::sync::Arc::new(crate::SimVmHostState::new()),
+            Arc::new(crate::SimVmHostState::new()),
             false,
         ))
     }
 
-    /// A control-plane restart: every in-flight launch is gone (the process that ran them is), and
-    /// the driver is rebuilt over the same node (the same VMM processes, the same pool) and probes
-    /// the pool again.
-    async fn control_plane_restart(&mut self) -> Result<(), String> {
-        for launch in self.pending.drain(..) {
-            launch.start.abort();
-        }
-        self.lane = Arc::new(LaneMutex::new(()));
-        // Let the aborted tasks drop before the successor driver exists.
-        self.settle().await;
-        self.driver =
-            Self::build_driver(&self.root, &self.recorder, &self.io, &self.clock, &self.pool)
-                .await?;
-        Ok(())
+    fn cid(index: u32) -> Result<GuestCid, String> {
+        GuestCid::new(GUEST_CID_BASE + 2 + index)
+            .map_err(|error| format!("guest CID of launch {index}: {error:?}"))
     }
 
-    fn cid(index: u32) -> GuestCid {
-        GuestCid::new(GUEST_CID_BASE + 2 + index).expect("an in-range guest CID")
+    /// A launch token from the `ids` draws: sixteen non-zero-in-aggregate bytes.
+    fn token(&mut self) -> Result<LaunchToken, String> {
+        let mut bytes = [0_u8; 16];
+        self.ids.fill_bytes(&mut bytes);
+        bytes[0] |= 1;
+        LaunchToken::from_bytes(bytes).map_err(|error| format!("launch token: {error:?}"))
     }
 
-    fn spec(&self, index: u32, token: LaunchToken) -> AllocationSpec {
-        AllocationSpec {
+    fn spec(&self, index: u32, token: LaunchToken) -> Result<AllocationSpec, String> {
+        Ok(AllocationSpec {
             declared_listeners: Vec::new(),
-            alloc: AllocationId::new(&format!("vol-alloc-{index}")).expect("valid alloc id"),
-            identity: SpiffeId::new("spiffe://overdrive.local/workload/dev-box")
-                .expect("valid spiffe id"),
+            alloc: AllocationId::new(&format!("vol-alloc-{index}"))
+                .map_err(|error| format!("alloc id: {error}"))?,
+            identity: SpiffeId::for_workload(&self.workload),
             driver: DriverPayload::Vm(VmPayload {
-                volume: Some(VolumePayload { workload: workload(), size: volume_size_gib(40) }),
+                volume: Some(VolumePayload {
+                    workload: self.workload.clone(),
+                    size: volume_size_gib(40),
+                }),
                 command: "/sbin/init".to_owned(),
                 args: vec![],
                 kernel: self.root.join("vmlinuz"),
@@ -318,117 +717,86 @@ impl Rig {
             transport: Some(GuestTransportAssignment::new(
                 Ipv4Addr::new(100, 95, 0, 2 + (index % 200) as u8),
                 Ipv4Addr::new(100, 95, 0, 1),
-                Self::cid(index),
+                Self::cid(index)?,
                 token,
                 GuestFlowPorts::new(VsockPort::new(50_240), VsockPort::new(50_243))
-                    .expect("two distinct ports above the reserved range"),
+                    .map_err(|error| format!("flow ports: {error:?}"))?,
             )),
-        }
+        })
     }
 
-    /// Spawns `VmDriver::start` of the next allocation, declaring the workload's volume. The task
+    /// Spawn `VmDriver::start` of the next allocation, declaring the workload's volume. The task
     /// takes the workload's launch lane first, so it starts only once every earlier launch of the
     /// workload has returned or been ended.
-    fn begin(&mut self) -> Launch {
+    fn begin(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         let index = self.next;
         self.next += 1;
-        let token = LaunchToken::from_bytes([0x5a + index as u8; 16]).expect("a non-zero token");
-        let spec = self.spec(index, token);
+        let token = self.token().map_err(violation)?;
+        let spec = self.spec(index, token).map_err(violation)?;
         let driver = self.driver.clone();
         let lane = Arc::clone(&self.lane);
         let start = tokio::spawn(async move {
             let _lane = lane.lock_owned().await;
             driver.start(&spec, &crate::adapters::SimLaunchSupersession::new()).await.map(|_| ())
         });
-        Launch { index, token, start }
+        self.pending.push(Launch { index, token, start: Some(start), outcome: None });
+        if self.kind == Kind::NoDrain && index == 1 {
+            self.successor = Some(index);
+        }
+        trace.scenario("launch-begun", format!("alloc={index}"));
+        Ok(())
     }
 
-    /// Begins a launch and keeps it among the control plane's in-flight launches.
-    fn begin_tracked(&mut self) {
-        let launch = self.begin();
-        self.pending.push(launch);
-    }
-
-    /// What the rig can observe of the node: a change in it means the launches are still moving.
-    fn fingerprint(&self) -> Vec<usize> {
-        let finished = self.pending.iter().filter(|launch| launch.start.is_finished()).count();
-        vec![
-            self.recorder.creates.lock().len(),
-            self.recorder.refused_while_held.load(Ordering::SeqCst),
-            self.vmm.live_pids().len(),
-            self.vmm.vsock_device_holders().len(),
-            usize::from(self.io.parked()),
-            self.pool.volumes_created(),
-            usize::from(self.pool.ensure_parked(&workload())),
-            self.pending.len(),
-            finished,
-            self.readied.len(),
-        ]
-    }
-
-    /// Runs the launches to quiescence without real time. A step yields so every runnable task
-    /// reaches its next wait, then drains the rig runtime's single blocking thread (the launch's
-    /// `tokio::fs` calls run there, in order): the drain returns only after every earlier blocking
-    /// job completed, so a step ends in a state the schedule alone determines. The node is quiet
-    /// when the observable state held still for `QUIET_STEPS` consecutive steps; no wall-clock
-    /// time is read.
-    ///
-    /// # Panics
-    ///
-    /// When the observable state is still changing after `MAX_STEPS` steps.
-    async fn settle(&self) {
-        let mut last = self.fingerprint();
-        let mut quiet = 0;
-        for _ in 0..MAX_STEPS {
-            tokio::task::yield_now().await;
-            drop(tokio::task::spawn_blocking(|| ()).await);
-            let now = self.fingerprint();
-            if now == last {
-                quiet += 1;
-                if quiet >= QUIET_STEPS {
-                    return;
-                }
-            } else {
-                quiet = 0;
-                last = now;
+    /// A control-plane restart: every in-flight launch is gone (the process that ran them is), and
+    /// the driver is rebuilt over the same node (the same VMM processes, the same pool) and probes
+    /// the pool again.
+    async fn control_plane_restart(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        for launch in &mut self.pending {
+            if let Some(start) = launch.start.take() {
+                start.abort();
             }
         }
-        panic!("the volume launch rig did not go quiet within {MAX_STEPS} settle steps: {last:?}");
+        self.pending.clear();
+        self.lane = Arc::new(LaneMutex::new(()));
+        // Let the aborted tasks drop before the successor driver exists.
+        settle().await;
+        self.driver =
+            Self::build_driver(&self.root, &self.recorder, &self.io, &self.clock, &self.pool)
+                .await
+                .map_err(violation)?;
+        trace.scenario("control-plane-restarted", "");
+        Ok(())
     }
 
     /// The VMM process holding `cid`'s vsock device, once the launch reached `Vmm::create`.
     fn holder(&self, index: u32) -> Option<u32> {
-        self.vmm.vsock_device_holders().get(&Self::cid(index)).copied()
+        let cid = Self::cid(index).ok()?;
+        self.vmm.vsock_device_holders().get(&cid).copied()
     }
 
-    /// Plays the guest's READY for a launch whose VMM exists, so its start completes.
-    async fn play_ready(&self, index: u32, token: LaunchToken, pid: u32) -> Option<u32> {
-        let cid = Self::cid(index);
+    /// Play the guest's READY for a launch whose VMM exists, so its start completes: queue,
+    /// accept, read.
+    async fn play_ready(&self, index: u32, token: LaunchToken, pid: u32) {
+        let Ok(cid) = Self::cid(index) else { return };
         let key =
             BeaconConnKey { peer_cid: cid, peer_port: VsockPort::new(GUEST_SOURCE_PORT + index) };
         let ready = format!("READY pid=1 port=1234 launch={token}");
-        self.io.queue_connection(key, pid, &[ready.as_str()]).ok()?;
-        self.settle().await;
-        self.io.release_accept();
-        self.settle().await;
-        if !self.io.release_read(key) {
-            return None;
+        if self.io.queue_connection(key, pid, &[ready.as_str()]).is_err() {
+            return;
         }
-        self.settle().await;
-        Some(pid)
+        settle().await;
+        self.io.release_accept();
+        settle().await;
+        if self.io.release_read(key) {
+            settle().await;
+        }
     }
 
-    /// Settles, then plays READY if the launch's VMM opened its device. `None` if no VMM appears.
-    async fn complete_ready(&mut self, launch: &Launch) -> Option<u32> {
-        self.settle().await;
-        let pid = self.holder(launch.index)?;
-        self.readied.insert(launch.index);
-        self.play_ready(launch.index, launch.token, pid).await
-    }
-
-    /// Plays READY for every in-flight launch whose VMM has appeared since: a launch that waited
-    /// behind its lane or the claim reaches its VMM later, and the guest answers it then.
-    async fn ready_attached_launches(&mut self) {
+    /// The world's response to a VMM appearing: play READY for every in-flight launch whose VMM
+    /// exists, run the node to quiescence, and trace what the owners and ports did since the last
+    /// response.
+    async fn respond(&mut self, trace: &mut Trace) {
+        settle().await;
         let attached: Vec<(u32, LaunchToken, u32)> = self
             .pending
             .iter()
@@ -438,281 +806,309 @@ impl Rig {
         for (index, token, pid) in attached {
             self.readied.insert(index);
             self.play_ready(index, token, pid).await;
+            trace.scenario("guest-ready", format!("alloc={index}"));
         }
+        settle().await;
+        self.report(trace).await;
     }
 
-    /// Advances simulated time by `secs` in one-second steps, letting the launches run to their
-    /// next wait after each.
-    async fn pass(&self, secs: u64) {
-        for _ in 0..secs {
-            self.clock.tick(Duration::from_secs(1));
-            self.settle().await;
-        }
-    }
-
-    fn attachments(&self) -> Vec<Option<VolumeAttachment>> {
-        self.recorder.creates.lock().clone()
-    }
-
-    fn live(&self) -> usize {
-        self.vmm.live_pids().len()
-    }
-}
-
-/// One step of a seeded schedule.
-#[derive(Debug, Clone, Copy)]
-enum Step {
-    /// Launch the next allocation and complete its READY if it can attach.
-    Launch,
-    /// Kill the live VMM; its claim lingers until a drain.
-    Kill,
-    /// The dead holder's in-flight I/O drains (a delayed claim release).
-    Drain,
-    /// Simulated seconds pass.
-    Pass(u8),
-    /// The node reboots: every VMM is gone, the volume inactive.
-    Reboot,
-    /// The control plane restarts.
-    Restart,
-    /// The control plane crashes after the create effect of an `ensure` and before the attach.
-    CrashMidEnsure,
-    /// The next `lvm` command fails, then a launch runs into it.
-    CommandFailure,
-}
-
-fn schedule(seed: u64, salt: u64) -> Vec<Step> {
-    let mut rng = StdRng::seed_from_u64(seed ^ salt);
-    let len = rng.gen_range(4..=12);
-    (0..len)
-        .map(|_| match rng.gen_range(0..16_u8) {
-            0..=3 => Step::Launch,
-            4..=5 => Step::Kill,
-            6..=7 => Step::Drain,
-            8..=10 => Step::Pass(rng.gen_range(1..=40)),
-            11 => Step::Reboot,
-            12 => Step::Restart,
-            13 | 14 => Step::CrashMidEnsure,
-            _ => Step::CommandFailure,
-        })
-        .collect()
-}
-
-/// What a schedule left behind, for the oracles.
-struct Observed {
-    attachments: Vec<Option<VolumeAttachment>>,
-    volumes_created: usize,
-    refused_while_held: usize,
-    max_alive: usize,
-}
-
-async fn run_schedule(steps: &[Step]) -> Result<Observed, String> {
-    let mut rig = Rig::new().await?;
-    let mut max_alive = 0;
-    for step in steps {
-        match *step {
-            Step::Launch => {
-                rig.begin_tracked();
-                rig.settle().await;
-            }
-            Step::Kill => {
-                if let Some(pid) = rig.vmm.live_pids().first().copied() {
-                    rig.vmm.exit_process(pid, Some(9), None);
+    /// Trace the effects the recording double saw, the volumes the pool created and the starts
+    /// that returned, in the order the ports saw them.
+    async fn report(&mut self, trace: &mut Trace) {
+        let events: Vec<Seen> = self.recorder.events.lock().clone();
+        for seen in events.iter().skip(self.reported_events) {
+            match *seen {
+                Seen::Claim { alloc, claim } => {
+                    trace.scenario("claim-observed", format!("alloc={alloc} claim={claim}"));
+                }
+                Seen::Accepted { alloc } => {
+                    trace.scenario("vmm-create-accepted", format!("alloc={alloc}"));
+                }
+                Seen::Refused { alloc } => {
+                    trace.scenario("vmm-create-refused", format!("alloc={alloc}"));
                 }
             }
-            // A live process's `O_EXCL` open cannot be released: only a dead holder's in-flight
-            // I/O drains. Draining while a VMM is live would release a claim production cannot
-            // release, so the step has no effect then.
-            Step::Drain => {
-                if rig.vmm.live_pids().is_empty() {
-                    rig.pool.drain(&workload());
-                }
+        }
+        self.reported_events = events.len();
+        let volumes = self.pool.volumes_created();
+        if volumes > self.reported_volumes {
+            let holder = self
+                .pending
+                .iter()
+                .find(|launch| launch.outcome.is_none())
+                .map_or_else(|| "-".to_owned(), |launch| launch.index.to_string());
+            trace.scenario("ensure-created", format!("alloc={holder} volumes={volumes}"));
+            self.reported_volumes = volumes;
+        }
+        for launch in &mut self.pending {
+            if launch.outcome.is_some()
+                || !launch.start.as_ref().is_some_and(tokio::task::JoinHandle::is_finished)
+            {
+                continue;
             }
-            Step::Pass(secs) => rig.pass(u64::from(secs)).await,
-            Step::Reboot => {
-                for pid in rig.vmm.live_pids() {
-                    rig.vmm.exit_process(pid, Some(9), None);
-                }
-                rig.pool.node_reboot();
-                // A reboot takes the control plane with it.
-                rig.control_plane_restart().await?;
+            let Some(start) = launch.start.take() else { continue };
+            let outcome = start.await.map_or(Outcome::Other, |result| Outcome::of(&result));
+            launch.outcome = Some(outcome);
+            if outcome != Outcome::Ok {
+                self.failures += 1;
             }
-            Step::Restart => rig.control_plane_restart().await?,
-            Step::CrashMidEnsure => {
-                rig.pool.pause_ensure_after_create(&workload());
-                rig.begin_tracked();
-                rig.settle().await;
-                // The restart ends the parked launch together with every other in-flight one.
-                rig.control_plane_restart().await?;
-                rig.pool.resume_ensure(&workload());
-            }
-            Step::CommandFailure => {
-                rig.pool.fail_next_command();
-                rig.begin_tracked();
-                rig.settle().await;
-            }
-        }
-        rig.settle().await;
-        rig.ready_attached_launches().await;
-        max_alive = max_alive.max(rig.live());
-    }
-    for launch in rig.pending.drain(..) {
-        launch.start.abort();
-    }
-    Ok(Observed {
-        attachments: rig.attachments(),
-        volumes_created: rig.pool.volumes_created(),
-        refused_while_held: rig.recorder.refused_while_held.load(Ordering::SeqCst),
-        max_alive,
-    })
-}
-
-/// Runs `make()`'s future to completion on a runtime of its own, in its own thread: a current-thread
-/// runtime with ONE blocking thread. The launch path's `tokio::fs` calls then complete in order and
-/// [`Rig::settle`] can drain them exactly, so the outcome is a function of the seed and not of how
-/// quickly a host thread ran. The harness's runtime only awaits the result.
-async fn isolated<T, F, Fut>(make: F) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = T>,
-{
-    let (send, receive) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("volume-launch-rig".to_owned())
-        .spawn(move || {
-            let outcome = tokio::runtime::Builder::new_current_thread()
-                .max_blocking_threads(1)
-                .enable_all()
-                .build()
-                .map(|runtime| runtime.block_on(make()))
-                .map_err(|error| format!("the rig runtime builds: {error}"));
-            drop(send.send(outcome));
-        })
-        .map_err(|error| format!("the rig thread spawns: {error}"))?;
-    receive.await.map_err(|_| "the rig thread ended without a result".to_owned())?
-}
-
-fn result(name: &str, outcome: Result<(), String>) -> InvariantResult {
-    match outcome {
-        Ok(()) => InvariantResult {
-            name: name.to_owned(),
-            status: InvariantStatus::Pass,
-            tick: 3,
-            host: HOST.to_owned(),
-            cause: None,
-            trace_digest: crate::TraceDigest::unmeasured(),
-            semantic_digest: crate::TraceDigest::unmeasured(),
-            spec_trace: None,
-        },
-        Err(cause) => InvariantResult {
-            name: name.to_owned(),
-            status: InvariantStatus::Fail,
-            tick: 3,
-            host: HOST.to_owned(),
-            cause: Some(cause),
-            trace_digest: crate::TraceDigest::unmeasured(),
-            semantic_digest: crate::TraceDigest::unmeasured(),
-            spec_trace: None,
-        },
-    }
-}
-
-/// `single_writer`: a launch only creates its VMM once the claim was free, and at most one VMM is
-/// alive, for any seeded schedule.
-pub async fn evaluate_single_writer(seed: u64) -> InvariantResult {
-    let steps = schedule(seed, 0x0001);
-    let outcome = async {
-        let rig_steps = steps.clone();
-        let seen = isolated(move || async move { run_schedule(&rig_steps).await }).await??;
-        let fail = |what: &str| Err(format!("seed {seed}: {what}; schedule {steps:?}"));
-        if seen.attachments.iter().any(Option::is_none) {
-            return fail("a launch that declares a volume must hold it through its VMM");
-        }
-        if seen.max_alive > 1 {
-            return fail("two writers were alive at once");
-        }
-        if seen.refused_while_held > 0 {
-            return fail("a launch reached the VMM while the claim was held");
-        }
-        Ok(())
-    }
-    .await;
-    result(SINGLE_WRITER, outcome)
-}
-
-/// `data_survives_restart`: one volume is ever created and every launch attaches its one device,
-/// for any seeded schedule.
-pub async fn evaluate_data_survives_restart(seed: u64) -> InvariantResult {
-    let steps = schedule(seed, 0x0002);
-    let outcome = async {
-        let rig_steps = steps.clone();
-        let seen = isolated(move || async move { run_schedule(&rig_steps).await }).await??;
-        let fail = |what: &str| Err(format!("seed {seed}: {what}; schedule {steps:?}"));
-        let devices: BTreeSet<_> =
-            seen.attachments.iter().flatten().map(|a| a.device.clone()).collect();
-        if seen.attachments.iter().any(Option::is_none) {
-            return fail("every launch must attach the volume's one device");
-        }
-        if seen.volumes_created > 1 {
-            return fail("a second volume was created for the workload");
-        }
-        if !seen.attachments.is_empty() && seen.volumes_created == 0 {
-            return fail("a launch attached a volume nobody created");
-        }
-        if devices.len() > 1 {
-            return fail("launches attached different devices");
-        }
-        Ok(())
-    }
-    .await;
-    result(DATA_SURVIVES, outcome)
-}
-
-/// `no_drain_failure_charges_budget` and the `assert_eventually!` a replacement attaches: for a
-/// drain delay chosen by the seed inside the 30 s bound, the successor of a killed VMM neither
-/// fails nor creates a second VMM while the claim is held, and eventually attaches once it drains.
-pub async fn evaluate_no_drain_failure_charges_budget(seed: u64) -> InvariantResult {
-    let delay = StdRng::seed_from_u64(seed ^ 0x0003).gen_range(0..BOUND_SECS);
-    let outcome = isolated(move || async move {
-        let fail = |what: &str| Err(format!("seed {seed}: {what}; drain delay {delay} s"));
-        let mut rig = Rig::new().await?;
-        let first = rig.begin();
-        let Some(pid) = rig.complete_ready(&first).await else {
-            return fail("the first launch must reach its VMM");
-        };
-        if first.start.is_finished() && !matches!(first.start.await, Ok(Ok(()))) {
-            return fail("the first launch must start");
-        }
-        if rig.attachments().first().is_none_or(Option::is_none) {
-            return fail("the first launch must attach the volume");
-        }
-        rig.vmm.exit_process(pid, Some(9), None);
-        let second = rig.begin();
-        rig.pass(delay).await;
-        // The successor has had the chance to act before it is judged to have waited.
-        rig.settle().await;
-        if second.start.is_finished() {
-            return fail(
-                "the successor ended before the claim drained: a drain failure is charged",
+            trace.scenario(
+                "start-returned",
+                format!("alloc={} outcome={}", launch.index, outcome.as_str()),
             );
         }
-        if rig.attachments().len() != 1 {
-            return fail("the replacement must wait for the claim, not create a second VMM");
+    }
+
+    fn observed(&self) -> Observed {
+        Observed {
+            attachments: self.recorder.creates.lock().clone(),
+            volumes_created: self.pool.volumes_created(),
+            refused_while_held: self.recorder.refused_while_held.load(Ordering::SeqCst),
+            alive: self.vmm.live_pids().len(),
         }
-        rig.pool.drain(&workload());
-        rig.pass(2).await;
-        if rig.complete_ready(&second).await.is_none() {
-            return fail("the replacement must eventually attach once the claim drains");
+    }
+
+    fn successor_finished(&self) -> bool {
+        self.successor.is_some_and(|index| {
+            self.pending.iter().any(|launch| launch.index == index && launch.outcome.is_some())
+        })
+    }
+
+    /// The allocation ordinal whose VMM is process `pid`.
+    fn alloc_of(&self, pid: u32) -> Option<u32> {
+        self.vmm
+            .vsock_device_holders()
+            .into_iter()
+            .find(|(_, holder)| *holder == pid)
+            .map(|(cid, _)| alloc_ordinal(cid))
+    }
+
+    fn kill_all(&self) {
+        for pid in self.vmm.live_pids() {
+            self.vmm.exit_process(pid, Some(9), None);
         }
-        if !second.start.is_finished() {
-            return fail("the replacement's start must complete once its guest is ready");
+    }
+
+    /// Drain the dead holder's claim: a live process's `O_EXCL` open cannot be released, so the
+    /// drain has no effect while a VMM is alive.
+    fn drain(&mut self, trace: &mut Trace) {
+        if self.vmm.live_pids().is_empty() {
+            self.pool.drain(&self.workload);
+            self.drained = true;
+            trace.scenario("claim-drained", "");
+        } else {
+            trace.scenario("claim-drain-skipped", "a VMM is alive");
         }
-        match second.start.await {
-            Ok(Ok(())) => Ok(()),
-            _ => fail("no failure may be charged inside the bound"),
+    }
+}
+
+impl TimelineWorld for VolumeWorld {
+    type Row = VolumeRow;
+
+    const HOST: &'static str = HOST;
+    const HEAL_TICK: Duration = OWNER_TICK;
+    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+
+    fn op(row: &VolumeRow) -> &'static str {
+        match row {
+            VolumeRow::Launch { .. } => "launch",
+            VolumeRow::AttackConcurrentLaunch { .. } => "attack-concurrent-launch",
+            VolumeRow::RestartControlPlane { .. } => "restart-control-plane",
+            VolumeRow::FaultVmmKill { .. } => "fault-vmm-kill",
+            VolumeRow::FaultVolumeBackingDrain { .. } => "fault-volume-backing-drain",
+            VolumeRow::FaultVolumeBackingNodeReboot { .. } => "fault-volume-backing-node-reboot",
+            VolumeRow::FaultVolumeBackingPauseEnsureAfterCreate { .. } => {
+                "fault-volume-backing-pause-ensure-after-create"
+            }
+            VolumeRow::FaultVolumeBackingResumeEnsure { .. } => {
+                "fault-volume-backing-resume-ensure"
+            }
+            VolumeRow::FaultVolumeBackingFailNextCommand { .. } => {
+                "fault-volume-backing-fail-next-command"
+            }
+            VolumeRow::Heal { .. } => "heal",
         }
-    })
-    .await
-    .and_then(|inner| inner);
-    result(NO_DRAIN_FAILURE, outcome)
+    }
+
+    async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
+        for (step, owner_tick) in self.pacer.steps(delta) {
+            self.clock.tick(step);
+            trace.advance(step);
+            settle().await;
+            if owner_tick {
+                self.respond(trace).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, row: &VolumeRow, trace: &mut Trace) -> Result<(), Violation> {
+        match row {
+            VolumeRow::Launch { .. } | VolumeRow::AttackConcurrentLaunch { .. } => {
+                self.begin(trace)?;
+            }
+            VolumeRow::RestartControlPlane { .. } => self.control_plane_restart(trace).await?,
+            VolumeRow::FaultVmmKill { slot, .. } => {
+                let live = self.vmm.live_pids();
+                let victim = usize::try_from(*slot)
+                    .ok()
+                    .and_then(|slot| live.get(slot % live.len().max(1)).copied());
+                match victim {
+                    Some(pid) => {
+                        let alloc =
+                            self.alloc_of(pid).map_or_else(|| "-".to_owned(), |a| a.to_string());
+                        self.vmm.exit_process(pid, Some(9), None);
+                        trace.scenario("vmm-killed", format!("alloc={alloc}"));
+                    }
+                    None => trace.scenario("vmm-kill-skipped", "no live VMM"),
+                }
+            }
+            VolumeRow::FaultVolumeBackingDrain { .. } => self.drain(trace),
+            VolumeRow::FaultVolumeBackingNodeReboot { .. } => {
+                self.kill_all();
+                self.pool.node_reboot();
+                trace.scenario("node-rebooted", "");
+                // A reboot takes the control plane with it.
+                self.control_plane_restart(trace).await?;
+            }
+            VolumeRow::FaultVolumeBackingPauseEnsureAfterCreate { .. } => {
+                self.pool.pause_ensure_after_create(&self.workload);
+                trace.scenario("fault", "ensure paused after create");
+            }
+            VolumeRow::FaultVolumeBackingResumeEnsure { .. } => {
+                self.pool.resume_ensure(&self.workload);
+                trace.scenario("fault", "ensure resumed");
+            }
+            VolumeRow::FaultVolumeBackingFailNextCommand { .. } => {
+                self.pool.fail_next_command();
+                trace.scenario("fault", "next command fails");
+            }
+            VolumeRow::Heal { .. } => {
+                self.pool.resume_ensure(&self.workload);
+                self.drain(trace);
+            }
+        }
+        self.respond(trace).await;
+        Ok(())
+    }
+
+    async fn safety(&mut self) -> Result<(), Violation> {
+        let seen = self.observed();
+        let verdict = match self.kind {
+            Kind::SingleWriter => check_single_writer(&seen),
+            Kind::DataSurvives => check_data_survives(&seen),
+            Kind::NoDrain => {
+                check_no_drain_safety(&seen, self.drained, self.successor_finished(), self.failures)
+            }
+        };
+        verdict.map_err(violation)
+    }
+
+    async fn liveness(&mut self) -> Result<(), Violation> {
+        match self.kind {
+            Kind::SingleWriter | Kind::DataSurvives => Ok(()),
+            Kind::NoDrain => check_no_drain_liveness(&self.observed(), self.successor_finished())
+                .map_err(violation),
+        }
+    }
+
+    async fn final_state(&mut self) -> String {
+        let seen = self.observed();
+        format!(
+            "launches={} creates={} volumes={} alive={} refused={} failures={}",
+            self.next,
+            seen.attachments.len(),
+            seen.volumes_created,
+            seen.alive,
+            seen.refused_while_held,
+            self.failures
+        )
+    }
+}
+
+/// `volume-single-writer` on the timeline driver.
+pub(crate) struct VolumeSingleWriterScenario;
+
+impl TimelineScenario for VolumeSingleWriterScenario {
+    type Plan = VolumePlan;
+
+    fn plan(seed: RootSeed) -> VolumePlan {
+        plan_mixed(seed, Kind::SingleWriter)
+    }
+
+    async fn execute(plan: &VolumePlan) -> Execution {
+        let name = Kind::SingleWriter.invariant().as_canonical();
+        run_world(name, VolumeWorld::build(plan, Kind::SingleWriter), &plan.row).await
+    }
+}
+
+/// `volume-data-survives-restart` on the timeline driver.
+pub(crate) struct VolumeDataSurvivesScenario;
+
+impl TimelineScenario for VolumeDataSurvivesScenario {
+    type Plan = VolumePlan;
+
+    fn plan(seed: RootSeed) -> VolumePlan {
+        plan_mixed(seed, Kind::DataSurvives)
+    }
+
+    async fn execute(plan: &VolumePlan) -> Execution {
+        let name = Kind::DataSurvives.invariant().as_canonical();
+        run_world(name, VolumeWorld::build(plan, Kind::DataSurvives), &plan.row).await
+    }
+}
+
+/// `volume-no-drain-failure-charges-budget` on the timeline driver.
+pub(crate) struct VolumeNoDrainScenario;
+
+impl TimelineScenario for VolumeNoDrainScenario {
+    type Plan = VolumePlan;
+
+    fn plan(seed: RootSeed) -> VolumePlan {
+        plan_no_drain(seed)
+    }
+
+    async fn execute(plan: &VolumePlan) -> Execution {
+        let name = Kind::NoDrain.invariant().as_canonical();
+        run_world(name, VolumeWorld::build(plan, Kind::NoDrain), &plan.row).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(attachments: usize, volumes: usize, refused: usize, alive: usize) -> Observed {
+        Observed {
+            attachments: vec![None; 0].into_iter().chain((0..attachments).map(|_| None)).collect(),
+            volumes_created: volumes,
+            refused_while_held: refused,
+            alive,
+        }
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn two_live_writers_and_a_create_against_a_held_claim_are_refused() {
+        let mut healthy = seen(0, 0, 0, 1);
+        assert!(check_single_writer(&healthy).is_ok());
+        healthy.alive = 2;
+        assert!(check_single_writer(&healthy).is_err());
+        assert!(check_single_writer(&seen(0, 0, 1, 0)).is_err());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_second_volume_is_refused() {
+        assert!(check_data_survives(&seen(0, 1, 0, 0)).is_ok());
+        assert!(check_data_survives(&seen(0, 2, 0, 0)).is_err());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_successor_that_ends_or_creates_before_the_drain_is_refused() {
+        assert!(check_no_drain_safety(&seen(0, 0, 0, 0), false, false, 0).is_ok());
+        assert!(check_no_drain_safety(&seen(0, 0, 0, 0), false, true, 0).is_err());
+        assert!(check_no_drain_safety(&seen(0, 0, 0, 0), true, true, 1).is_err());
+    }
 }

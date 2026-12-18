@@ -1,53 +1,61 @@
-//! Gateway Application lifecycle invariants (ADR-0222; invariants
-//! `GatewayApplicationGenerationLifecycleIsSafe` and
+//! Gateway application lifecycle scenarios on the seeded timeline driver (ADR-0222, ADR-0390;
+//! invariants `GatewayApplicationGenerationLifecycleIsSafe` and
 //! `GatewayApplicationShutdownConverges`).
 //!
-//! Both evaluators drive the production owners only: Route commands through
+//! Both scenarios drive the production owners only: Route commands through
 //! `GatewayRouteCommands::routes`, restart through `UnboundGatewayBuilder` ->
-//! `GatewayBuilder::start` over the unchanged durable stores, retain/release
-//! through a real loopback connection to the bound public listener served by
-//! `SimGatewayRelay`, and shutdown through `GatewayHandle::shutdown`. The only
-//! fault is the Sim connect-probe hold/release (a driven-port fault carrying the
-//! real `ServiceFrontend`, parked at an awaited operation the gate owns: the
-//! once-per-boot connect dataplane probe for the first candidate of a boot,
-//! which the owner cannot cancel, and the identity wait for every later one;
-//! route activation does not depend on backend authentication, so the gate
-//! never reaches `authenticate`, R-65). The
-//! oracles read only the redacted `GatewayApplicationStatusRowV1`, the
-//! non-secret shutdown projections and the dataplane's live intent/receipt
-//! counts; there is no parallel owner model and no handcrafted pass.
+//! `GatewayBuilder::start` over the unchanged durable stores, retained connections through a real
+//! loopback connection to the bound public listener served by `SimGatewayRelay`, and shutdown
+//! through `GatewayHandle::shutdown`. The one driven-port fault is the Sim connect-probe hold and
+//! its release (a fault carrying the real `ServiceFrontend`, parked at an awaited operation the
+//! gate owns: the once-per-boot connect dataplane probe for the first candidate of a boot, which
+//! the owner cannot cancel, and the identity wait for every later one). The oracles read only the
+//! redacted `GatewayApplicationStatusRowV1`, the non-secret shutdown projections and the
+//! dataplane's live intent and receipt counts; there is no parallel owner model.
 //!
-//! # Addresses (R-6)
+//! # Rows
 //!
-//! Every composition owns two `127.0.0.0/8` addresses: the public bind address
-//! `127.K.x.y` and the Service frontend `127.(K+2).x.y`, where the second octet
-//! `K` is the kind (`120` generation lifecycle, `121` shutdown). The slot
-//! `x.y` is claimed atomically: `Rig::start` binds the Service frontend
-//! listener at the slot, starting from a slot mixed from the seed and the
-//! process id, and moves to the next slot on `AddrInUse`. The held listener is
-//! the claim, and the public bind address is derived from the same slot, so a
-//! composition that owns the frontend listener owns the pair; there is no
-//! probe-bind-and-drop. Parallel processes that run the same seed therefore
-//! never share an address. Neither address appears in the trace.
+//! `apply-route`, `withdraw-route`, `retain-connection`, `restart-owner`, `begin-shutdown`, the
+//! hold and release faults and `heal`. Every owner tick of the world is its response to a driver
+//! advance (feature-delta § "Timeline semantics" rule 6): one per elapsed `OWNER_TICK`, it closes
+//! the retained connections whose idle span elapsed and finishes a shutdown the world began. A
+//! restart begins the shutdown at its row and composes the successor at the owner tick that finds
+//! it finished; the planner leaves `RESTART_QUIET_MS` before the next row that needs the owner,
+//! which is longer than the restart's grace, so the successor is up by then.
 //!
-//! # The trace
+//! # The oracle
 //!
-//! A passing result carries the digest of the ordered observation trace in
-//! `InvariantResult::cause` (`ordered-trace len=N digest=0x..`): the pinned
-//! `InvariantResult` has no other field a twin-run comparison can read. A failing
-//! result carries the seed, the schedule and the offending observation.
+//! A ledger of the generations the world applied (named `g<n>` in apply order) turns each status
+//! read into pure checks (`check_sighting`, `check_shutdown_report`, `check_settled`): Staged never
+//! equals Current; a generation superseded or withdrawn before it was Current never becomes
+//! Current or Draining; a newly promoted Current is the latest applied generation and is never
+//! promoted while the connect probe is held; a retained connection keeps its generation present
+//! (Current or Draining) until its idle span elapses; a restart relists only the durable
+//! generation. Liveness, from the `heal` row: the hold is released, the retained connections have
+//! closed, the owner runs again, the latest applied generation is Current and nothing else remains
+//! Staged or Draining (a withdrawn Route leaves neither). A shutdown report carries no task,
+//! cleanup or application failure, an empty identity slot and no residual connect state, and
+//! forces no connection unless a retained connection outlived the drain.
+//!
+//! # Real I/O
+//!
+//! Three things have no sim replacement and stay real: the public listener the owner binds and the
+//! client `TcpStream` the world opens to it, the loopback listener at the Service frontend the
+//! connector reaches, and the certified-key files (mode 0600, in a `TempDir`). The socket
+//! conditions of the feature-delta apply: the world observes a socket only after the I/O-woken
+//! task ran (two settles per hop, a bounded poll for the first response), every deadline in the
+//! owner is a `Clock` sleep driven by `SimClock::tick`, and no address, port or path reaches the
+//! trace.
 
 #![allow(
     clippy::large_futures,
     clippy::too_many_lines,
     clippy::doc_markdown,
     clippy::missing_const_for_fn,
-    reason = "long owner-driving evaluators; doc comments name pinned identifiers"
+    reason = "owner-driving world; doc comments name pinned identifiers"
 )]
 
-use overdrive_core::byte_size::ByteSize;
-use overdrive_core::cpu_quantity::CpuQuantity;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::num::NonZeroU16;
@@ -58,15 +66,17 @@ use overdrive_core::SpiffeId;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
+use overdrive_core::byte_size::ByteSize;
 use overdrive_core::ca::kek::KEK_LEN;
 use overdrive_core::ca::root_key_envelope::KekId;
+use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::dataplane::{Proto, ServiceFrontend};
 use overdrive_core::eval_broker::{Evaluation, EvaluationBroker};
 use overdrive_core::gateway_identity::{GatewayIdentityDesired, GatewayIdentityEpoch};
 use overdrive_core::id::{ContentHash, NodeId, ServiceVip, WorkloadId};
 use overdrive_core::public_ingress::{
-    GatewayApplicationStatusRowV1, GatewayListenerStatus, PublicCertifiedKeyId, PublicHostname,
-    PublicRouteInput, Route, RouteGeneration, RouteId, ServiceListenerReferenceInput,
+    GatewayListenerStatus, PublicCertifiedKeyId, PublicHostname, PublicRouteInput, Route,
+    RouteGeneration, RouteId, ServiceListenerReferenceInput,
 };
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
@@ -86,11 +96,11 @@ use overdrive_gateway::runtime::GatewayLimits;
 use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
 use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
 use overdrive_store_local::LocalIntentStore;
-use rand::SeedableRng;
-use rand::rngs::StdRng;
-use rand::seq::SliceRandom as _;
+use rand::{Rng as _, RngCore as _};
+use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
+use crate::RootSeed;
 use crate::adapters::ca::SimCa;
 use crate::adapters::clock::SimClock;
 use crate::adapters::dataplane::SimDataplane;
@@ -102,25 +112,47 @@ use crate::adapters::gateway::{
 use crate::adapters::kek::SimKek;
 use crate::adapters::observation_store::SimObservationStore;
 use crate::adapters::read_ports::SimServiceVipView;
-use crate::harness::{InvariantResult, InvariantStatus};
+use crate::harness::{
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+};
+use crate::invariants::Invariant;
+use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::seed::StreamKind;
 
-const GENERATION_LIFECYCLE_NAME: &str = "gateway-application-generation-lifecycle-is-safe";
-const SHUTDOWN_CONVERGES_NAME: &str = "gateway-application-shutdown-converges";
 const HOST: &str = "gateway-node";
+/// The one public hostname the fixture certificate covers.
 const HOSTNAME: &str = "api.example.com";
 const SERVICE_PORT: u16 = 8080;
-/// Loopback address slots per case kind: 250 x 250.
+/// Loopback address slots per scenario kind: 250 x 250.
 const SLOTS: u64 = 62_500;
 const PUBLIC_PORT: u16 = 443;
-const ROUTE_ID: &str = "api-route";
-/// Real-time bound of every wait on an owner task.
-const WAIT_STEPS: u32 = 600;
-const WAIT_STEP: Duration = Duration::from_millis(5);
-/// The retained connection's keep-alive idle span on the injected clock: the
-/// script delivers the peer's close_notify this long after the first response.
-const RETAIN_SPAN: Duration = Duration::from_secs(2);
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-const CLOCK_STEP: Duration = Duration::from_millis(100);
+/// The retained connection's first response, the marker the world polls for.
+const RESPONSE_MARKER: &[u8] = b"HTTP/1.1 200";
+/// Bounded polls of the first response of a retained connection; each is one settle.
+const SERVED_POLLS: u32 = 64;
+/// The owner tick period: the world's response to a driver advance, once per elapsed period.
+const OWNER_TICK: Duration = Duration::from_millis(100);
+/// Heal ticks the liveness check may consume: the longest retained span (5 s) and the longest
+/// shutdown grace (30 s) both elapse within 40 s, so the rest of the bound is slack.
+const LIVENESS_BOUND_TICKS: u64 = 400;
+/// The grace a restart's shutdown is given.
+const RESTART_GRACE: Duration = Duration::from_secs(5);
+/// Quiet time the planner leaves after a `restart-owner` row before the next row that needs the
+/// owner: longer than `RESTART_GRACE`, so the shutdown has finished and the successor composed.
+const RESTART_QUIET_MS: u64 = 6_000;
+/// An upper bound of the drain reserve the owner keeps from a shutdown's grace; a retained
+/// connection that closes this long before the grace ends is drained, not forced.
+const DRAIN_RESERVE_BOUND: Duration = Duration::from_secs(1);
+/// Gaps between planned rows, whole milliseconds.
+const ROW_GAP_MS: std::ops::RangeInclusive<u64> = 50..=2_500;
+/// Retained connection idle spans, whole milliseconds.
+const RETAIN_SPAN_MS: std::ops::RangeInclusive<u64> = 500..=5_000;
+/// Shutdown graces, whole milliseconds.
+const SHUTDOWN_GRACE_MS: std::ops::RangeInclusive<u64> = 1_000..=30_000;
+/// Generations of the Route a lifecycle plan applies.
+const LIFECYCLE_APPLIES: std::ops::RangeInclusive<usize> = 2..=5;
+/// Generations of the Route a shutdown plan applies.
+const SHUTDOWN_APPLIES: std::ops::RangeInclusive<usize> = 1..=3;
 
 /// A throwaway self-signed leaf for `api.example.com` valid 2020..2100, minted
 /// once with rcgen; it protects nothing.
@@ -141,166 +173,482 @@ Y/HssrNGGTFXShz2cfBBiyl2kb5A5yG44hi3VVnW6Ifbwd7BoBDPtE55\n\
 -----END PRIVATE KEY-----\n";
 
 // ---------------------------------------------------------------------------
-// Pinned case shapes
+// Rows and plans
 // ---------------------------------------------------------------------------
 
-/// One owner-driving input of a case.
-pub(crate) enum GatewayApplicationSimInput {
-    ApplyRoute(Route),
-    WithdrawRoute(RouteId),
-    RetainCurrentPublicConnection,
-    ReleaseRetainedPublicConnection,
-    RestartOwner,
-    BeginShutdown,
+/// Which of the two scenarios a world runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Lifecycle,
+    Shutdown,
 }
 
-/// One driven-port fault of a case.
-pub(crate) enum GatewayApplicationSimFault {
-    /// Holds the staged gate's completion for one frontend, parked at an
-    /// awaited operation the gate owns (DG-9, R-65): inside the connect
-    /// dataplane probe for the first candidate of a boot (a wait the owner
-    /// cannot cancel), at the identity wait
-    /// (`GatewayIdentityLifecycleControl::ensure_current`) for a later one. A
-    /// driven-port fault needing no backend and no `Selected` receipt.
-    HoldConnectProbe(ServiceFrontend),
-    ReleaseConnectProbe(ServiceFrontend),
+impl Kind {
+    const fn invariant(self) -> Invariant {
+        match self {
+            Self::Lifecycle => Invariant::GatewayApplicationGenerationLifecycleIsSafe,
+            Self::Shutdown => Invariant::GatewayApplicationShutdownConverges,
+        }
+    }
+
+    /// The loopback second octet of the public bind address; the Service frontend is two above.
+    const fn address_kind(self) -> u8 {
+        match self {
+            Self::Lifecycle => 120,
+            Self::Shutdown => 121,
+        }
+    }
 }
 
-/// An ordered owner-driving case.
-///
-/// `fault_slots[i]` is the index of the input before which `faults[i]` is
-/// delivered; `inputs.len()` means after the last input. The pinned two-field
-/// shape cannot express the interleaving of faults and inputs, so this
-/// crate-private field carries it.
-pub(crate) struct GatewayApplicationInvariantCase {
-    pub(crate) inputs: Vec<GatewayApplicationSimInput>,
-    pub(crate) faults: Vec<GatewayApplicationSimFault>,
-    pub(crate) fault_slots: Vec<usize>,
+/// One row of a gateway scenario's timeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+pub(crate) enum GatewayRow {
+    /// Declare or replace the one Route. `hostname` is the one name the fixture certificate
+    /// covers.
+    ApplyRoute { at_ms: u64, route_id: String, hostname: String, path: String },
+    /// Withdraw the Route.
+    WithdrawRoute { at_ms: u64 },
+    /// Open a keep-alive connection on the Current generation that idles `retain_span_ms` of
+    /// injected time after its first response, then closes. The close is time-driven.
+    RetainConnection { at_ms: u64, retain_span_ms: u64 },
+    /// Stop the owner cleanly and compose it again over the unchanged durable stores.
+    RestartOwner { at_ms: u64 },
+    /// Begin the final shutdown with `grace_ms` of grace.
+    BeginShutdown { at_ms: u64, grace_ms: u64 },
+    /// Hold the staged gates parked at the connect probe or the identity wait.
+    FaultGatewayConnectHold { at_ms: u64 },
+    /// Release the hold.
+    FaultGatewayConnectRelease { at_ms: u64 },
+    /// The fault phase ends; any hold still open is released.
+    Heal { at_ms: u64 },
 }
 
-impl GatewayApplicationInvariantCase {
-    /// Four generations of one Route ID. The first (`late`) is held inside the
-    /// connect dataplane probe, a wait the owner cannot cancel, and superseded
-    /// by the second before the hold is released: its late completion is
-    /// delivered to its gate, which discards it, and the second becomes
-    /// Current. A connection is retained on that Current; the third
-    /// generation's gate is held at the identity wait and superseded by the
-    /// fourth (the owner cancels the third's wait, so nothing is delivered for
-    /// it); withdrawal; release of the retained connection; one restart. The
-    /// seed selects among the legal tails.
-    pub(crate) fn generation_lifecycle(seed: u64, frontend: ServiceFrontend) -> Self {
-        let route_id = route_id();
-        let mut inputs = vec![
-            GatewayApplicationSimInput::ApplyRoute(route("/v0")),
-            GatewayApplicationSimInput::ApplyRoute(route("/v1")),
-            GatewayApplicationSimInput::RetainCurrentPublicConnection,
-            GatewayApplicationSimInput::ApplyRoute(route("/v2")),
-            GatewayApplicationSimInput::ApplyRoute(route("/v3")),
-        ];
-        // The second hold is released after the fourth apply, before the tail.
-        let release_slot = inputs.len();
-        let tail = pick_tail(seed);
-        match tail {
-            Tail::WithdrawReleaseRestart => {
-                inputs.push(GatewayApplicationSimInput::WithdrawRoute(route_id));
-                inputs.push(GatewayApplicationSimInput::ReleaseRetainedPublicConnection);
-                inputs.push(GatewayApplicationSimInput::RestartOwner);
+impl Row for GatewayRow {
+    fn at_ms(&self) -> u64 {
+        match self {
+            Self::ApplyRoute { at_ms, .. }
+            | Self::WithdrawRoute { at_ms }
+            | Self::RetainConnection { at_ms, .. }
+            | Self::RestartOwner { at_ms }
+            | Self::BeginShutdown { at_ms, .. }
+            | Self::FaultGatewayConnectHold { at_ms }
+            | Self::FaultGatewayConnectRelease { at_ms }
+            | Self::Heal { at_ms } => *at_ms,
+        }
+    }
+}
+
+impl GatewayRow {
+    /// Whether the row needs the owner to be running.
+    const fn needs_owner(&self) -> bool {
+        matches!(
+            self,
+            Self::ApplyRoute { .. }
+                | Self::WithdrawRoute { .. }
+                | Self::RetainConnection { .. }
+                | Self::RestartOwner { .. }
+                | Self::BeginShutdown { .. }
+        )
+    }
+}
+
+/// A planned run: the schedule file.
+pub(crate) type GatewayPlan = TimelineFile<RunDraws, GatewayRow>;
+
+/// A row the planner places before it knows its offset.
+enum Token {
+    Apply { path: String },
+    Withdraw,
+    Retain { span_ms: u64 },
+    Restart,
+    Shutdown { grace_ms: u64 },
+    Hold,
+    Release,
+}
+
+/// A path of one to three segments drawn from `ids`.
+fn draw_path(ids: &mut rand_chacha::ChaCha8Rng) -> String {
+    use std::fmt::Write as _;
+
+    let segments = ids.gen_range(1..=3);
+    let mut path = String::new();
+    for _ in 0..segments {
+        // Writing to a `String` cannot fail.
+        let _ = write!(path, "/s{:04x}", ids.next_u32() & 0xffff);
+    }
+    path
+}
+
+/// Insert `windows` hold and release tokens into `body`: no hold opens after index `limit`, every
+/// hold is followed by at most one release, and a hold is never opened while another is open.
+fn insert_hold_windows(
+    body: &mut Vec<Token>,
+    windows: usize,
+    limit: usize,
+    schedule: &mut rand_chacha::ChaCha8Rng,
+    faults: &mut rand_chacha::ChaCha8Rng,
+) {
+    let mut cuts: Vec<usize> =
+        (0..windows * 2).map(|_| schedule.gen_range(0..=body.len())).collect();
+    cuts.sort_unstable();
+    let mut pairs = Vec::new();
+    for window in 0..windows {
+        let left_open = window + 1 == windows && !faults.gen_bool(0.8);
+        pairs.push((cuts[window * 2].min(limit), cuts[window * 2 + 1], !left_open));
+    }
+    for (opens, closes, released) in pairs.into_iter().rev() {
+        if released {
+            body.insert(closes, Token::Release);
+        }
+        body.insert(opens, Token::Hold);
+    }
+}
+
+/// Plan one of the two scenarios: a pure function of the seed (ADR-0392). Offsets and the runtime
+/// seed come from `schedule`; counts, spans and graces from `workload`; the Route's id and paths
+/// from `ids`; where the hold windows fall from `faults`.
+fn plan_gateway(seed: RootSeed, kind: Kind) -> GatewayPlan {
+    let invariant = kind.invariant();
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
+    let mut faults = seed.stream(invariant, StreamKind::Faults);
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
+
+    let route_id = format!("rt-{:08x}", ids.next_u32());
+    let applies = workload.gen_range(match kind {
+        Kind::Lifecycle => LIFECYCLE_APPLIES,
+        Kind::Shutdown => SHUTDOWN_APPLIES,
+    });
+    let mut taken = BTreeSet::new();
+    let mut body: Vec<Token> = Vec::new();
+    while taken.len() < applies {
+        let path = draw_path(&mut ids);
+        if taken.insert(path.clone()) {
+            body.push(Token::Apply { path });
+        }
+    }
+    // Owner rows other than applies land after the first apply.
+    for _ in 0..workload.gen_range(0..=2) {
+        let at = schedule.gen_range(1..=body.len());
+        body.insert(at, Token::Retain { span_ms: workload.gen_range(RETAIN_SPAN_MS) });
+    }
+    match kind {
+        Kind::Lifecycle => {
+            for _ in 0..workload.gen_range(0..=2) {
+                let at = schedule.gen_range(1..=body.len());
+                body.insert(at, Token::Restart);
             }
-            Tail::ReleaseWithdrawRestart => {
-                inputs.push(GatewayApplicationSimInput::ReleaseRetainedPublicConnection);
-                inputs.push(GatewayApplicationSimInput::WithdrawRoute(route_id));
-                inputs.push(GatewayApplicationSimInput::RestartOwner);
+            if workload.gen_bool(0.4) {
+                body.push(Token::Withdraw);
             }
-            Tail::ReleaseRestartWithdraw => {
-                inputs.push(GatewayApplicationSimInput::ReleaseRetainedPublicConnection);
-                inputs.push(GatewayApplicationSimInput::RestartOwner);
-                inputs.push(GatewayApplicationSimInput::WithdrawRoute(route_id));
+            let windows = faults.gen_range(0..=2);
+            let limit = body.len();
+            insert_hold_windows(&mut body, windows, limit, &mut schedule, &mut faults);
+        }
+        Kind::Shutdown => {
+            body.push(Token::Shutdown { grace_ms: workload.gen_range(SHUTDOWN_GRACE_MS) });
+            let windows = faults.gen_range(0..=1);
+            let limit = body.len() - 1;
+            insert_hold_windows(&mut body, windows, limit, &mut schedule, &mut faults);
+        }
+    }
+
+    let mut rows = Vec::new();
+    let mut at_ms = 0_u64;
+    for token in body {
+        let quiet = match token {
+            Token::Apply { path } => {
+                rows.push(GatewayRow::ApplyRoute {
+                    at_ms,
+                    route_id: route_id.clone(),
+                    hostname: HOSTNAME.to_owned(),
+                    path,
+                });
+                0
+            }
+            Token::Withdraw => {
+                rows.push(GatewayRow::WithdrawRoute { at_ms });
+                0
+            }
+            Token::Retain { span_ms } => {
+                rows.push(GatewayRow::RetainConnection { at_ms, retain_span_ms: span_ms });
+                0
+            }
+            Token::Restart => {
+                rows.push(GatewayRow::RestartOwner { at_ms });
+                RESTART_QUIET_MS
+            }
+            Token::Shutdown { grace_ms } => {
+                rows.push(GatewayRow::BeginShutdown { at_ms, grace_ms });
+                0
+            }
+            Token::Hold => {
+                rows.push(GatewayRow::FaultGatewayConnectHold { at_ms });
+                0
+            }
+            Token::Release => {
+                rows.push(GatewayRow::FaultGatewayConnectRelease { at_ms });
+                0
+            }
+        };
+        at_ms += quiet + schedule.gen_range(ROW_GAP_MS);
+    }
+    rows.push(GatewayRow::Heal { at_ms });
+    TimelineFile::planned(invariant, seed, draws, rows)
+}
+
+// ---------------------------------------------------------------------------
+// The ledger and the oracle
+// ---------------------------------------------------------------------------
+
+/// One status read, with each generation named by its apply ordinal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Sighting {
+    listener_bound: bool,
+    staged: Option<u32>,
+    current: Option<u32>,
+    draining: Vec<u32>,
+    /// The Staged and Current application generations are the same.
+    staged_is_current: bool,
+    unavailable: Option<String>,
+    connect: String,
+}
+
+/// What the world knows about the generations it applied.
+#[derive(Debug, Default)]
+struct Ledger {
+    /// Apply ordinals in apply order, by route generation.
+    ordinals: BTreeMap<RouteGeneration, u32>,
+    /// The Route path of each ordinal.
+    paths: BTreeMap<u32, String>,
+    /// The latest applied generation; `None` before the first apply and after a withdrawal.
+    latest: Option<u32>,
+    /// Generations observed Current at some read.
+    ever_current: BTreeSet<u32>,
+    /// Generations superseded, withdrawn or left behind by a restart before they were Current.
+    never_promotable: BTreeSet<u32>,
+    /// The Current of the last read.
+    prev_current: Option<u32>,
+    /// The connect probe hold is armed.
+    hold_open: bool,
+}
+
+impl Ledger {
+    /// A new generation is applied: every generation that was not yet Current is superseded.
+    fn applied(&mut self, generation: RouteGeneration, path: &str) -> u32 {
+        self.supersede_unpromoted();
+        let next = u32::try_from(self.ordinals.len() + 1).unwrap_or(u32::MAX);
+        let ordinal = *self.ordinals.entry(generation).or_insert(next);
+        self.paths.insert(ordinal, path.to_owned());
+        self.latest = Some(ordinal);
+        ordinal
+    }
+
+    fn withdrawn(&mut self) {
+        self.supersede_unpromoted();
+        self.latest = None;
+    }
+
+    /// The owner is composed again: only the durable generation is relisted.
+    fn restarted(&mut self) {
+        for ordinal in self.ordinals.values() {
+            if Some(*ordinal) != self.latest && !self.ever_current.contains(ordinal) {
+                self.never_promotable.insert(*ordinal);
             }
         }
+        self.prev_current = None;
+    }
+
+    fn supersede_unpromoted(&mut self) {
+        for ordinal in self.ordinals.values() {
+            if !self.ever_current.contains(ordinal) {
+                self.never_promotable.insert(*ordinal);
+            }
+        }
+    }
+
+    /// Record what a read showed.
+    fn saw(&mut self, sighting: &Sighting) {
+        self.ever_current.extend(sighting.current);
+        self.prev_current = sighting.current;
+    }
+
+    fn ordinal_of(&self, generation: RouteGeneration) -> Option<u32> {
+        self.ordinals.get(&generation).copied()
+    }
+}
+
+/// What a read is checked against.
+struct Facts<'a> {
+    ledger: &'a Ledger,
+    /// Generations of the retained connections still open at the read.
+    open_retained: &'a [u32],
+    shutdown_in_progress: bool,
+}
+
+/// The safety oracle: every property holds at every read, whatever the interleaving of rows.
+fn check_sighting(sighting: &Sighting, facts: &Facts<'_>) -> Result<(), String> {
+    let ledger = facts.ledger;
+    if sighting.staged_is_current {
+        return Err("Staged equals Current".to_owned());
+    }
+    if let Some(staged) = sighting.staged
+        && Some(staged) != ledger.latest
+    {
+        return Err(format!("g{staged} is Staged but is not the latest applied generation"));
+    }
+    if let Some(current) = sighting.current
+        && Some(current) != ledger.prev_current
+    {
+        if ledger.never_promotable.contains(&current) {
+            return Err(format!(
+                "g{current}, superseded or withdrawn before it was Current, became Current"
+            ));
+        }
+        if Some(current) != ledger.latest {
+            return Err(format!(
+                "g{current} was promoted but is not the latest applied generation"
+            ));
+        }
+        if ledger.hold_open {
+            return Err(format!("g{current} was promoted while the connect probe was held"));
+        }
+    }
+    if let Some(draining) = sighting.draining.iter().find(|g| !ledger.ever_current.contains(g)) {
+        return Err(format!("g{draining} is Draining but was never Current"));
+    }
+    if !facts.shutdown_in_progress
+        && let Some(lost) = facts.open_retained.iter().find(|generation| {
+            sighting.staged != Some(**generation)
+                && sighting.current != Some(**generation)
+                && !sighting.draining.contains(generation)
+        })
+    {
+        return Err(format!("g{lost} retired before its retained connection closed"));
+    }
+    Ok(())
+}
+
+/// The liveness oracle, from the `heal` row: everything the faults and the clock held back has
+/// resolved.
+fn check_settled(
+    sighting: &Sighting,
+    facts: &Facts<'_>,
+    owner_running: bool,
+    shut_down: bool,
+) -> Result<(), String> {
+    if !facts.open_retained.is_empty() {
+        return Err(format!("{} retained connection(s) still open", facts.open_retained.len()));
+    }
+    if !shut_down && !owner_running {
+        return Err("the owner has not been composed again".to_owned());
+    }
+    if shut_down && sighting.listener_bound {
+        return Err("the listener is still bound after shutdown".to_owned());
+    }
+    if sighting.staged.is_some() {
+        return Err("a generation is still Staged".to_owned());
+    }
+    if !sighting.draining.is_empty() {
+        return Err(format!("{} generation(s) still Draining", sighting.draining.len()));
+    }
+    let expected = if shut_down { None } else { facts.ledger.latest };
+    if sighting.current != expected {
+        return Err(format!(
+            "Current is {} where {} was expected",
+            render_ordinal(sighting.current),
+            render_ordinal(expected)
+        ));
+    }
+    Ok(())
+}
+
+/// The non-secret fields of a shutdown report the oracle reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShutdownFacts {
+    forced_connections: u32,
+    task_failures: usize,
+    cleanup_failures: usize,
+    application_errors: usize,
+    identity_empty: bool,
+    residual_connect: bool,
+}
+
+impl ShutdownFacts {
+    fn of(report: &GatewayShutdownReport) -> Self {
         Self {
-            inputs,
-            faults: vec![
-                GatewayApplicationSimFault::HoldConnectProbe(frontend),
-                GatewayApplicationSimFault::ReleaseConnectProbe(frontend),
-                GatewayApplicationSimFault::HoldConnectProbe(frontend),
-                GatewayApplicationSimFault::ReleaseConnectProbe(frontend),
-            ],
-            // Hold before the first apply (index 0), release after the second
-            // (before the retained connection); hold before the third apply
-            // (index 3), release after the fourth.
-            fault_slots: vec![0, 2, 3, release_slot],
+            forced_connections: report.forced_connections,
+            task_failures: report.task_failures.len(),
+            cleanup_failures: report.cleanup_failures.len(),
+            application_errors: report.application_errors.len(),
+            identity_empty: report.identity_empty,
+            residual_connect: report.residual_connect.is_some(),
         }
     }
 
-    /// One Current retained connection and one Staged generation whose probe is
-    /// held; the stale-probe release, the connection release and the shutdown
-    /// begin are permuted by the seed.
-    pub(crate) fn shutdown(seed: u64, frontend: ServiceFrontend) -> Self {
-        let mut inputs = vec![
-            GatewayApplicationSimInput::ApplyRoute(route("/v1")),
-            GatewayApplicationSimInput::RetainCurrentPublicConnection,
-            GatewayApplicationSimInput::ApplyRoute(route("/v2")),
-        ];
-        let base = inputs.len();
-        // Items to permute: 0 = release probe (a fault), 1 = release connection,
-        // 2 = begin shutdown.
-        let mut order = [0_u8, 1, 2];
-        order.shuffle(&mut StdRng::seed_from_u64(seed));
-        let mut faults = vec![GatewayApplicationSimFault::HoldConnectProbe(frontend)];
-        let mut fault_slots = vec![2];
-        for item in order {
-            match item {
-                0 => {
-                    faults.push(GatewayApplicationSimFault::ReleaseConnectProbe(frontend));
-                    fault_slots.push(inputs.len());
-                }
-                1 => inputs.push(GatewayApplicationSimInput::ReleaseRetainedPublicConnection),
-                _ => inputs.push(GatewayApplicationSimInput::BeginShutdown),
-            }
-        }
-        debug_assert!(inputs.len() >= base);
-        Self { inputs, faults, fault_slots }
+    fn render(&self) -> String {
+        format!(
+            "clean={} forced={} identity_empty={} residual={}",
+            self.forced_connections == 0
+                && self.task_failures == 0
+                && self.cleanup_failures == 0
+                && self.application_errors == 0
+                && self.identity_empty
+                && !self.residual_connect,
+            self.forced_connections,
+            self.identity_empty,
+            self.residual_connect
+        )
     }
 }
 
-#[derive(Clone, Copy)]
-enum Tail {
-    WithdrawReleaseRestart,
-    ReleaseWithdrawRestart,
-    ReleaseRestartWithdraw,
-}
-
-fn pick_tail(seed: u64) -> Tail {
-    use rand::Rng as _;
-    match StdRng::seed_from_u64(seed).gen_range(0..3_u8) {
-        0 => Tail::WithdrawReleaseRestart,
-        1 => Tail::ReleaseWithdrawRestart,
-        _ => Tail::ReleaseRestartWithdraw,
+/// A shutdown finishes with no failure of any task, cleanup or application command, an empty
+/// identity slot and no residual connect state; it forces no connection unless a retained
+/// connection was still open at the drain deadline.
+fn check_shutdown_report(
+    facts: &ShutdownFacts,
+    drain_deadline_ns: u64,
+    open_retained_close_ns: &[u64],
+) -> Result<(), String> {
+    if facts.task_failures + facts.cleanup_failures + facts.application_errors > 0 {
+        return Err(format!("the shutdown report is not clean: {}", facts.render()));
     }
+    if !facts.identity_empty {
+        return Err("the gateway identity slot was not empty after shutdown".to_owned());
+    }
+    if facts.residual_connect {
+        return Err("residual connect state after shutdown".to_owned());
+    }
+    let outlived = open_retained_close_ns.iter().any(|close| *close > drain_deadline_ns);
+    if facts.forced_connections > 0 && !outlived {
+        return Err(format!(
+            "{} connection(s) were forced though every retained connection closed before the \
+             drain deadline",
+            facts.forced_connections
+        ));
+    }
+    Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Route and Service builders
-// ---------------------------------------------------------------------------
-
-fn route_id() -> RouteId {
-    RouteId::new(ROUTE_ID).unwrap_or_else(|_| unreachable!("fixed Route ID is valid"))
+fn render_ordinal(ordinal: Option<u32>) -> String {
+    ordinal.map_or_else(|| "-".to_owned(), |ordinal| format!("g{ordinal}"))
 }
 
-fn route(path: &str) -> Route {
-    Route::from_submit(PublicRouteInput {
-        id: ROUTE_ID.to_owned(),
-        hostname: HOSTNAME.to_owned(),
-        path: path.to_owned(),
-        path_match: "segment_prefix".to_owned(),
-        certified_key: "api-origin".to_owned(),
-        target: ServiceListenerReferenceInput {
-            service: "api".to_owned(),
-            port: SERVICE_PORT,
-            protocol: "tcp".to_owned(),
-        },
-    })
-    .unwrap_or_else(|error| unreachable!("fixed Route input is valid: {error}"))
+fn render_sighting(sighting: &Sighting, counts: (Option<u32>, Option<u32>)) -> String {
+    format!(
+        "listener={} staged={} current={} draining=[{}] unavailable={} connect={} intents={:?} \
+         receipts={:?}",
+        if sighting.listener_bound { "bound" } else { "unbound" },
+        render_ordinal(sighting.staged),
+        render_ordinal(sighting.current),
+        sighting.draining.iter().map(|g| format!("g{g}")).collect::<Vec<_>>().join(","),
+        sighting.unavailable.as_deref().unwrap_or("-"),
+        sighting.connect,
+        counts.0,
+        counts.1,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -314,7 +662,7 @@ struct Addresses {
 }
 
 impl Addresses {
-    /// The address pair of `slot` for a case of `kind`.
+    /// The address pair of `slot` for a scenario of `kind`.
     fn at(kind: u8, slot: u64) -> Self {
         let third = u8::try_from(slot / 250).unwrap_or(0);
         let fourth = u8::try_from(slot % 250).unwrap_or(0) + 1;
@@ -325,15 +673,13 @@ impl Addresses {
     }
 }
 
-/// Claim a distinct address pair for one case of `kind` by binding the Service
-/// frontend listener at the first free slot.
+/// Claim a distinct address pair for one scenario of `kind` by binding the Service frontend
+/// listener at the first free slot.
 ///
-/// The addresses are process-private state: nothing in the trace renders them
-/// (the status shows only `bound`). The search starts from a slot mixed from
-/// the seed and the process id, so concurrent processes that run the same or
-/// neighbouring seeds land apart without touching the seed-determined trace.
-/// The bind is the claim: `AddrInUse` moves to the next slot, any other error
-/// is returned.
+/// The addresses are process-private state: nothing in the trace renders them. The search starts
+/// from a slot mixed from the seed and the process id, so concurrent processes that run the same
+/// or neighbouring seeds land apart without touching the seed-determined trace. The bind is the
+/// claim: `AddrInUse` moves to the next slot, any other error is returned.
 fn claim_addresses(kind: u8, seed: u64) -> Result<(Addresses, std::net::TcpListener), String> {
     let mixed = (seed ^ (u64::from(std::process::id()) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
     let start = (mixed >> 16) % SLOTS;
@@ -343,18 +689,14 @@ fn claim_addresses(kind: u8, seed: u64) -> Result<(Addresses, std::net::TcpListe
             Ok(listener) => return Ok((addresses, listener)),
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {}
             Err(error) => {
-                return Err(format!(
-                    "Service frontend listener {}:{SERVICE_PORT}: {error}",
-                    addresses.vip
-                ));
+                return Err(format!("Service frontend listener: {}", error.kind()));
             }
         }
     }
-    Err("no free loopback address pair for the case".to_owned())
+    Err("no free loopback address pair for the scenario".to_owned())
 }
 
-/// The durable stores and Sim ports one composition is built from; they
-/// outlive a restart.
+/// The durable stores and Sim ports one composition is built from; they outlive a restart.
 struct Ports {
     chain_path: std::path::PathBuf,
     key_path: std::path::PathBuf,
@@ -368,268 +710,50 @@ struct Ports {
     relay: Arc<SimGatewayRelay>,
     identity: Arc<SimGatewayIdentityActionTarget>,
     backend_identity: SpiffeId,
-    seed: u64,
-}
-
-struct Rig {
-    _dir: TempDir,
-    ports: Ports,
-    _frontend_listener: std::net::TcpListener,
-    routes: GatewayRouteCommands,
-    status: GatewayStatusReads,
-    handle: Option<GatewayHandle>,
-    retained: Option<TcpStream>,
-    shutdown: Option<tokio::task::JoinHandle<GatewayShutdownReport>>,
-}
-
-/// Poll `ready` every `WAIT_STEP` of real time, at most `WAIT_STEPS` times.
-async fn poll_until(mut ready: impl FnMut() -> bool) -> bool {
-    for _ in 0..WAIT_STEPS {
-        if ready() {
-            return true;
-        }
-        tokio::time::sleep(WAIT_STEP).await;
-    }
-    false
+    entropy_seed: u64,
 }
 
 fn node_id() -> Result<NodeId, String> {
     NodeId::new(HOST).map_err(|error| format!("node ID: {error}"))
 }
 
-impl Rig {
-    async fn start(seed: u64, kind: u8) -> Result<Self, String> {
-        let (addresses, listener) = claim_addresses(kind, seed)?;
-        let dir = tempfile::tempdir().map_err(|error| format!("tempdir: {error}"))?;
-        let chain_path = dir.path().join("api-origin-chain.pem");
-        let key_path = dir.path().join("api-origin-key.pem");
-        write_private(&chain_path, FIXTURE_CHAIN_PEM, 0o644)?;
-        write_private(&key_path, FIXTURE_KEY_PEM, 0o600)?;
-        let clock = Arc::new(SimClock::new());
-        let intent = Arc::new(
-            LocalIntentStore::open(dir.path().join("intent.redb"))
-                .map_err(|error| format!("intent store: {error}"))?,
-        );
-        let node = node_id()?;
-        let observations = Arc::new(SimObservationStore::single_peer(node.clone()));
-        let vip_view = persist_api_service(&intent, addresses.vip).await?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|error| format!("nonblocking frontend listener: {error}"))?;
-        let frontend = ServiceFrontend::new(
-            ServiceVip::new(addresses.vip.into()).map_err(|error| format!("VIP: {error}"))?,
-            NonZeroU16::new(SERVICE_PORT).ok_or("service port is nonzero")?,
-            Proto::Tcp,
-        )
-        .map_err(|error| format!("frontend: {error}"))?;
+fn frontend_for(addresses: Addresses) -> Result<ServiceFrontend, String> {
+    ServiceFrontend::new(
+        ServiceVip::new(addresses.vip.into()).map_err(|error| format!("VIP: {error}"))?,
+        NonZeroU16::new(SERVICE_PORT).ok_or("service port is nonzero")?,
+        Proto::Tcp,
+    )
+    .map_err(|error| format!("frontend: {error}"))
+}
 
-        let workload = WorkloadId::new("api").map_err(|error| format!("workload ID: {error}"))?;
-        let backend_identity = SpiffeId::for_workload(&workload);
-        let dataplane = Arc::new(SimDataplane::new());
-        dataplane
-            .update_service(
-                frontend,
-                vec![Backend {
-                    workload_identity: backend_identity.clone(),
-                    addr: std::net::SocketAddr::from((addresses.vip, SERVICE_PORT)),
-                    weight: 1,
-                    healthy: true,
-                }],
-            )
-            .await
-            .map_err(|error| format!("program the Service: {error}"))?;
-        let connect = Arc::new(SimGatewayConnectDataplane::new(dataplane));
-        let hold = connect.connect_hold();
-        let relay = Arc::new(SimGatewayRelay::new(clock.clone()));
-
-        let identity = fresh_identity(&clock, seed)?;
-        let ports = Ports {
-            chain_path,
-            key_path,
-            addresses,
-            clock,
-            intent,
-            observations,
-            vip_view,
-            connect,
-            hold,
-            relay,
-            identity,
-            backend_identity,
-            seed,
-        };
-        let (handle, routes, status) = compose(&ports).await?;
-        Ok(Self {
-            _dir: dir,
-            ports,
-            _frontend_listener: listener,
-            routes,
-            status,
-            handle: Some(handle),
-            retained: None,
-            shutdown: None,
-        })
-    }
-
-    async fn status(&self) -> Result<Option<GatewayApplicationStatusRowV1>, String> {
-        self.status
-            .application_status()
-            .await
-            .map_err(|error| format!("application status read: {error}"))
-    }
-
-    async fn wait_status(
-        &self,
-        what: &str,
-        predicate: impl Fn(&GatewayApplicationStatusRowV1) -> bool,
-    ) -> Result<GatewayApplicationStatusRowV1, String> {
-        let mut last = None;
-        for _ in 0..WAIT_STEPS {
-            if let Some(row) = self.status().await? {
-                if predicate(&row) {
-                    return Ok(row);
-                }
-                last = Some(row);
-            }
-            tokio::time::sleep(WAIT_STEP).await;
-        }
-        Err(format!("timed out waiting for {what}; last status {}", render_row(last.as_ref())))
-    }
-
-    /// Wait until the connect path holds no intent and no receipt: every probe
-    /// has completed and its cleanup has run.
-    async fn wait_connect_idle(&self) -> Result<(), String> {
-        if poll_until(|| self.live_counts() == (Some(0), Some(0))).await {
-            return Ok(());
-        }
-        Err(format!("the connect path never went idle; counts {:?}", self.live_counts()))
-    }
-
-    /// Wait until exactly `gates` staged gates are parked at the identity wait
-    /// and the connect path holds no intent and no receipt: a parked gate has
-    /// not reached the connector probe, so it has opened nothing. Both reads
-    /// are of settled state: each parked gate's task is blocked on the hold
-    /// until released, so nothing further moves until the next action.
-    async fn wait_gates_parked(&self, gates: u32) -> Result<(), String> {
-        let hold = &self.ports.hold;
-        let settled = (Some(0), Some(0));
-        let parked = usize::try_from(gates).unwrap_or(usize::MAX);
-        if poll_until(|| hold.held_entries() == parked && self.live_counts() == settled).await {
-            return Ok(());
-        }
-        Err(format!(
-            "the gate hold did not settle: expected {gates} parked with counts \
-             {settled:?}, found {} parked with counts {:?}",
-            hold.held_entries(),
-            self.live_counts()
-        ))
-    }
-
-    fn live_counts(&self) -> (Option<u32>, Option<u32>) {
-        (
-            self.ports.connect.live_intent_count().ok(),
-            self.ports
-                .connect
-                .live_receipts()
-                .ok()
-                .and_then(|receipts| u32::try_from(receipts.len()).ok()),
-        )
-    }
-
-    /// Open one real client connection to the public listener, scripted as a
-    /// keep-alive connection that serves one response and idles until
-    /// `RETAIN_SPAN` of injected time passes.
-    async fn retain_connection(&mut self) -> Result<(), String> {
-        let first = self.ports.relay.leg_transcripts().len();
-        self.ports.relay.script_public_connection(PublicLegScript {
-            sni: PublicHostname::new(HOSTNAME).map_err(|error| format!("SNI: {error}"))?,
-            inbound: LegScript::new()
-                .octets(b"GET /v1/retained HTTP/1.1\r\nHost: api.example.com\r\n\r\n".to_vec())
-                .quiet(RETAIN_SPAN)
-                .close_notify(),
-        });
-        self.ports.relay.script_upstream_leg(
-            LegScript::new().octets(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none".to_vec()),
-        );
-        let client = TcpStream::connect(SocketAddrV4::new(self.ports.addresses.bind, PUBLIC_PORT))
-            .map_err(|error| format!("connect to the public listener: {error}"))?;
-        self.retained = Some(client);
-        let relay = &self.ports.relay;
-        let served = poll_until(|| {
-            relay
-                .leg_transcripts()
-                .iter()
-                .skip(first)
-                .any(|leg| leg.written.windows(12).any(|window| window == b"HTTP/1.1 200"))
-        })
-        .await;
-        if served {
-            return Ok(());
-        }
-        Err("the retained connection never served its first response".to_owned())
-    }
-
-    /// Release the retained connection: its idle span elapses on the injected
-    /// clock, the peer's close_notify arrives and the connection closes.
-    async fn release_retained(&mut self) -> Result<(), String> {
-        self.ports.clock.tick(RETAIN_SPAN);
-        if poll_until(|| self.ports.relay.live_leg_count() == 0).await {
-            self.retained = None;
-            return Ok(());
-        }
-        Err("the retained connection never closed after its idle span".to_owned())
-    }
-
-    fn begin_shutdown(&mut self) -> Result<(), String> {
-        let handle = self.handle.take().ok_or("the gateway is not running")?;
-        self.shutdown = Some(tokio::spawn(handle.shutdown(SHUTDOWN_GRACE)));
-        Ok(())
-    }
-
-    async fn finish_shutdown(&mut self) -> Result<GatewayShutdownReport, String> {
-        let task = self.shutdown.take().ok_or("shutdown was never begun")?;
-        for _ in 0..(WAIT_STEPS * 4) {
-            if task.is_finished() {
-                return task.await.map_err(|error| format!("shutdown task: {error}"));
-            }
-            self.ports.clock.tick(CLOCK_STEP);
-            tokio::time::sleep(Duration::from_millis(2)).await;
-        }
-        task.abort();
-        Err("shutdown did not finish within the grace".to_owned())
-    }
-
-    /// Restart: stop the running owner cleanly, then compose again over the
-    /// unchanged durable stores.
-    async fn restart(&mut self) -> Result<(), String> {
-        self.begin_shutdown()?;
-        let report = self.finish_shutdown().await?;
-        if !report.is_clean() {
-            return Err(format!("restart's shutdown was not clean: {report:?}"));
-        }
-        // The gateway identity is volatile: the clean stop cleared it, and the
-        // node's SVID issuance supplies a fresh one for the restarted owner.
-        self.ports.identity = fresh_identity(&self.ports.clock, self.ports.seed)?;
-        let (handle, routes, status) = compose(&self.ports).await?;
-        self.routes = routes;
-        self.status = status;
-        self.handle = Some(handle);
-        Ok(())
-    }
+fn build_route(route_id: &str, hostname: &str, path: &str) -> Result<Route, String> {
+    Route::from_submit(PublicRouteInput {
+        id: route_id.to_owned(),
+        hostname: hostname.to_owned(),
+        path: path.to_owned(),
+        path_match: "segment_prefix".to_owned(),
+        certified_key: "api-origin".to_owned(),
+        target: ServiceListenerReferenceInput {
+            service: "api".to_owned(),
+            port: SERVICE_PORT,
+            protocol: "tcp".to_owned(),
+        },
+    })
+    .map_err(|error| format!("Route input: {error}"))
 }
 
 /// A gateway identity slot holding a freshly issued, audited SVID at the first
 /// epoch.
 fn fresh_identity(
     clock: &Arc<SimClock>,
-    seed: u64,
+    entropy_seed: u64,
 ) -> Result<Arc<SimGatewayIdentityActionTarget>, String> {
     let node = node_id()?;
     let identity = Arc::new(SimGatewayIdentityActionTarget::new(GatewayIdentityDesired {
         epoch: GatewayIdentityEpoch::first(),
         spiffe_id: Some(SpiffeId::for_gateway(&node)),
     }));
-    let ca = SimCa::new(Arc::new(SimEntropy::new(seed)));
+    let ca = SimCa::new(Arc::new(SimEntropy::new(entropy_seed)));
     let now = clock.unix_now();
     let material = ca
         .issue_svid(&SvidRequest::new(
@@ -743,558 +867,674 @@ async fn persist_api_service(
     )]))))
 }
 
-// ---------------------------------------------------------------------------
-// Trace and rendering
-// ---------------------------------------------------------------------------
-
-fn short(generation: &dyn std::fmt::Debug) -> String {
-    let rendered = format!("{generation:?}");
-    rendered.chars().filter(char::is_ascii_hexdigit).take(8).collect()
+/// One retained connection: the client end, the generation it pins and when its idle span ends.
+struct Retained {
+    client: TcpStream,
+    generation: u32,
+    close_at_ns: u64,
+    closed: bool,
 }
 
-fn render_row(row: Option<&GatewayApplicationStatusRowV1>) -> String {
-    let Some(row) = row else {
-        return "no-row".to_owned();
-    };
-    let one = |generation: &overdrive_core::public_ingress::GatewayApplicationGenerationStatus| {
-        format!(
-            "{}:{}",
-            short(&generation.application_generation),
-            short(&generation.route_generation)
-        )
-    };
-    let listener = match row.listener {
-        GatewayListenerStatus::Unbound => "unbound".to_owned(),
-        GatewayListenerStatus::Bound { .. } => "bound".to_owned(),
-    };
-    format!(
-        "listener={listener} staged={} current={} draining=[{}] unavailable={:?} connect={:?}",
-        row.staged.as_ref().map_or_else(|| "-".to_owned(), one),
-        row.current.as_ref().map_or_else(|| "-".to_owned(), one),
-        row.draining.iter().map(one).collect::<Vec<_>>().join(","),
-        row.unavailable,
-        row.connect_path,
-    )
+/// Why the world began a shutdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Restart,
+    Final,
 }
 
-/// FNV-1a over the rendered trace.
-fn digest(lines: &[String]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in lines.iter().flat_map(|line| line.bytes().chain(std::iter::once(b'\n'))) {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
+/// A shutdown the world began and has not yet seen finish.
+struct InFlight {
+    task: tokio::task::JoinHandle<GatewayShutdownReport>,
+    purpose: Purpose,
+    drain_deadline_ns: u64,
+    open_close_ns: Vec<u64>,
 }
 
-fn verdict(name: &str, seed: u64, outcome: Result<Vec<String>, String>) -> InvariantResult {
-    match outcome {
-        Ok(trace) => InvariantResult {
-            name: name.to_owned(),
-            status: InvariantStatus::Pass,
-            tick: u64::try_from(trace.len()).unwrap_or(u64::MAX),
-            host: HOST.to_owned(),
-            cause: Some(format!(
-                "ordered-trace len={} digest={:#018x}",
-                trace.len(),
-                digest(&trace)
-            )),
-            trace_digest: crate::TraceDigest::unmeasured(),
-            semantic_digest: crate::TraceDigest::unmeasured(),
-            spec_trace: None,
-        },
-        Err(cause) => InvariantResult {
-            name: name.to_owned(),
-            status: InvariantStatus::Fail,
-            tick: 0,
-            host: HOST.to_owned(),
-            cause: Some(format!("seed={seed}: {cause}")),
-            trace_digest: crate::TraceDigest::unmeasured(),
-            semantic_digest: crate::TraceDigest::unmeasured(),
-            spec_trace: None,
-        },
-    }
+struct GatewayWorld {
+    kind: Kind,
+    ports: Ports,
+    _dir: TempDir,
+    _frontend_listener: std::net::TcpListener,
+    routes: GatewayRouteCommands,
+    status: GatewayStatusReads,
+    handle: Option<GatewayHandle>,
+    shutdown: Option<InFlight>,
+    retained: Vec<Retained>,
+    pacer: TickPacer,
+    now_ns: u64,
+    ledger: Ledger,
+    /// The id of the one Route the plan applies.
+    route_id: Option<String>,
+    /// The final shutdown's report, once it finished.
+    report: Option<ShutdownFacts>,
 }
 
-/// What the oracle has learned about the three generations by name.
-#[derive(Default)]
-struct Generations {
-    /// The superseded generation whose gate parks inside the connect probe
-    /// (lifecycle case only).
-    late: Option<RouteGeneration>,
-    first: Option<RouteGeneration>,
-    second: Option<RouteGeneration>,
-    third: Option<RouteGeneration>,
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
 }
 
-struct Observer {
-    trace: Vec<String>,
-    generations: Generations,
-    /// Shutdown is running concurrently with the case: a snapshot taken now
-    /// depends on how far the shutdown task has progressed, so the trace
-    /// records the label only and the universal checks still run.
-    shutdown_in_progress: bool,
-    /// The connect probe hold is armed for the frontend.
-    probe_held: bool,
-    /// Gates parked at the identity wait since the hold was armed, proven parked
-    /// (quiescent live counts) before the next action. The owner cancels a
-    /// superseded gate's wait, so at most the live staged gate stays parked.
-    held_gates: u32,
+fn nanos(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-impl Observer {
-    const fn new() -> Self {
-        Self {
-            trace: Vec::new(),
-            generations: Generations { late: None, first: None, second: None, third: None },
-            shutdown_in_progress: false,
-            probe_held: false,
-            held_gates: 0,
-        }
+impl GatewayWorld {
+    async fn build(plan: &GatewayPlan, kind: Kind) -> Result<Self, Violation> {
+        Self::start(plan, kind).await.map_err(violation)
     }
 
-    /// Record one observation and apply the universal checks.
-    async fn observe(
-        &mut self,
-        rig: &Rig,
-        label: &str,
-    ) -> Result<Option<GatewayApplicationStatusRowV1>, String> {
-        let row = rig.status().await?;
-        let (intents, receipts) = rig.live_counts();
-        let line = format!(
-            "{label}: {} intents={intents:?} receipts={receipts:?}",
-            render_row(row.as_ref())
+    async fn start(plan: &GatewayPlan, kind: Kind) -> Result<Self, String> {
+        let (addresses, listener) = claim_addresses(kind.address_kind(), plan.draws.ids_seed)?;
+        let dir = tempfile::tempdir().map_err(|error| format!("tempdir: {}", error.kind()))?;
+        let chain_path = dir.path().join("api-origin-chain.pem");
+        let key_path = dir.path().join("api-origin-key.pem");
+        write_private(&chain_path, FIXTURE_CHAIN_PEM, 0o644)?;
+        write_private(&key_path, FIXTURE_KEY_PEM, 0o600)?;
+        let clock = Arc::new(SimClock::new());
+        let intent = Arc::new(
+            LocalIntentStore::open_in_memory().map_err(|error| format!("intent store: {error}"))?,
         );
-        if self.shutdown_in_progress {
-            self.trace.push(format!("{label}: shutdown in progress"));
-        } else {
-            self.trace.push(line.clone());
-        }
-        if let Some(row) = &row {
-            if let (Some(staged), Some(current)) = (&row.staged, &row.current)
-                && staged.application_generation == current.application_generation
-            {
-                return Err(format!("Staged equals Current ({line})"));
-            }
-            // The second generation is superseded once the third exists; until
-            // then its probe is held, so it cannot be Current either.
-            let barred = self
-                .generations
-                .second
-                .filter(|_| self.probe_held || self.generations.third.is_some());
-            if let (Some(second), Some(current)) = (barred, &row.current)
-                && current.route_generation == second
-            {
-                return Err(format!("the superseded second generation became Current ({line})"));
-            }
-            if let Some(late) = self.generations.late
-                && row
-                    .staged
-                    .iter()
-                    .chain(row.current.iter())
-                    .chain(row.draining.iter())
-                    .any(|generation| generation.route_generation == late)
-                && self.generations.first.is_some()
-            {
-                return Err(format!(
-                    "the generation superseded while its connect probe was held reappeared ({line})"
-                ));
-            }
-        }
-        Ok(row)
-    }
-}
+        let node = node_id()?;
+        let observations = Arc::new(SimObservationStore::single_peer(node));
+        let vip_view = persist_api_service(&intent, addresses.vip).await?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|error| format!("nonblocking frontend listener: {}", error.kind()))?;
+        let frontend = frontend_for(addresses)?;
 
-// ---------------------------------------------------------------------------
-// Case interpreter
-// ---------------------------------------------------------------------------
+        let workload = WorkloadId::new("api").map_err(|error| format!("workload ID: {error}"))?;
+        let backend_identity = SpiffeId::for_workload(&workload);
+        let dataplane = Arc::new(SimDataplane::new());
+        dataplane
+            .update_service(
+                frontend,
+                vec![Backend {
+                    workload_identity: backend_identity.clone(),
+                    addr: std::net::SocketAddr::from((addresses.vip, SERVICE_PORT)),
+                    weight: 1,
+                    healthy: true,
+                }],
+            )
+            .await
+            .map_err(|error| format!("program the Service: {error}"))?;
+        let connect = Arc::new(SimGatewayConnectDataplane::new(dataplane));
+        let hold = connect.connect_hold();
+        let relay = Arc::new(SimGatewayRelay::new(clock.clone()));
 
-struct Outcome {
-    trace: Vec<String>,
-    report: Option<GatewayShutdownReport>,
-}
-
-/// Deliver the faults due before input `index`.
-fn due_faults<'a>(
-    case: &'a GatewayApplicationInvariantCase,
-    index: usize,
-    delivered: &mut [bool],
-) -> Vec<&'a GatewayApplicationSimFault> {
-    let mut due = Vec::new();
-    for (position, slot) in case.fault_slots.iter().enumerate() {
-        if *slot == index && !delivered[position] {
-            delivered[position] = true;
-            due.push(&case.faults[position]);
-        }
-    }
-    due
-}
-
-async fn run_case(
-    seed: u64,
-    kind: u8,
-    build_case: fn(u64, ServiceFrontend) -> GatewayApplicationInvariantCase,
-    check_lifecycle: bool,
-) -> Result<Outcome, String> {
-    let mut rig = Rig::start(seed, kind).await?;
-    let case = build_case(seed, frontend_for(rig.ports.addresses)?);
-    let mut observer = Observer::new();
-    let mut delivered = vec![false; case.faults.len()];
-    let mut applies = 0_u32;
-    let mut withdrawn = false;
-    let mut report = None;
-
-    observer.observe(&rig, "composed").await?;
-    for index in 0..=case.inputs.len() {
-        for fault in due_faults(&case, index, &mut delivered) {
-            match fault {
-                GatewayApplicationSimFault::HoldConnectProbe(frontend) => {
-                    // No gate may be in flight when the hold is armed.
-                    rig.wait_gates_parked(0).await?;
-                    rig.ports.hold.hold(*frontend);
-                    observer.probe_held = true;
-                    observer.trace.push("fault: connect probe held".to_owned());
-                }
-                GatewayApplicationSimFault::ReleaseConnectProbe(frontend) => {
-                    // The hold provably fired: the held gate is parked before the
-                    // release is delivered. Once shutdown is running it owns the held
-                    // gate's teardown (it cancels the wait), so the proof is the one
-                    // recorded when the gate parked.
-                    if !observer.shutdown_in_progress {
-                        rig.wait_gates_parked(observer.held_gates).await?;
-                    }
-                    rig.ports.hold.release(*frontend);
-                    observer.trace.push("fault: connect probe released".to_owned());
-                    rig.wait_connect_idle().await?;
-                    observer.probe_held = false;
-                    observer.held_gates = 0;
-                    if check_lifecycle && observer.generations.third.is_none() {
-                        // The first generation's gate was superseded while parked
-                        // inside the connect probe, which the owner cannot cancel:
-                        // the release delivers its late completion to the gate
-                        // itself (both parked gates return), which discards it. The
-                        // replacement becomes Current and the stale generation never
-                        // appears.
-                        rig.wait_gates_parked(0).await?;
-                        let first = observer.generations.first;
-                        let row = rig
-                            .wait_status("the replacement to become Current", |row| {
-                                row.current.as_ref().map(|c| c.route_generation) == first
-                                    && row.staged.is_none()
-                            })
-                            .await?;
-                        let late = observer.generations.late;
-                        if row.draining.iter().any(|d| Some(d.route_generation) == late) {
-                            return Err(format!(
-                                "the stale completion left its generation Draining ({})",
-                                render_row(Some(&row))
-                            ));
-                        }
-                        observer.observe(&rig, "stale connect probe completion released").await?;
-                    } else if check_lifecycle {
-                        // The successor's gate cancelled the held identity wait of the
-                        // generation it superseded, so no completion is delivered for
-                        // it; the successor must become Current and the superseded
-                        // generation never does.
-                        let third = observer.generations.third;
-                        let row = rig
-                            .wait_status("the successor to become Current", |row| {
-                                row.current.as_ref().map(|c| c.route_generation) == third
-                                    && row.staged.is_none()
-                            })
-                            .await?;
-                        let first = observer.generations.first;
-                        let retained_open = rig.retained.is_some();
-                        if retained_open
-                            && !row.draining.iter().any(|d| Some(d.route_generation) == first)
-                        {
-                            return Err(format!(
-                                "the displaced first generation is not Draining while its \
-                                 retained connection is open ({})",
-                                render_row(Some(&row))
-                            ));
-                        }
-                        observer.observe(&rig, "identity hold released").await?;
-                    }
-                }
-            }
-        }
-        let Some(input) = case.inputs.get(index) else {
-            break;
+        let entropy_seed = plan.draws.entropy_seed;
+        let identity = fresh_identity(&clock, entropy_seed)?;
+        let ports = Ports {
+            chain_path,
+            key_path,
+            addresses,
+            clock,
+            intent,
+            observations,
+            vip_view,
+            connect,
+            hold,
+            relay,
+            identity,
+            backend_identity,
+            entropy_seed,
         };
-        match input {
-            GatewayApplicationSimInput::ApplyRoute(route) => {
-                applies += 1;
-                rig.routes
-                    .routes()
-                    .apply(route.clone())
-                    .await
-                    .map_err(|error| format!("apply Route {applies}: {error}"))?;
-                // A hold armed before the first apply parks that gate inside the
-                // connect probe: the generation is Staged, never Current, until
-                // the hold is released.
-                let first_gate_held = applies == 1 && observer.probe_held;
-                let ordinal = applies - u32::from(observer.generations.late.is_some());
-                if first_gate_held {
-                    let row = rig
-                        .wait_status("the held first generation to be Staged", |row| {
-                            row.staged.is_some() && row.current.is_none()
-                        })
-                        .await?;
-                    observer.generations.late = row.staged.as_ref().map(|s| s.route_generation);
-                } else {
-                    match ordinal {
-                        1 if observer.probe_held => {
-                            let late = observer.generations.late;
-                            let row = rig
-                                .wait_status(
-                                    "the replacement to supersede the held Staged",
-                                    |row| {
-                                        row.staged.is_some()
-                                            && row.staged.as_ref().map(|s| s.route_generation)
-                                                != late
-                                    },
-                                )
-                                .await?;
-                            observer.generations.first =
-                                row.staged.as_ref().map(|s| s.route_generation);
-                            if row.current.is_some() {
-                                return Err(format!(
-                                    "Current appeared while every gate was held ({})",
-                                    render_row(Some(&row))
-                                ));
-                            }
-                        }
-                        1 => {
-                            let row = rig
-                                .wait_status("the first generation to become Current", |row| {
-                                    row.current.is_some() && row.unavailable.is_none()
-                                })
-                                .await?;
-                            observer.generations.first =
-                                row.current.as_ref().map(|c| c.route_generation);
-                        }
-                        2 => {
-                            let first = observer.generations.first;
-                            let row = rig
-                                .wait_status("the second generation to be Staged", |row| {
-                                    row.staged.as_ref().map(|s| s.route_generation) != first
-                                        && row.staged.is_some()
-                                })
-                                .await?;
-                            observer.generations.second =
-                                row.staged.as_ref().map(|s| s.route_generation);
-                            if row.current.as_ref().map(|c| c.route_generation) != first {
-                                return Err(format!(
-                                    "Current changed before the second generation was promoted ({})",
-                                    render_row(Some(&row))
-                                ));
-                            }
-                        }
-                        _ => {
-                            let second = observer.generations.second;
-                            let row = rig
-                                .wait_status("the third generation to be Staged", |row| {
-                                    row.staged.is_some()
-                                        && row.staged.as_ref().map(|s| s.route_generation) != second
-                                })
-                                .await?;
-                            observer.generations.third =
-                                row.staged.as_ref().map(|s| s.route_generation);
-                        }
-                    }
-                }
-                if observer.probe_held {
-                    // The gate of a generation held at the identity wait parks there
-                    // (the superseded generation's wait is cancelled, so exactly one
-                    // gate is parked). A gate held inside the connect probe is not
-                    // cancelled: the superseded first generation's gate stays parked
-                    // beside its replacement's, so two are. The observation below is
-                    // taken only once they have parked.
-                    observer.held_gates =
-                        if applies == 2 && observer.generations.late.is_some() { 2 } else { 1 };
-                    rig.wait_gates_parked(observer.held_gates).await?;
-                }
-                observer.observe(&rig, &format!("route {applies} applied")).await?;
-            }
-            GatewayApplicationSimInput::RetainCurrentPublicConnection => {
-                rig.retain_connection().await?;
-                observer.observe(&rig, "connection retained").await?;
-            }
-            GatewayApplicationSimInput::WithdrawRoute(id) => {
-                rig.routes
-                    .routes()
-                    .withdraw(id.clone())
-                    .await
-                    .map_err(|error| format!("withdraw Route: {error}"))?;
-                let row = rig
-                    .wait_status("withdrawal to clear Staged and Current", |row| {
-                        row.staged.is_none() && row.current.is_none()
-                    })
-                    .await?;
-                withdrawn = true;
-                if check_lifecycle && rig.retained.is_some() && row.draining.is_empty() {
-                    return Err(format!(
-                        "a generation retired before its retained connection closed ({})",
-                        render_row(Some(&row))
-                    ));
-                }
-                observer.observe(&rig, "route withdrawn").await?;
-            }
-            GatewayApplicationSimInput::ReleaseRetainedPublicConnection => {
-                rig.release_retained().await?;
-                if check_lifecycle {
-                    let route_present = !withdrawn;
-                    let third = observer.generations.third;
-                    rig.wait_status("the displaced generation to retire", |row| {
-                        row.draining.is_empty()
-                            && (!route_present
-                                || row.current.as_ref().map(|c| c.route_generation) == third)
-                    })
-                    .await?;
-                }
-                observer.observe(&rig, "retained connection released").await?;
-            }
-            GatewayApplicationSimInput::RestartOwner => {
-                rig.restart().await?;
-                if withdrawn {
-                    let row = rig
-                        .wait_status("the restarted owner to find no Route", |row| {
-                            row.staged.is_none() && row.current.is_none() && row.draining.is_empty()
-                        })
-                        .await?;
-                    observer.observe(&rig, "restarted without a Route").await?;
-                    drop(row);
-                } else {
-                    let third = observer.generations.third;
-                    let row = rig
-                        .wait_status("the restart to relist the durable Route", |row| {
-                            row.current.as_ref().map(|c| c.route_generation) == third
-                        })
-                        .await?;
-                    observer.observe(&rig, "restarted with the durable Route").await?;
-                    drop(row);
-                }
-                // Restart relists durable intent: a withdrawn or superseded
-                // generation is never resurrected.
-                if let Some(row) = rig.status().await? {
-                    let late = observer.generations.late;
-                    let first = observer.generations.first;
-                    let second = observer.generations.second;
-                    let present = [row.staged.as_ref(), row.current.as_ref()]
-                        .into_iter()
-                        .flatten()
-                        .map(|g| Some(g.route_generation));
-                    for generation in present {
-                        if generation == late || generation == first || generation == second {
-                            return Err(format!(
-                                "restart resurrected a superseded generation ({})",
-                                render_row(Some(&row))
-                            ));
-                        }
-                    }
-                }
-            }
-            GatewayApplicationSimInput::BeginShutdown => {
-                rig.begin_shutdown()?;
-                observer.shutdown_in_progress = true;
-                // Shutdown has stopped accepts and closed the application (its
-                // first externally visible step) and then waits on the injected
-                // clock for the drain, which only this case advances.
-                rig.wait_status("shutdown to unbind and clear Staged and Current", |row| {
-                    matches!(row.listener, GatewayListenerStatus::Unbound)
-                        && row.staged.is_none()
-                        && row.current.is_none()
+        let (handle, routes, status) = compose(&ports).await?;
+        Ok(Self {
+            kind,
+            ports,
+            _dir: dir,
+            _frontend_listener: listener,
+            routes,
+            status,
+            handle: Some(handle),
+            shutdown: None,
+            retained: Vec::new(),
+            pacer: TickPacer::new(OWNER_TICK),
+            now_ns: 0,
+            ledger: Ledger::default(),
+            route_id: None,
+            report: None,
+        })
+    }
+
+    fn live_counts(&self) -> (Option<u32>, Option<u32>) {
+        (
+            self.ports.connect.live_intent_count().ok(),
+            self.ports
+                .connect
+                .live_receipts()
+                .ok()
+                .and_then(|receipts| u32::try_from(receipts.len()).ok()),
+        )
+    }
+
+    /// Two settles: the I/O-woken task a first settle woke has then run.
+    async fn settle_hops() {
+        settle().await;
+        settle().await;
+    }
+
+    fn open_retained(&self) -> Vec<u32> {
+        self.retained
+            .iter()
+            .filter(|r| !r.closed && r.close_at_ns > self.now_ns)
+            .map(|r| r.generation)
+            .collect()
+    }
+
+    /// Read the application status as a `Sighting`.
+    async fn sight(&self) -> Result<Sighting, Violation> {
+        let row = self
+            .status
+            .application_status()
+            .await
+            .map_err(|error| violation(format!("application status read: {error}")))?;
+        let ordinal =
+            |generation: &overdrive_core::public_ingress::GatewayApplicationGenerationStatus| {
+                self.ledger.ordinal_of(generation.route_generation)
+            };
+        let Some(row) = row else {
+            return Ok(Sighting {
+                listener_bound: false,
+                staged: None,
+                current: None,
+                draining: Vec::new(),
+                staged_is_current: false,
+                unavailable: None,
+                connect: "no-row".to_owned(),
+            });
+        };
+        let known =
+            |generation: &overdrive_core::public_ingress::GatewayApplicationGenerationStatus| {
+                ordinal(generation).ok_or_else(|| {
+                    violation("the status names a generation the world never applied".to_owned())
                 })
-                .await?;
-                observer.trace.push("shutdown begun".to_owned());
-            }
+            };
+        let staged = row.staged.as_ref().map(known).transpose()?;
+        let current = row.current.as_ref().map(known).transpose()?;
+        let mut draining = row.draining.iter().map(known).collect::<Result<Vec<_>, _>>()?;
+        draining.sort_unstable();
+        Ok(Sighting {
+            listener_bound: matches!(row.listener, GatewayListenerStatus::Bound { .. }),
+            staged,
+            current,
+            draining,
+            staged_is_current: matches!(
+                (&row.staged, &row.current),
+                (Some(s), Some(c)) if s.application_generation == c.application_generation
+            ),
+            unavailable: row.unavailable.map(|cause| format!("{cause:?}")),
+            connect: format!("{:?}", row.connect_path),
+        })
+    }
+
+    /// Read, check and trace the status after `label`; a shutdown in progress traces the label
+    /// only (a read then depends on how far the shutdown task has progressed).
+    async fn observe(&mut self, label: &str, trace: &mut Trace) -> Result<(), Violation> {
+        Self::settle_hops().await;
+        let sighting = self.sight().await?;
+        let in_progress = self.shutdown.is_some();
+        self.check(&sighting)?;
+        if in_progress {
+            trace.scenario(label, "shutdown in progress");
+        } else {
+            trace.scenario(label, render_sighting(&sighting, self.live_counts()));
+        }
+        self.ledger.saw(&sighting);
+        Ok(())
+    }
+
+    fn check(&self, sighting: &Sighting) -> Result<(), Violation> {
+        let open = self.open_retained();
+        let facts = Facts {
+            ledger: &self.ledger,
+            open_retained: &open,
+            shutdown_in_progress: self.shutdown.is_some(),
+        };
+        check_sighting(sighting, &facts).map_err(violation)
+    }
+
+    fn require_owner(&self, op: &str) -> Result<(), Violation> {
+        if self.handle.is_some() {
+            Ok(())
+        } else {
+            Err(violation(format!("the plan placed `{op}` while the owner is down")))
         }
     }
-    if rig.shutdown.is_some() {
-        let finished = rig.finish_shutdown().await?;
-        observer.shutdown_in_progress = false;
-        let row = observer.observe(&rig, "after shutdown").await?;
-        observer.trace.push(format!(
-            "report: clean={} forced={} identity_empty={} residual={:?}",
-            finished.is_clean(),
-            finished.forced_connections,
-            finished.identity_empty,
-            finished.residual_connect
-        ));
-        if let Some(row) = row
-            && (row.staged.is_some() || row.current.is_some())
-        {
-            return Err(format!(
-                "a Staged or Current application remained after shutdown ({})",
-                render_row(Some(&row))
+
+    async fn apply_route(
+        &mut self,
+        (route_id, hostname, path): (&str, &str, &str),
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        self.require_owner("apply-route")?;
+        let route = build_route(route_id, hostname, path).map_err(violation)?;
+        self.route_id = Some(route_id.to_owned());
+        let ordinal = self.ledger.applied(route.route_generation(), path);
+        self.routes
+            .routes()
+            .apply(route)
+            .await
+            .map_err(|error| violation(format!("apply Route g{ordinal}: {error}")))?;
+        trace.scenario("apply", format!("route={route_id} path={path} generation=g{ordinal}"));
+        self.observe("apply-route", trace).await
+    }
+
+    async fn withdraw_route(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.require_owner("withdraw-route")?;
+        let id = self.route_id()?;
+        self.ledger.withdrawn();
+        self.routes
+            .routes()
+            .withdraw(id)
+            .await
+            .map_err(|error| violation(format!("withdraw Route: {error}")))?;
+        self.observe("withdraw-route", trace).await
+    }
+
+    fn route_id(&self) -> Result<RouteId, Violation> {
+        self.route_id
+            .as_deref()
+            .ok_or_else(|| violation("the plan withdraws a Route it never applied".to_owned()))
+            .and_then(|id| {
+                RouteId::new(id).map_err(|error| violation(format!("Route ID: {error}")))
+            })
+    }
+}
+
+impl GatewayWorld {
+    /// Open a keep-alive connection on the Current generation, scripted to serve one response
+    /// and idle `span` of injected time before the peer's close_notify.
+    async fn retain_connection(
+        &mut self,
+        span_ms: u64,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        self.require_owner("retain-connection")?;
+        let sighting = self.sight().await?;
+        let (Some(current), true) = (sighting.current, sighting.listener_bound) else {
+            trace.scenario("retain-skipped", "no Current generation to retain a connection on");
+            return self.observe("retain-connection", trace).await;
+        };
+        let path = self.ledger.paths.get(&current).cloned().unwrap_or_default();
+        let span = Duration::from_millis(span_ms);
+        let first = self.ports.relay.leg_transcripts().len();
+        self.ports.relay.script_public_connection(PublicLegScript {
+            sni: PublicHostname::new(HOSTNAME)
+                .map_err(|error| violation(format!("SNI: {error}")))?,
+            inbound: LegScript::new()
+                .octets(
+                    format!("GET {path}/retained HTTP/1.1\r\nHost: {HOSTNAME}\r\n\r\n")
+                        .into_bytes(),
+                )
+                .quiet(span)
+                .close_notify(),
+        });
+        self.ports.relay.script_upstream_leg(
+            LegScript::new().octets(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none".to_vec()),
+        );
+        let client = TcpStream::connect(SocketAddrV4::new(self.ports.addresses.bind, PUBLIC_PORT))
+            .map_err(|error| {
+                violation(format!("connect to the public listener: {}", error.kind()))
+            })?;
+        let mut served = false;
+        for _ in 0..SERVED_POLLS {
+            settle().await;
+            served = self.ports.relay.leg_transcripts().iter().skip(first).any(|leg| {
+                leg.written.windows(RESPONSE_MARKER.len()).any(|window| window == RESPONSE_MARKER)
+            });
+            if served {
+                break;
+            }
+        }
+        if !served {
+            return Err(violation(
+                "the retained connection never served its first response".to_owned(),
             ));
         }
-        report = Some(finished);
-    } else if let Some(handle) = rig.handle.take() {
-        // A lifecycle case ends with a clean stop so no task or lease outlives it.
-        rig.shutdown = Some(tokio::spawn(handle.shutdown(SHUTDOWN_GRACE)));
-        let finished = rig.finish_shutdown().await?;
-        if !finished.is_clean() {
-            return Err(format!("the closing shutdown was not clean: {finished:?}"));
+        self.retained.push(Retained {
+            client,
+            generation: current,
+            close_at_ns: self.now_ns.saturating_add(nanos(span)),
+            closed: false,
+        });
+        trace.scenario("connection", format!("retained on g{current} span_ms={span_ms}"));
+        self.observe("retain-connection", trace).await
+    }
+
+    /// Begin a shutdown of the running owner; the world finishes it at the owner tick that finds
+    /// it done.
+    fn begin_shutdown(&mut self, grace: Duration, purpose: Purpose) -> Result<(), Violation> {
+        let handle = self
+            .handle
+            .take()
+            .ok_or_else(|| violation("the plan stops an owner that is not running".to_owned()))?;
+        let drain_deadline = grace.saturating_sub(DRAIN_RESERVE_BOUND);
+        self.shutdown = Some(InFlight {
+            task: tokio::spawn(handle.shutdown(grace)),
+            purpose,
+            drain_deadline_ns: self.now_ns.saturating_add(nanos(drain_deadline)),
+            open_close_ns: self
+                .retained
+                .iter()
+                .filter(|r| !r.closed)
+                .map(|r| r.close_at_ns)
+                .collect(),
+        });
+        Ok(())
+    }
+
+    /// The world's owner tick: close the retained connections whose span elapsed, and finish a
+    /// shutdown that completed.
+    async fn owner_tick(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let now = self.now_ns;
+        for retained in &mut self.retained {
+            if !retained.closed && retained.close_at_ns <= now {
+                retained.closed = true;
+                trace.scenario("connection", format!("closed on g{}", retained.generation));
+            }
+        }
+        if !self.shutdown.as_ref().is_some_and(|flight| flight.task.is_finished()) {
+            return Ok(());
+        }
+        let Some(flight) = self.shutdown.take() else {
+            return Ok(());
+        };
+        let report =
+            flight.task.await.map_err(|error| violation(format!("shutdown task: {error}")))?;
+        let facts = ShutdownFacts::of(&report);
+        check_shutdown_report(&facts, flight.drain_deadline_ns, &flight.open_close_ns)
+            .map_err(violation)?;
+        for retained in &mut self.retained {
+            retained.closed = true;
+        }
+        drain_clients(&mut self.retained);
+        match flight.purpose {
+            Purpose::Final => {
+                trace.scenario("report", facts.render());
+                self.report = Some(facts);
+                self.observe("after-shutdown", trace).await
+            }
+            Purpose::Restart => {
+                trace.scenario("restart", "shutdown finished");
+                self.compose_successor(trace).await
+            }
         }
     }
-    // Drain the retained socket's peer side so the client end is closed.
-    if let Some(mut client) = rig.retained.take() {
+
+    /// Compose the owner again over the unchanged durable stores.
+    async fn compose_successor(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        // The gateway identity is volatile: the clean stop cleared it, and the node's SVID
+        // issuance supplies a fresh one for the restarted owner.
+        self.ports.identity =
+            fresh_identity(&self.ports.clock, self.ports.entropy_seed).map_err(violation)?;
+        let (handle, routes, status) = compose(&self.ports).await.map_err(violation)?;
+        self.routes = routes;
+        self.status = status;
+        self.handle = Some(handle);
+        self.ledger.restarted();
+        self.observe("owner-restarted", trace).await
+    }
+
+    /// The shutdown the plan began has finished and its report passed.
+    const fn shut_down(&self) -> bool {
+        self.report.is_some()
+    }
+}
+
+/// Close the client ends: the owner's side of each connection is gone, so a read sees the end.
+fn drain_clients(retained: &mut Vec<Retained>) {
+    for connection in retained.drain(..) {
+        let mut client = connection.client;
         let _ = client.set_nonblocking(true);
         let mut sink = [0_u8; 16];
         let _ = client.read(&mut sink);
     }
-    Ok(Outcome { trace: observer.trace, report })
 }
 
-// ---------------------------------------------------------------------------
-// Evaluators
-// ---------------------------------------------------------------------------
+impl TimelineWorld for GatewayWorld {
+    type Row = GatewayRow;
 
-fn frontend_for(addresses: Addresses) -> Result<ServiceFrontend, String> {
-    ServiceFrontend::new(
-        ServiceVip::new(addresses.vip.into()).map_err(|error| format!("VIP: {error}"))?,
-        NonZeroU16::new(SERVICE_PORT).ok_or("service port is nonzero")?,
-        Proto::Tcp,
-    )
-    .map_err(|error| format!("frontend: {error}"))
-}
+    const HOST: &'static str = HOST;
+    const HEAL_TICK: Duration = OWNER_TICK;
+    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-/// Generation lifecycle safety while the owner is live: staged precedes
-/// promotion, the displaced Current drains while its retained connection is
-/// open, a stale completion never promotes or retires the successor, withdrawal
-/// converges, and restart relists durable intent without resurrecting a
-/// withdrawn or superseded generation.
-pub(crate) async fn evaluate_generation_lifecycle_is_safe(seed: u64) -> InvariantResult {
-    let outcome = async {
-        run_case(seed, 120, GatewayApplicationInvariantCase::generation_lifecycle, true).await
+    fn op(row: &GatewayRow) -> &'static str {
+        match row {
+            GatewayRow::ApplyRoute { .. } => "apply-route",
+            GatewayRow::WithdrawRoute { .. } => "withdraw-route",
+            GatewayRow::RetainConnection { .. } => "retain-connection",
+            GatewayRow::RestartOwner { .. } => "restart-owner",
+            GatewayRow::BeginShutdown { .. } => "begin-shutdown",
+            GatewayRow::FaultGatewayConnectHold { .. } => "fault-gateway-connect-hold",
+            GatewayRow::FaultGatewayConnectRelease { .. } => "fault-gateway-connect-release",
+            GatewayRow::Heal { .. } => "heal",
+        }
     }
-    .await;
-    verdict(GENERATION_LIFECYCLE_NAME, seed, outcome.map(|outcome| outcome.trace))
+
+    async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
+        for (step, owner_tick) in self.pacer.steps(delta) {
+            self.ports.clock.tick(step);
+            trace.advance(step);
+            self.now_ns = self.now_ns.saturating_add(nanos(step));
+            Self::settle_hops().await;
+            if owner_tick {
+                self.owner_tick(trace).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply(&mut self, row: &GatewayRow, trace: &mut Trace) -> Result<(), Violation> {
+        match row {
+            GatewayRow::ApplyRoute { route_id, hostname, path, .. } => {
+                self.apply_route((route_id, hostname, path), trace).await
+            }
+            GatewayRow::WithdrawRoute { .. } => self.withdraw_route(trace).await,
+            GatewayRow::RetainConnection { retain_span_ms, .. } => {
+                self.retain_connection(*retain_span_ms, trace).await
+            }
+            GatewayRow::RestartOwner { .. } => {
+                self.begin_shutdown(RESTART_GRACE, Purpose::Restart)?;
+                trace.scenario("restart-owner", "shutdown begun");
+                Self::settle_hops().await;
+                Ok(())
+            }
+            GatewayRow::BeginShutdown { grace_ms, .. } => {
+                self.begin_shutdown(Duration::from_millis(*grace_ms), Purpose::Final)?;
+                trace.scenario("begin-shutdown", format!("grace_ms={grace_ms}"));
+                Self::settle_hops().await;
+                Ok(())
+            }
+            GatewayRow::FaultGatewayConnectHold { .. } => {
+                let frontend = frontend_for(self.ports.addresses).map_err(violation)?;
+                self.ports.hold.hold(frontend);
+                self.ledger.hold_open = true;
+                trace.scenario("fault", "connect probe held");
+                self.observe("fault-gateway-connect-hold", trace).await
+            }
+            GatewayRow::FaultGatewayConnectRelease { .. } => {
+                self.release_hold(trace);
+                self.observe("fault-gateway-connect-release", trace).await
+            }
+            GatewayRow::Heal { .. } => {
+                self.release_hold(trace);
+                self.observe("heal", trace).await
+            }
+        }
+    }
+
+    async fn safety(&mut self) -> Result<(), Violation> {
+        let sighting = self.sight().await?;
+        self.check(&sighting)
+    }
+
+    async fn liveness(&mut self) -> Result<(), Violation> {
+        if self.shutdown.is_some() {
+            return Err(violation("a shutdown has not finished".to_owned()));
+        }
+        let sighting = self.sight().await?;
+        let open = self.open_retained();
+        let facts =
+            Facts { ledger: &self.ledger, open_retained: &open, shutdown_in_progress: false };
+        check_settled(&sighting, &facts, self.handle.is_some(), self.shut_down())
+            .map_err(violation)?;
+        if self.kind == Kind::Shutdown && !self.shut_down() {
+            return Err(violation("the plan's shutdown has not begun or finished".to_owned()));
+        }
+        if self.live_counts() != (Some(0), Some(0)) {
+            return Err(violation(format!(
+                "the connect path holds intents or receipts: {:?}",
+                self.live_counts()
+            )));
+        }
+        let live_legs = self.ports.relay.live_leg_count();
+        if live_legs > 0 {
+            return Err(violation(format!("{live_legs} relay leg(s) are still open")));
+        }
+        Ok(())
+    }
+
+    async fn final_state(&mut self) -> String {
+        let counts = self.live_counts();
+        let status = match self.sight().await {
+            Ok(sighting) => render_sighting(&sighting, counts),
+            Err(violation) => format!("unreadable: {}", violation.cause),
+        };
+        match &self.report {
+            Some(report) => format!("{status} report: {}", report.render()),
+            None => status,
+        }
+    }
 }
 
-/// Shutdown convergence after ownership is revoked: the listener unbinds, no
-/// Staged or Current application remains, retained leases are joined, the
-/// identity slot is empty, the ledger is empty and the dataplane holds no
-/// intent or receipt.
-pub(crate) async fn evaluate_shutdown_converges(seed: u64) -> InvariantResult {
-    let outcome = async {
-        let outcome = run_case(seed, 121, GatewayApplicationInvariantCase::shutdown, false).await?;
-        let report = outcome.report.as_ref().ok_or("the case never began shutdown")?;
-        if !report.is_clean() {
-            return Err(format!("the shutdown report is not clean: {report:?}"));
+impl GatewayWorld {
+    fn release_hold(&mut self, trace: &mut Trace) {
+        if let Ok(frontend) = frontend_for(self.ports.addresses) {
+            self.ports.hold.release(frontend);
         }
-        if !report.identity_empty {
-            return Err("the gateway identity slot was not empty after shutdown".to_owned());
+        if std::mem::take(&mut self.ledger.hold_open) {
+            trace.scenario("fault", "connect probe released");
         }
-        // Production reports `None` exactly when the ledger is empty and the
-        // dataplane holds no intent or receipt.
-        if let Some(residual) = &report.residual_connect {
-            return Err(format!("residual connect state after shutdown: {residual:?}"));
-        }
-        Ok(outcome.trace)
     }
-    .await;
-    verdict(SHUTDOWN_CONVERGES_NAME, seed, outcome)
+}
+
+/// `gateway-application-generation-lifecycle-is-safe` on the timeline driver.
+pub(crate) struct GatewayLifecycleScenario;
+
+impl TimelineScenario for GatewayLifecycleScenario {
+    type Plan = GatewayPlan;
+
+    fn plan(seed: RootSeed) -> GatewayPlan {
+        plan_gateway(seed, Kind::Lifecycle)
+    }
+
+    async fn execute(plan: &GatewayPlan) -> Execution {
+        let name = Kind::Lifecycle.invariant().as_canonical();
+        run_world(name, GatewayWorld::build(plan, Kind::Lifecycle), &plan.row).await
+    }
+}
+
+/// `gateway-application-shutdown-converges` on the timeline driver.
+pub(crate) struct GatewayShutdownScenario;
+
+impl TimelineScenario for GatewayShutdownScenario {
+    type Plan = GatewayPlan;
+
+    fn plan(seed: RootSeed) -> GatewayPlan {
+        plan_gateway(seed, Kind::Shutdown)
+    }
+
+    async fn execute(plan: &GatewayPlan) -> Execution {
+        let name = Kind::Shutdown.invariant().as_canonical();
+        run_world(name, GatewayWorld::build(plan, Kind::Shutdown), &plan.row).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sighting() -> Sighting {
+        Sighting {
+            listener_bound: true,
+            staged: None,
+            current: None,
+            draining: Vec::new(),
+            staged_is_current: false,
+            unavailable: None,
+            connect: "Ready".to_owned(),
+        }
+    }
+
+    fn ledger_with(latest: u32, ever_current: &[u32], never: &[u32]) -> Ledger {
+        Ledger {
+            latest: Some(latest),
+            ever_current: ever_current.iter().copied().collect(),
+            never_promotable: never.iter().copied().collect(),
+            ..Ledger::default()
+        }
+    }
+
+    fn check(sighting: &Sighting, ledger: &Ledger, open: &[u32]) -> Result<(), String> {
+        check_sighting(
+            sighting,
+            &Facts { ledger, open_retained: open, shutdown_in_progress: false },
+        )
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_staged_generation_equal_to_current_is_refused() {
+        let mut read = sighting();
+        read.staged_is_current = true;
+        assert!(check(&read, &Ledger::default(), &[]).is_err());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_generation_superseded_before_it_was_current_never_becomes_current() {
+        let mut read = sighting();
+        read.current = Some(1);
+        let ledger = ledger_with(2, &[], &[1]);
+        assert!(check(&read, &ledger, &[]).is_err());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_promotion_while_the_probe_is_held_is_refused() {
+        let mut read = sighting();
+        read.current = Some(2);
+        let mut ledger = ledger_with(2, &[], &[]);
+        ledger.hold_open = true;
+        assert!(check(&read, &ledger, &[]).is_err());
+        ledger.hold_open = false;
+        assert!(check(&read, &ledger, &[]).is_ok());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_retained_connection_keeps_its_generation_present() {
+        let mut read = sighting();
+        read.current = Some(2);
+        let mut ledger = ledger_with(2, &[1, 2], &[]);
+        ledger.prev_current = Some(2);
+        assert!(check(&read, &ledger, &[1]).is_err());
+        read.draining = vec![1];
+        assert!(check(&read, &ledger, &[1]).is_ok());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_shutdown_forces_a_connection_only_when_one_outlived_the_drain() {
+        let facts = ShutdownFacts {
+            forced_connections: 1,
+            task_failures: 0,
+            cleanup_failures: 0,
+            application_errors: 0,
+            identity_empty: true,
+            residual_connect: false,
+        };
+        assert!(check_shutdown_report(&facts, 1_000, &[900]).is_err());
+        assert!(check_shutdown_report(&facts, 1_000, &[1_001]).is_ok());
+    }
 }

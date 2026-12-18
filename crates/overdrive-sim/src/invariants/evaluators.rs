@@ -193,10 +193,6 @@ impl TimelineWorld for ClusterWorld {
     const HEAL_TICK: Duration = CLUSTER_HEAL_TICK;
     const LIVENESS_BOUND_TICKS: u64 = CLUSTER_LIVENESS_BOUND_TICKS;
 
-    fn at_ms(row: &ClusterRow) -> u64 {
-        row.at_ms()
-    }
-
     fn op(row: &ClusterRow) -> &'static str {
         match row {
             ClusterRow::Write(_) => "write",

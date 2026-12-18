@@ -47,6 +47,8 @@ use overdrive_core::traits::observation_store::{
 };
 use rand::{Rng as _, RngCore as _};
 
+use serde::{Deserialize, Serialize};
+
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
@@ -55,6 +57,7 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
+use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 
 /// The owner tick period: one `svid-lifecycle` pass per workload per tick.
@@ -85,7 +88,8 @@ pub enum ExecutorDefect {
 }
 
 /// The state an `alloc-state` row writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Written {
     Running,
     Terminated,
@@ -108,7 +112,8 @@ impl Written {
 }
 
 /// One row of the scenario's timeline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum SvidRow {
     /// The allocation's `alloc_status` row reaches `state`.
     AllocState { at_ms: u64, alloc: AllocationId, workload: WorkloadId, state: Written },
@@ -116,13 +121,16 @@ pub(crate) enum SvidRow {
     Heal { at_ms: u64 },
 }
 
-/// A planned run: the run-time draws, the executor defect (none in a seeded run) and the rows.
-pub(crate) struct SvidPlan {
-    runtime_rng_seed: u64,
-    entropy_seed: u64,
-    defect: Option<ExecutorDefect>,
-    rows: Vec<SvidRow>,
+impl Row for SvidRow {
+    fn at_ms(&self) -> u64 {
+        match self {
+            Self::AllocState { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
+        }
+    }
 }
+
+/// A planned run: the schedule file. A seeded run injects no executor defect.
+pub(crate) type SvidPlan = TimelineFile<RunDraws, SvidRow>;
 
 /// Plan the scenario: a pure function of the seed (ADR-0392). Offsets and the runtime seed come
 /// from `schedule`; counts, spans and the entropy seed from `workload`; ids from `ids`.
@@ -132,8 +140,7 @@ fn plan_svid(seed: RootSeed) -> SvidPlan {
     let mut workload = seed.stream(invariant, StreamKind::Workload);
     let mut ids = seed.stream(invariant, StreamKind::Ids);
 
-    let runtime_rng_seed = schedule.next_u64();
-    let entropy_seed = workload.next_u64();
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
     let allocations = workload.gen_range(ALLOCATIONS);
     let workload_count = workload.gen_range(WORKLOADS).min(allocations);
 
@@ -179,7 +186,7 @@ fn plan_svid(seed: RootSeed) -> SvidPlan {
     }
     let heal_at = last_ms + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
     rows.push(SvidRow::Heal { at_ms: heal_at });
-    SvidPlan { runtime_rng_seed, entropy_seed, defect: None, rows }
+    TimelineFile::planned(invariant, seed, draws, rows)
 }
 
 fn violation(cause: String) -> Violation {
@@ -226,11 +233,11 @@ struct SvidWorld {
 }
 
 impl SvidWorld {
-    async fn build(plan: &SvidPlan) -> Result<Self, Violation> {
+    async fn build(plan: &SvidPlan, defect: Option<ExecutorDefect>) -> Result<Self, Violation> {
         let clock = Arc::new(SimClock::new());
         let stack = OwnerStack::build(
             clock,
-            plan.entropy_seed,
+            plan.draws.entropy_seed,
             vec![overdrive_control_plane::svid_lifecycle()],
         )
         .await
@@ -244,7 +251,7 @@ impl SvidWorld {
             reconciler,
             pacer: TickPacer::new(OWNER_TICK),
             tick: 0,
-            defect: plan.defect,
+            defect,
             workload_of: BTreeMap::new(),
             running: BTreeSet::new(),
             ever_running: BTreeSet::new(),
@@ -384,12 +391,6 @@ impl TimelineWorld for SvidWorld {
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn at_ms(row: &SvidRow) -> u64 {
-        match row {
-            SvidRow::AllocState { at_ms, .. } | SvidRow::Heal { at_ms } => *at_ms,
-        }
-    }
-
     fn op(row: &SvidRow) -> &'static str {
         match row {
             SvidRow::AllocState { .. } => "alloc-state",
@@ -527,23 +528,19 @@ pub(crate) struct SvidRunningSetScenario;
 impl TimelineScenario for SvidRunningSetScenario {
     type Plan = SvidPlan;
 
-    fn runtime_rng_seed(plan: &SvidPlan) -> u64 {
-        plan.runtime_rng_seed
-    }
-
     fn plan(seed: RootSeed) -> SvidPlan {
         plan_svid(seed)
     }
 
     async fn execute(plan: &SvidPlan) -> Execution {
         let name = Invariant::SvidRunningSetHoldsValidSvid.as_canonical();
-        run_world(name, SvidWorld::build(plan), &plan.rows).await
+        run_world(name, SvidWorld::build(plan, None), &plan.row).await
     }
 }
 
 /// The fixed three-alloc churn — one point of the scenario's draw space: `alloc-a` and `alloc-b`
 /// reach Running; `alloc-a` stops; `alloc-c` reaches Running and `alloc-b` stops.
-fn canonical_churn(defect: Option<ExecutorDefect>) -> SvidPlan {
+fn canonical_churn() -> SvidPlan {
     let workload = WorkloadId::new("workload-identity-capstone")
         .unwrap_or_else(|_| unreachable!("a literal valid workload id"));
     let row = |at_ms: u64, alloc: &str, state: Written| SvidRow::AllocState {
@@ -553,11 +550,11 @@ fn canonical_churn(defect: Option<ExecutorDefect>) -> SvidPlan {
         workload: workload.clone(),
         state,
     };
-    SvidPlan {
-        runtime_rng_seed: 0,
-        entropy_seed: 0,
-        defect,
-        rows: vec![
+    TimelineFile::planned(
+        Invariant::SvidRunningSetHoldsValidSvid,
+        RootSeed::new(0),
+        RunDraws { entropy_seed: 0, ids_seed: 0, runtime_rng_seed: 0 },
+        vec![
             row(0, "alloc-a", Written::Running),
             row(0, "alloc-b", Written::Running),
             row(500, "alloc-a", Written::Terminated),
@@ -565,18 +562,20 @@ fn canonical_churn(defect: Option<ExecutorDefect>) -> SvidPlan {
             row(1_000, "alloc-b", Written::Terminated),
             SvidRow::Heal { at_ms: 1_100 },
         ],
-    }
+    )
 }
 
-/// Execute `plan` of `S` on its own paused runtime from async code: the runtime is built and run
-/// on the blocking pool, so a caller already inside a runtime can wait for it.
-async fn execute_off_runtime<S: TimelineScenario>(plan: S::Plan) -> Result<InvariantResult, String>
-where
-    S::Plan: Send + 'static,
-{
+/// Execute the canonical churn on its own paused runtime from async code: the runtime is built
+/// and run on the blocking pool, so a caller already inside a runtime can wait for it.
+async fn execute_off_runtime(
+    plan: SvidPlan,
+    defect: Option<ExecutorDefect>,
+) -> Result<InvariantResult, String> {
     tokio::task::spawn_blocking(move || {
-        let runtime = paused_runtime(S::runtime_rng_seed(&plan)).map_err(|e| e.to_string())?;
-        Ok(runtime.block_on(S::execute(&plan)).result)
+        let runtime = paused_runtime(plan.draws.runtime_rng_seed).map_err(|e| e.to_string())?;
+        let name = Invariant::SvidRunningSetHoldsValidSvid.as_canonical();
+        let world = SvidWorld::build(&plan, defect);
+        Ok(runtime.block_on(run_world(name, world, &plan.row)).result)
     })
     .await
     .map_err(|error| format!("scenario thread failed: {error}"))?
@@ -593,6 +592,6 @@ where
 pub async fn drive_churn_with_executor_defect(
     defect: Option<ExecutorDefect>,
 ) -> Result<(), String> {
-    let result = execute_off_runtime::<SvidRunningSetScenario>(canonical_churn(defect)).await?;
+    let result = execute_off_runtime(canonical_churn(), defect).await?;
     result.cause.map_or(Ok(()), Err)
 }

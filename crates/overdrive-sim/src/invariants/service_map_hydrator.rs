@@ -50,6 +50,8 @@ use rand::{Rng as _, RngCore as _};
 // `overdrive-sim` does not depend on it.
 use overdrive_control_plane::veth_provisioner::WORKLOAD_SUBNET_BASE as MESH_SUBNET;
 
+use serde::{Deserialize, Serialize};
+
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::dataplane::SimDataplane;
@@ -58,6 +60,7 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::HOST;
+use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 
 /// The owner tick period: one hydrator reconcile pass per tick.
@@ -76,7 +79,8 @@ const PORT: u16 = 8080;
 /// The three canonical service shapes (convergence-model.md § 10.2). The mixed shape is the
 /// load-bearing one: the face the faithless full-set echo made structurally undetectable
 /// (RCA § 10.4).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Shape {
     /// Remote backends only: all survive.
     RemoteOnly,
@@ -97,8 +101,10 @@ impl Shape {
 }
 
 /// One service a `service` row joins to `desired`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ServiceDraw {
+    #[serde(with = "service_id_decimal")]
     service_id: ServiceId,
     vip: Ipv4Addr,
     shape: Shape,
@@ -106,8 +112,35 @@ pub(crate) struct ServiceDraw {
     remote: Vec<Ipv4Addr>,
 }
 
+/// A `ServiceId` as its decimal string: an id above `i64::MAX` is not a TOML integer.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde `with` serializers take the field by reference"
+)]
+mod service_id_decimal {
+    use overdrive_core::id::ServiceId;
+    use serde::{Deserializer, Serializer, de};
+
+    use crate::schedule::u64_decimal;
+
+    pub(super) fn serialize<S: Serializer>(
+        value: &ServiceId,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        u64_decimal::serialize(&value.get(), serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ServiceId, D::Error> {
+        let raw = u64_decimal::deserialize(deserializer)?;
+        ServiceId::new(raw).map_err(de::Error::custom)
+    }
+}
+
 /// One row of the scenario's timeline.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum HydratorRow {
     /// The service joins `desired`.
     Service { at_ms: u64, service: ServiceDraw },
@@ -115,11 +148,16 @@ pub(crate) enum HydratorRow {
     Heal { at_ms: u64 },
 }
 
-/// A planned run: the run-time draws and the rows.
-pub(crate) struct HydratorPlan {
-    runtime_rng_seed: u64,
-    rows: Vec<HydratorRow>,
+impl Row for HydratorRow {
+    fn at_ms(&self) -> u64 {
+        match self {
+            Self::Service { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
+        }
+    }
 }
+
+/// A planned run: the schedule file.
+pub(crate) type HydratorPlan = TimelineFile<RunDraws, HydratorRow>;
 
 /// An address from `draw` not in `used`, recorded as used.
 fn fresh_address(used: &mut BTreeSet<Ipv4Addr>, mut draw: impl FnMut() -> Ipv4Addr) -> Ipv4Addr {
@@ -141,7 +179,7 @@ fn plan_hydrator(seed: RootSeed) -> HydratorPlan {
     let mut workload = seed.stream(invariant, StreamKind::Workload);
     let mut ids = seed.stream(invariant, StreamKind::Ids);
 
-    let runtime_rng_seed = schedule.next_u64();
+    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
     let count = workload.gen_range(SERVICES);
     let mut used = BTreeSet::new();
     let mut used_ids = BTreeSet::new();
@@ -187,7 +225,7 @@ fn plan_hydrator(seed: RootSeed) -> HydratorPlan {
         });
     }
     rows.push(HydratorRow::Heal { at_ms: JOIN_WINDOW_MS });
-    HydratorPlan { runtime_rng_seed, rows }
+    TimelineFile::planned(invariant, seed, draws, rows)
 }
 
 fn violation(cause: String) -> Violation {
@@ -406,12 +444,6 @@ impl TimelineWorld for HydratorWorld {
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn at_ms(row: &HydratorRow) -> u64 {
-        match row {
-            HydratorRow::Service { at_ms, .. } | HydratorRow::Heal { at_ms } => *at_ms,
-        }
-    }
-
     fn op(row: &HydratorRow) -> &'static str {
         match row {
             HydratorRow::Service { .. } => "service",
@@ -514,17 +546,13 @@ pub(crate) struct HydratorScenario;
 impl TimelineScenario for HydratorScenario {
     type Plan = HydratorPlan;
 
-    fn runtime_rng_seed(plan: &HydratorPlan) -> u64 {
-        plan.runtime_rng_seed
-    }
-
     fn plan(seed: RootSeed) -> HydratorPlan {
         plan_hydrator(seed)
     }
 
     async fn execute(plan: &HydratorPlan) -> Execution {
         let name = Invariant::HydratorEventuallyConverges.as_canonical();
-        run_world(name, async { Ok(HydratorWorld::build()) }, &plan.rows).await
+        run_world(name, async { Ok(HydratorWorld::build()) }, &plan.row).await
     }
 }
 

@@ -66,7 +66,6 @@ fn draw(table: &Table, key: &str) -> String {
 /// Oracle: two plans of one (seed, scenario) write byte-identical files; a plan of another seed
 /// differs. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn planning_is_a_pure_function_of_the_seed_and_the_scenario() {
     let dir = scratch();
     for name in timeline_scenarios() {
@@ -87,7 +86,6 @@ fn planning_is_a_pure_function_of_the_seed_and_the_scenario() {
 /// own run-time draws. Oracle: across the 19 scenarios, the three draws are pairwise distinct for
 /// each of eight seeds. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn two_scenarios_never_share_a_draw_stream() {
     let dir = scratch();
     for seed in SEEDS {
@@ -109,7 +107,6 @@ fn two_scenarios_never_share_a_draw_stream() {
 /// Contract: a scenario's draws follow the root seed. Oracle: over eight seeds each scenario's
 /// `entropy_seed` takes eight distinct values. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn each_scenario_draws_different_values_under_different_seeds() {
     let dir = scratch();
     for name in timeline_scenarios() {
@@ -127,7 +124,6 @@ fn each_scenario_draws_different_values_under_different_seeds() {
 /// oracle checks landing, #33 and #35. Oracle: the keys and their types in the written file.
 /// `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn a_planned_schedule_names_its_scenario_seed_and_every_run_time_draw() {
     let dir = scratch();
     for name in timeline_scenarios() {
@@ -231,7 +227,6 @@ proptest! {
     /// writes. CONTRACT_SHAPE: unbounded-preservation (the file is read and rewritten, never
     /// altered).
     #[test]
-    #[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
     fn a_schedule_file_round_trips_for_any_seed_and_scenario(
         seed in any::<u64>(),
         index in 0..Invariant::ALL.len(),
@@ -479,7 +474,6 @@ fn every_fault_class_is_declared_by_some_scenario_and_every_fault_op_belongs_to_
 /// `attack-concurrent-launch`; and no workload op starts with `fault-` or equals `heal`. Oracle:
 /// the ops of the written files over 64 seeds. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn the_workload_ops_the_design_names_appear_in_their_scenarios() {
     let dir = scratch();
     for (name, pinned) in [

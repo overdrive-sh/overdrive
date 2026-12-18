@@ -9,6 +9,16 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::invariants::exit_event_observable_outcome::ExitRow;
+use crate::invariants::gateway_application::GatewayRow;
+use crate::invariants::service_map_hydrator::HydratorRow;
+use crate::invariants::svid_running_set::SvidRow;
+use crate::invariants::terminal_contention::TerminalRow;
+use crate::invariants::view_write_through::ViewRow;
+use crate::invariants::vm_reclamation::VmRow;
+use crate::invariants::volume_launch::VolumeRow;
+use crate::invariants::workflow_timeline::WorkflowRow;
+use crate::invariants::workload_gc_absent_intent::GcRow;
 use crate::{Invariant, RootSeed};
 
 /// A planned run: invariant, seed, git sha, the run-time draws and the rows.
@@ -17,11 +27,127 @@ pub struct ScheduleFile {
     body: Body,
 }
 
-/// The scenario-specific file types a schedule can hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Body {
-    /// `sim-observation-lww-converges`.
+/// A row of any scenario's timeline: its logical offset in whole milliseconds.
+pub trait Row {
+    fn at_ms(&self) -> u64;
+}
+
+/// The run-time draws every scenario file carries: the stored form of `entropy_seed`, `ids_seed`
+/// and `runtime_rng_seed` (feature-delta § "Seed streams and run-time draws").
+pub trait DrawSet: Send + Sync {
+    fn entropy_seed(&self) -> u64;
+    fn ids_seed(&self) -> u64;
+    fn runtime_rng_seed(&self) -> u64;
+    /// The seed of the journal store's landing decisions; `Some` only for the scenarios whose
+    /// oracle checks landing.
+    fn journal_landing_seed(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// The schedule file of one scenario: its draws type `D` and its closed row type `R`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineFile<D, R> {
+    #[serde(with = "invariant_name")]
+    pub invariant: Invariant,
+    #[serde(with = "root_seed_decimal")]
+    pub seed: RootSeed,
+    pub git_sha: String,
+    pub draws: D,
+    pub row: Vec<R>,
+}
+
+/// A plan that names the seed of the runtime it executes on (ADR-0391).
+pub trait Seeded {
+    fn runtime_rng_seed(&self) -> u64;
+}
+
+impl<D: DrawSet, R> Seeded for TimelineFile<D, R> {
+    fn runtime_rng_seed(&self) -> u64 {
+        self.draws.runtime_rng_seed()
+    }
+}
+
+impl<D: DrawSet, R: Row> TimelineFile<D, R> {
+    /// The planner's constructor: planning reads no git state, so `git_sha` is the informational
+    /// placeholder.
+    pub(crate) fn planned(invariant: Invariant, seed: RootSeed, draws: D, row: Vec<R>) -> Self {
+        Self { invariant, seed, git_sha: "unknown".to_owned(), draws, row }
+    }
+
+    /// Reject a row whose `at_ms` exceeds [`MAX_AT_MS`].
+    fn check_offsets(&self) -> Result<(), String> {
+        match self.row.iter().enumerate().find(|(_, row)| row.at_ms() > MAX_AT_MS) {
+            Some((index, row)) => Err(format!(
+                "row {index}: at_ms {} exceeds the ceiling of {MAX_AT_MS} ms",
+                row.at_ms()
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The latest offset, in whole milliseconds, a row may carry: one day of logical time. The planner
+/// places rows within a scenario's fault phase (minutes at most); a larger offset is not a plan
+/// of any scenario, and the driver advances a paused clock by the offset, which must not overflow.
+pub const MAX_AT_MS: u64 = 86_400_000;
+
+/// Declares [`Body`]: one variant per scenario file type, with the dispatch every variant shares.
+macro_rules! bodies {
+    ($($variant:ident($file:ty)),* $(,)?) => {
+        /// The scenario-specific file types a schedule can hold.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum Body {
+            $(
+                #[doc = concat!("The `", stringify!($variant), "` file type.")]
+                $variant($file),
+            )*
+        }
+
+        $(
+            impl From<$file> for Body {
+                fn from(file: $file) -> Self {
+                    Self::$variant(file)
+                }
+            }
+        )*
+
+        impl Body {
+            const fn seed(&self) -> RootSeed {
+                match self {
+                    $(Self::$variant(file) => file.seed,)*
+                }
+            }
+
+            fn to_toml(&self) -> Result<String, toml::ser::Error> {
+                match self {
+                    $(Self::$variant(file) => toml::to_string(file),)*
+                }
+            }
+
+            fn check_offsets(&self) -> Result<(), String> {
+                match self {
+                    $(Self::$variant(file) => file.check_offsets(),)*
+                }
+            }
+        }
+    };
+}
+
+bodies! {
     Cluster(ClusterFile),
+    Hydrator(TimelineFile<RunDraws, HydratorRow>),
+    Exit(TimelineFile<RunDraws, ExitRow>),
+    Terminal(TimelineFile<RunDraws, TerminalRow>),
+    Gc(TimelineFile<RunDraws, GcRow>),
+    Svid(TimelineFile<RunDraws, SvidRow>),
+    Vm(TimelineFile<RunDraws, VmRow>),
+    View(TimelineFile<RunDraws, ViewRow>),
+    Workflow(TimelineFile<RunDraws, WorkflowRow>),
+    WorkflowLanding(TimelineFile<LandingDraws, WorkflowRow>),
+    Gateway(TimelineFile<RunDraws, GatewayRow>),
+    Volume(TimelineFile<RunDraws, VolumeRow>),
 }
 
 impl ScheduleFile {
@@ -29,14 +155,16 @@ impl ScheduleFile {
         Self { body: Body::Cluster(file) }
     }
 
+    pub(crate) fn of(body: impl Into<Body>) -> Self {
+        Self { body: body.into() }
+    }
+
     pub(crate) const fn body(&self) -> &Body {
         &self.body
     }
 
     pub(crate) const fn seed(&self) -> RootSeed {
-        match &self.body {
-            Body::Cluster(file) => file.seed,
-        }
+        self.body.seed()
     }
 
     /// Read and parse a schedule file. A parse failure and an I/O failure are distinct errors;
@@ -50,10 +178,7 @@ impl ScheduleFile {
 
     /// Write the schedule as TOML.
     pub fn write(&self, path: &Path) -> Result<(), ScheduleFileError> {
-        let text = match &self.body {
-            Body::Cluster(file) => toml::to_string(file),
-        }
-        .unwrap_or_else(|error| {
+        let text = self.body.to_toml().unwrap_or_else(|error| {
             unreachable!("a schedule holds only strings, small integers and tables: {error}")
         });
         std::fs::write(path, text)
@@ -68,16 +193,38 @@ impl ScheduleFile {
             .and_then(toml::Value::as_str)
             .ok_or_else(|| "missing string key `invariant`".to_owned())?;
         let invariant: Invariant = name.parse().map_err(|error| format!("{error}"))?;
-        match invariant {
-            Invariant::SimObservationLwwConverges => {
-                let file: ClusterFile =
-                    table.try_into().map_err(|error: toml::de::Error| error.to_string())?;
-                file.check_offsets()?;
-                Ok(Self::cluster(file))
+        let body = match invariant {
+            Invariant::SimObservationLwwConverges => Body::Cluster(typed(table)?),
+            Invariant::HydratorEventuallyConverges => Body::Hydrator(typed(table)?),
+            Invariant::ExitEventObservableOutcome => Body::Exit(typed(table)?),
+            Invariant::TerminalContentionConverges => Body::Terminal(typed(table)?),
+            Invariant::WorkloadGcOrphanConverges | Invariant::WorkloadGcResubmitCreatesFresh => {
+                Body::Gc(typed(table)?)
             }
-            other => Err(format!("scenario {other} has no schedule file type yet")),
-        }
+            Invariant::SvidRunningSetHoldsValidSvid => Body::Svid(typed(table)?),
+            Invariant::VmReclamationConverges => Body::Vm(typed(table)?),
+            Invariant::WriteThroughOrdering => Body::View(typed(table)?),
+            Invariant::ReplayEquivalenceProvisionRecord
+            | Invariant::WorkflowJournalWriteOrdering
+            | Invariant::WorkflowExactlyOnceEffectOnResume => Body::Workflow(typed(table)?),
+            Invariant::WorkflowBudgetExhaustionMintsTerminal
+            | Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
+                Body::WorkflowLanding(typed(table)?)
+            }
+            Invariant::GatewayApplicationGenerationLifecycleIsSafe
+            | Invariant::GatewayApplicationShutdownConverges => Body::Gateway(typed(table)?),
+            Invariant::VolumeSingleWriter
+            | Invariant::VolumeDataSurvivesRestart
+            | Invariant::VolumeNoDrainFailureChargesBudget => Body::Volume(typed(table)?),
+        };
+        body.check_offsets()?;
+        Ok(Self { body })
     }
+}
+
+/// Deserialize the whole table into the scenario's file type.
+fn typed<T: serde::de::DeserializeOwned>(table: toml::Table) -> Result<T, String> {
+    table.try_into().map_err(|error: toml::de::Error| error.to_string())
 }
 
 /// Distinguishes an I/O failure from a parse failure; each carries the path, and `Display` names
@@ -103,35 +250,7 @@ pub enum ScheduleFileError {
 }
 
 /// The schedule file of `sim-observation-lww-converges`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ClusterFile {
-    #[serde(with = "invariant_name")]
-    pub invariant: Invariant,
-    #[serde(with = "root_seed_decimal")]
-    pub seed: RootSeed,
-    pub git_sha: String,
-    pub draws: ClusterDraws,
-    pub row: Vec<ClusterRow>,
-}
-
-/// The latest offset, in whole milliseconds, a row may carry: one day of logical time. The planner
-/// places rows within a scenario's fault phase (minutes at most); a larger offset is not a plan
-/// of any scenario, and the driver advances a paused clock by the offset, which must not overflow.
-pub const MAX_AT_MS: u64 = 86_400_000;
-
-impl ClusterFile {
-    /// Reject a row whose `at_ms` exceeds [`MAX_AT_MS`].
-    fn check_offsets(&self) -> Result<(), String> {
-        match self.row.iter().enumerate().find(|(_, row)| row.at_ms() > MAX_AT_MS) {
-            Some((index, row)) => Err(format!(
-                "row {index}: at_ms {} exceeds the ceiling of {MAX_AT_MS} ms",
-                row.at_ms()
-            )),
-            None => Ok(()),
-        }
-    }
-}
+pub type ClusterFile = TimelineFile<ClusterDraws, ClusterRow>;
 
 /// Every run-time draw of the cluster scenario (feature-delta § "Seed streams").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +265,97 @@ pub struct ClusterDraws {
     pub gossip_delay_ms: u64,
 }
 
+impl DrawSet for ClusterDraws {
+    fn entropy_seed(&self) -> u64 {
+        self.entropy_seed
+    }
+    fn ids_seed(&self) -> u64 {
+        self.ids_seed
+    }
+    fn runtime_rng_seed(&self) -> u64 {
+        self.runtime_rng_seed
+    }
+}
+
+/// The run-time draws of a scenario with no cluster and no landing store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "every run-time draw is a seed: the names are the pinned persisted keys"
+)]
+pub struct RunDraws {
+    #[serde(with = "u64_decimal")]
+    pub entropy_seed: u64,
+    #[serde(with = "u64_decimal")]
+    pub ids_seed: u64,
+    #[serde(with = "u64_decimal")]
+    pub runtime_rng_seed: u64,
+}
+
+impl RunDraws {
+    /// The run-time draws of a scenario, the first value of its `workload`, `ids` and `schedule`
+    /// streams (feature-delta § "Seed streams and run-time draws").
+    pub(crate) fn draw(
+        schedule: &mut rand_chacha::ChaCha8Rng,
+        workload: &mut rand_chacha::ChaCha8Rng,
+        ids: &mut rand_chacha::ChaCha8Rng,
+    ) -> Self {
+        use rand::RngCore as _;
+        Self {
+            entropy_seed: workload.next_u64(),
+            ids_seed: ids.next_u64(),
+            runtime_rng_seed: schedule.next_u64(),
+        }
+    }
+}
+
+impl DrawSet for RunDraws {
+    fn entropy_seed(&self) -> u64 {
+        self.entropy_seed
+    }
+    fn ids_seed(&self) -> u64 {
+        self.ids_seed
+    }
+    fn runtime_rng_seed(&self) -> u64 {
+        self.runtime_rng_seed
+    }
+}
+
+/// The run-time draws of the two scenarios whose oracle checks journal landing: the run draws and
+/// the seed the journal store lands failing appends by (drawn from `faults`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "every run-time draw is a seed: the names are the pinned persisted keys"
+)]
+pub struct LandingDraws {
+    #[serde(with = "u64_decimal")]
+    pub entropy_seed: u64,
+    #[serde(with = "u64_decimal")]
+    pub ids_seed: u64,
+    #[serde(with = "u64_decimal")]
+    pub runtime_rng_seed: u64,
+    #[serde(with = "u64_decimal")]
+    pub journal_landing_seed: u64,
+}
+
+impl DrawSet for LandingDraws {
+    fn entropy_seed(&self) -> u64 {
+        self.entropy_seed
+    }
+    fn ids_seed(&self) -> u64 {
+        self.ids_seed
+    }
+    fn runtime_rng_seed(&self) -> u64 {
+        self.runtime_rng_seed
+    }
+    fn journal_landing_seed(&self) -> Option<u64> {
+        Some(self.journal_landing_seed)
+    }
+}
+
 /// One row of the cluster timeline: a workload write or the heal row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
@@ -156,12 +366,18 @@ pub enum ClusterRow {
     Heal(HealRow),
 }
 
-impl ClusterRow {
-    pub(crate) const fn at_ms(&self) -> u64 {
+impl Row for ClusterRow {
+    fn at_ms(&self) -> u64 {
         match self {
             Self::Write(row) => row.at_ms,
             Self::Heal(row) => row.at_ms,
         }
+    }
+}
+
+impl ClusterRow {
+    pub(crate) fn at_ms(&self) -> u64 {
+        Row::at_ms(self)
     }
 }
 
@@ -195,14 +411,14 @@ pub enum WriteState {
     clippy::trivially_copy_pass_by_ref,
     reason = "serde `with` serializers take the field by reference"
 )]
-mod u64_decimal {
+pub mod u64_decimal {
     use serde::{Deserialize, Deserializer, Serializer, de};
 
-    pub(super) fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(value)
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
         let raw = String::deserialize(deserializer)?;
         raw.parse().map_err(|_| de::Error::custom(format!("not a decimal u64: {raw:?}")))
     }
