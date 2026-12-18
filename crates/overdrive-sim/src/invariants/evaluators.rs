@@ -17,12 +17,13 @@
 
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use overdrive_core::UnixInstant;
-use overdrive_core::id::{ContentHash, CorrelationKey, NodeId};
+use overdrive_core::id::{AllocationId, ContentHash, CorrelationKey, NodeId, WorkloadId};
 use overdrive_core::reconcilers::Action;
 use overdrive_core::reconcilers::Reconciler;
 use overdrive_core::testing::workflow::{
@@ -31,7 +32,8 @@ use overdrive_core::testing::workflow::{
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::entropy::Entropy;
 use overdrive_core::traits::observation_store::{
-    ObservationRow, ObservationStore, ObservationWrite,
+    AllocState, AllocStatusRow, LogicalTimestamp, ObservationRow, ObservationStore,
+    ObservationWrite, TransitionSource,
 };
 use overdrive_core::traits::transport::Transport as TransportTrait;
 use overdrive_core::workflow::{
@@ -47,6 +49,8 @@ use overdrive_control_plane::workflow_runtime::{
     JournalCursorHandle, JournalRetryEnv, WORKFLOW_RETRY_BUDGET, WorkflowEngine, WorkflowRegistry,
 };
 
+use super::Invariant;
+use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::entropy::SimEntropy;
 use crate::adapters::journal::SimJournalStore;
@@ -54,7 +58,13 @@ use crate::adapters::observation_store::{
     SimObservationCluster, SimObservationStore, check_lww_convergence,
 };
 use crate::adapters::transport::{SimInbox, SimTransport};
-use crate::harness::{InvariantResult, InvariantStatus};
+use crate::harness::{
+    InvariantResult, InvariantStatus, TimelineWorld, Trace, Violation, drive, failed_result,
+};
+use crate::schedule::{
+    ClusterDraws, ClusterFile, ClusterRow, HealRow, ScheduleFile, WriteRow, WriteState,
+};
+use crate::seed::StreamKind;
 use tokio_util::sync::CancellationToken;
 
 /// Default reporting tick emitted by Phase 1 evaluators. Later phases
@@ -89,125 +99,270 @@ fn result(
 // ---------------------------------------------------------------------------
 // SimObservationLwwConverges
 // ---------------------------------------------------------------------------
+//
+// The cluster scenario on the seeded timeline (ADR-0390). Rows are peer writes at logical
+// offsets and the `heal` row; the world is one `SimObservationCluster` of three peers.
+//
+// Safety, after every row and heal tick: every row a peer holds is a row some peer wrote.
+// Liveness, from the `heal` row: every peer holds the last-write-wins merge of everything
+// written. The bound is `CLUSTER_LIVENESS_BOUND_TICKS` ticks of `CLUSTER_HEAL_TICK`: the
+// gossip delay is at most `GOSSIP_DELAY_MS.end()` ms, so a delivery enqueued by the last write
+// lands within the first heal tick, and the rest of the bound is slack.
 
-/// Evaluate the LWW-convergence invariant against `cluster`.
-///
-/// Drives the step 04-03 `check_lww_convergence` helper from within the
-/// harness. The invariant holds when every peer that has observed an
-/// alloc holds the same row for it as every other peer that has
-/// observed it.
-pub async fn evaluate_sim_observation_lww(cluster: &SimObservationCluster) -> InvariantResult {
-    use std::str::FromStr;
+/// The cluster's peers.
+const CLUSTER_PEERS: [&str; 3] = ["host-0", "host-1", "host-2"];
+/// Workload name every cluster row belongs to.
+const CLUSTER_WORKLOAD: &str = "payments";
+/// The heal row's offset: the end of the fault phase.
+const CLUSTER_FAULT_PHASE_MS: u64 = 1_000;
+/// Inclusive range the planner draws `gossip_delay_ms` from; its upper bound is below
+/// [`CLUSTER_FAULT_PHASE_MS`] so deliveries land before the heal row.
+const GOSSIP_DELAY_MS: std::ops::RangeInclusive<u64> = 10..=100;
+/// Writes a plan holds.
+const CLUSTER_WRITES: std::ops::RangeInclusive<usize> = 2..=5;
+/// Largest counter a planned write carries.
+const CLUSTER_COUNTER_MAX: u64 = 8;
+/// One heal-phase tick.
+const CLUSTER_HEAL_TICK: Duration = Duration::from_millis(100);
+/// Heal ticks the liveness check may consume.
+const CLUSTER_LIVENESS_BOUND_TICKS: u64 = 10;
 
-    use overdrive_core::id::{AllocationId, WorkloadId};
-    use overdrive_core::traits::observation_store::{
-        AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore, TransitionSource,
+/// Plan the cluster scenario: a pure function of the seed (ADR-0392). Offsets come from the
+/// `schedule` stream, writers, counters and states from `workload`, the gossip delay from
+/// `faults`, the allocation id's seed from `ids`.
+pub(crate) fn plan_sim_observation_lww(seed: RootSeed) -> ScheduleFile {
+    use rand::{Rng as _, RngCore as _};
+
+    let invariant = Invariant::SimObservationLwwConverges;
+    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+    let mut faults = seed.stream(invariant, StreamKind::Faults);
+    let mut workload = seed.stream(invariant, StreamKind::Workload);
+    let mut ids = seed.stream(invariant, StreamKind::Ids);
+
+    let draws = ClusterDraws {
+        entropy_seed: workload.next_u64(),
+        ids_seed: ids.next_u64(),
+        runtime_rng_seed: schedule.next_u64(),
+        gossip_delay_ms: faults.gen_range(GOSSIP_DELAY_MS),
     };
 
-    let name = "sim-observation-lww-converges";
-
-    // Drive two concurrent writes from different peers to the same
-    // allocation. Without this, `check_lww_convergence` asserts
-    // trivially on an empty cluster — there is nothing for LWW to
-    // resolve. The WS-3 canary bug only manifests when LWW actually
-    // has to pick between competing timestamps.
-    // `cluster.peers()` is a `HashMap::iter()` under the hood — order
-    // varies per-run via Rust's default `RandomState` hasher. Sort
-    // explicitly so writer[0] vs writer[1] is pinned and K3 bit-for-bit
-    // reproducibility holds across invocations of the same seed.
-    let mut peers: Vec<NodeId> = cluster.peers().map(|(id, _)| id.clone()).collect();
-    peers.sort();
-    if peers.len() >= 2 {
-        let alloc_id = match AllocationId::from_str("a1b2c3") {
-            Ok(a) => a,
-            Err(err) => {
-                return result(
-                    name,
-                    InvariantStatus::Fail,
-                    CLUSTER_HOST,
-                    Some(format!("could not construct alloc id: {err}")),
-                );
-            }
-        };
-        let workload_id = match WorkloadId::from_str("payments") {
-            Ok(j) => j,
-            Err(err) => {
-                return result(
-                    name,
-                    InvariantStatus::Fail,
-                    CLUSTER_HOST,
-                    Some(format!("could not construct job id: {err}")),
-                );
-            }
-        };
-
-        // Two writers, two different logical timestamps, same alloc.
-        // Counter 1 < counter 2 so LWW has a definitive winner.
-        for (i, writer) in peers.iter().take(2).enumerate() {
-            let counter = (i as u64) + 1;
-            let state = if i == 0 { AllocState::Pending } else { AllocState::Running };
-            let row = AllocStatusRow {
-                alloc_id: alloc_id.clone(),
-                workload_id: workload_id.clone(),
-                node_id: writer.clone(),
-                state,
-                updated_at: LogicalTimestamp { counter, writer: writer.clone() },
-                reason: None,
-                detail: None,
-                terminal: None,
-                stderr_tail: None,
-                kind: overdrive_core::aggregate::WorkloadKind::Service,
-                listeners: Vec::new(),
-                // GAP-1 subsidiary: None on Pending; fixed wall-clock
-                // on Running. Value arbitrary for this invariant.
-                started_at: match state {
-                    AllocState::Pending => None,
-                    _ => Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
+    let write_count = workload.gen_range(CLUSTER_WRITES);
+    let mut rows: Vec<ClusterRow> = (0..write_count)
+        .map(|_| {
+            let writer = CLUSTER_PEERS[workload.gen_range(0..CLUSTER_PEERS.len())];
+            ClusterRow::Write(WriteRow {
+                at_ms: schedule.gen_range(0..CLUSTER_FAULT_PHASE_MS),
+                writer: writer.to_owned(),
+                counter: workload.gen_range(1..=CLUSTER_COUNTER_MAX),
+                state: if workload.gen_bool(0.5) {
+                    WriteState::Running
+                } else {
+                    WriteState::Pending
                 },
-                // LWW invariant harness rows are host-netns shapes — no
-                // canonical workload address (AllocStatusRowV2 additive
-                // field, GH #241).
-                workload_addr: None,
-                last_terminated: None,
-                restart_count: 0,
-            };
-            let peer = cluster.peer(writer);
-            if let Err(err) = peer.write_alloc_lifecycle(row, TransitionSource::Reconciler).await {
-                return result(
-                    name,
-                    InvariantStatus::Fail,
-                    &writer.to_string(),
-                    Some(format!("peer write failed: {err}")),
+            })
+        })
+        .collect();
+    rows.sort_by_key(ClusterRow::at_ms);
+    rows.push(ClusterRow::Heal(HealRow { at_ms: CLUSTER_FAULT_PHASE_MS }));
+
+    ScheduleFile::cluster(ClusterFile {
+        invariant,
+        seed,
+        // Planning is pure and reads no git state; the field is informational on replay.
+        git_sha: "unknown".to_owned(),
+        draws,
+        row: rows,
+    })
+}
+
+/// Run one cluster schedule on the timeline driver.
+pub(crate) async fn run_sim_observation_lww(file: &ClusterFile) -> InvariantResult {
+    let name = Invariant::SimObservationLwwConverges.as_canonical();
+    match ClusterWorld::build(&file.draws) {
+        Ok(mut world) => drive(name, &mut world, &file.row).await,
+        Err(violation) => failed_result(name, &violation),
+    }
+}
+
+/// The cluster scenario's world.
+struct ClusterWorld {
+    cluster: SimObservationCluster,
+    alloc_id: AllocationId,
+    workload_id: WorkloadId,
+    written: Vec<AllocStatusRow>,
+}
+
+impl ClusterWorld {
+    fn build(draws: &ClusterDraws) -> Result<Self, Violation> {
+        use std::str::FromStr as _;
+
+        let invalid = |what: &str, error: &dyn std::fmt::Display| Violation {
+            host: CLUSTER_HOST.to_owned(),
+            cause: format!("could not construct {what}: {error}"),
+        };
+        let peers = CLUSTER_PEERS
+            .iter()
+            .map(|peer| NodeId::new(peer).map_err(|error| invalid("a peer id", &error)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ids = SimEntropy::new(draws.ids_seed);
+        let alloc_id = AllocationId::from_str(&format!("a{:06x}", ids.u64() & 0x00ff_ffff))
+            .map_err(|error| invalid("an alloc id", &error))?;
+        let workload_id = WorkloadId::from_str(CLUSTER_WORKLOAD)
+            .map_err(|error| invalid("a workload id", &error))?;
+        let cluster = SimObservationStore::cluster_builder()
+            .peers(peers)
+            .gossip_delay(Duration::from_millis(draws.gossip_delay_ms))
+            .build();
+        Ok(Self { cluster, alloc_id, workload_id, written: Vec::new() })
+    }
+
+    fn peer(&self, name: &str) -> Result<Arc<SimObservationStore>, Violation> {
+        self.cluster
+            .peers()
+            .find_map(|(id, peer)| (id.to_string() == name).then(|| Arc::clone(peer)))
+            .ok_or_else(|| Violation {
+                host: CLUSTER_HOST.to_owned(),
+                cause: format!("row names a peer {name:?} that is not in the cluster"),
+            })
+    }
+
+    /// The row the cluster must converge to: the last-write-wins merge of everything written.
+    fn merged(&self) -> BTreeMap<AllocationId, AllocStatusRow> {
+        let mut merged: BTreeMap<AllocationId, AllocStatusRow> = BTreeMap::new();
+        for row in &self.written {
+            let wins = merged
+                .get(&row.alloc_id)
+                .is_none_or(|held| row.updated_at.dominates(&held.updated_at));
+            if wins {
+                merged.insert(row.alloc_id.clone(), row.clone());
+            }
+        }
+        merged
+    }
+}
+
+impl TimelineWorld for ClusterWorld {
+    type Row = ClusterRow;
+
+    const HOST: &'static str = CLUSTER_HOST;
+    const HEAL_TICK: Duration = CLUSTER_HEAL_TICK;
+    const LIVENESS_BOUND_TICKS: u64 = CLUSTER_LIVENESS_BOUND_TICKS;
+
+    fn at_ms(row: &ClusterRow) -> u64 {
+        row.at_ms()
+    }
+
+    fn op(row: &ClusterRow) -> &'static str {
+        match row {
+            ClusterRow::Write(_) => "write",
+            ClusterRow::Heal(_) => "heal",
+        }
+    }
+
+    async fn advance(&mut self, delta: Duration) {
+        self.cluster.advance(delta).await;
+    }
+
+    async fn apply(&mut self, row: &ClusterRow, trace: &mut Trace) -> Result<(), Violation> {
+        match row {
+            ClusterRow::Heal(_) => {
+                trace.scenario("heal", "faults-cleared=0");
+                Ok(())
+            }
+            ClusterRow::Write(write) => {
+                let peer = self.peer(&write.writer)?;
+                let state = match write.state {
+                    WriteState::Pending => AllocState::Pending,
+                    WriteState::Running => AllocState::Running,
+                };
+                let row = AllocStatusRow {
+                    alloc_id: self.alloc_id.clone(),
+                    workload_id: self.workload_id.clone(),
+                    node_id: peer.node_id().clone(),
+                    state,
+                    updated_at: LogicalTimestamp {
+                        counter: write.counter,
+                        writer: peer.node_id().clone(),
+                    },
+                    reason: None,
+                    detail: None,
+                    terminal: None,
+                    stderr_tail: None,
+                    kind: overdrive_core::aggregate::WorkloadKind::Service,
+                    listeners: Vec::new(),
+                    started_at: match state {
+                        AllocState::Pending => None,
+                        _ => Some(UnixInstant::from_unix_duration(Duration::from_secs(
+                            1_700_000_000,
+                        ))),
+                    },
+                    workload_addr: None,
+                    last_terminated: None,
+                    restart_count: 0,
+                };
+                peer.write_alloc_lifecycle(row.clone(), TransitionSource::Reconciler)
+                    .await
+                    .map_err(|error| Violation {
+                        host: write.writer.clone(),
+                        cause: format!("peer write failed: {error}"),
+                    })?;
+                trace.scenario(
+                    "write",
+                    format!("writer={} counter={} state={state:?}", write.writer, write.counter),
                 );
+                self.written.push(row);
+                Ok(())
             }
         }
     }
 
-    // Drain the gossip window after the writes so every peer has seen
-    // every row. Two advances past the gossip-delay ceiling so FIFOs
-    // fully drain even under the cluster's default delay.
-    cluster.advance(Duration::from_millis(500)).await;
-    cluster.advance(Duration::from_millis(500)).await;
+    fn safety(&self) -> Result<(), Violation> {
+        for (node, peer) in self.cluster.peers() {
+            let held_unwritten =
+                peer.alloc_status_snapshot().values().any(|row| !self.written.contains(row));
+            if held_unwritten {
+                return Err(Violation {
+                    host: node.to_string(),
+                    cause: "a peer holds a row no peer wrote".to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
 
-    let report = check_lww_convergence(cluster);
-    if report.is_converged() {
-        result(name, InvariantStatus::Pass, CLUSTER_HOST, None)
-    } else {
-        // Report the first peer with a disagreement so the WS-3 failure
-        // block names a concrete host. The report is deterministic
-        // under the BTreeMap ordering in ConvergenceReport so "first"
-        // is stable across runs.
-        let host = report
+    fn liveness(&self) -> Result<(), Violation> {
+        let merged = self.merged();
+        let report = check_lww_convergence(&self.cluster);
+        let diverged = report.peer_views().iter().find(|(_, view)| **view != merged);
+        match diverged {
+            None => Ok(()),
+            Some((node, _)) => Err(Violation {
+                host: node.to_string(),
+                cause: "peers disagree with the last-write-wins merge after the gossip drain"
+                    .to_owned(),
+            }),
+        }
+    }
+
+    fn final_state(&self) -> String {
+        let report = check_lww_convergence(&self.cluster);
+        report
             .peer_views()
-            .keys()
-            .next()
-            .map_or_else(|| CLUSTER_HOST.to_owned(), ToString::to_string);
-        result(
-            name,
-            InvariantStatus::Fail,
-            &host,
-            Some("peers disagree on an alloc_status row after gossip drain".to_owned()),
-        )
+            .iter()
+            .map(|(node, view)| {
+                let rows: Vec<String> = view
+                    .values()
+                    .map(|row| {
+                        format!(
+                            "{}:{:?}@{}/{}",
+                            row.alloc_id, row.state, row.updated_at.counter, row.updated_at.writer
+                        )
+                    })
+                    .collect();
+                format!("{node}=[{}]", rows.join(","))
+            })
+            .collect::<Vec<_>>()
+            .join(";")
     }
 }
 

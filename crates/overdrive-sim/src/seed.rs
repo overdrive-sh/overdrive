@@ -1,13 +1,18 @@
 //! Root seed of one DST run (ADR-0392).
 //!
-//! SCAFFOLD: true — DISTILL for `dst-seed-exploration`. The public shape is the one pinned in
+//! The public shape is the one pinned in
 //! `docs/feature/dst-seed-exploration/feature-delta.md` § "Seed streams and run-time draws".
-//! `new` and `get` are the trivial wrapper; every behaviour that needs the derivation panics
-//! with a `RED scaffold` message until DELIVER fills it.
+//! `sweep_seed` stays a `RED scaffold` until the sweep command lands.
 
 use std::fmt;
 use std::num::ParseIntError;
 use std::str::FromStr;
+
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use sha2::{Digest, Sha256};
+
+use crate::Invariant;
 
 /// One run's root seed. `Display` / `FromStr` are the decimal `u64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,8 +41,7 @@ impl RootSeed {
 
 impl fmt::Display for RootSeed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        panic!("RED scaffold: RootSeed Display (decimal u64) is not implemented (ADR-0392)")
+        self.0.fmt(f)
     }
 }
 
@@ -45,7 +49,49 @@ impl FromStr for RootSeed {
     type Err = ParseIntError;
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        let _ = raw;
-        panic!("RED scaffold: RootSeed FromStr (decimal u64) is not implemented (ADR-0392)")
+        raw.parse().map(Self)
     }
+}
+
+/// What a scenario stream is for (ADR-0392). A draw on one kind never moves another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamKind {
+    /// Offsets and the runtime's own seed.
+    Schedule,
+    /// Fault parameters and the cluster's gossip delay.
+    Faults,
+    /// Workload rows and the scenario's entropy seed.
+    Workload,
+    /// Identifiers the scenario world mints.
+    Ids,
+}
+
+impl StreamKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::Faults => "faults",
+            Self::Workload => "workload",
+            Self::Ids => "ids",
+        }
+    }
+}
+
+impl RootSeed {
+    /// The `kind` stream of `invariant` under this seed: `ChaCha8Rng` seeded with SHA-256 over
+    /// the root seed, the invariant's canonical name and the kind, each length-prefixed.
+    pub(crate) fn stream(self, invariant: Invariant, kind: StreamKind) -> ChaCha8Rng {
+        ChaCha8Rng::from_seed(derive(self.0, invariant.as_canonical(), kind.as_str()))
+    }
+}
+
+/// SHA-256 over the root seed, the name and the kind, each preceded by its length (`u32`, LE).
+fn derive(root: u64, name: &str, kind: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    for part in [&root.to_le_bytes()[..], name.as_bytes(), kind.as_bytes()] {
+        let len = u32::try_from(part.len()).unwrap_or(u32::MAX);
+        hasher.update(len.to_le_bytes());
+        hasher.update(part);
+    }
+    hasher.finalize().into()
 }

@@ -26,6 +26,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use overdrive_sim::RootSeed;
 use overdrive_sim::harness::{Harness, InvariantStatus};
 use overdrive_sim::invariants::Invariant;
 
@@ -43,7 +44,7 @@ fn replay_equivalence_holds_across_a_signal_wait_and_an_emit_seeded_and_reproduc
     // crash-resume shape (extended in-place, not a new family).
     let report_a = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes");
     let result_a = report_a
         .invariants
@@ -61,7 +62,7 @@ fn replay_equivalence_holds_across_a_signal_wait_and_an_emit_seeded_and_reproduc
     // produces a bit-identical verdict for this invariant.
     let report_b = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes (second run)");
     let result_b = report_b
         .invariants

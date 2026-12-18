@@ -1,60 +1,29 @@
-//! DST harness — composes a real `LocalIntentStore` with every `Sim*` adapter
-//! on each of three simulated hosts, evaluates a catalogue of
-//! invariants, and returns a structured [`RunReport`].
+//! DST harness — plans each scenario from a root seed, executes it on the seeded timeline driver
+//! over a paused-clock `current_thread` runtime (ADR-0390), and returns a structured
+//! [`RunReport`].
 //!
-//! # Phase 1 scope
+//! # Shape
 //!
-//! This step (06-01) ships the harness *composition* + CLI plumbing.
-//! Each invariant evaluator returns a pass stub — step 06-02 fills in
-//! the real bodies (e.g. the `SimObservationStore` LWW convergence check,
-//! the entropy twin-run identity check). The contract surface — input
-//! `seed`, output `RunReport` — is stable so that 06-02 can swap the
-//! stubs for real evaluators without touching the xtask wiring or the
-//! JSON summary schema.
+//! * [`Harness::plan`] turns `(RootSeed, Invariant)` into a [`ScheduleFile`]: pure, no I/O.
+//! * [`Harness::replay`] executes one stored schedule; [`Harness::run`] plans and executes every
+//!   selected scenario. A scenario with a timeline gets one paused runtime seeded from its
+//!   schedule's `runtime_rng_seed` (ADR-0391).
+//! * The timeline driver ([`drive`]) advances the paused tokio clock and the world's own clock
+//!   to each row's offset, settles, applies the row, settles, and checks the scenario's safety
+//!   property; after the last row it ticks the heal phase until liveness holds or the bound is
+//!   spent.
+//! * Scenarios not yet converted to a timeline keep the legacy path: one evaluator call per
+//!   scenario under the root seed's number, on a seeded runtime whose clock is not paused.
 //!
-//! # What composition looks like
-//!
-//! Per the roadmap and `docs/product/architecture/brief.md` §7:
-//!
-//! * Three hosts, named `host-0`, `host-1`, `host-2` — the baseline
-//!   three-peer DST cluster shape.
-//! * Each host owns a `LocalIntentStore` (real redb) on a per-host tempdir,
-//!   plus one instance of every `Sim*` adapter.
-//! * `Harness::run(seed)` iterates the invariant catalogue (or a
-//!   filtered subset) and collects one [`InvariantResult`] per entry.
-//!
-//! The harness is kept deliberately thin in Phase 1: invariants whose
-//! evaluators need a scheduled tick loop get one when they land.
-//! `Harness::run` here is synchronous so the xtask binary can call it
-//! without imposing an async boundary on CI.
+//! `Harness::run` is synchronous so the `dst` binary's call site stays synchronous.
 
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc, clippy::large_futures)]
 
-use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use overdrive_core::id::{IdParseError, NodeId};
-use overdrive_core::traits::driver::DriverType;
-use overdrive_core::traits::intent_store::IntentStoreError;
-
-use crate::adapters::clock::SimClock;
-use crate::adapters::dataplane::SimDataplane;
-use crate::adapters::driver::SimDriver;
-use crate::adapters::entropy::SimEntropy;
-use crate::adapters::llm::SimLlm;
-use crate::adapters::observation_store::{SimObservationCluster, SimObservationStore};
-use crate::adapters::transport::SimTransport;
-use crate::adapters::vmm::SimVmm;
 use crate::invariants::{Invariant, evaluators};
-
-/// Default number of hosts the harness boots when constructed via
-/// `Harness::default()`.
-pub const DEFAULT_HOST_COUNT: usize = 3;
-
-/// A single tick budget placeholder — 06-02 refines this once the
-/// scheduled-tick evaluators land.
-const DEFAULT_TICK_BUDGET: u64 = 1_000;
+use crate::schedule::Body;
+use crate::trace::{EventOrigin, TraceEvent, full_digest, semantic_digest};
 
 /// Outcome of a single invariant evaluation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,17 +51,16 @@ pub struct InvariantResult {
     pub name: String,
     /// Whether the invariant held.
     pub status: InvariantStatus,
-    /// Simulated tick at which the evaluator concluded. Phase 1 stubs
-    /// always report the end-of-run tick; 06-02 replaces this with the
-    /// violating tick on failure.
+    /// Simulated tick at which the evaluator concluded: for a safety violation the 0-based
+    /// ordinal of the row at which it was observed, for a liveness failure the number of heal
+    /// ticks consumed, for a pass the number of heal ticks the liveness check needed.
     pub tick: u64,
-    /// Host the evaluator ran against. Phase 1 stubs always report
-    /// `host-0`; 06-02 refines per-invariant.
+    /// Host the evaluator ran against.
     pub host: String,
     /// Optional cause description on failure.
     pub cause: Option<String>,
-    /// Full trace digest (ADR-0396). SCAFFOLD: every result carries the zero digest until
-    /// DELIVER records traces; the pinned shape is in the feature-delta.
+    /// Full trace digest (ADR-0396). A scenario not yet on the timeline driver carries the zero
+    /// digest.
     pub trace_digest: crate::TraceDigest,
     /// Semantic digest — scenario events plus the final-state event only (ADR-0396).
     pub semantic_digest: crate::TraceDigest,
@@ -113,12 +81,12 @@ pub struct Failure {
     pub cause: String,
 }
 
-/// Structured result of a harness run — the single value the xtask
-/// binary renders to both the console and `dst-summary.json`.
+/// Structured result of a harness run — the single value the `dst` binary renders to both the
+/// console and `summary.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunReport {
     /// The seed this run was parameterised by.
-    pub seed: u64,
+    pub seed: crate::RootSeed,
     /// Per-invariant results, in the order they were evaluated.
     pub invariants: Vec<InvariantResult>,
     /// Total wall-clock time the harness consumed.
@@ -134,97 +102,37 @@ impl RunReport {
     pub const fn is_green(&self) -> bool {
         self.failures.is_empty()
     }
-}
 
-/// A single host in the harness cluster — owns one of each adapter and
-/// one real `LocalIntentStore` on a per-host tempdir.
-struct Host {
-    /// Host name used in summaries (e.g. `host-0`).
-    name: String,
-    /// Backing tempdir; dropped when the harness drops.
-    _tempdir: tempfile::TempDir,
-    /// Path of the redb file — captured for error reporting.
-    _store_path: PathBuf,
-    /// Real `LocalIntentStore` this host writes intent through. Held on the
-    /// host so evaluator calls can read from the same instance the
-    /// harness initialised.
-    intent: Arc<overdrive_store_local::LocalIntentStore>,
-    /// Adapter bundle — constructed for composition; 06-02 consumes.
-    #[allow(dead_code)]
-    adapters: HostAdapters,
-}
-
-/// Every `Sim*` adapter composed on a single host. Phase 1 constructs
-/// them to prove the harness wires every port; 06-02 consumes them in
-/// the evaluator bodies.
-///
-/// `vmm` joined this bundle at step 01-10 (`microvm-driver-cloud-hypervisor`,
-/// GH #42) — AC4: `SimVmm` must be reachable from a Tier-1 DST run
-/// (`cargo dst`), so nothing feeding `overdrive-core::traits::vmm::Vmm`
-/// stays a `core`-only compile-time contract with no sim binding proven
-/// live. No evaluator consumes it yet (the `VmReclamation`-specific
-/// invariants are a later slice per brief.md §113's ESR table); it is
-/// constructed here for the same "prove every port is wired" reason
-/// `driver` was in Phase 1.
-#[allow(dead_code)]
-struct HostAdapters {
-    clock: Arc<SimClock>,
-    transport: Arc<SimTransport>,
-    entropy: Arc<SimEntropy>,
-    dataplane: Arc<SimDataplane>,
-    driver: Arc<SimDriver>,
-    vmm: Arc<SimVmm>,
-    llm: Arc<SimLlm>,
-    observation: Arc<SimObservationStore>,
+    fn collect(seed: crate::RootSeed, invariants: Vec<InvariantResult>, started: Instant) -> Self {
+        let failures = invariants
+            .iter()
+            .filter(|result| result.status == InvariantStatus::Fail)
+            .map(|result| Failure {
+                invariant: result.name.clone(),
+                tick: result.tick,
+                host: result.host.clone(),
+                cause: result
+                    .cause
+                    .clone()
+                    .unwrap_or_else(|| "invariant evaluator reported failure".to_owned()),
+            })
+            .collect();
+        Self { seed, invariants, wall_clock: started.elapsed(), failures }
+    }
 }
 
 /// Harness composition errors.
 ///
 /// Invariant *evaluation* failures land in [`RunReport::failures`].
-/// [`HarnessError`] is exclusively for "we could not even stand the
-/// harness up" failures — tempdir refused, redb refused to open,
-/// `NodeId::new` rejected a synthesised host id.
+/// [`HarnessError`] is exclusively for "we could not even stand the harness up" failures.
 #[derive(Debug, thiserror::Error)]
 pub enum HarnessError {
-    /// Per-host tempdir creation failed.
-    #[error("tempdir for host-{index} failed: {source}")]
-    TempDir {
-        /// Host index that failed.
-        index: usize,
-        /// Underlying IO error.
-        #[source]
-        source: std::io::Error,
-    },
-    /// Building the tokio runtime used to drive the async invariant
-    /// evaluators failed. This is not tied to any host and is surfaced
-    /// separately so the error message names the runtime rather than a
-    /// phantom `host-18446744073709551615`.
+    /// Building the paused tokio runtime that drives the evaluators failed.
     #[error("tokio runtime build failed: {source}")]
     RuntimeBuild {
         /// Underlying IO error from `tokio::runtime::Builder::build`.
         #[source]
         source: std::io::Error,
-    },
-    /// Opening the real `LocalIntentStore` failed.
-    #[error("LocalIntentStore open failed for host-{index}: {source}")]
-    LocalIntentStoreOpen {
-        /// Host index that failed.
-        index: usize,
-        /// Underlying intent-store error.
-        #[source]
-        source: IntentStoreError,
-    },
-    /// Constructing the per-host `NodeId` failed. This is effectively
-    /// unreachable (the synthesised "host-<i>" form is always valid)
-    /// but we surface the error rather than panic so the DST harness
-    /// never crashes a CI run with an unexplained panic.
-    #[error("NodeId for host-{index} rejected: {source}")]
-    NodeId {
-        /// Host index that failed.
-        index: usize,
-        /// Underlying id-parse error.
-        #[source]
-        source: IdParseError,
     },
 }
 
@@ -238,148 +146,83 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Construct a default harness — runs the full invariant
-    /// catalogue against three hosts.
+    /// Construct a default harness — runs the full invariant catalogue.
     #[must_use]
     pub const fn new() -> Self {
         Self { only: None }
     }
 
-    /// Narrow this run to a single invariant. The xtask `--only <NAME>`
-    /// flag calls this after resolving the name via
-    /// [`Invariant::from_str`].
+    /// Narrow this run to a single invariant. The `dst` binary's `--only <NAME>`
+    /// flag calls this after resolving the name via [`Invariant::from_str`].
     #[must_use]
     pub const fn only(mut self, invariant: Invariant) -> Self {
         self.only = Some(invariant);
         self
     }
 
-    /// Run the harness against `seed`. Returns the full [`RunReport`];
+    /// Plan and execute every selected scenario under `seed`. Returns the full [`RunReport`];
     /// callers decide whether to fail based on `report.is_green()`.
     ///
-    /// Errors only on harness-composition failure (e.g. redb refuses to
-    /// open). Invariant failures are reported through [`RunReport`] so
-    /// that the xtask binary can still write a summary JSON that names
-    /// the failure.
-    pub fn run(self, seed: u64) -> Result<RunReport, HarnessError> {
+    /// Errors only on harness-composition failure (the runtime cannot be built). Invariant
+    /// failures are reported through [`RunReport`] so that the `dst` binary can still write a
+    /// summary JSON that names the failure.
+    pub fn run(self, seed: crate::RootSeed) -> Result<RunReport, HarnessError> {
         let started = Instant::now();
-
-        // Compose three hosts. We build them up-front so that
-        // composition failures (e.g. redb refuses to open) show up
-        // before any invariant evaluator runs.
-        let hosts = Self::build_hosts(seed)?;
-
-        // Build a shared SimObservationCluster for the LWW convergence
-        // evaluator. Each host retains its own single-peer observation
-        // store for unrelated invariants; the cluster is constructed
-        // anew here with its own gossip router.
-        let observation_cluster = build_observation_cluster(&hosts);
-
-        // Evaluate the invariant subset we were configured with.
-        let catalogue = self.catalogue();
-
-        // Evaluators are async (the intent-crossing and LWW evaluators
-        // read through the `IntentStore` / `SimObservationStore` async
-        // APIs). Spin a single-threaded tokio runtime inside the
-        // synchronous `run` so the xtask binary's callsite remains
-        // synchronous — xtask is a boundary crate and does not want an
-        // async entry point per ADR-0003.
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|source| HarnessError::RuntimeBuild { source })?;
-
-        let mut invariants = Vec::with_capacity(catalogue.len());
-        let mut failures = Vec::new();
-
-        for invariant in catalogue {
-            let result = rt.block_on(Self::evaluate(invariant, seed, &hosts, &observation_cluster));
-            if result.status == InvariantStatus::Fail {
-                failures.push(Failure {
-                    invariant: result.name.clone(),
-                    tick: result.tick,
-                    host: result.host.clone(),
-                    cause: result
-                        .cause
-                        .clone()
-                        .unwrap_or_else(|| "invariant evaluator reported failure".to_owned()),
-                });
-            }
-            invariants.push(result);
+        let mut invariants = Vec::new();
+        for invariant in self.catalogue() {
+            invariants.push(match invariant {
+                Invariant::SimObservationLwwConverges => {
+                    Self::execute(&Self::plan(seed, invariant))?
+                }
+                legacy => Self::run_legacy(legacy, seed)?,
+            });
         }
-
-        Ok(RunReport { seed, invariants, wall_clock: started.elapsed(), failures })
+        Ok(RunReport::collect(seed, invariants, started))
     }
 
     /// The schedule the seed plans for one scenario. Pure: no I/O, no clock (ADR-0390, ADR-0392).
     ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`; the shape is pinned in the
-    /// feature-delta § "Timeline driver and scenario semantics".
+    /// A scenario not yet on the timeline driver has no plan: it panics with a `RED scaffold`
+    /// message until its conversion lands.
     #[must_use]
     pub fn plan(seed: crate::RootSeed, invariant: Invariant) -> crate::ScheduleFile {
-        let _ = (seed, invariant);
-        panic!("RED scaffold: Harness::plan is not implemented (ADR-0390, ADR-0392)")
+        match invariant {
+            Invariant::SimObservationLwwConverges => evaluators::plan_sim_observation_lww(seed),
+            unconverted => panic!(
+                "RED scaffold: Harness::plan is not implemented for {unconverted}: the scenario \
+                 has no timeline yet (ADR-0390)"
+            ),
+        }
     }
 
     /// Execute one stored schedule (no planning). Never spawns Quint.
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
     pub fn replay(file: &crate::ScheduleFile) -> Result<RunReport, HarnessError> {
-        let _ = file;
-        panic!("RED scaffold: Harness::replay is not implemented (ADR-0390, ADR-0398)")
+        let started = Instant::now();
+        let result = Self::execute(file)?;
+        Ok(RunReport::collect(file.seed(), vec![result], started))
     }
 
     fn catalogue(&self) -> Vec<Invariant> {
         self.only.map_or_else(|| Invariant::ALL.to_vec(), |only| vec![only])
     }
 
-    fn build_hosts(seed: u64) -> Result<Vec<Host>, HarnessError> {
-        (0..DEFAULT_HOST_COUNT).map(|i| Self::build_host(seed, i)).collect()
+    /// Execute `file` on a paused runtime seeded from its `runtime_rng_seed`.
+    fn execute(file: &crate::ScheduleFile) -> Result<InvariantResult, HarnessError> {
+        match file.body() {
+            Body::Cluster(cluster) => {
+                let runtime = paused_runtime(cluster.draws.runtime_rng_seed)?;
+                Ok(runtime.block_on(evaluators::run_sim_observation_lww(cluster)))
+            }
+        }
     }
 
-    fn build_host(seed: u64, index: usize) -> Result<Host, HarnessError> {
-        let tempdir = tempfile::Builder::new()
-            .prefix(&format!("overdrive-dst-host-{index}-"))
-            .tempdir()
-            .map_err(|source| HarnessError::TempDir { index, source })?;
-
-        let store_path = tempdir.path().join("intent.redb");
-
-        // Real LocalIntentStore on a per-host tempdir — shared with evaluator
-        // bodies via `Host::intent` so every invariant sees the same
-        // backing redb instance the harness composed.
-        let intent = Arc::new(
-            overdrive_store_local::LocalIntentStore::open(&store_path)
-                .map_err(|source| HarnessError::LocalIntentStoreOpen { index, source })?,
-        );
-
-        // Per-host entropy — each host gets a deterministically-derived
-        // seed so that a single global seed parameterises the whole
-        // run but hosts do not share an RNG stream.
-        let host_seed = seed.wrapping_add(index as u64);
-
-        let node_id = NodeId::new(&format!("host-{index}"))
-            .map_err(|source| HarnessError::NodeId { index, source })?;
-
-        let clock = Arc::new(SimClock::new());
-        let adapters = HostAdapters {
-            clock: clock.clone(),
-            transport: Arc::new(SimTransport::new()),
-            entropy: Arc::new(SimEntropy::new(host_seed)),
-            dataplane: Arc::new(SimDataplane::new()),
-            driver: Arc::new(SimDriver::new(DriverType::Vm)),
-            vmm: Arc::new(SimVmm::new(clock)),
-            llm: Arc::new(SimLlm::new(Vec::new())),
-            observation: Arc::new(SimObservationStore::single_peer(node_id)),
-        };
-
-        Ok(Host {
-            name: format!("host-{index}"),
-            _tempdir: tempdir,
-            _store_path: store_path,
-            intent,
-            adapters,
-        })
+    /// Evaluate a scenario that has no timeline yet, on a runtime seeded from the root seed.
+    fn run_legacy(
+        invariant: Invariant,
+        seed: crate::RootSeed,
+    ) -> Result<InvariantResult, HarnessError> {
+        let runtime = legacy_runtime(seed.get())?;
+        Ok(runtime.block_on(Self::evaluate(invariant, seed.get())))
     }
 
     /// Dispatch to the matching per-invariant evaluator in
@@ -395,30 +238,10 @@ impl Harness {
     /// comments per arm push the line count over the 100-line lint
     /// threshold; the dispatch shape is the right one.
     #[allow(clippy::too_many_lines)]
-    async fn evaluate(
-        invariant: Invariant,
-        seed: u64,
-        hosts: &[Host],
-        cluster: &SimObservationCluster,
-    ) -> InvariantResult {
-        // The harness guarantees `hosts` is non-empty via `DEFAULT_HOST_COUNT`;
-        // the guard documents the invariant for the reader.
-        if hosts.is_empty() {
-            return InvariantResult {
-                name: invariant.to_string(),
-                status: InvariantStatus::Fail,
-                tick: DEFAULT_TICK_BUDGET,
-                host: "cluster".to_owned(),
-                cause: Some("harness booted zero hosts — composition bug".to_owned()),
-                trace_digest: crate::TraceDigest::default(),
-                semantic_digest: crate::TraceDigest::default(),
-                spec_trace: None,
-            };
-        }
-
+    async fn evaluate(invariant: Invariant, seed: u64) -> InvariantResult {
         match invariant {
             Invariant::SimObservationLwwConverges => {
-                evaluators::evaluate_sim_observation_lww(cluster).await
+                unreachable!("the cluster scenario runs on the timeline driver")
             }
             Invariant::ReplayEquivalenceProvisionRecord => {
                 // workflow-primitive step 01-07 — graduates the slice-1
@@ -543,23 +366,207 @@ impl Harness {
     }
 }
 
-/// Build a `SimObservationCluster` mirroring the harness's host set.
-/// The cluster has its own gossip router, so writes issued through
-/// `cluster.peer(&id).write(...)` converge as tested in step 04-03.
-/// Each host's single-peer `SimObservationStore` in its adapter bundle
-/// is separate from the cluster — the cluster is constructed here
-/// specifically to drive the `SimObservationLwwConverges` evaluator.
-fn build_observation_cluster(hosts: &[Host]) -> SimObservationCluster {
-    let peers: Vec<NodeId> = hosts.iter().filter_map(|h| NodeId::new(&h.name).ok()).collect();
-    SimObservationStore::cluster_builder()
-        .peers(peers)
-        .gossip_delay(std::time::Duration::from_millis(10))
-        .build()
-}
-
 impl Default for Harness {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The timeline driver (ADR-0390)
+// ---------------------------------------------------------------------------
+
+/// A paused-clock `current_thread` runtime for a scenario on the timeline driver.
+fn paused_runtime(rng_seed: u64) -> Result<tokio::runtime::Runtime, HarnessError> {
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_time().start_paused(true);
+    seeded(builder, rng_seed)
+}
+
+/// The runtime a scenario with no timeline yet runs on: it still reads real I/O, so its clock is
+/// not paused.
+fn legacy_runtime(rng_seed: u64) -> Result<tokio::runtime::Runtime, HarnessError> {
+    let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_all();
+    seeded(builder, rng_seed)
+}
+
+/// Seed the runtime's task-poll RNG from `rng_seed` (ADR-0391); the seed exists only under
+/// `--cfg tokio_unstable`, which the workspace sets for every unix build.
+fn seeded(
+    mut builder: tokio::runtime::Builder,
+    #[cfg_attr(not(tokio_unstable), allow(unused_variables))] rng_seed: u64,
+) -> Result<tokio::runtime::Runtime, HarnessError> {
+    #[cfg(tokio_unstable)]
+    builder.rng_seed(tokio::runtime::RngSeed::from_bytes(&rng_seed.to_le_bytes()));
+    builder.build().map_err(|source| HarnessError::RuntimeBuild { source })
+}
+
+/// Run the runtime until no task can make progress. On the paused clock the sleep resolves only
+/// once the scheduler parks with nothing runnable, so everything a clock advance or a row apply
+/// woke has run first. tokio rounds the deadline up to its 1 ms timer granularity.
+async fn settle() {
+    tokio::time::sleep(Duration::from_nanos(1)).await;
+}
+
+/// A scenario property that did not hold: where, and why.
+pub(crate) struct Violation {
+    pub(crate) host: String,
+    pub(crate) cause: String,
+}
+
+/// The scenario's ordered event sink. Events carry a logical time and a deterministic detail;
+/// they never carry anything the scheduler or the OS produced.
+pub(crate) struct Trace {
+    events: Vec<TraceEvent>,
+    now_ns: u64,
+}
+
+impl Trace {
+    const fn new() -> Self {
+        Self { events: Vec::new(), now_ns: 0 }
+    }
+
+    fn push(&mut self, origin: EventOrigin, label: &str, detail: impl Into<String>) {
+        self.events.push(TraceEvent {
+            at_ns: self.now_ns,
+            origin,
+            label: label.to_owned(),
+            detail: detail.into(),
+        });
+    }
+
+    /// An event the scenario emits: owner status, owner and driven-port effects.
+    pub(crate) fn scenario(&mut self, label: &str, detail: impl Into<String>) {
+        self.push(EventOrigin::Scenario, label, detail);
+    }
+
+    fn driver(&mut self, label: &str, detail: impl Into<String>) {
+        self.push(EventOrigin::Driver, label, detail);
+    }
+}
+
+/// What a scenario provides to the timeline driver (feature-delta § "Timeline driver").
+pub(crate) trait TimelineWorld: Send {
+    /// The scenario's closed row type.
+    type Row: Sync;
+
+    /// The host name a verdict that names no peer reports.
+    const HOST: &'static str;
+    /// One heal-phase tick.
+    const HEAL_TICK: Duration;
+    /// Heal ticks the liveness check may consume.
+    const LIVENESS_BOUND_TICKS: u64;
+
+    /// The row's logical offset, whole milliseconds.
+    fn at_ms(row: &Self::Row) -> u64;
+    /// The row's op name.
+    fn op(row: &Self::Row) -> &'static str;
+    /// Tick the world's own clock by `delta`.
+    fn advance(&mut self, delta: Duration) -> impl Future<Output = ()> + Send;
+    /// Apply one row.
+    fn apply(
+        &mut self,
+        row: &Self::Row,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send;
+    /// The safety property; checked after every row and heal tick.
+    fn safety(&self) -> Result<(), Violation>;
+    /// The liveness property; checked after every heal tick.
+    fn liveness(&self) -> Result<(), Violation>;
+    /// The world's final state, rendered with ordered collections.
+    fn final_state(&self) -> String;
+}
+
+/// A scenario stopped by a violation, and the tick it was observed at.
+struct Stopped {
+    tick: u64,
+    violation: Violation,
+}
+
+/// Execute `rows` against `world` and build the scenario's result.
+pub(crate) async fn drive<W: TimelineWorld>(
+    name: &str,
+    world: &mut W,
+    rows: &[W::Row],
+) -> InvariantResult {
+    let mut trace = Trace::new();
+    let outcome = run_timeline(world, rows, &mut trace).await;
+    let state = world.final_state();
+    trace.scenario("final-state", state);
+
+    let (status, tick, host, cause) = match outcome {
+        Ok(ticks) => (InvariantStatus::Pass, ticks, W::HOST.to_owned(), None),
+        Err(Stopped { tick, violation }) => {
+            (InvariantStatus::Fail, tick, violation.host, Some(violation.cause))
+        }
+    };
+    InvariantResult {
+        name: name.to_owned(),
+        status,
+        tick,
+        host,
+        cause,
+        trace_digest: full_digest(&trace.events),
+        semantic_digest: semantic_digest(&trace.events),
+        spec_trace: None,
+    }
+}
+
+/// The rows in `(at, file order)` order, then the heal phase. Returns the heal ticks consumed.
+async fn run_timeline<W: TimelineWorld>(
+    world: &mut W,
+    rows: &[W::Row],
+    trace: &mut Trace,
+) -> Result<u64, Stopped> {
+    let mut ordered: Vec<&W::Row> = rows.iter().collect();
+    ordered.sort_by_key(|row| W::at_ms(row));
+
+    let mut now_ms = 0;
+    for (ordinal, row) in (0_u64..).zip(ordered) {
+        let at_ms = W::at_ms(row);
+        advance_clocks(world, Duration::from_millis(at_ms - now_ms)).await;
+        now_ms = at_ms;
+        trace.now_ns = at_ms.saturating_mul(1_000_000);
+        trace.driver("row", format!("{ordinal} {}", W::op(row)));
+        world.apply(row, trace).await.map_err(|violation| Stopped { tick: ordinal, violation })?;
+        settle().await;
+        world.safety().map_err(|violation| Stopped { tick: ordinal, violation })?;
+    }
+
+    let tick_ns = u64::try_from(W::HEAL_TICK.as_nanos()).unwrap_or(u64::MAX);
+    let mut last = Violation { host: W::HOST.to_owned(), cause: "no heal tick ran".to_owned() };
+    for tick in 1..=W::LIVENESS_BOUND_TICKS {
+        advance_clocks(world, W::HEAL_TICK).await;
+        trace.now_ns = trace.now_ns.saturating_add(tick_ns);
+        trace.driver("heal-tick", tick.to_string());
+        world.safety().map_err(|violation| Stopped { tick, violation })?;
+        match world.liveness() {
+            Ok(()) => return Ok(tick),
+            Err(violation) => last = violation,
+        }
+    }
+    Err(Stopped { tick: W::LIVENESS_BOUND_TICKS, violation: last })
+}
+
+/// Advance the paused tokio clock and the world's own clock by `delta`, then settle.
+async fn advance_clocks<W: TimelineWorld>(world: &mut W, delta: Duration) {
+    tokio::time::advance(delta).await;
+    world.advance(delta).await;
+    settle().await;
+}
+
+/// A failed result for a world that could not be built.
+pub(crate) fn failed_result(name: &str, violation: &Violation) -> InvariantResult {
+    InvariantResult {
+        name: name.to_owned(),
+        status: InvariantStatus::Fail,
+        tick: 0,
+        host: violation.host.clone(),
+        cause: Some(violation.cause.clone()),
+        trace_digest: crate::TraceDigest::default(),
+        semantic_digest: crate::TraceDigest::default(),
+        spec_trace: None,
     }
 }
 
@@ -582,7 +589,7 @@ mod tests {
     #[test]
     fn run_report_is_green_reflects_failures_vector() {
         let green = RunReport {
-            seed: 0,
+            seed: crate::RootSeed::new(0),
             invariants: Vec::new(),
             wall_clock: Duration::ZERO,
             failures: Vec::new(),
@@ -590,7 +597,7 @@ mod tests {
         assert!(green.is_green());
 
         let red = RunReport {
-            seed: 0,
+            seed: crate::RootSeed::new(0),
             invariants: Vec::new(),
             wall_clock: Duration::ZERO,
             failures: vec![Failure {
@@ -628,7 +635,7 @@ mod tests {
     // test for review at the moment the scaffold goes GREEN" handoff.
     #[test]
     fn run_boots_the_default_number_of_hosts_and_reports_every_invariant() {
-        let report = Harness::new().run(42).expect("harness must compose");
+        let report = Harness::new().run(crate::RootSeed::new(42)).expect("harness must compose");
         // One result per invariant in the default catalogue.
         assert_eq!(report.invariants.len(), Invariant::ALL.len());
         // Phase 1 stubs all pass — failures array empty.
@@ -641,26 +648,18 @@ mod tests {
             assert!(!result.host.is_empty());
         }
         // Seed is echoed back verbatim.
-        assert_eq!(report.seed, 42);
+        assert_eq!(report.seed, crate::RootSeed::new(42));
     }
 
     #[test]
     fn run_with_only_produces_one_invariant_result() {
         let report = Harness::new()
             .only(Invariant::SimObservationLwwConverges)
-            .run(7)
+            .run(crate::RootSeed::new(7))
             .expect("harness must compose");
         assert_eq!(report.invariants.len(), 1);
         assert_eq!(report.invariants[0].name, "sim-observation-lww-converges");
         assert_eq!(report.invariants[0].status, InvariantStatus::Pass);
-    }
-
-    #[test]
-    fn build_hosts_produces_default_host_count_with_distinct_names() {
-        let hosts = Harness::build_hosts(0).expect("build_hosts must succeed");
-        assert_eq!(hosts.len(), DEFAULT_HOST_COUNT);
-        let names: Vec<&str> = hosts.iter().map(|h| h.name.as_str()).collect();
-        assert_eq!(names, vec!["host-0", "host-1", "host-2"]);
     }
 
     #[test]
@@ -676,7 +675,7 @@ mod tests {
             cause: "synthetic".to_owned(),
         };
         let report = RunReport {
-            seed: 1,
+            seed: crate::RootSeed::new(1),
             invariants: vec![InvariantResult {
                 name: "sim-observation-lww-converges".to_owned(),
                 status: InvariantStatus::Fail,

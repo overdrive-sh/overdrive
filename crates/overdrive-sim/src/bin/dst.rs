@@ -40,7 +40,9 @@ use clap::Parser;
 use color_eyre::eyre::{Result, WrapErr, bail};
 use serde::Serialize;
 
-use overdrive_sim::{Harness, Invariant, InvariantStatus, RunReport};
+use overdrive_sim::{
+    Failure, Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport,
+};
 
 // SCAFFOLD (DISTILL, dst-seed-exploration): binary-only pure modules. DELIVER wires them in and
 // removes the allow.
@@ -58,7 +60,7 @@ overdrive_test_default!(host_pure);
 struct Args {
     /// Seed for the harness. Defaults to fresh OS entropy.
     #[arg(long)]
-    seed: Option<u64>,
+    seed: Option<RootSeed>,
     /// Run only the named invariant (e.g. `single-leader`).
     #[arg(long)]
     only: Option<String>,
@@ -82,7 +84,7 @@ fn main() -> ExitCode {
 /// Run the DST harness with the given `--seed` / `--only` args. Returns
 /// `Ok(())` when every invariant passes; `Err` with a detailed message
 /// when any invariant fails (so the binary exits non-zero).
-fn run(seed: Option<u64>, only: Option<&str>) -> Result<()> {
+fn run(seed: Option<RootSeed>, only: Option<&str>) -> Result<()> {
     // Resolve `--only` via the canonical Invariant enum — unknown names
     // surface as a friendly error *before* we emit the seed line, so
     // callers do not see a seed for a run that never executed.
@@ -102,12 +104,12 @@ fn run(seed: Option<u64>, only: Option<&str>) -> Result<()> {
     // crash during composition still preserves the seed.
     println!("seed: {effective_seed}");
 
-    // Build and run the harness.
-    let mut harness = Harness::new();
-    if let Some(v) = only_variant {
-        harness = harness.only(v);
-    }
-    let report = harness.run(effective_seed).wrap_err("DST harness failed to compose")?;
+    // Plan and run the seed, then again on an independent runtime: the two full digests must
+    // agree (ADR-0396 twin check).
+    let harness = || only_variant.map_or_else(Harness::new, |v| Harness::new().only(v));
+    let mut report = harness().run(effective_seed).wrap_err("DST harness failed to compose")?;
+    let twin = harness().run(effective_seed).wrap_err("DST harness failed to compose (twin)")?;
+    report.failures.extend(twin_mismatches(&report, &twin));
 
     // Render the human-readable log + structured summary, before we
     // propagate any failure — failure artifacts are *always* required
@@ -117,13 +119,7 @@ fn run(seed: Option<u64>, only: Option<&str>) -> Result<()> {
     // Mirror the per-invariant progress to stdout so a developer
     // watching the terminal sees what ran.
     for result in &report.invariants {
-        println!(
-            "invariant: {name} status={status} tick={tick} host={host}",
-            name = result.name,
-            status = result.status.as_str(),
-            tick = result.tick,
-            host = result.host,
-        );
+        println!("{}", result_line(result));
     }
 
     if report.is_green() {
@@ -157,11 +153,42 @@ fn run(seed: Option<u64>, only: Option<&str>) -> Result<()> {
     }
 }
 
-/// Generate a fresh u64 seed from OS entropy. The `dst` binary is a
+/// Generate a fresh seed from OS entropy. The `dst` binary is a
 /// boundary crate per ADR-0003, so `rand::random` is permitted here —
 /// the dst-lint gate only scans `crate_class = "core"` crates.
-fn fresh_seed() -> u64 {
-    rand::random()
+fn fresh_seed() -> RootSeed {
+    RootSeed::new(rand::random())
+}
+
+/// One progress line per scenario: its verdict and its full trace digest.
+fn result_line(result: &InvariantResult) -> String {
+    format!(
+        "invariant: {name} status={status} tick={tick} host={host} digest={digest}",
+        name = result.name,
+        status = result.status.as_str(),
+        tick = result.tick,
+        host = result.host,
+        digest = result.trace_digest,
+    )
+}
+
+/// A failure for every scenario whose full digest differs between two runs of one seed.
+fn twin_mismatches(first: &RunReport, twin: &RunReport) -> Vec<Failure> {
+    first
+        .invariants
+        .iter()
+        .zip(&twin.invariants)
+        .filter(|(a, b)| a.trace_digest != b.trace_digest)
+        .map(|(a, b)| Failure {
+            invariant: a.name.clone(),
+            tick: a.tick,
+            host: a.host.clone(),
+            cause: format!(
+                "twin-mismatch: two runs of seed {} gave different full digests ({} and {})",
+                first.seed, a.trace_digest, b.trace_digest,
+            ),
+        })
+        .collect()
 }
 
 /// Directory artifacts land in: `$CARGO_TARGET_DIR/dst/` per ADR-0006
@@ -245,15 +272,7 @@ fn write_artifacts(report: &RunReport) -> Result<()> {
     let mut log = String::new();
     writeln!(log, "seed: {}", report.seed).ok();
     for result in &report.invariants {
-        writeln!(
-            log,
-            "invariant: {name} status={status} tick={tick} host={host}",
-            name = result.name,
-            status = result.status.as_str(),
-            tick = result.tick,
-            host = result.host,
-        )
-        .ok();
+        writeln!(log, "{}", result_line(result)).ok();
     }
     if report.is_green() {
         writeln!(
@@ -288,7 +307,7 @@ fn write_artifacts(report: &RunReport) -> Result<()> {
 
     // Structured summary — CI dashboards parse this.
     let summary = Summary {
-        seed: report.seed,
+        seed: report.seed.get(),
         git_sha: git_sha(),
         toolchain: toolchain(),
         invariants: report
@@ -420,7 +439,7 @@ mod tests {
         let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
 
         let report = RunReport {
-            seed: 1234,
+            seed: RootSeed::new(1234),
             invariants: vec![overdrive_sim::InvariantResult {
                 name: "single-leader".to_owned(),
                 status: InvariantStatus::Pass,
@@ -461,7 +480,7 @@ mod tests {
         let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
 
         let report = RunReport {
-            seed: 9,
+            seed: RootSeed::new(9),
             invariants: vec![overdrive_sim::InvariantResult {
                 name: "single-leader".to_owned(),
                 status: InvariantStatus::Fail,

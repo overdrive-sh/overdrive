@@ -21,6 +21,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use overdrive_sim::RootSeed;
 use overdrive_sim::harness::{Harness, InvariantStatus};
 use overdrive_sim::invariants::Invariant;
 
@@ -39,7 +40,7 @@ fn replay_equivalence_holds_across_a_durable_sleep_seeded_and_reproducible() {
     // existing invariant, do not add a new family).
     let report_a = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes");
 
     let result_a = report_a
@@ -60,7 +61,7 @@ fn replay_equivalence_holds_across_a_durable_sleep_seeded_and_reproducible() {
     // trajectory is reproducible bit-for-bit.
     let report_b = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes (second run)");
     let result_b = report_b
         .invariants

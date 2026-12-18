@@ -31,6 +31,7 @@
     reason = "CONTRACT_SHAPE metadata, fixture preconditions and the printed seed"
 )]
 
+use overdrive_sim::RootSeed;
 use overdrive_sim::harness::{Harness, InvariantResult, InvariantStatus, RunReport};
 use overdrive_sim::invariants::Invariant;
 use overdrive_testing::overdrive_test;
@@ -43,7 +44,7 @@ const TWIN_SEED: u64 = 0x3132;
 
 fn run_only(invariant: Invariant, seed: u64) -> RunReport {
     eprintln!("gateway application invariant {invariant} seed={seed}");
-    Harness::new().only(invariant).run(seed).expect("harness composes")
+    Harness::new().only(invariant).run(RootSeed::new(seed)).expect("harness composes")
 }
 
 fn result_of(report: &RunReport, invariant: Invariant) -> InvariantResult {

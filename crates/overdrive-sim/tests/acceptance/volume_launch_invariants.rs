@@ -25,6 +25,7 @@
     reason = "CONTRACT_SHAPE metadata, fixture preconditions and the printed seed"
 )]
 
+use overdrive_sim::RootSeed;
 use overdrive_sim::harness::{Harness, InvariantStatus};
 use overdrive_sim::invariants::Invariant;
 use overdrive_testing::placement;
@@ -37,7 +38,8 @@ const SEEDS: std::ops::RangeInclusive<u64> = 1..=8;
 fn assert_holds_at_every_seed(invariant: Invariant) {
     for seed in SEEDS {
         eprintln!("volume launch invariant {invariant} seed={seed}");
-        let report = Harness::new().only(invariant).run(seed).expect("harness composes");
+        let report =
+            Harness::new().only(invariant).run(RootSeed::new(seed)).expect("harness composes");
         let result = report
             .invariants
             .iter()

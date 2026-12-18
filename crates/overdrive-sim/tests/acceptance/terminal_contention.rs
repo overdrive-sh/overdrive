@@ -3,6 +3,7 @@
 #![allow(clippy::doc_markdown)]
 
 use overdrive_sim::Harness;
+use overdrive_sim::RootSeed;
 use overdrive_sim::harness::InvariantStatus;
 use overdrive_sim::invariants::Invariant;
 
@@ -24,7 +25,7 @@ const NAME: &str = "terminal-contention-converges";
 fn registered_terminal_contention_invariant_passes_the_fixed_seed() {
     let report = Harness::new()
         .only(Invariant::TerminalContentionConverges)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("fixed-seed terminal-contention harness composes");
 
     assert_eq!(report.invariants.len(), 1);

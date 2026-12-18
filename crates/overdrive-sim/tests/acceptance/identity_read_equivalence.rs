@@ -24,6 +24,7 @@ use overdrive_core::traits::ca::{CaCertDer, CaCertPem, CaKeyPem, SvidMaterial, T
 use overdrive_core::traits::identity_read::IdentityRead;
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_core::{AllocationId, CertSerial, SpiffeId};
+use overdrive_sim::RootSeed;
 use overdrive_sim::adapters::SimIdentityRead;
 use overdrive_sim::harness::{Harness, InvariantStatus};
 use overdrive_sim::invariants::Invariant;
@@ -297,7 +298,7 @@ fn running_set_identity_invariant_fails_on_broken_hold_or_drop() {
     // `cargo dst --only svid-running-set-holds-valid-svid` drives).
     let report = Harness::new()
         .only(Invariant::SvidRunningSetHoldsValidSvid)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes");
     let result = report
         .invariants
@@ -369,7 +370,7 @@ fn running_set_identity_invariant_fails_on_broken_hold_or_drop() {
     // a sim-layer bug, never a rerun (`.claude/rules/testing.md` § Tier 1).
     let report_again = Harness::new()
         .only(Invariant::SvidRunningSetHoldsValidSvid)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes (second run)");
     let result_again = report_again
         .invariants

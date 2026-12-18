@@ -7,7 +7,7 @@
 //! subprocess boundary; these tests exercise the library boundary so
 //! that a determinism regression is caught at the cheapest level.
 
-use overdrive_sim::{Harness, Invariant};
+use overdrive_sim::{Harness, Invariant, RootSeed};
 
 use overdrive_testing::overdrive_test_default;
 
@@ -26,8 +26,8 @@ overdrive_test_default!(host_pure);
 /// tests" handoff procedure.
 #[test]
 fn harness_run_is_deterministic_under_fixed_seed() {
-    let a = Harness::new().run(42).expect("harness must compose");
-    let b = Harness::new().run(42).expect("harness must compose");
+    let a = Harness::new().run(RootSeed::new(42)).expect("harness must compose");
+    let b = Harness::new().run(RootSeed::new(42)).expect("harness must compose");
 
     assert_eq!(a.seed, b.seed, "seed echoes back unchanged");
     assert_eq!(
@@ -53,11 +53,11 @@ fn harness_run_is_deterministic_under_fixed_seed() {
 fn harness_run_is_deterministic_under_only_narrowing() {
     let a = Harness::new()
         .only(Invariant::SimObservationLwwConverges)
-        .run(7)
+        .run(RootSeed::new(7))
         .expect("harness must compose");
     let b = Harness::new()
         .only(Invariant::SimObservationLwwConverges)
-        .run(7)
+        .run(RootSeed::new(7))
         .expect("harness must compose");
 
     assert_eq!(a.invariants, b.invariants);

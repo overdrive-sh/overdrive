@@ -317,7 +317,6 @@ fn a_malformed_schedule_is_a_parse_error_that_names_its_path() {
 /// `ScheduleFileError::Io`; each carries the path. Oracle: the variants and their paths. `CONTRACT_SHAPE`:
 /// pure-function.
 #[test]
-#[should_panic(expected = "RED scaffold: ScheduleFile::read is not implemented")]
 fn a_missing_file_and_an_unparseable_file_are_distinct_errors_that_name_the_path() {
     let dir = scratch();
     let absent = dir.path().join("absent.toml");
@@ -342,7 +341,6 @@ fn a_missing_file_and_an_unparseable_file_are_distinct_errors_that_name_the_path
 /// existing directory. Oracle: the variant and its path. `CONTRACT_SHAPE`: bounded-change (nothing
 /// is written inside the directory).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn writing_to_a_path_that_is_a_directory_is_an_io_error_carrying_the_path() {
     let dir = scratch();
     let file = Harness::plan(RootSeed::new(7), scenario(CLUSTER_SCENARIO));

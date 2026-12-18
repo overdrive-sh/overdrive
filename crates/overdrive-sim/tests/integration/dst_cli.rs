@@ -71,7 +71,6 @@ fn result_lines<'a>(stdout: &'a str, scenario: &str) -> Vec<&'a str> {
 /// `output.log`, and a `summary.json` that keeps every field CI parses. Fault stimulus: the
 /// scenario's own swarm. CONTRACT_SHAPE: bounded-change (writes only under the target directory).
 #[test]
-#[should_panic(expected = "the result line must carry the scenario's full trace digest")]
 fn walking_skeleton_a_developer_runs_one_seed_and_gets_a_trace_digest_per_scenario() {
     let target = tempfile::tempdir().expect("tempdir");
 

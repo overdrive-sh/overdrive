@@ -27,6 +27,7 @@
 
 use std::str::FromStr;
 
+use overdrive_sim::RootSeed;
 use overdrive_sim::harness::{Harness, InvariantStatus};
 use overdrive_sim::invariants::Invariant;
 
@@ -65,7 +66,7 @@ fn replay_equivalence_provision_record_is_a_named_invariant_green_and_seed_repro
     // `cargo dst --only replay-equivalence-provision-record` drives.
     let report_a = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes");
 
     let result_a = report_a
@@ -84,7 +85,7 @@ fn replay_equivalence_provision_record_is_a_named_invariant_green_and_seed_repro
     // the SAME seed produces a bit-identical verdict for this invariant.
     let report_b = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes (second run)");
     let result_b = report_b
         .invariants
@@ -122,7 +123,7 @@ fn replay_equivalence_started_at_index_0_and_notification_not_consumed_as_comman
     // Drive the EXTENDED invariant through the harness driving port.
     let report = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes");
     let result = report
         .invariants
@@ -146,7 +147,7 @@ fn replay_equivalence_started_at_index_0_and_notification_not_consumed_as_comman
     // bit-for-bit — the `trust-the-sim` discipline (`cargo dst --seed`).
     let report_again = Harness::new()
         .only(Invariant::ReplayEquivalenceProvisionRecord)
-        .run(SEED)
+        .run(RootSeed::new(SEED))
         .expect("harness composes (second run)");
     let result_again = report_again
         .invariants

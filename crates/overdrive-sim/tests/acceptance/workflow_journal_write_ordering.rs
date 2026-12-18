@@ -34,6 +34,7 @@ use std::time::Duration;
 use overdrive_control_plane::journal::{JournalStore, WorkflowId};
 use overdrive_control_plane::workflow_runtime::WorkflowRegistry;
 use overdrive_core::id::{ContentHash, CorrelationKey};
+use overdrive_sim::RootSeed;
 use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::journal::SimJournalStore;
 use overdrive_sim::adapters::transport::{SimInbox, SimTransport};
@@ -71,12 +72,13 @@ fn assert_named_green_and_reproducible(variant: Invariant, name: &str) {
     );
     assert!(Invariant::ALL.contains(&variant), "{name} is on the critical path");
 
-    let report_a = Harness::new().only(variant).run(SEED).expect("harness composes");
+    let report_a = Harness::new().only(variant).run(RootSeed::new(SEED)).expect("harness composes");
     let result_a =
         report_a.invariants.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name} ran"));
     assert_eq!(result_a.status, InvariantStatus::Pass, "{name} GREEN: {:?}", result_a.cause);
 
-    let report_b = Harness::new().only(variant).run(SEED).expect("harness composes (2nd)");
+    let report_b =
+        Harness::new().only(variant).run(RootSeed::new(SEED)).expect("harness composes (2nd)");
     let result_b =
         report_b.invariants.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}"));
     assert_eq!(result_a, result_b, "{name} verdict is seed-reproducible");
