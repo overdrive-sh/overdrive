@@ -313,7 +313,6 @@ async fn a_quiescence_lifted_within_the_bound_activates_the_launch() {
 /// guest-network activation stage, the command was never released, and the
 /// clock never moved.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the activation attempt was still running after the VMM ended")]
 async fn a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once() {
     let fx = ShimFixture::build().await;
     let name = "act-bound-vmm-end";

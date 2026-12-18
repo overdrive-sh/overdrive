@@ -1,4 +1,4 @@
-// conformance-lint: pending-owner-api ActivationOutcome, GuestActivationFailure, ShimError::GuestActivation, Driver::await_end_observed and GuestNetworkProvisioner::await_activation_ready, added by the work that bounds `activate_guest_network` (ADR-0380 C-1, C-2, C-5, C-6); the attempt future's typed end is `attView`
+// conformance-lint: pending-owner-api the supervision parameter of `activate_guest_network` and `ActivationOutcome::Withdrawn`, added by the work that makes a stop supersede the attempt (ADR-0380 C-5); the attempt future's typed end is `attView`
 #![cfg(any())]
 //! Quint conformance driver — the shim's activation attempt, conformance main
 //! `flows_att_a_conf` (feature `guest-network-activation-bound`, ADR-0380

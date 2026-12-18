@@ -1509,15 +1509,29 @@ pub enum GuestActivationFailure {
         /// The allocation whose activation attempt timed out.
         alloc: AllocationId,
     },
+    /// The VMM ended while the activation attempt waited; the launch is
+    /// failed and EXEC is never released.
+    #[error(
+        "guest network activation of {alloc} ended because its VMM ended; \
+         the launch failed and EXEC was not released"
+    )]
+    VmmExited {
+        /// The allocation whose VMM ended.
+        alloc: AllocationId,
+    },
 }
 
 /// One activation attempt. The attempt's deadline is fixed once from the
 /// injected clock; after each owner refusal the attempt parks until the
-/// deadline or the owner reports it would no longer refuse.
+/// deadline, the VMM's end, or the owner reporting it would no longer refuse.
+/// The end-observed arm ranks ahead of the deadline and readiness; it fails
+/// the attempt without stopping the driver, which the fail-closed path owns.
 async fn activate_guest_network(
     plan: &crate::guest_network::GuestNetworkPlan,
     guest_provisioner: &dyn GuestNetworkProvisioner,
     guest_network_exec: Option<&overdrive_core::guest_network::GuestNetworkExecGate>,
+    driver: &dyn Driver,
+    handle: &AllocationHandle,
     clock: &dyn Clock,
 ) -> Result<ActivationOutcome, ShimError> {
     let Some(guest_network_exec) = guest_network_exec else {
@@ -1551,6 +1565,9 @@ async fn activate_guest_network(
         };
         tokio::select! {
             biased;
+            () = driver.await_end_observed(handle) => {
+                return Err(vmm_exited(plan));
+            }
             () = deadline => {
                 let alloc = plan.alloc().clone();
                 return Err(ShimError::GuestActivation(
@@ -1566,12 +1583,25 @@ async fn activate_guest_network(
             }
             () = guest_provisioner.await_activation_ready(plan) => {}
         }
+        // Step boundary: a VMM that already ended ends the attempt before
+        // the owner is asked again.
+        tokio::select! {
+            biased;
+            () = driver.await_end_observed(handle) => {
+                return Err(vmm_exited(plan));
+            }
+            () = std::future::ready(()) => {}
+        }
         let Some(claim) = guest_network_exec.claim_release().await else {
             return Ok(withhold_at_fail_stop(plan));
         };
         activation = guest_provisioner.activate(plan).await;
         drop(claim);
     }
+}
+
+fn vmm_exited(plan: &crate::guest_network::GuestNetworkPlan) -> ShimError {
+    ShimError::GuestActivation(GuestActivationFailure::VmmExited { alloc: plan.alloc().clone() })
 }
 
 fn withhold_at_fail_stop(plan: &crate::guest_network::GuestNetworkPlan) -> ActivationOutcome {
@@ -2588,8 +2618,18 @@ async fn dispatch_single(
                 if let (Some(plan), Some((guest_provisioner, guest_pool, flow_ports))) =
                     (guest_plan.as_ref(), guest_network)
                 {
-                    match activate_guest_network(plan, guest_provisioner, guest_network_exec, clock)
-                        .await
+                    let handle = handle_opt
+                        .as_ref()
+                        .unwrap_or_else(|| unreachable!("Running start has a driver handle"));
+                    match activate_guest_network(
+                        plan,
+                        guest_provisioner,
+                        guest_network_exec,
+                        driver.as_ref(),
+                        handle,
+                        clock,
+                    )
+                    .await
                     {
                         Ok(ActivationOutcome::Activated) => {}
                         Ok(ActivationOutcome::FailStopped) => return Ok(()),
@@ -3211,6 +3251,8 @@ async fn dispatch_single(
                             plan,
                             guest_provisioner,
                             guest_network_exec,
+                            driver.as_ref(),
+                            handle,
                             clock,
                         )
                         .await

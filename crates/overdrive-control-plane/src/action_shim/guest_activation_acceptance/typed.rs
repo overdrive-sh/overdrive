@@ -1,8 +1,7 @@
-// pending-owner-api: ActivationOutcome, GuestActivationFailure, ShimError::GuestActivation,
-// Driver::await_end_observed and GuestNetworkProvisioner::await_activation_ready, added by the
-// work that bounds `activate_guest_network` (ADR-0380 contracts C-1, C-2, C-5, C-6). The module
-// below compiles only once they exist; that work removes the gate on the next line and nothing
-// else in this file.
+// pending-owner-api: the supervision parameter of `activate_guest_network` and
+// `ActivationOutcome::Withdrawn`, added by the work that makes a stop supersede the attempt
+// (ADR-0380 contract C-5). The module below compiles only once they exist; that work removes
+// the gate on the next line and nothing else in this file.
 #![cfg(any())]
 //! The typed ends of the activation attempt and the precedence of its select
 //! (feature `guest-network-activation-bound`, ADR-0380 contracts C-5 and C-6;
