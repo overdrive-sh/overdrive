@@ -775,3 +775,266 @@ fn restart_engine_rows_follow_a_start_and_leave_the_terminal_a_restart_free_run_
         assert!(changed >= 1, "{name}: a restart must change the observed trace on some seed");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Defining fault and restart rows of the gateway and volume scenarios
+// (feature-delta § "Gateway scenarios (roadmap 01-08)" and § "Volume scenarios (roadmap 01-08)")
+// ---------------------------------------------------------------------------
+
+const GATEWAY_LIFECYCLE_SCENARIO: &str = "gateway-application-generation-lifecycle-is-safe";
+const GATEWAY_SHUTDOWN_SCENARIO: &str = "gateway-application-shutdown-converges";
+const VOLUME_SINGLE_WRITER_SCENARIO: &str = "volume-single-writer";
+const VOLUME_SURVIVES_SCENARIO: &str = "volume-data-survives-restart";
+const VOLUME_NO_DRAIN_SCENARIO: &str = "volume-no-drain-failure-charges-budget";
+
+const APPLY_ROUTE_OP: &str = "apply-route";
+const RESTART_OWNER_OP: &str = "restart-owner";
+const BEGIN_SHUTDOWN_OP: &str = "begin-shutdown";
+const CONNECT_HOLD_OP: &str = "fault-gateway-connect-hold";
+const CONNECT_RELEASE_OP: &str = "fault-gateway-connect-release";
+const LAUNCH_OP: &str = "launch";
+const RESTART_CONTROL_PLANE_OP: &str = "restart-control-plane";
+const VMM_KILL_OP: &str = "fault-vmm-kill";
+const BACKING_DRAIN_OP: &str = "fault-volume-backing-drain";
+const BACKING_PAUSE_OP: &str = "fault-volume-backing-pause-ensure-after-create";
+const BACKING_RESUME_OP: &str = "fault-volume-backing-resume-ensure";
+
+/// Contract (#42, #43): the connect-probe hold and the owner lifecycle are rows of the gateway
+/// scenarios, reaching the production owner through the plan. Every plan ends with `heal`. Every
+/// #42 plan holds 2..=5 `apply-route` rows (generations of the Route); some seed plans a hold
+/// window, and a `restart-owner` row; every #43 plan holds 1..=3 `apply-route` rows and exactly one
+/// `begin-shutdown` row whose `grace_ms` is in 1000..=30000. A release row (the pair of the hold,
+/// `fault-gateway-connect-release`) never precedes the first hold. Every planned seed replays green
+/// (Staged never equals Current; a superseded generation never reappears; after shutdown nothing
+/// remains), and removing the hold and release rows, or the restart rows, changes what the owner
+/// is observed to do on some seed (`fault: connect probe held|released` and the restart are trace
+/// events). Fault stimulus: the plan's own hold, release and restart rows over 64 seeds. Oracle:
+/// the plan's rows, the verdict, and the semantic digest with and without those rows.
+/// `CONTRACT_SHAPE`: bounded-change (only the removed rows differ between the two replays).
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn gateway_hold_release_restart_and_shutdown_rows_reach_the_owner() {
+    let dir = scratch();
+    let mut held = 0_u32;
+    let mut held_changed = 0_u32;
+    let mut restarted = 0_u32;
+    let mut restarted_changed = 0_u32;
+    for (name, applies) in
+        [(GATEWAY_LIFECYCLE_SCENARIO, 2..=5_usize), (GATEWAY_SHUTDOWN_SCENARIO, 1..=3)]
+    {
+        let invariant = scenario(name);
+        for seed in spread_seeds(64) {
+            let (path, table) = planned_table(dir.path(), seed, invariant);
+            let ops = ops_of(&table);
+            assert_eq!(ops.last(), Some(&HEAL_OP), "{name}/{seed}: the heal row is last");
+            let generations = ops.iter().filter(|op| **op == APPLY_ROUTE_OP).count();
+            assert!(
+                applies.contains(&generations),
+                "{name}/{seed}: {applies:?} apply-route rows; got {generations}"
+            );
+            if let Some(release) = ops.iter().position(|op| *op == CONNECT_RELEASE_OP) {
+                assert!(
+                    ops[..release].contains(&CONNECT_HOLD_OP),
+                    "{name}/{seed}: a release follows a hold"
+                );
+            }
+            if name == GATEWAY_SHUTDOWN_SCENARIO {
+                let shutdowns: Vec<&toml::Value> =
+                    rows(&table).iter().filter(|row| op_of(row) == BEGIN_SHUTDOWN_OP).collect();
+                assert_eq!(shutdowns.len(), 1, "{name}/{seed}: exactly one begin-shutdown row");
+                let grace = shutdowns[0]
+                    .get("grace_ms")
+                    .and_then(toml::Value::as_integer)
+                    .expect("begin-shutdown carries grace_ms as an integer of milliseconds");
+                assert!(
+                    (1000..=30000).contains(&grace),
+                    "{name}/{seed}: grace {grace} ms is outside 1000..=30000"
+                );
+            }
+
+            let replayed = replay_table(&path, &table);
+            let replayed = only_result(&replayed);
+            assert_eq!(
+                replayed.status,
+                InvariantStatus::Pass,
+                "{name}/{seed}: the gateway lifecycle oracle must hold under the planned rows: {:?}",
+                replayed.cause
+            );
+
+            if ops.contains(&CONNECT_HOLD_OP) {
+                held += 1;
+                let mut calm = table.clone();
+                rows_mut(&mut calm)
+                    .retain(|row| !matches!(op_of(row), CONNECT_HOLD_OP | CONNECT_RELEASE_OP));
+                let calm_path = dir.path().join(format!("calm-hold-{name}-{seed}.toml"));
+                if only_result(&replay_table(&calm_path, &calm)).semantic_digest
+                    != replayed.semantic_digest
+                {
+                    held_changed += 1;
+                }
+            }
+            if name == GATEWAY_LIFECYCLE_SCENARIO && ops.contains(&RESTART_OWNER_OP) {
+                restarted += 1;
+                let mut calm = table.clone();
+                rows_mut(&mut calm).retain(|row| op_of(row) != RESTART_OWNER_OP);
+                let calm_path = dir.path().join(format!("calm-restart-{seed}.toml"));
+                if only_result(&replay_table(&calm_path, &calm)).semantic_digest
+                    != replayed.semantic_digest
+                {
+                    restarted_changed += 1;
+                }
+            }
+        }
+    }
+    assert!(held >= 1, "some of 64 seeds must plan {CONNECT_HOLD_OP} for the gateway scenarios");
+    assert!(held_changed >= 1, "a connect-probe hold must change the observed trace on some seed");
+    assert!(
+        restarted >= 1,
+        "some of 64 seeds must plan a {RESTART_OWNER_OP} row for {GATEWAY_LIFECYCLE_SCENARIO}"
+    );
+    assert!(
+        restarted_changed >= 1,
+        "an owner restart must change the observed trace on some seed ({restarted} planned)"
+    );
+}
+
+/// Contract (#44, #45): the volume fault and restart rows are rows of both seeded volume
+/// scenarios. Every plan ends with `heal` and holds 4..=12 workload and fault rows before it
+/// (legacy count); across 64 seeds each scenario plans `launch`, `restart-control-plane`,
+/// `fault-vmm-kill`, `fault-volume-backing-drain`, `fault-volume-backing-node-reboot`,
+/// `fault-volume-backing-pause-ensure-after-create` and `fault-volume-backing-fail-next-command`
+/// at least once, and every pause row is followed by a `fault-volume-backing-resume-ensure` row.
+/// Every planned seed replays green (at most one VMM alive, no VMM created while the claim is
+/// held, one volume per workload, every launch attaches the same device), and removing the fault
+/// rows changes what the owner is observed to do on some seed (`vmm-killed`, `claim-drained` and
+/// `node-rebooted` are trace events). Fault stimulus: the plan's own volume fault rows. Oracle:
+/// the plan's rows, the verdict, and the semantic digest with and without the fault rows.
+/// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn volume_fault_and_restart_rows_reach_the_launch_path_and_leave_one_writer() {
+    let dir = scratch();
+    for name in [VOLUME_SINGLE_WRITER_SCENARIO, VOLUME_SURVIVES_SCENARIO] {
+        let invariant = scenario(name);
+        let mut seen = BTreeSet::new();
+        let mut changed = 0_u32;
+        for seed in spread_seeds(64) {
+            let (path, table) = planned_table(dir.path(), seed, invariant);
+            let ops = ops_of(&table);
+            assert_eq!(ops.last(), Some(&HEAL_OP), "{name}/{seed}: the heal row is last");
+            let before_heal = ops.len() - 1;
+            assert!(
+                (4..=12).contains(&before_heal),
+                "{name}/{seed}: 4..=12 rows before heal; got {before_heal}"
+            );
+            for (index, op) in ops.iter().enumerate() {
+                if *op == BACKING_PAUSE_OP {
+                    assert!(
+                        ops[index..].contains(&BACKING_RESUME_OP),
+                        "{name}/{seed}: a paused ensure must be resumed"
+                    );
+                }
+            }
+            seen.extend(ops.iter().map(|op| (*op).to_owned()));
+
+            let faulted = replay_table(&path, &table);
+            let faulted = only_result(&faulted);
+            assert_eq!(
+                faulted.status,
+                InvariantStatus::Pass,
+                "{name}/{seed}: one writer, one volume and one device must hold under the planned \
+                 rows: {:?}",
+                faulted.cause
+            );
+
+            let mut calm = table.clone();
+            rows_mut(&mut calm).retain(|row| !op_of(row).starts_with("fault-"));
+            let calm_path = dir.path().join(format!("calm-{name}-{seed}.toml"));
+            if only_result(&replay_table(&calm_path, &calm)).semantic_digest
+                != faulted.semantic_digest
+            {
+                changed += 1;
+            }
+        }
+        for op in [
+            LAUNCH_OP,
+            RESTART_CONTROL_PLANE_OP,
+            VMM_KILL_OP,
+            BACKING_DRAIN_OP,
+            "fault-volume-backing-node-reboot",
+            BACKING_PAUSE_OP,
+            "fault-volume-backing-fail-next-command",
+        ] {
+            assert!(seen.contains(op), "{name}: some of 64 seeds must plan `{op}`; saw {seen:?}");
+        }
+        assert!(changed >= 1, "{name}: the fault rows must change the observed trace on some seed");
+    }
+}
+
+/// Contract (#46): the successor-waits-for-the-drain scenario plans the exact sequence its
+/// property needs. Every plan is `launch`, `fault-vmm-kill`, `launch` (the successor),
+/// `fault-volume-backing-drain`, `heal`, in that order; the successor launches 0..=5000 ms after
+/// the kill; the drain lands 0..=29000 ms after the successor's launch. Every seed replays green
+/// (the successor's start does not return before the drain, no second VMM is created while the
+/// claim is held, the successor attaches within the bound), and across 64 seeds the drain's
+/// offset takes more than one value. Removing the drain row still replays green (the heal row
+/// clears the claim) but changes the observed trace on some seed: the drain row is what places
+/// the release. Oracle: the plan's rows and offsets, the verdict, and the semantic digest with
+/// and without the drain row. `CONTRACT_SHAPE`: bounded-change (only the drain row differs).
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn the_no_drain_scenario_plans_launch_kill_successor_and_a_seeded_drain() {
+    let dir = scratch();
+    let invariant = scenario(VOLUME_NO_DRAIN_SCENARIO);
+    let mut drain_offsets = BTreeSet::new();
+    let mut changed = 0_u32;
+    for seed in spread_seeds(64) {
+        let (path, table) = planned_table(dir.path(), seed, invariant);
+        assert_eq!(
+            ops_of(&table),
+            [LAUNCH_OP, VMM_KILL_OP, LAUNCH_OP, BACKING_DRAIN_OP, HEAL_OP],
+            "{seed}: first launch, kill, successor launch, drain, heal"
+        );
+        let at: Vec<i64> = rows(&table).iter().map(at_ms_of).collect();
+        let successor_gap = at[2] - at[1];
+        assert!(
+            (0..=5000).contains(&successor_gap),
+            "{seed}: the successor launches {successor_gap} ms after the kill; 0..=5000"
+        );
+        let drain_delay = at[3] - at[2];
+        assert!(
+            (0..=29000).contains(&drain_delay),
+            "{seed}: the drain lands {drain_delay} ms after the successor launch; 0..=29000"
+        );
+        drain_offsets.insert(drain_delay);
+
+        let faulted = replay_table(&path, &table);
+        let faulted = only_result(&faulted);
+        assert_eq!(
+            faulted.status,
+            InvariantStatus::Pass,
+            "{seed}: the successor must wait for the drain and then attach: {:?}",
+            faulted.cause
+        );
+
+        let mut undrained = table.clone();
+        rows_mut(&mut undrained).retain(|row| op_of(row) != BACKING_DRAIN_OP);
+        let undrained_path = dir.path().join(format!("undrained-{seed}.toml"));
+        let undrained = replay_table(&undrained_path, &undrained);
+        let undrained = only_result(&undrained);
+        assert_eq!(
+            undrained.status,
+            InvariantStatus::Pass,
+            "{seed}: the heal row drains the claim, so the successor still attaches: {:?}",
+            undrained.cause
+        );
+        if undrained.semantic_digest != faulted.semantic_digest {
+            changed += 1;
+        }
+    }
+    assert!(
+        drain_offsets.len() > 1,
+        "the drain offset must vary with the seed; saw {drain_offsets:?}"
+    );
+    assert!(changed >= 1, "the drain row must change the observed trace on some seed");
+}
