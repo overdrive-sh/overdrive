@@ -1,0 +1,744 @@
+stage=all uname -r: 7.0.0-48-generic  nproc=64
+rustc 1.95.0 (59807616e 2026-04-14)
+name = "tokio"
+version = "1.52.1"
+    Finished `release` profile [optimized] target(s) in 0.23s
+    Finished `release` profile [optimized] target(s) in 0.25s
+
+################ K-probe (raw syscalls, no tokio), UNLOADED, unpinned
+K2 connect()  n=20000 errno_ok=20000 client_not_established_at_return=0 listener_not_readable_at_return=0 accept_EAGAIN_immediately=0
+K1 write 1B nodelay=true: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 1B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 100B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 1448B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 65536B nodelay=true: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 65536B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1n two small writes, nodelay=false: rounds=5000 second_byte_held_by_sender_at_return=4992
+K1n two small writes, nodelay=true: rounds=5000 second_byte_held_by_sender_at_return=0
+K3 FIN via close: n=20000 peer_no_RDHUP_at_return=0 read_not_EOF_at_return=0
+K3 FIN via shutdown_wr: n=20000 peer_no_RDHUP_at_return=0 read_not_EOF_at_return=0
+K4 RST via linger0: n=20000 no_ERR_or_HUP_at_return=0 read_not_ECONNRESET_at_return=0
+K4 RST via unread_data: n=20000 no_ERR_or_HUP_at_return=0 read_not_ECONNRESET_at_return=0
+handshake_incomplete_at_return_in_pair()=0
+softnet delta: processed=875384 dropped=0 time_squeeze=0  NET_RX softirqs delta=690997
+
+################ K-probe UNLOADED, pinned cpu 0
+K2 connect()  n=20000 errno_ok=20000 client_not_established_at_return=0 listener_not_readable_at_return=0 accept_EAGAIN_immediately=0
+K1 write 1B nodelay=true: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 1B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 100B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 1448B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 65536B nodelay=true: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 65536B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1n two small writes, nodelay=false: rounds=5000 second_byte_held_by_sender_at_return=4992
+K1n two small writes, nodelay=true: rounds=5000 second_byte_held_by_sender_at_return=0
+K3 FIN via close: n=20000 peer_no_RDHUP_at_return=0 read_not_EOF_at_return=0
+K3 FIN via shutdown_wr: n=20000 peer_no_RDHUP_at_return=0 read_not_EOF_at_return=0
+K4 RST via linger0: n=20000 no_ERR_or_HUP_at_return=0 read_not_ECONNRESET_at_return=0
+K4 RST via unread_data: n=20000 no_ERR_or_HUP_at_return=0 read_not_ECONNRESET_at_return=0
+handshake_incomplete_at_return_in_pair()=0
+softnet delta: processed=875443 dropped=0 time_squeeze=0  NET_RX softirqs delta=691020
+
+################ K-probe LOADED (16 loopback flood threads + 6 burn threads pinned to cpu 0, 2x ncpu burn threads elsewhere); probe pinned cpu 0
+K2 connect()  n=20000 errno_ok=20000 client_not_established_at_return=0 listener_not_readable_at_return=0 accept_EAGAIN_immediately=0
+K1 write 1B nodelay=true: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 1B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 100B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 1448B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 65536B nodelay=true: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1 write 65536B nodelay=false: n=20000 peer_not_readable_at_return=0 fionread_ne_written=0 partial_writes=0
+K1n two small writes, nodelay=false: rounds=5000 second_byte_held_by_sender_at_return=4975
+K1n two small writes, nodelay=true: rounds=5000 second_byte_held_by_sender_at_return=0
+K3 FIN via close: n=20000 peer_no_RDHUP_at_return=0 read_not_EOF_at_return=0
+K3 FIN via shutdown_wr: n=20000 peer_no_RDHUP_at_return=0 read_not_EOF_at_return=0
+K4 RST via linger0: n=20000 no_ERR_or_HUP_at_return=0 read_not_ECONNRESET_at_return=0
+K4 RST via unread_data: n=20000 no_ERR_or_HUP_at_return=0 read_not_ECONNRESET_at_return=0
+handshake_incomplete_at_return_in_pair()=0
+softnet delta: processed=13549136 dropped=0 time_squeeze=0  NET_RX softirqs delta=13350645
+
+################ P1 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback/release] UNLOADED N=400
+build: cfg(tokio_unstable)=false N=400 scenario=all
+--- S5: harness paused_runtime builder (enable_time only) hosting a tokio TcpListener
+
+thread 'main' (2297803) panicked at /home/administrator/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/net/tcp/listener.rs:305:22:
+A Tokio 1.x context was found, but IO is disabled. Call `enable_io` on the runtime builder to enable IO.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+S5 enable_time only: PANIC Some("A Tokio 1.x context was found, but IO is disabled. Call `enable_io` on the runtime builder to enable IO.")
+S5 enable_all: bind returned Ok(())
+--- S7: twin runs (same seed, two fresh runtimes) of the 1 ms tie, unbiased select!, Write stimulus, settles=2
+S7 twin_mismatches=210/400 (cfg tokio_unstable=false)
+--- S6: virtual time at completion of a read whose data was written before the first poll
+S6 a:block_on-future    D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 a:block_on-future    D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 a:block_on-future    D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 b:spawned+join       D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 b:spawned+join       D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 b:spawned+join       D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 c:spawned+settle     D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=2ms
+S6 c:spawned+settle     D=50   ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+S6 c:spawned+settle     D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+--- S1: peer action in-runtime, reader raced against deadline D (fresh runtime per iteration)
+Write Timeout D=1ms settles=1                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=1ms settles=2                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=2ms settles=1                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=2ms settles=2                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=5ms settles=1                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=5ms settles=2                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=100ms settles=1                            N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=100ms settles=2                            N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=1000ms settles=1                           N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=1000ms settles=2                           N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1ms settles=1                       N=400 data=216 eof=0 reset=0 timer=184 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=1ms settles=2                       N=400 data=199 eof=0 reset=0 timer=201 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=2ms settles=1                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=2ms settles=2                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=5ms settles=1                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=5ms settles=2                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=100ms settles=1                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=100ms settles=2                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1000ms settles=1                    N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=1000ms settles=2                    N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1ms settles=1                     N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=1ms settles=2                     N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=2ms settles=1                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=2ms settles=2                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=5ms settles=1                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=5ms settles=2                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=100ms settles=1                   N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=100ms settles=2                   N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1000ms settles=1                  N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=1000ms settles=2                  N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1ms settles=1                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=1ms settles=2                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=2ms settles=1                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=2ms settles=2                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=5ms settles=1                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=5ms settles=2                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=100ms settles=1                              N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=100ms settles=2                              N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1000ms settles=1                             N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=1000ms settles=2                             N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1ms settles=1                         N=400 data=0 eof=203 reset=0 timer=197 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=1ms settles=2                         N=400 data=0 eof=219 reset=0 timer=181 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=2ms settles=1                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=2ms settles=2                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=5ms settles=1                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=5ms settles=2                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=100ms settles=1                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=100ms settles=2                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1000ms settles=1                      N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=1000ms settles=2                      N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1ms settles=1                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=1ms settles=2                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=2ms settles=1                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=2ms settles=2                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=5ms settles=1                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=5ms settles=2                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=100ms settles=1                     N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=100ms settles=2                     N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1000ms settles=1                    N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=1000ms settles=2                    N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1ms settles=1                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=1ms settles=2                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=2ms settles=1                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=2ms settles=2                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=5ms settles=1                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=5ms settles=2                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=100ms settles=1                              N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=100ms settles=2                              N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1000ms settles=1                             N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=1000ms settles=2                             N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1ms settles=1                         N=400 data=0 eof=0 reset=186 timer=214 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=1ms settles=2                         N=400 data=0 eof=0 reset=197 timer=203 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=2ms settles=1                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=2ms settles=2                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=5ms settles=1                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=5ms settles=2                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=100ms settles=1                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=100ms settles=2                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1000ms settles=1                      N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=1000ms settles=2                      N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1ms settles=1                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=1ms settles=2                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=2ms settles=1                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=2ms settles=2                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=5ms settles=1                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=5ms settles=2                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=100ms settles=1                     N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=100ms settles=2                     N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1000ms settles=1                    N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=1000ms settles=2                    N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+--- S1 control C1: no settle (single yield_now) instead of the settle
+Write Timeout D=1ms settles=0 (yield only)                 N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=100ms settles=0 (yield only)               N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=1ms settles=0 (yield only)          N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=100ms settles=0 (yield only)        N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+--- S1 control C2: peer is an OS thread outside the runtime (writes after 200us real time), settles=1/2
+ThreadWrite(200us) Timeout D=1ms settles=1                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=1ms settles=2                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) Timeout D=5ms settles=1                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=5ms settles=2                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=100ms settles=1               N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=100ms settles=2               N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=1000ms settles=1              N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=1000ms settles=2              N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1ms settles=1          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1ms settles=2          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) SelectUnbiased D=5ms settles=1          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=5ms settles=2          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=100ms settles=1        N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=100ms settles=2        N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=1       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=2       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+--- S2a: blocking std connect() in-runtime vs acceptor `timeout(D, accept())`
+S2a D=1ms settles=1  N=400 accepted=0 timer_won=400 stale=0
+S2a D=1ms settles=2  N=400 accepted=0 timer_won=400 stale=0
+S2a D=2ms settles=1  N=400 accepted=400 timer_won=0 stale=400
+S2a D=2ms settles=2  N=400 accepted=400 timer_won=0 stale=0
+S2a D=100ms settles=1  N=400 accepted=400 timer_won=0 stale=400
+S2a D=100ms settles=2  N=400 accepted=400 timer_won=0 stale=0
+S2a D=1000ms settles=1  N=400 accepted=400 timer_won=0 stale=400
+S2a D=1000ms settles=2  N=400 accepted=400 timer_won=0 stale=0
+--- S2b: tokio async connect raced by `select!{connect, sleep(D)}` (the connector shape, tokio timer)
+S2b D=1ms settles=1  N=400 connected=212 timer_won=188 accepted=400 stale=400
+S2b D=1ms settles=2  N=400 connected=186 timer_won=214 accepted=400 stale=0
+S2b D=2ms settles=1  N=400 connected=400 timer_won=0 accepted=400 stale=400
+S2b D=2ms settles=2  N=400 connected=400 timer_won=0 accepted=400 stale=0
+S2b D=100ms settles=1  N=400 connected=400 timer_won=0 accepted=400 stale=400
+S2b D=100ms settles=2  N=400 connected=400 timer_won=0 accepted=400 stale=0
+S2b D=1000ms settles=1  N=400 connected=400 timer_won=0 accepted=400 stale=400
+S2b D=1000ms settles=2  N=400 connected=400 timer_won=0 accepted=400 stale=0
+--- S4: two back-to-back 1-byte writes on one connection, read_exact(2) raced by timeout(D); rounds=200 per runtime
+S4 nodelay=true  D=1ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=50ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=1000ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=false D=1ms rounds=1000 timer_won=960 partial/err=0
+S4 nodelay=false D=50ms rounds=1000 timer_won=200 partial/err=0
+S4 nodelay=false D=1000ms rounds=1000 timer_won=0 partial/err=0
+
+################ P1 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback-unstable/release] UNLOADED N=400
+build: cfg(tokio_unstable)=true N=400 scenario=all
+--- S5: harness paused_runtime builder (enable_time only) hosting a tokio TcpListener
+
+thread 'main' (2324368) panicked at /home/administrator/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.52.1/src/net/tcp/listener.rs:305:22:
+A Tokio 1.x context was found, but IO is disabled. Call `enable_io` on the runtime builder to enable IO.
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+S5 enable_time only: PANIC Some("A Tokio 1.x context was found, but IO is disabled. Call `enable_io` on the runtime builder to enable IO.")
+S5 enable_all: bind returned Ok(())
+--- S7: twin runs (same seed, two fresh runtimes) of the 1 ms tie, unbiased select!, Write stimulus, settles=2
+S7 twin_mismatches=0/400 (cfg tokio_unstable=true)
+--- S6: virtual time at completion of a read whose data was written before the first poll
+S6 a:block_on-future    D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 a:block_on-future    D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 a:block_on-future    D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 b:spawned+join       D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 b:spawned+join       D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 b:spawned+join       D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 c:spawned+settle     D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=2ms
+S6 c:spawned+settle     D=50   ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+S6 c:spawned+settle     D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+--- S1: peer action in-runtime, reader raced against deadline D (fresh runtime per iteration)
+Write Timeout D=1ms settles=1                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=1ms settles=2                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=2ms settles=1                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=2ms settles=2                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=5ms settles=1                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=5ms settles=2                              N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=100ms settles=1                            N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=100ms settles=2                            N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=1000ms settles=1                           N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=1000ms settles=2                           N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1ms settles=1                       N=400 data=186 eof=0 reset=0 timer=214 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=1ms settles=2                       N=400 data=186 eof=0 reset=0 timer=214 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=2ms settles=1                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=2ms settles=2                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=5ms settles=1                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=5ms settles=2                       N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=100ms settles=1                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=100ms settles=2                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1000ms settles=1                    N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=1000ms settles=2                    N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1ms settles=1                     N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=1ms settles=2                     N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=2ms settles=1                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=2ms settles=2                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=5ms settles=1                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=5ms settles=2                     N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=100ms settles=1                   N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=100ms settles=2                   N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1000ms settles=1                  N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectTimerFirst D=1000ms settles=2                  N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1ms settles=1                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=1ms settles=2                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=2ms settles=1                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=2ms settles=2                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=5ms settles=1                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=5ms settles=2                                N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=100ms settles=1                              N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=100ms settles=2                              N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1000ms settles=1                             N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin Timeout D=1000ms settles=2                             N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1ms settles=1                         N=400 data=0 eof=186 reset=0 timer=214 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=1ms settles=2                         N=400 data=0 eof=186 reset=0 timer=214 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=2ms settles=1                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=2ms settles=2                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=5ms settles=1                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=5ms settles=2                         N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=100ms settles=1                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=100ms settles=2                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1000ms settles=1                      N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectUnbiased D=1000ms settles=2                      N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1ms settles=1                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=1ms settles=2                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=2ms settles=1                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=2ms settles=2                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=5ms settles=1                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=5ms settles=2                       N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=100ms settles=1                     N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=100ms settles=2                     N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1000ms settles=1                    N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Fin SelectTimerFirst D=1000ms settles=2                    N=400 data=0 eof=400 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1ms settles=1                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=1ms settles=2                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=2ms settles=1                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=2ms settles=2                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=5ms settles=1                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=5ms settles=2                                N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=100ms settles=1                              N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=100ms settles=2                              N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1000ms settles=1                             N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst Timeout D=1000ms settles=2                             N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1ms settles=1                         N=400 data=0 eof=0 reset=186 timer=214 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=1ms settles=2                         N=400 data=0 eof=0 reset=186 timer=214 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=2ms settles=1                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=2ms settles=2                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=5ms settles=1                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=5ms settles=2                         N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=100ms settles=1                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=100ms settles=2                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1000ms settles=1                      N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectUnbiased D=1000ms settles=2                      N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1ms settles=1                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=1ms settles=2                       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=2ms settles=1                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=2ms settles=2                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=5ms settles=1                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=5ms settles=2                       N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=100ms settles=1                     N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=100ms settles=2                     N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1000ms settles=1                    N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Rst SelectTimerFirst D=1000ms settles=2                    N=400 data=0 eof=0 reset=400 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+--- S1 control C1: no settle (single yield_now) instead of the settle
+Write Timeout D=1ms settles=0 (yield only)                 N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write Timeout D=100ms settles=0 (yield only)               N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=1ms settles=0 (yield only)          N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+Write SelectUnbiased D=100ms settles=0 (yield only)        N=400 data=400 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=400
+--- S1 control C2: peer is an OS thread outside the runtime (writes after 200us real time), settles=1/2
+ThreadWrite(200us) Timeout D=1ms settles=1                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=1ms settles=2                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) Timeout D=5ms settles=1                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=5ms settles=2                 N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=100ms settles=1               N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=100ms settles=2               N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=1000ms settles=1              N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) Timeout D=1000ms settles=2              N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1ms settles=1          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1ms settles=2          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) SelectUnbiased D=5ms settles=1          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=5ms settles=2          N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=100ms settles=1        N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=100ms settles=2        N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=1       N=400 data=0 eof=0 reset=0 timer=400 err=0 | observer_saw_task_unfinished(stale)=400
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=2       N=400 data=1 eof=0 reset=0 timer=399 err=0 | observer_saw_task_unfinished(stale)=399
+--- S2a: blocking std connect() in-runtime vs acceptor `timeout(D, accept())`
+S2a D=1ms settles=1  N=400 accepted=0 timer_won=400 stale=0
+S2a D=1ms settles=2  N=400 accepted=0 timer_won=400 stale=0
+S2a D=2ms settles=1  N=400 accepted=400 timer_won=0 stale=400
+S2a D=2ms settles=2  N=400 accepted=400 timer_won=0 stale=0
+S2a D=100ms settles=1  N=400 accepted=400 timer_won=0 stale=400
+S2a D=100ms settles=2  N=400 accepted=400 timer_won=0 stale=0
+S2a D=1000ms settles=1  N=400 accepted=400 timer_won=0 stale=400
+S2a D=1000ms settles=2  N=400 accepted=400 timer_won=0 stale=0
+--- S2b: tokio async connect raced by `select!{connect, sleep(D)}` (the connector shape, tokio timer)
+S2b D=1ms settles=1  N=400 connected=186 timer_won=214 accepted=400 stale=400
+S2b D=1ms settles=2  N=400 connected=186 timer_won=214 accepted=400 stale=0
+S2b D=2ms settles=1  N=400 connected=400 timer_won=0 accepted=400 stale=400
+S2b D=2ms settles=2  N=400 connected=400 timer_won=0 accepted=400 stale=0
+S2b D=100ms settles=1  N=400 connected=400 timer_won=0 accepted=400 stale=400
+S2b D=100ms settles=2  N=400 connected=400 timer_won=0 accepted=400 stale=0
+S2b D=1000ms settles=1  N=400 connected=400 timer_won=0 accepted=400 stale=400
+S2b D=1000ms settles=2  N=400 connected=400 timer_won=0 accepted=400 stale=0
+--- S4: two back-to-back 1-byte writes on one connection, read_exact(2) raced by timeout(D); rounds=200 per runtime
+S4 nodelay=true  D=1ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=50ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=1000ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=false D=1ms rounds=1000 timer_won=960 partial/err=0
+S4 nodelay=false D=50ms rounds=1000 timer_won=200 partial/err=0
+S4 nodelay=false D=1000ms rounds=1000 timer_won=0 partial/err=0
+
+################ P1 [stable] LOADED (same load as K-probe), p1 pinned cpu 0
+pinned to cpu 0
+build: cfg(tokio_unstable)=false N=200 scenario=s1
+--- S1: peer action in-runtime, reader raced against deadline D (fresh runtime per iteration)
+Write Timeout D=1ms settles=1                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=1ms settles=2                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=2ms settles=1                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=2ms settles=2                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=5ms settles=1                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=5ms settles=2                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=100ms settles=1                            N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=100ms settles=2                            N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=1000ms settles=1                           N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=1000ms settles=2                           N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1ms settles=1                       N=200 data=96 eof=0 reset=0 timer=104 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=1ms settles=2                       N=200 data=91 eof=0 reset=0 timer=109 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=2ms settles=1                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=2ms settles=2                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=5ms settles=1                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=5ms settles=2                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=100ms settles=1                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=100ms settles=2                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1000ms settles=1                    N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=1000ms settles=2                    N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1ms settles=1                     N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=1ms settles=2                     N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=2ms settles=1                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=2ms settles=2                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=5ms settles=1                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=5ms settles=2                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=100ms settles=1                   N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=100ms settles=2                   N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1000ms settles=1                  N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=1000ms settles=2                  N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1ms settles=1                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=1ms settles=2                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=2ms settles=1                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=2ms settles=2                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=5ms settles=1                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=5ms settles=2                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=100ms settles=1                              N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=100ms settles=2                              N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1000ms settles=1                             N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=1000ms settles=2                             N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1ms settles=1                         N=200 data=0 eof=89 reset=0 timer=111 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=1ms settles=2                         N=200 data=0 eof=91 reset=0 timer=109 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=2ms settles=1                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=2ms settles=2                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=5ms settles=1                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=5ms settles=2                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=100ms settles=1                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=100ms settles=2                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1000ms settles=1                      N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=1000ms settles=2                      N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1ms settles=1                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=1ms settles=2                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=2ms settles=1                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=2ms settles=2                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=5ms settles=1                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=5ms settles=2                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=100ms settles=1                     N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=100ms settles=2                     N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1000ms settles=1                    N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=1000ms settles=2                    N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1ms settles=1                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=1ms settles=2                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=2ms settles=1                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=2ms settles=2                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=5ms settles=1                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=5ms settles=2                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=100ms settles=1                              N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=100ms settles=2                              N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1000ms settles=1                             N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=1000ms settles=2                             N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1ms settles=1                         N=200 data=0 eof=0 reset=108 timer=92 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=1ms settles=2                         N=200 data=0 eof=0 reset=102 timer=98 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=2ms settles=1                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=2ms settles=2                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=5ms settles=1                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=5ms settles=2                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=100ms settles=1                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=100ms settles=2                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1000ms settles=1                      N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=1000ms settles=2                      N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1ms settles=1                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=1ms settles=2                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=2ms settles=1                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=2ms settles=2                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=5ms settles=1                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=5ms settles=2                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=100ms settles=1                     N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=100ms settles=2                     N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1000ms settles=1                    N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=1000ms settles=2                    N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+--- S1 control C1: no settle (single yield_now) instead of the settle
+Write Timeout D=1ms settles=0 (yield only)                 N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=100ms settles=0 (yield only)               N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=1ms settles=0 (yield only)          N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=100ms settles=0 (yield only)        N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+--- S1 control C2: peer is an OS thread outside the runtime (writes after 200us real time), settles=1/2
+ThreadWrite(200us) Timeout D=1ms settles=1                 N=200 data=1 eof=0 reset=0 timer=199 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=1ms settles=2                 N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) Timeout D=5ms settles=1                 N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=5ms settles=2                 N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=100ms settles=1               N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=100ms settles=2               N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=1000ms settles=1              N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=1000ms settles=2              N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=1ms settles=1          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=1ms settles=2          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) SelectUnbiased D=5ms settles=1          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=5ms settles=2          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=100ms settles=1        N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=100ms settles=2        N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=1       N=200 data=4 eof=0 reset=0 timer=196 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=2       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+pinned to cpu 0
+build: cfg(tokio_unstable)=false N=200 scenario=s2
+--- S2a: blocking std connect() in-runtime vs acceptor `timeout(D, accept())`
+S2a D=1ms settles=1  N=200 accepted=0 timer_won=200 stale=0
+S2a D=1ms settles=2  N=200 accepted=0 timer_won=200 stale=0
+S2a D=2ms settles=1  N=200 accepted=200 timer_won=0 stale=200
+S2a D=2ms settles=2  N=200 accepted=200 timer_won=0 stale=0
+S2a D=100ms settles=1  N=200 accepted=200 timer_won=0 stale=200
+S2a D=100ms settles=2  N=200 accepted=200 timer_won=0 stale=0
+S2a D=1000ms settles=1  N=200 accepted=200 timer_won=0 stale=200
+S2a D=1000ms settles=2  N=200 accepted=200 timer_won=0 stale=0
+--- S2b: tokio async connect raced by `select!{connect, sleep(D)}` (the connector shape, tokio timer)
+S2b D=1ms settles=1  N=200 connected=103 timer_won=97 accepted=200 stale=200
+S2b D=1ms settles=2  N=200 connected=95 timer_won=105 accepted=200 stale=0
+S2b D=2ms settles=1  N=200 connected=200 timer_won=0 accepted=200 stale=200
+S2b D=2ms settles=2  N=200 connected=200 timer_won=0 accepted=200 stale=0
+S2b D=100ms settles=1  N=200 connected=200 timer_won=0 accepted=200 stale=200
+S2b D=100ms settles=2  N=200 connected=200 timer_won=0 accepted=200 stale=0
+S2b D=1000ms settles=1  N=200 connected=200 timer_won=0 accepted=200 stale=200
+S2b D=1000ms settles=2  N=200 connected=200 timer_won=0 accepted=200 stale=0
+pinned to cpu 0
+build: cfg(tokio_unstable)=false N=1000 scenario=s4
+--- S4: two back-to-back 1-byte writes on one connection, read_exact(2) raced by timeout(D); rounds=200 per runtime
+S4 nodelay=true  D=1ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=50ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=1000ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=false D=1ms rounds=1000 timer_won=958 partial/err=0
+S4 nodelay=false D=50ms rounds=1000 timer_won=202 partial/err=0
+S4 nodelay=false D=1000ms rounds=1000 timer_won=0 partial/err=0
+
+################ P1 [unstable] LOADED
+pinned to cpu 0
+build: cfg(tokio_unstable)=true N=200 scenario=s1
+--- S1: peer action in-runtime, reader raced against deadline D (fresh runtime per iteration)
+Write Timeout D=1ms settles=1                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=1ms settles=2                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=2ms settles=1                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=2ms settles=2                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=5ms settles=1                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=5ms settles=2                              N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=100ms settles=1                            N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=100ms settles=2                            N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write Timeout D=1000ms settles=1                           N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=1000ms settles=2                           N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1ms settles=1                       N=200 data=88 eof=0 reset=0 timer=112 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=1ms settles=2                       N=200 data=88 eof=0 reset=0 timer=112 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=2ms settles=1                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=2ms settles=2                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=5ms settles=1                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=5ms settles=2                       N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=100ms settles=1                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=100ms settles=2                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectUnbiased D=1000ms settles=1                    N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=1000ms settles=2                    N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1ms settles=1                     N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=1ms settles=2                     N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=2ms settles=1                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=2ms settles=2                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=5ms settles=1                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=5ms settles=2                     N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=100ms settles=1                   N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=100ms settles=2                   N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Write SelectTimerFirst D=1000ms settles=1                  N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectTimerFirst D=1000ms settles=2                  N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1ms settles=1                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=1ms settles=2                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=2ms settles=1                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=2ms settles=2                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=5ms settles=1                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=5ms settles=2                                N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=100ms settles=1                              N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=100ms settles=2                              N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin Timeout D=1000ms settles=1                             N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin Timeout D=1000ms settles=2                             N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1ms settles=1                         N=200 data=0 eof=88 reset=0 timer=112 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=1ms settles=2                         N=200 data=0 eof=88 reset=0 timer=112 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=2ms settles=1                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=2ms settles=2                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=5ms settles=1                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=5ms settles=2                         N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=100ms settles=1                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=100ms settles=2                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectUnbiased D=1000ms settles=1                      N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectUnbiased D=1000ms settles=2                      N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1ms settles=1                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=1ms settles=2                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=2ms settles=1                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=2ms settles=2                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=5ms settles=1                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=5ms settles=2                       N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=100ms settles=1                     N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=100ms settles=2                     N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Fin SelectTimerFirst D=1000ms settles=1                    N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Fin SelectTimerFirst D=1000ms settles=2                    N=200 data=0 eof=200 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1ms settles=1                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=1ms settles=2                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=2ms settles=1                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=2ms settles=2                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=5ms settles=1                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=5ms settles=2                                N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=100ms settles=1                              N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=100ms settles=2                              N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst Timeout D=1000ms settles=1                             N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst Timeout D=1000ms settles=2                             N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1ms settles=1                         N=200 data=0 eof=0 reset=88 timer=112 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=1ms settles=2                         N=200 data=0 eof=0 reset=88 timer=112 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=2ms settles=1                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=2ms settles=2                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=5ms settles=1                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=5ms settles=2                         N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=100ms settles=1                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=100ms settles=2                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectUnbiased D=1000ms settles=1                      N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectUnbiased D=1000ms settles=2                      N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1ms settles=1                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=1ms settles=2                       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=2ms settles=1                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=2ms settles=2                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=5ms settles=1                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=5ms settles=2                       N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=100ms settles=1                     N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=100ms settles=2                     N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+Rst SelectTimerFirst D=1000ms settles=1                    N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Rst SelectTimerFirst D=1000ms settles=2                    N=200 data=0 eof=0 reset=200 timer=0 err=0 | observer_saw_task_unfinished(stale)=0
+--- S1 control C1: no settle (single yield_now) instead of the settle
+Write Timeout D=1ms settles=0 (yield only)                 N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write Timeout D=100ms settles=0 (yield only)               N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=1ms settles=0 (yield only)          N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+Write SelectUnbiased D=100ms settles=0 (yield only)        N=200 data=200 eof=0 reset=0 timer=0 err=0 | observer_saw_task_unfinished(stale)=200
+--- S1 control C2: peer is an OS thread outside the runtime (writes after 200us real time), settles=1/2
+ThreadWrite(200us) Timeout D=1ms settles=1                 N=200 data=1 eof=0 reset=0 timer=199 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=1ms settles=2                 N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) Timeout D=5ms settles=1                 N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=5ms settles=2                 N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=100ms settles=1               N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=100ms settles=2               N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=1000ms settles=1              N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) Timeout D=1000ms settles=2              N=200 data=3 eof=0 reset=0 timer=197 err=0 | observer_saw_task_unfinished(stale)=197
+ThreadWrite(200us) SelectUnbiased D=1ms settles=1          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=1ms settles=2          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=0
+ThreadWrite(200us) SelectUnbiased D=5ms settles=1          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=5ms settles=2          N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=100ms settles=1        N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=100ms settles=2        N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=1       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+ThreadWrite(200us) SelectUnbiased D=1000ms settles=2       N=200 data=0 eof=0 reset=0 timer=200 err=0 | observer_saw_task_unfinished(stale)=200
+pinned to cpu 0
+build: cfg(tokio_unstable)=true N=200 scenario=s2
+--- S2a: blocking std connect() in-runtime vs acceptor `timeout(D, accept())`
+S2a D=1ms settles=1  N=200 accepted=0 timer_won=200 stale=0
+S2a D=1ms settles=2  N=200 accepted=0 timer_won=200 stale=0
+S2a D=2ms settles=1  N=200 accepted=200 timer_won=0 stale=200
+S2a D=2ms settles=2  N=200 accepted=200 timer_won=0 stale=0
+S2a D=100ms settles=1  N=200 accepted=200 timer_won=0 stale=200
+S2a D=100ms settles=2  N=200 accepted=200 timer_won=0 stale=0
+S2a D=1000ms settles=1  N=200 accepted=200 timer_won=0 stale=200
+S2a D=1000ms settles=2  N=200 accepted=200 timer_won=0 stale=0
+--- S2b: tokio async connect raced by `select!{connect, sleep(D)}` (the connector shape, tokio timer)
+S2b D=1ms settles=1  N=200 connected=88 timer_won=112 accepted=200 stale=200
+S2b D=1ms settles=2  N=200 connected=88 timer_won=112 accepted=200 stale=0
+S2b D=2ms settles=1  N=200 connected=200 timer_won=0 accepted=200 stale=200
+S2b D=2ms settles=2  N=200 connected=200 timer_won=0 accepted=200 stale=0
+S2b D=100ms settles=1  N=200 connected=200 timer_won=0 accepted=200 stale=200
+S2b D=100ms settles=2  N=200 connected=200 timer_won=0 accepted=200 stale=0
+S2b D=1000ms settles=1  N=200 connected=200 timer_won=0 accepted=200 stale=200
+S2b D=1000ms settles=2  N=200 connected=200 timer_won=0 accepted=200 stale=0
+
+################ P1 S6 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback/release]
+build: cfg(tokio_unstable)=false N=1 scenario=s6
+--- S6: virtual time at completion of a read whose data was written before the first poll
+S6 a:block_on-future    D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 a:block_on-future    D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 a:block_on-future    D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 b:spawned+join       D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 b:spawned+join       D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 b:spawned+join       D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 c:spawned+settle     D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=2ms
+S6 c:spawned+settle     D=50   ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+S6 c:spawned+settle     D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+
+################ P1 S6 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback-unstable/release]
+build: cfg(tokio_unstable)=true N=1 scenario=s6
+--- S6: virtual time at completion of a read whose data was written before the first poll
+S6 a:block_on-future    D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 a:block_on-future    D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 a:block_on-future    D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 b:spawned+join       D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=1ms
+S6 b:spawned+join       D=50   ms (biased timer-first select) outcome=Timer virtual_elapsed=50ms
+S6 b:spawned+join       D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=960ms
+S6 c:spawned+settle     D=1    ms (biased timer-first select) outcome=Timer virtual_elapsed=2ms
+S6 c:spawned+settle     D=50   ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+S6 c:spawned+settle     D=1000 ms (biased timer-first select) outcome=Data virtual_elapsed=2ms
+
+################ P1 S4 only, N=1000, stable then unstable
+build: cfg(tokio_unstable)=false N=1000 scenario=s4
+--- S4: two back-to-back 1-byte writes on one connection, read_exact(2) raced by timeout(D); rounds=200 per runtime
+S4 nodelay=true  D=1ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=50ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=1000ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=false D=1ms rounds=1000 timer_won=960 partial/err=0
+S4 nodelay=false D=50ms rounds=1000 timer_won=200 partial/err=0
+S4 nodelay=false D=1000ms rounds=1000 timer_won=0 partial/err=0
+build: cfg(tokio_unstable)=true N=1000 scenario=s4
+--- S4: two back-to-back 1-byte writes on one connection, read_exact(2) raced by timeout(D); rounds=200 per runtime
+S4 nodelay=true  D=1ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=50ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=true  D=1000ms rounds=1000 timer_won=0 partial/err=0
+S4 nodelay=false D=1ms rounds=1000 timer_won=960 partial/err=0
+S4 nodelay=false D=50ms rounds=1000 timer_won=200 partial/err=0
+S4 nodelay=false D=1000ms rounds=1000 timer_won=0 partial/err=0
+
+################ P2 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback/release] legacy (unpaused enable_all) 10 seeds
+build: cfg(tokio_unstable)=false variant=legacy seeds=1..10
+RESULT variant=legacy seeds=10 evaluator_runs=40 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=2.7s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94
+
+################ P2 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback/release] paused, unchanged scenario text, 100 seeds x twin
+build: cfg(tokio_unstable)=false variant=paused seeds=1..100
+RESULT variant=paused seeds=100 evaluator_runs=400 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=6.3s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94
+
+################ P2 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback/release] paused + settle after every SimClock tick, 100 seeds x twin
+build: cfg(tokio_unstable)=false variant=settle seeds=1..100
+RESULT variant=settle seeds=100 evaluator_runs=400 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=6.1s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94
+
+################ P2 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback-unstable/release] legacy (unpaused enable_all) 10 seeds
+build: cfg(tokio_unstable)=true variant=legacy seeds=1..10
+RESULT variant=legacy seeds=10 evaluator_runs=40 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=2.6s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94
+
+################ P2 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback-unstable/release] paused, unchanged scenario text, 100 seeds x twin
+build: cfg(tokio_unstable)=true variant=paused seeds=1..100
+RESULT variant=paused seeds=100 evaluator_runs=400 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=6.0s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94
+
+################ P2 [/home/administrator/overdrive-worktrees/22720deeb3eb979011065895e72f03f376ccb056bf94e659b7daf2d32f2eabe3/target/spike-loopback-unstable/release] paused + settle after every SimClock tick, 100 seeds x twin
+build: cfg(tokio_unstable)=true variant=settle seeds=1..100
+RESULT variant=settle seeds=100 evaluator_runs=400 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=6.0s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94
+
+################ P2 [stable] paused+settle LOADED, pinned cpu 0
+pinned to cpu 0
+build: cfg(tokio_unstable)=false variant=settle seeds=1..100
+RESULT variant=settle seeds=100 evaluator_runs=400 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=231.8s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94
+pinned to cpu 0
+build: cfg(tokio_unstable)=false variant=paused seeds=1..100
+RESULT variant=paused seeds=100 evaluator_runs=400 twin_mismatches=0 failing_verdicts=0 distinct_outcomes=9 wall=246.2s
+sample: gateway-application-generation-lifecycle-is-safe|pass|tick=15|ordered-trace len=15 digest=0x655ba3ffd0868c94

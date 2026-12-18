@@ -1,0 +1,27 @@
+# Throwaway spike (dst-seed-exploration): real loopback TCP under the paused-clock settle.
+# Not a test, not a gate. Self-contained workspace; links the production crates by path only.
+# Never touches crates/ or specs/.
+[package]
+name = "loopback-settle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+overdrive-core = { path = "../../crates/overdrive-core", features = ["test-utils"] }
+overdrive-sim = { path = "../../crates/overdrive-sim" }
+overdrive-worker = { path = "../../crates/overdrive-worker" }
+overdrive-gateway = { path = "../../crates/overdrive-gateway" }
+overdrive-host = { path = "../../crates/overdrive-host" }
+overdrive-store-local = { path = "../../crates/overdrive-store-local" }
+tokio = { version = "1", features = ["full", "test-util"] }
+async-trait = "0.1"
+parking_lot = "0.12"
+rand = "0.8"
+tempfile = "3"
+futures = "0.3"
+sha2 = "0.10"
+hex = "0.4"
+libc = "0.2"
+
+[workspace]
