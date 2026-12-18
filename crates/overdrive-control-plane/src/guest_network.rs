@@ -167,19 +167,8 @@ pub trait GuestNetworkProvisioner: Send + Sync {
     /// after the VMM has exited.
     async fn teardown(&self, plan: &GuestNetworkPlan) -> Result<()>;
     /// Resolves when `activate(plan)` would answer neither
-    /// `ControlSessionPending` nor `QuiescenceLatched`, evaluated in the
-    /// order `activate` decides:
-    ///
-    /// 1. the CID is absent, held by another allocation or Retiring:
-    ///    `activate` answers `Err`, so the wait resolves;
-    /// 2. admission is quiesced: `QuiescenceLatched`, so the wait does not
-    ///    resolve;
-    /// 3. the CID is already Active (and not quiesced): `Activated`, so the
-    ///    wait resolves;
-    /// 4. the CID has no live control session: `ControlSessionPending`, so
-    ///    the wait does not resolve;
-    /// 5. otherwise (live session, not quiesced): `Activated`, so the wait
-    ///    resolves.
+    /// `ControlSessionPending` nor `QuiescenceLatched`; every other answer,
+    /// `Err` included, resolves it.
     ///
     /// - **Precondition:** none; total over every allocation, unknown and
     ///   Retiring ones included.
@@ -932,25 +921,60 @@ async fn wait_for_drained_refusal_readers(
     }
 }
 
+/// How `activate` answers for a plan, decided once over the owner state so
+/// the activation and its readiness wait cannot disagree.
+enum ActivationClass<'a> {
+    /// The CID is absent, held by another allocation or Retiring; carries the
+    /// entry observed, if any.
+    NotEligible(Option<&'a flow_owner::CidState>),
+    /// Node forwarding is quiesced.
+    Quiesced,
+    /// The CID is already Active.
+    Active,
+    /// The CID has no live control session.
+    SessionPending,
+    /// Live session, not quiesced, not yet Active.
+    Ready,
+}
+
+impl ActivationClass<'_> {
+    /// Whether `activate` answers neither `ControlSessionPending` nor
+    /// `QuiescenceLatched`.
+    const fn resolves_wait(&self) -> bool {
+        !matches!(self, Self::Quiesced | Self::SessionPending)
+    }
+}
+
+/// The one decision `activate` and `await_activation_ready` share, in
+/// `activate`'s order. Pure over `state`.
+fn classify_activation<'a>(
+    state: &'a flow_owner::OwnerState,
+    plan: &GuestNetworkPlan,
+) -> ActivationClass<'a> {
+    let observed = state.cids.get(&plan.assignment().cid());
+    let Some(entry) =
+        observed.filter(|entry| entry.alloc == *plan.alloc() && entry.phase != CidPhase::Retiring)
+    else {
+        return ActivationClass::NotEligible(observed);
+    };
+    if state.admission == flow_owner::GuestAdmission::Quiesced {
+        return ActivationClass::Quiesced;
+    }
+    if entry.phase == CidPhase::Active {
+        return ActivationClass::Active;
+    }
+    if entry.session.is_none() {
+        return ActivationClass::SessionPending;
+    }
+    ActivationClass::Ready
+}
+
 impl HostSharedGuestNetworkOwner {
     /// Whether `activate(plan)` would answer neither `ControlSessionPending`
-    /// nor `QuiescenceLatched`, read under the state lock and decided in
-    /// `activate`'s order. Mutates nothing.
+    /// nor `QuiescenceLatched`, read under the state lock. Mutates nothing.
     fn activation_would_not_wait(&self, plan: &GuestNetworkPlan) -> bool {
         let state = self.runtime.state.lock();
-        let Some(observed) = state
-            .cids
-            .get(&plan.assignment().cid())
-            .filter(|entry| entry.alloc == *plan.alloc() && entry.phase != CidPhase::Retiring)
-        else {
-            return true;
-        };
-        if state.admission == flow_owner::GuestAdmission::Quiesced {
-            return false;
-        }
-        let ready = observed.phase == CidPhase::Active || observed.session.is_some();
-        drop(state);
-        ready
+        classify_activation(&state, plan).resolves_wait()
     }
 }
 
@@ -1118,43 +1142,40 @@ impl GuestNetworkProvisioner for HostSharedGuestNetworkOwner {
     async fn activate(&self, plan: &GuestNetworkPlan) -> Result<ForwardingActivation> {
         let mut state = self.runtime.state.lock();
         let cid = plan.assignment().cid();
-        let observed = state.cids.get(&cid);
-        let Some(observed) = observed
-            .filter(|entry| entry.alloc == *plan.alloc() && entry.phase != CidPhase::Retiring)
-        else {
-            return Err(GuestNetworkError::PostconditionMismatch {
-                operation: GuestNetworkOperation::ForwardingActivate,
-                expected: GuestNetworkFact::AllocationForwarding {
-                    alloc: plan.alloc().clone(),
-                    cid,
-                    pairs: 0,
-                },
-                observed: observed.map(|entry| GuestNetworkFact::AllocationForwarding {
-                    alloc: entry.alloc.clone(),
-                    cid,
-                    pairs: u32::try_from(
-                        entry.guest_flows.len() + entry.datagrams.len() + entry.dials.len(),
-                    )
-                    .unwrap_or(u32::MAX),
-                }),
-            });
-        };
-        if state.admission == flow_owner::GuestAdmission::Quiesced {
-            return Ok(ForwardingActivation::QuiescenceLatched);
+        match classify_activation(&state, plan) {
+            ActivationClass::NotEligible(observed) => {
+                Err(GuestNetworkError::PostconditionMismatch {
+                    operation: GuestNetworkOperation::ForwardingActivate,
+                    expected: GuestNetworkFact::AllocationForwarding {
+                        alloc: plan.alloc().clone(),
+                        cid,
+                        pairs: 0,
+                    },
+                    observed: observed.map(|entry| GuestNetworkFact::AllocationForwarding {
+                        alloc: entry.alloc.clone(),
+                        cid,
+                        pairs: u32::try_from(
+                            entry.guest_flows.len() + entry.datagrams.len() + entry.dials.len(),
+                        )
+                        .unwrap_or(u32::MAX),
+                    }),
+                })
+            }
+            ActivationClass::Quiesced => Ok(ForwardingActivation::QuiescenceLatched),
+            ActivationClass::Active => Ok(ForwardingActivation::Activated),
+            ActivationClass::SessionPending => Ok(ForwardingActivation::ControlSessionPending),
+            ActivationClass::Ready => {
+                state
+                    .cids
+                    .get_mut(&cid)
+                    .unwrap_or_else(|| {
+                        unreachable!("the activated CID remains present under the lock")
+                    })
+                    .phase = CidPhase::Active;
+                drop(state);
+                Ok(ForwardingActivation::Activated)
+            }
         }
-        if observed.phase == CidPhase::Active {
-            return Ok(ForwardingActivation::Activated);
-        }
-        if observed.session.is_none() {
-            return Ok(ForwardingActivation::ControlSessionPending);
-        }
-        state
-            .cids
-            .get_mut(&cid)
-            .unwrap_or_else(|| unreachable!("the activated CID remains present under the lock"))
-            .phase = CidPhase::Active;
-        drop(state);
-        Ok(ForwardingActivation::Activated)
     }
 
     async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
