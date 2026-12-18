@@ -149,6 +149,8 @@ async fn build_state(
 }
 
 async fn write_running_alloc(state: &AppState, w: &WorkloadId, a: &AllocationId, counter: u64) {
+    // An allocation row only exists for a declared workload (body, kind, revision, head).
+    crate::acceptance::declared_workload::declare_job(&*state.store, w.as_str()).await;
     let row = AllocStatusRow {
         alloc_id: a.clone(),
         workload_id: w.clone(),
@@ -215,7 +217,7 @@ async fn svid_lifecycle_reenqueues_when_issue_dispatch_fails() {
     let state = build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs)).await;
 
     let workload = wid(WORKLOAD_NAME);
-    let alloc = aid("payments-0");
+    let alloc = aid("alloc-payments-0");
     let target = svid_target(&workload);
 
     // One Running, unheld alloc, no retry seeded — the first-issue path. The

@@ -51,7 +51,7 @@ use tempfile::TempDir;
 
 const WORKLOAD_NAME: &str = "ws-payments";
 const NODE_NAME: &str = "host-0";
-const ALLOC_NAME: &str = "alloc-ws-0";
+const ALLOC_NAME: &str = "alloc-ws-payments-0";
 
 /// Trust-domain subject the WS root is minted for. Mirrors the
 /// `rcgen_ca_chain_verify` / `ca_boot_and_audit` precedents.
@@ -254,12 +254,12 @@ async fn restart_reissues_each_still_running_alloc_with_audit_row() {
     let h1 = build_harness_with_ca(&tmp, Arc::clone(&ca)).await;
 
     let workload = WorkloadId::new(WORKLOAD_NAME).expect("valid WorkloadId");
-    let alloc0 = AllocationId::new("alloc-ws-r0").expect("valid AllocationId");
-    let alloc1 = AllocationId::new("alloc-ws-r1").expect("valid AllocationId");
+    let alloc0 = AllocationId::new("alloc-ws-payments-0").expect("valid AllocationId");
+    let alloc1 = AllocationId::new("alloc-ws-payments-1").expect("valid AllocationId");
     let identity = SpiffeId::for_workload(&workload);
 
-    write_alloc_state(&h1, "alloc-ws-r0", AllocState::Running, 1).await;
-    write_alloc_state(&h1, "alloc-ws-r1", AllocState::Running, 1).await;
+    write_alloc_state(&h1, "alloc-ws-payments-0", AllocState::Running, 1).await;
+    write_alloc_state(&h1, "alloc-ws-payments-1", AllocState::Running, 1).await;
     tick(&h1, 2).await;
     tick(&h1, 3).await;
 
@@ -459,7 +459,7 @@ async fn restart_after_successful_issue_reissues_immediately_via_ever_issued_aud
     let h1 = build_harness_with_ca_and_clock(&tmp, Arc::clone(&ca), Arc::clone(&clock)).await;
 
     let workload = WorkloadId::new(WORKLOAD_NAME).expect("valid WorkloadId");
-    let alloc = AllocationId::new("alloc-ws-c0").expect("valid AllocationId");
+    let alloc = AllocationId::new("alloc-ws-payments-0").expect("valid AllocationId");
     let identity = SpiffeId::for_workload(&workload);
     let svid_name = ReconcilerName::new(<SvidLifecycle as Reconciler>::NAME).expect("valid name");
 
@@ -468,7 +468,7 @@ async fn restart_after_successful_issue_reissues_immediately_via_ever_issued_aud
     // reconcile body records a retry entry on emit (attempts == 1,
     // last_failure_seen_at == now_unix). We DO NOT tick a second time, so the
     // entry is NOT cleared (the crash lands in this window).
-    write_alloc_state(&h1, "alloc-ws-c0", AllocState::Running, 1).await;
+    write_alloc_state(&h1, "alloc-ws-payments-0", AllocState::Running, 1).await;
     tick(&h1, 2).await;
 
     // The issue succeeded — the alloc is held pre-crash.
@@ -679,6 +679,8 @@ async fn tick(h: &Harness, tick_n: u64) {
 /// Write an `AllocStatusRow` for `alloc_raw` through the `ObservationStore`
 /// port — the churn driver. A later write at a higher `counter` wins under LWW.
 async fn write_alloc_state(h: &Harness, alloc_raw: &str, state: AllocState, counter: u64) {
+    // An allocation row only exists for a declared workload (body, kind, revision, head).
+    crate::integration::declared_workload::declare_job(&*h.state.store, WORKLOAD_NAME).await;
     let writer = NodeId::new(NODE_NAME).expect("valid writer NodeId");
     let row = AllocStatusRow {
         alloc_id: AllocationId::new(alloc_raw).expect("valid AllocationId"),

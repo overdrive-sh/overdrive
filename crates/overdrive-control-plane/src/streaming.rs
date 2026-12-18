@@ -1501,7 +1501,7 @@ mod tests {
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node));
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
         let cond = TerminalCondition::Completed { exit_code: 0 };
@@ -1523,7 +1523,7 @@ mod tests {
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node));
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
         let cond = TerminalCondition::Failed { exit_code: Some(42) };
@@ -1546,7 +1546,7 @@ mod tests {
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node));
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
         let cond = TerminalCondition::Stopped { by: StoppedBy::Operator };
@@ -1568,7 +1568,7 @@ mod tests {
         let runtime = make_runtime(&tmp);
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node));
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let event = make_lifecycle_event(&alloc_id, &wl_id);
         let cond = TerminalCondition::BackoffExhausted { attempts: 5 };
@@ -1591,7 +1591,7 @@ mod tests {
 
     #[tokio::test]
     async fn event_from_terminal_completed_reports_attempt_count_from_view() {
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 3).await;
@@ -1613,7 +1613,7 @@ mod tests {
 
     #[tokio::test]
     async fn event_from_terminal_failed_reports_attempt_count_from_view() {
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 2).await;
@@ -1636,7 +1636,7 @@ mod tests {
 
     #[tokio::test]
     async fn event_from_terminal_stopped_reports_attempt_count_from_view() {
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 1).await;
@@ -1667,7 +1667,7 @@ mod tests {
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
 
         let row = make_alloc_status_row(&alloc_id, &wl_id, &node, None);
         obs.write_alloc_lifecycle(
@@ -1689,7 +1689,7 @@ mod tests {
         let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let other_wl = WorkloadId::from_str("job-other").expect("other wl id");
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
 
         let row = make_alloc_status_row(
             &alloc_id,
@@ -1715,7 +1715,7 @@ mod tests {
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
 
         let row = make_alloc_status_row(
             &alloc_id,
@@ -1747,7 +1747,7 @@ mod tests {
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
 
         let row = make_alloc_status_row(
             &alloc_id,
@@ -1780,7 +1780,7 @@ mod tests {
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
 
         let row = make_alloc_status_row(
             &alloc_id,
@@ -1812,7 +1812,7 @@ mod tests {
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node.clone()));
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
 
         let row = make_alloc_status_row(
             &alloc_id,
@@ -1844,7 +1844,7 @@ mod tests {
 
     #[tokio::test]
     async fn snapshot_completed_reports_attempt_count_from_view() {
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 4).await;
@@ -1878,7 +1878,7 @@ mod tests {
 
     #[tokio::test]
     async fn best_effort_attempt_count_returns_view_restart_count() {
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let tmp = tempfile::TempDir::new().expect("tmpdir");
         let runtime = make_runtime_with_restart_count(&tmp, &wl_id, &alloc_id, 3).await;
@@ -1911,7 +1911,7 @@ mod tests {
 
     #[tokio::test]
     async fn best_effort_attempt_count_defaults_to_one_for_unrelated_workload() {
-        let alloc_id = AllocationId::from_str("alloc-0").expect("alloc id");
+        let alloc_id = AllocationId::from_str("alloc-job-0-0").expect("alloc id");
         let wl_id = WorkloadId::from_str("job-0").expect("wl id");
         let other_wl = WorkloadId::from_str("job-other").expect("other wl id");
         let tmp = tempfile::TempDir::new().expect("tmpdir");

@@ -77,6 +77,10 @@ mod acceptance {
     // faults are scoped to one write or read and which counts reads.
     #[path = "../common/issue_fault_store.rs"]
     pub mod issue_fault_store;
+    // Declares a workload as the submit handler does, for fixtures that seed
+    // allocation rows below it.
+    #[path = "../common/declared_workload.rs"]
+    pub mod declared_workload;
     mod svid_issue_failure_occurrence;
 
     mod workload_lifecycle_startup_probe_hydration;

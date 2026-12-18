@@ -103,6 +103,8 @@ fn world() -> World {
 }
 
 async fn write_row(world: &World, n: u32, state: AllocState, counter: u64) {
+    // An allocation row only exists for a declared workload (body, kind, revision, head).
+    crate::acceptance::declared_workload::declare_service(&*world.state.store, WORKLOAD).await;
     let row = AllocStatusRow {
         alloc_id: alloc(n),
         workload_id: WorkloadId::new(WORKLOAD).expect("workload id"),

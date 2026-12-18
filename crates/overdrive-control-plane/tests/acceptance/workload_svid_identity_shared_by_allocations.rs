@@ -105,6 +105,8 @@ async fn build_state(
 }
 
 async fn write_running_alloc(state: &AppState, w: &WorkloadId, a: &AllocationId, counter: u64) {
+    // An allocation row only exists for a declared workload (body, kind, revision, head).
+    crate::acceptance::declared_workload::declare_job(&*state.store, w.as_str()).await;
     let row = AllocStatusRow {
         alloc_id: a.clone(),
         workload_id: w.clone(),
@@ -217,7 +219,7 @@ async fn two_allocations_of_one_workload_each_hold_their_own_svid_naming_the_wor
     let state =
         build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs), Arc::clone(&identity)).await;
     let payments = wid("payments");
-    let (first, second) = (aid("payments-0"), aid("payments-1"));
+    let (first, second) = (aid("alloc-payments-0"), aid("alloc-payments-1"));
     write_running_alloc(&state, &payments, &first, 1).await;
     write_running_alloc(&state, &payments, &second, 1).await;
 
@@ -242,7 +244,7 @@ async fn after_a_serve_restart_both_allocations_recover_their_own_svid_for_the_w
     let before = Arc::new(IdentityMgr::new(None));
     let state = build_state(&tmp, Arc::clone(&clock), Arc::clone(&obs), Arc::clone(&before)).await;
     let payments = wid("payments");
-    let (first, second) = (aid("payments-0"), aid("payments-1"));
+    let (first, second) = (aid("alloc-payments-0"), aid("alloc-payments-1"));
     write_running_alloc(&state, &payments, &first, 1).await;
     write_running_alloc(&state, &payments, &second, 1).await;
     let base = std::time::Instant::now();
@@ -258,6 +260,8 @@ async fn after_a_serve_restart_both_allocations_recover_their_own_svid_for_the_w
     let after = Arc::new(IdentityMgr::new(None));
     let restarted =
         build_state(&tmp_after, Arc::clone(&clock), Arc::clone(&obs), Arc::clone(&after)).await;
+    // The intent store survives a serve restart: the workload is still declared.
+    crate::acceptance::declared_workload::declare_job(&*restarted.store, payments.as_str()).await;
     tick_svid(&restarted, &svid_target(&payments), base, 1).await;
 
     let held = held_identities(&after, &[&first, &second]);

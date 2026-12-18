@@ -1294,6 +1294,9 @@ async fn running_vm_over_a_host(id: &str) -> (Rig, SimVmHostState) {
     let mut rig = Rig::build(Arc::clone(&driver) as Arc<dyn Driver>).await;
     let host = SimVmHostState::new();
     rig.state.vm_host_state = Arc::new(host.clone());
+    // The Service is declared as the submit handler leaves it (body, kind, revision and
+    // head): its allocation rows are in scope of the head.
+    rig.put_service().await;
     rig.dispatch(start_action(id, WorkloadKind::Service)).await.expect("the start dispatches");
     assert_eq!(
         rig.row(id).await.map(|row| row.state),

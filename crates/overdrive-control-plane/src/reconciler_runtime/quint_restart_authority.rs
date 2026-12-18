@@ -74,7 +74,7 @@ use itf::Value;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::aggregate::{
-    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent, WorkloadKind,
+    DriverInput, IntentKey, ResourcesInput, Service, VmInput, WorkloadIntent,
 };
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput};
 use overdrive_core::id::{AllocationId, NodeId, ServiceVip, WorkloadId};
@@ -82,6 +82,7 @@ use overdrive_core::observation::{
     ProbeIdx, ProbeResultRow, ProbeRole, ProbeRunSeq, ProbeStatus, SameStatusRuns,
 };
 use overdrive_core::reconcilers::{Action, ReconcilerName, TargetResource, TickContext};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver as DriverPort, DriverType, ExitKind};
 use overdrive_core::traits::intent_store::IntentStore;
@@ -335,25 +336,13 @@ impl RaWorld {
         }
     }
 
-    /// `Deploy`: persists the Service intent (declared startup probe, the opt-out, or the
+    /// `Deploy`: declares the Service as the submit handler does (body, kind, revision
+    /// and head; declared startup probe, the opt-out, or the
     /// guest-listener gate) and its VIP, as `overdrive deploy` leaves them for the
     /// reconcilers.
     async fn deploy(&self, decl: bool, gl: bool) {
         let intent = service_intent(decl, gl);
-        let archived = intent.archive_for_store().expect("rkyv archive");
-        self.state
-            .store
-            .put(IntentKey::for_workload(&self.workload).as_bytes(), archived.as_ref())
-            .await
-            .expect("put intent");
-        self.state
-            .store
-            .put(
-                IntentKey::for_workload_kind(&self.workload).as_bytes(),
-                &[WorkloadKind::Service.discriminator_byte()],
-            )
-            .await
-            .expect("put kind");
+        declare_workload(&*self.state.store, &intent).await;
         let digest = intent.spec_digest().expect("spec digest");
         let mut guard = self.state.allocator.lock().await;
         let _vip: ServiceVip = guard.allocate(*digest.as_bytes()).await.expect("allocate vip");

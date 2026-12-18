@@ -1067,10 +1067,10 @@ mod backend_address {
             as Arc<dyn ObservationStore>;
         let state = build_app_state(&tmp, Arc::clone(&obs)).await;
         let (wid, service_id) = deploy_service(&state, "svc-refuse").await;
-        write_alloc_status(&state, running_row(&wid, "svc-refuse-good", guest_addr(2), 1)).await;
+        write_alloc_status(&state, running_row(&wid, "alloc-svc-refuse-0", guest_addr(2), 1)).await;
         let bad = AllocStatusRow {
             workload_addr: None,
-            ..running_row(&wid, "svc-refuse-bad", guest_addr(3), 2)
+            ..running_row(&wid, "alloc-svc-refuse-1", guest_addr(3), 2)
         };
         write_alloc_status(&state, bad).await;
 
@@ -1086,7 +1086,7 @@ mod backend_address {
         };
         assert_eq!(
             refused_alloc,
-            alloc_id("svc-refuse-bad"),
+            alloc_id("alloc-svc-refuse-1"),
             "the refusal names exactly the offending allocation, not its valid sibling",
         );
         assert!(
@@ -1096,7 +1096,7 @@ mod backend_address {
 
         // Control: the offending allocation's row is corrected to carry its
         // address; the same tick now completes and publishes the backends.
-        write_alloc_status(&state, running_row(&wid, "svc-refuse-bad", guest_addr(3), 3)).await;
+        write_alloc_status(&state, running_row(&wid, "alloc-svc-refuse-1", guest_addr(3), 3)).await;
         converge_service(&state, &wid).await.expect("the corrected Service converges");
         let rows = obs.service_backends_rows(&service_id).await.expect("read rows");
         assert_eq!(rows.len(), 1, "the corrected Service publishes its backend row: {rows:?}");

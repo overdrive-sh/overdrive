@@ -114,6 +114,8 @@ async fn build_state(
 }
 
 async fn write_running_alloc(state: &AppState, w: &WorkloadId, a: &AllocationId, counter: u64) {
+    // An allocation row only exists for a declared workload (body, kind, revision, head).
+    crate::acceptance::declared_workload::declare_job(&*state.store, w.as_str()).await;
     let row = AllocStatusRow {
         alloc_id: a.clone(),
         workload_id: w.clone(),
@@ -202,8 +204,8 @@ async fn payments_tick_does_not_drop_inventory_held_svid() {
 
     let payments = wid("payments");
     let inventory = wid("inventory");
-    let payments_alloc = aid("payments-0");
-    let inventory_alloc = aid("inventory-0");
+    let payments_alloc = aid("alloc-payments-0");
+    let inventory_alloc = aid("alloc-inventory-0");
     let payments_target = svid_target(&payments);
     let inventory_target = svid_target(&inventory);
 

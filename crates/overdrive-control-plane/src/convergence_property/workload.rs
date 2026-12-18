@@ -13,8 +13,8 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use overdrive_core::UnixInstant;
-use overdrive_core::aggregate::WorkloadKind;
-use overdrive_core::id::AllocationId;
+use overdrive_core::aggregate::{IntentKey, WorkloadKind};
+use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::ReconcilerName;
 use overdrive_core::traits::observation_store::AllocState;
 use overdrive_reconcilers::workload_lifecycle::WorkloadLifecycleView;
@@ -26,11 +26,14 @@ use super::{Composed, ROUNDS, STABLE_ROUNDS, name_of, property_config, runtime, 
 placement!(host_pure);
 
 const WORKLOAD: &str = "payments";
+fn workload_id() -> WorkloadId {
+    WorkloadId::new(WORKLOAD).expect("workload id")
+}
 const ALLOC: &str = "alloc-payments-0";
 
 #[derive(Debug, Clone, Copy)]
 struct World {
-    /// The Job's intent is present (otherwise withdrawn).
+    /// The workload is wanted (otherwise the operator withdrew it with a stop).
     intent: bool,
     /// The allocation row the node left.
     row: Row,
@@ -79,8 +82,15 @@ struct Fixture {
 #[cfg(test)]
 async fn fixture(world: &World) -> Fixture {
     let node = Composed::new(vec![crate::workload_lifecycle()]).await;
-    if world.intent {
-        node.put_service(WORKLOAD).await;
+    // Every allocation row belongs to a declared workload (body, kind, revision, head); a
+    // workload withdrawn by the operator is declared and then stopped, never headless.
+    node.put_service(WORKLOAD).await;
+    if !world.intent {
+        node.state
+            .store
+            .put_if_absent(IntentKey::for_workload_stop(&workload_id()).as_bytes(), b"")
+            .await
+            .expect("operator stop");
     }
     match world.row {
         Row::Absent => {}

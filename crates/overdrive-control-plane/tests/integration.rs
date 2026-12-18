@@ -39,6 +39,12 @@ mod integration {
     // nested-virtualization-for-vm-workloads (US-NV-0): the node configuration file loader.
     mod node_config_loader;
 
+    // Declares a workload as the submit handler does, for fixtures that seed
+    // allocation rows below it.
+    #[allow(dead_code)]
+    #[path = "../common/declared_workload.rs"]
+    pub mod declared_workload;
+
     #[allow(dead_code)]
     pub mod serve_ports {
         use std::collections::BTreeMap;
