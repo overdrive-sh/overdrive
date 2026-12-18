@@ -1643,11 +1643,13 @@ module owner_flows {
     .then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1)).expect(Safety and sessLive and attInProgress)
     .then(AttemptWake).expect(Safety and att == "ready")
     .then(Activate).expect(Safety and att == "Activated" and alloc == "Active" and badAct == false and not(dlExp))
-  // a stop during the wait: the supersession signal withdraws the attempt, which frees the lane, so the stop's teardown runs
+  // supersession observed at the step boundary (C-7): raised while the attempt runs, before the owner's refusal; the
+  // refusal's first poll (refusalEnd) reads supersession first, so the attempt ends Withdrawn with no park, and the
+  // freed lane lets the stop's teardown run
   run ActivationIsWithdrawnWhenTheLaunchIsSuperseded = InitWith("g")
-    .then(Provision).then(VmStart).then(AttemptBegin).then(ActivatePending)
-    .then(Supersede).expect(Safety and sup and att == "parkedP")
-    .then(AttemptWake).expect(Safety and att == "Withdrawn" and not(attInProgress))
+    .then(Provision).then(VmStart).then(AttemptBegin)
+    .then(Supersede).expect(Safety and sup and att == "ready" and attInProgress)
+    .then(ActivatePending).expect(Safety and att == "Withdrawn" and not(attInProgress) and act == "ControlSessionPending")
     .then(Teardown).expect(Safety and alloc == "Retiring")
   // a parked shim wakes on the VMM's exit (the guest crashed after READY; guest reset ends the VMM)
   run ParkedActivationEndsWhenTheVmmExits = InitWith("g")
@@ -1690,8 +1692,9 @@ module owner_flows {
     .then(DeadlineFires).then(AttemptWake).expect(Safety and att == "Failed:Deadline:Pending" and not(attInProgress))
     .then(GuestOpenSession(1)).then(HostAcceptSession(1)).then(HostReadOpen(1))
     .expect(Safety and sessLive and att == "Failed:Deadline:Pending" and alloc == "Provisioned")
-    .expect(att != "parkedP" and att != "parkedQ")   // no wake: AttemptWake requires a parked attempt
-    .expect(act == "none" and alloc == "Provisioned")   // no activation: Activate requires att == "ready"
+    // the owner would activate (canActivate, activatable) but the activation gate is closed (attGate requires
+    // att == "ready"), and no wake is pending (AttemptWake requires a parked attempt): the end value stays
+    .expect(canActivate and activatable and not(attGate) and not(attInProgress) and att == "Failed:Deadline:Pending")
 
   // non-vacuity witness kept: no named run reaches the phantom connect (violated: the state is reachable)
   val WitnessNoPhantomConnect: bool = not(phantom)

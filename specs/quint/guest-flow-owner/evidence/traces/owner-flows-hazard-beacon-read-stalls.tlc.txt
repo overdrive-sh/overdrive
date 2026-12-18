@@ -121,48 +121,7 @@ State 3: <flows_beacon_bugReadStalls_owner_flows_VmStart line 904, col 3 to line
   lateReply |-> FALSE ]
 /\ flows_beacon_bugReadStalls_owner_flows_heldByOther = FALSE
 
-State 4: <flows_beacon_bugReadStalls_owner_flows_step line 4199, col 9 to line 4200, col 58 of module flows_beacon_bugReadStalls>
-/\ flows_beacon_bugReadStalls_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
-/\ flows_beacon_bugReadStalls_owner_flows_badAct = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_resurrected = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_hf = <<[st |-> "none", gen |-> 0]>>
-/\ flows_beacon_bugReadStalls_owner_flows_gen = 1
-/\ flows_beacon_bugReadStalls_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
-/\ flows_beacon_bugReadStalls_owner_flows_att = "none"
-/\ flows_beacon_bugReadStalls_owner_flows_abortDiscarded = {}
-/\ flows_beacon_bugReadStalls_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
-   [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
-/\ flows_beacon_bugReadStalls_owner_flows_bclaim = 0
-/\ flows_beacon_bugReadStalls_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
-/\ flows_beacon_bugReadStalls_owner_flows_vmGen = 1
-/\ flows_beacon_bugReadStalls_owner_flows_toHostPaired = {}
-/\ flows_beacon_bugReadStalls_owner_flows_badPaired = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_toHostAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_phantom = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_vmUp = TRUE
-/\ flows_beacon_bugReadStalls_owner_flows_dlExp = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_act = "none"
-/\ flows_beacon_bugReadStalls_owner_flows_quiesced = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
-/\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 1]>>
-/\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
-/\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_toHostRefused = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bHeldByOther = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_bq = <<2>>
-/\ flows_beacon_bugReadStalls_owner_flows_drvLive = TRUE
-/\ flows_beacon_bugReadStalls_owner_flows_claim = 0
-/\ flows_beacon_bugReadStalls_owner_flows_dl = [ res |-> <<"none">>,
-  adm |-> {},
-  tout |-> {},
-  earlyDl |-> FALSE,
-  lateReply |-> FALSE ]
-/\ flows_beacon_bugReadStalls_owner_flows_heldByOther = FALSE
-
-State 5: <flows_beacon_bugReadStalls_owner_flows_VmStop line 951, col 3 to line 1148, col 53 of module flows_beacon_bugReadStalls>
+State 4: <flows_beacon_bugReadStalls_owner_flows_VmStop line 951, col 3 to line 1148, col 53 of module flows_beacon_bugReadStalls>
 /\ flows_beacon_bugReadStalls_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
 /\ flows_beacon_bugReadStalls_owner_flows_badAct = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_resurrected = FALSE
@@ -187,13 +146,13 @@ State 5: <flows_beacon_bugReadStalls_owner_flows_VmStop line 951, col 3 to line 
 /\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
 /\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 1]>>
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
 /\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toHostRefused = {}
 /\ flows_beacon_bugReadStalls_owner_flows_bHeldByOther = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_bq = <<2>>
+/\ flows_beacon_bugReadStalls_owner_flows_bq = <<>>
 /\ flows_beacon_bugReadStalls_owner_flows_drvLive = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_claim = 0
 /\ flows_beacon_bugReadStalls_owner_flows_dl = [ res |-> <<"none">>,
@@ -203,7 +162,7 @@ State 5: <flows_beacon_bugReadStalls_owner_flows_VmStop line 951, col 3 to line 
   lateReply |-> FALSE ]
 /\ flows_beacon_bugReadStalls_owner_flows_heldByOther = FALSE
 
-State 6: <flows_beacon_bugReadStalls_owner_flows_Provision line 859, col 3 to line 898, col 61 of module flows_beacon_bugReadStalls>
+State 5: <flows_beacon_bugReadStalls_owner_flows_Provision line 859, col 3 to line 898, col 61 of module flows_beacon_bugReadStalls>
 /\ flows_beacon_bugReadStalls_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
 /\ flows_beacon_bugReadStalls_owner_flows_badAct = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_resurrected = FALSE
@@ -228,13 +187,13 @@ State 6: <flows_beacon_bugReadStalls_owner_flows_Provision line 859, col 3 to li
 /\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
 /\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 1]>>
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
 /\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
 /\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toHostRefused = {}
 /\ flows_beacon_bugReadStalls_owner_flows_bHeldByOther = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_bq = <<2>>
+/\ flows_beacon_bugReadStalls_owner_flows_bq = <<>>
 /\ flows_beacon_bugReadStalls_owner_flows_drvLive = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_claim = 0
 /\ flows_beacon_bugReadStalls_owner_flows_dl = [ res |-> <<"none">>,
@@ -244,7 +203,7 @@ State 6: <flows_beacon_bugReadStalls_owner_flows_Provision line 859, col 3 to li
   lateReply |-> FALSE ]
 /\ flows_beacon_bugReadStalls_owner_flows_heldByOther = FALSE
 
-State 7: <flows_beacon_bugReadStalls_owner_flows_VmStart line 904, col 3 to line 945, col 53 of module flows_beacon_bugReadStalls>
+State 6: <flows_beacon_bugReadStalls_owner_flows_VmStart line 904, col 3 to line 945, col 53 of module flows_beacon_bugReadStalls>
 /\ flows_beacon_bugReadStalls_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
 /\ flows_beacon_bugReadStalls_owner_flows_badAct = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_resurrected = FALSE
@@ -269,7 +228,48 @@ State 7: <flows_beacon_bugReadStalls_owner_flows_VmStart line 904, col 3 to line
 /\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
 /\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 1]>>
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+/\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
+/\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_toHostRefused = {}
+/\ flows_beacon_bugReadStalls_owner_flows_bHeldByOther = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_bq = <<>>
+/\ flows_beacon_bugReadStalls_owner_flows_drvLive = TRUE
+/\ flows_beacon_bugReadStalls_owner_flows_claim = 0
+/\ flows_beacon_bugReadStalls_owner_flows_dl = [ res |-> <<"none">>,
+  adm |-> {},
+  tout |-> {},
+  earlyDl |-> FALSE,
+  lateReply |-> FALSE ]
+/\ flows_beacon_bugReadStalls_owner_flows_heldByOther = FALSE
+
+State 7: <flows_beacon_bugReadStalls_owner_flows_step line 4199, col 9 to line 4200, col 58 of module flows_beacon_bugReadStalls>
+/\ flows_beacon_bugReadStalls_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
+/\ flows_beacon_bugReadStalls_owner_flows_badAct = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_resurrected = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_hf = <<[st |-> "none", gen |-> 0]>>
+/\ flows_beacon_bugReadStalls_owner_flows_gen = 2
+/\ flows_beacon_bugReadStalls_owner_flows_sess = <<[st |-> "none", gen |-> 0], [st |-> "none", gen |-> 0]>>
+/\ flows_beacon_bugReadStalls_owner_flows_att = "none"
+/\ flows_beacon_bugReadStalls_owner_flows_abortDiscarded = {}
+/\ flows_beacon_bugReadStalls_owner_flows_flows = << [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE],
+   [st |-> "none", gen |-> 0, req |-> 0, inFlight |-> FALSE] >>
+/\ flows_beacon_bugReadStalls_owner_flows_bclaim = 0
+/\ flows_beacon_bugReadStalls_owner_flows_conf_step = [InitWith |-> [o |-> "g"]]
+/\ flows_beacon_bugReadStalls_owner_flows_vmGen = 2
+/\ flows_beacon_bugReadStalls_owner_flows_toHostPaired = {}
+/\ flows_beacon_bugReadStalls_owner_flows_badPaired = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_toHostAbort = {}
+/\ flows_beacon_bugReadStalls_owner_flows_phantom = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_vmUp = TRUE
+/\ flows_beacon_bugReadStalls_owner_flows_dlExp = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_act = "none"
+/\ flows_beacon_bugReadStalls_owner_flows_quiesced = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
+/\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 2]>>
 /\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
 /\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
@@ -310,13 +310,13 @@ State 8: <flows_beacon_bugReadStalls_owner_flows_step line 4199, col 9 to line 4
 /\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
 /\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "none", gen |-> 0], [st |-> "reading", gen |-> 1]>>
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
 /\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
 /\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toHostRefused = {}
 /\ flows_beacon_bugReadStalls_owner_flows_bHeldByOther = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_bq = <<>>
+/\ flows_beacon_bugReadStalls_owner_flows_bq = <<2, 1>>
 /\ flows_beacon_bugReadStalls_owner_flows_drvLive = TRUE
 /\ flows_beacon_bugReadStalls_owner_flows_claim = 0
 /\ flows_beacon_bugReadStalls_owner_flows_dl = [ res |-> <<"none">>,
@@ -351,7 +351,7 @@ State 9: <flows_beacon_bugReadStalls_owner_flows_step line 4199, col 9 to line 4
 /\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
 /\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "pending", gen |-> 2], [st |-> "reading", gen |-> 1]>>
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "pending", gen |-> 2], [st |-> "reading", gen |-> 2]>>
 /\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
 /\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
@@ -392,14 +392,14 @@ State 10: <flows_beacon_bugReadStalls_owner_flows_step line 4199, col 9 to line 
 /\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
 /\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 1]>>
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "pending", gen |-> 2], [st |-> "reading", gen |-> 2]>>
 /\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
 /\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toHostRefused = {}
 /\ flows_beacon_bugReadStalls_owner_flows_bHeldByOther = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_bq = <<>>
-/\ flows_beacon_bugReadStalls_owner_flows_drvLive = TRUE
+/\ flows_beacon_bugReadStalls_owner_flows_bq = <<1>>
+/\ flows_beacon_bugReadStalls_owner_flows_drvLive = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_claim = 0
 /\ flows_beacon_bugReadStalls_owner_flows_dl = [ res |-> <<"none">>,
   adm |-> {},
@@ -408,7 +408,7 @@ State 10: <flows_beacon_bugReadStalls_owner_flows_step line 4199, col 9 to line 
   lateReply |-> FALSE ]
 /\ flows_beacon_bugReadStalls_owner_flows_heldByOther = FALSE
 
-State 11: <flows_beacon_bugReadStalls_owner_flows_VmStop line 951, col 3 to line 1148, col 53 of module flows_beacon_bugReadStalls>
+State 11: <flows_beacon_bugReadStalls_owner_flows_step line 4199, col 9 to line 4200, col 58 of module flows_beacon_bugReadStalls>
 /\ flows_beacon_bugReadStalls_owner_flows_gf = <<[st |-> "none", gen |-> 0, c |-> 0]>>
 /\ flows_beacon_bugReadStalls_owner_flows_badAct = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_resurrected = FALSE
@@ -426,14 +426,14 @@ State 11: <flows_beacon_bugReadStalls_owner_flows_VmStop line 951, col 3 to line
 /\ flows_beacon_bugReadStalls_owner_flows_badPaired = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toHostAbort = {}
 /\ flows_beacon_bugReadStalls_owner_flows_phantom = FALSE
-/\ flows_beacon_bugReadStalls_owner_flows_vmUp = FALSE
+/\ flows_beacon_bugReadStalls_owner_flows_vmUp = TRUE
 /\ flows_beacon_bugReadStalls_owner_flows_dlExp = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_act = "none"
 /\ flows_beacon_bugReadStalls_owner_flows_quiesced = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_gSess = 0
 /\ flows_beacon_bugReadStalls_owner_flows_crossMsg = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_toGuestAbort = {}
-/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "closed", gen |-> 2], [st |-> "reading", gen |-> 1]>>
+/\ flows_beacon_bugReadStalls_owner_flows_bcn = <<[st |-> "closed", gen |-> 2], [st |-> "reading", gen |-> 2]>>
 /\ flows_beacon_bugReadStalls_owner_flows_readyCross = FALSE
 /\ flows_beacon_bugReadStalls_owner_flows_alloc = "Provisioned"
 /\ flows_beacon_bugReadStalls_owner_flows_sup = FALSE

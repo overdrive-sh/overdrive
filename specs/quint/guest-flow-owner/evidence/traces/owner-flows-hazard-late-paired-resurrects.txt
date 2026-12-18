@@ -65,12 +65,12 @@ State 8
   act = "none"
 
 State 9
-  gf = Map(1 -> { c: 1, gen: 1, st: "acc" })
-
-State 10
   hf = Map(1 -> { gen: 1, st: "closed" })
   toGuestAbort = Set(1)
-  dl = { adm: Set(), earlyDl: false, lateReply: false, res: Map(1 -> "Cancelled"), tout: Set() }
+  dl = { adm: Set(), earlyDl: false, lateReply: false, res: Map(1 -> "Unreachable:io"), tout: Set() }
+
+State 10
+  gf = Map(1 -> { c: 1, gen: 1, st: "acc" })
 
 State 11
   gf = Map(1 -> { c: 1, gen: 1, st: "attached" })

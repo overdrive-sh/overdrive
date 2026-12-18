@@ -45,37 +45,35 @@ State 3 [VmStart]
   vmUp = TRUE
   drvLive = TRUE
 
-State 4 [step]
-  bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 1]>>
-  bq = <<2>>
-
-State 5 [VmStop]
+State 4 [VmStop]
   vmUp = FALSE
   drvLive = FALSE
 
-State 6 [Provision]
+State 5 [Provision]
   gen = 2
 
-State 7 [VmStart]
+State 6 [VmStart]
   vmGen = 2
   vmUp = TRUE
   drvLive = TRUE
 
+State 7 [step]
+  bcn = <<[st |-> "none", gen |-> 0], [st |-> "pending", gen |-> 2]>>
+  bq = <<2>>
+
 State 8 [step]
-  bcn = <<[st |-> "none", gen |-> 0], [st |-> "reading", gen |-> 1]>>
-  bq = <<>>
+  bcn = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
+  bq = <<2, 1>>
 
 State 9 [step]
-  bcn = <<[st |-> "pending", gen |-> 2], [st |-> "reading", gen |-> 1]>>
+  bcn = <<[st |-> "pending", gen |-> 2], [st |-> "reading", gen |-> 2]>>
   bq = <<1>>
 
 State 10 [step]
-  bcn = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 1]>>
-  bq = <<>>
-
-State 11 [VmStop]
-  vmUp = FALSE
-  bcn = <<[st |-> "closed", gen |-> 2], [st |-> "reading", gen |-> 1]>>
   drvLive = FALSE
+
+State 11 [step]
+  bcn = <<[st |-> "closed", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+  bq = <<>>
 
 -> stutters forever in State 11

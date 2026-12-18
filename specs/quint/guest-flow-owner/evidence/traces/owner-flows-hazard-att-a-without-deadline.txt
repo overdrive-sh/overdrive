@@ -1,4 +1,4 @@
-# owner-flows-hazard-att-a-without-deadline: counterexample, 21 state(s) (from the TLC trace)
+# owner-flows-hazard-att-a-without-deadline: counterexample, 18 state(s) (from the TLC trace)
 
 State 1
   hf = << >>
@@ -62,49 +62,39 @@ State 8 [step]
   sess = <<[st |-> "pending", gen |-> 2], [st |-> "pending", gen |-> 2]>>
 
 State 9 [step]
-  att = "ready"
-
-State 10 [step]
   sess = <<[st |-> "reading", gen |-> 2], [st |-> "pending", gen |-> 2]>>
 
-State 11 [step]
-  sess = <<[st |-> "reading", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+State 10 [step]
+  att = "ready"
 
-State 12 [step]
-  sess = <<[st |-> "live", gen |-> 2], [st |-> "reading", gen |-> 2]>>
+State 11 [step]
+  sess = <<[st |-> "live", gen |-> 2], [st |-> "pending", gen |-> 2]>>
   claim = 1
 
-State 13 [step]
-  sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-
-State 14 [step]
-  gSess = 0
-
-State 15 [step]
-  sess = <<[st |-> "closed", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+State 12 [step]
+  sess = <<[st |-> "closed", gen |-> 2], [st |-> "pending", gen |-> 2]>>
   claim = 0
 
-State 16 [ActivatePending]
+State 13 [ActivatePending]
   att = "parkedP"
   act = "ControlSessionPending"
 
-State 17 [step]
-  sess = <<[st |-> "pending", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+State 14 [step]
   act = "none"
-  gSess = 1
+  quiesced = TRUE
 
-State 18 [step]
-  sess = <<[st |-> "reading", gen |-> 2], [st |-> "closed", gen |-> 2]>>
+State 15 [step]
+  sess = <<[st |-> "closed", gen |-> 2], [st |-> "reading", gen |-> 2]>>
 
-State 19 [step]
-  sess = <<[st |-> "live", gen |-> 2], [st |-> "closed", gen |-> 2]>>
-  claim = 1
+State 16 [step]
+  sess = <<[st |-> "closed", gen |-> 2], [st |-> "live", gen |-> 2]>>
+  claim = 2
 
-State 20 [step]
-  att = "ready"
-
-State 21 [step]
+State 17 [step]
   sess = <<[st |-> "closed", gen |-> 2], [st |-> "closed", gen |-> 2]>>
   claim = 0
 
--> loops back to State 15
+State 18 [step]
+  gSess = 0
+
+-> loops back to State 14

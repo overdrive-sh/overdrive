@@ -52,21 +52,21 @@ State 5
   sess = Map(1 -> { gen: 1, st: "pending" }, 2 -> { gen: 1, st: "pending" })
 
 State 6
-  sess = Map(1 -> { gen: 1, st: "pending" }, 2 -> { gen: 1, st: "reading" })
+  sess = Map(1 -> { gen: 1, st: "reading" }, 2 -> { gen: 1, st: "pending" })
 
 State 7
-  sess = Map(1 -> { gen: 1, st: "reading" }, 2 -> { gen: 1, st: "reading" })
+  sess = Map(1 -> { gen: 1, st: "checked" }, 2 -> { gen: 1, st: "pending" })
 
 State 8
-  sess = Map(1 -> { gen: 1, st: "reading" }, 2 -> { gen: 1, st: "checked" })
+  sess = Map(1 -> { gen: 1, st: "checked" }, 2 -> { gen: 1, st: "reading" })
 
 State 9
   sess = Map(1 -> { gen: 1, st: "checked" }, 2 -> { gen: 1, st: "checked" })
 
 State 10
-  claim = 1
-  sess = Map(1 -> { gen: 1, st: "live" }, 2 -> { gen: 1, st: "checked" })
+  claim = 2
+  sess = Map(1 -> { gen: 1, st: "checked" }, 2 -> { gen: 1, st: "live" })
 
 State 11
-  claim = 2
+  claim = 1
   sess = Map(1 -> { gen: 1, st: "live" }, 2 -> { gen: 1, st: "live" })
