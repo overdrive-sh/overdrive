@@ -1583,15 +1583,6 @@ async fn activate_guest_network(
             }
             () = guest_provisioner.await_activation_ready(plan) => {}
         }
-        // Step boundary: a VMM that already ended ends the attempt before
-        // the owner is asked again.
-        tokio::select! {
-            biased;
-            () = driver.await_end_observed(handle) => {
-                return Err(vmm_exited(plan));
-            }
-            () = std::future::ready(()) => {}
-        }
         let Some(claim) = guest_network_exec.claim_release().await else {
             return Ok(withhold_at_fail_stop(plan));
         };
