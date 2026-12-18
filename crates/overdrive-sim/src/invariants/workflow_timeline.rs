@@ -5,17 +5,20 @@
 //! retry policy.
 //!
 //! All five run the production `WorkflowEngine` (the journal write ordering scenario drives a raw
-//! `WorkflowCtx`) over in-memory `Sim*` ports on the world's one `SimClock`. Instances are started
+//! `WorkflowCtx`) over in-memory `Sim*` ports on a `SimClock` only the driver ticks. Instances are started
 //! by rows; parked work (a sleep, a signal poll, a retry backoff) wakes only on driver advances,
 //! and the world reads the journal, the transport inboxes, the emit channel and the observation
 //! store after each settle. Nothing joins an engine task: a wait for a terminal is a heal-phase
 //! liveness check.
 //!
-//! Safety, after every row and heal tick: no journal holds more entries of a kind than the
-//! instance's shape records, no effect fires more often than the started instances record it, and
-//! no instance appends past its terminal. Liveness, from the `heal` row: every started instance
-//! reached the terminal its shape implies, with the journal and effect counts of a restart-free,
-//! fault-free execution.
+//! The provision-record family runs beside a reference: the same rows (starts and signal writes)
+//! applied to a second engine over its own fault-free ports on its own clock, never restarted.
+//! Safety, after every row and heal tick: each journal agrees with its reference journal wherever
+//! both hold an entry, no effect fires twice, no instance appends past its terminal, and no
+//! action is emitted before the signal it waits for arrives. Liveness, from the `heal` row: every
+//! started instance's journal (kind order, recorded step contents, the sleep deadline), effects,
+//! emits and terminal equal the reference's. The retrying shapes compare against the re-drive
+//! count their drawn policy implies.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
@@ -70,6 +73,17 @@ const HEAL_TICK: Duration = Duration::from_secs(1);
 const LIVENESS_BOUND_TICKS: u64 = 400;
 /// The largest clock step one advance takes, so a long gap wakes chained timers in order.
 const CLOCK_STEP: Duration = Duration::from_secs(1);
+/// The step, in whole milliseconds, while a duration-gated instance retries. The engine's backoff
+/// windows are whole multiples of it and the scenario places every row of that plan on a multiple
+/// of it, so each re-drive lands on a step boundary and the drawn window decides the re-drive count.
+const RETRY_STEP_MS: u64 = 10;
+const RETRY_STEP: Duration = Duration::from_millis(RETRY_STEP_MS);
+/// The attempt budget of a duration-gated instance is drawn within these bounds.
+const DURATION_GATE_ATTEMPTS: std::ops::RangeInclusive<u32> = 50..=100;
+/// The drawn window is bounded by the cumulative backoff of this many re-drives, which is below
+/// that of the first `max_attempts` re-drives for every drawn budget.
+const DURATION_WINDOW_REDRIVES: u32 = 12;
+const _: () = assert!(DURATION_WINDOW_REDRIVES <= *DURATION_GATE_ATTEMPTS.start());
 /// Offsets, in whole milliseconds, instances are started within.
 const START_WINDOW_MS: u64 = 2_000;
 /// No row is placed before this offset, so a restart can precede every start.
@@ -135,24 +149,47 @@ impl Shape {
         }
     }
 
-    /// Entries of each kind a complete, restart-free, fault-free run records: the upper bound
-    /// safety holds and the exact count liveness requires. Kinds not listed are not checked.
-    const fn recorded(&self) -> &'static [(&'static str, usize)] {
+    /// The per-step retry policy of the retrying shapes: the one the registry hands the step and
+    /// the oracle derives the re-drive count from.
+    fn retry_policy(&self) -> Option<RunRetryPolicy> {
         match self {
-            Self::Provision { .. } => &[("Started", 1), ("RunResult", 1), ("Terminal", 1)],
-            Self::ProvisionSleep { .. } => {
-                &[("Started", 1), ("RunResult", 2), ("SleepArmed", 1), ("Terminal", 1)]
+            Self::AlwaysTransient => Some(RunRetryPolicy::default()),
+            Self::PerStepAttempts { max_attempts } => {
+                Some(RunRetryPolicy { max_attempts: *max_attempts, ..RunRetryPolicy::default() })
             }
-            Self::ProvisionSignal => &[
-                ("Started", 1),
-                ("SignalAwaited", 1),
-                ("SignalSeen", 1),
-                ("ActionEmitted", 1),
-                ("Terminal", 1),
-            ],
-            Self::AlwaysTransient | Self::PerStepAttempts { .. } | Self::PerStepDuration { .. } => {
-                &[("Started", 1), ("Terminal", 1)]
+            Self::PerStepDuration { max_attempts, max_duration_ms } => Some(RunRetryPolicy {
+                max_attempts: *max_attempts,
+                max_duration: Duration::from_millis(*max_duration_ms),
+                ..RunRetryPolicy::default()
+            }),
+            _ => None,
+        }
+    }
+
+    const fn is_retrying(&self) -> bool {
+        matches!(
+            self,
+            Self::AlwaysTransient | Self::PerStepAttempts { .. } | Self::PerStepDuration { .. }
+        )
+    }
+
+    /// Actions a completed instance of this shape emitted.
+    const fn emits(&self) -> usize {
+        match self {
+            Self::ProvisionSignal => 1,
+            _ => 0,
+        }
+    }
+
+    /// Re-drives the engine records before it mints `BudgetExhausted`, for a retrying shape.
+    fn expected_redrives(&self) -> Option<u32> {
+        match self {
+            Self::AlwaysTransient => Some(WORKFLOW_RETRY_BUDGET),
+            Self::PerStepAttempts { max_attempts } => Some(*max_attempts),
+            Self::PerStepDuration { .. } => {
+                self.retry_policy().map(|policy| redrives_within_window(&policy))
             }
+            _ => None,
         }
     }
 
@@ -164,6 +201,28 @@ impl Shape {
             _ => Vec::new(),
         }
     }
+}
+
+/// The backoff the engine parks for the first `redrives` re-drives of `policy`, in total.
+fn cumulative_backoff(policy: &RunRetryPolicy, redrives: u32) -> Duration {
+    (0..redrives).map(|attempts| policy.backoff_window(attempts)).sum()
+}
+
+/// Re-drives the engine records under `policy`: the re-drive after `attempts` recorded ones
+/// happens while `attempts < max_attempts` and the window the first re-drive opened, at the
+/// cumulative backoff of the `attempts` re-drives before it, is still shorter than `max_duration`.
+fn redrives_within_window(policy: &RunRetryPolicy) -> u32 {
+    let within = (0..policy.max_attempts)
+        .take_while(|attempts| cumulative_backoff(policy, *attempts) < policy.max_duration)
+        .count();
+    u32::try_from(within).unwrap_or(u32::MAX)
+}
+
+/// The longest duration window the planner draws, in whole milliseconds: the cumulative backoff of
+/// [`DURATION_WINDOW_REDRIVES`] default-policy re-drives.
+fn duration_window_ceiling_ms() -> u64 {
+    let window = cumulative_backoff(&RunRetryPolicy::default(), DURATION_WINDOW_REDRIVES);
+    u64::try_from(window.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A unit-input `WorkflowStart` under `name`.
@@ -209,6 +268,8 @@ pub(crate) struct WorkflowPlan {
     entropy_seed: u64,
     /// `Some` for the scenarios whose store lands failing appends by a seeded draw.
     journal_landing_seed: Option<u64>,
+    /// Whether the rows also run on a fault-free, restart-free reference execution.
+    reference: bool,
     ports: BTreeSet<u16>,
     rows: Vec<WorkflowRow>,
 }
@@ -219,6 +280,8 @@ pub(crate) trait WorkflowKind: 'static {
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow>;
     /// Whether failing journal appends land by a seeded draw.
     const LANDING: bool = false;
+    /// Whether the instances are checked against a fault-free, restart-free reference execution.
+    const REFERENCE: bool = false;
 }
 
 /// The four seed streams a planner draws from.
@@ -248,6 +311,11 @@ impl Draws {
 
     fn start_at(&mut self) -> u64 {
         self.schedule.gen_range(FIRST_ROW_MS..START_WINDOW_MS)
+    }
+
+    /// A start offset on a multiple of `step_ms`.
+    fn start_at_on(&mut self, step_ms: u64) -> u64 {
+        self.schedule.gen_range(FIRST_ROW_MS / step_ms..START_WINDOW_MS / step_ms) * step_ms
     }
 
     fn sleep_shape(&mut self, sleep_s: std::ops::RangeInclusive<u64>) -> Shape {
@@ -300,6 +368,7 @@ pub(crate) struct ReplayEquivalence;
 
 impl WorkflowKind for ReplayEquivalence {
     const INVARIANT: Invariant = Invariant::ReplayEquivalenceProvisionRecord;
+    const REFERENCE: bool = true;
 
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
         let mut specs = vec![
@@ -360,6 +429,7 @@ pub(crate) struct ExactlyOnceOnResume;
 
 impl WorkflowKind for ExactlyOnceOnResume {
     const INVARIANT: Invariant = Invariant::WorkflowExactlyOnceEffectOnResume;
+    const REFERENCE: bool = true;
 
     fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
         let mut rows = Vec::new();
@@ -433,8 +503,8 @@ impl PerStepPolicy {
     fn gate(draws: &mut Draws, duration: bool) -> Shape {
         if duration {
             Shape::PerStepDuration {
-                max_attempts: draws.workload.gen_range(50..=100),
-                max_duration_ms: draws.workload.gen_range(1..=900),
+                max_attempts: draws.workload.gen_range(DURATION_GATE_ATTEMPTS),
+                max_duration_ms: draws.workload.gen_range(1..=duration_window_ceiling_ms()),
             }
         } else {
             let mut max_attempts = draws.workload.gen_range(1..=5);
@@ -458,7 +528,7 @@ impl WorkflowKind for PerStepPolicy {
         let mut rows = Vec::new();
         for duration in gates {
             let shape = Self::gate(draws, duration);
-            let at_ms = draws.start_at();
+            let at_ms = draws.start_at_on(RETRY_STEP_MS);
             let id = draws.id();
             rows.push(WorkflowRow::StartWorkflow { at_ms, instance: InstanceSpec { id, shape } });
         }
@@ -503,6 +573,7 @@ impl WorkflowKind for JournalWriteOrdering {
 struct Pending {
     shape: Shape,
     attempts: Arc<AtomicUsize>,
+    correlation: CorrelationKey,
 }
 
 type PendingCell = Arc<Mutex<Option<Pending>>>;
@@ -586,10 +657,18 @@ fn registry(pending: &PendingCell) -> WorkflowRegistry {
         };
         ProvisionRecordWithSleep::new(socket(pre), socket(post), Duration::from_secs(sleep_s))
     });
-    registry.register(ProvisionRecordWithSignalEmit::spec().name, || {
+    let cell = Arc::clone(pending);
+    registry.register(ProvisionRecordWithSignalEmit::spec().name, move || {
         ProvisionRecordWithSignalEmit::new(
             ProvisionRecordWithSignalEmit::signal_key(),
-            Action::Noop,
+            Action::HttpCall {
+                correlation: pending_shape(&cell).correlation,
+                target: "signal-emit".to_owned(),
+                method: "POST".to_owned(),
+                body: bytes::Bytes::new(),
+                timeout: Duration::from_secs(1),
+                idempotency_key: None,
+            },
         )
     });
     let cell = Arc::clone(pending);
@@ -599,16 +678,8 @@ fn registry(pending: &PendingCell) -> WorkflowRegistry {
     let cell = Arc::clone(pending);
     registry.register(unit_spec(PerStepPolicyTransient::WORKFLOW_NAME).name, move || {
         let pending = pending_shape(&cell);
-        let policy = match pending.shape {
-            Shape::PerStepAttempts { max_attempts } => {
-                RunRetryPolicy { max_attempts, ..Default::default() }
-            }
-            Shape::PerStepDuration { max_attempts, max_duration_ms } => RunRetryPolicy {
-                max_attempts,
-                max_duration: Duration::from_millis(max_duration_ms),
-                ..Default::default()
-            },
-            _ => unreachable!("a per-step start sets a per-step shape"),
+        let Some(policy) = pending.shape.retry_policy() else {
+            unreachable!("a per-step start sets a retrying shape")
         };
         PerStepPolicyTransient { attempts: pending.attempts, policy }
     });
@@ -616,55 +687,8 @@ fn registry(pending: &PendingCell) -> WorkflowRegistry {
 }
 
 // ---------------------------------------------------------------------------
-// World
+// Oracles
 // ---------------------------------------------------------------------------
-
-/// What the world knows about one started instance.
-struct Instance {
-    spec: InstanceSpec,
-    correlation: CorrelationKey,
-    workflow_id: WorkflowId,
-    attempts: Arc<AtomicUsize>,
-    reported_drives: usize,
-}
-
-/// One raw-context step runner the journal write ordering scenario drives.
-struct RawContext {
-    ctx: WorkflowCtx,
-    port: u16,
-    calls: usize,
-    successes: usize,
-}
-
-struct WorkflowWorld {
-    clock: Arc<SimClock>,
-    journal: Arc<SimJournalStore>,
-    obs: Arc<SimObservationStore>,
-    transport: SimTransport,
-    entropy_seed: u64,
-    pending: PendingCell,
-    engine: WorkflowEngine,
-    emits: Option<ActionEmitReceiver>,
-    inboxes: BTreeMap<u16, SimInbox>,
-    instances: BTreeMap<String, Instance>,
-    contexts: BTreeMap<String, RawContext>,
-    retry_pending: Vec<String>,
-    armed: bool,
-    // Observed at the last settle.
-    runs: BTreeMap<String, Vec<LoadedEntry>>,
-    reported_entries: BTreeMap<String, usize>,
-    effects: BTreeMap<u16, usize>,
-    emitted: usize,
-    terminals: BTreeMap<String, WorkflowStatus>,
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
-}
-
-fn node() -> Result<NodeId, Violation> {
-    NodeId::new("local").map_err(|error| violation(format!("node id: {error:?}")))
-}
 
 const fn entry_kind(entry: &LoadedEntry) -> &'static str {
     match entry {
@@ -683,6 +707,10 @@ const fn entry_kind(entry: &LoadedEntry) -> &'static str {
 
 fn count_kind(run: &[LoadedEntry], kind: &str) -> usize {
     run.iter().filter(|entry| entry_kind(entry) == kind).count()
+}
+
+fn kinds(run: &[LoadedEntry]) -> Vec<&'static str> {
+    run.iter().map(entry_kind).collect()
 }
 
 fn kebab(debug: &str) -> String {
@@ -710,6 +738,217 @@ fn status_text(status: &WorkflowStatus) -> String {
     }
 }
 
+/// What one execution left behind for one instance: its journal, the datagrams it delivered on
+/// each of its ports (in port order), the actions it emitted and its terminal.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InstanceRecord {
+    journal: Vec<LoadedEntry>,
+    effects: Vec<usize>,
+    emits: usize,
+    terminal: Option<WorkflowStatus>,
+}
+
+/// Where two journals first differ, in the words of what each entry records.
+fn describe_divergence(index: usize, observed: &LoadedEntry, reference: &LoadedEntry) -> String {
+    use JournalCommand::{RunResult, SleepArmed};
+    match (observed, reference) {
+        (LoadedEntry::Command(RunResult { .. }), LoadedEntry::Command(RunResult { .. })) => {
+            format!("entry {index}: the recorded step differs: {observed:?} against {reference:?}")
+        }
+        (
+            LoadedEntry::Command(SleepArmed { deadline_unix: seen }),
+            LoadedEntry::Command(SleepArmed { deadline_unix: expected }),
+        ) => format!(
+            "entry {index}: the sleep deadline is {seen:?}, a restart-free execution armed {expected:?}"
+        ),
+        _ => format!("entry {index}: {observed:?} against {reference:?}"),
+    }
+}
+
+/// The instance's execution equals that of a fault-free, restart-free execution of the same
+/// rows: the same journal kind sequence in the same order, the same recorded step contents and
+/// sleep deadline (replayed, not re-armed), the same effects and emits, the same terminal.
+fn check_replay_equivalence(
+    id: &str,
+    observed: &InstanceRecord,
+    reference: &InstanceRecord,
+) -> Result<(), String> {
+    let (seen, expected) = (kinds(&observed.journal), kinds(&reference.journal));
+    if seen != expected {
+        return Err(format!(
+            "{id}: journal kinds {seen:?}, a restart-free execution records {expected:?}"
+        ));
+    }
+    for (index, (entry, other)) in observed.journal.iter().zip(&reference.journal).enumerate() {
+        if entry != other {
+            return Err(format!("{id}: {}", describe_divergence(index, entry, other)));
+        }
+    }
+    if observed.effects != reference.effects {
+        return Err(format!(
+            "{id}: effects per port {:?}, a restart-free execution delivers {:?}",
+            observed.effects, reference.effects
+        ));
+    }
+    if observed.emits != reference.emits {
+        return Err(format!(
+            "{id}: {} actions emitted, a restart-free execution emits {}",
+            observed.emits, reference.emits
+        ));
+    }
+    if observed.terminal != reference.terminal {
+        return Err(format!(
+            "{id}: terminal {:?}, a restart-free execution ends {:?}",
+            observed.terminal.as_ref().map(status_text),
+            reference.terminal.as_ref().map(status_text)
+        ));
+    }
+    Ok(())
+}
+
+/// Wherever both executions have recorded an entry, the entries are equal. One execution may be
+/// ahead of the other (a resumed wait polls at once, a parked one at its next wake); an entry
+/// recorded differently is a divergence from the restart-free execution.
+fn check_journal_agrees(
+    id: &str,
+    observed: &[LoadedEntry],
+    reference: &[LoadedEntry],
+) -> Result<(), String> {
+    observed.iter().zip(reference).position(|(entry, other)| entry != other).map_or(
+        Ok(()),
+        |index| {
+            Err(format!(
+                "{id}: {}",
+                describe_divergence(index, &observed[index], &reference[index])
+            ))
+        },
+    )
+}
+
+/// An instance fires each of its effects once: a port delivers at most one datagram.
+fn check_effects_once(id: &str, effects: &[usize]) -> Result<(), String> {
+    if effects.iter().any(|count| *count > 1) {
+        return Err(format!("{id}: effects per port {effects:?}, at most one datagram each"));
+    }
+    Ok(())
+}
+
+/// The journal opens with `Started`, holds one `Started` and at most one `Terminal`, and nothing
+/// is appended past the terminal.
+fn check_journal_structure(id: &str, run: &[LoadedEntry]) -> Result<(), String> {
+    if let Some(first) = run.first()
+        && entry_kind(first) != "Started"
+    {
+        return Err(format!("{id}: journal opens with {}", entry_kind(first)));
+    }
+    for kind in ["Started", "Terminal"] {
+        let count = count_kind(run, kind);
+        if count > 1 {
+            return Err(format!("{id}: {count} {kind} entries, at most 1"));
+        }
+    }
+    if let Some(position) = run.iter().position(|entry| entry_kind(entry) == "Terminal")
+        && position + 1 != run.len()
+    {
+        return Err(format!("{id}: entries appended past the terminal"));
+    }
+    Ok(())
+}
+
+/// A drive after the first follows a recorded re-drive.
+fn check_drives_follow_retries(id: &str, drives: usize, retries: usize) -> Result<(), String> {
+    if drives > retries + 1 {
+        return Err(format!("{id}: {drives} drives after {retries} recorded retries"));
+    }
+    Ok(())
+}
+
+/// The instance emitted at most what its shape emits, and nothing before the signal it waits
+/// for arrived.
+fn check_emit_safety(
+    id: &str,
+    emitted: usize,
+    allowed: usize,
+    signal_arrived: bool,
+) -> Result<(), String> {
+    if emitted > allowed {
+        return Err(format!("{id}: {emitted} actions emitted, at most {allowed}"));
+    }
+    if emitted > 0 && !signal_arrived {
+        return Err(format!("{id}: {emitted} actions emitted before the signal arrived"));
+    }
+    Ok(())
+}
+
+/// The instance emitted exactly what its shape emits, across every engine that ran it.
+fn check_emit_liveness(id: &str, emitted: usize, expected: usize) -> Result<(), String> {
+    if emitted != expected {
+        return Err(format!("{id}: {emitted} actions emitted, expected {expected}"));
+    }
+    Ok(())
+}
+
+/// The engine minted `BudgetExhausted`, after exactly the re-drives the instance's policy
+/// implies: one drive per re-drive and a final drive that found the budget spent.
+fn check_retry_ledger(
+    id: &str,
+    status: &WorkflowStatus,
+    drives: usize,
+    retries: usize,
+    expected_redrives: usize,
+) -> Result<(), String> {
+    match status {
+        WorkflowStatus::Failed { terminal }
+            if terminal.kind() == TerminalErrorKind::BudgetExhausted => {}
+        other => {
+            return Err(format!(
+                "{id}: expected an engine-minted budget exhaustion, got {}",
+                status_text(other)
+            ));
+        }
+    }
+    if retries != expected_redrives || drives != expected_redrives + 1 {
+        return Err(format!(
+            "{id}: {drives} drives and {retries} recorded retries, expected {} and {expected_redrives}",
+            expected_redrives + 1
+        ));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// World
+// ---------------------------------------------------------------------------
+
+/// What the world knows about one started instance.
+struct Instance {
+    spec: InstanceSpec,
+    correlation: CorrelationKey,
+    workflow_id: WorkflowId,
+    attempts: Arc<AtomicUsize>,
+    reported_drives: usize,
+}
+
+/// One raw-context step runner the journal write ordering scenario drives.
+struct RawContext {
+    ctx: WorkflowCtx,
+    port: u16,
+    calls: usize,
+    successes: usize,
+}
+
+fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
+
+fn node() -> Result<NodeId, Violation> {
+    NodeId::new("local").map_err(|error| violation(format!("node id: {error:?}")))
+}
+
+fn workflow_id(id: &str) -> Result<WorkflowId, Violation> {
+    WorkflowId::new(id).map_err(|error| violation(format!("workflow id {id}: {error:?}")))
+}
+
 fn build_engine(
     journal: &Arc<SimJournalStore>,
     clock: &Arc<SimClock>,
@@ -728,17 +967,40 @@ fn build_engine(
     )
 }
 
-impl WorkflowWorld {
-    async fn build(plan: &WorkflowPlan) -> Result<Self, Violation> {
+/// What a stack's ports showed at one read.
+struct Reading {
+    runs: Vec<(String, Vec<LoadedEntry>)>,
+    datagrams: Vec<(u16, usize)>,
+    actions: Vec<Action>,
+    terminal_rows: Vec<(CorrelationKey, WorkflowStatus)>,
+}
+
+/// One engine over its own in-memory ports on its own clock: the execution under test, or the
+/// fault-free reference.
+struct Stack {
+    clock: Arc<SimClock>,
+    journal: Arc<SimJournalStore>,
+    obs: Arc<SimObservationStore>,
+    transport: SimTransport,
+    pending: PendingCell,
+    engine: WorkflowEngine,
+    emits: Option<ActionEmitReceiver>,
+    inboxes: BTreeMap<u16, SimInbox>,
+}
+
+impl Stack {
+    async fn build(
+        landing_seed: Option<u64>,
+        ports: &BTreeSet<u16>,
+        entropy_seed: u64,
+    ) -> Result<Self, Violation> {
         let clock = Arc::new(SimClock::new());
-        let journal = Arc::new(
-            plan.journal_landing_seed
-                .map_or_else(SimJournalStore::new, SimJournalStore::with_landing),
-        );
+        let journal =
+            Arc::new(landing_seed.map_or_else(SimJournalStore::new, SimJournalStore::with_landing));
         let obs = Arc::new(SimObservationStore::single_peer(node()?));
         let transport = SimTransport::new();
         let mut inboxes = BTreeMap::new();
-        for port in &plan.ports {
+        for port in ports {
             let inbox = transport
                 .bind_inbox(socket(*port))
                 .await
@@ -746,64 +1008,238 @@ impl WorkflowWorld {
             inboxes.insert(*port, inbox);
         }
         let pending: PendingCell = Arc::new(Mutex::new(None));
-        let engine = build_engine(&journal, &clock, &transport, plan.entropy_seed, &obs, &pending);
+        let engine = build_engine(&journal, &clock, &transport, entropy_seed, &obs, &pending);
         let emits = engine.take_action_emit_receiver().await;
-        Ok(Self {
-            clock,
-            journal,
-            obs,
-            transport,
-            entropy_seed: plan.entropy_seed,
-            pending,
-            engine,
-            emits,
-            inboxes,
-            instances: BTreeMap::new(),
-            contexts: BTreeMap::new(),
-            retry_pending: Vec::new(),
-            armed: false,
-            runs: BTreeMap::new(),
-            reported_entries: BTreeMap::new(),
-            effects: BTreeMap::new(),
-            emitted: 0,
-            terminals: BTreeMap::new(),
-        })
+        Ok(Self { clock, journal, obs, transport, pending, engine, emits, inboxes })
     }
 
-    fn workflow_id(id: &str) -> Result<WorkflowId, Violation> {
-        WorkflowId::new(id).map_err(|error| violation(format!("workflow id {id}: {error:?}")))
+    /// Replace the engine over the same stores: the process died and a successor booted.
+    async fn replace_engine(&mut self, entropy_seed: u64) {
+        self.engine = build_engine(
+            &self.journal,
+            &self.clock,
+            &self.transport,
+            entropy_seed,
+            &self.obs,
+            &self.pending,
+        );
+        self.emits = self.engine.take_action_emit_receiver().await;
     }
 
-    /// Start (or resume) `id` on the current engine.
-    async fn start(&self, id: &str) -> Result<(), Violation> {
-        let Some(instance) = self.instances.get(id) else {
-            return Err(violation(format!("start of unknown instance {id}")));
-        };
+    /// Start (or resume) `instance` on this stack's engine.
+    async fn start(
+        &self,
+        instance: &Instance,
+        attempts: Arc<AtomicUsize>,
+    ) -> Result<(), Violation> {
         *self.pending.lock() = Some(Pending {
             shape: instance.spec.shape.clone(),
-            attempts: Arc::clone(&instance.attempts),
+            attempts,
+            correlation: instance.correlation.clone(),
         });
         let spec = instance.spec.shape.spec();
-        let correlation = instance.correlation.clone();
-        let workflow_id = instance.workflow_id.clone();
         self.engine
-            .start(&spec, &correlation, &workflow_id)
+            .start(&spec, &instance.correlation, &instance.workflow_id)
             .await
-            .map_err(|error| violation(format!("start {id}: {error:?}")))
+            .map_err(|error| violation(format!("start {}: {error:?}", instance.spec.id)))
     }
 
     /// The instance's journal, read around an armed fault: while the failure is armed a load
     /// fails by contract, so the flag is cleared for the load and re-armed. The sim store never
     /// suspends, so no engine task runs in between.
-    async fn peek(&self, workflow_id: &WorkflowId) -> Result<Vec<LoadedEntry>, Violation> {
-        if self.armed {
+    async fn peek(
+        &self,
+        workflow_id: &WorkflowId,
+        armed: bool,
+    ) -> Result<Vec<LoadedEntry>, Violation> {
+        if armed {
             self.journal.clear_fsync_failure();
         }
         let run = self.journal.load_journal(workflow_id).await;
-        if self.armed {
+        if armed {
             self.journal.inject_fsync_failure();
         }
         run.map_err(|error| violation(format!("load journal {workflow_id}: {error:?}")))
+    }
+
+    /// Read the owners' effects after a settle.
+    async fn read(
+        &mut self,
+        known: &[(String, WorkflowId)],
+        armed: bool,
+    ) -> Result<Reading, Violation> {
+        let mut runs = Vec::with_capacity(known.len());
+        for (id, workflow_id) in known {
+            runs.push((id.clone(), self.peek(workflow_id, armed).await?));
+        }
+        let mut datagrams = Vec::new();
+        for (port, inbox) in &mut self.inboxes {
+            while let Some(Some(datagram)) = inbox.recv().now_or_never() {
+                datagrams.push((*port, datagram.payload.len()));
+            }
+        }
+        let mut actions = Vec::new();
+        if let Some(emits) = &mut self.emits {
+            while let Ok(action) = emits.try_recv() {
+                actions.push(action);
+            }
+        }
+        let terminal_rows = self
+            .obs
+            .workflow_terminal_rows()
+            .await
+            .map_err(|error| violation(format!("read terminal rows: {error:?}")))?;
+        Ok(Reading { runs, datagrams, actions, terminal_rows })
+    }
+}
+
+/// The instance an emitted action came from, read from the action's own correlation.
+fn emitting_instance(
+    action: &Action,
+    instances: &BTreeMap<String, Instance>,
+) -> Result<String, Violation> {
+    let Action::HttpCall { correlation, .. } = action else {
+        return Err(violation(format!("a workflow emitted an unexpected action: {action:?}")));
+    };
+    instances
+        .iter()
+        .find(|(_, instance)| instance.correlation == *correlation)
+        .map(|(id, _)| id.clone())
+        .ok_or_else(|| {
+            violation(format!("an emitted action carries {correlation:?}, no started instance's"))
+        })
+}
+
+/// Events a read recorded for the first time, by the order the trace lists them.
+#[derive(Default)]
+struct Fresh {
+    journal: Vec<String>,
+    effects: Vec<String>,
+    emits: Vec<String>,
+    terminals: Vec<String>,
+}
+
+/// What a stack's reads accumulated over the run.
+#[derive(Default)]
+struct Observed {
+    runs: BTreeMap<String, Vec<LoadedEntry>>,
+    reported: BTreeMap<String, usize>,
+    effects: BTreeMap<u16, usize>,
+    emits: BTreeMap<String, usize>,
+    terminals: BTreeMap<String, WorkflowStatus>,
+}
+
+impl Observed {
+    fn run(&self, id: &str) -> &[LoadedEntry] {
+        self.runs.get(id).map_or(&[][..], Vec::as_slice)
+    }
+
+    fn emitted(&self, id: &str) -> usize {
+        self.emits.get(id).copied().unwrap_or(0)
+    }
+
+    fn absorb(
+        &mut self,
+        reading: Reading,
+        instances: &BTreeMap<String, Instance>,
+    ) -> Result<Fresh, Violation> {
+        let mut fresh = Fresh::default();
+        for (id, run) in reading.runs {
+            let seen = self.reported.entry(id.clone()).or_default();
+            for (index, entry) in run.iter().enumerate().skip(*seen) {
+                fresh.journal.push(format!("instance={id} idx={index} kind={}", entry_kind(entry)));
+            }
+            *seen = run.len();
+            self.runs.insert(id, run);
+        }
+        for (port, bytes) in reading.datagrams {
+            *self.effects.entry(port).or_default() += 1;
+            fresh.effects.push(format!("port={port} bytes={bytes}"));
+        }
+        for action in &reading.actions {
+            let id = emitting_instance(action, instances)?;
+            fresh.emits.push(format!("instance={id}"));
+            *self.emits.entry(id).or_default() += 1;
+        }
+        for (id, instance) in instances {
+            let Some((_, status)) =
+                reading.terminal_rows.iter().find(|(key, _)| *key == instance.correlation)
+            else {
+                continue;
+            };
+            if self.terminals.insert(id.clone(), status.clone()).is_none() {
+                fresh.terminals.push(format!("instance={id} status={}", status_text(status)));
+            }
+        }
+        Ok(fresh)
+    }
+
+    /// Datagrams delivered on each of the shape's ports, in port order.
+    fn effects_of(&self, shape: &Shape) -> Vec<usize> {
+        shape.ports().iter().map(|port| self.effects.get(port).copied().unwrap_or(0)).collect()
+    }
+
+    /// The instance's execution as observed.
+    fn record(&self, id: &str, instance: &Instance) -> InstanceRecord {
+        InstanceRecord {
+            journal: self.run(id).to_vec(),
+            effects: self.effects_of(&instance.spec.shape),
+            emits: self.emitted(id),
+            terminal: self.terminals.get(id).cloned(),
+        }
+    }
+}
+
+/// The fault-free, restart-free execution the rows also run on.
+struct Reference {
+    stack: Stack,
+    seen: Observed,
+}
+
+struct WorkflowWorld {
+    live: Stack,
+    reference: Option<Reference>,
+    entropy_seed: u64,
+    instances: BTreeMap<String, Instance>,
+    contexts: BTreeMap<String, RawContext>,
+    retry_pending: Vec<String>,
+    armed: bool,
+    signal_arrived: bool,
+    // Observed at the last settle.
+    seen: Observed,
+}
+
+impl WorkflowWorld {
+    async fn build(plan: &WorkflowPlan) -> Result<Self, Violation> {
+        let live = Stack::build(plan.journal_landing_seed, &plan.ports, plan.entropy_seed).await?;
+        let reference = if plan.reference {
+            Some(Reference {
+                stack: Stack::build(None, &plan.ports, plan.entropy_seed).await?,
+                seen: Observed::default(),
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            live,
+            reference,
+            entropy_seed: plan.entropy_seed,
+            instances: BTreeMap::new(),
+            contexts: BTreeMap::new(),
+            retry_pending: Vec::new(),
+            armed: false,
+            signal_arrived: false,
+            seen: Observed::default(),
+        })
+    }
+
+    /// The clock step: fine while a duration-gated instance is still retrying.
+    fn step(&self) -> Duration {
+        let retrying = self.instances.iter().any(|(id, instance)| {
+            matches!(instance.spec.shape, Shape::PerStepDuration { .. })
+                && !self.seen.terminals.contains_key(id)
+        });
+        if retrying { RETRY_STEP } else { CLOCK_STEP }
     }
 
     /// Read the owners' effects after a settle and record what is new.
@@ -814,25 +1250,15 @@ impl WorkflowWorld {
             .map(|(id, instance)| (id.clone(), instance.workflow_id.clone()))
             .collect();
         for id in self.contexts.keys() {
-            known.push((id.clone(), Self::workflow_id(id)?));
+            known.push((id.clone(), workflow_id(id)?));
         }
-        for (id, workflow_id) in known {
-            let run = self.peek(&workflow_id).await?;
-            let seen = self.reported_entries.entry(id.clone()).or_default();
-            for (index, entry) in run.iter().enumerate().skip(*seen) {
-                trace.scenario(
-                    "journal",
-                    format!("instance={id} idx={index} kind={}", entry_kind(entry)),
-                );
-            }
-            *seen = run.len();
-            self.runs.insert(id, run);
+        let reading = self.live.read(&known, self.armed).await?;
+        let fresh = self.seen.absorb(reading, &self.instances)?;
+        for detail in fresh.journal {
+            trace.scenario("journal", detail);
         }
-        for (port, inbox) in &mut self.inboxes {
-            while let Some(Some(datagram)) = inbox.recv().now_or_never() {
-                *self.effects.entry(*port).or_default() += 1;
-                trace.scenario("effect", format!("port={port} bytes={}", datagram.payload.len()));
-            }
+        for detail in fresh.effects {
+            trace.scenario("effect", detail);
         }
         for (id, instance) in &mut self.instances {
             let drives = instance.attempts.load(Ordering::SeqCst);
@@ -841,75 +1267,60 @@ impl WorkflowWorld {
                 trace.scenario("drive", format!("instance={id} n={drives}"));
             }
         }
-        let signal_instance = self
-            .instances
-            .iter()
-            .find(|(_, instance)| matches!(instance.spec.shape, Shape::ProvisionSignal))
-            .map(|(id, _)| id.clone());
-        if let Some(emits) = &mut self.emits {
-            while emits.try_recv().is_ok() {
-                self.emitted += 1;
-                let id = signal_instance.clone().unwrap_or_default();
-                trace.scenario("emit", format!("instance={id}"));
-            }
+        for detail in fresh.emits {
+            trace.scenario("emit", detail);
         }
-        let rows = self
-            .obs
-            .workflow_terminal_rows()
-            .await
-            .map_err(|error| violation(format!("read terminal rows: {error:?}")))?;
-        for (id, instance) in &self.instances {
-            let Some((_, status)) = rows.iter().find(|(key, _)| *key == instance.correlation)
-            else {
-                continue;
-            };
-            if self.terminals.insert(id.clone(), status.clone()).is_none() {
-                trace.scenario(
-                    "terminal-row",
-                    format!("instance={id} status={}", status_text(status)),
-                );
-            }
+        for detail in fresh.terminals {
+            trace.scenario("terminal-row", detail);
+        }
+        if let Some(reference) = &mut self.reference {
+            let known: Vec<(String, WorkflowId)> = self
+                .instances
+                .iter()
+                .map(|(id, instance)| (id.clone(), instance.workflow_id.clone()))
+                .collect();
+            let reading = reference.stack.read(&known, false).await?;
+            reference.seen.absorb(reading, &self.instances)?;
         }
         Ok(())
     }
 
     async fn restart_engine(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         // Replacing the engine drops the old one and its task set: the process died.
-        self.engine = build_engine(
-            &self.journal,
-            &self.clock,
-            &self.transport,
-            self.entropy_seed,
-            &self.obs,
-            &self.pending,
-        );
-        self.emits = self.engine.take_action_emit_receiver().await;
+        self.live.replace_engine(self.entropy_seed).await;
         settle().await;
         trace.scenario("engine-restarted", "");
-        let unfinished: Vec<String> =
-            self.instances.keys().filter(|id| !self.terminals.contains_key(*id)).cloned().collect();
+        let unfinished: Vec<String> = self
+            .instances
+            .keys()
+            .filter(|id| !self.seen.terminals.contains_key(*id))
+            .cloned()
+            .collect();
         for id in unfinished {
-            self.start(&id).await?;
+            let Some(instance) = self.instances.get(&id) else {
+                unreachable!("an unfinished instance was drawn from the started instances")
+            };
+            self.live.start(instance, Arc::clone(&instance.attempts)).await?;
         }
         Ok(())
     }
 
     async fn ctx_run(&mut self, id: &str, port: u16, trace: &mut Trace) -> Result<(), Violation> {
         if !self.contexts.contains_key(id) {
-            let workflow_id = Self::workflow_id(id)?;
+            let journal_id = workflow_id(id)?;
             let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new(
-                Arc::clone(&self.journal) as Arc<dyn JournalStore>,
-                workflow_id,
+                Arc::clone(&self.live.journal) as Arc<dyn JournalStore>,
+                journal_id,
                 Vec::new(),
                 JournalRetryEnv {
-                    clock: Arc::clone(&self.clock) as Arc<dyn Clock>,
+                    clock: Arc::clone(&self.live.clock) as Arc<dyn Clock>,
                     entropy: Arc::new(SimEntropy::new(self.entropy_seed)),
                     shutdown: CancellationToken::new(),
                 },
             ));
             let ctx = WorkflowCtx::new(
-                Arc::clone(&self.clock) as Arc<dyn Clock>,
-                Arc::new(self.transport.clone()) as Arc<dyn Transport>,
+                Arc::clone(&self.live.clock) as Arc<dyn Clock>,
+                Arc::new(self.live.transport.clone()) as Arc<dyn Transport>,
                 Arc::new(SimEntropy::new(self.entropy_seed)),
                 cursor,
             );
@@ -959,108 +1370,55 @@ impl WorkflowWorld {
         Ok(())
     }
 
-    fn effect_ceiling(&self, port: u16) -> usize {
-        let engine: usize = self
-            .instances
-            .values()
-            .filter(|instance| instance.spec.shape.ports().contains(&port))
-            .count();
-        let raw: usize =
-            self.contexts.values().filter(|raw| raw.port == port).map(|raw| raw.calls).sum();
-        engine + raw
+    /// Datagrams the raw contexts' steps may have fired on `port`, if a context steps there.
+    fn raw_calls(&self, port: u16) -> Option<usize> {
+        let calls: Vec<usize> =
+            self.contexts.values().filter(|raw| raw.port == port).map(|raw| raw.calls).collect();
+        (!calls.is_empty()).then(|| calls.iter().sum())
     }
 
     fn check_instance_safety(&self, id: &str, instance: &Instance) -> Result<(), Violation> {
-        let run = self.runs.get(id).map_or(&[][..], Vec::as_slice);
-        if let Some(first) = run.first()
-            && entry_kind(first) != "Started"
-        {
-            return Err(violation(format!("{id}: journal opens with {}", entry_kind(first))));
-        }
-        for (kind, ceiling) in instance.spec.shape.recorded() {
-            let count = count_kind(run, kind);
-            if count > *ceiling {
-                return Err(violation(format!("{id}: {count} {kind} entries, at most {ceiling}")));
-            }
-        }
-        if let Some(position) = run.iter().position(|entry| entry_kind(entry) == "Terminal")
-            && position + 1 != run.len()
-        {
-            return Err(violation(format!("{id}: entries appended past the terminal")));
-        }
+        let run = self.seen.run(id);
+        check_journal_structure(id, run).map_err(violation)?;
         let retries = count_kind(run, "RetryAttempted");
-        let drives = instance.attempts.load(Ordering::SeqCst);
-        if drives > retries + 1 {
-            return Err(violation(format!(
-                "{id}: {drives} drives after {retries} recorded retries"
-            )));
-        }
-        Ok(())
+        check_drives_follow_retries(id, instance.attempts.load(Ordering::SeqCst), retries)
+            .map_err(violation)?;
+        check_emit_safety(
+            id,
+            self.seen.emitted(id),
+            instance.spec.shape.emits(),
+            self.signal_arrived,
+        )
+        .map_err(violation)?;
+        check_effects_once(id, &self.seen.effects_of(&instance.spec.shape)).map_err(violation)?;
+        let Some(reference) = &self.reference else { return Ok(()) };
+        check_journal_agrees(id, run, reference.seen.run(id)).map_err(violation)
     }
 
     fn check_instance_liveness(&self, id: &str, instance: &Instance) -> Result<(), Violation> {
-        let run = self.runs.get(id).map_or(&[][..], Vec::as_slice);
-        for (kind, count) in instance.spec.shape.recorded() {
-            let seen = count_kind(run, kind);
-            if seen != *count {
-                return Err(violation(format!("{id}: {seen} {kind} entries, expected {count}")));
-            }
-        }
-        let Some(status) = self.terminals.get(id) else {
+        let Some(status) = self.seen.terminals.get(id) else {
             return Err(violation(format!("{id}: no terminal row yet")));
         };
-        let retries = count_kind(run, "RetryAttempted");
-        let drives = instance.attempts.load(Ordering::SeqCst);
-        match &instance.spec.shape {
-            Shape::AlwaysTransient => {
-                Self::expect_exhausted(id, status)?;
-                Self::expect_redrives(id, drives, retries, WORKFLOW_RETRY_BUDGET as usize)
-            }
-            Shape::PerStepAttempts { max_attempts } => {
-                Self::expect_exhausted(id, status)?;
-                Self::expect_redrives(id, drives, retries, *max_attempts as usize)
-            }
-            Shape::PerStepDuration { max_attempts, .. } => {
-                Self::expect_exhausted(id, status)?;
-                if retries >= *max_attempts as usize {
-                    return Err(violation(format!(
-                        "{id}: {retries} retries reached max_attempts {max_attempts}; the duration gate must fire first"
-                    )));
-                }
-                Ok(())
-            }
-            _ if matches!(status, WorkflowStatus::Completed { .. }) => Ok(()),
-            _ => Err(violation(format!("{id}: terminal {}", status_text(status)))),
+        if let Some(expected) = instance.spec.shape.expected_redrives() {
+            let retries = count_kind(self.seen.run(id), "RetryAttempted");
+            let drives = instance.attempts.load(Ordering::SeqCst);
+            return check_retry_ledger(id, status, drives, retries, expected as usize)
+                .map_err(violation);
         }
-    }
-
-    fn expect_exhausted(id: &str, status: &WorkflowStatus) -> Result<(), Violation> {
-        match status {
-            WorkflowStatus::Failed { terminal }
-                if terminal.kind() == TerminalErrorKind::BudgetExhausted =>
-            {
-                Ok(())
-            }
-            other => Err(violation(format!(
-                "{id}: expected an engine-minted budget exhaustion, got {}",
-                status_text(other)
-            ))),
+        if !matches!(status, WorkflowStatus::Completed { .. }) {
+            return Err(violation(format!("{id}: terminal {}", status_text(status))));
         }
-    }
-
-    fn expect_redrives(
-        id: &str,
-        drives: usize,
-        retries: usize,
-        budget: usize,
-    ) -> Result<(), Violation> {
-        if retries != budget || drives != budget + 1 {
-            return Err(violation(format!(
-                "{id}: {drives} drives and {retries} recorded retries, expected {} and {budget}",
-                budget + 1
-            )));
-        }
-        Ok(())
+        check_emit_liveness(id, self.seen.emitted(id), instance.spec.shape.emits())
+            .map_err(violation)?;
+        let Some(reference) = &self.reference else {
+            return Err(violation(format!("{id}: no restart-free execution to compare against")));
+        };
+        check_replay_equivalence(
+            id,
+            &self.seen.record(id, instance),
+            &reference.seen.record(id, instance),
+        )
+        .map_err(violation)
     }
 }
 
@@ -1082,8 +1440,11 @@ impl TimelineWorld for WorkflowWorld {
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
         let mut left = delta;
         while !left.is_zero() {
-            let step = left.min(CLOCK_STEP);
-            self.clock.tick(step);
+            let step = left.min(self.step());
+            self.live.clock.tick(step);
+            if let Some(reference) = &self.reference {
+                reference.stack.clock.tick(step);
+            }
             settle().await;
             trace.advance(step);
             left = left.saturating_sub(step);
@@ -1101,48 +1462,59 @@ impl TimelineWorld for WorkflowWorld {
     async fn apply(&mut self, row: &WorkflowRow, trace: &mut Trace) -> Result<(), Violation> {
         match row {
             WorkflowRow::StartWorkflow { instance, .. } => {
-                let workflow_id = Self::workflow_id(&instance.id)?;
                 let correlation = CorrelationKey::derive(
                     &instance.id,
                     &ContentHash::of(instance.shape.spec().name.as_str().as_bytes()),
                     "start-workflow",
                 );
-                self.instances.insert(
-                    instance.id.clone(),
-                    Instance {
-                        spec: instance.clone(),
-                        correlation,
-                        workflow_id,
-                        attempts: Arc::new(AtomicUsize::new(0)),
-                        reported_drives: 0,
-                    },
-                );
+                let started = Instance {
+                    spec: instance.clone(),
+                    correlation,
+                    workflow_id: workflow_id(&instance.id)?,
+                    attempts: Arc::new(AtomicUsize::new(0)),
+                    reported_drives: 0,
+                };
                 trace.scenario(
                     "start",
                     format!("instance={} shape={}", instance.id, instance.shape.describe()),
                 );
-                self.start(&instance.id).await?;
+                self.live.start(&started, Arc::clone(&started.attempts)).await?;
+                if let Some(reference) = &self.reference {
+                    reference.stack.start(&started, Arc::default()).await?;
+                }
+                self.instances.insert(instance.id.clone(), started);
             }
             WorkflowRow::WriteSignal { value, .. } => {
                 trace.scenario("write-signal", format!("value={value}"));
-                self.obs
-                    .write(ObservationWrite::Signal {
-                        key: ProvisionRecordWithSignalEmit::signal_key(),
-                        value: SignalValue::new(*value),
-                    })
+                self.signal_arrived = true;
+                let write = || ObservationWrite::Signal {
+                    key: ProvisionRecordWithSignalEmit::signal_key(),
+                    value: SignalValue::new(*value),
+                };
+                self.live
+                    .obs
+                    .write(write())
                     .await
                     .map_err(|error| violation(format!("write signal: {error:?}")))?;
+                if let Some(reference) = &self.reference {
+                    reference
+                        .stack
+                        .obs
+                        .write(write())
+                        .await
+                        .map_err(|error| violation(format!("write reference signal: {error:?}")))?;
+                }
             }
             WorkflowRow::RestartEngine { .. } => self.restart_engine(trace).await?,
             WorkflowRow::CtxRun { id, port, .. } => self.ctx_run(id, *port, trace).await?,
             WorkflowRow::FaultJournalFsyncFailure { .. } => {
-                self.journal.inject_fsync_failure();
+                self.live.journal.inject_fsync_failure();
                 self.armed = true;
                 trace.scenario("fault", "journal fsync armed");
             }
             WorkflowRow::Heal { .. } => {
                 if self.armed {
-                    self.journal.clear_fsync_failure();
+                    self.live.journal.clear_fsync_failure();
                     self.armed = false;
                     trace.scenario("fault", "journal fsync cleared");
                 }
@@ -1156,24 +1528,14 @@ impl TimelineWorld for WorkflowWorld {
         for (id, instance) in &self.instances {
             self.check_instance_safety(id, instance)?;
         }
-        for (port, count) in &self.effects {
-            let ceiling = self.effect_ceiling(*port);
+        for (port, count) in &self.seen.effects {
+            let Some(ceiling) = self.raw_calls(*port) else { continue };
             if *count > ceiling {
                 return Err(violation(format!("port {port}: {count} effects, at most {ceiling}")));
             }
         }
-        if self.emitted
-            > usize::from(
-                self.instances.values().any(|i| matches!(i.spec.shape, Shape::ProvisionSignal)),
-            )
-        {
-            return Err(violation(format!(
-                "{} actions emitted for one signal instance",
-                self.emitted
-            )));
-        }
         for (id, raw) in &self.contexts {
-            let entries = self.runs.get(id).map_or(0, Vec::len);
+            let entries = self.seen.run(id).len();
             if entries != raw.successes {
                 return Err(violation(format!(
                     "{id}: {entries} journal entries after {} recorded steps",
@@ -1188,8 +1550,8 @@ impl TimelineWorld for WorkflowWorld {
         for (id, instance) in &self.instances {
             self.check_instance_liveness(id, instance)?;
         }
-        for (port, count) in &self.effects {
-            let ceiling = self.effect_ceiling(*port);
+        for (port, count) in &self.seen.effects {
+            let Some(ceiling) = self.raw_calls(*port) else { continue };
             if *count != ceiling {
                 return Err(violation(format!("port {port}: {count} effects, expected {ceiling}")));
             }
@@ -1207,10 +1569,21 @@ impl TimelineWorld for WorkflowWorld {
 
     async fn final_state(&mut self) -> String {
         let mut parts = Vec::new();
-        for (id, run) in &self.runs {
-            let kinds: Vec<&str> = run.iter().map(entry_kind).collect();
-            let terminal = self.terminals.get(id).map_or_else(|| "none".to_owned(), status_text);
-            parts.push(format!("{id}=[{}] terminal={terminal}", kinds.join(",")));
+        for (id, run) in &self.seen.runs {
+            let terminal =
+                self.seen.terminals.get(id).map_or_else(|| "none".to_owned(), status_text);
+            let retrying =
+                self.instances.get(id).filter(|instance| instance.spec.shape.is_retrying());
+            parts.push(retrying.map_or_else(
+                || format!("{id}=[{}] terminal={terminal}", kinds(run).join(",")),
+                |instance| {
+                    format!(
+                        "{id} drives={} retries={} terminal={terminal}",
+                        instance.attempts.load(Ordering::SeqCst),
+                        count_kind(run, "RetryAttempted")
+                    )
+                },
+            ));
         }
         parts.join(";")
     }
@@ -1246,7 +1619,14 @@ impl<K: WorkflowKind> TimelineScenario for WorkflowScenario<K> {
                 _ => Vec::new(),
             })
             .collect();
-        WorkflowPlan { runtime_rng_seed, entropy_seed, journal_landing_seed, ports, rows }
+        WorkflowPlan {
+            runtime_rng_seed,
+            entropy_seed,
+            journal_landing_seed,
+            reference: K::REFERENCE,
+            ports,
+            rows,
+        }
     }
 
     fn execute(plan: &WorkflowPlan) -> impl Future<Output = Execution> {

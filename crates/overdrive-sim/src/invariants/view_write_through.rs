@@ -5,8 +5,10 @@
 //!
 //! The owner is the `ViewStore` port (`SimViewStore`, which models the contract the redb view
 //! store honours); the runtime-level ordering has its own integration test. Rows are view writes
-//! against 1..=3 targets, one or two arms of the fsync failure, and the `heal` row. Every row is
-//! followed by a `bulk_load` read of every target.
+//! against 1..=3 targets, one or two arm windows of the fsync failure, and the `heal` row. A
+//! window is closed by the next arm, which re-applies the writes that failed under it and then
+//! opens the next window, or by `heal`; the planner places at least one write inside every
+//! window. Every row is followed by a `bulk_load` read of every target.
 //!
 //! Safety, after every row and heal tick: each target's loaded view equals its last successful
 //! write (nothing partial, nothing from a failed write). Liveness, from the `heal` row: the first
@@ -34,6 +36,12 @@ const HEAL_TICK: Duration = Duration::from_millis(100);
 const LIVENESS_BOUND_TICKS: u64 = 5;
 /// Offsets, in whole milliseconds, writes are placed within.
 const WRITE_WINDOW_MS: u64 = 3_000;
+/// No window opens before this offset.
+const FIRST_ARM_MS: u64 = 100;
+/// The latest the first of two windows opens, so the second still has room for a write.
+const FIRST_ARM_LATEST_MS: u64 = 1_400;
+/// The shortest the first of two windows lasts.
+const MIN_WINDOW_MS: u64 = 500;
 
 type Counts = BTreeMap<String, u32>;
 
@@ -57,6 +65,18 @@ pub(crate) struct ViewPlan {
 /// The write-through ordering scenario.
 pub(crate) struct WriteThroughOrdering;
 
+/// The arm windows as `(opens, closes)` offsets. A write placed after `opens` and no later than
+/// `closes` falls inside the window: the first of two closes where the second opens, the last at
+/// the end of the write window.
+fn armed_windows(schedule: &mut rand_chacha::ChaCha8Rng, count: usize) -> Vec<(u64, u64)> {
+    let first = schedule.gen_range(FIRST_ARM_MS..FIRST_ARM_LATEST_MS);
+    if count == 1 {
+        return vec![(first, WRITE_WINDOW_MS)];
+    }
+    let second = schedule.gen_range(first + MIN_WINDOW_MS..WRITE_WINDOW_MS - FIRST_ARM_MS);
+    vec![(first, second), (second, WRITE_WINDOW_MS)]
+}
+
 fn plan_view(seed: RootSeed) -> ViewPlan {
     let invariant = Invariant::WriteThroughOrdering;
     let mut schedule = seed.stream(invariant, StreamKind::Schedule);
@@ -69,25 +89,72 @@ fn plan_view(seed: RootSeed) -> ViewPlan {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let window_count = workload.gen_range(1..=2);
+    let windows = armed_windows(&mut schedule, window_count);
     let mut rows = Vec::new();
-    for _ in 0..workload.gen_range(3..=10) {
+    let write = |at_ms: u64, workload: &mut rand_chacha::ChaCha8Rng| {
         let target = &targets[workload.gen_range(0..targets.len())];
         let counts = (0..workload.gen_range(1..=3))
             .map(|index| (format!("alloc-{target}-{index}"), workload.gen_range(1..=50)))
             .collect();
-        rows.push(ViewRow::ViewWrite {
-            at_ms: schedule.gen_range(0..WRITE_WINDOW_MS),
-            target: format!("workload/{target}"),
-            counts,
-        });
+        ViewRow::ViewWrite { at_ms, target: format!("workload/{target}"), counts }
+    };
+    // The first writes are placed one inside each window, the rest anywhere.
+    let total = workload.gen_range(3..=10);
+    for (opens, closes) in &windows {
+        let at_ms = opens + schedule.gen_range(1..=closes - opens);
+        rows.push(write(at_ms, &mut workload));
     }
-    for _ in 0..workload.gen_range(1..=2) {
-        rows.push(ViewRow::FaultViewStoreFsyncFailure {
-            at_ms: schedule.gen_range(0..WRITE_WINDOW_MS),
-        });
+    for _ in windows.len()..total {
+        rows.push(write(schedule.gen_range(0..WRITE_WINDOW_MS), &mut workload));
     }
+    rows.extend(
+        windows.iter().map(|(opens, _)| ViewRow::FaultViewStoreFsyncFailure { at_ms: *opens }),
+    );
     rows.push(ViewRow::Heal { at_ms: WRITE_WINDOW_MS + 500 });
     ViewPlan { runtime_rng_seed, rows }
+}
+
+/// A target's loaded view equals its last successful write: nothing partial, nothing from a
+/// failed write. A target never written successfully loads as absent.
+fn check_loaded_matches_last_ok(
+    name: &str,
+    loaded: Option<&Counts>,
+    last_ok: Option<&Counts>,
+) -> Result<(), String> {
+    if loaded == last_ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name}: loaded view differs from the last successful write: loaded={loaded:?} last_ok={last_ok:?}"
+        ))
+    }
+}
+
+/// A write re-applied once its window closed succeeded, so it is the loaded view.
+fn check_reapplied_is_loaded(
+    name: &str,
+    loaded: Option<&Counts>,
+    reapplied: &Counts,
+) -> Result<(), String> {
+    if loaded == Some(reapplied) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name}: the re-applied write is not the loaded view: loaded={loaded:?} reapplied={reapplied:?}"
+        ))
+    }
+}
+
+/// After `heal`, no window is open and no failed write is waiting to be re-applied.
+fn check_windows_closed(armed: bool, unapplied: usize) -> Result<(), String> {
+    if armed || unapplied > 0 {
+        Err(format!(
+            "a failed write was not re-applied after the fault cleared (armed={armed}, unapplied={unapplied})"
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 struct ViewWorld {
@@ -156,7 +223,7 @@ impl ViewWorld {
         Ok(())
     }
 
-    async fn read(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+    async fn load(&mut self) -> Result<(), Violation> {
         let loaded = self
             .store
             .bulk_load::<WorkloadLifecycleView>(<WorkloadLifecycle as Reconciler>::NAME)
@@ -170,9 +237,27 @@ impl ViewWorld {
                 (target.to_string(), counts)
             })
             .collect();
+        Ok(())
+    }
+
+    async fn read(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.load().await?;
         for name in self.targets.keys() {
             let counts = self.loaded.get(name).map_or_else(|| "absent".to_owned(), render);
             trace.scenario("loaded", format!("target={name} counts={counts}"));
+        }
+        Ok(())
+    }
+
+    /// Re-apply each target's last failed write, which then is the loaded view.
+    async fn reapply_failed(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let failed = std::mem::take(&mut self.last_failed);
+        for (name, counts) in &failed {
+            self.write(name, counts, trace).await?;
+        }
+        self.load().await?;
+        for (name, counts) in &failed {
+            check_reapplied_is_loaded(name, self.loaded.get(name), counts).map_err(violation)?;
         }
         Ok(())
     }
@@ -206,9 +291,7 @@ impl TimelineWorld for ViewWorld {
             return Ok(());
         }
         // The first tick after the fault clears re-applies each target's last failed write.
-        for (name, counts) in std::mem::take(&mut self.last_failed) {
-            self.write(&name, &counts, trace).await?;
-        }
+        self.reapply_failed(trace).await?;
         self.read(trace).await
     }
 
@@ -216,6 +299,14 @@ impl TimelineWorld for ViewWorld {
         match row {
             ViewRow::ViewWrite { target, counts, .. } => self.write(target, counts, trace).await?,
             ViewRow::FaultViewStoreFsyncFailure { .. } => {
+                if self.armed {
+                    // The next window closes the open one: its failed writes are re-applied
+                    // before the store fails again.
+                    self.store.clear_fsync_failure();
+                    self.armed = false;
+                    trace.scenario("fault", "view store fsync cleared");
+                    self.reapply_failed(trace).await?;
+                }
                 self.store.inject_fsync_failure();
                 self.armed = true;
                 trace.scenario("fault", "view store fsync armed");
@@ -231,23 +322,14 @@ impl TimelineWorld for ViewWorld {
 
     async fn safety(&mut self) -> Result<(), Violation> {
         for name in self.targets.keys() {
-            if self.loaded.get(name) != self.last_ok.get(name) {
-                return Err(violation(format!(
-                    "{name}: loaded view differs from the last successful write: loaded={:?} last_ok={:?}",
-                    self.loaded.get(name),
-                    self.last_ok.get(name)
-                )));
-            }
+            check_loaded_matches_last_ok(name, self.loaded.get(name), self.last_ok.get(name))
+                .map_err(violation)?;
         }
         Ok(())
     }
 
     async fn liveness(&mut self) -> Result<(), Violation> {
-        if self.last_failed.is_empty() && !self.armed {
-            Ok(())
-        } else {
-            Err(violation("a failed write was not re-applied after the fault cleared".to_owned()))
-        }
+        check_windows_closed(self.armed, self.last_failed.len()).map_err(violation)
     }
 
     async fn final_state(&mut self) -> String {

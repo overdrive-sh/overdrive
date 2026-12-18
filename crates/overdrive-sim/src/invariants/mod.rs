@@ -200,25 +200,31 @@ pub enum Invariant {
     SimObservationLwwConverges,
     /// workflow-primitive step 01-07 (graduates the slice-1
     /// `ReplayEquivalentEmptyWorkflow` placeholder; ADR-0064 §3/§6, K4 —
-    /// the load-bearing KPI on the `cargo dst` critical path). Drives the
-    /// real `WorkflowEngine` + `SimJournalStore` through three runs of the
-    /// `ProvisionRecord` reference workflow: (1) an uninterrupted run
-    /// capturing the terminal trajectory; (2) a crash-injected run (kill
-    /// after step-0 records, before terminal); (3) a resumed run from the
-    /// persisted journal. Asserts the resumed trajectory is byte-identical
-    /// to the uninterrupted one (replay-equivalence) AND the resumed run
-    /// reaches a terminal `WorkflowStatus` within the step budget
-    /// (`assert_eventually!(is_terminal)`, bounded progress). The evaluator
-    /// body lives in `crate::invariants::evaluators`.
+    /// the load-bearing KPI on the `cargo dst` critical path). A seeded
+    /// timeline over the real `WorkflowEngine` + `SimJournalStore`: one
+    /// instance of each provision-record shape (plain, sleeping, waiting for
+    /// a signal) plus drawn extras, with engine restarts placed before a
+    /// start, inside a sleep window, while blocked on the absent signal,
+    /// after the signal and after the terminal. The same start and signal
+    /// rows also run on a fault-free, restart-free reference execution; each
+    /// instance's journal kind sequence, recorded step contents, sleep
+    /// deadline, effects, emitted actions and terminal equal the
+    /// reference's, and every journal is a prefix of its reference journal
+    /// throughout. The scenario body lives in
+    /// `crate::invariants::workflow_timeline`.
     ReplayEquivalenceProvisionRecord,
     /// reconciler-memory-redb step 01-07 — always invariant.
     /// Under `SimViewStore::inject_fsync_failure`, a failed `write_through`
     /// at the `ViewStore` port leaves the `bulk_load`ed view of its target
     /// exactly as the last successful write left it (nothing partial, nothing
-    /// from the failed write). This is the port-level contract the runtime's
-    /// fsync-then-memory ordering (ADR-0035 §5) depends on; the runtime-level
-    /// ordering is covered by
+    /// from the failed write). The seeded timeline opens one or two fsync
+    /// failure windows with at least one write inside each; a window is closed
+    /// by `heal` or by the next window, and the failed writes are then
+    /// re-applied and become the loaded views. This is the port-level
+    /// contract the runtime's fsync-then-memory ordering (ADR-0035 §5)
+    /// depends on; the runtime-level ordering is covered by
     /// `reconciler_runtime_view_store::runtime_writes_through_before_in_memory_update`.
+    /// The scenario body lives in `crate::invariants::view_write_through`.
     WriteThroughOrdering,
 
     /// phase-2-xdp-service-map per ADR-0042
@@ -303,25 +309,24 @@ pub enum Invariant {
     /// reusing the GC'd row's id. Closes #148 AC §1.3.
     WorkloadGcResubmitCreatesFresh,
     /// workflow-primitive step 01-07 (ADR-0064 §6, mirroring ADR-0035's
-    /// `WriteThroughOrdering`) — always invariant. While the
-    /// `SimJournalStore`'s fsync failure is armed (landing off), the
-    /// live-path `ctx.run` record is retried in place (ADR-0404): the body
-    /// does not advance past the step (the cursor does not advance), the
-    /// instance keeps its claim, the journal carries no phantom
-    /// half-written entry, no terminal row appears and the step's effect
-    /// fires once; after the heal the instance completes. fsync-then-suspend
-    /// is load-bearing (ADR-0066 §4). The evaluator body lives in
-    /// `crate::invariants::evaluators`.
+    /// `WriteThroughOrdering`) — always invariant. A raw `WorkflowCtx` over the
+    /// `SimJournalStore` (landing off) steps while the store's fsync failure
+    /// is armed: the failed record leaves no phantom half-written entry and
+    /// no entry past the failing step, and the step's effect fires once per
+    /// call. After the heal the step is recorded. Before and after the fault
+    /// the scenario checks a second instance's journal is unaffected.
+    /// fsync-then-suspend is load-bearing (ADR-0066 §4). The scenario body
+    /// lives in `crate::invariants::workflow_timeline`.
     WorkflowJournalWriteOrdering,
 
     /// workflow-primitive step 01-07 (ADR-0064 §6; US-WP-3 AC1 / K1) —
-    /// always invariant. Crash after a `ctx.call` records but before
-    /// terminal → resume from the persisted `SimJournalStore` journal →
-    /// the recorded effect is replayed WITHOUT re-firing the transport
-    /// (the resumed boot's bound `SimInbox` receives zero datagrams) and
-    /// the run reaches the same terminal `WorkflowStatus`. The
-    /// exactly-once-on-resume guarantee. The evaluator body lives in
-    /// `crate::invariants::evaluators`.
+    /// always invariant. Engine restarts drawn strictly inside the parked
+    /// window of a sleeping or signal-waiting instance: the instance resumes
+    /// from the persisted `SimJournalStore` journal and a step recorded before
+    /// the restart delivers no further datagram after it. Each instance's
+    /// execution equals a fault-free, restart-free reference execution of the
+    /// same rows. The scenario body lives in
+    /// `crate::invariants::workflow_timeline`.
     WorkflowExactlyOnceEffectOnResume,
 
     /// workflow-result-error-model step 04-02 (ADR-0065 §D4) — always
@@ -456,15 +461,15 @@ impl Invariant {
         Self::WorkloadGcOrphanConverges,
         Self::WorkloadGcResubmitCreatesFresh,
         // workflow-primitive step 01-07 — the two sibling workflow
-        // durability invariants (ADR-0064 §6). Evaluator bodies live in
-        // `crate::invariants::evaluators`.
+        // durability invariants (ADR-0064 §6). Scenario bodies live in
+        // `crate::invariants::workflow_timeline`.
         Self::WorkflowJournalWriteOrdering,
         Self::WorkflowExactlyOnceEffectOnResume,
-        // workflow-result-error-model step 04-02 (ADR-0065 §D4). The evaluator
-        // body lives in `crate::invariants::evaluators`.
+        // workflow-result-error-model step 04-02 (ADR-0065 §D4). The scenario
+        // body lives in `crate::invariants::workflow_timeline`.
         Self::WorkflowBudgetExhaustionMintsTerminal,
         // workflow-result-error-model ADR-0065 Amendment (2026-06-07) Gap 2.
-        // The evaluator body lives in `crate::invariants::evaluators`.
+        // The scenario body lives in `crate::invariants::workflow_timeline`.
         Self::WorkflowPerStepRetryPolicyGovernsRedrive,
         // workload-identity-manager step 01-07 (Slice 01 CAPSTONE; ADR-0067 D9,
         // O1 / K1). The evaluator body lives in
