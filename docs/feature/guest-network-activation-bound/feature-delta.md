@@ -203,7 +203,9 @@ One attempt per `activate_guest_network` call. Observable behaviour, in order:
 5. Every arm is a level, so a level that is already true resolves on the select's first poll, with no scheduler turn and no park: an
    already-true readiness is taken immediately when no earlier arm holds, and several simultaneously true levels resolve by the precedence
    above (supersession, then end observed, then deadline, then readiness). The deadline is decided by the clock reading, never by the
-   readiness of the sleep future. This is the model's `AttemptNext` and `AttemptWake`: the step boundary and the wake are the same select.
+   readiness of the sleep future. The owner's answer to `activate` and the select's first poll run in one step, with no scheduler turn between them: the model's
+   `ActivatePending` and `ActivateQuiesced` end the attempt by that precedence (supersession, then VMM end, then deadline) or park it, and
+   `AttemptWake` handles the parked wake. The step boundary and the wake are the same select.
    There is **no `yield_now` and no poll**. Under `SimClock` the sleep parks until the harness advances time, at which point `now()`
    satisfies the level; production uses the same arms with the system clock, so nothing in the shape serves the sim (`development.md`
    § "Production code is not shaped by simulation").
@@ -280,9 +282,9 @@ Action to driving port:
 | `VmStop` | the `Driver` double's scripted VMM end (its `await_end_observed` resolves), plus the existing owner-flows `VmStop` mapping for the owner-side session effect (`guest_network/quint_owner_flows.rs`) |
 | `Teardown` | `GuestNetworkProvisioner::teardown` on the production owner (the model enables it only while no attempt is in progress, so the handler never calls it during an attempt) |
 | `Release` | the pool's `release` (`guest_network.rs:689`) for the allocation |
-| `AttemptTry` (`Activate`, `ActivatePending`, `ActivateQuiesced`, `ActivateRetiring`) | not stimuli: the owner's answers to the shim's own `activate` call, produced by the shim and never injected; the handler polls the attempt future and compares the next state |
+| `AttemptTry` (`Activate`, `ActivatePending`, `ActivateQuiesced`, `ActivateRetiring`) | not stimuli: the owner's answers to the shim's own `activate` call, produced by the shim and never injected; the handler polls the attempt future once (the owner's answer and the select's first poll are one step) and compares the next state, which is an ended attempt or a parked one |
 | `AttemptBegin` | spawn the production `activate_guest_network` with the owner, the EXEC gate wiring, a `SimLaunchSupersession`, a `Driver` double and `SimClock` |
-| `AttemptNext`, `AttemptWake` | no stimulus: the handler polls the attempt future to its next park or end (the shim's own steps); the next state is compared |
+| `AttemptWake` | no stimulus: the handler polls the parked attempt future to its next park or end (the shim's own step); the next state is compared |
 | `Quiesce`, `Restore` | `GuestNetworkOwner::quiesce`, `restore` (existing; `quint_quiescence.rs`) |
 | `GuestOpenSession`, `WorkloadOpenSession`, `HostAcceptSession`, `HostReadOpen`, `HostClaimSession`, `HostSessionLoss`, `HostDeadSessionLoss`, `GuestSessionLossObserved` | the existing owner-flows mappings (`guest_network/quint_owner_flows.rs`) |
 | `Supersede` | raise the `SimLaunchSupersession` handed to the shim |
