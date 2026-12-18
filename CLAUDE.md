@@ -166,7 +166,7 @@ ADR-0003; the dst-lint gate (`xtask/src/dst_lint.rs`) scans only
 |---|---|---|
 | `overdrive-core` | `core` | Newtypes, error types, **port traits** (`Clock`, `Transport`, `Entropy`, `Dataplane`, `Driver`, `IntentStore`, `ObservationStore`, `Llm`). No I/O. No `tokio`, `rand`, or `std::net` in the dependency graph — if it would fail dst-lint, it can't live here. |
 | `overdrive-host` | `adapter-host` | Production bindings from the core port traits to the host OS / kernel / network (`SystemClock`, `OsEntropy`, `TcpTransport`, etc.). Reconciler and policy crates MUST NOT depend on this — depending on `overdrive-host` is the explicit opt-in to real I/O. |
-| `overdrive-sim` | `adapter-sim` | `Sim*` bindings for the same traits, the turmoil DST harness, and the invariant catalogue. Owns `turmoil` and `StdRng` — nothing else should. See ADR-0004. |
+| `overdrive-sim` | `adapter-sim` | `Sim*` bindings for the same traits, the seeded DST timeline harness, and the invariant catalogue. Owns the simulated clocks and seeded entropy — nothing else should. See ADR-0004. |
 | `overdrive-store-local` | `adapter-host` | `LocalStore` (single-node `IntentStore` over `redb`). |
 | `overdrive-testing` | `adapter-host` | Shared real-infra test fixtures (netns, veth, topology). Linux-only items. Dev-dependency only — never `[dependencies]`. See `.claude/rules/development.md` § "Shared real-infra test fixtures — overdrive-testing". |
 | `overdrive-cli` | `binary` | Operator CLI entry point; `eyre`-based error reporting. |

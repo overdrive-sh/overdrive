@@ -4,7 +4,7 @@ Overdrive tests in four tiers. Each tier catches a class of bug the others
 cannot. None of them substitutes for any other.
 
 ```
-Tier 1  DST in-process            turmoil + Sim* traits        (§21)
+Tier 1  DST in-process            seeded timeline + Sim* traits (§21)
 Tier 2  BPF unit tests            BPF_PROG_TEST_RUN            (§22)
 Tier 3  Real-kernel integration   QEMU + kernel matrix         (§22)
 Tier 4  Verifier + perf gates     verifier-regress, xdp-bench, PREVAIL (§22)
@@ -1071,9 +1071,9 @@ Every source of nondeterminism in core logic is behind a trait. No exceptions:
 
 | Trait | Real | Sim |
 |---|---|---|
-| `Clock` | `SystemClock` | `SimClock` (turmoil) |
-| `Transport` | `TcpTransport` | `SimTransport` (turmoil) |
-| `Entropy` | `OsEntropy` | `SeededEntropy` (StdRng) |
+| `Clock` | `SystemClock` | `SimClock` (ticked by the timeline driver) |
+| `Transport` | `TcpTransport` | `SimTransport` (in-process router) |
+| `Entropy` | `OsEntropy` | `SimEntropy` (seeded ChaCha8) |
 | `Dataplane` | `EbpfDataplane` | `SimDataplane` (HashMap) |
 | `Driver` | `CloudHypervisorDriver` etc. | `SimDriver` |
 | `IntentStore` | `LocalStore` / `RaftStore` | `LocalStore` |
@@ -2349,7 +2349,7 @@ real-kernel complement are written together — neither alone is sufficient.
 | Reordering | `SimTransport` reorder | `netem reorder 50% gap 3` |
 | Latency | `SimTransport` delay | `netem delay 100ms 20ms` |
 | Clock skew | `SimClock` offset | VM boot with offset `CLOCK_REALTIME` |
-| Node crash | restart hook in turmoil host | `kill -9` the in-VM binary |
+| Node crash | restart row in the scenario's world | `kill -9` the in-VM binary |
 | Corrosion gossip stall | `SimObservationStore` stall | real Corrosion; pause peer event loop |
 | Schema migration storm | `SimObservationStore` migration | additive migration against real Corrosion |
 | Driver failure | `SimDriver` configured to fail | inject bad kernel image in CH |

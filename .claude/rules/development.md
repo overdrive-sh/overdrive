@@ -319,7 +319,7 @@ sibling crates implement them.
   `OsEntropy` / `TcpTransport`, the test is wrong, not the dep
   placement: replace the production binding with its sim counterpart.
 - **Never put `overdrive-sim` in `[dependencies]`** — it carries
-  `turmoil`, `StdRng`, and other DST machinery that must not be
+  seeded entropy, simulated clocks and other DST machinery that must not be
   reachable from production binaries. The dst-lint gate scans for
   this.
 - **Required, not defaulted, at the call site.** Types that depend on
