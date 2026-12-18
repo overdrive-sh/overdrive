@@ -94,6 +94,8 @@ overdrive-gateway.path = "../overdrive-gateway"
 # twin in the DESIGN); the evaluators supply it over a `SimKek`.
 overdrive-host.path = "../overdrive-host"
 rustls.workspace = true
+# Encodes the per-plan fixture certificate (gateway scenarios) and decodes the fixture key.
+base64.workspace = true
 ciborium.workspace       = true
 serde.workspace          = true
 serde_json.workspace     = true
@@ -139,7 +141,6 @@ integration-tests = ["overdrive-control-plane/integration-tests"]
 [dev-dependencies]
 # Issue-283 diagnostic drives the existing production HTTPS entry point.
 reqwest.workspace = true
-base64.workspace = true
 tokio    = { workspace = true }
 futures.workspace = true
 proptest.workspace = true

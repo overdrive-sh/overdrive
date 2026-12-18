@@ -120,8 +120,8 @@ use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 
 const HOST: &str = "gateway-node";
-/// The one public hostname the fixture certificate covers.
-const HOSTNAME: &str = "api.example.com";
+/// The domain a plan's drawn public hostname sits under.
+const HOSTNAME_DOMAIN: &str = "example.com";
 const SERVICE_PORT: u16 = 8080;
 /// Loopback address slots per scenario kind: 250 x 250.
 const SLOTS: u64 = 62_500;
@@ -154,18 +154,8 @@ const LIFECYCLE_APPLIES: std::ops::RangeInclusive<usize> = 2..=5;
 /// Generations of the Route a shutdown plan applies.
 const SHUTDOWN_APPLIES: std::ops::RangeInclusive<usize> = 1..=3;
 
-/// A throwaway self-signed leaf for `api.example.com` valid 2020..2100, minted
-/// once with rcgen; it protects nothing.
-const FIXTURE_CHAIN_PEM: &str = "-----BEGIN CERTIFICATE-----\n\
-MIIBZDCCAQqgAwIBAgIUM2Y6Hz6d6yaNpC4bACIgCj/dXlYwCgYIKoZIzj0EAwIw\n\
-ITEfMB0GA1UEAwwWcmNnZW4gc2VsZiBzaWduZWQgY2VydDAgFw0yMDAxMDEwMDAw\n\
-MDBaGA8yMTAwMDEwMTAwMDAwMFowITEfMB0GA1UEAwwWcmNnZW4gc2VsZiBzaWdu\n\
-ZWQgY2VydDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJBFy+iaVB84WRanC8Fn\n\
-RG+C7qi5xuBj8eyys0YZMVdKHPZx8EGLKXaRvkDnIbjiGLdVWdboh9vB3sGgEM+0\n\
-TnmjHjAcMBoGA1UdEQQTMBGCD2FwaS5leGFtcGxlLmNvbTAKBggqhkjOPQQDAgNI\n\
-ADBFAiBXmZx6J0SBkDFvX7jVKfsPvpQoashfJZHt5/f2K5nx1wIhAJJwZfwqWdm8\n\
-1z6qjMKo2GRLMfWBBmQDPAqYiFId9E1M\n\
------END CERTIFICATE-----\n";
+/// A throwaway P-256 key, minted once; it protects nothing. Each plan's certificate is built over
+/// its public half (see [`fixture_chain_pem`]).
 const FIXTURE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----\n\
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgY83Ae6Wzj7SwGAWV\n\
 EszPknPMHiPHQiG3seFUvfPklcGhRANCAASQRcvomlQfOFkWpwvBZ0Rvgu6oucbg\n\
@@ -204,8 +194,8 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) enum GatewayRow {
-    /// Declare or replace the one Route. `hostname` is the one name the fixture certificate
-    /// covers.
+    /// Declare or replace the one Route. `hostname` is the plan's one public hostname, the name
+    /// its certificate covers.
     ApplyRoute { at_ms: u64, route_id: String, hostname: String, path: String },
     /// Withdraw the Route.
     WithdrawRoute { at_ms: u64 },
@@ -317,6 +307,7 @@ fn plan_gateway(seed: RootSeed, kind: Kind) -> GatewayPlan {
     let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
 
     let route_id = format!("rt-{:08x}", ids.next_u32());
+    let hostname = format!("h{:08x}.{HOSTNAME_DOMAIN}", ids.next_u32());
     let applies = workload.gen_range(match kind {
         Kind::Lifecycle => LIFECYCLE_APPLIES,
         Kind::Shutdown => SHUTDOWN_APPLIES,
@@ -363,7 +354,7 @@ fn plan_gateway(seed: RootSeed, kind: Kind) -> GatewayPlan {
                 rows.push(GatewayRow::ApplyRoute {
                     at_ms,
                     route_id: route_id.clone(),
-                    hostname: HOSTNAME.to_owned(),
+                    hostname: hostname.clone(),
                     path,
                 });
                 0
@@ -698,6 +689,7 @@ fn claim_addresses(kind: u8, seed: u64) -> Result<(Addresses, std::net::TcpListe
 
 /// The durable stores and Sim ports one composition is built from; they outlive a restart.
 struct Ports {
+    hostname: String,
     chain_path: std::path::PathBuf,
     key_path: std::path::PathBuf,
     addresses: Addresses,
@@ -826,6 +818,105 @@ async fn compose(
     Ok((builder.start(dependencies).await.into_parts(), routes, status))
 }
 
+/// The one public hostname a plan's Route and certificate carry: every `apply-route` row names it.
+fn plan_hostname(plan: &GatewayPlan) -> Result<String, String> {
+    let mut names = plan.row.iter().filter_map(|row| match row {
+        GatewayRow::ApplyRoute { hostname, .. } => Some(hostname),
+        _ => None,
+    });
+    let first = names.next().ok_or_else(|| "the plan applies no Route".to_owned())?;
+    if let Some(other) = names.find(|name| *name != first) {
+        return Err(format!("the plan names two hostnames: {first} and {other}"));
+    }
+    Ok(first.clone())
+}
+
+/// DER: one tag-length-value.
+fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    match u8::try_from(content.len()) {
+        Ok(short) if short < 0x80 => out.push(short),
+        _ => {
+            let length = content.len().to_be_bytes();
+            let significant: Vec<u8> =
+                length.iter().copied().skip_while(|octet| *octet == 0).collect();
+            out.push(0x80 | u8::try_from(significant.len()).unwrap_or(u8::MAX));
+            out.extend(significant);
+        }
+    }
+    out.extend_from_slice(content);
+    out
+}
+
+fn base64_pem(label: &str, der: &[u8]) -> String {
+    use base64::Engine as _;
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut pem = format!("-----BEGIN {label}-----\n");
+    for line in body.as_bytes().chunks(64) {
+        pem.push_str(&String::from_utf8_lossy(line));
+        pem.push('\n');
+    }
+    pem.push_str("-----END ");
+    pem.push_str(label);
+    pem.push_str("-----\n");
+    pem
+}
+
+/// A throwaway self-signed-shaped leaf over the fixture key, valid 2020..2100, whose one dNSName
+/// SAN is `hostname`; it protects nothing. Nothing in the world verifies a certificate signature
+/// (the owner parses the leaf, checks its validity window and key correspondence), so the
+/// signature is a fixed well-formed placeholder: the bytes are a pure function of `hostname`.
+fn fixture_chain_pem(hostname: &str) -> Result<String, String> {
+    use base64::Engine as _;
+    let body: String = FIXTURE_KEY_PEM.lines().filter(|line| !line.starts_with("-----")).collect();
+    let pkcs8 = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .map_err(|error| format!("fixture key: {error}"))?;
+    let key = rustls::pki_types::PrivateKeyDer::try_from(pkcs8.as_slice())
+        .map_err(|error| format!("fixture key: {error}"))?;
+    let signing = rustls::crypto::ring::sign::any_supported_type(&key)
+        .map_err(|error| format!("fixture key: {error}"))?;
+    let spki = signing.public_key().ok_or_else(|| "fixture key has no public half".to_owned())?;
+
+    let signature_algorithm =
+        der(0x30, &der(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]));
+    let name = der(
+        0x30,
+        &der(
+            0x31,
+            &der(
+                0x30,
+                &[der(0x06, &[0x55, 0x04, 0x03]), der(0x0c, b"overdrive-sim fixture")].concat(),
+            ),
+        ),
+    );
+    let validity =
+        der(0x30, &[der(0x17, b"200101000000Z"), der(0x18, b"21000101000000Z")].concat());
+    let subject_alt_name = der(
+        0x30,
+        &[der(0x06, &[0x55, 0x1d, 0x11]), der(0x04, &der(0x30, &der(0x82, hostname.as_bytes())))]
+            .concat(),
+    );
+    let tbs = der(
+        0x30,
+        &[
+            der(0xa0, &der(0x02, &[0x02])),
+            der(0x02, &[0x01]),
+            signature_algorithm.clone(),
+            name.clone(),
+            validity,
+            name,
+            spki.as_ref().to_vec(),
+            der(0xa3, &der(0x30, &subject_alt_name)),
+        ]
+        .concat(),
+    );
+    let placeholder_signature =
+        der(0x03, &[&[0x00][..], &[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]].concat());
+    let certificate = der(0x30, &[tbs, signature_algorithm, placeholder_signature].concat());
+    Ok(base64_pem("CERTIFICATE", &certificate))
+}
+
 fn write_private(path: &std::path::Path, contents: &str, mode: u32) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, contents).map_err(|error| format!("write {}: {error}", path.display()))?;
@@ -927,7 +1018,8 @@ impl GatewayWorld {
         let dir = tempfile::tempdir().map_err(|error| format!("tempdir: {}", error.kind()))?;
         let chain_path = dir.path().join("api-origin-chain.pem");
         let key_path = dir.path().join("api-origin-key.pem");
-        write_private(&chain_path, FIXTURE_CHAIN_PEM, 0o644)?;
+        let hostname = plan_hostname(plan)?;
+        write_private(&chain_path, &fixture_chain_pem(&hostname)?, 0o644)?;
         write_private(&key_path, FIXTURE_KEY_PEM, 0o600)?;
         let clock = Arc::new(SimClock::new());
         let intent = Arc::new(
@@ -963,6 +1055,7 @@ impl GatewayWorld {
         let entropy_seed = plan.draws.entropy_seed;
         let identity = fresh_identity(&clock, entropy_seed)?;
         let ports = Ports {
+            hostname,
             chain_path,
             key_path,
             addresses,
@@ -1159,12 +1252,15 @@ impl GatewayWorld {
         let span = Duration::from_millis(span_ms);
         let first = self.ports.relay.leg_transcripts().len();
         self.ports.relay.script_public_connection(PublicLegScript {
-            sni: PublicHostname::new(HOSTNAME)
+            sni: PublicHostname::new(&self.ports.hostname)
                 .map_err(|error| violation(format!("SNI: {error}")))?,
             inbound: LegScript::new()
                 .octets(
-                    format!("GET {path}/retained HTTP/1.1\r\nHost: {HOSTNAME}\r\n\r\n")
-                        .into_bytes(),
+                    format!(
+                        "GET {path}/retained HTTP/1.1\r\nHost: {}\r\n\r\n",
+                        self.ports.hostname
+                    )
+                    .into_bytes(),
                 )
                 .quiet(span)
                 .close_notify(),

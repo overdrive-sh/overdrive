@@ -72,7 +72,11 @@ impl<D: DrawSet, R> Seeded for TimelineFile<D, R> {
 impl<D: DrawSet, R: Row> TimelineFile<D, R> {
     /// The planner's constructor: planning reads no git state, so `git_sha` is the informational
     /// placeholder.
-    pub(crate) fn planned(invariant: Invariant, seed: RootSeed, draws: D, row: Vec<R>) -> Self {
+    ///
+    /// Rows are ordered by `at_ms`, ties kept in the order the planner produced them (feature-delta
+    /// § "Schedule file"): this is the one place a plan's row order is defined.
+    pub(crate) fn planned(invariant: Invariant, seed: RootSeed, draws: D, mut row: Vec<R>) -> Self {
+        row.sort_by_key(Row::at_ms);
         Self { invariant, seed, git_sha: "unknown".to_owned(), draws, row }
     }
 

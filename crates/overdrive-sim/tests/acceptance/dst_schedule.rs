@@ -597,7 +597,6 @@ fn ops_of(table: &Table) -> Vec<&str> {
 /// the semantic digest with and without the fault rows. `CONTRACT_SHAPE`: bounded-change (only
 /// the fault rows differ between the two replays).
 #[test]
-#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
 fn view_store_fsync_failure_rows_fall_under_writes_and_leave_no_partial_view() {
     let dir = scratch();
     let invariant = scenario(VIEW_STORE_SCENARIO);
