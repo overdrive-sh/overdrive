@@ -6,7 +6,6 @@
 // specifications. Scoped expect, not crate-wide allow; lifts when the
 // docstrings are restructured.
 #![expect(clippy::doc_markdown, reason = "narrative scenario docstrings — see file-header comment")]
-#![allow(clippy::large_futures)]
 
 //! workload-gc-absent-stale-allocs step 01-03 — DST integration tests
 //! for the absent-intent workload GC arm.
@@ -26,11 +25,17 @@
 //! - GitHub issue #148 AC §1.3 — *"DST scenario covering the
 //!   absent-workload-stale-running shape"*.
 
-use overdrive_sim::invariants::workload_gc_absent_intent::{
-    evaluate_orphan_workload_converges_to_terminal_gc,
-    evaluate_resubmit_after_gc_creates_fresh_alloc,
-};
-use overdrive_sim::{Invariant, InvariantStatus};
+use overdrive_sim::{Harness, Invariant, InvariantStatus, RootSeed};
+
+/// Run the one scenario under a fixed seed and return its single result.
+fn run_scenario(invariant: Invariant) -> overdrive_sim::InvariantResult {
+    let report = Harness::new()
+        .only(invariant)
+        .run(RootSeed::new(0x00ff_a11e))
+        .expect("the harness composes a runtime");
+    assert_eq!(report.invariants.len(), 1, "exactly the selected scenario runs");
+    report.invariants.into_iter().next().expect("one result")
+}
 
 /// Scenario 1 — submit Job(X), drain to Running,
 /// `IntentStore::delete("jobs/X")`, drive ≤ 3 ticks, assert all rows
@@ -38,9 +43,9 @@ use overdrive_sim::{Invariant, InvariantStatus};
 /// `Some(Stopped { by: SystemGc })` AND no fresh alloc placed in the
 /// post-fault tick window. Closes #148 AC §1.3 (orphan-converges
 /// half).
-#[tokio::test]
-async fn orphan_workload_converges_to_terminal_gc() {
-    let result = evaluate_orphan_workload_converges_to_terminal_gc().await;
+#[test]
+fn orphan_workload_converges_to_terminal_gc() {
+    let result = run_scenario(Invariant::WorkloadGcOrphanConverges);
 
     assert_eq!(
         result.name,
@@ -80,9 +85,9 @@ async fn orphan_workload_converges_to_terminal_gc() {
 /// branch's `active_allocs_vec` filter now excludes SystemGc-stopped
 /// rows from placement-candidacy so a resubmit lands a fresh alloc —
 /// making good on architecture.md § 5's promise.
-#[tokio::test]
-async fn resubmit_after_gc_creates_fresh_alloc() {
-    let result = evaluate_resubmit_after_gc_creates_fresh_alloc().await;
+#[test]
+fn resubmit_after_gc_creates_fresh_alloc() {
+    let result = run_scenario(Invariant::WorkloadGcResubmitCreatesFresh);
 
     assert_eq!(
         result.name,
@@ -119,8 +124,8 @@ async fn resubmit_after_gc_creates_fresh_alloc() {
 /// live in `Invariant::ALL` since step 01-04 closed the
 /// resurrection-protection gap (the `is_intentionally_stopped`
 /// helper + `active_allocs_vec` Run-branch filter).
-#[tokio::test]
-async fn workload_gc_variants_in_catalogue_and_round_trip() {
+#[test]
+fn workload_gc_variants_in_catalogue_and_round_trip() {
     // Both variants — name + round-trip.
     for (variant, expected_canonical) in [
         (Invariant::WorkloadGcOrphanConverges, "workload-gc-orphan-converges"),

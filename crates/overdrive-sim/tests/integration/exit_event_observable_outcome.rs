@@ -3,8 +3,9 @@
 //!
 //! Drives the scenario through `Harness::new().only(..).run(..)` (which itself drives the live
 //! `action_shim + exit_observer + SimDriver + SimObservationStore`
-//! wiring through two scenarios — happy path + May-2 degraded
-//! escalation) and asserts the invariant holds. See
+//! wiring over the seed's planned workload-exit timeline) and asserts the invariant holds. The
+//! degraded escalation path is reached by the scenario's observation-write-failure fault rows,
+//! not by a fixed second phase. See
 //! `crates/overdrive-sim/src/invariants/exit_event_observable_outcome.rs`
 //! for the scenario bodies.
 //!
@@ -27,11 +28,10 @@
 
 use overdrive_sim::{Harness, Invariant, InvariantStatus, RootSeed};
 
-/// AC1 + AC3 + AC4 + AC6 — the invariant holds across both scenarios
-/// (positive happy-path AND May-2 degraded-escalation negative
-/// scenario) with Solution 1' landed.
+/// AC1 + AC3 + AC4 + AC6 — the invariant holds over a seeded workload-exit timeline with
+/// Solution 1' landed.
 #[test]
-fn invariant_holds_across_happy_path_and_degraded_escalation() {
+fn invariant_holds_over_a_seeded_workload_exit_timeline() {
     let report = Harness::new()
         .only(Invariant::ExitEventObservableOutcome)
         .run(RootSeed::new(0x00ff_a11e))

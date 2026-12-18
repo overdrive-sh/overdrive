@@ -8,41 +8,44 @@
 //!
 //! A scenario whose events do not depend on its seed is insensitive: the sweep's `insensitive`
 //! check fails it, and its twin check compares one constant trace with itself. The property pinned
-//! here is the one the sweep applies, evaluated directly: over the fewest fresh seeds the sweep
-//! evaluates, the semantic digest takes at least two distinct values, and the trace is not empty.
-//! The count is spelled locally (the pinned `SENSITIVITY_MIN_SEEDS` is not exported at the crate
-//! root yet); the distinct-digest count is the whole content of `sensitivity`.
+//! here is the one the sweep applies, evaluated through the sweep's own `sensitivity` gate: over
+//! `SENSITIVITY_MIN_SEEDS` fresh seeds the semantic digest takes at least two distinct values, and
+//! the trace is not empty.
+//!
+//! Limitation: a report exposes digests, not events, so the public surface cannot tell a digest
+//! that varies because the owner's outcome varies from one that varies because the scenario only
+//! echoes its drawn ids. The digest check is the strongest sensitivity oracle reachable without
+//! new API; owner-outcome variation is covered by each scenario's own tests.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
 
-use overdrive_sim::{Harness, Invariant, InvariantStatus, RootSeed, TraceDigest};
+use overdrive_sim::{
+    Harness, Invariant, InvariantStatus, RootSeed, SENSITIVITY_MIN_SEEDS, Sensitivity, TraceDigest,
+    sensitivity,
+};
 use overdrive_testing::placement;
 
 placement!(host_pure);
-
-/// The fewest fresh seeds over which the sweep evaluates sensitivity (feature-delta § "Public set
-/// of the trace module": 32).
-const SENSITIVITY_SEEDS: u64 = 32;
 
 /// SHA-256 of zero bytes: the semantic digest of a scenario that emitted no scenario event.
 const EMPTY_TRACE_DIGEST: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 /// Well-spread fresh seeds.
 fn fresh_seeds() -> impl Iterator<Item = u64> {
-    (0..SENSITIVITY_SEEDS)
+    (0..SENSITIVITY_MIN_SEEDS as u64)
         .map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
 }
 
-/// Contract: over `SENSITIVITY_SEEDS` fresh seeds every run passes, no semantic digest is that of
+/// Contract: over `SENSITIVITY_MIN_SEEDS` fresh seeds every run passes, no semantic digest is that of
 /// an empty trace, and the semantic digests are not all equal. `CONTRACT_SHAPE`: pure-function
 /// (the digest is a function of the seed).
 fn assert_scenario_is_sensitive(invariant: Invariant) {
     let name = invariant.as_canonical();
     let empty: TraceDigest =
         EMPTY_TRACE_DIGEST.parse().expect("the empty-trace digest is 64 lowercase hex");
-    let mut digests = BTreeSet::new();
+    let mut digests = Vec::new();
     for seed in fresh_seeds() {
         let report = Harness::new()
             .only(invariant)
@@ -62,12 +65,13 @@ fn assert_scenario_is_sensitive(invariant: Invariant) {
             result.semantic_digest, empty,
             "{name}/{seed}: the scenario emitted no scenario event"
         );
-        digests.insert(result.semantic_digest);
+        digests.push(result.semantic_digest);
     }
-    assert!(
-        digests.len() >= 2,
-        "{name}: the semantic digest never varies over {SENSITIVITY_SEEDS} seeds ({} distinct)",
-        digests.len()
+    assert_eq!(
+        sensitivity(&digests),
+        Sensitivity::Sensitive,
+        "{name}: the semantic digest never varies over {SENSITIVITY_MIN_SEEDS} seeds ({} distinct)",
+        digests.iter().collect::<BTreeSet<_>>().len()
     );
 }
 

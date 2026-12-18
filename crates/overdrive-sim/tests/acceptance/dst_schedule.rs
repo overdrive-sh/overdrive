@@ -11,14 +11,16 @@
 
 use std::collections::BTreeSet;
 
-use overdrive_sim::{FaultClass, Harness, Invariant, RootSeed, ScheduleFile, ScheduleFileError};
+use overdrive_sim::{
+    FaultClass, Harness, Invariant, InvariantStatus, RootSeed, ScheduleFile, ScheduleFileError,
+};
 use overdrive_testing::placement;
 use proptest::prelude::*;
 use toml::Table;
 
 use super::dst_support::{
-    CLUSTER_SCENARIO, at_ms_of, op_of, planned_table, rows, rows_mut, scenario, scratch,
-    timeline_scenarios, write_table,
+    CLUSTER_SCENARIO, at_ms_of, only_result, op_of, planned_table, replay_table, rows, rows_mut,
+    scenario, scratch, timeline_scenarios, write_table,
 };
 
 placement!(host_pure);
@@ -335,6 +337,27 @@ fn a_missing_file_and_an_unparseable_file_are_distinct_errors_that_name_the_path
     );
 }
 
+/// Contract: a row whose `at_ms` is beyond the latest offset a plan can carry (one day of logical
+/// time, `schedule::MAX_AT_MS`) is a `ScheduleFileError::Parse` carrying the path, so replay never
+/// advances a paused clock by an offset that could overflow. Fault stimulus: the first row of a
+/// parsing cluster plan gets the largest TOML integer. Oracle: the variant and its path; the
+/// unmodified plan parses. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn a_row_offset_beyond_the_ceiling_is_a_parse_error_that_names_its_path() {
+    let dir = scratch();
+    let (path, mut table) = planned_table(dir.path(), 7, scenario(CLUSTER_SCENARIO));
+    assert!(ScheduleFile::read(&path).is_ok(), "the unmodified plan must parse");
+
+    row_zero(&mut table).insert("at_ms".into(), i64::MAX.into());
+    write_table(&path, &table);
+
+    let error = ScheduleFile::read(&path).expect_err("an offset beyond the ceiling is refused");
+    assert!(
+        matches!(&error, ScheduleFileError::Parse { path: carried, .. } if carried == &path),
+        "an out-of-range offset is a Parse error carrying its path; got {error:?}"
+    );
+}
+
 /// Contract: writing a schedule to a path that cannot be created is `ScheduleFileError::Io`
 /// carrying that path (the write half of the pinned error). Fault stimulus: the target path is an
 /// existing directory. Oracle: the variant and its path. `CONTRACT_SHAPE`: bounded-change (nothing
@@ -477,4 +500,69 @@ fn the_workload_ops_the_design_names_appear_in_their_scenarios() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Fault rows reach the owner's escalation path (feature-delta § "Seed-dependent workload rows")
+// ---------------------------------------------------------------------------
+
+/// The scenario whose degraded escalation is reached by write-failure fault rows.
+const EXIT_SCENARIO: &str = "exit-event-observable-outcome";
+
+/// Contract: the exit scenario reaches its degraded escalation outcome through its
+/// `observation-write-failure` fault rows, not through a fixed second phase: for a seed whose plan
+/// arms such a row, the run still ends in one of the three observable outcomes the invariant
+/// names (the escalation among them), and arming the row changes what the owner is observed to
+/// do. Fault stimulus: the plan's own `fault-observation-write-failure` or
+/// `fault-observation-alloc-lifecycle-write-failure` rows over 64 seeds. Oracle: the replay
+/// passes; for some armed seed the semantic digest differs from the replay of the same plan with
+/// every fault row removed (a fault changes the observed result, never the row). The escalation
+/// event itself is not on the public report, so the digest difference is the reachable witness.
+/// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn write_failure_fault_rows_drive_the_exit_scenario_to_its_escalation_outcome() {
+    let dir = scratch();
+    let invariant = scenario(EXIT_SCENARIO);
+    let mut armed = 0_u32;
+    let mut changed = 0_u32;
+    for index in 0..64_u64 {
+        let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index);
+        let (path, table) = planned_table(dir.path(), seed, invariant);
+        let arms_write_failure = rows(&table).iter().any(|row| {
+            matches!(
+                op_of(row),
+                "fault-observation-write-failure"
+                    | "fault-observation-alloc-lifecycle-write-failure"
+            )
+        });
+        if !arms_write_failure {
+            continue;
+        }
+        armed += 1;
+
+        let faulted = replay_table(&path, &table);
+        let faulted = only_result(&faulted);
+        assert_eq!(
+            faulted.status,
+            InvariantStatus::Pass,
+            "{seed}: with the write failure armed the exit observer must still leave an \
+             observable outcome per exit: {:?}",
+            faulted.cause
+        );
+
+        let mut calm = table.clone();
+        rows_mut(&mut calm).retain(|row| !op_of(row).starts_with("fault-"));
+        let calm_path = dir.path().join(format!("calm-{seed}.toml"));
+        let calm = replay_table(&calm_path, &calm);
+        if only_result(&calm).semantic_digest != faulted.semantic_digest {
+            changed += 1;
+        }
+    }
+    assert!(armed >= 1, "some of 64 seeds must plan a write-failure row for {EXIT_SCENARIO}");
+    assert!(
+        changed >= 1,
+        "arming a write failure must change what the exit observer is observed to do on some \
+         seed ({armed} armed seeds, none differed from its fault-free replay)"
+    );
 }
