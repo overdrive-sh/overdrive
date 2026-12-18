@@ -1478,6 +1478,7 @@ async fn reclaim_guest_network(
 }
 
 /// How one guest-network activation attempt ended without failing.
+#[derive(Debug)]
 enum ActivationOutcome {
     /// Forwarding is Active; the caller continues.
     Activated,

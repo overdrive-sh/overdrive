@@ -1030,6 +1030,5 @@ async fn a_restart_successors_unwind_retires_the_lease_before_the_vm_is_stopped(
 /// The bound on the activation attempt (feature `guest-network-activation-bound`).
 mod bound;
 
-/// The typed ends of the attempt and the precedence of its select. Pending the
-/// owner API they name (the gate is the first line of the file).
+/// The typed ends of the attempt and the precedence of its select.
 mod typed;

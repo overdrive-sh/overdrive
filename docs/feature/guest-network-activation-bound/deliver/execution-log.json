@@ -120,6 +120,20 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-18T09:11:40Z"
+    },
+    {
+      "sid": "02-04",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: pending state was the compile gate; behaviour landed in 02-01..02-03",
+      "t": "2026-12-18T09:55:39Z"
+    },
+    {
+      "sid": "02-04",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T09:55:39Z"
     }
   ]
 }

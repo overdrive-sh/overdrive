@@ -1,8 +1,3 @@
-// pending-owner-api: the supervision parameter of `activate_guest_network` and
-// `ActivationOutcome::Withdrawn`, added by the work that makes a stop supersede the attempt
-// (ADR-0380 contract C-5). The module below compiles only once they exist; that work removes
-// the gate on the next line and nothing else in this file.
-#![cfg(any())]
 //! The typed ends of the activation attempt and the precedence of its select
 //! (feature `guest-network-activation-bound`, ADR-0380 contracts C-5 and C-6;
 //! boundary scenarios "the three failure causes project typed" and "precedence
@@ -45,6 +40,7 @@ use overdrive_core::traits::vmm::VM_BOOT_DEADLINE as ACTIVATION_DEADLINE;
 use overdrive_sim::adapters::launch_supersession::SimLaunchSupersession;
 
 use super::*;
+use crate::action_shim::{ActivationOutcome, GuestActivationFailure, activate_guest_network};
 use crate::guest_network::GuestNetworkPlan;
 use overdrive_testing::placement;
 
