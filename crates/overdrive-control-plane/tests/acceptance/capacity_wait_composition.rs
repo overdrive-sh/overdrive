@@ -152,6 +152,10 @@ impl GuestNetworkProvisioner for Ledger {
         }
         outcome
     }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        self.inner.await_activation_ready(plan).await;
+    }
 }
 
 /// One node: the production composition over sim driven ports.

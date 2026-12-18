@@ -185,6 +185,9 @@ pub struct TestSharedOwner {
     /// reads after step 9).
     flow_ports: Mutex<Option<GuestFlowPorts>>,
     state: Mutex<TestOwnerState>,
+    /// Signalled whenever the scripted activation queue changes, so a parked
+    /// `await_activation_ready` re-reads it.
+    activation_change: tokio::sync::Notify,
 }
 
 /// The ports a [`TestSharedOwner`] reports once its `converge_shared`
@@ -207,6 +210,7 @@ impl Default for TestSharedOwner {
             refused_holds: Mutex::new(Vec::new()),
             flow_ports: Mutex::new(None),
             state: Mutex::new(TestOwnerState::default()),
+            activation_change: tokio::sync::Notify::new(),
         }
     }
 }
@@ -259,6 +263,7 @@ impl TestSharedOwner {
     /// `Activated`.
     pub fn script_activations(&self, outcomes: impl IntoIterator<Item = TestActivateOutcome>) {
         self.state.lock().activations.extend(outcomes);
+        self.activation_change.notify_waiters();
     }
 
     /// The node-level components the next audits report damaged, one per
@@ -311,7 +316,29 @@ impl GuestNetworkProvisioner for TestSharedOwner {
             });
             outcome
         };
+        self.activation_change.notify_waiters();
         outcome.result(plan)
+    }
+
+    /// Resolves when the next scripted outcome (peeked, not consumed) is
+    /// neither `ControlSessionPending` nor `QuiescenceLatched`.
+    async fn await_activation_ready(&self, _plan: &GuestNetworkPlan) {
+        loop {
+            let changed = self.activation_change.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            let next = self.state.lock().activations.front().copied();
+            if !matches!(
+                next,
+                Some(
+                    TestActivateOutcome::ControlSessionPending
+                        | TestActivateOutcome::QuiescenceLatched
+                )
+            ) {
+                return;
+            }
+            changed.await;
+        }
     }
 
     async fn teardown(&self, plan: &GuestNetworkPlan) -> Result<()> {

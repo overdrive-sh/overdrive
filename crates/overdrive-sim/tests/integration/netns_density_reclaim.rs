@@ -360,6 +360,10 @@ impl GuestNetworkProvisioner for RecordingOwner {
         });
         outcome
     }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        self.inner.await_activation_ready(plan).await;
+    }
 }
 
 #[async_trait::async_trait]

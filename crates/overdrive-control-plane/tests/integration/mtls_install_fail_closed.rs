@@ -698,6 +698,13 @@ impl GuestNetworkProvisioner for JournalOwner {
         }
         self.inner.teardown(plan).await
     }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        // A refused activation is an `Err` answer, which the wait resolves on.
+        if !self.refuse_activation {
+            self.inner.await_activation_ready(plan).await;
+        }
+    }
 }
 
 #[async_trait::async_trait]

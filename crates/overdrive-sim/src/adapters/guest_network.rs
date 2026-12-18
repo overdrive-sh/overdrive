@@ -115,6 +115,11 @@ pub struct SimSharedGuestNetworkOwner {
     /// The scripted guest endpoints `dial_allocation` answers from.
     allocation_dial: Arc<SimGuestStreamDial>,
     quiescence: SimQuiescence,
+    /// Signalled after every change of what `activate` would answer: a
+    /// scripted outcome, the standing outcome, an outcome consumed, a hold
+    /// raised or redeemed. `await_activation_ready` registers before it
+    /// reads, so no change is lost.
+    activation_change: tokio::sync::Notify,
     trace: Mutex<Trace>,
 }
 
@@ -186,6 +191,7 @@ impl SimSharedGuestNetworkOwner {
     /// two waiting outcomes the shim retries under the EXEC claim.
     pub fn script_activations(&self, outcomes: impl IntoIterator<Item = ForwardingActivation>) {
         self.activations.lock().extend(outcomes);
+        self.activation_change.notify_waiters();
     }
     /// While `Some(outcome)`, every activation returns `outcome` (for
     /// example `QuiescenceLatched` for as long as the consumer under test
@@ -193,6 +199,7 @@ impl SimSharedGuestNetworkOwner {
     /// sequence, then `Activated`.
     pub fn script_standing_activation(&self, outcome: Option<ForwardingActivation>) {
         *self.standing_activation.lock() = outcome;
+        self.activation_change.notify_waiters();
     }
     /// Every activation outcome returned, in call order.
     #[must_use]
@@ -221,6 +228,17 @@ impl SimSharedGuestNetworkOwner {
     #[must_use]
     pub fn dials(&self) -> Vec<SimSharedGuestNetworkDial> {
         self.trace.lock().dials.clone()
+    }
+
+    /// What `activate` would answer next, read without consuming it.
+    fn peek_activation(&self) -> ForwardingActivation {
+        if self.quiescence_holds() > 0 {
+            return ForwardingActivation::QuiescenceLatched;
+        }
+        let standing = *self.standing_activation.lock();
+        standing.unwrap_or_else(|| {
+            self.activations.lock().front().copied().unwrap_or(ForwardingActivation::Activated)
+        })
     }
 
     fn record(&self, operation: GuestNetworkOperation) {
@@ -312,7 +330,26 @@ impl GuestNetworkProvisioner for SimSharedGuestNetworkOwner {
             trace.calls.push(GuestNetworkOperation::ForwardingActivate);
             trace.activations.push(outcome);
         }
+        self.activation_change.notify_waiters();
         Ok(outcome)
+    }
+
+    /// Resolves when the peeked `activate` answer is neither
+    /// `ControlSessionPending` nor `QuiescenceLatched`; consumes nothing.
+    async fn await_activation_ready(&self, _plan: &GuestNetworkPlan) {
+        loop {
+            let changed = self.activation_change.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if !matches!(
+                self.peek_activation(),
+                ForwardingActivation::ControlSessionPending
+                    | ForwardingActivation::QuiescenceLatched
+            ) {
+                return;
+            }
+            changed.await;
+        }
     }
 
     async fn teardown(&self, _plan: &GuestNetworkPlan) -> Result<()> {
@@ -425,6 +462,7 @@ impl SharedGuestNetworkOwner for SimSharedGuestNetworkOwner {
         self.record(GuestNetworkOperation::ForwardingQuiesce);
         let hold = self.quiescence.ledger.issue();
         self.quiescence.holds.fetch_add(1, Ordering::SeqCst);
+        self.activation_change.notify_waiters();
         (hold, ForwardingQuiescence::default())
     }
 
@@ -438,6 +476,7 @@ impl SharedGuestNetworkOwner for SimSharedGuestNetworkOwner {
         match self.quiescence.ledger.redeem(hold) {
             Ok(()) => {
                 let left = self.quiescence.holds.fetch_sub(1, Ordering::SeqCst) - 1;
+                self.activation_change.notify_waiters();
                 Ok(if left == 0 {
                     ForwardingRestore::Reopened
                 } else {

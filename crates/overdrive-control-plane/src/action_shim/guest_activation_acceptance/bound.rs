@@ -397,6 +397,10 @@ impl GuestNetworkProvisioner for CountingOwner {
     async fn teardown(&self, plan: &GuestNetworkPlan) -> crate::guest_network::Result<()> {
         self.inner.teardown(plan).await
     }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        self.inner.await_activation_ready(plan).await;
+    }
 }
 
 /// A session lost between the shim's wake and its `activate` parks the attempt

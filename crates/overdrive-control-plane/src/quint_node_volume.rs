@@ -274,6 +274,8 @@ impl GuestNetworkProvisioner for PassThroughProvisioner {
     async fn teardown(&self, _plan: &GuestNetworkPlan) -> GuestNetworkResult<()> {
         Ok(())
     }
+
+    async fn await_activation_ready(&self, _plan: &GuestNetworkPlan) {}
 }
 
 // ----- the node and its serve processes ------------------------------------------

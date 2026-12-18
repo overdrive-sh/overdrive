@@ -166,6 +166,36 @@ pub trait GuestNetworkProvisioner: Send + Sync {
     /// CleanupPending ADR-0141). `pool.release` runs only after `Ok` and
     /// after the VMM has exited.
     async fn teardown(&self, plan: &GuestNetworkPlan) -> Result<()>;
+    /// Resolves when `activate(plan)` would answer neither
+    /// `ControlSessionPending` nor `QuiescenceLatched`, evaluated in the
+    /// order `activate` decides:
+    ///
+    /// 1. the CID is absent, held by another allocation or Retiring:
+    ///    `activate` answers `Err`, so the wait resolves;
+    /// 2. admission is quiesced: `QuiescenceLatched`, so the wait does not
+    ///    resolve;
+    /// 3. the CID is already Active (and not quiesced): `Activated`, so the
+    ///    wait resolves;
+    /// 4. the CID has no live control session: `ControlSessionPending`, so
+    ///    the wait does not resolve;
+    /// 5. otherwise (live session, not quiesced): `Activated`, so the wait
+    ///    resolves.
+    ///
+    /// - **Precondition:** none; total over every allocation, unknown and
+    ///   Retiring ones included.
+    /// - **Level, not edge:** a postcondition that already holds resolves on
+    ///   the first poll, with no scheduler turn. A change between the
+    ///   wait's resolution and the caller's next `activate` is possible;
+    ///   `activate` stays the authority.
+    /// - **Cancel-safe, pure read:** takes no EXEC claim, mutates nothing,
+    ///   creates no session or CID entry and never errors. It does not end
+    ///   on its own while the postcondition is false: the caller bounds it.
+    /// - **No lost wake:** a change of the owner's session, quiescence or
+    ///   provision state between the owner's read and the waiter's
+    ///   registration is observed.
+    ///
+    /// `activate`'s signature and its non-awaiting contract are unchanged.
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan);
 }
 
 /// The outcome of one `activate` call that did not fail.
@@ -903,6 +933,28 @@ async fn wait_for_drained_refusal_readers(
 }
 
 impl HostSharedGuestNetworkOwner {
+    /// Whether `activate(plan)` would answer neither `ControlSessionPending`
+    /// nor `QuiescenceLatched`, read under the state lock and decided in
+    /// `activate`'s order. Mutates nothing.
+    fn activation_would_not_wait(&self, plan: &GuestNetworkPlan) -> bool {
+        let state = self.runtime.state.lock();
+        let Some(observed) = state
+            .cids
+            .get(&plan.assignment().cid())
+            .filter(|entry| entry.alloc == *plan.alloc() && entry.phase != CidPhase::Retiring)
+        else {
+            return true;
+        };
+        if state.admission == flow_owner::GuestAdmission::Quiesced {
+            return false;
+        }
+        let ready = observed.phase == CidPhase::Active || observed.session.is_some();
+        drop(state);
+        ready
+    }
+}
+
+impl HostSharedGuestNetworkOwner {
     /// The owner over `io`. Compiled in every build (D-UP-16): the in-crate
     /// composition calls it with the production seam; in-crate tests and
     /// conformance drivers pass `SimGuestFlowIo`.
@@ -1058,6 +1110,7 @@ impl GuestNetworkProvisioner for HostSharedGuestNetworkOwner {
             replacement.dial_outcomes = std::mem::take(&mut retired.dial_outcomes);
         }
         state.cids.insert(cid, replacement);
+        self.runtime.activation_change.notify_waiters();
         drop(state);
         Ok(())
     }
@@ -1104,6 +1157,20 @@ impl GuestNetworkProvisioner for HostSharedGuestNetworkOwner {
         Ok(ForwardingActivation::Activated)
     }
 
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        loop {
+            // Register before reading: a change after the read below finds
+            // this waiter registered, so it is never lost.
+            let changed = self.runtime.activation_change.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.activation_would_not_wait(plan) {
+                return;
+            }
+            changed.await;
+        }
+    }
+
     async fn teardown(&self, plan: &GuestNetworkPlan) -> Result<()> {
         let cid = plan.assignment().cid();
         let (session_cancel, control_tasks, flow_drain, dial_watches) = {
@@ -1115,6 +1182,7 @@ impl GuestNetworkProvisioner for HostSharedGuestNetworkOwner {
             owner.phase = CidPhase::Retiring;
             owner.session = None;
             owner.session_sender = None;
+            self.runtime.activation_change.notify_waiters();
             let session_cancel = owner.session_cancel.take();
             let unread = owner.unread.clone();
             let mut control_tasks = Vec::new();
@@ -1235,6 +1303,7 @@ impl GuestNetworkProvisioner for HostSharedGuestNetworkOwner {
         }
         if owner.unread.is_empty() && owner.control_tasks.is_empty() {
             state.cids.remove(&cid);
+            self.runtime.activation_change.notify_waiters();
         }
         drop(state);
         Ok(())
@@ -1415,6 +1484,7 @@ impl SharedGuestNetworkOwner for HostSharedGuestNetworkOwner {
             let first = state.quiescence_holds == 1;
             if first {
                 state.admission = flow_owner::GuestAdmission::Quiesced;
+                self.runtime.activation_change.notify_waiters();
                 let allocations = state
                     .cids
                     .iter()
@@ -1556,6 +1626,7 @@ impl SharedGuestNetworkOwner for HostSharedGuestNetworkOwner {
         state.quiescence_holds -= 1;
         if state.quiescence_holds == 0 {
             state.admission = flow_owner::GuestAdmission::Open;
+            self.runtime.activation_change.notify_waiters();
             let result = Ok(ForwardingRestore::Reopened);
             drop(state);
             result

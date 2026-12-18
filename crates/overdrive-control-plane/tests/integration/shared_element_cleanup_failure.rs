@@ -627,6 +627,10 @@ impl GuestNetworkProvisioner for RecordingGuestNetwork {
         self.record(GuestNetworkOperation::PairAbort, plan);
         self.inner.teardown(plan).await
     }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        self.inner.await_activation_ready(plan).await;
+    }
 }
 
 #[async_trait::async_trait]

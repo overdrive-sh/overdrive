@@ -2648,6 +2648,8 @@ mod stuck_vm_boot {
             self.teardowns.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
+
+        async fn await_activation_ready(&self, _plan: &GuestNetworkPlan) {}
     }
 
     // -- the composition ----------------------------------------------------

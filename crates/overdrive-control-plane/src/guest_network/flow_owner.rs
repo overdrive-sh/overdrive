@@ -48,6 +48,12 @@ pub(super) struct OwnerRuntime {
     pub(super) state: parking_lot::Mutex<OwnerState>,
     pub(super) tasks: parking_lot::Mutex<Option<OwnerTasks>>,
     pub(super) refusal_reader_capacity: Notify,
+    /// Signalled (`notify_waiters`) after every change of the state
+    /// `activate` decides on: a control session opened or lost, quiescence
+    /// latched or restored, a CID provisioned, retired or removed. A waiter
+    /// registers before it reads (`await_activation_ready`), so a change
+    /// between its read and its park is never lost.
+    pub(super) activation_change: Notify,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) vip_range: VipRange,
     pub(super) next_dial: AtomicU32,
@@ -61,6 +67,7 @@ impl OwnerRuntime {
             state: parking_lot::Mutex::new(OwnerState::new()),
             tasks: parking_lot::Mutex::new(None),
             refusal_reader_capacity: Notify::new(),
+            activation_change: Notify::new(),
             clock,
             vip_range,
             next_dial: AtomicU32::new(1),

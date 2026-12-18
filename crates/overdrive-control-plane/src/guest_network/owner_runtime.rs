@@ -401,6 +401,7 @@ async fn control_session(
                 entry.session = Some(key);
                 entry.session_sender = Some(tx);
                 entry.session_cancel = Some(shutdown.clone());
+                runtime.activation_change.notify_waiters();
                 Some(Ok(()))
             }
         } else {
@@ -1604,6 +1605,7 @@ fn session_lost(
         entry.session = None;
         entry.session_sender = None;
         entry.session_cancel = None;
+        runtime.activation_change.notify_waiters();
         let flows = entry.flow_ids.values().copied().collect::<Vec<_>>();
         let cancels = entry.flow_tasks.values().map(|task| task.cancel.clone()).collect::<Vec<_>>();
         let mut watches = Vec::new();
@@ -1665,6 +1667,7 @@ fn finish_connection(
                 entry.session = None;
                 entry.session_sender = None;
                 entry.session_cancel = None;
+                runtime.activation_change.notify_waiters();
             }
         }
     }
@@ -1683,6 +1686,8 @@ fn finish_connection(
         && !state.dial_watches.values().any(|(owner_cid, _)| *owner_cid == cid);
     if remove_retired {
         state.cids.remove(&cid);
+        drop(state);
+        runtime.activation_change.notify_waiters();
     }
 }
 

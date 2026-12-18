@@ -463,6 +463,8 @@ impl GuestNetworkProvisioner for HeldProvisioner {
         self.hold(Held::Teardown, plan.alloc()).await;
         Ok(())
     }
+
+    async fn await_activation_ready(&self, _plan: &GuestNetworkPlan) {}
 }
 
 // ----- the node and its serve processes ------------------------------------------

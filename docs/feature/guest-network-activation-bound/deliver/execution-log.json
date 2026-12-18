@@ -22,6 +22,20 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-17T21:01:45Z"
+    },
+    {
+      "sid": "01-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: infrastructure step, no pre-authored pending test; first consumer activates in 02-01",
+      "t": "2026-12-17T22:35:47Z"
+    },
+    {
+      "sid": "01-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T00:26:32Z"
     }
   ]
 }

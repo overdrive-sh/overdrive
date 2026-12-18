@@ -345,6 +345,10 @@ impl GuestNetworkProvisioner for ActivationOwner {
     async fn teardown(&self, plan: &GuestNetworkPlan) -> GuestNetworkResult<()> {
         self.inner.teardown(plan).await
     }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        self.inner.await_activation_ready(plan).await;
+    }
 }
 
 #[async_trait::async_trait]

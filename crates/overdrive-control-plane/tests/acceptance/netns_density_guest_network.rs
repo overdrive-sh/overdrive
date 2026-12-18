@@ -567,6 +567,13 @@ impl GuestNetworkProvisioner for ActivationFaultOwner {
         self.teardowns.lock().push((plan.alloc().clone(), present));
         Ok(())
     }
+
+    async fn await_activation_ready(&self, plan: &GuestNetworkPlan) {
+        // A refused activation is an `Err` answer, which the wait resolves on.
+        if !self.refuse_activation.load(Ordering::SeqCst) {
+            self.inner.await_activation_ready(plan).await;
+        }
+    }
 }
 
 #[async_trait::async_trait]
