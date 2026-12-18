@@ -425,6 +425,7 @@ const fn class_ops(class: FaultClass) -> &'static [&'static str] {
         ],
         FaultClass::GatewayFault => &[
             "fault-gateway-connect-hold",
+            "fault-gateway-connect-release",
             "fault-gateway-connect-failure",
             "fault-gateway-public-arm-failure",
             "fault-gateway-upstream-arm-failure",
@@ -804,7 +805,7 @@ const BACKING_RESUME_OP: &str = "fault-volume-backing-resume-ensure";
 /// #42 plan holds 2..=5 `apply-route` rows (generations of the Route); some seed plans a hold
 /// window, and a `restart-owner` row; every #43 plan holds 1..=3 `apply-route` rows and exactly one
 /// `begin-shutdown` row whose `grace_ms` is in 1000..=30000. A release row (the pair of the hold,
-/// `fault-gateway-connect-release`) never precedes the first hold. Every planned seed replays green
+/// `fault-gateway-connect-release`) is planned only while a hold is open, at most one per hold. Every planned seed replays green
 /// (Staged never equals Current; a superseded generation never reappears; after shutdown nothing
 /// remains), and removing the hold and release rows, or the restart rows, changes what the owner
 /// is observed to do on some seed (`fault: connect probe held|released` and the restart are trace
@@ -832,11 +833,20 @@ fn gateway_hold_release_restart_and_shutdown_rows_reach_the_owner() {
                 applies.contains(&generations),
                 "{name}/{seed}: {applies:?} apply-route rows; got {generations}"
             );
-            if let Some(release) = ops.iter().position(|op| *op == CONNECT_RELEASE_OP) {
-                assert!(
-                    ops[..release].contains(&CONNECT_HOLD_OP),
-                    "{name}/{seed}: a release follows a hold"
-                );
+            let mut open_holds = 0_usize;
+            for op in &ops {
+                match *op {
+                    CONNECT_HOLD_OP => open_holds += 1,
+                    CONNECT_RELEASE_OP => {
+                        assert!(
+                            open_holds > 0,
+                            "{name}/{seed}: a release is planned only while a hold is open, at \
+                             most one release per hold"
+                        );
+                        open_holds -= 1;
+                    }
+                    _ => {}
+                }
             }
             if name == GATEWAY_SHUTDOWN_SCENARIO {
                 let shutdowns: Vec<&toml::Value> =
