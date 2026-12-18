@@ -32,6 +32,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use overdrive_core::SpiffeId;
+use overdrive_core::aggregate::lineage::in_scope_alloc_rows;
 use overdrive_core::ca::WORKLOAD_SVID_TTL;
 use overdrive_core::ca::issued_certificate_row::IssuedFor;
 // `HeldSvidFacts` relocated to `overdrive_core::identity` per ADR-0086 D6 (it crosses the
@@ -645,13 +646,19 @@ async fn hydrate_svid_desired_running(
         .alloc_status_rows()
         .await
         .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
+    // Only the current incarnation's rows: the head read scopes them. A workload
+    // with no head has no incarnation and no Running allocation to issue for.
+    let Some(head) = crate::workload_lifecycle::read_head(ctx, workload_id).await? else {
+        return Ok(BTreeMap::new());
+    };
     let mut desired: BTreeMap<AllocationId, RunningAlloc> = BTreeMap::new();
-    for row in
-        rows.into_iter().filter(|r| r.workload_id == *workload_id && r.state == AllocState::Running)
+    for row in in_scope_alloc_rows(&head, workload_id, rows.iter())
+        .into_iter()
+        .filter(|r| r.state == AllocState::Running)
     {
         desired.insert(
-            row.alloc_id,
-            RunningAlloc { workload_id: row.workload_id, node_id: row.node_id },
+            row.alloc_id.clone(),
+            RunningAlloc { workload_id: row.workload_id.clone(), node_id: row.node_id.clone() },
         );
     }
     Ok(desired)

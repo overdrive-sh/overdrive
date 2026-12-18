@@ -720,13 +720,13 @@ enum SubmitDecision {
 }
 
 /// A decoded workload head and the bytes it was decoded from.
-struct HeadRead {
+pub(crate) struct HeadRead {
     bytes: Bytes,
-    head: WorkloadHead,
+    pub(crate) head: WorkloadHead,
 }
 
 /// Read and decode the head of `id`; `None` when the id was never declared.
-async fn read_head(
+pub(crate) async fn read_head(
     state: &AppState,
     id: &WorkloadId,
 ) -> Result<Option<HeadRead>, ControlPlaneError> {
@@ -2470,7 +2470,9 @@ pub async fn tunnel_workload(
         ControlPlaneError::Validation { message: e.to_string(), field: Some("alloc".to_owned()) }
     })?;
 
-    let declared = declared_tunnel_ports(&state, &workload_id).await?;
+    // One head read scopes both the lifecycle refusal and the rows.
+    let head = read_head(&state, &workload_id).await?;
+    let declared = declared_tunnel_ports(&state, &workload_id, head.as_ref()).await?;
     if !declared.contains(&port) {
         return Err(
             TunnelRefusal::PortNotDeclared { declared: declared.into_iter().collect() }.into()
@@ -2479,7 +2481,14 @@ pub async fn tunnel_workload(
 
     // The row read is a hint; the owner's dial below is the authority on
     // whether the selected allocation serves.
-    let rows = state.obs.alloc_status_rows().await?;
+    // Only the current incarnation's rows; a workload with no head has none.
+    let raw_rows = state.obs.alloc_status_rows().await?;
+    let rows: Vec<AllocStatusRow> = head.as_ref().map_or_else(Vec::new, |read| {
+        in_scope_alloc_rows(&read.head, &workload_id, raw_rows.iter())
+            .into_iter()
+            .cloned()
+            .collect()
+    });
     let alloc = select_tunnel_allocation(&rows, &workload_id, &state.node_id, pin.as_ref())?;
 
     // The permit is held before the dial and until the session ends; every
@@ -2570,14 +2579,13 @@ async fn undeclared_workload(state: &AppState, workload_id: &WorkloadId) -> Cont
 /// The declared TCP listen ports of the VM Service `workload_id`, ascending
 /// and deduplicated. A workload that is not a Service is `NotVmService`; an
 /// unknown one is `NotFound`, naming the declared workloads. A `Deleting` one
-/// is refused `workload_deleting`.
+/// is refused `workload_deleting`; `head` is the one head read of the request.
 async fn declared_tunnel_ports(
     state: &AppState,
     workload_id: &WorkloadId,
+    head: Option<&HeadRead>,
 ) -> Result<BTreeSet<ListenPort>, ControlPlaneError> {
-    let deleting = read_head(state, workload_id)
-        .await?
-        .is_some_and(|read| matches!(read.head.phase, LifecyclePhase::Deleting));
+    let deleting = head.is_some_and(|read| matches!(read.head.phase, LifecyclePhase::Deleting));
     if deleting {
         return Err(deleting_refusal(state, workload_id).await);
     }

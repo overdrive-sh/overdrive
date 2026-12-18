@@ -386,6 +386,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-18T16:07:23Z"
+    },
+    {
+      "sid": "03-03",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: conformance run already passes; RED evidence is the grep of raw workload_id filters over alloc_status_rows",
+      "t": "2026-12-18T16:55:46Z"
+    },
+    {
+      "sid": "03-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-12-18T16:56:03Z"
+    },
+    {
+      "sid": "03-03",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: GREEN failed; scoping readers breaks ~29 existing tests that seed rows without a head and streaming signatures are test-pinned; needs absent-head ruling from orchestrator",
+      "t": "2026-12-18T16:56:03Z"
+    },
+    {
+      "sid": "03-03",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: conformance run already green; RED evidence is the raw-filter grep (streaming.rs 4 sites, svid/vm_reclamation/workload/service lifecycle, tunnel_workload filtered alloc_status_rows by workload id directly)",
+      "t": "2026-12-18T19:59:25Z"
+    },
+    {
+      "sid": "03-03",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T22:51:25Z"
     }
   ]
 }

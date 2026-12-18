@@ -30,6 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use overdrive_core::AllocationId;
+use overdrive_core::aggregate::lineage::in_scope_alloc_rows;
 use overdrive_core::aggregate::{WorkloadDriver, WorkloadIntent, scan_workload_intents};
 use overdrive_core::id::WorkloadId;
 use overdrive_core::reconcilers::{HydrateError, HydrationContext};
@@ -349,8 +350,12 @@ pub async fn hydrate_vm_reclamation_desired(
         .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
 
     let mut allocations = BTreeMap::new();
-    for row in alloc_rows {
-        if vm_workloads.contains(&row.workload_id) {
+    for workload_id in &vm_workloads {
+        // A workload with no head has no incarnation and no in-scope rows.
+        let Some(head) = crate::workload_lifecycle::read_head(ctx, workload_id).await? else {
+            continue;
+        };
+        for row in in_scope_alloc_rows(&head, workload_id, alloc_rows.iter()) {
             allocations.insert(
                 row.alloc_id.clone(),
                 VmAllocFacts {
