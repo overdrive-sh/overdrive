@@ -91,6 +91,8 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use overdrive_core::traits::clock::Clock as _;
+
 use overdrive_control_plane::identity_mgr::IdentityMgr;
 use overdrive_control_plane::reconciler_runtime::{
     ReconcilerRuntime, run_convergence_tick_with_guest_network_provisioner_for_test,
@@ -559,7 +561,7 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
     let reconciler_name =
         ReconcilerName::new(RECONCILER_NAME).map_err(|e| format!("reconciler name: {e:?}"))?;
 
-    let start = Instant::now();
+    let start = sim_clock.now();
     let deadline = start + Duration::from_secs(120);
 
     // Background ticker — same convention as
@@ -583,6 +585,54 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
         sim_clock,
         ticker_handle,
     })
+}
+
+/// `workload-gc-orphan-converges` on the timeline driver.
+pub(crate) struct WorkloadGcOrphanScenario;
+
+impl crate::harness::PhasedScenario for WorkloadGcOrphanScenario {
+    type Phase = crate::harness::OnePhase;
+
+    const INVARIANT: crate::invariants::Invariant =
+        crate::invariants::Invariant::WorkloadGcOrphanConverges;
+    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
+
+    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
+        "drive"
+    }
+
+    async fn run(
+        _phase: crate::harness::OnePhase,
+        _draw: u64,
+        _clock: &crate::adapters::clock::SimClock,
+    ) -> Result<String, String> {
+        drive_orphan_converges().await?;
+        Ok("orphan-converged-to-terminal-gc".to_owned())
+    }
+}
+
+/// `workload-gc-resubmit-creates-fresh` on the timeline driver.
+pub(crate) struct WorkloadGcResubmitScenario;
+
+impl crate::harness::PhasedScenario for WorkloadGcResubmitScenario {
+    type Phase = crate::harness::OnePhase;
+
+    const INVARIANT: crate::invariants::Invariant =
+        crate::invariants::Invariant::WorkloadGcResubmitCreatesFresh;
+    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
+
+    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
+        "drive"
+    }
+
+    async fn run(
+        _phase: crate::harness::OnePhase,
+        _draw: u64,
+        _clock: &crate::adapters::clock::SimClock,
+    ) -> Result<String, String> {
+        drive_resubmit_creates_fresh().await?;
+        Ok("resubmit-placed-fresh-alloc".to_owned())
+    }
 }
 
 // ---------------------------------------------------------------------------

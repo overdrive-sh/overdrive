@@ -94,6 +94,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use overdrive_core::traits::clock::Clock as _;
+
 use overdrive_control_plane::api::AllocStateWire;
 use overdrive_control_plane::identity_mgr::IdentityMgr;
 use overdrive_control_plane::reconciler_runtime::{
@@ -161,7 +163,7 @@ pub async fn evaluate_exit_event_observable_outcome() -> InvariantResult {
 
 /// Sub-scenario tag controlling fixture wiring.
 #[derive(Debug, Clone, Copy)]
-enum Scenario {
+pub(crate) enum Scenario {
     /// Happy path: `submit → Running → exit → Terminated`. Outcome
     /// (a) and outcome (b) are both produced.
     HappyPath,
@@ -169,6 +171,29 @@ enum Scenario {
     /// `PermissionDenied` failures, then inject the exit. Outcome
     /// (b) is produced via the degraded `LifecycleEvent`.
     DegradedEscalation,
+}
+
+/// `exit-event-observable-outcome` on the timeline driver: one row per sub-scenario.
+pub(crate) struct ExitEventScenario;
+
+impl crate::harness::PhasedScenario for ExitEventScenario {
+    type Phase = Scenario;
+
+    const INVARIANT: crate::invariants::Invariant =
+        crate::invariants::Invariant::ExitEventObservableOutcome;
+    const PHASES: &'static [Scenario] = &[Scenario::HappyPath, Scenario::DegradedEscalation];
+
+    fn phase_name(phase: Scenario) -> &'static str {
+        match phase {
+            Scenario::HappyPath => "happy-path-submit-running-exit-terminated",
+            Scenario::DegradedEscalation => "degraded-escalation-via-inject-write-failure",
+        }
+    }
+
+    async fn run(phase: Scenario, _draw: u64, _clock: &SimClock) -> Result<String, String> {
+        Box::pin(drive(phase, Self::phase_name(phase))).await?;
+        Ok("exit-outcome-visible".to_owned())
+    }
 }
 
 /// Captured outcomes per allocation id.
@@ -196,7 +221,7 @@ async fn drive(scenario: Scenario, label: &str) -> Result<(), String> {
     let workload_lifecycle_name = ReconcilerName::new("workload-lifecycle")
         .map_err(|e| format!("scenario `{label}`: reconciler name: {e}"))?;
     let mut events = h.state.lifecycle_events.subscribe();
-    let start = Instant::now();
+    let start = h.sim_clock.now();
     let deadline = start + Duration::from_secs(120);
 
     let mut report = OutcomeReport::default();
@@ -447,7 +472,6 @@ struct Harness {
     sim_driver: Arc<SimDriver>,
     target: TargetResource,
     alloc_id: AllocationId,
-    #[allow(dead_code)]
     sim_clock: Arc<SimClock>,
     /// Background ticker task. Aborted on drop so the tokio runtime
     /// can shut down cleanly between scenarios.

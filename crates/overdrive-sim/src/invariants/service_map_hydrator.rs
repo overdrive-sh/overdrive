@@ -12,8 +12,8 @@
 //! dispatch — port-to-port at the domain scope (the reconciler is a pure
 //! function; calling it with typed inputs IS port-to-port).
 //!
-//! Wired into the `Invariant` enum's exhaustive match as
-//! `HydratorEventuallyConverges`.
+//! Runs on the timeline driver (ADR-0390): one `shape` row per service shape, each ticking the
+//! reconciler on the world's `SimClock`, so no tick reads real time.
 
 #![allow(
     clippy::cast_precision_loss,
@@ -29,11 +29,12 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use overdrive_core::dataplane::fingerprint::fingerprint;
-use overdrive_core::id::{NodeId, ServiceId, ServiceVip, SpiffeId};
+use overdrive_core::id::{ServiceId, ServiceVip, SpiffeId};
 use overdrive_core::reconcilers::{Action, TickContext};
+use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::Backend;
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
@@ -48,7 +49,9 @@ use overdrive_reconcilers::{
 // `overdrive-sim` does not depend on it.
 use overdrive_control_plane::veth_provisioner::WORKLOAD_SUBNET_BASE as MESH_SUBNET;
 
-use crate::harness::{InvariantResult, InvariantStatus};
+use crate::adapters::clock::SimClock;
+use crate::harness::PhasedScenario;
+use crate::invariants::Invariant;
 
 /// Maximum reconcile ticks the eventual-convergence invariant gives
 /// the hydrator before declaring divergence. Today the hydrator
@@ -64,42 +67,49 @@ const CONVERGENCE_TICK_BUDGET: u32 = 8;
 /// state holds.
 const STEADY_STATE_TICKS: u32 = 5;
 
-/// Drive the eventual-convergence scenario.
-///
-/// # Scenario
-///
-/// 1. Construct a `ServiceMapHydratorState` with one service in
-///    `desired` and an empty `actual` (cold start — nothing programmed).
-/// 2. Tick the reconciler repeatedly, simulating the dataplane:
-///    after each tick that emits a `DataplaneUpdateService` action,
-///    program the action's backend set into `actual` for the next tick
-///    (`fingerprint(vip, backends)`; an empty set withdraws the slot).
-/// 3. Within `CONVERGENCE_TICK_BUDGET` ticks, the actual fingerprint
-///    must reach the desired fingerprint AND the hydrator must
-///    emit zero actions on the post-convergence tick.
-///
-/// A failure to converge within the budget is a load-bearing bug —
-/// the reconciler is either (a) emitting actions that don't carry
-/// the desired fingerprint, (b) failing to recognise convergence
-/// when actual matches desired, or (c) re-dispatching every tick
-/// (idempotency bug). The fixture exercises the most basic ESR
-/// progress property; harder cases (multi-service, churn,
-/// fingerprint drift mid-convergence) live in the proptest suite.
-pub fn evaluate_hydrator_eventually_converges() -> InvariantResult {
-    const NAME: &str = "hydrator-eventually-converges";
+/// The scenario's workload rows: one per canonical service shape (convergence-model.md § 10.2).
+/// The MIXED shape is the load-bearing one — it is the face the faithless full-set echo made
+/// structurally undetectable (RCA § 10.4); a regression of the fingerprint-domain mismatch
+/// re-fails it within the budget.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HydratorShape {
+    /// `[10.96.0.50]` — survives; programmed `fp(vip,[remote])`.
+    RemoteOnly,
+    /// `[10.99.0.6]` — gated out; empty purge, nothing programmed.
+    AllMesh,
+    /// One mesh (gated out) plus one remote (survives into the programmed subset).
+    MixedMeshRemote,
+}
 
-    // Exercise ALL THREE service shapes as sub-cases (convergence-model.md
-    // § 10.2). The MIXED shape is the load-bearing addition — it is the
-    // face the faithless full-set echo made structurally undetectable
-    // (RCA § 10.4); a regression of the fingerprint-domain mismatch
-    // re-fails it here within the budget.
-    for shape in shape_fixtures() {
-        if let Err(reason) = drive_one_shape_to_convergence(&shape) {
-            return fail(NAME, format!("shape '{}': {reason}", shape.label));
+/// `hydrator-eventually-converges` on the timeline driver.
+pub(crate) struct HydratorScenario;
+
+impl PhasedScenario for HydratorScenario {
+    type Phase = HydratorShape;
+
+    const INVARIANT: Invariant = Invariant::HydratorEventuallyConverges;
+    const PHASES: &'static [HydratorShape] =
+        &[HydratorShape::RemoteOnly, HydratorShape::AllMesh, HydratorShape::MixedMeshRemote];
+
+    fn phase_name(phase: HydratorShape) -> &'static str {
+        match phase {
+            HydratorShape::RemoteOnly => "remote-only",
+            HydratorShape::AllMesh => "all-mesh",
+            HydratorShape::MixedMeshRemote => "mixed-mesh-remote",
         }
     }
-    pass(NAME)
+
+    async fn run(phase: HydratorShape, _draw: u64, clock: &SimClock) -> Result<String, String> {
+        let shape = shape_fixture(phase);
+        let converged_at = drive_one_shape_to_convergence(&shape, clock)
+            .map_err(|reason| format!("shape '{}': {reason}", shape.label))?;
+        Ok(format!("converged-at-tick={converged_at}"))
+    }
 }
+
+/// Logical time one reconcile tick advances the scenario's clock by — far longer than the
+/// (degenerate) 1-second backoff, so any retry-gated dispatch always fires on the next tick.
+const TICK_STEP: Duration = Duration::from_secs(60);
 
 /// Drive a single service shape from cold start to convergence, modelling
 /// the REAL action-shim's write-back: each emitted `DataplaneUpdateService`
@@ -108,14 +118,15 @@ pub fn evaluate_hydrator_eventually_converges() -> InvariantResult {
 /// an empty backend set is the per-proto purge and withdraws the slot. The
 /// convergence predicate is: within the budget, a tick exists where
 /// `actions.is_empty()` AND every desired service is in place.
-fn drive_one_shape_to_convergence(shape: &ShapeFixture) -> Result<(), String> {
+fn drive_one_shape_to_convergence(shape: &ShapeFixture, clock: &SimClock) -> Result<u32, String> {
     let any_reconciler =
         AnyReconciler::ServiceMapHydrator(ServiceMapHydrator::canonical(MESH_SUBNET));
     let mut state = shape.state.clone();
     let mut view = ServiceMapHydratorView::default();
 
     for tick_idx in 0..CONVERGENCE_TICK_BUDGET {
-        let tick = make_tick(tick_idx);
+        clock.tick(TICK_STEP);
+        let tick = make_tick(clock, tick_idx);
         let (actions, next_view) = any_reconciler.reconcile(
             &AnyState::ServiceMapHydrator(state.clone()),
             &AnyState::ServiceMapHydrator(state.clone()),
@@ -159,7 +170,8 @@ fn drive_one_shape_to_convergence(shape: &ShapeFixture) -> Result<(), String> {
                     shape.max_converge_ticks
                 ));
             }
-            return assert_idempotent_steady_state(&any_reconciler, &state, view, tick_idx + 1);
+            assert_idempotent_steady_state(&any_reconciler, &state, view, clock, tick_idx + 1)?;
+            return Ok(tick_idx);
         }
     }
 
@@ -181,10 +193,12 @@ fn assert_idempotent_steady_state(
     any_reconciler: &AnyReconciler,
     state: &ServiceMapHydratorState,
     mut view: ServiceMapHydratorView,
+    clock: &SimClock,
     first_tick: u32,
 ) -> Result<(), String> {
     for tick_idx in first_tick..first_tick + STEADY_STATE_TICKS {
-        let tick = make_tick(tick_idx);
+        clock.tick(TICK_STEP);
+        let tick = make_tick(clock, tick_idx);
         let (actions, next_view) = any_reconciler.reconcile(
             &AnyState::ServiceMapHydrator(state.clone()),
             &AnyState::ServiceMapHydrator(state.clone()),
@@ -234,22 +248,17 @@ fn programmed_subset(desired: &ServiceDesired) -> Vec<Backend> {
         .collect()
 }
 
-/// The three canonical shapes (convergence-model.md § 10.2). Each is a
-/// single V4-VIP service with one backend in the named address class.
-fn shape_fixtures() -> Vec<ShapeFixture> {
-    vec![
-        // remote-only: [10.96.0.50] — survives; programmed fp(vip,[remote]).
-        build_shape("remote-only", &[Ipv4Addr::new(10, 96, 0, 50)]),
-        // all-mesh: [10.99.0.6] — gated out; empty purge → nothing programmed.
-        build_shape("all-mesh", &[Ipv4Addr::new(10, 99, 0, 6)]),
-        // mixed: the load-bearing case — one mesh (gated out) + one remote
-        // (survives into the programmed subset). This is the face the
-        // faithless full-set echo made structurally undetectable (RCA § 10.4).
-        build_shape(
-            "mixed-mesh-remote",
-            &[Ipv4Addr::new(10, 99, 0, 6), Ipv4Addr::new(10, 96, 0, 50)],
-        ),
-    ]
+/// The fixture of one canonical shape: a single V4-VIP service with backends in the named
+/// address class.
+fn shape_fixture(shape: HydratorShape) -> ShapeFixture {
+    let label = HydratorScenario::phase_name(shape);
+    match shape {
+        HydratorShape::RemoteOnly => build_shape(label, &[Ipv4Addr::new(10, 96, 0, 50)]),
+        HydratorShape::AllMesh => build_shape(label, &[Ipv4Addr::new(10, 99, 0, 6)]),
+        HydratorShape::MixedMeshRemote => {
+            build_shape(label, &[Ipv4Addr::new(10, 99, 0, 6), Ipv4Addr::new(10, 96, 0, 50)])
+        }
+    }
 }
 
 /// Build a shape fixture carrying the given V4 backend addresses.
@@ -305,47 +314,15 @@ fn every_service_is_programmed(state: &ServiceMapHydratorState) -> bool {
     })
 }
 
-/// Construct a synthetic `TickContext` for the harness. `now_unix`
-/// advances by one second per tick — far longer than the (degenerate)
-/// 1-second backoff, so any retry-gated dispatch always fires on the
-/// next tick. Pure inputs only; no `Instant::now()`.
-fn make_tick(tick_idx: u32) -> TickContext {
+/// A `TickContext` read from the scenario's logical clock: no real time enters a tick.
+fn make_tick(clock: &SimClock, tick_idx: u32) -> TickContext {
+    let now = clock.now();
     TickContext {
-        now: Instant::now(),
-        now_unix: UnixInstant::from_unix_duration(Duration::from_secs(u64::from(tick_idx) * 60)),
+        now,
+        now_unix: UnixInstant::from_unix_duration(clock.unix_now()),
         tick: u64::from(tick_idx),
-        deadline: Instant::now() + Duration::from_secs(60),
+        deadline: now + Duration::from_secs(60),
     }
-}
-
-fn pass(name: &str) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Pass,
-        tick: 1,
-        host: cluster_host(),
-        cause: None,
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
-    }
-}
-
-fn fail(name: &str, cause: String) -> InvariantResult {
-    InvariantResult {
-        name: name.to_owned(),
-        status: InvariantStatus::Fail,
-        tick: 1,
-        host: cluster_host(),
-        cause: Some(cause),
-        trace_digest: crate::TraceDigest::default(),
-        semantic_digest: crate::TraceDigest::default(),
-        spec_trace: None,
-    }
-}
-
-fn cluster_host() -> String {
-    NodeId::new("cluster").map_or_else(|_| "cluster".to_owned(), |id| id.to_string())
 }
 
 // ---------------------------------------------------------------------------

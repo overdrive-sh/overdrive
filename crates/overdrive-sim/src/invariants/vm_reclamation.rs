@@ -129,6 +129,30 @@ fn supervised_vm_violation(
 // S-VM-88 — VmReclamationConverges (liveness, assert_eventually!)
 // ---------------------------------------------------------------------------
 
+/// `vm-reclamation-converges` on the timeline driver.
+pub(crate) struct VmReclamationScenario;
+
+impl crate::harness::PhasedScenario for VmReclamationScenario {
+    type Phase = crate::harness::OnePhase;
+
+    const INVARIANT: crate::invariants::Invariant =
+        crate::invariants::Invariant::VmReclamationConverges;
+    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
+
+    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
+        "drive"
+    }
+
+    async fn run(
+        _phase: crate::harness::OnePhase,
+        _draw: u64,
+        _clock: &crate::adapters::clock::SimClock,
+    ) -> Result<String, String> {
+        evaluate_vm_reclamation_converges().await.into_outcome()?;
+        Ok("host-state-reclaimed".to_owned())
+    }
+}
+
 /// `brief.md` §105a.11: convergence under an arbitrary mix of allocations.
 ///
 /// Seeding a mix of live, terminal and unknown VM allocations against
@@ -237,11 +261,8 @@ pub async fn evaluate_vm_reclamation_converges() -> InvariantResult {
         Ok(h) => h,
         Err(e) => return fail(NAME, format!("post-convergence observe failed: {e}")),
     };
-    let actual_after = VmReclamationState {
-        allocations: BTreeMap::new(),
-        host: host_after,
-        supervision,
-    };
+    let actual_after =
+        VmReclamationState { allocations: BTreeMap::new(), host: host_after, supervision };
     let second = plan_reclamation(&desired, &actual_after);
     if !second.is_empty() {
         return fail(

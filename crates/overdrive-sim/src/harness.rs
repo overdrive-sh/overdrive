@@ -19,8 +19,18 @@
 
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc, clippy::large_futures)]
 
+use std::marker::PhantomData;
 use std::time::{Duration, Instant};
 
+use crate::adapters::clock::SimClock;
+use crate::invariants::exit_event_observable_outcome::ExitEventScenario;
+use crate::invariants::service_map_hydrator::HydratorScenario;
+use crate::invariants::svid_running_set::SvidRunningSetScenario;
+use crate::invariants::terminal_contention::TerminalContentionScenario;
+use crate::invariants::vm_reclamation::VmReclamationScenario;
+use crate::invariants::workload_gc_absent_intent::{
+    WorkloadGcOrphanScenario, WorkloadGcResubmitScenario,
+};
 use crate::invariants::{Invariant, evaluators};
 use crate::schedule::Body;
 use crate::trace::{EventOrigin, TraceEvent, full_digest, semantic_digest};
@@ -174,6 +184,21 @@ impl Harness {
                 Invariant::SimObservationLwwConverges => {
                     Self::execute(&Self::plan(seed, invariant))?
                 }
+                Invariant::HydratorEventuallyConverges => run_phased::<HydratorScenario>(seed)?,
+                Invariant::ExitEventObservableOutcome => run_phased::<ExitEventScenario>(seed)?,
+                Invariant::TerminalContentionConverges => {
+                    run_phased::<TerminalContentionScenario>(seed)?
+                }
+                Invariant::WorkloadGcOrphanConverges => {
+                    run_phased::<WorkloadGcOrphanScenario>(seed)?
+                }
+                Invariant::WorkloadGcResubmitCreatesFresh => {
+                    run_phased::<WorkloadGcResubmitScenario>(seed)?
+                }
+                Invariant::SvidRunningSetHoldsValidSvid => {
+                    run_phased::<SvidRunningSetScenario>(seed)?
+                }
+                Invariant::VmReclamationConverges => run_phased::<VmReclamationScenario>(seed)?,
                 legacy => Self::run_legacy(legacy, seed)?,
             });
         }
@@ -259,47 +284,14 @@ impl Harness {
                 evaluators::evaluate_workflow_exactly_once_effect_on_resume(seed).await
             }
             Invariant::WriteThroughOrdering => evaluators::evaluate_write_through_ordering().await,
-            // phase-2-xdp-service-map Slice 08 (US-08; ASR-2.2-04). Drives the
-            // typed `ServiceMapHydrator::reconcile` function directly via
-            // `AnyReconciler::ServiceMapHydrator` dispatch; no I/O, no async.
-            Invariant::HydratorEventuallyConverges => {
-                crate::invariants::service_map_hydrator::evaluate_hydrator_eventually_converges()
-            }
-            // fix-exit-observer-running-gate step 01-05 (Solution 4).
-            // Drives the live action_shim + exit_observer + SimDriver
-            // + SimObservationStore wiring end-to-end across two
-            // scenarios (happy path + May-2 degraded escalation) and
-            // asserts the three-outcome disjunction for every
-            // consumed `ExitEvent`. With Solution 1' (oneshot-gated
-            // watcher emission) landed in steps 01-02 / 01-03, this
-            // evaluator does NOT fire under the canonical flow — it
-            // is the load-bearing structural defence against future
-            // regressions.
-            Invariant::ExitEventObservableOutcome => {
-                crate::invariants::exit_event_observable_outcome::evaluate_exit_event_observable_outcome()
-                    .await
-            }
-            // guest-stack-transparent-mtls-intercept BTR-1 — drive the real
-            // StopAllocation + exit-observer contention schedule and require
-            // one actual equal-timestamp LWW loss followed by one successful
-            // fresh-read rebase, with terminal occurrence/event and cleanup
-            // semantics pinned at the driven ports.
-            Invariant::TerminalContentionConverges => {
-                crate::invariants::terminal_contention::evaluate(seed).await
-            }
-            // workload-gc-absent-stale-allocs step 01-03. Two scenarios
-            // drive end-to-end through SimIntentStore +
-            // SimObservationStore + WorkloadLifecycle runtime stack;
-            // assertions land at the
-            // `ObservationStore::alloc_status_rows()` driven port
-            // boundary. Closes #148 AC §1.3.
-            Invariant::WorkloadGcOrphanConverges => {
-                crate::invariants::workload_gc_absent_intent::evaluate_orphan_workload_converges_to_terminal_gc()
-                    .await
-            }
-            Invariant::WorkloadGcResubmitCreatesFresh => {
-                crate::invariants::workload_gc_absent_intent::evaluate_resubmit_after_gc_creates_fresh_alloc()
-                    .await
+            Invariant::HydratorEventuallyConverges
+            | Invariant::ExitEventObservableOutcome
+            | Invariant::TerminalContentionConverges
+            | Invariant::WorkloadGcOrphanConverges
+            | Invariant::WorkloadGcResubmitCreatesFresh
+            | Invariant::SvidRunningSetHoldsValidSvid
+            | Invariant::VmReclamationConverges => {
+                unreachable!("{invariant} runs on the timeline driver")
             }
             // workflow-result-error-model step 04-02 (ADR-0065 §D4) — the DST
             // counterpart to NEW-5 (`workflow_budget_exhaustion_mints_terminal`).
@@ -324,24 +316,6 @@ impl Harness {
             // `max_duration` elapsed-window gate. Authored GREEN directly.
             Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
                 evaluators::evaluate_workflow_per_step_retry_policy_governs_redrive(seed).await
-            }
-            // workload-identity-manager step 01-07 (Slice 01 CAPSTONE;
-            // ADR-0067 D9, O1 / K1) — the North-Star held-SVID convergence
-            // invariant. Drives the REAL svid-lifecycle convergence loop (the
-            // pure `SvidLifecycle` reconciler + the `issue_svid` / `drop_svid`
-            // action-shim executors over `SimCa` + `SimObservationStore` +
-            // `IdentityMgr`) through allocations churning Running↔Stopped and
-            // asserts the held `BTreeMap` converges against the running set.
-            // The evaluator body lives in
-            // `crate::invariants::svid_running_set`; its teeth (a broken
-            // executor fails the relation) + twin-run determinism are
-            // exercised by the acceptance test at
-            // `crates/overdrive-sim/tests/acceptance/identity_read_equivalence.rs`.
-            Invariant::SvidRunningSetHoldsValidSvid => {
-                crate::invariants::svid_running_set::evaluate_running_set_holds_valid_svid().await
-            }
-            Invariant::VmReclamationConverges => {
-                crate::invariants::vm_reclamation::evaluate_vm_reclamation_converges().await
             }
             // public-ingress-gateway (ADR-0222).
             Invariant::GatewayApplicationGenerationLifecycleIsSafe => {
@@ -554,6 +528,184 @@ async fn advance_clocks<W: TimelineWorld>(world: &mut W, delta: Duration) {
     tokio::time::advance(delta).await;
     world.advance(delta).await;
     settle().await;
+}
+
+// ---------------------------------------------------------------------------
+// Phased scenarios: a few named workload phases on the timeline
+// ---------------------------------------------------------------------------
+
+/// The one workload phase of a scenario that drives a single production-path run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum OnePhase {
+    /// Drive the scenario once.
+    Drive,
+}
+
+/// A scenario whose workload is a short list of named phases (feature-delta § "Timeline driver"):
+/// the planner places one `run` row per phase and the `heal` row ends the fault phase.
+pub(crate) trait PhasedScenario: Send + Sync + 'static {
+    /// The scenario's closed set of workload phases.
+    type Phase: Copy + Send + Sync + 'static;
+
+    /// The scenario's catalogue entry.
+    const INVARIANT: Invariant;
+    /// The phases, in plan order.
+    const PHASES: &'static [Self::Phase];
+
+    /// The row's op name.
+    fn phase_name(phase: Self::Phase) -> &'static str;
+
+    /// Run one phase against the world's logical `clock`. `draw` is the scenario's `workload`
+    /// stream draw. Returns the deterministic outcome detail the trace records.
+    fn run(
+        phase: Self::Phase,
+        draw: u64,
+        clock: &SimClock,
+    ) -> impl Future<Output = Result<String, String>> + Send;
+}
+
+/// A row of a phased scenario: one `run` of a phase at an offset, or the `heal` row.
+pub(crate) enum PhaseRow<P> {
+    /// Run a workload phase.
+    Run {
+        /// Logical offset, whole milliseconds.
+        at_ms: u64,
+        /// The phase.
+        phase: P,
+    },
+    /// The fault phase ends.
+    Heal {
+        /// Logical offset, whole milliseconds.
+        at_ms: u64,
+    },
+}
+
+/// Logical spacing of a phase's slot; the planner draws the offset within the slot.
+const PHASE_SLOT_MS: u64 = 100;
+
+/// A phased scenario's plan: the run-time draws and the rows. Pure function of the seed
+/// (ADR-0392): offsets and the runtime seed from `schedule`, the scenario draw from `workload`.
+struct PhasePlan<P> {
+    runtime_rng_seed: u64,
+    draw: u64,
+    rows: Vec<PhaseRow<P>>,
+}
+
+fn plan_phases<S: PhasedScenario>(seed: crate::RootSeed) -> PhasePlan<S::Phase> {
+    use rand::{Rng as _, RngCore as _};
+
+    use crate::seed::StreamKind;
+
+    let mut schedule = seed.stream(S::INVARIANT, StreamKind::Schedule);
+    let mut workload = seed.stream(S::INVARIANT, StreamKind::Workload);
+    let runtime_rng_seed = schedule.next_u64();
+    let draw = workload.next_u64();
+    let mut rows: Vec<PhaseRow<S::Phase>> = (0_u64..)
+        .zip(S::PHASES)
+        .map(|(slot, phase)| PhaseRow::Run {
+            at_ms: slot * PHASE_SLOT_MS + schedule.gen_range(0..PHASE_SLOT_MS),
+            phase: *phase,
+        })
+        .collect();
+    let heal_at_ms =
+        u64::try_from(S::PHASES.len()).unwrap_or(u64::MAX).saturating_mul(PHASE_SLOT_MS);
+    rows.push(PhaseRow::Heal { at_ms: heal_at_ms });
+    PhasePlan { runtime_rng_seed, draw, rows }
+}
+
+/// Plan and execute a phased scenario on a paused runtime seeded from its plan.
+fn run_phased<S: PhasedScenario>(seed: crate::RootSeed) -> Result<InvariantResult, HarnessError> {
+    let plan = plan_phases::<S>(seed);
+    let runtime = paused_runtime(plan.runtime_rng_seed)?;
+    let mut world = PhasedWorld::<S>::new(plan.draw);
+    Ok(runtime.block_on(drive(S::INVARIANT.as_canonical(), &mut world, &plan.rows)))
+}
+
+/// The world of a phased scenario: its logical clock and the phases that have completed.
+struct PhasedWorld<S> {
+    clock: SimClock,
+    draw: u64,
+    completed: Vec<&'static str>,
+    scenario: PhantomData<fn() -> S>,
+}
+
+impl<S: PhasedScenario> PhasedWorld<S> {
+    fn new(draw: u64) -> Self {
+        Self { clock: SimClock::new(), draw, completed: Vec::new(), scenario: PhantomData }
+    }
+}
+
+impl<S: PhasedScenario> TimelineWorld for PhasedWorld<S> {
+    type Row = PhaseRow<S::Phase>;
+
+    const HOST: &'static str = "cluster";
+    const HEAL_TICK: Duration = Duration::from_millis(100);
+    const LIVENESS_BOUND_TICKS: u64 = 1;
+
+    fn at_ms(row: &Self::Row) -> u64 {
+        match row {
+            PhaseRow::Run { at_ms, .. } | PhaseRow::Heal { at_ms } => *at_ms,
+        }
+    }
+
+    fn op(row: &Self::Row) -> &'static str {
+        match row {
+            PhaseRow::Run { phase, .. } => S::phase_name(*phase),
+            PhaseRow::Heal { .. } => "heal",
+        }
+    }
+
+    async fn advance(&mut self, delta: Duration) {
+        self.clock.tick(delta);
+    }
+
+    async fn apply(&mut self, row: &Self::Row, trace: &mut Trace) -> Result<(), Violation> {
+        match row {
+            PhaseRow::Heal { .. } => {
+                trace.scenario("heal", "faults-cleared=0");
+                Ok(())
+            }
+            PhaseRow::Run { phase, .. } => {
+                let name = S::phase_name(*phase);
+                let detail = S::run(*phase, self.draw, &self.clock)
+                    .await
+                    .map_err(|cause| Violation { host: Self::HOST.to_owned(), cause })?;
+                trace.scenario("phase", format!("{name} {detail}"));
+                self.completed.push(name);
+                Ok(())
+            }
+        }
+    }
+
+    fn safety(&self) -> Result<(), Violation> {
+        Ok(())
+    }
+
+    fn liveness(&self) -> Result<(), Violation> {
+        if self.completed.len() == S::PHASES.len() {
+            return Ok(());
+        }
+        Err(Violation {
+            host: Self::HOST.to_owned(),
+            cause: format!("{} of {} phases ran", self.completed.len(), S::PHASES.len()),
+        })
+    }
+
+    fn final_state(&self) -> String {
+        format!("completed={}", self.completed.join(","))
+    }
+}
+
+impl InvariantResult {
+    /// The scenario's verdict as a phase outcome: `Ok` on a pass, the cause on a failure.
+    pub(crate) fn into_outcome(self) -> Result<(), String> {
+        match self.status {
+            InvariantStatus::Pass => Ok(()),
+            InvariantStatus::Fail => {
+                Err(self.cause.unwrap_or_else(|| "invariant evaluator reported failure".to_owned()))
+            }
+        }
+    }
 }
 
 /// A failed result for a world that could not be built.

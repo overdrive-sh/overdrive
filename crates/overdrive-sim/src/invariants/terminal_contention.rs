@@ -717,6 +717,31 @@ pub async fn evaluate(seed: u64) -> InvariantResult {
     pass()
 }
 
+/// `terminal-contention-converges` on the timeline driver: one production stop/exit contention run
+/// seeded from the scenario's `workload` draw.
+pub(crate) struct TerminalContentionScenario;
+
+impl crate::harness::PhasedScenario for TerminalContentionScenario {
+    type Phase = crate::harness::OnePhase;
+
+    const INVARIANT: crate::invariants::Invariant =
+        crate::invariants::Invariant::TerminalContentionConverges;
+    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
+
+    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
+        "drive"
+    }
+
+    async fn run(
+        _phase: crate::harness::OnePhase,
+        draw: u64,
+        _clock: &crate::adapters::clock::SimClock,
+    ) -> Result<String, String> {
+        Box::pin(evaluate(draw)).await.into_outcome()?;
+        Ok("lww-loss-rebased".to_owned())
+    }
+}
+
 fn pass() -> InvariantResult {
     InvariantResult {
         name: NAME.to_owned(),

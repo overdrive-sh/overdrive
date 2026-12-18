@@ -61,6 +61,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use overdrive_core::traits::clock::Clock as _;
+
 use overdrive_control_plane::identity_mgr::IdentityMgr;
 use overdrive_control_plane::reconciler_runtime::{ReconcilerRuntime, run_convergence_tick};
 use overdrive_control_plane::{AppState, noop_heartbeat, svid_lifecycle};
@@ -484,7 +486,7 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
     )
     .map_err(|e| format!("reconciler name: {e:?}"))?;
 
-    let start = Instant::now();
+    let start = sim_clock.now();
     let deadline = start + Duration::from_secs(120);
 
     Ok(Harness {
@@ -496,6 +498,30 @@ async fn build_harness(tmp: &TempDir) -> Result<Harness, String> {
         next_tick: std::sync::atomic::AtomicU64::new(0),
         sim_clock,
     })
+}
+
+/// `svid-running-set-holds-valid-svid` on the timeline driver.
+pub(crate) struct SvidRunningSetScenario;
+
+impl crate::harness::PhasedScenario for SvidRunningSetScenario {
+    type Phase = crate::harness::OnePhase;
+
+    const INVARIANT: crate::invariants::Invariant =
+        crate::invariants::Invariant::SvidRunningSetHoldsValidSvid;
+    const PHASES: &'static [crate::harness::OnePhase] = &[crate::harness::OnePhase::Drive];
+
+    fn phase_name(_phase: crate::harness::OnePhase) -> &'static str {
+        "drive"
+    }
+
+    async fn run(
+        _phase: crate::harness::OnePhase,
+        _draw: u64,
+        _clock: &crate::adapters::clock::SimClock,
+    ) -> Result<String, String> {
+        evaluate_running_set_holds_valid_svid().await.into_outcome()?;
+        Ok("held-matches-running-set".to_owned())
+    }
 }
 
 // ---------------------------------------------------------------------------
