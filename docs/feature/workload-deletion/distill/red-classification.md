@@ -230,3 +230,32 @@ Outcome of the ten `quint_wd` tests (three consecutive full runs, stable, 10/10 
 | randomized (seed 1) | `[run randomized] step 12 WlPlace: the step did not settle within the settle bound: the loop places an allocation within 600 ticks`, after Create, CpCrash, Boot, Stop, Restart, CpCrash, Boot (the spec change moved the seed's trace; the old text was the generic comparison failure). Not traced to a cause; it follows a stop then a restart across two boots with no allocation ever placed, so a production defect in the restart path is possible | not attributed |
 
 No pending marker was removed: every test still fails, so none activated. No marker moved other than these.
+
+## Gate the reconciler wake in the driver (02-08, user-approved option a, 2026-12-18)
+
+The delete route now enqueues the workload-lifecycle evaluation after its commit (b6c946d05), so during `DeleteSupersede` production also ran the reconciler: it ended the allocation and completed the deletion, which the model takes as the later separate steps `WlEnd` and `TickComplete`. The driver now holds each effect of that evaluation at a driven port until the step that owns it, the way it already held a launch's `Pending` row, a backend row write and a dataplane update. No production code changed and no production API was added.
+
+Gating mechanism (`crates/overdrive-control-plane/src/quint_workload_deletion.rs`):
+
+- `WlEnd`: `RecordingDriver::stop` (the `Driver` decorator over the production `VmDriver`) waits on the `end` gate. The loop's evaluation parks in its dispatch, which also keeps its target busy so no second evaluation of the workload runs ahead.
+- `TickComplete`: `ScriptedStore::txn` (the scripted intent-store port) waits on the `complete` gate for the one transaction that deletes the workload's declaration key, which only the completion executor commits.
+- Both gates are `LoopGate`s in `Gates`, opened by `Gates::owned_by` only while the driver ticks for `WlEnd` / `TickComplete`, and open during a boot like the others. `HydratorPurge` now opens the dataplane gate (the purge is an `update_service`).
+- `SUPERSEDE_PUMPS` is removed. `DeleteSupersede` waits on its own effect instead: the lane's supersession abandons a launch in flight at its next step boundary after the handler has answered, so the step settles when no allocation is left `Pending`. A launch that production does not abandon (parked inside `Vmm::create`) now fails the step with the text below instead of the weak comparison text.
+- `GatedObs::write` gates a backend row write only when it changes whether the service has a backend (`ServiceSync`). A rewrite of the same membership is no model step, and parking it held the target of the workload: the Service's other reconciler (`service-lifecycle`, admitted first) sat on the backend gate while `workload-lifecycle` for the same target was never admitted.
+
+Outcome (four consecutive full `quint_wd` runs, deterministic; the 4th run flaked once on `delete_during_launch_supersedes` before the `DeleteSupersede` settle was added, which is the race the pumps used to cover):
+
+| Run | Outcome | Activator |
+|---|---|---|
+| delete_volume_less_job, redeploy_refused_then_fresh, stop_racing_delete_conflicts | pass end to end; marker removed | none |
+| delete_service_with_volume | step 17 `TickEvict`: "the listener facts are evicted within 600 ticks". `ServiceSync` and `HydratorPurge` already match; nothing evicts the listener facts | 05-02 |
+| release_failure_retried_until_free | step 15 `TickEvict`, same text | 05-02 (then 06-01, 06-02) |
+| volume_held_by_draining_vmm_waits | step 13 `ReclaimBegin`: "the planner emits the reclaim and it parks after Begun within 600 ticks" | 04-06 |
+| delete_during_launch_supersedes | step 12 `ReclaimBegin`, same text (the supersession now matches the model) | 04-06 (the reclaim); 07-01 for the rest of its launch cases |
+| present_inactive_volume_reclaimed | step 8 `DeleteSupersede`: "an in-flight launch is abandoned (no allocation is left Pending)" (was the weak "State invariant failed") | 07-01 |
+| crash_at_each_stage_resumes | unchanged: step 15 `ServiceSync` "the backend row's membership changes within 600 ticks" | 05-01 |
+| randomized (seed 1) | step 146 `DeleteSupersede`, same text as `present_inactive_volume_reclaimed` | 07-01 |
+
+`randomized` diagnosis. The earlier text (`step 12 WlPlace ... the loop places an allocation within 600 ticks`, after Create, CpCrash, Boot, Stop, Restart, CpCrash, Boot) was a driver gap, not a production defect. Evidence: with the process log on, the second and third boots admitted `service-lifecycle` for `workload/wd-w` and never `workload-lifecycle` (head Declared, no `/stop`, generation 1, no rows). The loop admits one evaluation per target at a time; `service-lifecycle` is admitted first (the spec is a Service) and its empty backend row write sat on the closed backend gate, so `workload-lifecycle` for the same target was never admitted. After the backend gate admitted only membership-changing writes, that trace passes and the seed's first failing trace is a delete during a launch parked in `Vmm::create`, which is the 07-01 launch supersession (same divergence as `present_inactive_volume_reclaimed`: model row ended, production row `Pending`).
+
+`workload_deletion` subset on metal: 71 of 71. One earlier run of the subset failed `an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workload` ("the restart budget is exhausted before the delete"); it passed in isolation twice and in the next subset run, and no file it uses changed (a load-dependent flake of the integration test, not traced).

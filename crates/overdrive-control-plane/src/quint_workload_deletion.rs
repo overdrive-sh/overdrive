@@ -189,9 +189,6 @@ const MODULE: &str = "workload_deletion";
 /// The conformance main's allocation indices (`NA`).
 const NA: i64 = 4;
 
-/// Real pauses (no injected time) after a delete supersession answers, for its asynchronous
-/// effects to land before the step is projected.
-const SUPERSEDE_PUMPS: usize = 50;
 /// The one workload of the model.
 const WORKLOAD: &str = "wd-w";
 /// The convergence tick cadence the injected clock is advanced by.
@@ -281,15 +278,19 @@ struct ScriptedStore {
     parked_post: Mutex<Vec<Arc<Park>>>,
     fail_deletes: AtomicBool,
     failed_deletes: AtomicUsize,
+    /// Holds the transaction that completes a deletion (the one that removes the declaration)
+    /// until the driver takes `TickComplete`.
+    complete: Arc<LoopGate>,
     /// Raised when the process holding this store dies: a request parked at the port goes with
     /// the process, so it never reaches the inner store and lets its handles go.
     dead: AtomicBool,
 }
 
 impl ScriptedStore {
-    fn over(inner: Arc<dyn IntentStore>) -> Self {
+    fn over(inner: Arc<dyn IntentStore>, complete: Arc<LoopGate>) -> Self {
         Self {
             inner,
+            complete,
             arm_park: AtomicBool::new(false),
             parked: Mutex::new(Vec::new()),
             arm_post: AtomicBool::new(false),
@@ -355,6 +356,13 @@ impl IntentStore for ScriptedStore {
     }
 
     async fn txn(&self, ops: Vec<TxnOp>) -> std::result::Result<TxnOutcome, IntentStoreError> {
+        let declaration = IntentKey::for_workload(&workload_id());
+        if ops
+            .iter()
+            .any(|op| matches!(op, TxnOp::Delete { key } if key.as_ref() == declaration.as_bytes()))
+        {
+            self.complete.pass().await;
+        }
         for op in &ops {
             if let TxnOp::Delete { key } = op
                 && self.refuses(key)
@@ -477,6 +485,8 @@ struct RecordingDriver {
     /// as one step, so nothing of the launch beyond its `Pending` row is visible before it.
     hold_start: AtomicBool,
     start_gate: CreateGate,
+    /// `stop` ends the allocation: it waits for the driver's `WlEnd`.
+    end: Arc<LoopGate>,
 }
 
 #[async_trait]
@@ -508,6 +518,7 @@ impl ProductionDriver for RecordingDriver {
     }
 
     async fn stop(&self, handle: &AllocationHandle) -> std::result::Result<(), DriverError> {
+        self.end.pass().await;
         self.inner.stop(handle).await
     }
 
@@ -693,15 +704,22 @@ impl LoopGate {
     }
 }
 
-/// The three effect gates and the spec step that opens each.
+/// The effect gates and the spec step that opens each. The delete route (like stop and restart)
+/// enqueues the reconciler's evaluation as soon as its commit returns, so the evaluation runs
+/// ahead of the spec's separate steps; the effects of the teardown wait here for the step that
+/// owns each, which maps each model action to one owner call.
 #[derive(Clone, Default)]
 struct Gates {
     /// A launch's `Pending` row (`WlPlace`).
     place: Arc<LoopGate>,
     /// The Service's backend row write (`ServiceSync`).
     backends: Arc<LoopGate>,
-    /// The dataplane's `update_service`, program (`HydratorProgram`).
+    /// The dataplane's `update_service`: program (`HydratorProgram`) and purge (`HydratorPurge`).
     dataplane: Arc<LoopGate>,
+    /// The driver's `stop` of an allocation (`WlEnd`).
+    end: Arc<LoopGate>,
+    /// The transaction completing a deletion (`TickComplete`).
+    complete: Arc<LoopGate>,
 }
 
 impl Gates {
@@ -709,7 +727,9 @@ impl Gates {
         match action {
             "WlPlace" => Some(&self.place),
             "ServiceSync" => Some(&self.backends),
-            "HydratorProgram" => Some(&self.dataplane),
+            "HydratorProgram" | "HydratorPurge" => Some(&self.dataplane),
+            "WlEnd" => Some(&self.end),
+            "TickComplete" => Some(&self.complete),
             _ => None,
         }
     }
@@ -718,6 +738,8 @@ impl Gates {
         self.place.set(open);
         self.backends.set(open);
         self.dataplane.set(open);
+        self.end.set(open);
+        self.complete.set(open);
     }
 }
 
@@ -732,8 +754,21 @@ struct GatedObs {
 #[async_trait]
 impl ObservationStore for GatedObs {
     async fn write(&self, row: ObservationWrite) -> std::result::Result<(), ObservationStoreError> {
-        if matches!(row, ObservationWrite::ServiceBackend(_)) {
-            self.gates.backends.pass().await;
+        // Only a write that changes whether the service has a backend is the spec's
+        // `ServiceSync`; a rewrite of the same membership is no step of the model, and must
+        // not park its evaluation (a parked evaluation holds its target, so the workload's
+        // other reconcilers would wait behind it).
+        if let ObservationWrite::ServiceBackend(backend_row) = &row {
+            let held = self
+                .inner
+                .service_backends_rows(&backend_row.service_id)
+                .await?
+                .iter()
+                .any(|stored| !stored.backends.is_empty());
+            let will_hold = !backend_row.backends.is_empty();
+            if held != will_hold {
+                self.gates.backends.pass().await;
+            }
         }
         self.inner.write(row).await
     }
@@ -1329,7 +1364,10 @@ impl WdDriver {
             // supplies `LvmVolumePoolProbe`; the hand-built `VmDriver` below is over the same
             // `SimVolumeBacking`.
             boot.volume_pool = Arc::new(SimVolumePoolProbe::composed(node.backing.clone()));
-            let intent = Arc::new(ScriptedStore::over(Arc::clone(boot.stores.intent.store())));
+            let intent = Arc::new(ScriptedStore::over(
+                Arc::clone(boot.stores.intent.store()),
+                Arc::clone(&gates.complete),
+            ));
             let intent_path = boot.stores.intent.path().to_path_buf();
             boot.stores.intent = IntentStoreAdapter::new(
                 Arc::clone(&intent) as Arc<dyn IntentStore>,
@@ -1398,6 +1436,7 @@ impl WdDriver {
                 launches: Mutex::new(BTreeMap::new()),
                 hold_start: AtomicBool::new(false),
                 start_gate: CreateGate::default(),
+                end: Arc::clone(&gates.end),
             });
             let operator_config_dir = config.operator_config_dir.clone();
             let server = run_server_with_obs_and_driver(
@@ -1631,12 +1670,20 @@ impl WdDriver {
             .ok_or_else(|| not_enabled("DeleteSupersede", "the delete has not committed"))?;
         post.release();
         let reply = self.join("DeleteSupersede", held.reply)?;
-        // Production's reaction to the supersession reaches the observation store through the
-        // exit observer after the handler has answered, with no injected tick: let it land before
-        // the step is projected, so the projection never races it.
-        for _ in 0..SUPERSEDE_PUMPS {
-            self.pump();
-        }
+        // The handler's wake enqueues the reconciler's evaluation. Its effects (ending the
+        // allocation, completing the deletion) wait at their gates for the steps that own them
+        // (`WlEnd`, `TickComplete`), so nothing of it lands before this step is projected.
+        // The lane's supersession is the one effect of this step itself: a launch in flight
+        // abandons at its next step boundary, which production reaches after the handler has
+        // answered, so the step ends when no allocation is left `Pending`.
+        self.settle(
+            "an in-flight launch is abandoned (no allocation is left Pending)",
+            |driver| {
+                driver
+                    .rows("DeleteSupersede")
+                    .is_ok_and(|rows| rows.iter().all(|row| row.state != AllocState::Pending))
+            },
+        )?;
         if reply.ok() && reply.body.contains("accepted") {
             Ok(())
         } else {
@@ -2433,7 +2480,6 @@ impl State<WdDriver> for WdState {
     test = "delete_volume_less_job",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_volume_less_job() -> impl Driver {
     WdDriver::for_run("delete_volume_less_job")
 }
@@ -2447,7 +2493,9 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     test = "delete_service_with_volume",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "[run delete_service_with_volume] step 17 TickEvict: the step did not settle within the settle bound: TickEvict: the listener facts are evicted within 600 ticks"
+)]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
 }
@@ -2461,7 +2509,9 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     test = "delete_during_launch_supersedes",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "[run delete_during_launch_supersedes] step 12 ReclaimBegin: the step did not settle within the settle bound: ReclaimBegin: the planner emits the reclaim and it parks after Begun within 600 ticks"
+)]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
 }
@@ -2490,7 +2540,6 @@ fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     test = "redeploy_refused_then_fresh",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     WdDriver::for_run("redeploy_refused_then_fresh")
 }
@@ -2504,7 +2553,9 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     test = "release_failure_retried_until_free",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "[run release_failure_retried_until_free] step 15 TickEvict: the step did not settle within the settle bound: TickEvict: the listener facts are evicted within 600 ticks"
+)]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
 }
@@ -2517,7 +2568,6 @@ fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     test = "stop_racing_delete_conflicts",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     WdDriver::for_run("stop_racing_delete_conflicts")
 }
@@ -2530,7 +2580,9 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     test = "present_inactive_volume_reclaimed",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "[run present_inactive_volume_reclaimed] step 8 DeleteSupersede: the step did not settle within the settle bound: an in-flight launch is abandoned (no allocation is left Pending)"
+)]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
 }
@@ -2543,7 +2595,9 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     test = "volume_held_by_draining_vmm_waits",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
+#[should_panic(
+    expected = "[run volume_held_by_draining_vmm_waits] step 13 ReclaimBegin: the step did not settle within the settle bound: ReclaimBegin: the planner emits the reclaim and it parks after Begun within 600 ticks"
+)]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
 }
@@ -2556,7 +2610,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     seed = "1"
 )]
 #[should_panic(
-    expected = "[run randomized] step 12 WlPlace: the step did not settle within the settle bound: the loop places an allocation within 600 ticks"
+    expected = "[run randomized] step 146 DeleteSupersede: the step did not settle within the settle bound: an in-flight launch is abandoned (no allocation is left Pending)"
 )]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
