@@ -109,8 +109,9 @@ async fn a_node_shutdown_during_a_hung_guest_activation_completes_cleanly() {
     let fixture = VmFixture::provision(&overdrive_testing::vm_fixture::default_staging_root())
         .expect("fixture");
     let node = node_with_a_waiting_activation("hung-shutdown", &fixture).await;
-    let ended = tokio::time::timeout_at(node.waiting_since + SUPERSEDED_WITHIN, node.serve.shutdown())
-        .await;
+    let ended =
+        tokio::time::timeout_at(node.waiting_since + SUPERSEDED_WITHIN, node.serve.shutdown())
+            .await;
     let shutdown = ended.unwrap_or_else(|_| {
         panic!(
             "the node's shutdown did not supersede the waiting activation within \
