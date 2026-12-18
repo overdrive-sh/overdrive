@@ -1094,6 +1094,60 @@ Rules:
   gate flags your code, the fix is a new method on the trait, not a
   bypass.
 
+### Real I/O is allowed in DST when it cannot change a seeded outcome
+
+DST requires that one seed always produces the same trajectory. It does not
+require that a scenario avoid real I/O. A scenario may use real I/O (files,
+a real `redb` store, a real kernel object) whenever that I/O cannot change
+the outcome of a seeded run. "No real I/O" is not a DST rule. Do not write it
+into a design or a review finding, and do not add a sim port or a production
+abstraction to remove I/O that already meets the test below.
+
+**The test.** For each real I/O a scenario performs, ask: can the order,
+timing or result of this operation differ between two runs of the same seed,
+in a way the scenario observes? If not, the I/O is allowed. If it can, the
+I/O moves behind an injected port, or the scenario is restructured so the
+difference cannot reach what it observes.
+
+I/O fails the test in these cases:
+
+- **Wall-clock or OS entropy** enters the scenario (`Instant::now()`,
+  `SystemTime::now()`, `OsEntropy`). It differs every run.
+- **A timeout or a timer races I/O whose completion the runtime cannot see.**
+  On a paused clock the runtime advances to the next timer when it believes
+  no task can make progress. A timeout wrapped around real blocking I/O then
+  fires immediately: the verdict is wrong, not merely divergent.
+- **Several real operations complete in an order the seed does not control,**
+  and the scenario observes that order. Examples: concurrent completions on
+  a multi-thread blocking pool, or a directory listing in filesystem order.
+- **Run-specific values** reach a trace or an assertion: temporary directory
+  names, process ids, ports chosen by the OS.
+
+I/O passes the test when the runtime observes its completion and the result
+is the same every run. Blocking-pool work (`spawn_blocking`, `tokio::fs`) is
+the common case: an in-flight blocking task holds the paused clock, so it
+completes before time moves. Keep such I/O deterministic by running one
+blocking thread where completion order is observable, by keeping
+run-specific values out of traces, and by sorting anything listed before it
+is traced.
+
+**Decide the doubtful cases by evidence, never by category.** Whether a
+given mechanism (for example a loopback socket) can race the clock is a
+property of the kernel and the runtime. Settle it by reading the code path in
+`vendors/linux` and the runtime source, and by a twin-check spike (the same
+seed run many times, mismatches counted). Do not settle it by asserting that
+"real sockets" or "real files" are nondeterministic.
+
+**Symptoms during review:**
+
+- a design or finding that cites "no real I/O" as a DST rule;
+- a new port, sim adapter or production abstraction whose only purpose is to
+  remove I/O that cannot change a seeded outcome;
+- a real-I/O scenario rejected without naming which of the failure cases
+  above applies;
+- the opposite error: a timeout around real blocking I/O on a paused clock,
+  or a temporary path in a trace, accepted because "real I/O is allowed".
+
 ### What to write as DST
 
 Every control-plane behaviour whose correctness depends on ordering, timing,
