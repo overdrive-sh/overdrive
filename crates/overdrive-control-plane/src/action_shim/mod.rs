@@ -1550,7 +1550,7 @@ async fn activate_guest_network(
     };
     let deadline_at = clock.now() + VM_BOOT_DEADLINE;
     let Some(claim) = guest_network_exec.claim_release().await else {
-        return Ok(withhold_at_fail_stop(plan));
+        return Ok(withhold_activation(plan, "fail_stop", ActivationOutcome::FailStopped));
     };
     let mut activation = guest_provisioner.activate(plan).await;
     drop(claim);
@@ -1574,7 +1574,7 @@ async fn activate_guest_network(
         tokio::select! {
             biased;
             () = supersession.superseded() => {
-                return Ok(withdrawn(plan));
+                return Ok(withhold_activation(plan, "superseded", ActivationOutcome::Withdrawn));
             }
             () = driver.await_end_observed(handle) => {
                 return Err(vmm_exited(plan));
@@ -1595,7 +1595,7 @@ async fn activate_guest_network(
             () = guest_provisioner.await_activation_ready(plan) => {}
         }
         let Some(claim) = guest_network_exec.claim_release().await else {
-            return Ok(withhold_at_fail_stop(plan));
+            return Ok(withhold_activation(plan, "fail_stop", ActivationOutcome::FailStopped));
         };
         activation = guest_provisioner.activate(plan).await;
         drop(claim);
@@ -1606,23 +1606,18 @@ fn vmm_exited(plan: &crate::guest_network::GuestNetworkPlan) -> ShimError {
     ShimError::GuestActivation(GuestActivationFailure::VmmExited { alloc: plan.alloc().clone() })
 }
 
-fn withdrawn(plan: &crate::guest_network::GuestNetworkPlan) -> ActivationOutcome {
-    tracing::info!(
-        name: "guest_network.activation_withdrawn",
-        alloc = %plan.alloc(),
-        "guest network activation withdrawn: the launch was superseded"
-    );
-    ActivationOutcome::Withdrawn
-}
-
-fn withhold_at_fail_stop(plan: &crate::guest_network::GuestNetworkPlan) -> ActivationOutcome {
+fn withhold_activation(
+    plan: &crate::guest_network::GuestNetworkPlan,
+    reason: &'static str,
+    outcome: ActivationOutcome,
+) -> ActivationOutcome {
     tracing::info!(
         name: "guest_network.activation_withheld",
         alloc = %plan.alloc(),
-        reason = "fail_stop",
-        "guest network activation and EXEC are withheld at fail-stop"
+        reason,
+        "guest network activation and EXEC are withheld"
     );
-    ActivationOutcome::FailStopped
+    outcome
 }
 
 async fn teardown_for_dispatch(
