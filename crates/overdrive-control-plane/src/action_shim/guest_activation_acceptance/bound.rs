@@ -330,6 +330,17 @@ async fn a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once() {
     assert_eq!(fx.clock.now(), before, "the end was observed, not timed out");
     assert_failed_at_activation(&fx, &alloc_id(name)).await;
     assert!(fx.driver.exec_released().is_empty(), "EXEC is never released after a VMM end");
+    assert!(fx.driver.stopped.lock().contains(&alloc_id(name)), "the VM is stopped");
+    let row = row_of(&fx, &alloc_id(name)).await.unwrap_or_else(|| panic!("{name} has no row"));
+    assert!(
+        matches!(
+            &row.reason,
+            Some(TransitionReason::WorkloadNetnsProvisionFailed { detail, .. })
+                if detail.contains("because its VMM ended")
+        ),
+        "the failure names the VMM end as its cause: {:?}",
+        row.reason
+    );
 }
 
 // ---------------------------------------------------------------------------
