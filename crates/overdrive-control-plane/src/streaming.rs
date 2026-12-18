@@ -1139,11 +1139,11 @@ fn emit_service_line(event: &ServiceSubmitEvent) -> std::io::Result<Bytes> {
 /// `current_alloc` owns the attempt-selection rule. Restartable probe stops and
 /// terminals without a Service wire projection remain non-verdicts.
 fn service_event_from_rows(
+    head: &WorkloadHead,
     workload_id: &WorkloadId,
     rows: &[AllocStatusRow],
 ) -> Option<ServiceSubmitEvent> {
-    let workload_rows: Vec<&AllocStatusRow> =
-        rows.iter().filter(|row| &row.workload_id == workload_id).collect();
+    let workload_rows = in_scope_alloc_rows(head, workload_id, rows);
     let row = current_alloc(&workload_rows)?;
     let terminal = row.terminal.as_ref()?;
     service_event_from_terminal(row.alloc_id.as_str(), terminal, row.detail.clone(), None)
@@ -1163,7 +1163,10 @@ fn service_event_from_rows(
 ///
 /// - **Preconditions**: `state.lifecycle_events` and `state.clock` are
 ///   wired; `accepted` is the synchronous Accepted built by
-///   [`build_service_accepted`].
+///   [`build_service_accepted`]; `head` is the workload head the request
+///   answers for (the one its create committed, or the declared head an
+///   `Unchanged` answer read), whose allocation floor scopes every row the
+///   stream reads.
 /// - **Postconditions**: on a successful stream, it emits `Accepted` first,
 ///   then exactly ONE terminal variant
 ///   (`Stable` / `Failed` / `Stopped`) before closing. An observation read
@@ -1189,6 +1192,7 @@ fn service_event_from_rows(
 pub fn build_service_stream(
     state: AppState,
     workload_id: WorkloadId,
+    head: WorkloadHead,
     accepted: ServiceSubmitEvent,
     progress_deadline: Duration,
 ) -> impl Stream<Item = Result<Bytes, ServiceStreamError>> + Send + 'static {
@@ -1219,7 +1223,7 @@ pub fn build_service_stream(
                 return;
             }
         };
-        if let Some(wire) = service_event_from_rows(&workload_id, &rows) {
+        if let Some(wire) = service_event_from_rows(&head, &workload_id, &rows) {
             match emit_service_line(&wire) {
                 Ok(line) => yield Ok(line),
                 Err(source) => yield Err(ServiceStreamError::LineEmission { source }),
@@ -1302,7 +1306,7 @@ pub fn build_service_stream(
                                     return;
                                 }
                             };
-                            if let Some(wire) = service_event_from_rows(&workload_id, &rows) {
+                            if let Some(wire) = service_event_from_rows(&head, &workload_id, &rows) {
                                 match emit_service_line(&wire) {
                                     Ok(line) => yield Ok(line),
                                     Err(source) => yield Err(ServiceStreamError::LineEmission { source }),

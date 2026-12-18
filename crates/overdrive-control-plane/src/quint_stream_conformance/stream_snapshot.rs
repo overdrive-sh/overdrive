@@ -338,6 +338,7 @@ impl StreamSnapshotDriver {
         let stream: Lines = Box::pin(build_service_stream(
             self.node.state.clone(),
             WorkloadId::new(WORKLOAD).expect("workload id"),
+            floor_zero_head(),
             accepted,
             std::time::Duration::from_secs(3600),
         ));
@@ -703,6 +704,17 @@ impl State<StreamSnapshotDriver> for StreamSnapshotState {
             close_att: attempt_of(row.alloc_id.as_str())?,
             closes: 1,
         })
+    }
+}
+
+/// A declared head whose floor owns every attempt index.
+fn floor_zero_head() -> overdrive_core::aggregate::lineage::WorkloadHead {
+    use overdrive_core::aggregate::lineage::{AllocFloor, LifecyclePhase, WorkloadHead};
+    WorkloadHead {
+        generation: 1,
+        revision: overdrive_core::id::ContentHash::of(b"floor-zero"),
+        phase: LifecyclePhase::Declared,
+        alloc_floor: AllocFloor::ZERO,
     }
 }
 

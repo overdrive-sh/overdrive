@@ -159,6 +159,17 @@ pub fn intent_of(shape: Shape) -> WorkloadIntent {
 pub use crate::acceptance::hooked_driver::Call as DriverCall;
 use crate::acceptance::hooked_driver::HookedDriver;
 
+/// A declared head whose floor owns every attempt index.
+fn floor_zero_head() -> overdrive_core::aggregate::lineage::WorkloadHead {
+    use overdrive_core::aggregate::lineage::{AllocFloor, LifecyclePhase, WorkloadHead};
+    WorkloadHead {
+        generation: 1,
+        revision: overdrive_core::id::ContentHash::of(b"floor-zero"),
+        phase: LifecyclePhase::Declared,
+        alloc_floor: AllocFloor::ZERO,
+    }
+}
+
 fn transport() -> GuestTransportAssignment {
     GuestTransportAssignment::new(
         WORKLOAD_ADDR,
@@ -519,6 +530,7 @@ impl RestartWorld {
         let stream = overdrive_control_plane::streaming::build_service_stream(
             self.state.clone(),
             self.workload.clone(),
+            floor_zero_head(),
             accepted,
             STREAM_DEADLINE,
         );

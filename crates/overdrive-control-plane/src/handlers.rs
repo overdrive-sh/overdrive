@@ -421,8 +421,10 @@ pub async fn submit_workload(
     let digest_bytes: [u8; 32] = *spec_digest_hash.as_bytes();
 
     let service_vip;
+    let head;
     let outcome = match decide_submit(&state, &workload_id, archived.as_ref()).await? {
-        SubmitDecision::Unchanged => {
+        SubmitDecision::Unchanged { head: declared } => {
+            head = declared;
             service_vip = unchanged_vip(&state, &intent, &spec_digest_hash).await;
             workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
             enqueue_workload_lifecycle_eval(&state, &workload_id)?;
@@ -453,6 +455,7 @@ pub async fn submit_workload(
                 .map_err(|e| ControlPlaneError::internal("workload create task", e))??;
             service_vip = created.service_vip;
             workload_kind = created.workload_kind;
+            head = created.head;
             created.outcome
         }
     };
@@ -497,6 +500,7 @@ pub async fn submit_workload(
                 let stream = crate::streaming::build_service_stream(
                     state.clone(),
                     workload_id.clone(),
+                    head,
                     accepted,
                     progress_deadline,
                 );
@@ -539,6 +543,9 @@ struct Created {
     outcome: api::IdempotencyOutcome,
     workload_kind: WorkloadKind,
     service_vip: Option<ServiceVip>,
+    /// The head the request answers for: the one this create committed, or the
+    /// declared head an `Unchanged` answer read.
+    head: WorkloadHead,
 }
 
 /// The Create arm's critical section: holder registration, acquisition of `F`
@@ -623,7 +630,7 @@ async fn create_workload(
 
     // 5. One guarded transaction: body, kind, head and the Declared
     //    revision, led by `Require(head == the bytes read)`.
-    let (revision_key, revision_bytes, head_value, evicted) =
+    let (revision_key, revision_bytes, head_value, evicted, declared_head) =
         match declaration(&state, &workload_id, archived.as_ref(), head_bytes.as_ref()).await {
             Ok(declaration) => declaration,
             Err(cause) => {
@@ -652,6 +659,7 @@ async fn create_workload(
             return Err(held.abandon(&state, &workload_id, archived.as_ref(), cause).await);
         }
     };
+    let mut answered_head = declared_head;
     let outcome = match committed {
         TxnOutcome::Committed => {
             held.settle_committed();
@@ -674,9 +682,10 @@ async fn create_workload(
                 log_rollback_failure(&workload_id, error);
             }
             match rolled_back.decision {
-                SubmitDecision::Unchanged => {
+                SubmitDecision::Unchanged { head: read_head } => {
                     workload_kind = stored_kind(&state, &kind_key, workload_kind).await?;
                     enqueue_workload_lifecycle_eval(&state, &workload_id)?;
+                    answered_head = read_head;
                     api::IdempotencyOutcome::Unchanged
                 }
                 SubmitDecision::Conflict => {
@@ -701,13 +710,16 @@ async fn create_workload(
             }
         }
     };
-    Ok(Created { outcome, workload_kind, service_vip })
+    Ok(Created { outcome, workload_kind, service_vip, head: answered_head })
 }
 
 /// What a submit does once it has read the head.
 enum SubmitDecision {
     /// Identical bytes to the declared spec: write nothing.
-    Unchanged,
+    Unchanged {
+        /// The declared head the answer was read from.
+        head: WorkloadHead,
+    },
     /// Other bytes than the declared spec: 409, write nothing.
     Conflict,
     /// The head is `Deleting`: refuse, write nothing. `same_spec` is whether
@@ -857,7 +869,7 @@ async fn decide_submit(
         LifecyclePhase::Declared => {
             let intent = declared_intent(state, id, &read.head).await?;
             Ok(if intent.as_ref() == archived {
-                SubmitDecision::Unchanged
+                SubmitDecision::Unchanged { head: read.head }
             } else {
                 SubmitDecision::Conflict
             })
@@ -984,7 +996,7 @@ impl Acquired<'_> {
         let last_frontend_holder = !ledger.holds_id(id);
         let decision = decide_submit(state, id, archived).await?;
         let (own_vip, own_frontend) = match decision {
-            SubmitDecision::Unchanged | SubmitDecision::Deleting { same_spec: true } => {
+            SubmitDecision::Unchanged { .. } | SubmitDecision::Deleting { same_spec: true } => {
                 (false, false)
             }
             SubmitDecision::Conflict | SubmitDecision::Deleting { same_spec: false } => {
@@ -1032,7 +1044,7 @@ fn log_rollback_failure(id: &WorkloadId, error: &ControlPlaneError) {
 
 /// What a create commits besides the body and kind: the revision key and row
 /// bytes, the head bytes, and the revision rows its append evicts.
-type Declaration = (IntentKey, Bytes, Bytes, Vec<Bytes>);
+type Declaration = (IntentKey, Bytes, Bytes, Vec<Bytes>, WorkloadHead);
 
 /// The declaration a create commits for `id`: a first declaration (generation
 /// 1, floor zero) over no head, or a fresh declare over the `Deleted` head
@@ -1065,13 +1077,15 @@ async fn declaration(
         phase: LifecyclePhase::Declared,
         alloc_floor,
     };
-    let head_bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
-        .map_err(|e| ControlPlaneError::internal("archive workload head", e))?;
+    let head_bytes =
+        rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head.clone()))
+            .map_err(|e| ControlPlaneError::internal("archive workload head", e))?;
     Ok((
         IntentKey::for_workload_revision(id, &revision_hash),
         Bytes::copy_from_slice(revision_bytes.as_ref()),
         Bytes::copy_from_slice(head_bytes.as_ref()),
         evicted_by_append(state, id).await?,
+        head,
     ))
 }
 
