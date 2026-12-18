@@ -27,7 +27,7 @@
 //! | `HostClaimSession` | hazard-only: an error |
 //! | `AttemptBegin` | spawn the production `activate_guest_network` future (owner behind the recording gate, EXEC gate, `SimLaunchSupersession`, `Driver` double, `SimClock`) and drive it to its first owner call |
 //! | `Activate`, `ActivatePending`, `ActivateQuiesced`, `ActivateRetiring` | not stimuli: the owner's answers to the shim's own `activate` call. The handler admits that one call at the recording gate and drives the future to its next park or end |
-//! | `AttemptNext`, `AttemptWake` | no stimulus: the handler drives the future to its next park or end |
+//! | `AttemptWake` | no stimulus: the handler drives the future to its next park or end (the woken shim calls `activate` again and parks at the gate) |
 //! | `Supersede` | raise the `SimLaunchSupersession` handed to the shim |
 //! | `DeadlineFires` | advance the attempt's own `SimClock` by `VM_BOOT_DEADLINE` (the shim's deadline is read from that clock; the owner's clock is untouched); the future is not driven by this step |
 //!
@@ -234,7 +234,7 @@ pub(super) struct AttemptState {
 /// The model's `attView`: in-flight phases are `running`.
 fn att_view(att: &str) -> String {
     match att {
-        "ready" | "refusedP" | "refusedQ" | "parkedP" | "parkedQ" => "running".to_owned(),
+        "ready" | "parkedP" | "parkedQ" => "running".to_owned(),
         other => other.to_owned(),
     }
 }
@@ -512,7 +512,7 @@ impl AttemptDriver {
             return Err(not_playable(action, "no attempt is running"));
         }
         // The model's `Activate*` step is the shim's own owner call, already parked at the gate
-        // (`AttemptBegin` / `AttemptWake` / `AttemptNext` drove it there). A trace that names an
+        // (`AttemptBegin` / `AttemptWake` drove it there). A trace that names an
         // owner call the shim is not making is a driver error, not a state to compare.
         let parked = self.owner.waiting();
         if parked != 1 {
@@ -523,6 +523,16 @@ impl AttemptDriver {
         }
         self.owner.admitted.add_permits(1);
         self.drive()?;
+        // After a refusal or success the model leaves the shim parked in the select or ended,
+        // never at the owner gate: an owner call parked here again is a spin the model does not
+        // contain. (`AttemptWake`, which leaves one call parked here, does not pass through this.)
+        let respun = self.owner.waiting();
+        if respun != 0 {
+            return Err(not_playable(
+                action,
+                format!("{respun} owner calls are parked at the gate after the owner answered"),
+            ));
+        }
         // The permit was consumed by that one call; one left over is a call that never came.
         let idle = self.owner.admitted.available_permits();
         if idle != 0 {
@@ -668,7 +678,6 @@ impl Driver for AttemptDriver {
                 self.settle()
             }
             AttemptBegin => self.attempt_begin()?,
-            AttemptNext => self.drive()?,
             AttemptWake => self.drive()?,
             Supersede => self.supersession.raise(),
             DeadlineFires => self.deadline_fires(),
