@@ -2793,9 +2793,9 @@ See the C4 component diagram below; the short form:
   (`SimClock`, `SimTransport`, `SimEntropy`, `SimDataplane`, `SimDriver`,
   `SimLlm`, `SimObservationStore`, …) and the timeline driver.
 - Each scenario runs on an own seeded timeline driver over a paused-clock
-  `current_thread` runtime, with only `Sim*` adapters at the ports and no real
-  time or real I/O
-  ([ADR-0390](adr-0390-dst-scenarios-run-on-an-own-seeded-timeline-driver-over-a-paused-clock-with-no-real-time-or-real-io.md)).
+  `current_thread` runtime, with `Sim*` adapters at the ports and no real time;
+  real I/O is allowed where it cannot change a seeded outcome
+  ([ADR-0390](adr-0390-dst-scenarios-run-on-an-own-seeded-timeline-driver-over-a-paused-clock.md)).
   One root seed yields per-scenario schedule, fault, workload and id streams
   ([ADR-0392](adr-0392-dst-randomness-comes-from-label-derived-seed-streams-one-per-scenario-and-purpose.md)).
 - The catalogue holds only scenarios with a schedule; static checks live in
