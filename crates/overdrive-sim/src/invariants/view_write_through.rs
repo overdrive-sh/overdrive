@@ -364,3 +364,135 @@ impl TimelineScenario for WriteThroughOrdering {
         run_world(Invariant::WriteThroughOrdering.as_canonical(), async { Ok(world) }, &plan.rows)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn counts(pairs: &[(&str, u32)]) -> Counts {
+        pairs.iter().map(|(alloc, n)| ((*alloc).to_owned(), *n)).collect()
+    }
+
+    fn arb_counts() -> impl Strategy<Value = Counts> {
+        prop::collection::btree_map("[a-z]{1,6}", 1u32..50, 0..4)
+    }
+
+    // ---- check_loaded_matches_last_ok ----
+
+    #[test]
+    fn loaded_matching_the_last_successful_write_is_accepted() {
+        let last_ok = counts(&[("alloc-a-0", 3)]);
+        assert_eq!(check_loaded_matches_last_ok("t", Some(&last_ok), Some(&last_ok)), Ok(()));
+    }
+
+    #[test]
+    fn a_target_never_written_loads_as_absent() {
+        assert_eq!(check_loaded_matches_last_ok("t", None, None), Ok(()));
+    }
+
+    #[test]
+    fn loading_a_failed_write_is_rejected() {
+        // The runtime advanced its map past the fsync failure: the loaded view is the failed
+        // write, not the last successful one.
+        let last_ok = counts(&[("alloc-a-0", 3)]);
+        let failed = counts(&[("alloc-a-0", 4)]);
+        let cause = check_loaded_matches_last_ok("t", Some(&failed), Some(&last_ok))
+            .expect_err("a loaded view from a failed write must be rejected");
+        assert!(cause.contains("differs from the last successful write"), "{cause}");
+    }
+
+    #[test]
+    fn loading_a_view_that_matches_neither_write_is_rejected() {
+        let last_ok = counts(&[("alloc-a-0", 3)]);
+        let partial = counts(&[("alloc-a-0", 99), ("alloc-a-1", 1)]);
+        assert!(check_loaded_matches_last_ok("t", Some(&partial), Some(&last_ok)).is_err());
+    }
+
+    #[test]
+    fn a_view_with_no_successful_write_behind_it_is_rejected() {
+        let phantom = counts(&[("alloc-a-0", 3)]);
+        assert!(check_loaded_matches_last_ok("t", Some(&phantom), None).is_err());
+    }
+
+    #[test]
+    fn a_lost_successful_write_is_rejected() {
+        let last_ok = counts(&[("alloc-a-0", 3)]);
+        assert!(check_loaded_matches_last_ok("t", None, Some(&last_ok)).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn loaded_is_accepted_exactly_when_it_equals_the_last_successful_write(
+            loaded in proptest::option::of(arb_counts()),
+            last_ok in proptest::option::of(arb_counts()),
+        ) {
+            let verdict = check_loaded_matches_last_ok("t", loaded.as_ref(), last_ok.as_ref());
+            prop_assert_eq!(verdict.is_ok(), loaded == last_ok);
+        }
+    }
+
+    // ---- check_reapplied_is_loaded ----
+
+    #[test]
+    fn a_reapplied_write_that_is_the_loaded_view_is_accepted() {
+        let reapplied = counts(&[("alloc-a-0", 4)]);
+        assert_eq!(check_reapplied_is_loaded("t", Some(&reapplied), &reapplied), Ok(()));
+    }
+
+    #[test]
+    fn a_reapplied_write_that_did_not_land_is_rejected() {
+        let reapplied = counts(&[("alloc-a-0", 4)]);
+        let stale = counts(&[("alloc-a-0", 3)]);
+        let cause = check_reapplied_is_loaded("t", Some(&stale), &reapplied)
+            .expect_err("a stale loaded view after the re-apply must be rejected");
+        assert!(cause.contains("re-applied write is not the loaded view"), "{cause}");
+    }
+
+    #[test]
+    fn a_reapplied_write_loading_as_absent_is_rejected() {
+        let reapplied = counts(&[("alloc-a-0", 4)]);
+        assert!(check_reapplied_is_loaded("t", None, &reapplied).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn reapplied_is_accepted_exactly_when_it_is_the_loaded_view(
+            loaded in proptest::option::of(arb_counts()),
+            reapplied in arb_counts(),
+        ) {
+            let verdict = check_reapplied_is_loaded("t", loaded.as_ref(), &reapplied);
+            prop_assert_eq!(verdict.is_ok(), loaded.as_ref() == Some(&reapplied));
+        }
+    }
+
+    // ---- check_windows_closed ----
+
+    #[test]
+    fn closed_windows_with_nothing_left_to_reapply_are_accepted() {
+        assert_eq!(check_windows_closed(false, 0), Ok(()));
+    }
+
+    #[test]
+    fn a_window_still_armed_after_heal_is_rejected() {
+        let cause = check_windows_closed(true, 0).expect_err("an unclosed window must be rejected");
+        assert!(cause.contains("not re-applied after the fault cleared"), "{cause}");
+    }
+
+    #[test]
+    fn a_failed_write_left_unapplied_after_heal_is_rejected() {
+        assert!(check_windows_closed(false, 1).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn windows_are_closed_only_when_unarmed_and_nothing_is_unapplied(
+            armed in any::<bool>(),
+            unapplied in 0usize..10,
+        ) {
+            prop_assert_eq!(check_windows_closed(armed, unapplied).is_ok(), !armed && unapplied == 0);
+        }
+    }
+}

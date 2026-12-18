@@ -1633,3 +1633,492 @@ impl<K: WorkflowKind> TimelineScenario for WorkflowScenario<K> {
         run_world(K::INVARIANT.as_canonical(), WorkflowWorld::build(plan), &plan.rows)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use overdrive_core::workflow::SignalKey;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn started() -> LoadedEntry {
+        let digest = ContentHash::of(b"spec");
+        LoadedEntry::Command(JournalCommand::Started { spec_digest: digest, input_digest: digest })
+    }
+
+    fn run_result(name: &str, bytes: &[u8]) -> LoadedEntry {
+        LoadedEntry::Command(JournalCommand::RunResult {
+            name: name.to_owned(),
+            result_digest: ContentHash::of(bytes),
+            result_bytes: bytes.to_vec(),
+        })
+    }
+
+    fn sleep_armed(deadline_s: u64) -> LoadedEntry {
+        LoadedEntry::Command(JournalCommand::SleepArmed {
+            deadline_unix: Duration::from_secs(deadline_s),
+        })
+    }
+
+    fn signal_key(name: &str) -> SignalKey {
+        SignalKey::new(name).expect("valid signal key")
+    }
+
+    fn signal_awaited(key: &SignalKey) -> LoadedEntry {
+        LoadedEntry::Command(JournalCommand::SignalAwaited { signal_key: key.clone() })
+    }
+
+    fn signal_seen(key: &SignalKey) -> LoadedEntry {
+        LoadedEntry::Notification(JournalNotification::SignalSeen {
+            signal_key: key.clone(),
+            value_digest: ContentHash::of(b"v"),
+            value: SignalValue::new("v"),
+        })
+    }
+
+    fn action_emitted() -> LoadedEntry {
+        LoadedEntry::Command(JournalCommand::ActionEmitted { action_digest: ContentHash::of(b"a") })
+    }
+
+    fn terminal() -> LoadedEntry {
+        LoadedEntry::Command(JournalCommand::Terminal {
+            status: WorkflowStatus::Completed { output: Vec::new() },
+        })
+    }
+
+    fn record(journal: Vec<LoadedEntry>) -> InstanceRecord {
+        InstanceRecord {
+            journal,
+            effects: vec![1],
+            emits: 0,
+            terminal: Some(WorkflowStatus::Completed { output: Vec::new() }),
+        }
+    }
+
+    fn provision_journal() -> Vec<LoadedEntry> {
+        vec![started(), run_result("provision-write", b"ok"), terminal()]
+    }
+
+    fn signal_journal(awaited: &SignalKey, seen: &SignalKey) -> Vec<LoadedEntry> {
+        vec![started(), signal_awaited(awaited), signal_seen(seen), action_emitted(), terminal()]
+    }
+
+    fn budget_exhausted() -> WorkflowStatus {
+        WorkflowStatus::Failed { terminal: TerminalError::budget_exhausted("spent") }
+    }
+
+    /// `Started`, `n` distinct step results, `Terminal`.
+    fn stepped_journal(payloads: &[Vec<u8>]) -> Vec<LoadedEntry> {
+        let mut journal = vec![started()];
+        journal
+            .extend(payloads.iter().enumerate().map(|(i, p)| run_result(&format!("step-{i}"), p)));
+        journal.push(terminal());
+        journal
+    }
+
+    // ---- check_replay_equivalence ----
+
+    #[test]
+    fn a_restart_free_execution_is_equivalent_to_itself() {
+        let reference = record(provision_journal());
+        assert_eq!(check_replay_equivalence("i", &reference.clone(), &reference), Ok(()));
+    }
+
+    #[test]
+    fn a_resumed_run_with_started_dropped_from_index_0_diverges() {
+        let reference = record(provision_journal());
+        let observed = record(vec![run_result("provision-write", b"ok"), terminal()]);
+        let cause = check_replay_equivalence("i", &observed, &reference)
+            .expect_err("a journal without Started at index 0 must be rejected");
+        assert!(cause.contains("journal kinds"), "{cause}");
+    }
+
+    #[test]
+    fn a_diverging_kind_sequence_is_rejected() {
+        let reference = record(provision_journal());
+        let observed = record(vec![
+            started(),
+            run_result("provision-write", b"ok"),
+            run_result("extra", b"x"),
+            terminal(),
+        ]);
+        let cause = check_replay_equivalence("i", &observed, &reference)
+            .expect_err("an extra command must be rejected");
+        assert!(cause.contains("a restart-free execution records"), "{cause}");
+    }
+
+    #[test]
+    fn a_differing_run_result_payload_is_rejected() {
+        let reference = record(provision_journal());
+        let observed =
+            record(vec![started(), run_result("provision-write", b"different"), terminal()]);
+        let cause = check_replay_equivalence("i", &observed, &reference)
+            .expect_err("a re-run step with a different result must be rejected");
+        assert!(cause.contains("the recorded step differs"), "{cause}");
+    }
+
+    #[test]
+    fn a_rearmed_sleep_deadline_is_rejected_against_a_replayed_one() {
+        let reference = record(vec![started(), sleep_armed(30), terminal()]);
+        let observed = record(vec![started(), sleep_armed(45), terminal()]);
+        let cause = check_replay_equivalence("i", &observed, &reference)
+            .expect_err("a re-armed sleep deadline must be rejected");
+        assert!(cause.contains("the sleep deadline is"), "{cause}");
+    }
+
+    #[test]
+    fn a_notification_keyed_to_another_signal_is_rejected() {
+        // The recorded SignalSeen cannot be resolved by the awaited key: the kinds agree and the
+        // entry itself differs.
+        let awaited = signal_key("provision-signal");
+        let other = signal_key("unrelated-signal");
+        let reference = record(signal_journal(&awaited, &awaited));
+        let observed = record(signal_journal(&awaited, &other));
+        assert!(check_replay_equivalence("i", &observed, &reference).is_err());
+    }
+
+    #[test]
+    fn a_notification_consumed_as_a_command_changes_the_kind_sequence() {
+        let key = signal_key("provision-signal");
+        let reference = record(signal_journal(&key, &key));
+        let observed = record(vec![
+            started(),
+            signal_awaited(&key),
+            action_emitted(),
+            action_emitted(),
+            terminal(),
+        ]);
+        assert!(check_replay_equivalence("i", &observed, &reference).is_err());
+    }
+
+    #[test]
+    fn an_interleaved_notification_off_the_command_walk_is_accepted() {
+        let key = signal_key("provision-signal");
+        let reference = record(signal_journal(&key, &key));
+        assert_eq!(check_replay_equivalence("i", &reference.clone(), &reference), Ok(()));
+    }
+
+    #[test]
+    fn differing_effects_are_rejected() {
+        let reference = record(provision_journal());
+        let mut doubled = reference.clone();
+        doubled.effects = vec![2];
+        let cause = check_replay_equivalence("i", &doubled, &reference).expect_err("effects");
+        assert!(cause.contains("effects per port"), "{cause}");
+    }
+
+    #[test]
+    fn differing_emits_are_rejected() {
+        let reference = record(provision_journal());
+        let mut emitted = reference.clone();
+        emitted.emits = 1;
+        let cause = check_replay_equivalence("i", &emitted, &reference).expect_err("emits");
+        assert!(cause.contains("actions emitted"), "{cause}");
+    }
+
+    #[test]
+    fn a_differing_terminal_is_rejected() {
+        let reference = record(provision_journal());
+        let mut failed = reference.clone();
+        failed.terminal = Some(budget_exhausted());
+        let cause = check_replay_equivalence("i", &failed, &reference).expect_err("terminal");
+        assert!(cause.contains("terminal"), "{cause}");
+
+        let mut unfinished = reference.clone();
+        unfinished.terminal = None;
+        assert!(check_replay_equivalence("i", &unfinished, &reference).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn identical_journals_are_equivalent_and_any_changed_step_is_not(
+            payloads in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..8), 1..6),
+            which in any::<prop::sample::Index>(),
+        ) {
+            let reference = record(stepped_journal(&payloads));
+            prop_assert_eq!(check_replay_equivalence("i", &reference.clone(), &reference), Ok(()));
+
+            let mut changed = payloads;
+            let index = which.index(changed.len());
+            changed[index].push(0xFF);
+            let observed = record(stepped_journal(&changed));
+            prop_assert!(check_replay_equivalence("i", &observed, &reference).is_err());
+        }
+    }
+
+    // ---- check_journal_agrees ----
+
+    #[test]
+    fn a_journal_ahead_of_the_reference_agrees_over_the_shared_prefix() {
+        let full = provision_journal();
+        assert_eq!(check_journal_agrees("i", &full, &full[..2]), Ok(()));
+        assert_eq!(check_journal_agrees("i", &full[..1], &full), Ok(()));
+        assert_eq!(check_journal_agrees("i", &full, &full), Ok(()));
+    }
+
+    #[test]
+    fn an_entry_recorded_differently_is_rejected() {
+        let reference = provision_journal();
+        let observed = vec![started(), run_result("provision-write", b"different")];
+        let cause = check_journal_agrees("i", &observed, &reference)
+            .expect_err("a differing recorded step must be rejected");
+        assert!(cause.contains("entry 1"), "{cause}");
+    }
+
+    #[test]
+    fn a_rearmed_deadline_in_a_journal_ahead_of_the_reference_is_rejected() {
+        let reference = vec![started(), sleep_armed(30)];
+        let observed = vec![started(), sleep_armed(45), terminal()];
+        let cause = check_journal_agrees("i", &observed, &reference).expect_err("deadline");
+        assert!(cause.contains("the sleep deadline is"), "{cause}");
+    }
+
+    #[test]
+    fn a_dropped_started_is_rejected_by_agreement() {
+        let reference = provision_journal();
+        let observed = vec![run_result("provision-write", b"ok"), terminal()];
+        assert!(check_journal_agrees("i", &observed, &reference).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn any_prefix_agrees_and_a_changed_entry_within_it_does_not(
+            payloads in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..8), 1..6),
+            cut in any::<prop::sample::Index>(),
+        ) {
+            let reference = stepped_journal(&payloads);
+            let len = cut.index(reference.len()) + 1;
+            prop_assert_eq!(check_journal_agrees("i", &reference[..len], &reference), Ok(()));
+
+            let mut changed = payloads;
+            changed[0].push(0xFF);
+            let observed = stepped_journal(&changed);
+            prop_assert!(check_journal_agrees("i", &observed[..len.max(2)], &reference).is_err());
+        }
+    }
+
+    // ---- check_effects_once ----
+
+    #[test]
+    fn at_most_one_datagram_per_port_is_accepted() {
+        assert_eq!(check_effects_once("i", &[1, 0, 1]), Ok(()));
+        assert_eq!(check_effects_once("i", &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_double_effect_is_rejected() {
+        let cause = check_effects_once("i", &[1, 2]).expect_err("a port fired twice");
+        assert!(cause.contains("at most one datagram each"), "{cause}");
+    }
+
+    proptest! {
+        #[test]
+        fn effects_are_once_exactly_when_no_port_exceeds_one(
+            effects in prop::collection::vec(0usize..4, 0..5),
+        ) {
+            prop_assert_eq!(check_effects_once("i", &effects).is_ok(), effects.iter().all(|n| *n <= 1));
+        }
+    }
+
+    // ---- check_journal_structure ----
+
+    #[test]
+    fn a_well_formed_journal_and_its_prefixes_are_accepted() {
+        let full = provision_journal();
+        assert_eq!(check_journal_structure("i", &full), Ok(()));
+        assert_eq!(check_journal_structure("i", &full[..2]), Ok(()));
+        assert_eq!(check_journal_structure("i", &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_journal_not_opening_with_started_is_rejected() {
+        let cause =
+            check_journal_structure("i", &[run_result("provision-write", b"ok"), terminal()])
+                .expect_err("Started must be at index 0");
+        assert!(cause.contains("journal opens with RunResult"), "{cause}");
+    }
+
+    #[test]
+    fn a_second_started_is_rejected() {
+        let cause = check_journal_structure("i", &[started(), run_result("s", b"ok"), started()])
+            .expect_err("two Started entries");
+        assert!(cause.contains("2 Started"), "{cause}");
+    }
+
+    #[test]
+    fn a_second_terminal_is_rejected() {
+        let cause = check_journal_structure("i", &[started(), terminal(), terminal()])
+            .expect_err("two Terminal entries");
+        assert!(cause.contains("2 Terminal"), "{cause}");
+    }
+
+    #[test]
+    fn an_entry_appended_past_the_terminal_is_rejected() {
+        let cause = check_journal_structure("i", &[started(), terminal(), run_result("s", b"ok")])
+            .expect_err("entries after the terminal");
+        assert!(cause.contains("appended past the terminal"), "{cause}");
+    }
+
+    // ---- check_drives_follow_retries ----
+
+    #[test]
+    fn drives_up_to_one_more_than_the_recorded_retries_are_accepted() {
+        assert_eq!(check_drives_follow_retries("i", 1, 0), Ok(()));
+        assert_eq!(check_drives_follow_retries("i", 3, 2), Ok(()));
+        assert_eq!(check_drives_follow_retries("i", 0, 0), Ok(()));
+    }
+
+    #[test]
+    fn a_drive_with_no_recorded_retry_behind_it_is_rejected() {
+        let cause = check_drives_follow_retries("i", 2, 0).expect_err("a redrive without a retry");
+        assert!(cause.contains("2 drives after 0 recorded retries"), "{cause}");
+        assert!(check_drives_follow_retries("i", 4, 2).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn drives_follow_retries_exactly_when_at_most_retries_plus_one(
+            drives in 0usize..20,
+            retries in 0usize..20,
+        ) {
+            prop_assert_eq!(
+                check_drives_follow_retries("i", drives, retries).is_ok(),
+                drives <= retries + 1,
+            );
+        }
+    }
+
+    // ---- check_emit_safety / check_emit_liveness ----
+
+    #[test]
+    fn an_emit_after_the_signal_within_the_allowance_is_accepted() {
+        assert_eq!(check_emit_safety("i", 1, 1, true), Ok(()));
+        assert_eq!(check_emit_safety("i", 0, 1, false), Ok(()));
+        assert_eq!(check_emit_safety("i", 0, 0, false), Ok(()));
+    }
+
+    #[test]
+    fn an_emit_before_the_signal_arrived_is_rejected() {
+        let cause = check_emit_safety("i", 1, 1, false).expect_err("emit before the signal");
+        assert!(cause.contains("before the signal arrived"), "{cause}");
+    }
+
+    #[test]
+    fn a_double_emit_is_rejected() {
+        let cause = check_emit_safety("i", 2, 1, true).expect_err("two emits, one allowed");
+        assert!(cause.contains("at most 1"), "{cause}");
+        assert!(check_emit_safety("i", 1, 0, true).is_err());
+    }
+
+    #[test]
+    fn exactly_the_expected_emits_satisfy_liveness() {
+        assert_eq!(check_emit_liveness("i", 1, 1), Ok(()));
+        assert_eq!(check_emit_liveness("i", 0, 0), Ok(()));
+    }
+
+    #[test]
+    fn a_missing_or_extra_emit_fails_liveness() {
+        let cause = check_emit_liveness("i", 0, 1).expect_err("missing emit");
+        assert!(cause.contains("expected 1"), "{cause}");
+        assert!(check_emit_liveness("i", 2, 1).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn emit_safety_and_liveness_match_their_definitions(
+            emitted in 0usize..4,
+            allowed in 0usize..4,
+            arrived in any::<bool>(),
+        ) {
+            prop_assert_eq!(
+                check_emit_safety("i", emitted, allowed, arrived).is_ok(),
+                emitted <= allowed && (emitted == 0 || arrived),
+            );
+            prop_assert_eq!(check_emit_liveness("i", emitted, allowed).is_ok(), emitted == allowed);
+        }
+    }
+
+    // ---- check_retry_ledger ----
+
+    #[test]
+    fn budget_exhaustion_after_exactly_the_implied_redrives_is_accepted() {
+        assert_eq!(check_retry_ledger("i", &budget_exhausted(), 4, 3, 3), Ok(()));
+    }
+
+    #[test]
+    fn a_status_other_than_engine_minted_budget_exhaustion_is_rejected() {
+        let completed = WorkflowStatus::Completed { output: Vec::new() };
+        let cause = check_retry_ledger("i", &completed, 4, 3, 3).expect_err("completed");
+        assert!(cause.contains("expected an engine-minted budget exhaustion"), "{cause}");
+
+        let explicit = WorkflowStatus::Failed { terminal: TerminalError::explicit("no") };
+        assert!(check_retry_ledger("i", &explicit, 4, 3, 3).is_err());
+    }
+
+    #[test]
+    fn a_retry_count_off_by_one_is_rejected() {
+        let cause = check_retry_ledger("i", &budget_exhausted(), 4, 4, 3).expect_err("one extra");
+        assert!(cause.contains("recorded retries"), "{cause}");
+        assert!(check_retry_ledger("i", &budget_exhausted(), 3, 2, 3).is_err());
+    }
+
+    #[test]
+    fn a_drive_count_off_by_one_is_rejected() {
+        assert!(check_retry_ledger("i", &budget_exhausted(), 3, 3, 3).is_err());
+        assert!(check_retry_ledger("i", &budget_exhausted(), 5, 3, 3).is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn the_ledger_holds_exactly_at_the_implied_redrives(
+            expected in 0usize..40,
+            retries in 0usize..45,
+            drives in 0usize..45,
+        ) {
+            prop_assert_eq!(
+                check_retry_ledger("i", &budget_exhausted(), drives, retries, expected).is_ok(),
+                retries == expected && drives == expected + 1,
+            );
+        }
+    }
+
+    // ---- redrives_within_window ----
+
+    fn window_policy(max_attempts: u32, max_duration: Duration) -> RunRetryPolicy {
+        RunRetryPolicy { max_attempts, max_duration, ..RunRetryPolicy::default() }
+    }
+
+    #[test]
+    fn an_unbounded_window_leaves_the_attempt_budget_to_decide() {
+        assert_eq!(redrives_within_window(&RunRetryPolicy::default()), WORKFLOW_RETRY_BUDGET);
+    }
+
+    #[test]
+    fn a_zero_window_allows_no_redrive() {
+        assert_eq!(redrives_within_window(&window_policy(3, Duration::ZERO)), 0);
+    }
+
+    #[test]
+    fn a_redrive_whose_window_opens_exactly_at_the_limit_is_excluded() {
+        // The default backoff is 50ms, then 100ms: the second re-drive opens at a cumulative 50ms.
+        assert_eq!(redrives_within_window(&window_policy(3, Duration::from_millis(50))), 1);
+        assert_eq!(redrives_within_window(&window_policy(3, Duration::from_millis(51))), 2);
+    }
+
+    proptest! {
+        #[test]
+        fn redrives_never_exceed_the_attempt_budget_and_grow_with_the_window(
+            max_attempts in 0u32..20,
+            short_ms in 0u64..2_000,
+            extra_ms in 0u64..2_000,
+        ) {
+            let short = redrives_within_window(&window_policy(max_attempts, Duration::from_millis(short_ms)));
+            let long = redrives_within_window(
+                &window_policy(max_attempts, Duration::from_millis(short_ms + extra_ms)),
+            );
+            prop_assert!(short <= long);
+            prop_assert!(long <= max_attempts);
+        }
+    }
+}
