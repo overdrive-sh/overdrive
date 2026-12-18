@@ -111,47 +111,31 @@ fn vm_reclamation_converges_is_seed_sensitive() {
 }
 
 #[test]
-#[should_panic(
-    expected = "replay-equivalence-provision-record: the semantic digest never varies over 32 seeds"
-)]
 fn replay_equivalence_provision_record_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::ReplayEquivalenceProvisionRecord);
 }
 
 #[test]
-#[should_panic(expected = "write-through-ordering: the semantic digest never varies over 32 seeds")]
 fn write_through_ordering_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::WriteThroughOrdering);
 }
 
 #[test]
-#[should_panic(
-    expected = "workflow-journal-write-ordering: the semantic digest never varies over 32 seeds"
-)]
 fn workflow_journal_write_ordering_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::WorkflowJournalWriteOrdering);
 }
 
 #[test]
-#[should_panic(
-    expected = "workflow-exactly-once-effect-on-resume: the semantic digest never varies over 32 seeds"
-)]
 fn workflow_exactly_once_effect_on_resume_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::WorkflowExactlyOnceEffectOnResume);
 }
 
 #[test]
-#[should_panic(
-    expected = "workflow-budget-exhaustion-mints-terminal: the semantic digest never varies over 32 seeds"
-)]
 fn workflow_budget_exhaustion_mints_terminal_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::WorkflowBudgetExhaustionMintsTerminal);
 }
 
 #[test]
-#[should_panic(
-    expected = "workflow-per-step-retry-policy-governs-redrive: the semantic digest never varies over 32 seeds"
-)]
 fn workflow_per_step_retry_policy_governs_redrive_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::WorkflowPerStepRetryPolicyGovernsRedrive);
 }

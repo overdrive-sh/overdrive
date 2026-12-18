@@ -27,7 +27,12 @@ use crate::invariants::exit_event_observable_outcome::ExitEventScenario;
 use crate::invariants::service_map_hydrator::HydratorScenario;
 use crate::invariants::svid_running_set::SvidRunningSetScenario;
 use crate::invariants::terminal_contention::TerminalContentionScenario;
+use crate::invariants::view_write_through::WriteThroughOrdering;
 use crate::invariants::vm_reclamation::VmReclamationScenario;
+use crate::invariants::workflow_timeline::{
+    BudgetExhaustion, ExactlyOnceOnResume, JournalWriteOrdering, PerStepPolicy, ReplayEquivalence,
+    WorkflowScenario,
+};
 use crate::invariants::workload_gc_absent_intent::{
     WorkloadGcOrphanScenario, WorkloadGcResubmitScenario,
 };
@@ -323,6 +328,22 @@ impl Harness {
             }
             Invariant::SvidRunningSetHoldsValidSvid => timeline::<SvidRunningSetScenario>(seed),
             Invariant::VmReclamationConverges => timeline::<VmReclamationScenario>(seed),
+            Invariant::ReplayEquivalenceProvisionRecord => {
+                timeline::<WorkflowScenario<ReplayEquivalence>>(seed)
+            }
+            Invariant::WriteThroughOrdering => timeline::<WriteThroughOrdering>(seed),
+            Invariant::WorkflowJournalWriteOrdering => {
+                timeline::<WorkflowScenario<JournalWriteOrdering>>(seed)
+            }
+            Invariant::WorkflowExactlyOnceEffectOnResume => {
+                timeline::<WorkflowScenario<ExactlyOnceOnResume>>(seed)
+            }
+            Invariant::WorkflowBudgetExhaustionMintsTerminal => {
+                timeline::<WorkflowScenario<BudgetExhaustion>>(seed)
+            }
+            Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
+                timeline::<WorkflowScenario<PerStepPolicy>>(seed)
+            }
             legacy => Box::new(move || Self::run_legacy(legacy, seed).map(Execution::untraced)),
         }
     }
@@ -358,48 +379,14 @@ impl Harness {
             | Invariant::WorkloadGcOrphanConverges
             | Invariant::WorkloadGcResubmitCreatesFresh
             | Invariant::SvidRunningSetHoldsValidSvid
-            | Invariant::VmReclamationConverges => {
+            | Invariant::VmReclamationConverges
+            | Invariant::ReplayEquivalenceProvisionRecord
+            | Invariant::WriteThroughOrdering
+            | Invariant::WorkflowJournalWriteOrdering
+            | Invariant::WorkflowExactlyOnceEffectOnResume
+            | Invariant::WorkflowBudgetExhaustionMintsTerminal
+            | Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
                 unreachable!("{invariant} runs on the timeline driver")
-            }
-            // workflow-primitive step 01-07 — graduates the slice-1
-            // two-SimEntropy-transcripts placeholder into a real
-            // journal replay driving the `WorkflowEngine` +
-            // `SimJournalStore` through the three-run crash-resume
-            // shape (ADR-0064 §3/§6). K4, on the `cargo dst` critical
-            // path.
-            Invariant::ReplayEquivalenceProvisionRecord => {
-                evaluators::evaluate_replay_equivalence_provision_record(seed).await
-            }
-            Invariant::WorkflowJournalWriteOrdering => {
-                evaluators::evaluate_workflow_journal_write_ordering(seed).await
-            }
-            Invariant::WorkflowExactlyOnceEffectOnResume => {
-                evaluators::evaluate_workflow_exactly_once_effect_on_resume(seed).await
-            }
-            Invariant::WriteThroughOrdering => evaluators::evaluate_write_through_ordering().await,
-            // workflow-result-error-model step 04-02 (ADR-0065 §D4) — the DST
-            // counterpart to NEW-5 (`workflow_budget_exhaustion_mints_terminal`).
-            // Drives an always-transient workflow (a `ctx.run` step
-            // returns `Err(StepError::Retryable)`) through the real
-            // `WorkflowEngine` + `SimJournalStore`, advancing `SimClock` past
-            // each backoff window via a concurrent ticker so the parked
-            // re-drives fire, and asserts the engine re-drove up to
-            // `WORKFLOW_RETRY_BUDGET` then MINTED `WorkflowStatus::Failed {
-            // terminal: BudgetExhausted }` — the body authored no failure
-            // (D4). Authored GREEN directly (the retry loop landed in 04-01).
-            Invariant::WorkflowBudgetExhaustionMintsTerminal => {
-                evaluators::evaluate_workflow_budget_exhaustion_mints_terminal(seed).await
-            }
-            // workflow-result-error-model ADR-0065 Amendment (2026-06-07)
-            // Gap 2 — the DST counterpart to the per-step-policy acceptance.
-            // Drives a workflow whose `ctx.run` step carries a non-default
-            // `RunRetryPolicy` (max_attempts = N ≠ WORKFLOW_RETRY_BUDGET)
-            // through the real `WorkflowEngine` + `SimJournalStore` and asserts
-            // the engine re-drives exactly N times before minting
-            // `BudgetExhausted` (the per-step policy governs), plus a companion
-            // `max_duration` elapsed-window gate. Authored GREEN directly.
-            Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
-                evaluators::evaluate_workflow_per_step_retry_policy_governs_redrive(seed).await
             }
             // public-ingress-gateway (ADR-0222).
             Invariant::GatewayApplicationGenerationLifecycleIsSafe => {

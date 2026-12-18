@@ -143,6 +143,12 @@ pub mod terminal_contention;
 // Closes #148 AC §1.3.
 pub mod workload_gc_absent_intent;
 
+/// The workflow durability scenarios on the timeline driver.
+pub mod workflow_timeline;
+
+/// The view-store write-through ordering scenario on the timeline driver.
+pub mod view_write_through;
+
 // workload-identity-manager step 01-07 (Slice 01 CAPSTONE; ADR-0067 D9,
 // O1 / K1). The North-Star held-SVID convergence invariant — drives the
 // REAL svid-lifecycle convergence loop (the pure `SvidLifecycle` reconciler
@@ -206,15 +212,13 @@ pub enum Invariant {
     /// body lives in `crate::invariants::evaluators`.
     ReplayEquivalenceProvisionRecord,
     /// reconciler-memory-redb step 01-07 — always invariant.
-    /// Under `SimViewStore::inject_fsync_failure`, the runtime's
-    /// in-memory `BTreeMap` visible through
-    /// `ReconcilerRuntime::loaded_workload_lifecycle_views_for_test` MUST
-    /// NOT be updated for the target whose `write_through` failed. The
-    /// load-bearing crash-durability invariant from ADR-0035 §5: the
-    /// fsync-then-memory ordering rule. A reconciler runtime that
-    /// updated the in-memory map before the fsync would surface stale
-    /// state to readers across crashes; this invariant catches the
-    /// inverse ordering at PR time.
+    /// Under `SimViewStore::inject_fsync_failure`, a failed `write_through`
+    /// at the `ViewStore` port leaves the `bulk_load`ed view of its target
+    /// exactly as the last successful write left it (nothing partial, nothing
+    /// from the failed write). This is the port-level contract the runtime's
+    /// fsync-then-memory ordering (ADR-0035 §5) depends on; the runtime-level
+    /// ordering is covered by
+    /// `reconciler_runtime_view_store::runtime_writes_through_before_in_memory_update`.
     WriteThroughOrdering,
 
     /// phase-2-xdp-service-map per ADR-0042
