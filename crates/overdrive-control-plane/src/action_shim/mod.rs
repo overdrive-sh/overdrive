@@ -3998,7 +3998,6 @@ mod replacement_acceptance;
 mod prelaunch_outcome_acceptance;
 
 /// Quint conformance of the activation attempt (`flows_att_a_conf`, ADR-0380).
-/// The file's first line is the gate that waits for the owner API it names.
 #[cfg(all(test, feature = "integration-tests"))]
 mod quint_activation_attempt;
 

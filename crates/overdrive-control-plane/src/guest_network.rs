@@ -49,7 +49,7 @@ mod prefix_boot_acceptance;
 /// associations (EVMOD-DGRAM), policy, quota, the closed error taxonomy and
 /// the gateway route (GW-LOCAL).
 #[cfg(test)]
-mod owner_acceptance;
+pub(crate) mod owner_acceptance;
 
 /// ITF decoding shared by every quint-connect driver of this crate (QPROJ-1,
 /// D-UP-1): qualified-name variable scopes and value decoders.

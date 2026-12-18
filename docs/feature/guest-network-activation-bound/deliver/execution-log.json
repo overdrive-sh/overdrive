@@ -141,6 +141,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-18T09:55:59Z"
+    },
+    {
+      "sid": "02-05",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: pending state was the compile gate",
+      "t": "2026-12-18T10:00:43Z"
+    },
+    {
+      "sid": "02-05",
+      "p": "GREEN",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: replay diverges from the spec (att_view running vs Withdrawn, seed 0x1742b837; LateReadiness run ends in .fail()); needs a DESIGN/spec ruling, nothing committed",
+      "t": "2026-12-18T10:10:41Z"
+    },
+    {
+      "sid": "02-05",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: replay diverges from the spec (att_view running vs Withdrawn, seed 0x1742b837; LateReadiness run ends in .fail()); needs a DESIGN/spec ruling, nothing committed",
+      "t": "2026-12-18T10:10:41Z"
+    },
+    {
+      "sid": "02-05",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T11:50:25Z"
+    },
+    {
+      "sid": "02-05",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T12:00:58Z"
     }
   ]
 }

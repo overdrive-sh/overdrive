@@ -1,5 +1,3 @@
-// conformance-lint: pending-owner-api the supervision parameter of `activate_guest_network` and `ActivationOutcome::Withdrawn`, added by the work that makes a stop supersede the attempt (ADR-0380 C-5); the attempt future's typed end is `attView`
-#![cfg(any())]
 //! Quint conformance driver — the shim's activation attempt, conformance main
 //! `flows_att_a_conf` (feature `guest-network-activation-bound`, ADR-0380
 //! contract C-7; `specs/quint/guest-flow-owner/owner_flows.qnt`, referenced in
@@ -31,7 +29,7 @@
 //! | `Activate`, `ActivatePending`, `ActivateQuiesced`, `ActivateRetiring` | not stimuli: the owner's answers to the shim's own `activate` call. The handler admits that one call at the recording gate and drives the future to its next park or end |
 //! | `AttemptNext`, `AttemptWake` | no stimulus: the handler drives the future to its next park or end |
 //! | `Supersede` | raise the `SimLaunchSupersession` handed to the shim |
-//! | `DeadlineFires` | advance `SimClock` by `VM_BOOT_DEADLINE` (the shim's deadline is read from that clock); the future is not driven by this step |
+//! | `DeadlineFires` | advance the attempt's own `SimClock` by `VM_BOOT_DEADLINE` (the shim's deadline is read from that clock; the owner's clock is untouched); the future is not driven by this step |
 //!
 //! No action of `lifeStep` or `attStep` is left to a silent `_` arm.
 //!
@@ -71,11 +69,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Poll;
-use std::time::Duration;
 
 use itf::Value;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
-use overdrive_core::id::AllocationId;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver as VmDriverPort, DriverError,
     DriverType, LaunchSupersession, Resources,
@@ -92,7 +88,7 @@ use crate::guest_network::owner_acceptance::support::{
 };
 use crate::guest_network::quint_itf::{self, ItfError, Qualified};
 use crate::guest_network::{
-    CidPhase, ForwardingActivation, GuestAdmission, GuestConnKey, GuestLeaseView, GuestNetworkPlan,
+    CidPhase, ForwardingActivation, GuestAdmission, GuestConnKey, GuestNetworkPlan,
     GuestNetworkProvisioner, HostSharedGuestNetworkOwner, QuiescenceHold, SharedGuestNetworkOwner,
 };
 use overdrive_testing::placement;
@@ -210,8 +206,7 @@ impl GuestNetworkProvisioner for GatedOwner {
         plan: &GuestNetworkPlan,
     ) -> crate::guest_network::Result<ForwardingActivation> {
         self.waiting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let permit = self.admitted.acquire().await.expect("the gate is never closed");
-        permit.forget();
+        self.admitted.acquire().await.expect("the gate is never closed").forget();
         self.waiting.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.activate(plan).await
     }
@@ -251,7 +246,9 @@ impl AttemptState {
         let sessions = quint_itf::int_map(q.var("sess")?, st)?;
         Ok(Self {
             alloc: quint_itf::string(q.var("alloc")?)?,
-            sess_live: sessions.values().any(|st| st == "live"),
+            // the spec's `sessLive` counts a `dead` session (peer gone, loss not yet
+            // processed): the owner still holds it (`sessUp`).
+            sess_live: sessions.values().any(|st| st == "live" || st == "dead"),
             quiesced: quint_itf::boolean(q.var("quiesced")?)?,
             att_view: att_view(&quint_itf::string(q.var("att")?)?),
         })
@@ -302,6 +299,10 @@ struct AttemptDriver {
     wiring: GuestNetworkExecWiring,
     vmm: Arc<VmmDouble>,
     supersession: Arc<SimLaunchSupersession>,
+    /// The shim's own deadline timer (`dlExp`). Separate from the owner's clock: advancing the
+    /// owner's would also fire its unmodelled 2 s first-record read deadline on every accepted
+    /// unread connection, which the model keeps `reading` until `HostReadOpen`.
+    attempt_clock: overdrive_sim::adapters::clock::SimClock,
     lease: Option<Lease>,
     sessions: BTreeMap<i64, GuestConnKey>,
     holds: Vec<QuiescenceHold>,
@@ -341,6 +342,7 @@ impl AttemptDriver {
             wiring,
             vmm: Arc::new(VmmDouble::new()),
             supersession: Arc::new(SimLaunchSupersession::new()),
+            attempt_clock: overdrive_sim::adapters::clock::SimClock::new(),
             lease: None,
             sessions: BTreeMap::new(),
             holds: Vec::new(),
@@ -485,9 +487,9 @@ impl AttemptDriver {
         let gate = self.wiring.gate();
         let supersession = Arc::clone(&self.supersession);
         let vmm = Arc::clone(&self.vmm);
-        let clock = Arc::new(self.c.clock.clone());
+        let clock = Arc::new(self.attempt_clock.clone());
         let handle = AllocationHandle { alloc: lease.alloc.clone(), pid: None };
-        let plan = lease.plan.clone();
+        let plan = lease.plan;
         let future: Attempt = Box::pin(async move {
             activate_guest_network(
                 &plan,
@@ -550,7 +552,8 @@ impl AttemptDriver {
     }
 
     fn deadline_fires(&mut self) {
-        self.rt.block_on(self.c.advance(VM_BOOT_DEADLINE));
+        self.attempt_clock.tick(VM_BOOT_DEADLINE);
+        self.settle();
     }
 
     // ----- projection -----
@@ -660,14 +663,16 @@ impl Driver for AttemptDriver {
             HostClaimSession => return Err(DriverFault::HazardOnly("HostClaimSession").into()),
             HostSessionLoss(c: i64) => self.host_session_loss(c)?,
             HostDeadSessionLoss(c: i64) => self.host_dead_session_loss(c)?,
-            GuestSessionLossObserved(_c: i64) => self.settle(),
+            GuestSessionLossObserved(c: i64) => {
+                let _ = c;
+                self.settle()
+            }
             AttemptBegin => self.attempt_begin()?,
             AttemptNext => self.drive()?,
             AttemptWake => self.drive()?,
             Supersede => self.supersession.raise(),
             DeadlineFires => self.deadline_fires(),
-        });
-        Ok(())
+        })
     }
 }
 
