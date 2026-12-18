@@ -566,3 +566,212 @@ fn write_failure_fault_rows_drive_the_exit_scenario_to_its_escalation_outcome() 
          seed ({armed} armed seeds, none differed from its fault-free replay)"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Defining fault and restart rows of the workflow and view-store scenarios
+// (feature-delta § "Workflow and view-store scenarios (roadmap 01-07)")
+// ---------------------------------------------------------------------------
+
+const VIEW_STORE_SCENARIO: &str = "write-through-ordering";
+const JOURNAL_ORDERING_SCENARIO: &str = "workflow-journal-write-ordering";
+const REPLAY_SCENARIO: &str = "replay-equivalence-provision-record";
+const EXACTLY_ONCE_SCENARIO: &str = "workflow-exactly-once-effect-on-resume";
+
+const VIEW_WRITE_OP: &str = "view-write";
+const VIEW_FAULT_OP: &str = "fault-view-store-fsync-failure";
+const JOURNAL_FAULT_OP: &str = "fault-journal-fsync-failure";
+const START_WORKFLOW_OP: &str = "start-workflow";
+const RESTART_ENGINE_OP: &str = "restart-engine";
+const HEAL_OP: &str = "heal";
+
+/// Well-spread fresh seeds, `count` of them.
+fn spread_seeds(count: u64) -> impl Iterator<Item = u64> {
+    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
+}
+
+fn ops_of(table: &Table) -> Vec<&str> {
+    rows(table).iter().map(op_of).collect()
+}
+
+/// Contract (#18): the view-store fsync failure is a row of the scenario, placed so that a write
+/// falls under it. Every plan ends with `heal` and holds 3..=10 `view-write` rows; for a seed
+/// that arms the fault, a `view-write` follows the fault row, the replay passes (after a failed
+/// write the loaded view equals the last successful write, and the heal re-applies the failed
+/// write: the scenario's own oracle), and removing the fault rows changes what the owner is
+/// observed to do (`write target=<t> err` is a trace event). Fault stimulus: the plan's own
+/// `fault-view-store-fsync-failure` rows over 64 seeds. Oracle: the plan's rows, the verdict, and
+/// the semantic digest with and without the fault rows. `CONTRACT_SHAPE`: bounded-change (only
+/// the fault rows differ between the two replays).
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn view_store_fsync_failure_rows_fall_under_writes_and_leave_no_partial_view() {
+    let dir = scratch();
+    let invariant = scenario(VIEW_STORE_SCENARIO);
+    let mut armed = 0_u32;
+    let mut changed = 0_u32;
+    for seed in spread_seeds(64) {
+        let (path, table) = planned_table(dir.path(), seed, invariant);
+        let ops = ops_of(&table);
+        assert_eq!(ops.last(), Some(&HEAL_OP), "{seed}: the heal row is last");
+        let writes = ops.iter().filter(|op| **op == VIEW_WRITE_OP).count();
+        assert!((3..=10).contains(&writes), "{seed}: 3..=10 view-write rows; got {writes}");
+
+        let Some(fault) = ops.iter().position(|op| *op == VIEW_FAULT_OP) else { continue };
+        assert!(
+            ops[fault..].contains(&VIEW_WRITE_OP),
+            "{seed}: a write must fall under the armed fault"
+        );
+        armed += 1;
+
+        let faulted = replay_table(&path, &table);
+        let faulted = only_result(&faulted);
+        assert_eq!(
+            faulted.status,
+            InvariantStatus::Pass,
+            "{seed}: after a failed write the loaded view must equal the last successful write: {:?}",
+            faulted.cause
+        );
+
+        let mut calm = table.clone();
+        rows_mut(&mut calm).retain(|row| op_of(row) != VIEW_FAULT_OP);
+        let calm_path = dir.path().join(format!("calm-{seed}.toml"));
+        if only_result(&replay_table(&calm_path, &calm)).semantic_digest != faulted.semantic_digest
+        {
+            changed += 1;
+        }
+    }
+    assert!(armed >= 1, "some of 64 seeds must plan {VIEW_FAULT_OP} for {VIEW_STORE_SCENARIO}");
+    assert!(
+        changed >= 1,
+        "the view-store fault must change the observed writes on some seed ({armed} armed)"
+    );
+}
+
+/// Contract (#30): a journal fsync failure delays the instance until `heal`, and `heal` is what
+/// releases it. For a seed that arms `fault-journal-fsync-failure` the replay passes (no phantom
+/// entry while armed, no entry past the failing step, the effect of a step fires once, the
+/// instance completes after heal); removing the fault rows changes the observed trace on some
+/// seed; and removing the `heal` row from a plan whose fault falls before the terminal fails the
+/// liveness check on some seed (the check has teeth: an instance cannot complete under a
+/// persistent journal fault). Seeds whose fault falls after the terminal affect nothing and are
+/// not counted against that last assertion. Oracle: verdict and semantic digest of the replays.
+/// `CONTRACT_SHAPE`: bounded-change.
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn journal_fsync_failure_rows_hold_the_instance_until_heal() {
+    let dir = scratch();
+    let invariant = scenario(JOURNAL_ORDERING_SCENARIO);
+    let mut armed = 0_u32;
+    let mut changed = 0_u32;
+    let mut stuck_without_heal = 0_u32;
+    for seed in spread_seeds(64) {
+        let (path, table) = planned_table(dir.path(), seed, invariant);
+        assert_eq!(ops_of(&table).last(), Some(&HEAL_OP), "{seed}: the heal row is last");
+        if !ops_of(&table).contains(&JOURNAL_FAULT_OP) {
+            continue;
+        }
+        armed += 1;
+
+        let healed = replay_table(&path, &table);
+        let healed = only_result(&healed);
+        assert_eq!(
+            healed.status,
+            InvariantStatus::Pass,
+            "{seed}: the instance must complete after heal with no phantom entry: {:?}",
+            healed.cause
+        );
+
+        let mut calm = table.clone();
+        rows_mut(&mut calm).retain(|row| op_of(row) != JOURNAL_FAULT_OP);
+        let calm_path = dir.path().join(format!("calm-{seed}.toml"));
+        if only_result(&replay_table(&calm_path, &calm)).semantic_digest != healed.semantic_digest {
+            changed += 1;
+        }
+
+        let mut unhealed = table.clone();
+        rows_mut(&mut unhealed).retain(|row| op_of(row) != HEAL_OP);
+        let unhealed_path = dir.path().join(format!("unhealed-{seed}.toml"));
+        if only_result(&replay_table(&unhealed_path, &unhealed)).status == InvariantStatus::Fail {
+            stuck_without_heal += 1;
+        }
+    }
+    assert!(
+        armed >= 1,
+        "some of 64 seeds must plan {JOURNAL_FAULT_OP} for {JOURNAL_ORDERING_SCENARIO}"
+    );
+    assert!(changed >= 1, "the journal fault must change the observed trace on some seed");
+    assert!(
+        stuck_without_heal >= 1,
+        "with the heal row removed a journal fault armed before the terminal must fail liveness \
+         on some seed ({armed} armed)"
+    );
+}
+
+/// Contract (#5, #31): `restart-engine` is a workload op (no `fault-` prefix) that reaches the
+/// production owner through the plan. Every plan of both scenarios ends with `heal` and holds
+/// `start-workflow` rows; every #31 plan holds a `restart-engine` row strictly after its first
+/// `start-workflow` row (the crash point is a parked wait the first start reaches); some #5 seed
+/// plans a restart. A plan with a restart replays green (journal kinds, recorded steps and
+/// terminal equal those of a restart-free execution; no recorded step re-fires), and removing the
+/// restart rows changes what the owner is observed to do (`engine-restarted` is a trace event).
+/// Oracle: the plan's rows, the verdict, and the semantic digest with and without the restart
+/// rows. `CONTRACT_SHAPE`: bounded-change (only the restart rows differ between the two replays).
+#[test]
+#[should_panic(expected = "RED scaffold: Harness::plan is not implemented")]
+fn restart_engine_rows_follow_a_start_and_leave_the_terminal_a_restart_free_run_reaches() {
+    let dir = scratch();
+    for (name, every_plan_restarts) in [(REPLAY_SCENARIO, false), (EXACTLY_ONCE_SCENARIO, true)] {
+        let invariant = scenario(name);
+        let mut restarted = 0_u32;
+        let mut changed = 0_u32;
+        for seed in spread_seeds(64) {
+            let (path, table) = planned_table(dir.path(), seed, invariant);
+            let ops = ops_of(&table);
+            assert_eq!(ops.last(), Some(&HEAL_OP), "{name}/{seed}: the heal row is last");
+            assert!(
+                !RESTART_ENGINE_OP.starts_with("fault-"),
+                "restart-engine is a workload op, not a fault"
+            );
+            let first_start = rows(&table)
+                .iter()
+                .filter(|row| op_of(row) == START_WORKFLOW_OP)
+                .map(at_ms_of)
+                .min()
+                .unwrap_or_else(|| panic!("{name}/{seed}: a plan starts at least one workflow"));
+            let restart_after_start = rows(&table)
+                .iter()
+                .any(|row| op_of(row) == RESTART_ENGINE_OP && at_ms_of(row) > first_start);
+            if every_plan_restarts {
+                assert!(
+                    restart_after_start,
+                    "{name}/{seed}: a restart must follow the first recorded step"
+                );
+            }
+            if !ops.contains(&RESTART_ENGINE_OP) {
+                continue;
+            }
+            restarted += 1;
+
+            let with_restart = replay_table(&path, &table);
+            let with_restart = only_result(&with_restart);
+            assert_eq!(
+                with_restart.status,
+                InvariantStatus::Pass,
+                "{name}/{seed}: a restart must leave the terminal a restart-free run reaches and \
+                 re-fire no recorded step: {:?}",
+                with_restart.cause
+            );
+
+            let mut calm = table.clone();
+            rows_mut(&mut calm).retain(|row| op_of(row) != RESTART_ENGINE_OP);
+            let calm_path = dir.path().join(format!("calm-{seed}.toml"));
+            if only_result(&replay_table(&calm_path, &calm)).semantic_digest
+                != with_restart.semantic_digest
+            {
+                changed += 1;
+            }
+        }
+        assert!(restarted >= 1, "{name}: some of 64 seeds must plan a {RESTART_ENGINE_OP} row");
+        assert!(changed >= 1, "{name}: a restart must change the observed trace on some seed");
+    }
+}
