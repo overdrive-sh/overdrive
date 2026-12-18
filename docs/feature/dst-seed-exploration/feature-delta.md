@@ -52,6 +52,8 @@ impl Harness {
     pub fn plan(seed: RootSeed, invariant: Invariant) -> ScheduleFile;
     /// Plan and execute every selected scenario; one paused current_thread runtime for the call.
     pub fn run(self, seed: RootSeed) -> Result<RunReport, HarnessError>;
+    /// `run` plus the twin check (§ "Twin comparison surface").
+    pub fn run_twinned(self, seed: RootSeed) -> Result<TwinnedReport, HarnessError>;
     /// Execute one stored schedule (no planning). Never spawns Quint.
     pub fn replay(file: &ScheduleFile) -> Result<RunReport, HarnessError>;
 }
@@ -69,8 +71,37 @@ Timeline semantics:
 3. The fault phase ends at the `heal` row. The heal phase advances one scenario tick at a time up to the scenario's liveness bound and runs the liveness check after each tick.
 4. A safety violation ends the scenario at once. `InvariantResult.tick` is the 0-based ordinal of the row at which it was observed; for a liveness failure it is the number of heal ticks consumed.
 5. A scenario never reads wall-clock time, never sleeps on tokio time except through a paused-clock advance, and never binds a socket.
+6. **The driver owns ticking.** The world's `SimClock` moves only through the driver's advances (row offsets and heal ticks). A scenario spawns no ticker task, runs no loop that ticks `SimClock` itself, and holds no clock of its own; every owner tick (a reconcile pass, a convergence tick, a sweep) is the world's response to a driver advance, one owner tick per elapsed owner tick period, awaited to completion before `advance` returns. The scenario's owner tick period is its `HEAL_TICK`; its "ticks until X" bounds (`MAX_TICKS_*`, `CONVERGENCE_TICK_BUDGET`) become its `LIVENESS_BOUND_TICKS` counted in heal ticks. A wait for an owner state (an alloc reaching `Running`) is a heal-phase liveness check or a row placed later on the timeline, never a loop inside `apply` that ticks the clock until the state appears.
 
 Every scenario provides a closed row type (workload rows, fault rows, `heal`), its declared fault classes, a pure workload planner, a fault-phase length, a liveness bound, `apply`, safety and liveness checks, and trace emission including the mandatory final-state event. A scenario with a spec also records a `SpecTrace`. This is the capability set, not an API.
+
+### In-memory stores for scenarios (ADR-0390)
+
+A scenario keeps redb only when its property depends on redb semantics (reopen and recovery, the boot-validation walk refusing a malformed envelope, fsync, snapshot export). None of the four scenarios below does: each reaches the intent store only through the `IntentStore` trait (the scenario's own `put` and `delete`, and whatever the production allocator and runtime read through it), never reopens it, and asserts only on observation rows, owner actions and held state.
+
+| Scenario | Uses the intent store for | Depends on redb semantics | Store |
+|---|---|---|---|
+| `terminal-contention-converges` (#27) | the allocator's input; no intent assertion | no | in-memory |
+| `exit-event-observable-outcome` (#26) | the submitted job's intent | no | in-memory |
+| `workload-gc-orphan-converges`, `workload-gc-resubmit-creates-fresh` (#28, #29) | submit (`put`), orphaning (`delete`), resubmit (`put`) through the trait | no | in-memory |
+| `svid-running-set-holds-valid-svid` (#36) | the `AppState` field only; nothing asserts on it | no | in-memory |
+
+Pinned surface (the one new public item):
+
+```rust
+impl LocalIntentStore {
+    /// A `LocalIntentStore` over redb's `InMemoryBackend`. Same `entries` table, same
+    /// boot-validation walk (over an empty table), same envelope codec, same `watch`, same
+    /// `IntentStore` behaviour as `open`; nothing is created on disk and the contents end
+    /// with the value. The diagnostic path the store names in `health.startup.refused`
+    /// is the literal `<in-memory>`.
+    pub fn open_in_memory() -> Result<Self, IntentStoreError>;
+}
+```
+
+`overdrive-store-local` is the owner (the private `Inner` is built there). The error type is the existing `IntentStoreError`, mapped through the same `map_database_error` / `map_transaction_error` / `map_commit_error` functions as `open`; the variants are unchanged. The scenario passes `PathBuf::from("<in-memory>")` as `AppState`'s `intent_redb_path` (plain data, diagnostics only).
+
+The runtime constructor already exists: `ReconcilerRuntime::new(data_dir: &Path, view_store: Arc<dyn ViewStore>)` takes `Arc::new(SimViewStore::new())`; the scenarios stop calling `new_with_redb_view_store_for_test`. No new runtime constructor. `new` still creates and canonicalises `data_dir` and discards the result, so a scenario passes `std::env::temp_dir()` (an existing directory the runtime never writes); it creates no tempdir and the run touches no file. The remaining `TempDir` users (`gateway_application`, `volume_launch`, `vm_reclamation`, `guest_activation_bound`) convert with the same two pieces when their own conversion lands; this pin does not decide them.
 
 ### Build contract (ADR-0391)
 
@@ -212,6 +243,32 @@ There is no `transport-partition` class: a partitioned `SimTransport` send retur
 
 Liveness bound: each scenario declares its bound, in its own logical tick counted from the `heal` row, with the reason recorded in its documentation (what the owner needs, after heal, to reach the property). The bound is not stored in schedule files and is reviewed in DISTILL.
 
+### Seed-dependent workload rows (the seven timeline scenarios)
+
+A scenario whose events do not depend on its seed is insensitive (§ "Trace digests", sensitivity). The scenarios #24, #26, #27, #28, #29, #36 and #39 carry the contract below; a trace whose per-phase event is one constant pass/fail label, or one `run` row per fixed phase with a single `u64` draw, does not meet it.
+
+**Rules (all seven).**
+
+1. **Rows carry the draws.** The planner draws every workload-row field in `Harness::plan` and writes it into the row: counts, categories, orderings, offsets and numeric parameters from the `workload` stream; identifier text (workload, allocation, service ids) from the `ids` stream. Execution draws nothing; a replayed file re-runs the same rows. The row set is the scenario's closed row type (§ "Schedule file"); a scenario's old fixed fixture (the three-alloc churn, the three service shapes) is one point of its draw space, not the whole of it.
+2. **Production-reachable inputs only.** Identifiers satisfy their newtype grammar. No two services name the same endpoint; mesh backends are workload addresses carved from `WORKLOAD_SUBNET_BASE`, remote backends are outside it. A state only a test override produces is not drawn (`development.md` § "Ground the premise").
+3. **What the trace records.** Per workload row, at least one scenario event whose detail carries the row's drawn identifiers and the observed outcome, from the owner's status (the rows it writes, the actions it emits) and the owner's driven-port effects (the dataplane update and its result, the driver stop, the host kill-scope). Collections render in key order. The scenario's pass or fail is the verdict, never a trace event; the driver's row and tick events are `origin = driver` and stay out of the semantic digest. The final-state event renders the world's end state from owner-observed values.
+4. **Draw space.** Each scenario's draw space has more than 32 distinct semantic traces; the scenario's own unit test over 64 seeds sees at least two distinct semantic digests (the sweep gate is the standing check).
+5. **Ticking** follows § "Timeline semantics" rule 6.
+
+| # | Workload rows (op, drawn fields) | What the seed varies | Owner effects the trace records |
+|---|---|---|---|
+| 24 `hydrator-eventually-converges` | `service`: `service_id`, `vip`, `shape` ∈ {`remote-only`, `all-mesh`, `mixed-mesh-remote`}, remote and mesh backend lists (`remote-only`: 1..=3 remote; `all-mesh`: 1..=3 mesh; `mixed`: 1..=3 of each) | 1..=4 services, each's shape, backend counts and addresses (distinct across services), the offset at which each joins `desired` relative to the owner ticks | per owner tick, each `DataplaneUpdateService` the hydrator emits and the `SimDataplane` result (`service`, `vip`, sorted programmed backends or `purge`, `ok`/`err`); `converged service=<id> tick=<n>`; the quiescent steady state after the last service converges. Final state: programmed backend set per service, in id order |
+| 39 `vm-reclamation-converges` | `vm-alloc`: `alloc_id`, `workload_id`, `category` ∈ {`terminal`, `unknown`, `live-unsupervised`, `supervised`}, `pids` (supervised only, 1..=3 distinct) | 1..=6 allocations, at least one not `supervised`; the category mix; ids; offsets over a fault phase of at least three sweep intervals, so some rows land after a sweep and need a later one | per sweep: `sweep n=<ordinal> actions=<k>`; per action: `reclaim alloc=<id>` or `discard-artifacts alloc=<id>` with the observed `kill-scope`/`discard-artifacts` results (`ok`/`err`; errors are observed, not swallowed). Final state: per allocation, scope present and run dir present, in id order |
+| 36 `svid-running-set-holds-valid-svid` | `alloc-state`: `alloc_id`, `workload_id`, `state` ∈ {`running`, `terminated`} | 2..=5 allocations over 1..=3 workloads; each reaches `running` and may later reach `terminated`; ordering and offsets of the transitions | per owner tick: `issue-svid alloc=<id> spiffe=<id> serial=<n>` and `drop-svid alloc=<id>` as the executors act, `audit alloc=<id>` rows written; `held set=<ids>`. Final state: held SVIDs by allocation (spiffe id, serial) and the running set |
+| 27 `terminal-contention-converges` | `stop-race`: `workload_id`, `alloc_id`, `base_counter` in 16..=1039, `emit_delay_ns` in 1..=31 | the ids, the LWW counter the Running occurrence starts from, and the driver's exit delay inside the stop race. The race is the property and its verdict sequence is fixed by it; the seed varies the values the owner decides over | per proposal at the observation port: `proposal n=<k> accepted|rejected counter=<c>`; the accepted terminal claim (operator or driver) and its occurrence; route removal and supervision release. Final state: the alloc's current row (state, terminal claim, counter) |
+| 26 `exit-event-observable-outcome` | `workload-exit`: `workload_id`, `alloc_id`, `exit` ∈ {`clean`, `crashed` (code 1..=255), `signalled` (signal 1..=31)}, `delay_ms` in 1..=500 after `Running` | 1..=3 workloads, each's exit kind, code or signal and delay. The degraded escalation path is reached by the scenario's `observation-write-failure` fault rows, not by a second fixed phase | per workload: the `alloc_status` rows the exit observer writes (`state`, `terminal`, `restart_count`, last-terminated exit) and the lifecycle event it broadcasts. Final state: alloc rows by id |
+| 28 `workload-gc-orphan-converges` | `submit`: `workload_id`; `orphan`: `workload_id` (deletes its intent) | 1..=3 workloads; each submit offset; each orphan offset, at least a declared Running bound after its submit, so orphaning interleaves with other workloads' ticks | per workload: alloc row transitions (`state`, `terminal`); `gc-stop alloc=<id> by=system-gc`; whether a fresh alloc appeared. Final state: alloc rows per workload, in id order |
+| 29 `workload-gc-resubmit-creates-fresh` | as #28, plus `resubmit`: `workload_id` after its orphan | as #28, plus the resubmit offset relative to the GC stop and to other workloads' ticks | as #28, plus `fresh alloc=<new> original=<old>` for each resubmitted workload and the original row's preserved `system-gc` claim. Final state: original and fresh alloc rows per workload |
+
+Fault rows (§ "Scenarios, declared classes and spec coverage") interleave with these rows and are recorded by the same events: a fault changes the observed result, never the row.
+
+Ids a scenario supplies follow `ids_seed`; values a production owner mints (an allocation id from the allocator, a `SimCa` serial) follow `entropy_seed`, so the serials in #36 follow the seed. Row structure inside each scenario (a trait, an enum, a generic phase type) is the crafter's.
+
 ## `[REF]` Sim fault hooks (ADR-0395)
 
 New async methods on `SimObservationCluster` (same panic-on-unknown-`NodeId` convention as `partition`/`repair`). None draws randomness. Each acts on the deliveries pending at the call; nothing is armed for later.
@@ -287,7 +344,7 @@ pub enum ScheduleFileError {
 
 ### Public paths at the `overdrive_sim` crate root
 
-Re-exported from the crate root (ruling 2026-12-09), so a test or the `dst` binary names each as `overdrive_sim::<Name>`: `RootSeed` (`FromStr::Err` is `std::num::ParseIntError`), `ScheduleFile`, `ScheduleFileError`, `TraceDigest`, `FaultClass`, `SpecTrace`, and the step and effect types of `SpecTrace`: `VolumeStep`, `VolumeEffect`, `ClaimRead`, `LaunchClaim`, `StartOutcome`, `GatewayStep`, `GatewayEffect`, `ApplicationStatusRead`. The existing re-exports (`Harness`, `Invariant`, `InvariantResult`, `InvariantStatus`, `RunReport`, `Failure`) stay.
+Re-exported from the crate root (ruling 2026-12-09), so a test or the `dst` binary names each as `overdrive_sim::<Name>`: `RootSeed` (`FromStr::Err` is `std::num::ParseIntError`), `ScheduleFile`, `ScheduleFileError`, `TraceDigest`, `TraceDigestParseError`, `Sensitivity`, `sensitivity`, `SENSITIVITY_MIN_SEEDS`, `TwinnedReport`, `TwinMismatch` (§ "Twin comparison surface"), `FaultClass`, `SpecTrace`, and the step and effect types of `SpecTrace`: `VolumeStep`, `VolumeEffect`, `ClaimRead`, `LaunchClaim`, `StartOutcome`, `GatewayStep`, `GatewayEffect`, `ApplicationStatusRead`. The existing re-exports (`Harness`, `Invariant`, `InvariantResult`, `InvariantStatus`, `RunReport`, `Failure`) stay.
 
 ## `[REF]` Trace digests and the two sweep checks (ADR-0396)
 
@@ -309,6 +366,33 @@ pub struct RunReport { pub seed: RootSeed, pub invariants: Vec<InvariantResult>,
 - **Full digest** = SHA-256 over every event, driver row-boundary events included: `at_ns_le8 ‖ len_le4 ‖ label ‖ len_le4 ‖ detail`.
 - **Semantic digest** = SHA-256 over the scenario-emitted events only (no times, no driver events), in order, ending with the **final-state event**: the scenario's final world state rendered with ordered collections. Every scenario must emit it: a scenario that emits nothing makes the twin check vacuous (two empty traces always match).
 - **Twin check:** plan and run a seed twice on independent runtimes and compare full digests. A mismatch prints the first diverging event (index and both events) and is failure kind `twin-mismatch`. No trace files are written.
+
+### Twin comparison surface
+
+The twin comparison lives in the library, in `Harness`, because only the library holds the event lists; `InvariantResult` stays digests only and no run retains its events.
+
+```rust
+impl Harness {
+    /// `run`, plus the twin check: each selected scenario is planned once (planning is pure) and
+    /// executed twice, one after the other, each on its own paused runtime built from the plan's
+    /// `runtime_rng_seed`. `report` is the first execution's. A scenario whose two full digests differ
+    /// yields one `TwinMismatch`, in catalogue order.
+    pub fn run_twinned(self, seed: RootSeed) -> Result<TwinnedReport, HarnessError>;
+}
+
+pub struct TwinnedReport { pub report: RunReport, pub mismatches: Vec<TwinMismatch> }
+
+/// The first place two executions of one plan differ. Both sides are the events rendered as
+/// `t=<at_ns>ns <scenario|driver> <label>: <detail>`; a side is `None` when that trace ended first.
+pub struct TwinMismatch { pub invariant: String, pub index: usize, pub first: Option<String>, pub second: Option<String> }
+impl fmt::Display for TwinMismatch { /* `<invariant>: event <index>: first=<text|none> second=<text|none>` */ }
+```
+
+The `dst` binary calls `run` for a seed with no twin check (`--twin-every`), `run_twinned` for a twinned seed, and never twins a `--replay`. It prints each `TwinMismatch` through `Display` and records kind `twin-mismatch` in `summary.json`. `index` is the 0-based position in the full event list (driver events included), the first position where the executions differ. A mismatch exists iff the full digests differ; `first_divergence` over the two event lists locates it.
+
+### Public set of the trace module
+
+`mod trace` is crate-private. The crate root re-exports exactly: `TraceDigest`, `TraceDigestParseError` (`TraceDigest`'s `FromStr::Err`), `Sensitivity`, `sensitivity`, `SENSITIVITY_MIN_SEEDS`, and (from `harness`) `TwinnedReport`, `TwinMismatch`. `Sensitivity` and `sensitivity` are public because the sweep aggregation runs in the `dst` binary: it collects `InvariantResult::semantic_digest` of the fresh seeds per scenario (corpus replays excluded) and calls `sensitivity(&[TraceDigest]) -> Sensitivity`. `EventOrigin`, `TraceEvent`, `Divergence`, `full_digest`, `semantic_digest` and `first_divergence` are `pub(crate)`; no later step needs them outside the crate.
 - **Sensitivity:** per scenario, distinct semantic digests across fresh seeds (corpus replays excluded). Exactly 1 over at least 32 fresh seeds is failure kind `insensitive`; fewer than 32 is not evaluated.
 
 `host` stays: the world's node name (`host-0` for single-node scenarios). The gateway scenario's practice of packing an FNV digest into `cause` ends.
