@@ -103,7 +103,6 @@ async fn redeploying_identical_bytes_after_completion_is_a_fresh_declare() {
 ///      is in scope, and the id is not pre-stopped.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "only the new incarnation's allocation is in scope")]
 async fn a_redeployed_workload_gets_a_fresh_allocation_above_the_raised_floor() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -181,7 +180,6 @@ async fn deletion_and_redeploy_delete_no_observation_row_of_the_old_incarnation(
 ///      last-terminated record.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the old crash is not visible")]
 async fn old_crash_facts_are_not_visible_after_a_redeploy() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -225,7 +223,6 @@ async fn old_crash_facts_are_not_visible_after_a_redeploy() {
 /// Then the restart budget reads zero used and not exhausted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the redeployed workload starts with a fresh budget")]
 async fn an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workload() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

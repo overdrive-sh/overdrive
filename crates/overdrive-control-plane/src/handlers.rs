@@ -27,6 +27,7 @@ use bytes::Bytes;
 use overdrive_core::aggregate::lineage::{
     AllocFloor, DeletionActor, DeletionRequest, LifecyclePhase, TeardownStage, WorkloadHead,
     WorkloadHeadEnvelope, WorkloadRevision, WorkloadRevisionBody, WorkloadRevisionEnvelope,
+    in_scope_alloc_rows,
 };
 use overdrive_core::aggregate::{
     AggregateError, IntentKey, Job, Service, WorkloadIntent, WorkloadKind, scan_workload_intents,
@@ -1955,8 +1956,13 @@ pub async fn alloc_status(
         .alloc_status_rows()
         .await
         .map_err(|e| ControlPlaneError::internal("alloc_status_rows", e))?;
+    // Only the current incarnation's rows: the one head read above scopes
+    // both the lifecycle phase and the rows (ADR-0384).
     let workload_rows: Vec<AllocStatusRow> =
-        raw_rows.into_iter().filter(|row| row.workload_id == workload_id).collect();
+        in_scope_alloc_rows(&head.head, &workload_id, raw_rows.iter())
+            .into_iter()
+            .cloned()
+            .collect();
     let alloc_ids: Vec<_> = workload_rows.iter().map(|row| row.alloc_id.clone()).collect();
     let observation = state.guest_pool.observe(&alloc_ids);
 
