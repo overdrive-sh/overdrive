@@ -106,6 +106,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-18T00:06:23Z"
+    },
+    {
+      "sid": "01-06",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: no pending AT in this step; prior state read from source: legacy run_legacy path returns the zero trace digest for these scenarios",
+      "t": "2026-12-18T00:42:16Z"
+    },
+    {
+      "sid": "01-06",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T00:42:16Z"
+    },
+    {
+      "sid": "01-06",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-18T00:42:40Z"
     }
   ]
 }
