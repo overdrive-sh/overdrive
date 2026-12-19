@@ -1,0 +1,168 @@
+{
+  "roadmap": {
+    "project_id": "fix-activation-vmm-exit-facts",
+    "feature_id": "fix-activation-vmm-exit-facts",
+    "created_at": "2026-12-19T12:00:00Z",
+    "goal": "A VMM that ends while the guest-network activation attempt waits records the exit facts the driver's watcher observed (VmGuestExitUnreported, VmOutOfMemory or the new VmGuestExitedBeforeCommand) instead of dropping them behind WorkloadNetnsProvisionFailed, and a Job whose VMM ended or was OOM-killed finalises Failed with no exit code.",
+    "total_steps": 2,
+    "walking_skeleton_gate": "01-02",
+    "design_refs": [
+      "docs/feature/guest-network-activation-bound/feature-delta.md",
+      "docs/product/architecture/adr-0380-a-guest-network-activation-attempt-ends-on-readiness-vmm-exit-supersession-or-a-deadline.md",
+      "docs/analysis/root-cause-analysis-activation-vmm-exit-drops-exit-facts.md",
+      "docs/feature/guest-network-activation-bound/distill/test-scenarios.md"
+    ],
+    "notes": [
+      "Authoritative design: ADR-0380 Amendment 2026-12-19, feature-delta C-2, C-6, D4, D4.5, D4.6, Lifecycle Gate Ownership. No gate moves and the Quint model is unchanged (feature-delta: model unchanged, with evidence). Add no public surface beyond the delta; surface any gap instead of inventing past it.",
+      "DISTILL owns every test body and all test support. A step removes only the pending markers named in it (a should_panic line, or the single #![cfg(any())] line with its pending-owner-api marker comment) and the mechanical edits the delta lists for test doubles. It never edits a test body.",
+      "One slice, two steps. Between 01-01 and 01-02 the acceptance designer ungates nothing by hand-wave: it adds RecordingVmDriver ends / script_end (shape in the header of bound/exit_facts_pending_api.rs; an unscripted end resolves NotObserved), which is test support and DISTILL's (feature-delta amendment item 4); 01-02 then removes the four pending-owner-api gates.",
+      "01-01 scaffold, stated precisely. 01-01 changes: Driver::await_end_observed returns EndObservation on every implementer; every double returns NotObserved or forwards to SimDriver; the production VmDriver keeps TODAY'S publication point and ordering (level raised right after drain_guest_report) and resolves NotObserved, publishing no facts yet; the shim's select arm stores the resolved value in VmmExited { alloc, end } and still selects the old reason (WorkloadNetnsProvisionFailed) and the old Display; the new TransitionReason variant exists but nothing writes it; classify_natural_exit_terminal gains the VmOutOfMemory and VmGuestExitedBeforeCommand Job arms (observable now for any OOM-killed Job: Some(0) -> None). 01-01 leaves for 01-02: the publication order and 1 s OOM bound in run_exit_watcher (C-2), the facts VmDriver resolves with, VmmExited Display with facts, and the C-6 reason selection.",
+      "Common gate for every step: the step's activated tests RED before, GREEN after on the metal box via `cargo xtask metal run --` (prefix OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900); fmt on touched crates; clippy -D warnings with --all-targets --features integration-tests,kvm-tests on touched crates; conformance-lint, placement-lint and dst-lint; commit via des-commit with LEFTHOOK=0. The full-suite run happens once for the slice before the review round (testing.md DELIVER test cadence). Mutation testing is disabled for this project.",
+      "No deferrals or scope limitations are introduced. The stderr tail stays out of scope under existing GH #422 (feature-delta decision 3)."
+    ]
+  },
+  "phases": [
+    {
+      "id": "01",
+      "name": "VMM end carries its exit facts",
+      "description": "Pin the new reason, terminal arms and end-observation types, then make the VMM's end publish its facts and the fail-closed path record them.",
+      "steps": [
+        {
+          "id": "01-01",
+          "name": "Reason and terminal",
+          "description": "Add TransitionReason::VmGuestExitedBeforeCommand { guest_exit_code: i32 } (rustdoc, human_readable, is_failure, table row); widen VmGuestExitUnreported and VmOutOfMemory docs and human_readable per the pinned text; add the Job terminal arms (VmGuestExitedBeforeCommand and VmOutOfMemory -> Failed { exit_code: None }, D4.6); regenerate OpenAPI; and add the pinned interface surface ObservedExit, EndObservation, Driver::await_end_observed -> EndObservation and GuestActivationFailure::VmmExited { alloc, end } exactly as C-2 and C-6 pin it, with every Driver implementer compiling.",
+          "criteria": [
+            "a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code is GREEN: an OOM-killed Job row finalises Failed { exit_code: None }, no RestartAllocation, View unchanged (T-19e post-activation half, D4.6).",
+            "The VmGuestExitedBeforeCommand variant is tail-appended after VmNestedNotOffered: payload i32, is_failure true, human_readable 'VM guest reported an exit (status {guest_exit_code}) before its command was released', table row added; existing discriminants and AllocStatusRowEnvelope are unchanged and FIXTURE_V1 is untouched.",
+            "The vm_guest_exited_before_command schema-evolution roundtrip (code 4242) is GREEN and the archived size equals the VmNestedNotOffered row's; the golden hex is captured the way ..._VM_NESTED_NOT_OFFERED is.",
+            "VmGuestExitUnreported human_readable reads 'VM hypervisor exited without a guest exit report (exit {vmm_exit_code:?}, signal {vmm_signal:?})' and its rustdoc, VmStartFailure::GuestExitUnreported rustdoc and the VmOutOfMemory rustdoc and table emitter cell carry the widened meaning; no stage wording remains in them. In crates/overdrive-reconcilers/src/workload_lifecycle.rs, mod guest_pre_ready_exit_tests is renamed guest_exit_unreported_tests in this same commit as these wording edits.",
+            "The VmGuestExitedBeforeCommand Job arm of classify_natural_exit_terminal has no GREEN test until 01-02 activates the hostile-guest cases (T-19 a, d); 01-01 proves only the VmOutOfMemory arm.",
+            "classify_natural_exit_terminal has explicit VmGuestExitedBeforeCommand and VmOutOfMemory arms with no wildcard falling to Some(0); a Service with a Startup probe still finalises BackoffExhausted for VmGuestExitedBeforeCommand through the existing wildcard of pre_startup_crash_exit_code.",
+            "ObservedExit { kind: ExitKind, oom: Option<OomFacts> } and EndObservation { Exited(ObservedExit), NotObserved } exist in overdrive_core::traits::driver deriving Debug, Clone, PartialEq, Eq, reusing ExitKind and OomFacts; Driver::await_end_observed returns EndObservation with the C-2 rustdoc (required, no default); every implementer in the C-2 list compiles; doubles return NotObserved, PacedDriver, StartFaultDriver and OutcomeDriver forward to SimDriver.",
+            "GuestActivationFailure::VmmExited is { alloc, end: EndObservation } and the shim stores the value its end read resolved with; the reason written, the detail and the Display are unchanged from today (01-02 owns them); existing deadline, readiness and typed.rs guards stay GREEN; the still-pending exit_facts live tests stay RED for their own semantic reason.",
+            "api/openapi.yaml is regenerated and the openapi check passes; no behaviour of VmDriver changes beyond resolving NotObserved at today's publication point."
+          ],
+          "scenario": "T-19e (post-activation half, D4.6), C-6 rkyv roundtrip, interface scaffold (C-2, C-6)",
+          "test_file": "crates/overdrive-core/tests/acceptance/workload_lifecycle_natural_exit.rs",
+          "scenario_name": "a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code",
+          "scenario_ids": [
+            "crates/overdrive-core/tests/acceptance/workload_lifecycle_natural_exit.rs::a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code",
+            "crates/overdrive-core/tests/schema_evolution/alloc_status_row/vm_guest_exited_before_command.rs"
+          ],
+          "dependencies": [],
+          "estimate_hours": 6,
+          "verification": [
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo nextest run -p overdrive-core -E 'test(a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code) or test(vm_guest_exited_before_command)'",
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers -p overdrive-core -E 'test(guest_exit_unreported_tests) or test(workload_lifecycle_natural_exit)'",
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo run -p overdrive-control-plane --bin openapi -- generate, then cargo run -p overdrive-control-plane --bin openapi -- check",
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint; cargo xtask dst-lint"
+          ],
+          "implementation_notes": "Removes only: the should_panic line on a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code (confirm its semantic RED first: Some(0)), and the #![cfg(any())] line plus its pending-owner-api comment in schema_evolution/alloc_status_row/vm_guest_exited_before_command.rs (capture the golden hex literal where the file directs, never touching existing FIXTURE_* constants; if the archived size moved, STOP and report: the six-step version-bump procedure then applies). Mechanical return-type edits on every Driver implementer: regenerate the list with the delta's rg command (36 in tree, including quint_workload_deletion.rs and action_shim/quint_activation_attempt.rs); RecordingVmDriver gets only the return-type change returning NotObserved, ends / script_end is DISTILL's test support (see roadmap note). The worker and cli real-VMM test files that call the read take the new value mechanically. Production VmDriver: keep the level raised at today's point in run_exit_watcher and resolve NotObserved; do NOT reorder publication or add the OOM read bound (01-02, C-2). Add no accessor, constructor or helper on EndObservation or ObservedExit beyond the two pinned types. exit_observer::classify and the post-activation reasons are untouched. TEST PARADIGM: Rust project: tests are DISTILL's pre-authored bodies (proptest where authored); the crafter writes none. Contract shape of every touched port: unchanged read-only (await_end_observed is a pure read).",
+          "files_to_modify": [
+            "crates/overdrive-core/src/transition_reason.rs",
+            "crates/overdrive-core/src/traits/driver.rs",
+            "crates/overdrive-reconcilers/src/workload_lifecycle.rs",
+            "api/openapi.yaml",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-worker/src/vm_driver.rs",
+            "crates/overdrive-sim/src/adapters/driver.rs",
+            "crates/overdrive-sim/tests/vm_lifecycle_latency_283_spike.rs",
+            "crates/overdrive-sim/tests/driver_neutral_allocation_replacement.rs",
+            "crates/overdrive-sim/tests/acceptance/netns_density_activation_order.rs",
+            "crates/overdrive-sim/tests/acceptance/service_kind_vm_terminal_invariant.rs",
+            "crates/overdrive-sim/tests/integration/convergence_admission_stop.rs",
+            "crates/overdrive-sim/tests/integration/service_backend_projection.rs",
+            "crates/overdrive-control-plane/src/quint_restart_generation.rs",
+            "crates/overdrive-control-plane/src/quint_workload_deletion.rs",
+            "crates/overdrive-control-plane/src/vm_reclamation_boot.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance.rs",
+            "crates/overdrive-control-plane/src/action_shim/prelaunch_outcome_acceptance.rs",
+            "crates/overdrive-control-plane/src/action_shim/replacement_acceptance.rs",
+            "crates/overdrive-control-plane/src/action_shim/quint_activation_attempt.rs",
+            "crates/overdrive-control-plane/src/reconciler_runtime/probe_count_fixture.rs",
+            "crates/overdrive-control-plane/src/reconciler_runtime/quint_evaluation_wake.rs",
+            "crates/overdrive-control-plane/src/worker/quint_hook_ownership.rs",
+            "crates/overdrive-control-plane/tests/acceptance/launch_lane_supersession.rs",
+            "crates/overdrive-control-plane/tests/acceptance/workload_lifecycle_backoff.rs",
+            "crates/overdrive-control-plane/tests/acceptance/netns_density_guest_network.rs",
+            "crates/overdrive-control-plane/tests/acceptance/hooked_driver.rs",
+            "crates/overdrive-control-plane/tests/acceptance/action_shim_crash_observability.rs",
+            "crates/overdrive-control-plane/tests/acceptance/vm_reclamation_claim_lifecycle.rs",
+            "crates/overdrive-control-plane/tests/acceptance/action_shim_restart_uses_spec_from_action.rs",
+            "crates/overdrive-control-plane/tests/acceptance/lifecycle_broadcast.rs",
+            "crates/overdrive-control-plane/tests/integration/restart_generation_invariant.rs",
+            "crates/overdrive-control-plane/tests/integration/mtls_install_fail_closed.rs",
+            "crates/overdrive-control-plane/tests/integration/workload_deletion/support.rs",
+            "crates/overdrive-worker/tests/acceptance/vm_driver_end_observed.rs",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm.rs",
+            "crates/overdrive-core/tests/acceptance/workload_lifecycle_natural_exit.rs",
+            "crates/overdrive-core/tests/schema_evolution/alloc_status_row/vm_guest_exited_before_command.rs",
+            "crates/overdrive-core/tests/schema_evolution/alloc_status_row.rs"
+          ]
+        },
+        {
+          "id": "01-02",
+          "name": "Observed exit on the end read",
+          "description": "VmDriver's run_exit_watcher publishes level and facts in one write in the pinned order (drain, classify, one OOM read bounded at 1 s on the injected Clock, publish, beacon teardown, gate wait), VmmExited carries the observation, and the fail-closed path selects the reason from it per C-6 with the Display naming the typed exit facts.",
+          "criteria": [
+            "With a real VMM killed while the exit gate is closed, the end read resolves Exited(Crashed { exit_code: None, signal: Some(9) }, oom None) and no ExitEvent has been emitted; status() is unchanged (T-14b).",
+            "run_exit_watcher publishes once, in the order drain_guest_report, classify_vm_exit, the single out-of-memory read only when there is no guest report, publish, beacon teardown, gate wait; a stalled memory.events read counts as oom = None after 1 s on the injected Clock and the end is still published; a reader never sees the end without its facts.",
+            "A VMM that ends during activation with no guest report records exactly one Failed row with VmGuestExitUnreported { vmm_exit_code: None, vmm_signal: None }, detail naming activation, no EXEC released, clock unmoved (T-17); a scripted hypervisor signal records vmm_signal with u8 saturation (None / 9 / 300 -> 255).",
+            "A guest-reported early exit (Crashed { Some(n) } or CleanExit) records VmGuestExitedBeforeCommand { n / 0 } as a Failed row, never Stopped; EndObservation::NotObserved records VmGuestExitUnreported { None, None }; the arm is a total match with no wildcard and no unreachable (T-17).",
+            "oom_kill_count > 0 records VmOutOfMemory { limit_bytes, oom_kill_count }; oom None or count 0 records VmGuestExitUnreported (T-18); a teardown failure still dominates with the Unclassified reason and the cause Display inside its detail; deadline and lease-retiring causes keep WorkloadNetnsProvisionFailed.",
+            "VmmExited's Display keeps 'ended because its VMM ended' and adds exit code, signal and OOM count and limit when Exited, or states they were not observed; it renders only typed numeric fields, never guest text.",
+            "A Job whose VMM ended, whose hostile guest reported EXIT 42 or EXIT 0, or that was OOM-killed during activation is never restarted and finalises Failed { exit_code: None } (T-19 a, d, e); a Service with a Startup probe finalises ServiceFailed { EarlyExit { None } } on OOM ends and BackoffExhausted on VmGuestExitUnreported and VmGuestExitedBeforeCommand ends (T-19 b, d); a Service without a probe still exhausts its restart budget at the ceiling (T-19 c).",
+            "The superseded bound.rs test a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once and the T-14 test it is subsumed by in guest_end_observed_real_vmm.rs are deleted; the exit-event gate invariants and the ordering of EXEC after Active are untouched."
+          ],
+          "scenario": "T-14b, T-17, T-18, T-19 (a, b, c, d, e during activation)",
+          "test_file": "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound/exit_facts.rs",
+          "scenario_name": "a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_no_exit_report",
+          "scenario_ids": [
+            "exit_facts::a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_no_exit_report",
+            "exit_facts::a_job_whose_vmm_ends_during_activation_is_not_restarted_and_finalises_with_no_exit_code",
+            "exit_facts::a_service_without_a_startup_probe_whose_vmm_keeps_ending_exhausts_its_restart_budget",
+            "exit_facts_pending_api::a_vmm_end_with_no_guest_report_records_the_hypervisors_signal",
+            "exit_facts_pending_api::a_guest_that_reports_an_exit_before_its_command_is_recorded_as_given",
+            "exit_facts_pending_api::an_end_the_driver_cannot_describe_records_no_exit_facts",
+            "exit_facts_pending_api::an_out_of_memory_kill_during_activation_records_the_hosts_observation",
+            "exit_facts_pending_api::a_service_with_a_startup_probe_whose_vm_is_out_of_memory_killed_finalises_early_exit",
+            "exit_facts_pending_api::a_service_with_a_startup_probe_whose_guest_reports_an_early_exit_finalises_backoff_exhausted",
+            "exit_facts_pending_api::a_job_whose_guest_reports_an_early_exit_or_is_killed_for_memory_finalises_with_no_exit_code",
+            "typed/end_facts_pending_api::a_vmm_that_ends_while_parked_carries_its_exit_facts_in_the_typed_end",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm/facts.rs::the_end_of_a_real_vmm_carries_the_kill_that_ended_it_while_the_exit_gate_is_still_closed",
+            "crates/overdrive-core/tests/acceptance/workload_lifecycle_natural_exit.rs::a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code (regression lock, already GREEN from 01-01)"
+          ],
+          "dependencies": [
+            "01-01"
+          ],
+          "estimate_hours": 7,
+          "verification": [
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo nextest run -p overdrive-control-plane --features integration-tests -E 'test(exit_facts) or test(end_facts) or test(guest_activation)'",
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo nextest run -p overdrive-worker --features integration-tests -E 'test(vm_driver_end_observed)'",
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo xtask guest-kit-prepare, then OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run --exclusive -- cargo xtask kmod-load, then cargo nextest run -p overdrive-cli --features integration-tests,kvm-tests -E 'test(the_end_of_a_real_vmm_carries_the_kill_that_ended_it_while_the_exit_gate_is_still_closed)'",
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo nextest run -p overdrive-reconcilers -E 'test(guest_exit_unreported_tests)'",
+            "OVERDRIVE_METAL_LEASE_TIMEOUT_SECONDS=900 cargo xtask metal run -- cargo check --workspace --all-targets --features integration-tests,kvm-tests",
+            "cargo xtask conformance-lint; cargo xtask placement-lint; cargo xtask dst-lint"
+          ],
+          "implementation_notes": "PRECONDITION: the DISTILL pass between 01-01 and this step has landed: it ungates bound/exit_facts_pending_api.rs (removes its #![cfg(any())] + pending-owner-api marker), adds RecordingVmDriver ends / script_end (unscripted end resolves NotObserved), fixes that file's header (which wrongly says a DELIVER step adds the scripting), and proves each should_panic RED against the 01-01 scaffold. This step does not author any of it. Removes only: the should_panic markers on the two live exit_facts tests that flip (the Service-without-probe test is already GREEN and is not touched); the seven #[should_panic] markers in bound/exit_facts_pending_api.rs (~lines 91, 117, 141, 159, 253, 281, 316) -- with the markers removed, the crafter confirms each test's expected semantic RED before any production change; the single #![cfg(any())] line plus pending-owner-api marker in each of bound/exit_facts_pending_api.rs, typed/end_facts_pending_api.rs and guest_end_observed_real_vmm/facts.rs (never-compiled bodies: expect mechanical type fixes, report any contract mismatch instead of reshaping a scenario). Deletes: bound.rs::a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once (assert_failed_at_activation stays for the deadline tests) and the T-14 test in guest_end_observed_real_vmm.rs once facts.rs is active (delta amendment items 1 and 5). The guest_pre_ready_exit_tests -> guest_exit_unreported_tests rename already landed in 01-01; workload_lifecycle.rs is not edited here. Production: run_exit_watcher gains the injected Clock (internal structure, crafter's) and the pinned publication order (C-2); the reason selection is written inline in the shim's fail-closed path, NOT as classify over end (C-6: OOM precedence oom.is_some_and(count > 0) and u8::try_from saturating are the only shared logic; no new function shared with exit_observer::classify); no GuestNetworkError variant, no internal(String). The hostile-guest early EXIT is exercised at the driver port only (no guest image authored). Exposure to state in the commit-free report: every VM exit's beacon teardown now starts up to 1 s later on a stalled read (C-2 cost). Contract shape: await_end_observed stays a pure read; fail_closed_on_guest_network_activation keeps its existing effects (stop driver, retire lease, stop intercept, tear network down) and writes exactly one row. TEST PARADIGM: tests are DISTILL's pre-authored bodies; the crafter writes none.",
+          "files_to_modify": [
+            "crates/overdrive-worker/src/vm_driver.rs",
+            "crates/overdrive-control-plane/src/action_shim/mod.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound/exit_facts.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound/exit_facts_pending_api.rs",
+            "crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/typed/end_facts_pending_api.rs",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm.rs",
+            "crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm/facts.rs"
+          ]
+        }
+      ]
+    }
+  ],
+  "validation": {
+    "status": "pending",
+    "reviewer": "none",
+    "date": "2026-12-19"
+  }
+}
