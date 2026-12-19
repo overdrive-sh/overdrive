@@ -207,9 +207,6 @@ async fn check_volume_honest_state(node: &Node, id: &str, context: &str) -> bool
 ///      key or row differs.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "volume_requires_flag (a_delete_without_the_flag_is_refused_naming_the_flag_and_changes_nothing)"
-)]
 async fn a_delete_without_the_flag_is_refused_naming_the_flag_and_changes_nothing() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -661,9 +658,6 @@ async fn deletion_requested_volumes(node: &Node) -> bool {
 ///      Declared.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "volume_requires_flag (a_workload_refused_without_the_flag_keeps_its_volume_across_a_restart)"
-)]
 async fn a_workload_refused_without_the_flag_keeps_its_volume_across_a_restart() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;

@@ -1380,20 +1380,54 @@ fn deletion_rows(
     ))
 }
 
+/// What a delete decided: an outcome with the recorded `volumes` request, or
+/// the refusal of a volume workload deleted without the flag (nothing written).
+enum DeleteDecision {
+    Decided(DeleteOutcome, bool),
+    RefusedWithoutVolumesFlag,
+}
+
+/// Whether the declared spec the `Declared` head `read` names declares a volume.
+async fn declares_volume(
+    state: &AppState,
+    id: &WorkloadId,
+    read: &HeadRead,
+) -> Result<bool, ControlPlaneError> {
+    let bytes = declared_intent(state, id, &read.head).await?;
+    let key = IntentKey::for_workload(id);
+    let intent =
+        WorkloadIntent::from_store_bytes(&bytes, &state.intent_redb_path, Some(key.as_str()))?;
+    Ok(declared_volume(&intent).is_some())
+}
+
+/// The 409 `volume_requires_flag` answer: the message names `--volumes`.
+fn volumes_flag_refusal(id: &WorkloadId) -> Response {
+    let body = api::ErrorBody {
+        error: "volume_requires_flag".to_owned(),
+        message: format!("workload {id} declares a volume; pass --volumes to delete it"),
+        field: None,
+    };
+    (axum::http::StatusCode::CONFLICT, Json(body)).into_response()
+}
+
 /// Decide a delete from the head and, for a `Declared` head, commit it in ONE
 /// `txn` led by `Require(head == bytes read)`. A `Conflict` re-reads and
-/// re-decides; a second one answers 409.
+/// re-decides; a second one answers 409. A `Declared` workload whose spec
+/// declares a volume is refused, before anything is written, unless `volumes`.
 async fn decide_and_commit_delete(
     state: &AppState,
     id: &WorkloadId,
     volumes: bool,
-) -> Result<(DeleteOutcome, bool), ControlPlaneError> {
+) -> Result<DeleteDecision, ControlPlaneError> {
     for _attempt in 0..GUARDED_TRANSITION_ATTEMPTS {
         let Some(read) = read_head(state, id).await? else {
             return Err(undeclared_workload(state, id).await);
         };
         match read.head.phase {
             LifecyclePhase::Declared => {
+                if !volumes && declares_volume(state, id, &read).await? {
+                    return Ok(DeleteDecision::RefusedWithoutVolumesFlag);
+                }
                 let (revision_key, revision_bytes, head_bytes) =
                     deletion_rows(state, id, &read, volumes)?;
                 let head_key = IntentKey::for_workload_head(id);
@@ -1415,16 +1449,19 @@ async fn decide_and_commit_delete(
                     ])
                     .await?;
                 if matches!(committed, TxnOutcome::Committed) {
-                    return Ok((DeleteOutcome::Accepted, volumes));
+                    return Ok(DeleteDecision::Decided(DeleteOutcome::Accepted, volumes));
                 }
             }
             LifecyclePhase::Deleting => {
                 let request = recorded_deletion_request(state, id, &read.head).await?;
-                return Ok((DeleteOutcome::AlreadyDeleting, request.volumes));
+                return Ok(DeleteDecision::Decided(
+                    DeleteOutcome::AlreadyDeleting,
+                    request.volumes,
+                ));
             }
             LifecyclePhase::Deleted { .. } => {
                 let request = recorded_deletion_request(state, id, &read.head).await?;
-                return Ok((DeleteOutcome::AlreadyDeleted, request.volumes));
+                return Ok(DeleteDecision::Decided(DeleteOutcome::AlreadyDeleted, request.volumes));
             }
         }
     }
@@ -1488,7 +1525,13 @@ pub async fn delete_workload(
     let workload_id = parse_workload_id_path(&workload_id_str)?;
     // Read before the commit: nothing after it may turn a committed delete into an error.
     let routes = routes_naming(&state, &workload_id).await?;
-    let (outcome, volumes) = decide_and_commit_delete(&state, &workload_id, query.volumes).await?;
+    let (outcome, volumes) =
+        match decide_and_commit_delete(&state, &workload_id, query.volumes).await? {
+            DeleteDecision::Decided(outcome, volumes) => (outcome, volumes),
+            DeleteDecision::RefusedWithoutVolumesFlag => {
+                return Ok(volumes_flag_refusal(&workload_id));
+            }
+        };
     if matches!(outcome, DeleteOutcome::Accepted) {
         wake_after_committed_delete(&state, &workload_id);
     }
