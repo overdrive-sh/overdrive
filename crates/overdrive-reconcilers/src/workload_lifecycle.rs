@@ -296,6 +296,11 @@ impl Reconciler for WorkloadLifecycle {
         };
 
         let (mut actions, mut next_view) = Self::reconcile_inner(desired, actual, view, tick);
+        if desired.deletion.is_none() {
+            // The deletion is over (or never was): its pacing inputs mean nothing now.
+            next_view.action_attempts.clear();
+            next_view.action_last_attempt_at.clear();
+        }
         append_reclaim_actions(&mut actions, &mut next_view, desired, actual, view, tick);
         if let Some((release_action, released_digest)) = release_pair {
             actions.push(release_action);
@@ -404,7 +409,8 @@ impl Reconciler for WorkloadLifecycle {
 
         let (actions, _) = Self::reconcile_inner(desired, actual, view, tick);
         let reclaim_boundary = next_reclaim_evaluation_at(desired, actual, view, tick, &actions);
-        [restart_boundary, reclaim_boundary].into_iter().flatten().min()
+        let teardown_boundary = next_teardown_evaluation_at(desired, actual, view, tick);
+        [restart_boundary, reclaim_boundary, teardown_boundary].into_iter().flatten().min()
     }
 }
 
@@ -900,7 +906,8 @@ impl WorkloadLifecycle {
         // placed, restarted or finalised, and the restart budget is untouched.
         if let Some(deletion) = desired.deletion.as_ref() {
             let facts = DeletionFacts::observe(actual);
-            return (plan_teardown(&desired.workload_id, deletion, &facts), view.clone());
+            let planned = plan_teardown(&desired.workload_id, deletion, &facts);
+            return pace_teardown(planned, view, tick);
         }
         // Per ADR-0021 + US-03 AC: handle Stop / Absent / Run branches.
         //
@@ -2270,6 +2277,72 @@ fn plan_teardown(
     }
 }
 
+/// The correlation of a teardown action that is retried with pacing: the
+/// actions whose failure leaves the planner re-emitting them every tick.
+const fn paced_correlation(action: &Action) -> Option<&CorrelationKey> {
+    match action {
+        Action::ReclaimWorkloadVolume { correlation, .. } => Some(correlation),
+        _ => None,
+    }
+}
+
+/// The instant a paced action may next be emitted, recomputed from the persisted
+/// inputs and the live backoff policy; `None` when it was never emitted.
+fn paced_retry_deadline(view: &WorkloadLifecycleView, key: &CorrelationKey) -> Option<UnixInstant> {
+    let last_attempt_at = view.action_last_attempt_at.get(key)?;
+    let attempts = view.action_attempts.get(key).copied().unwrap_or(0);
+    Some(*last_attempt_at + backoff_for_attempt(attempts))
+}
+
+/// Hold back each paced action whose retry deadline has not passed and record
+/// the emission of those that go out. Entries for actions the planner no longer
+/// plans are dropped, so the memory stays bounded by the actions in play.
+fn pace_teardown(
+    planned: Vec<Action>,
+    view: &WorkloadLifecycleView,
+    tick: &TickContext,
+) -> (Vec<Action>, WorkloadLifecycleView) {
+    let mut next_view = view.clone();
+    let planned_keys: BTreeSet<&CorrelationKey> =
+        planned.iter().filter_map(paced_correlation).collect();
+    next_view.action_attempts.retain(|key, _| planned_keys.contains(key));
+    next_view.action_last_attempt_at.retain(|key, _| planned_keys.contains(key));
+
+    let mut emitted = Vec::with_capacity(planned.len());
+    for action in planned {
+        let Some(key) = paced_correlation(&action).cloned() else {
+            emitted.push(action);
+            continue;
+        };
+        if paced_retry_deadline(view, &key).is_some_and(|deadline| tick.now_unix < deadline) {
+            continue;
+        }
+        let attempts = view.action_attempts.get(&key).copied().unwrap_or(0);
+        next_view.action_attempts.insert(key.clone(), attempts.saturating_add(1));
+        next_view.action_last_attempt_at.insert(key, tick.now_unix);
+        emitted.push(action);
+    }
+    (emitted, next_view)
+}
+
+/// Earliest future retry deadline of a paced teardown action the planner still
+/// plans, so a tick that held it back is re-evaluated when it falls due.
+fn next_teardown_evaluation_at(
+    desired: &WorkloadLifecycleState,
+    actual: &WorkloadLifecycleState,
+    view: &WorkloadLifecycleView,
+    tick: &TickContext,
+) -> Option<UnixInstant> {
+    let deletion = desired.deletion.as_ref()?;
+    let facts = DeletionFacts::observe(actual);
+    plan_teardown(&desired.workload_id, deletion, &facts)
+        .iter()
+        .filter_map(paced_correlation)
+        .filter_map(|key| paced_retry_deadline(view, key))
+        .filter(|deadline| tick.now_unix < *deadline)
+        .min()
+}
+
 /// Project the operator-declared probe descriptors of a
 /// [`overdrive_core::aggregate::WorkloadIntent`] into the flat vector consumed
 /// by `Action::StartAllocation { spec, .. }` /
@@ -2446,6 +2519,18 @@ pub struct WorkloadLifecycleView {
     /// allocation (D-295-R11). Persisted input of the reclaim backoff.
     #[serde(default)]
     pub reclaim_emitted_at: BTreeMap<AllocationId, UnixInstant>,
+    /// Emissions of each paced teardown action, keyed by the action's
+    /// correlation (derived from the deletion revision, so a re-deleted id
+    /// starts afresh). Persisted input of the teardown retry pacing; it never
+    /// records that an effect is in place, which the planner decides from
+    /// observed state alone.
+    #[serde(default)]
+    pub action_attempts: BTreeMap<CorrelationKey, u32>,
+    /// Wall-clock time each paced teardown action was last emitted, keyed like
+    /// [`Self::action_attempts`]. The retry deadline is
+    /// `last_attempt_at + backoff_for_attempt(attempts)`, recomputed every tick.
+    #[serde(default)]
+    pub action_last_attempt_at: BTreeMap<CorrelationKey, UnixInstant>,
 }
 
 #[cfg(test)]
@@ -2901,6 +2986,8 @@ mod service_vip_release_emission_tests {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
+            action_attempts: BTreeMap::new(),
+            action_last_attempt_at: BTreeMap::new(),
         };
 
         let release = service_vip_release_emission(&desired, &view);
@@ -3268,6 +3355,8 @@ mod eligibility_tests {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
+            action_attempts: BTreeMap::new(),
+            action_last_attempt_at: BTreeMap::new(),
         };
         let tick = TickContext {
             now: Instant::now(),
@@ -3528,6 +3617,8 @@ mod netns_density_lifecycle_fixture {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
+            action_attempts: BTreeMap::new(),
+            action_last_attempt_at: BTreeMap::new(),
         }
     }
 
@@ -3593,6 +3684,8 @@ mod netns_density_lifecycle_fixture {
         WorkloadLifecycleView {
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
+            action_attempts: BTreeMap::new(),
+            action_last_attempt_at: BTreeMap::new(),
             ..view.clone()
         }
     }

@@ -77,6 +77,8 @@ WorkloadLifecycle(
         },
         reclaim_attempts: {},
         reclaim_emitted_at: {},
+        action_attempts: {},
+        action_last_attempt_at: {},
     },
 )
 
@@ -101,6 +103,8 @@ WorkloadLifecycle(
         },
         reclaim_attempts: {},
         reclaim_emitted_at: {},
+        action_attempts: {},
+        action_last_attempt_at: {},
     },
 )
 
@@ -146,6 +150,8 @@ WorkloadLifecycle(
         },
         reclaim_attempts: {},
         reclaim_emitted_at: {},
+        action_attempts: {},
+        action_last_attempt_at: {},
     },
 )
 
@@ -191,6 +197,8 @@ WorkloadLifecycle(
         },
         reclaim_attempts: {},
         reclaim_emitted_at: {},
+        action_attempts: {},
+        action_last_attempt_at: {},
     },
 )
 
@@ -215,5 +223,7 @@ WorkloadLifecycle(
         },
         reclaim_attempts: {},
         reclaim_emitted_at: {},
+        action_attempts: {},
+        action_last_attempt_at: {},
     },
 )

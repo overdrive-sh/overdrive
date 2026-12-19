@@ -420,6 +420,8 @@ fn unreported_pre_ready_vmm_exit_finalizes_once_without_restart_or_view_change()
         issued_generation: BTreeMap::from([(aid("alloc-payments-0"), 17)]),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
+        action_attempts: BTreeMap::new(),
+        action_last_attempt_at: BTreeMap::new(),
     };
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::ZERO));
 
@@ -499,6 +501,8 @@ fn a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code() {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
+        action_attempts: BTreeMap::new(),
+        action_last_attempt_at: BTreeMap::new(),
     };
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::ZERO));
 
@@ -588,6 +592,8 @@ fn service_kind_failed_alloc_preserves_restart_branch() {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
+        action_attempts: BTreeMap::new(),
+        action_last_attempt_at: BTreeMap::new(),
     };
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
 

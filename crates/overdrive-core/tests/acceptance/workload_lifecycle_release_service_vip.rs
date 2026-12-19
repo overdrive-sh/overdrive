@@ -298,6 +298,8 @@ fn withdrawn_service_release_action_idempotent_on_reemit() {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
+        action_attempts: BTreeMap::new(),
+        action_last_attempt_at: BTreeMap::new(),
     };
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
 

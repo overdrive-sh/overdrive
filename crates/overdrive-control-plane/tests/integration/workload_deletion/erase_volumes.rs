@@ -554,7 +554,6 @@ async fn a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_th
 ///      clears the volume is erased and the workload reads deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "retries are paced, not tick cadence")]
 async fn a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_pacing() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;

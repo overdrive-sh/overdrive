@@ -241,6 +241,8 @@ fn recomputes_deadline_at_window_boundary() {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
+        action_attempts: BTreeMap::new(),
+        action_last_attempt_at: BTreeMap::new(),
     };
 
     let (desired, actual) = failed_alloc_state(AllocState::Terminated);
@@ -335,6 +337,8 @@ fn restart_survival_idempotence() {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
+        action_attempts: BTreeMap::new(),
+        action_last_attempt_at: BTreeMap::new(),
     };
 
     let (desired, actual) = failed_alloc_state(AllocState::Terminated);
