@@ -3541,7 +3541,7 @@ pub async fn run_server(
     // at dispatch (`driver.vm.not_composed`); `Required` — the boot refuses
     // (`health.startup.refused`, reason `vmm.probe`).
     let mut beacon_port = None;
-    let volumes = compose_volume_backing(boot.volume_pool.as_ref()).await?;
+    let volumes = probe_volume_backing(boot.volume_pool.as_ref()).await?;
     // The `VmDriver` is composed below, before `boot_server`, so the one probe
     // runs here; `boot_server` receives its result through the same
     // `BootAdapters.volume_pool` slot and delivers it to hydration and the
@@ -3755,39 +3755,50 @@ const OVERDRIVE_VMM_STAGING_MODE: u32 = 0o710;
 /// files ceiling, so the confined limit is strictly below serve's (S-VM-49).
 const OVERDRIVE_VMM_RLIMIT_NOFILE: u64 = 256;
 
-/// Boot step: probe the node's volume pool (GH #348, ADR-0314). `None` logs
-/// `volume_backing.not_composed`; a present but broken pool refuses startup with
-/// `health.startup.refused`, reason `volume_backing.probe`.
+/// Boot step: probe the node's volume pool (GH #348, ADR-0314). A present but
+/// broken pool refuses startup with `health.startup.refused`, reason
+/// `volume_backing.probe`. An absent pool is not announced here: the boot
+/// announces it once, in [`compose_volume_backing`].
+async fn probe_volume_backing(
+    probe: &dyn overdrive_core::traits::volume_backing::VolumePoolProbe,
+) -> std::result::Result<
+    Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
+    error::ControlPlaneError,
+> {
+    probe.probe().await.map_err(|source| {
+        // Recorded as a str so the test visitor's quote-trimming cannot alter
+        // a detail that ends in a quoted path.
+        let cause = source.to_string();
+        tracing::error!(
+            name: "health.startup.refused",
+            target: "overdrive::health",
+            reason = "volume_backing.probe",
+            scenario = source.scenario.as_str(),
+            cause = cause.as_str(),
+            "volume pool startup refused; composition root will not start"
+        );
+        error::ControlPlaneError::VolumeBackingBoot(source)
+    })
+}
+
+/// Compose the node's volume pool for the server boot: probe it and, when no
+/// pool exists, log `volume_backing.not_composed` (once per boot: the
+/// `VmDriver` composition ahead of this step probes through
+/// [`probe_volume_backing`], which stays silent).
 async fn compose_volume_backing(
     probe: &dyn overdrive_core::traits::volume_backing::VolumePoolProbe,
 ) -> std::result::Result<
     Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
     error::ControlPlaneError,
 > {
-    match probe.probe().await {
-        Ok(Some(backing)) => Ok(Some(backing)),
-        Ok(None) => {
-            tracing::info!(
-                name: "volume_backing.not_composed",
-                "no labelled volume partition; volumes are refused at launch"
-            );
-            Ok(None)
-        }
-        Err(source) => {
-            // Recorded as a str so the test visitor's quote-trimming cannot alter
-            // a detail that ends in a quoted path.
-            let cause = source.to_string();
-            tracing::error!(
-                name: "health.startup.refused",
-                target: "overdrive::health",
-                reason = "volume_backing.probe",
-                scenario = source.scenario.as_str(),
-                cause = cause.as_str(),
-                "volume pool startup refused; composition root will not start"
-            );
-            Err(error::ControlPlaneError::VolumeBackingBoot(source))
-        }
+    let backing = probe_volume_backing(probe).await?;
+    if backing.is_none() {
+        tracing::info!(
+            name: "volume_backing.not_composed",
+            "no labelled volume partition; volumes are refused at launch"
+        );
     }
+    Ok(backing)
 }
 
 /// The result of the boot's one volume-pool probe, handed from `run_server` to
