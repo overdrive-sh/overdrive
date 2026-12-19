@@ -492,7 +492,6 @@ proptest! {
 /// created, not the first reused).
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_an_active_volume_removes_it_and_releases_its_extents() {
     let sim = pool(40);
     let (w, other) = (workload("dev-box"), workload("successor"));
@@ -523,7 +522,6 @@ fn reclaiming_an_active_volume_removes_it_and_releases_its_extents() {
 /// its claim and the volumes created are exactly as before.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_an_absent_volume_is_ok_and_changes_nothing() {
     let sim = pool(1024);
     let (neighbour, ghost) = (workload("neighbour"), workload("ghost"));
@@ -540,7 +538,6 @@ fn reclaiming_an_absent_volume_is_ok_and_changes_nothing() {
 /// any other (the adapter activates it first): `Ok` and absent from the report.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_a_present_but_inactive_volume_removes_it() {
     let sim = pool(40);
     let (w, other) = (workload("dev-box"), workload("successor"));
@@ -561,7 +558,6 @@ fn reclaiming_a_present_but_inactive_volume_removes_it() {
 /// and once the holder drains the next reclaim succeeds.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_a_volume_whose_claim_is_held_fails_held_and_removes_nothing() {
     let sim = pool(40);
     let (w, other) = (workload("dev-box"), workload("successor"));
@@ -594,7 +590,6 @@ fn reclaiming_a_volume_whose_claim_is_held_fails_held_and_removes_nothing() {
 /// with no drain step (the orphan a crashed control plane leaves behind).
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn a_claim_that_dies_with_its_vmm_no_longer_blocks_the_reclaim() {
     let sim = pool(1024);
     let w = workload("dev-box");
@@ -616,7 +611,6 @@ fn a_claim_that_dies_with_its_vmm_no_longer_blocks_the_reclaim() {
 /// unzeroed, nothing removed past the failed step), and the next reclaim restarts and succeeds.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn a_failing_reclaim_step_is_a_pool_command_error_and_the_next_reclaim_restarts() {
     let sim = pool(40);
     let (w, other) = (workload("dev-box"), workload("successor"));
@@ -648,7 +642,6 @@ fn a_failing_reclaim_step_is_a_pool_command_error_and_the_next_reclaim_restarts(
 /// (idempotent: a delete retried after a crash converges).
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaim_is_idempotent() {
     let sim = pool(1024);
     let w = workload("dev-box");
@@ -675,7 +668,6 @@ proptest! {
     /// claim was free or the volume inactive, unchanged and `Held` when another opener holds it.
     /// CONTRACT_SHAPE: bounded-change.
     #[test]
-    #[should_panic(expected = "reclaim must answer a typed result, never unwind")]
     fn reclaim_changes_only_the_target_volume(
         states in prop::collection::vec(
             prop_oneof![
@@ -813,9 +805,6 @@ fn with_no_step_gate_nothing_parks_and_arming_one_workload_leaves_another_unchan
 /// volume and ends the call `Ok`.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(
-    expected = "a stepped reclaim must park after each phase and resume one phase at a time"
-)]
 fn a_stepped_reclaim_parks_after_each_phase_and_resumes_one_phase_per_release() {
     run(async {
         let sim = pool(40);
@@ -867,9 +856,6 @@ async fn presence_of_async(sim: &SimVolumeBacking, w: &WorkloadId) -> VolumePres
 /// still present (the model's `ReclaimHeld`).
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(
-    expected = "a stepped reclaim must park after each phase and resume one phase at a time"
-)]
 fn a_stepped_reclaim_released_from_begun_ends_held_when_another_opener_holds_the_claim() {
     run(async {
         let sim = pool(40);
@@ -899,9 +885,6 @@ fn a_stepped_reclaim_released_from_begun_ends_held_when_another_opener_holds_the
 /// present and inactive (the model's `LvKill`: no device node, so its claim is `NotFound`).
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(
-    expected = "a stepped reclaim must park after each phase and resume one phase at a time"
-)]
 fn a_killed_removal_leaves_the_volume_present_and_inactive() {
     run(async {
         let sim = pool(40);
@@ -942,9 +925,6 @@ fn a_killed_removal_leaves_the_volume_present_and_inactive() {
 /// again at `Begun`.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(
-    expected = "a stepped reclaim must park after each phase and resume one phase at a time"
-)]
 fn a_dropped_stepped_reclaim_reads_as_not_parked_and_the_gate_stays_armed() {
     run(async {
         let sim = pool(40);

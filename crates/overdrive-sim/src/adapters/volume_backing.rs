@@ -49,6 +49,8 @@ impl fmt::Debug for Holder {
 /// One logical volume: created once, active while it has a device node.
 #[derive(Debug, Default)]
 struct Volume {
+    /// The extents the volume holds, returned to the pool's free space on removal.
+    size: u64,
     active: bool,
     holder: Holder,
 }
@@ -348,7 +350,7 @@ impl SimVolumeBacking {
             });
         }
         pool.free -= size.bytes();
-        pool.volumes.insert(workload.clone(), Volume::default());
+        pool.volumes.insert(workload.clone(), Volume { size: size.bytes(), ..Volume::default() });
         pool.volumes_created += 1;
         drop(pool);
         Ok(())
@@ -388,15 +390,79 @@ impl SimVolumeBacking {
         Ok(())
     }
 
+    /// The activate step of `reclaim`: a present but inactive volume is activated first. An armed
+    /// fault fails it. An absent volume has nothing to activate.
+    fn activate_for_reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
+        let mut pool = self.pool.lock();
+        if pool.volumes.get(workload).is_none_or(|volume| volume.active) {
+            return Ok(());
+        }
+        if std::mem::take(&mut pool.fail_next_command) {
+            return Err(command_failure(VolumeOperation::Activate));
+        }
+        if let Some(volume) = pool.volumes.get_mut(workload) {
+            volume.active = true;
+        }
+        drop(pool);
+        Ok(())
+    }
+
+    /// The exclusive open of `reclaim`: refused `Held` while another opener's claim is live, else
+    /// the claim is held until the returned guard drops (the guard also drops with a cancelled
+    /// call, as a dead process closes its open).
+    fn take_claim<'a>(
+        &'a self,
+        workload: &'a WorkloadId,
+    ) -> Result<ReclaimClaim<'a>, VolumeBackingError> {
+        let mut pool = self.pool.lock();
+        let Some(volume) = pool.volumes.get_mut(workload) else {
+            return Err(VolumeBackingError::NotFound { workload: workload.clone() });
+        };
+        let held = match &volume.holder {
+            Holder::None => false,
+            Holder::WhileLive(live) => live(),
+        };
+        if held {
+            return Err(VolumeBackingError::Held { workload: workload.clone() });
+        }
+        volume.holder = Holder::WhileLive(Arc::new(|| true));
+        drop(pool);
+        Ok(ReclaimClaim { pool: &self.pool, workload })
+    }
+
+    /// The zero step of `reclaim`, under the claim: an armed fault fails it.
+    fn zero(&self) -> Result<(), VolumeBackingError> {
+        if std::mem::take(&mut self.pool.lock().fail_next_command) {
+            return Err(command_failure(VolumeOperation::Zero));
+        }
+        Ok(())
+    }
+
+    /// The removal step of `reclaim`: the extents return to the pool. An armed fault kills it,
+    /// leaving the volume present and inactive (no device node).
+    fn remove(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
+        let mut pool = self.pool.lock();
+        if std::mem::take(&mut pool.fail_next_command) {
+            if let Some(volume) = pool.volumes.get_mut(workload) {
+                volume.active = false;
+            }
+            return Err(command_failure(VolumeOperation::Remove));
+        }
+        if let Some(volume) = pool.volumes.remove(workload) {
+            pool.free += volume.size;
+        }
+        drop(pool);
+        Ok(())
+    }
+
     /// A failed `ensure` leaves no pause armed for the workload.
     fn disarm(&self, workload: &WorkloadId) {
         self.pool.lock().pauses.remove(workload);
     }
 
-    /// SCAFFOLD: the `reclaim` body (a DELIVER step) calls this after each phase. When a step
-    /// gate is armed for `workload` it parks after `phase` until released; with no gate it
-    /// returns at once, so an ungated `reclaim` is unchanged.
-    #[expect(dead_code, reason = "SCAFFOLD: called by the reclaim body, which DELIVER writes")]
+    /// Called by `reclaim` after each phase. When a step gate is armed for `workload` it parks
+    /// after `phase` until released; with no gate it returns at once, so an ungated `reclaim` is
+    /// unchanged.
     async fn park_after(&self, workload: &WorkloadId, phase: ReclaimPhase) {
         {
             let mut pool = self.pool.lock();
@@ -430,6 +496,20 @@ impl Drop for UnparkOnDrop<'_> {
         let mut pool = self.pool.lock();
         if pool.pauses.get(self.workload) == Some(&PauseState::Parked) {
             pool.pauses.remove(self.workload);
+        }
+    }
+}
+
+/// The exclusive claim a `reclaim` holds on the device; dropping it releases the claim.
+struct ReclaimClaim<'a> {
+    pool: &'a Mutex<Pool>,
+    workload: &'a WorkloadId,
+}
+
+impl Drop for ReclaimClaim<'_> {
+    fn drop(&mut self) {
+        if let Some(volume) = self.pool.lock().volumes.get_mut(self.workload) {
+            volume.holder = Holder::None;
         }
     }
 }
@@ -513,12 +593,23 @@ impl VolumeBacking for SimVolumeBacking {
         Ok(if held { ClaimState::Held } else { ClaimState::Free })
     }
 
-    // SCAFFOLD: true — DELIVER writes the body: claim, zero, release, remove, calling
-    // `park_after` after `Begun`, `Claimed`, `Zeroed` and `Released`. A scripted command failure
-    // that lands on the removal (the model's `LvKill`) leaves the volume present and inactive.
+    // Activate, claim, zero, release, remove, parking after `Begun`, `Claimed`, `Zeroed` and
+    // `Released` when a step gate is armed. A scripted command failure on the removal (the model's
+    // `LvKill`) leaves the volume present and inactive. A failed or cancelled call restarts from
+    // the beginning on the next call: no progress is kept.
     async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
-        let _ = workload;
-        panic!("RED scaffold: SimVolumeBacking::reclaim is not implemented")
+        self.park_after(workload, ReclaimPhase::Begun).await;
+        if !self.pool.lock().volumes.contains_key(workload) {
+            return Ok(());
+        }
+        self.activate_for_reclaim(workload)?;
+        let claim = self.take_claim(workload)?;
+        self.park_after(workload, ReclaimPhase::Claimed).await;
+        self.zero()?;
+        self.park_after(workload, ReclaimPhase::Zeroed).await;
+        drop(claim);
+        self.park_after(workload, ReclaimPhase::Released).await;
+        self.remove(workload)
     }
 }
 
