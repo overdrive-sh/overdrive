@@ -396,10 +396,10 @@
       "steps": [
         {
           "id": "03-01",
-          "name": "Floor-aware minting and ServiceLifecycle hydration",
-          "description": "The pinned in_scope_alloc_rows (landed in 01-01, used by WorkloadLifecycle hydration since 02-03) is now also used by ServiceLifecycle hydration, and mint_alloc_id numbers max(floor, in-scope row index + 1, issued-ledger index + 1) so a minted id is never below the floor. No observation row is deleted by the delete or the redeploy.",
+          "name": "Floor-scoped ServiceLifecycle hydration; minting unchanged and ledger-guaranteed above the floor",
+          "description": "The pinned in_scope_alloc_rows (landed in 01-01, used by WorkloadLifecycle hydration since 02-03) is now also used by ServiceLifecycle hydration. mint_alloc_id is unchanged: it numbers max(in-scope row index + 1, issued-ledger index + 1), and the issued ledger keeps every minted id above the floor, so a minted id is never below the floor with no floor term in the minting decision. The floor never reaches reconcile. No observation row is deleted by the delete or the redeploy.",
           "criteria": [
-            "After a delete and redeploy the one in-scope allocation is new, at or above the raised floor, with restart count 0, and the id is not pre-stopped",
+            "After a delete and redeploy the one in-scope allocation is new, at or above the raised floor (guaranteed by the issued ledger, not by a floor term in minting), with restart count 0, and the id is not pre-stopped",
             "Every allocation row of the old incarnation is still in the observation store, unchanged",
             "Neither WorkloadLifecycle nor ServiceLifecycle hydration filters alloc_status_rows by workload id directly; both go through in_scope_alloc_rows"
           ],
@@ -438,10 +438,10 @@
         },
         {
           "id": "03-03",
-          "name": "Remaining readers scope rows by floor; redeploy conformance run",
-          "description": "tunnel_workload, tunnel/select.rs, streaming.rs (deploy streams must not replay an old incarnation's terminal rows), svid_lifecycle and vm_reclamation select a workload's rows only through the in-scope accessor, so no raw workload-id filter over alloc_status_rows remains.",
+          "name": "Remaining readers scope rows by floor (tunnel select unchanged); redeploy conformance run",
+          "description": "tunnel_workload, streaming.rs (deploy streams must not replay an old incarnation's terminal rows), svid_lifecycle and vm_reclamation select a workload's rows only through the in-scope accessor, so no unscoped workload-id filter over alloc_status_rows remains. tunnel/select.rs is left as is: select_tunnel_allocation's filter is kept because its only production caller (tunnel_workload) passes rows already scoped by in_scope_alloc_rows. complete_workload_deletion.rs intentionally reads every row of the id, unscoped, to raise the floor.",
           "criteria": [
-            "No site outside the accessor filters alloc_status_rows by workload id directly",
+            "No site outside the accessor filters alloc_status_rows by workload id directly, except select_tunnel_allocation (fed rows already scoped by its only production caller) and complete_workload_deletion.rs (reads every row of the id to raise the floor)",
             "The conformance run redeploy_refused_then_fresh passes end to end against production",
             "Existing tunnel, streaming, svid and reclamation tests stay green"
           ],
@@ -450,7 +450,6 @@
           "implementation_notes": "Reported DISTILL gap: no test proves these five readers scope by floor; a proposal for the user, not added here. CONFORMANCE: assigned by prediction; per ACTIVATION CHECK the acceptance designer re-records if the run fails at a later phase's step. Gates: cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -p overdrive-reconcilers --features integration-tests,kvm-tests; dst-lint.",
           "files_to_modify": [
             "crates/overdrive-control-plane/src/handlers.rs",
-            "crates/overdrive-control-plane/src/tunnel/select.rs",
             "crates/overdrive-control-plane/src/streaming.rs",
             "crates/overdrive-reconcilers/src/svid_lifecycle.rs",
             "crates/overdrive-reconcilers/src/vm_reclamation.rs",
