@@ -101,12 +101,24 @@ the Running row, and EXEC after Active are unchanged.
   them without touching the gate.
 - **Release the exit gate early**, so the exit observer records the crash. Rejected as before: it breaks EXEC after Active and writes the
   activation beacon to a dead VM.
-- **A separate read the fail-closed path calls after the end is observed.** Rejected: two reads of one owner's state, with a window where
-  the end is observed and the facts are not yet readable (or are gone after `stop`); an atomic read has no such window.
+- **A separate read the fail-closed path calls after the end is observed.** Rejected: it changes every `Driver` implementer just as the
+  chosen option does, so it saves nothing there, and it gives up atomicity: there is a window where the end is observed and the facts are
+  not yet readable, or are gone after `stop`.
+
+**Trust and cost.** `exit_code` is the guest's own `EXIT` line (guest-chosen; the exit observer extends the same trust after activation).
+`signal` and the out-of-memory facts are host-derived, and the out-of-memory read runs only when there is no guest report, so a guest
+cannot fabricate `VmOutOfMemory`. The end is published once, immediately after the single out-of-memory read and ahead of the beacon
+teardown; the added cost on the end-to-waiter path is that one local cgroup read and one watch write (the read has no bound of its own;
+the activation deadline backs it). Details: feature delta, C-2.
 
 **Consequences (amended).**
 - Positive: a `Failed` row for an end during activation names how the guest ended, the same way a crash after activation does; the restart
-  budget is charged as before.
+  budget is charged as before for Services (the restart path reads no reason).
+- **Proposed consequence, pending user ruling (D4-R):** the workload lifecycle reconciler reads the crash reasons. A Service with a Startup
+  probe that exhausts its budget finalises `ServiceFailed { EarlyExit }` instead of `BackoffExhausted`; a Job (never restarted after an
+  activation failure, before or after this amendment) finalises `Failed { exit_code: None }` instead of the fabricated `Some(0)`, and
+  `Some(0)` still for an out-of-memory end. Whether an end before EXEC, with no guest report and no workload run, should record the
+  crash class or the existing `VmGuestExitUnreported` is open for the user (feature delta, C-6). The amendment is not final until ruled.
 - Negative: `Driver::await_end_observed` changes its return type, so every `Driver` implementer, test doubles included, changes (list in the
   feature delta, C-2). The change is mechanical.
 - Negative: the transition reason has no field for the activation stage, so the stage is visible on the row's `detail`, not in the typed

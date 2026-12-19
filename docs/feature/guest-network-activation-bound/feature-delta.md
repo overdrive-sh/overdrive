@@ -132,27 +132,37 @@ Contract (rustdoc on the trait method; **required, no default**, as ADR-0334 req
 - **Postcondition (what).** `Exited(facts)` when the driver's own watcher observed and classified the end: `facts.kind` and `facts.oom` are
   exactly the `kind` and `oom` that watcher puts on the `ExitEvent` for that same end (same classification, same single out-of-memory read;
   `oom` is `None` for "not observed to be out of memory", including a failed read, as `ExitEvent::oom` documents). `NotObserved` when the
-  end is known but no classification exists: the allocation is not supervised (never started, stopped, released, reclaimed), a `Starting`
-  claim ended by a failed start, or a driver or double with no scripted or watched exit facts. "Ended" and "how it ended" are one atomic
-  read: for an `Exited` end the level and the facts are published in one write, so a reader never sees the end without its facts. For
-  `VmDriver` the publication follows the classification and the out-of-memory read and precedes the Running-confirmed gate wait; it neither
-  waits on the gate nor on the activation attempt. `ExitEvent::intentional_stop` and `stderr_tail` are not part of the value (the tail is out
-  of scope, decision 3).
-- **Level semantics.** While the allocation stays supervised after its end, every await returns the same value. After supervision leaves
-  (`stop`, `release_supervision`) the driver retains nothing (as for `status()`), so a later await returns `NotObserved`. A caller that needs
-  the facts keeps the value its resolving await returned; it never re-reads. An end the driver itself causes through `stop` may resolve as
-  either value; the shim never reads that case, because supersession takes precedence over the end (C-5 step 4).
-- **Non-VM drivers and doubles.** A driver with no exit watcher (no such driver is in the tree today; any future one) returns `NotObserved`
-  once the allocation is not supervised. `SimDriver` returns `Exited` with the `kind` it was scripted to exit with and the `oom` its
-  `ExitEvent` for that scripted exit carries, when the scripted exit is raised, and `NotObserved` when `stop` or `release_supervision`
-  drops the level first. A wrapper double forwards the value unchanged. A scripted double that models an end exposes the facts it scripts
-  (`RecordingVmDriver`: the test supplies the `EndObservation` it resolves with).
+  end is known but no classification exists: the allocation stopped being supervised without its watcher publishing (a stop or reclamation
+  that is not a supersession, which drops the watch sender), or a double with no scripted exit facts. A failed start claim and a never-started
+  allocation are not reachable here: activation runs only after `start` returned `Ok`. "Ended" and "how it ended" are one atomic read: for an
+  `Exited` end the level and the facts are published in one write, so a reader never sees the end without its facts. `ExitEvent::intentional_stop`
+  and `stderr_tail` are not part of the value (the tail is out of scope, decision 3).
+- **Level semantics.** Resolves on its first poll if the end is already published. Supervision leaving the allocation (`stop`,
+  `release_supervision`, or a gate release that lets the watcher end the entry) ends the level; a later await returns `NotObserved`, as
+  `status()` retains nothing either. The one reader (the activation wait) keeps the value it resolved with and never re-reads.
+- **Doubles.** `SimDriver` returns `Exited` with the `kind` and `oom` its scripted `ExitEvent` carries when the scripted exit is raised, and
+  `NotObserved` when `stop` or `release_supervision` drops the level first. A wrapper double forwards the value unchanged.
+  `RecordingVmDriver`: the test supplies the `EndObservation` it resolves with.
+- **Trust origin of the facts.** `kind.exit_code` is the guest's own `EXIT <status>` line: guest-chosen, the same trust the exit observer
+  extends to it after activation. `kind.signal` is the VMM process's signal and `oom` is the host's own `memory.events` read: both
+  host-derived. The out-of-memory read runs only when there is no guest report (`vm_driver.rs:2658`), so a guest cannot fabricate
+  `VmOutOfMemory`. The guest's `EXIT` line can only arrive after EXEC, and EXEC is released only after activation; so for an end during
+  activation `overdrive-init` has sent no `EXIT`, `exit_code` is `None`, `kind` is `Crashed` and `signal` is the VMM's own.
 - **Independent of the exit-event gate.** Resolving neither requires nor causes `release_for_exit_emission`; it does not take, consume, emit
   or reorder an `ExitEvent`; `status()` is unchanged. The gate-ordering invariants (no `ExitEvent` before the Running row, EXEC after
   intercept-live and after `Active`) are untouched.
-- **Raised independent of the gate.** For `VmDriver`, the end (level and facts together) is published after `drain_guest_report` resolves and
-  the exit is classified, independent of the exit-event gate. Where the publication sits relative to the beacon-writer teardown is the
-  crafter's; it must not wait on the gate or on the activation attempt.
+- **Publication order (pinned, `VmDriver`).** Today `run_exit_watcher` raises the level (`vm_driver.rs:2645`) right after `drain_guest_report`,
+  before the beacon `request_stop` / `task.await` (`:2646-2656`) and the `memory.events` read (`:2658-2670`). The facts are not known
+  at `:2645`, so the order becomes: (1) `drain_guest_report`; (2) `classify_vm_exit`; (3) the one out-of-memory read, only when there is no
+  guest report; (4) **publish once**, level and facts in one watch write; (5) beacon teardown; (6) the Running-confirmed gate wait.
+  Cost on the end-to-waiter path: one local async cgroup read plus one watch write; it never waits on the beacon teardown, the gate or the
+  activation attempt. Moving the read ahead of the teardown does not change what the teardown does, and the read is unchanged.
+  **The OOM read has no bound of its own** (`CgroupAccounting::oom_kill_count` over a local cgroupfs file, with no timeout); a read that
+  stalls delays the publication, and the activation attempt then ends at its 30 s deadline with a Deadline cause instead of `VmmExited`.
+  This is accepted: the deadline already bounds every wait in the attempt, and a failed read already collapses to `oom = None`.
+  Per allocation: no heap allocation (`ObservedExit` holds `ExitKind` and `Option<OomFacts>`, both plain data), no extra lock, one write;
+  the `watch` `Ref` guard is cloned out and dropped before `await_end_observed` returns (no guard held across an await). The
+  `oom_kill_count` read occurs at exactly one place: no second read in the fail-closed path, in `stop` or in `await_end_observed`.
 - **Cancel-safe, pure read.** Never errors. For a driver with no separable end observation (a scripted `SimDriver` allocation), the double
   resolves when its scripted exit is raised.
 - It is not `status()` polling and not a read of the exit-event channel (gated, single consumer owned by the exit observer,
@@ -289,16 +299,16 @@ Caller behaviour, per site:
 `VmmExited { alloc: AllocationId, end: EndObservation }` (the value `await_end_observed` resolved with, C-2). It derives `thiserror::Error`;
 its `Display` names the cause and its consequence and becomes the row's `detail`. `VmmExited`'s `Display` keeps the phrase "ended because its
 VMM ended" and adds the exit facts when `end` is `Exited` (exit code, signal, out-of-memory kill count and limit) or states that they were
-not observed. `ShimError` gains exactly one `#[from]` variant for it.
+not observed. It renders only those typed numeric fields, never guest-supplied text. `ShimError` gains exactly one `#[from]` variant for it.
 
 **The reason `fail_closed_on_guest_network_activation` writes (amended 2026-12-19, decision 2A).** The row is `Failed`; its `detail` is the
 cause's `Display` in every branch (this is where the activation stage stays visible). The typed `reason` is selected from the cause:
 
 | Cause | `reason` |
 |---|---|
-| `VmmExited` with `Exited` and `kind = Crashed` and `oom` present with `oom_kill_count > 0` | `VmOutOfMemory { limit_bytes, oom_kill_count }` |
-| `VmmExited` with `Exited` and `kind = Crashed`, otherwise | `WorkloadCrashedImmediately { exit_code, signal, stderr_tail: None }`, `signal` converted as the exit observer converts it |
-| `VmmExited` with `Exited` and `kind = CleanExit`, or with `NotObserved` | `WorkloadNetnsProvisionFailed { stage: "guest_network_activate", detail }` as today. A launch that ended before EXEC was released ran no workload, so a clean exit is not a "crash" and is not a `Stopped`; the facts are in `detail` |
+| `VmmExited` with `Exited` and `kind = Crashed` and `oom` present with `oom_kill_count > 0` | `VmOutOfMemory { limit_bytes, oom_kill_count }` — **proposed, pending user ruling (D4-R, "Consumers of the crash reasons" below)** |
+| `VmmExited` with `Exited` and `kind = Crashed`, otherwise | `WorkloadCrashedImmediately { exit_code, signal, stderr_tail: None }`, `signal` converted as the exit observer converts it — **proposed, pending user ruling (D4-R)**. `exit_code` is always `None` here (no guest report during activation) |
+| `VmmExited` with `NotObserved`, and the total-match remainder `Exited` with `kind = CleanExit` | `WorkloadNetnsProvisionFailed { stage: "guest_network_activate", detail }` as today. The `CleanExit` arm exists only so the match is total: `overdrive-init` sends `EXIT` only after EXEC (`complete_guest_lifecycle`, `overdrive-init/src/main.rs:223-225`) and EXEC is released only after activation, so no guest running `overdrive-init` reaches it during activation. No dedicated rationale and no test row |
 | every other cause (`DeadlineWhile*`, `Failed:LeaseRetiring`) | `WorkloadNetnsProvisionFailed { stage: "guest_network_activate", detail }`, unchanged |
 | any cause, when mTLS or network teardown also failed | unchanged (`DriverStartFailure` `Unclassified` reason, `detail` naming the primary refusal and each cleanup failure). The cause's `Display` is inside that `detail`, so the exit facts are not lost; the teardown failure dominates the reason class |
 
@@ -310,7 +320,37 @@ reasons does not mention activation. No new `TransitionReason` variant and no fi
 `intentional_stop` and `CleanExit` arms stay in `classify`. The function's name and module are the crafter's. No `ExitEvent` is emitted on this
 path, so exactly one row (the fail-closed `Failed` row) records the end: no second crash row follows. It is **not** a new `GuestNetworkError` variant: that enum is the owner's and the pool's closed vocabulary (C6c), and a shim-side time or
 VM-state cause is not an owner failure. It is not flattened to `internal(String)`. No new `TransitionReason`. The fail-closed path already
-stops the driver, retires the lease, stops the mTLS intercept and tears the network down; it is unchanged.
+stops the driver, retires the lease, stops the mTLS intercept and tears the network down; it is unchanged. How the fail-closed function
+receives the cause (it must see `end` to select the reason) is internal structure, the crafter's; it needs no contract change.
+
+**Consumers of the crash reasons (D4-R, state meaning, pending user ruling).** The `Failed` row this path writes is read by the workload
+lifecycle reconciler by `reason`. Today the reason is `WorkloadNetnsProvisionFailed`, which every consumer below treats as "other". The
+proposed reasons are read as follows. The complete list of non-test consumers of `WorkloadCrashedImmediately` and `VmOutOfMemory`
+(grep of `crates/`): `exit_observer::classify` (writer; the shared mapping), `workload_lifecycle.rs` (three read sites), `streaming.rs:610`
+and `:1271`, `TransitionReason::human_readable` and `is_failure` (`transition_reason.rs:985-1064`, display only; both reasons and the netns
+reason are failures), `CrashFacts::advance` (forwards `reason` verbatim into `last_terminated`, any reason). No CLI renderer, metric or
+handler matches either reason by variant; the CLI renders the terminal and the human-readable text.
+
+| Workload kind (launch fails during activation, restart budget) | Today (`WorkloadNetnsProvisionFailed`) | Proposed (2A as approved) |
+|---|---|---|
+| Service **with** a Startup probe, startup probe not `Pass` (always true here: EXEC was not released) | restarts to the ceiling, then finalises `BackoffExhausted` (`workload_lifecycle.rs:1119`; `pre_startup_crash_exit_code` falls to `_ => None`, `:1075-1092`) | restarts to the ceiling, then finalises `ServiceFailed { EarlyExit { exit_code: None } }` for both crash and OOM (`:1083-1087`, `:1114-1117`); the wire event is the Service early-exit line (`streaming.rs:1271`, `render.rs:1665`). **Terminal class change: proposed consequence, pending user ruling** |
+| Service **without** a Startup probe | restarts to the ceiling, then `BackoffExhausted` | unchanged (the restart path reads no reason) |
+| Job | **never restarted**: the `Failed` row satisfies `is_natural_exit` (`AllocState::is_terminal` includes `Failed`; `workload_lifecycle.rs:1703-1706`, `:1845-1848`), so the reconciler finalises at once with the fall-through `Failed { exit_code: Some(0) }` (`:1866`), a fabricated exit code | crash: finalises `Failed { exit_code: None }` (`:1863-1864`), also never restarted. OOM: still `Failed { exit_code: Some(0) }`, because `classify_natural_exit_terminal` has no `VmOutOfMemory` arm (the same gap exists for an OOM after activation). **Terminal exit code change: proposed consequence, pending user ruling** |
+| Schedule | not reached by the Job natural-exit arm or the Service startup-probe terminal; the restart path reads no reason (read from `start_rules` only; Schedule was not separately traced) | unchanged |
+
+Streaming's Job attempt event (`streaming.rs:609-612`) maps `WorkloadCrashedImmediately { exit_code: None }` and every other reason to exit
+code 1: no change.
+
+**Observation for the ruling.** During activation `guest_report` is always `None`, so `classify_vm_exit` returns
+`Crashed { exit_code: None, signal: <the VMM process's signal> }`: the `exit_code` of `WorkloadCrashedImmediately` is always `None` and the
+`signal` is the hypervisor's, not the workload's. No workload ran. The existing `VmGuestExitUnreported { vmm_exit_code, vmm_signal }`
+(`transition_reason.rs:263-265`, "the hypervisor process ended before the guest reported READY"; written on the start path) states exactly
+"the VMM ended and the guest gave no exit report"; the reconciler reads it for Jobs as `Failed { exit_code: vmm_exit_code }`
+(`workload_lifecycle.rs:1855`), and for a Service with a Startup probe it falls to `BackoffExhausted` (no state-meaning change). Its doc says
+"before READY"; an end during activation is after READY and before EXEC, so using it widens that sentence. This is an observation, not a
+decision: 2A stands as approved until the user rules.
+
+**T-19 is asserted per workload kind** (see the test table).
 
 ### C-7. Conformance mapping (for `flows_att_a_conf`)
 
@@ -375,14 +415,16 @@ No `Sim*` internal and no driver bookkeeping is read by the projection, and no a
 | Exit-event gate | VM driver watcher | no `ExitEvent` before the Running row (and, by order, before activation) | `release_for_exit_emission` | `await_end_observed` (must not be gated by it) |
 | Convergence lane | convergence owner (ADR-0102) | one open evaluation per target | lane tick; supersession (ADR-0334) | — |
 
-**Amendment 2026-12-19: no gate moves.** The end read now carries the facts, and the fail-closed row's reason class changes. No gate is added,
-removed or moved, and no state meaning changes. Evidence: (1) the exit-event gate still opens only through `release_for_exit_emission`, called
-only after `Activated`; the end read is published before the gate wait and is not gated by it (C-2); (2) the `ExitEvent` is still never emitted on
-this path (`try_begin_ending` finds the entry no longer `Live`, `vm_driver.rs:2699`), so the exit observer writes nothing and the fail-closed
+**Amendment 2026-12-19: no gate moves; one proposed consequence changes what a reason class means to a consumer (pending user ruling).** No
+gate is added, removed or moved. Evidence: (1) the exit-event gate still opens only through `release_for_exit_emission`, called only after
+`Activated`; the end read is published before the gate wait and is not gated by it (C-2); (2) the `ExitEvent` is still never emitted on this
+path (`try_begin_ending` finds the entry no longer `Live`, `vm_driver.rs:2699`), so the exit observer writes nothing and the fail-closed
 `Failed` row stays the single writer; (3) the owner of the Running row, EXEC after `Active` and G-1's ordering and deadline are untouched;
-(4) the `Failed` row is written by the same component at the same point, and the reason classes it now uses (`WorkloadCrashedImmediately`,
-`VmOutOfMemory`) keep their meaning (a guest that ended abnormally); `WorkloadLifecycle` reads `reason` only for stop dispositions, none of
-which matches a `Failed` row (RCA section 4), so the restart budget is charged exactly as before (T-19).
+(4) **the earlier claim that no state meaning changes was false and is withdrawn.** The restart budget is charged as before for Services (the
+restart path reads no reason), but `WorkloadLifecycle` reads the crash reasons at three sites (C-6, "Consumers of the crash reasons"):
+a Service with a Startup probe finalises `ServiceFailed { EarlyExit }` instead of `BackoffExhausted`, and a Job finalises `Failed` with
+`exit_code: None` instead of `Some(0)` (a Job is never restarted after any activation failure, before or after this amendment). These are
+**proposed consequences, pending user ruling (D4-R)**; if the user rules a different reason class, the table in C-6 and T-17..T-19 follow it.
 
 #### Gate G-1 — activation attempt bound
 
@@ -435,9 +477,9 @@ scenario the model sees; the other rows cover what the model abstracts.
 | T-14 | the exit read is independent of the gate (real VMM) | a `VmDriver` test boots a real VMM, parks `await_end_observed`, kills the VMM | with the real VMM killed while activation is parked, `await_end_observed` resolves while the exit gate is still closed and no `ExitEvent` has been emitted. Placement: `#[overdrive_test(guest = "cgroup-default")]` (`.claude/rules/testing.md` § "Test placement"); never `native_launcher` |
 | T-14b | the real VMM's end carries its facts (amends T-14, 2026-12-19) | the T-14 test, in `crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm.rs`, `#[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]`; the VMM is killed | the resolved value is `EndObservation::Exited` with a `Crashed` kind (the kill's signal) while the gate is still closed and no `ExitEvent` was emitted |
 | T-15 | a stop during a hung guest (Tier 3) | hung guest, VMM up; `workload stop` issued mid-wait through `serve` + `deploy` (`cargo xtask metal run`) | the stop returns at supersession, not at the deadline |
-| T-17 | a VMM ending during activation records its exit kind (decision 4, 2026-12-19) | through the production `activate_guest_network` and fail-closed path with the `RecordingVmDriver` double, parked on a refusal, the double resolves its end as `Exited { Crashed { exit_code: Some(n), signal: None } }`; further cases: `Crashed` with a signal, `CleanExit`, `NotObserved` | the written `Failed` row's `reason` matches C-6 for each case (`WorkloadCrashedImmediately { exit_code, signal, stderr_tail: None }`; for `CleanExit` and `NotObserved` `WorkloadNetnsProvisionFailed`); `ShimError::GuestActivation(VmmExited { end, .. })` by `matches!`; the row's `detail` names the activation; no `ExitEvent` is emitted and no second row is written |
+| T-17 | a VMM ending during activation records its exit kind (decision 4, 2026-12-19) | through the production `activate_guest_network` and fail-closed path with the `RecordingVmDriver` double, parked on a refusal, the double resolves its end as `Exited { Crashed { exit_code: Some(n), signal: None } }`; further cases: `Crashed` with a signal, `NotObserved` (no `CleanExit` case: unreachable during activation, C-6) | the written `Failed` row's `reason` matches C-6 for each case (`WorkloadCrashedImmediately { exit_code, signal, stderr_tail: None }` pending D4-R; for `NotObserved` `WorkloadNetnsProvisionFailed`); `ShimError::GuestActivation(VmmExited { end, .. })` by `matches!`; the row's `detail` names the activation; no `ExitEvent` is emitted and no second row is written |
 | T-18 | an out-of-memory kill during activation | the double resolves its end as `Exited` with `kind = Crashed` and `oom = Some(OomFacts { oom_kill_count > 0 })`; a control with `oom_kill_count = 0` | `reason` is `VmOutOfMemory { limit_bytes, oom_kill_count }` for the first and `WorkloadCrashedImmediately` for the control |
-| T-19 | the restart budget still ends for this reason, through the reconciler loop (seeded `overdrive-sim`) | a guest whose VMM ends during every activation attempt, driven through `WorkloadLifecycle` and the action shim, not by a seeded row | successors are placed up to `RESTART_BACKOFF_CEILING`, then the reconciler finalizes `BackoffExhausted`; asserted on the observed rows and the terminal condition, for both the crash reason and `VmOutOfMemory` |
+| T-19 | the lifecycle consumers of the reason, per workload kind, through the reconciler loop (seeded `overdrive-sim`) | a guest whose VMM ends during every activation attempt, driven through `WorkloadLifecycle` and the action shim, not by a seeded row; for the crash reason and for `VmOutOfMemory`; one run per kind below | **Service without a Startup probe:** successors are placed up to `RESTART_BACKOFF_CEILING`, then `BackoffExhausted`. **Service with a Startup probe:** successors up to the ceiling, then the terminal **pending user ruling (D4-R)** (proposed: `ServiceFailed { EarlyExit { exit_code: None } }`; today `BackoffExhausted`). **Job:** no successor is placed (the row is a natural exit); the terminal is `Failed { exit_code: None }` for the crash reason and `Failed { exit_code: Some(0) }` for `VmOutOfMemory` (the existing missing arm; asserted so the behaviour is pinned, not endorsed). Asserted on the observed rows and the terminal condition |
 | T-16 | Quint conformance | `flows_att_a_conf`: the ten `#[quint_test]` runs of C-7 plus `#[quint_run]` | per C-7 |
 
 Seeded `overdrive-sim` invariants that carry T-11 and the no-lost-wake property (catalogue home `crates/overdrive-sim/src/invariants/`,
@@ -470,7 +512,8 @@ re-approved by the user on 2026-12-19:
   are unchanged.
 - **2A.** `GuestActivationFailure::VmmExited` carries them, and `fail_closed_on_guest_network_activation` writes the `Failed` row with the same
   reason class a crash after activation records (`WorkloadCrashedImmediately` or `VmOutOfMemory`), through one shared mapping, with the
-  activation stage in the row's `detail` (C-6).
+  activation stage in the row's `detail` (C-6). **Its lifecycle consequences (a Service startup-probe terminal and a Job's exit code, C-6) were
+  not surfaced when 2A was approved; they are D4-R, proposed and pending user ruling.**
 - **3.** The stderr tail is out of scope (it is `None` on every VM crash path).
 - **4.** Regression tests T-14b, T-17, T-18, T-19.
 *Previous contract (2026-12-11):* the exit kind and out-of-memory facts were not carried; the row recorded `WorkloadNetnsProvisionFailed` only.
