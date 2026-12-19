@@ -426,8 +426,12 @@ is emitted on this path, so exactly one row (the fail-closed `Failed` row) recor
 `internal(String)`. The fail-closed path already stops the driver, retires the lease, stops the mTLS intercept and tears the network down; it
 is unchanged. How it receives the cause (it must see `end`) is internal structure, the crafter's.
 
-**Consequences table status: relayed to the user 2026-12-19; approval pending. Not approved.** The table below is a proposal until the user
-rules on it.
+**Consequences table status: approved by the user 2026-12-19 (D4.5).**
+
+**Job terminal for a `VmOutOfMemory` row (interface contract, D4.6, approved by the user 2026-12-19).** `classify_natural_exit_terminal`
+(`workload_lifecycle.rs:~1855`) gains an explicit `VmOutOfMemory { .. }` arm yielding `TerminalCondition::Failed { exit_code: None }`: the
+OOM kill is a host observation and no exit code exists, so the terminal must not fall through to the fabricated `Some(0)`. It applies to
+every OOM-killed Job, during activation and after. The row is a natural exit as before (the Job is not restarted).
 
 **Consumers of the reasons, per workload kind.** The `Failed` row is read by the workload lifecycle reconciler by `reason`. Complete list of
 non-test consumers (grep of `crates/`): `exit_observer::classify` (writer), `workload_lifecycle.rs:1083-1087` (Service pre-startup),
@@ -438,14 +442,14 @@ non-test consumers (grep of `crates/`): `exit_observer::classify` (writer), `wor
 |---|---|---|
 | Service **with** a Startup probe, startup probe not `Pass` (always true here: EXEC was not released) | restarts to the ceiling, then `BackoffExhausted` (`:1119`) | non-OOM end (`VmGuestExitUnreported`): unchanged, `BackoffExhausted`. OOM end (`VmOutOfMemory`): restarts to the ceiling, then `ServiceFailed { EarlyExit { exit_code: None } }` (`:1087`, `:1114-1117`; Service early-exit wire line, `streaming.rs:1271`), the reading `VmOutOfMemory` already has for an OOM after activation: its final attempt was OOM-killed before any startup probe passed, and `EarlyExit` states that without a timing claim |
 | Service **without** a Startup probe | restarts to the ceiling, then `BackoffExhausted` | unchanged (the restart path reads no reason) |
-| Job | **never restarted** (`Failed` satisfies `is_natural_exit`, `:1845-1848`); fall-through `Failed { exit_code: Some(0) }` (`:1866`), a fabricated code | non-OOM end: never restarted; `Failed { exit_code: None }` (`:1855-1857`, `vmm_exit_code` is `None`): the fabricated code is gone. OOM end: never restarted; `VmOutOfMemory` has no arm in `classify_natural_exit_terminal`, so it still falls through to `Failed { exit_code: Some(0) }`. That gap exists for an OOM after activation too and is not created by this ruling; **proposed for the user (not in scope): add a `VmOutOfMemory` arm yielding `Failed { exit_code: None }`**; until ruled, T-19 does not assert the OOM Job exit code |
+| Job | **never restarted** (`Failed` satisfies `is_natural_exit`, `:1845-1848`); fall-through `Failed { exit_code: Some(0) }` (`:1866`), a fabricated code | non-OOM end: never restarted; `Failed { exit_code: None }` (`:1855-1857`, `vmm_exit_code` is `None`): the fabricated code is gone. OOM end: never restarted; `Failed { exit_code: None }` through the new `VmOutOfMemory` arm in `classify_natural_exit_terminal` (D4.6, approved by the user 2026-12-19; it replaces the fall-through to the fabricated `Some(0)` for every OOM-killed Job, during activation and after); T-19 (e) asserts it |
 | Schedule | not reached by the Job natural-exit arm or the Service startup-probe terminal; the restart path reads no reason (Schedule was not separately traced) | unchanged |
 
 **Hostile-guest end (`VmGuestExitedBeforeCommand`, any `guest_exit_code`, 0 included), same table:** Job: never restarted, terminal
 `Failed { exit_code: None }` (not the guest's claim, not `Some(0)`); Service with a Startup probe: restarts to the ceiling, then
 `BackoffExhausted` (not `EarlyExit`: no workload exited); Service without a Startup probe and Schedule: unchanged. The only visible change
 against today's `WorkloadNetnsProvisionFailed` is the Job terminal code (`Some(0)` becomes `None`). This new-variant treatment is part of the
-same consequences table: relayed 2026-12-19; approval pending.
+same consequences table: approved by the user 2026-12-19.
 
 Streaming's Job attempt event (`streaming.rs:609-612`) maps every reason other than `WorkloadCrashedImmediately` to exit code 1: no change.
 
@@ -580,7 +584,7 @@ scenario the model sees; the other rows cover what the model abstracts.
 | T-15 | a stop during a hung guest (Tier 3) | hung guest, VMM up; `workload stop` issued mid-wait through `serve` + `deploy` (`cargo xtask metal run`) | the stop returns at supersession, not at the deadline |
 | T-17 | a VMM ending during activation records its exit kind (decision 4, 2026-12-19) | through the production `activate_guest_network` and fail-closed path, parked on a refusal, with a double that resolves the end as: **(production shape, first)** `Exited { Crashed { exit_code: None, signal: None } }` and `Exited { Crashed { exit_code: None, signal: Some(s) } }`; then **(hostile guest, reachable only from a guest that sends `EXIT` before EXEC, C-2)** `Exited { Crashed { exit_code: Some(n), signal: None } }` and `Exited { CleanExit }`; then `NotObserved` | the written `Failed` row's `reason` matches C-6 for each case: `VmGuestExitUnreported { vmm_exit_code: None, vmm_signal }` for the two production shapes (`vmm_signal` `None` and `Some`); `VmGuestExitedBeforeCommand { guest_exit_code: n }` for `Some(n)`; `VmGuestExitedBeforeCommand { guest_exit_code: 0 }` for `CleanExit` (a `Failed` row, never `Stopped`/`Terminated`); `VmGuestExitUnreported { vmm_exit_code: None, vmm_signal: None }` for `NotObserved` (a double-driven case: not production-reachable, C-2); `ShimError::GuestActivation(VmmExited { end, .. })` by `matches!`; the row's `detail` names the activation; no `ExitEvent` is emitted and no second row is written. Also: a hostile `Exited { Crashed { Some(n) } }` carrying `oom = None` never yields `VmOutOfMemory`; the new variant's schema-evolution roundtrip and discriminant-offset test (C-6) passes with `FIXTURE_V1` untouched; its `is_failure` is `true` |
 | T-18 | an out-of-memory kill during activation | the double resolves its end as `Exited` with `kind = Crashed` and `oom = Some(OomFacts { oom_kill_count > 0 })`; a control with `oom = None` (the production shape of "no OOM observed": the watcher collapses a zero count and a read error, including the 1 s bound expiring, to `None`, `vm_driver.rs:2661-2666`) | `reason` is `VmOutOfMemory { limit_bytes, oom_kill_count }` for the first and `VmGuestExitUnreported { vmm_exit_code: None, vmm_signal }` for the control |
-| T-19 | the lifecycle consumers of the reason, per workload kind, through the reconciler loop (seeded `overdrive-sim`) | a guest whose VMM ends during every activation attempt, driven through `WorkloadLifecycle` and the action shim, not by a seeded row; exactly four runs (a to d), the ones whose outcome changes or that the user required: **(a) Job, non-OOM end:** no successor is placed (the row is a natural exit) and the terminal is `Failed { exit_code: None }` (was `Some(0)`). **(b) Service with a Startup probe, OOM end:** successors up to the ceiling, then `ServiceFailed { EarlyExit { exit_code: None } }` (was `BackoffExhausted`). **(d) hostile guest, `EXIT n` before EXEC, driven through the production path by a guest that sends it:** Job: no successor, terminal `Failed { exit_code: None }` (not `Some(n)`, not `Some(0)`); Service with a Startup probe: successors to the ceiling, then `BackoffExhausted` (not `EarlyExit`). **(c) Service without a Startup probe, non-OOM end:** successors up to `RESTART_BACKOFF_CEILING`, then `BackoffExhausted` (the user required proof that the restart budget still ends this way). Asserted on the observed rows and the terminal condition. The Job OOM exit code is not asserted until the user rules on the proposed `VmOutOfMemory` arm (C-6). Approval of the consequences table behind (a) and (b) is pending the user (C-6) |
+| T-19 | the lifecycle consumers of the reason, per workload kind, through the reconciler loop (seeded `overdrive-sim`) | a guest whose VMM ends during every activation attempt, driven through `WorkloadLifecycle` and the action shim, not by a seeded row; exactly five runs (a to e), the ones whose outcome changes or that the user required: **(a) Job, non-OOM end:** no successor is placed (the row is a natural exit) and the terminal is `Failed { exit_code: None }` (was `Some(0)`). **(e) Job, OOM end (D4.6):** no successor is placed and the terminal is `Failed { exit_code: None }` (was `Some(0)`); the same assertion for a Job OOM-killed after activation. **(b) Service with a Startup probe, OOM end:** successors up to the ceiling, then `ServiceFailed { EarlyExit { exit_code: None } }` (was `BackoffExhausted`). **(d) hostile guest, `EXIT n` before EXEC, driven through the production path by a guest that sends it:** Job: no successor, terminal `Failed { exit_code: None }` (not `Some(n)`, not `Some(0)`); Service with a Startup probe: successors to the ceiling, then `BackoffExhausted` (not `EarlyExit`). **(c) Service without a Startup probe, non-OOM end:** successors up to `RESTART_BACKOFF_CEILING`, then `BackoffExhausted` (the user required proof that the restart budget still ends this way). Asserted on the observed rows and the terminal condition. The consequences table behind (a), (b) and (d) was approved by the user 2026-12-19 (D4.5); the `VmOutOfMemory` arm behind (e) was approved by the user 2026-12-19 (D4.6) |
 | T-16 | Quint conformance | `flows_att_a_conf`: the ten `#[quint_test]` runs of C-7 plus `#[quint_run]` | per C-7 |
 
 Seeded `overdrive-sim` invariants that carry T-11 and the no-lost-wake property (catalogue home `crates/overdrive-sim/src/invariants/`,
@@ -615,7 +619,7 @@ re-approved by the user on 2026-12-19:
   activation stage in the row's `detail` (C-6). The reason class it writes is decided by D4.5; the "one shared mapping with
   `exit_observer::classify`" clause is superseded by D4.5 to the OOM precedence and signal conversion only.
 - **3.** The stderr tail is out of scope (it is `None` on every VM crash path); tracked by GH [#422](https://github.com/overdrive-sh/overdrive/issues/422).
-- **4.** Regression tests T-14b, T-17, T-18, T-19.
+- **4.** Regression tests T-14b, T-17, T-18, T-19 (T-19 (e) for D4.6).
 - **5 (user ruling 2026-12-19, "D4.5") — the reason is the one whose meaning is correct.** The user's words: "use the correct one, and if a
   correct one doesn't exist, then create one." Applied: an end with no guest exit report records `VmGuestExitUnreported`; an end with a
   host-observed OOM-kill records `VmOutOfMemory`; an end the driver cannot describe (`NotObserved`, not production-reachable) records
@@ -624,8 +628,10 @@ re-approved by the user on 2026-12-19:
   version (C-6). Rejected: `WorkloadCrashedImmediately` (claims a workload exit that did not happen), `VmGuestExitUnreported` for the guest
   report case (the guest did report), `WorkloadNetnsProvisionFailed` (the network did not fail). Supersedes the former D4-R. The user's ruling is the principle (use the correct reason). **The consequences table
   (C-6: Job terminal `Failed { exit_code: None }` instead of `Some(0)`; Service with a Startup probe `ServiceFailed { EarlyExit }` for an OOM
-  end; the hostile-guest rows) was relayed to the user 2026-12-19; approval pending.** A `classify_natural_exit_terminal` arm for
-  `VmOutOfMemory` (C-6) is a proposal outside this ruling and awaits the user.
+  end; the hostile-guest rows) was approved by the user 2026-12-19.**
+- **6 (D4.6, approved by the user 2026-12-19) — a Job finalised on a `VmOutOfMemory` row records `Failed { exit_code: None }`.**
+  `classify_natural_exit_terminal` gains a `VmOutOfMemory` arm (C-6) instead of falling through to the fabricated `Some(0)`; it applies to
+  every OOM-killed Job, during activation and after. Regression: T-19 (e).
 *Previous contract (2026-12-11):* the exit kind and out-of-memory facts were not carried; the row recorded `WorkloadNetnsProvisionFailed` only.
 **D5 — the 30 s deadline has no config surface (a scope limitation).** Approved 2026-12-11; tracked by [#416](https://github.com/overdrive-sh/overdrive/issues/416).
 

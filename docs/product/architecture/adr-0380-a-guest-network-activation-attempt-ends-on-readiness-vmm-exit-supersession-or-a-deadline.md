@@ -122,7 +122,7 @@ microseconds expected, not measured) and one watch write. Details: feature delta
 - Positive: a `Failed` row for an end during activation says what happened (the VMM ended with no guest exit report, or was OOM-killed);
   the restart budget is charged as before for Services (the restart path reads no reason).
 - Consumer effects, from the existing readings of the two reasons (feature delta, C-6): a Job (never restarted after an activation failure,
-  before or after this amendment) finalises `Failed { exit_code: None }` instead of the fabricated `Some(0)` for a non-OOM end; a Service
+  before or after this amendment) finalises `Failed { exit_code: None }` instead of the fabricated `Some(0)` for a non-OOM end, and (D4.6, approved by the user 2026-12-19) a `VmOutOfMemory` arm in `classify_natural_exit_terminal` makes every OOM-killed Job, during activation or after, finalise `Failed { exit_code: None }` too; a Service
   with a Startup probe finalises `ServiceFailed { EarlyExit }` instead of `BackoffExhausted` for an OOM end only. A hostile guest's early
   `EXIT` finalises a Job `Failed { exit_code: None }` (never the guest's claim) and a Startup-probe Service `BackoffExhausted`. One new
   `TransitionReason` variant, appended at the tail with the archived size unchanged: no `AllocStatusRowEnvelope` version and no new golden
