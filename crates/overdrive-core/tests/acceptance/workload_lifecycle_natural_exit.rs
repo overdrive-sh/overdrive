@@ -448,6 +448,86 @@ fn unreported_pre_ready_vmm_exit_finalizes_once_without_restart_or_view_change()
     assert_eq!(next_view, view, "classification must not mutate private reconciliation View");
 }
 
+/// A Job whose VM was killed for exceeding its memory limit (a host observation: the VM's
+/// cgroup `oom_kill` counter rose). The kill happened after the guest command ran, or before it
+/// was released: the row is the same either way (feature `guest-network-activation-bound`,
+/// ADR-0380 D4.6, obligation T-19 (e); the during-activation half is driven through the shim in
+/// `action_shim::guest_activation_acceptance::bound::exit_facts`).
+fn alloc_oom_killed() -> AllocStatusRow {
+    let mut row = alloc_crashed_with_exit("alloc-payments-0", "payments", "local", 1);
+    row.reason =
+        Some(TransitionReason::VmOutOfMemory { limit_bytes: 134_217_728, oom_kill_count: 1 });
+    row.restart_count = 0;
+    row
+}
+
+/// A Job killed for exceeding its memory limit is a natural exit that is never restarted and
+/// finalises `Failed { exit_code: None }`: the kill is a host observation and no exit code
+/// exists, so the terminal never carries the fabricated `Some(0)`.
+///
+/// Pending (D4.6): `classify_natural_exit_terminal` has no `VmOutOfMemory` arm today and falls
+/// through to `Failed { exit_code: Some(0) }`.
+/// CONTRACT_SHAPE: bounded-change (one finalization, no exit code, no restart, unchanged View).
+#[test]
+#[should_panic(expected = "an out-of-memory-killed Job finalises Failed with no exit code")]
+fn a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code() {
+    let nodes = one_node_map("local");
+    let alloc = alloc_oom_killed();
+    let allocations = BTreeMap::from([(alloc.alloc_id.clone(), alloc)]);
+    let desired = WorkloadLifecycleState {
+        current_startup_probe: None,
+        workload_id: jid("payments"),
+        job: Some(make_job("payments")),
+        desired_to_stop: false,
+        generation: 0,
+        nodes,
+        allocations: BTreeMap::new(),
+        workload_kind: WorkloadKind::Job,
+        service_spec_digest: None,
+        probe_descriptors: Vec::new(),
+        declared_listeners: Vec::new(),
+        guest_attachments: GuestAttachmentObservation {
+            occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
+            leases: BTreeMap::new(),
+        },
+        deletion: None,
+    };
+    let actual = WorkloadLifecycleState { allocations, ..desired.clone() };
+    let view = WorkloadLifecycleView {
+        restart_counts: BTreeMap::new(),
+        last_failure_seen_at: BTreeMap::new(),
+        released_for_deletion: std::collections::BTreeSet::new(),
+        issued_generation: BTreeMap::new(),
+        reclaim_attempts: BTreeMap::new(),
+        reclaim_emitted_at: BTreeMap::new(),
+    };
+    let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::ZERO));
+
+    let (actions, next_view) =
+        WorkloadLifecycle::canonical().reconcile(&desired, &actual, &view, &tick);
+
+    assert!(
+        !actions.iter().any(|action| matches!(action, Action::RestartAllocation { .. })),
+        "an out-of-memory-killed Job is a natural exit and is never restarted: {actions:?}"
+    );
+    let finalizations = actions
+        .iter()
+        .filter(|action| matches!(action, Action::FinalizeFailed { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(finalizations.len(), 1, "exactly one finalization is allowed: {actions:?}");
+    assert!(
+        matches!(
+            finalizations[0],
+            Action::FinalizeFailed {
+                terminal: Some(TerminalCondition::Failed { exit_code: None }),
+                ..
+            }
+        ),
+        "an out-of-memory-killed Job finalises Failed with no exit code: {finalizations:?}"
+    );
+    assert_eq!(next_view, view, "classification must not mutate the private reconciliation View");
+}
+
 // -------------------------------------------------------------------
 // Service-kind regression guard — existing semantics preserved
 // -------------------------------------------------------------------

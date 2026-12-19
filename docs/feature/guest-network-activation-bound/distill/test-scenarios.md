@@ -100,3 +100,51 @@ The scenarios are Rust test functions, not step libraries. Names speak the opera
 
 - **`typed.rs` single-poll assertions.** `typed.rs` drives the attempt with `poll_once`. Once the gate is removed and the owner call parks on the readiness wait, a scenario whose outcome follows a wake or a clock advance may need a bounded poll loop (as `bound.rs` uses) in place of one poll. That is a mechanical adjustment in the step that removes the gate, not a reshaping of the scenario.
 - **Conformance driver gate probe.** `quint_activation_attempt.rs` asserts at each `Activate*` step that exactly one owner call is parked at the gate and that no permit is left after the drive, and in the projection that no owner call is parked outside a running attempt. A shim that spins on the owner shows up as a driver error rather than a vacuous `running` comparison.
+
+## Amendment 2026-12-19 — the VMM's end carries its observed exit facts (T-14b, T-17, T-18, T-19)
+
+Specification only; the executable bodies are the Rust tests named below (no `.feature` files). Every scenario drives the
+production shim, owner, pool and (T-19) the production `workload-lifecycle` reconciler through the convergence tick; faults
+enter at the driver port (the recording `Driver` double) and the injected `SimClock` only. Evidence tier: seeded-free
+deterministic `SimClock`/current-thread runtime in the default lane unless stated; placement `host_pure` (module
+`placement!`). Pending mechanism: **L** = live today, `#[should_panic(expected = ...)]` proven RED; **G** = gated out with
+`#![cfg(any())]` + `// conformance-lint: pending-owner-api ...` because the body names a type no production code defines yet
+(the bodies are complete but have never been compiled).
+
+Test paths below are under `crates/overdrive-control-plane/src/action_shim/guest_activation_acceptance/bound/` unless noted.
+
+| Test | Obligation | Contract / invariant | Fault stimulus | Oracle | Mech. | Semantic RED |
+|---|---|---|---|---|---|---|
+| `exit_facts::a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_no_exit_report` | T-17 (`NotObserved` / unscripted double) | C-6: no guest report -> `VmGuestExitUnreported { None, None }`; one row; detail names activation; no EXEC | `raise_vmm_end` while parked on a refusal | row `reason`, `detail`, Failed-occurrence count = 1, `exec_released` empty, clock unmoved | L | "the end of the VMM during activation records VmGuestExitUnreported" |
+| `exit_facts::a_job_whose_vmm_ends_during_activation_is_not_restarted_and_finalises_with_no_exit_code` | T-19 (a) | D4.5/C-6: Job never restarted, terminal `Failed { exit_code: None }` | VMM ends in the Job's one launch, via operator handler + convergence ticks | `row.terminal`, `started().len() == 1` | L | "a Job whose VMM ended during activation finalises Failed with no exit code" (today `Some(0)`) |
+| `exit_facts::a_service_without_a_startup_probe_whose_vmm_keeps_ending_exhausts_its_restart_budget` | T-19 (c) | restart path reads no reason: ceiling+1 launches then `BackoffExhausted { attempts: CEILING }` | VMM ends in every launch | `row.terminal`, launch count | live, green today and after (regression lock) | n/a |
+| `overdrive-core/tests/acceptance/workload_lifecycle_natural_exit.rs::a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code` | T-19 (e), post-activation half (D4.6) | `classify_natural_exit_terminal` has an explicit `VmOutOfMemory` arm: `Failed { None }`, no restart | an OOM-killed Job row through `WorkloadLifecycle::reconcile` | emitted `FinalizeFailed` terminal, no `RestartAllocation`, View unchanged | L | "an out-of-memory-killed Job finalises Failed with no exit code" (today `Some(0)`) |
+| `exit_facts_pending_api::a_vmm_end_with_no_guest_report_records_the_hypervisors_signal` | T-17 production shapes | `Crashed { None, signal }` -> `VmGuestExitUnreported { None, vmm_signal }`, `u8` saturating (None / 9 / 300 -> 255) | scripted `Exited` end | row `reason`, one transition, detail, no EXEC | G | `WorkloadNetnsProvisionFailed` recorded |
+| `exit_facts_pending_api::a_guest_that_reports_an_exit_before_its_command_is_recorded_as_given` | T-17 hostile guest | `Crashed { Some(42) }` and `CleanExit` -> `VmGuestExitedBeforeCommand { 42 / 0 }`, Failed row, `is_failure` | scripted hostile end | as above | G | `WorkloadNetnsProvisionFailed` recorded |
+| `exit_facts_pending_api::an_end_the_driver_cannot_describe_records_no_exit_facts` | T-17 `NotObserved` scripted | `VmGuestExitUnreported { None, None }` | `EndObservation::NotObserved` | row `reason` | G | `WorkloadNetnsProvisionFailed` recorded |
+| `exit_facts_pending_api::an_out_of_memory_kill_during_activation_records_the_hosts_observation` | T-18 | count>0 -> `VmOutOfMemory { limit, count }`; `oom = None` and count 0 -> `VmGuestExitUnreported` | scripted OOM / controls | row `reason` | G | `WorkloadNetnsProvisionFailed` recorded |
+| `exit_facts_pending_api::a_service_with_a_startup_probe_whose_vm_is_out_of_memory_killed_finalises_early_exit` | T-19 (b) | ceiling then `ServiceFailed { EarlyExit { None } }` | OOM end in every launch | `row.terminal` | G | terminal is `BackoffExhausted` |
+| `exit_facts_pending_api::a_service_with_a_startup_probe_whose_guest_reports_an_early_exit_finalises_backoff_exhausted` | T-19 (d) Service | hostile early `EXIT n`: `BackoffExhausted`, not `EarlyExit`; last row reason `VmGuestExitedBeforeCommand { n }` | hostile end in every launch | terminal + reason | G | reason is `WorkloadNetnsProvisionFailed` |
+| `exit_facts_pending_api::a_job_whose_guest_reports_an_early_exit_or_is_killed_for_memory_finalises_with_no_exit_code` | T-19 (d) Job + (e) during activation | `Failed { None }` for `EXIT 42`, `EXIT 0`, OOM; no restart | scripted end in the Job's launch | `row.terminal`, launch count | G | terminal `Failed { Some(0) }` |
+| `typed/end_facts_pending_api::a_vmm_that_ends_while_parked_carries_its_exit_facts_in_the_typed_end` | T-17 typed half | `ShimError::GuestActivation(VmmExited { alloc, end })` by `matches!`, `end` equals the scripted facts, `NotObserved` unscripted | scripted end | variant payload | G | `VmmExited` has no `end` |
+| `crates/overdrive-cli/tests/integration/guest_end_observed_real_vmm/facts.rs::the_end_of_a_real_vmm_carries_the_kill_that_ended_it_while_the_exit_gate_is_still_closed` | T-14b | real watcher publishes `Exited(Crashed { None, Some(9) }, oom None)` while the gate is closed; no `ExitEvent`; `status()` unchanged | SIGKILL of the real VMM; `#[overdrive_test(guest = "cgroup-default", profile = "nested-launch")]`, layer 3, example-only | resolved value | G | the read resolves to nothing inspectable (`()`) |
+| `crates/overdrive-core/tests/schema_evolution/alloc_status_row/vm_guest_exited_before_command.rs` | C-6 rkyv | variant round-trips (code 4242) and archived size equals the `VmNestedNotOffered` row's | none (pure) | decode equality, byte length | G | n/a (compile-activated layout lock); activating step captures the golden hex like `..._VM_NESTED_NOT_OFFERED` |
+
+**Not covered here (and why).** The ten `flows_att_a_conf` runs need no edit (feature-delta: "model unchanged, with evidence"); they keep
+compiling against the new return type. `release_for_exit_emission` and the `ExitEvent` stay untouched (T-14 stays). T-15 (Tier 3
+`serve` + `deploy` stop) is unchanged by this amendment. A hostile guest's `EXIT` is scripted at the driver port, since the
+production `VmDriver` watcher that would publish it is the real-VMM tier (T-14b covers the kill shape; a real hostile guest is not
+authored: it needs a guest image that sends `EXIT` before EXEC, a guest-kit gap, not authored here).
+
+**Existing assertions the delivering step flips (they assert today's behaviour and stay green until then).**
+1. `bound.rs::a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once`: delete the test (superseded by
+   `exit_facts::a_vmm_that_ends_while_...`, which carries the new reason). `assert_failed_at_activation` (`bound.rs:168-179`) stays
+   for the deadline tests, which keep `WorkloadNetnsProvisionFailed`.
+2. `typed.rs::a_vmm_that_ends_while_parked_ends_the_attempt_as_vmm_exited`: the pattern already reads `VmmExited { alloc, .. }` (flipped
+   now, compiles either way); the `end` assertion is in the gated `typed/end_facts_pending_api`.
+3. `typed.rs` `VmmExited { .. }` matches (`:284`, `:327`) and `quint_activation_attempt.rs:638`: already field-agnostic, no edit.
+4. `RecordingVmDriver::await_end_observed` (and the other 35 `Driver` implementers) change return type; the recording double also gains
+   `ends` / `script_end` (shape in the header of `exit_facts_pending_api.rs`); an unscripted end must resolve `NotObserved`.
+5. `guest_end_observed_real_vmm.rs` (T-14) and `overdrive-worker/tests/acceptance/vm_driver_end_observed.rs` take the new value; T-14 is
+   subsumed by `facts.rs` and deleted when `facts.rs` activates.
+6. `guest_pre_ready_exit_tests` renames to `guest_exit_unreported_tests` (C-6 contract edits).

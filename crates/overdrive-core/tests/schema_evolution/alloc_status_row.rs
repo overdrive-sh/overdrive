@@ -272,3 +272,6 @@ fn alloc_status_row_vm_nested_not_offered_decodes_through_current_envelope() {
         &payload_launch_abandoned(TransitionReason::VmNestedNotOffered),
     );
 }
+
+// The VMM-end-before-command variant (pending the variant the design pins).
+mod vm_guest_exited_before_command;

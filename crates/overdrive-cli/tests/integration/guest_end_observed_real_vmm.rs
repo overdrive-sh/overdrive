@@ -276,3 +276,6 @@ async fn the_end_of_a_real_vmm_is_observed_while_the_exit_gate_is_still_closed()
         .expect("an exit event");
     assert_eq!(event.alloc, vm.handle.alloc);
 }
+
+/// The end read's facts over the same real VMM (pending the type the design pins).
+mod facts;

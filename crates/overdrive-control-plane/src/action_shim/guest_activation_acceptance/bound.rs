@@ -910,3 +910,10 @@ async fn a_fail_stop_during_a_restart_abandons_the_successor_to_shutdown() {
         "nothing is announced at fail-stop"
     );
 }
+
+/// What the VMM's end records (feature `guest-network-activation-bound`, ADR-0380 amendment
+/// 2026-12-19): the reasons and consumers that name no new type.
+mod exit_facts;
+
+/// The VMM's end carries its observed exit facts (pending the types the design pins).
+mod exit_facts_pending_api;

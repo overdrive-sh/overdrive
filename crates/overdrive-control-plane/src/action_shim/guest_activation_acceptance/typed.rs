@@ -191,7 +191,7 @@ async fn a_vmm_that_ends_while_parked_ends_the_attempt_as_vmm_exited() {
     assert!(
         matches!(
             &ended,
-            Poll::Ready(Err(ShimError::GuestActivation(GuestActivationFailure::VmmExited { alloc })))
+            Poll::Ready(Err(ShimError::GuestActivation(GuestActivationFailure::VmmExited { alloc, .. })))
                 if alloc == &setup.alloc
         ),
         "{ended:?}"
@@ -329,3 +329,6 @@ async fn a_vmm_already_ended_at_the_step_boundary_ends_the_attempt_on_its_first_
         "{ended:?}"
     );
 }
+
+/// The typed end carries the end read's facts (pending the types the design pins).
+mod end_facts_pending_api;
