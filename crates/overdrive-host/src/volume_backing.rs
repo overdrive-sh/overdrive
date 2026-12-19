@@ -292,10 +292,13 @@ impl LvmVolumeBacking {
 
 #[async_trait]
 impl VolumeFacts for LvmVolumeBacking {
-    // SCAFFOLD: true
+    /// Read from the pool's own report (`lvs`), never a device node: a node can outlive its
+    /// volume, and an inactive volume has none. A failing `lvs` is `PoolCommand { Report }`.
     async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
-        let _ = workload;
-        panic!("RED scaffold: LvmVolumeBacking::presence is not implemented")
+        let deadline = Instant::now() + ENSURE_DEADLINE;
+        let name = volume_name(workload);
+        let listed = self.volume_names(deadline).await?.contains(&name);
+        Ok(if listed { VolumePresence::Present } else { VolumePresence::Absent })
     }
 }
 

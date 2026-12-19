@@ -391,7 +391,6 @@ fn reclaiming_an_absent_volume_is_ok_and_changes_nothing() {
 /// CONTRACT_SHAPE: pure-function.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "presence must answer from lvs for every workload")]
 fn presence_and_the_claim_report_the_same_facts_as_the_sim_for_every_volume_state() {
     let rt = runtime();
     let backing = rt.block_on(probed_backing("presence_and_the_claim_report"));
@@ -439,7 +438,6 @@ fn presence_and_the_claim_report_the_same_facts_as_the_sim_for_every_volume_stat
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "a failing report must be PoolCommand Report")]
 fn a_failing_lvs_is_a_report_pool_command_error() {
     let rt = runtime();
     let backing = rt.block_on(probed_backing("a_failing_lvs"));
