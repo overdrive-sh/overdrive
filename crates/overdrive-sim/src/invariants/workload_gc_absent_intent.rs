@@ -33,6 +33,7 @@ use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 use overdrive_core::transition_reason::StoppedBy;
 use rand::Rng as _;
@@ -325,6 +326,8 @@ impl<const LIVENESS_TICKS: u64> GcWorld<LIVENESS_TICKS> {
             .join(",")
     }
 
+    /// Put the workload's body back. The head the first submit declared is still
+    /// there, so the id's lineage is intact; only the body was withdrawn.
     async fn put_intent(&self, workload: &WorkloadId) -> Result<(), Violation> {
         let archived = job_intent(workload)?
             .archive_for_store()
@@ -371,7 +374,7 @@ impl<const LIVENESS_TICKS: u64> TimelineWorld for GcWorld<LIVENESS_TICKS> {
         match row {
             GcRow::Heal { .. } => {}
             GcRow::Submit { workload, .. } => {
-                self.put_intent(workload).await?;
+                declare_workload(&*self.stack.state.store, &job_intent(workload)?).await;
                 self.workloads.insert(workload.clone(), Intent::Present);
                 trace.scenario("submit", format!("workload={workload} intent=present"));
             }

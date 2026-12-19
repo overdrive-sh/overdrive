@@ -600,7 +600,7 @@ async fn convergence_owner_defers_no_action_retry_before_deadline() {
     let trace_before = trace_cursor();
 
     let workload_id = WorkloadId::new("payments").unwrap();
-    let alloc_id = AllocationId::new("alloc-payments-retry").unwrap();
+    let alloc_id = AllocationId::new("alloc-payments-7").unwrap();
     obs.write_alloc_lifecycle(
         AllocStatusRow {
             alloc_id: alloc_id.clone(),

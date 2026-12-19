@@ -41,6 +41,7 @@ use overdrive_core::SpiffeId;
 use overdrive_core::ca::issued_certificate_row::IssuedFor;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::ca::SvidMaterial;
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, TransitionSource,
@@ -56,6 +57,7 @@ use crate::harness::{
     paused_runtime, run_world, settle,
 };
 use crate::invariants::Invariant;
+use crate::invariants::exit_event_observable_outcome::job_intent;
 use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
 use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
@@ -161,10 +163,12 @@ fn plan_svid(seed: RootSeed) -> SvidPlan {
     let mut rows = Vec::new();
     let mut last_ms = 0;
     for index in 0..allocations {
-        let text = fresh(&mut ids, "alloc");
+        let owner = workloads[index % workloads.len()].clone();
+        // The allocation id production mints: `alloc-<workload>-<attempt>`, the attempt being
+        // this workload's running count of allocations.
+        let text = format!("alloc-{owner}-{}", index / workloads.len());
         let alloc = AllocationId::new(&text)
             .unwrap_or_else(|_| unreachable!("{text} is a valid allocation id"));
-        let owner = workloads[index % workloads.len()].clone();
         let running_at = schedule.gen_range(0..RUNNING_WINDOW_MS);
         last_ms = last_ms.max(running_at);
         rows.push(SvidRow::AllocState {
@@ -413,6 +417,11 @@ impl TimelineWorld for SvidWorld {
         let SvidRow::AllocState { alloc, workload, state, .. } = row else {
             return Ok(());
         };
+        if !self.workload_of.values().any(|owner| owner == workload) {
+            // The workload is declared (body, kind, revision, head) before its first row, as a
+            // submit does: a workload with no head has no incarnation to hold an SVID for.
+            declare_workload(&*self.stack.state.store, &job_intent(workload)?).await;
+        }
         self.write_alloc_state(alloc, workload, *state).await?;
         self.workload_of.insert(alloc.clone(), workload.clone());
         match state {
@@ -538,8 +547,8 @@ impl TimelineScenario for SvidRunningSetScenario {
     }
 }
 
-/// The fixed three-alloc churn — one point of the scenario's draw space: `alloc-a` and `alloc-b`
-/// reach Running; `alloc-a` stops; `alloc-c` reaches Running and `alloc-b` stops.
+/// The fixed three-alloc churn — one point of the scenario's draw space: attempts 0 and 1 reach
+/// Running; attempt 0 stops; attempt 2 reaches Running and attempt 1 stops.
 fn canonical_churn() -> SvidPlan {
     let workload = WorkloadId::new("workload-identity-capstone")
         .unwrap_or_else(|_| unreachable!("a literal valid workload id"));
@@ -555,11 +564,11 @@ fn canonical_churn() -> SvidPlan {
         RootSeed::new(0),
         RunDraws { entropy_seed: 0, ids_seed: 0, runtime_rng_seed: 0 },
         vec![
-            row(0, "alloc-a", Written::Running),
-            row(0, "alloc-b", Written::Running),
-            row(500, "alloc-a", Written::Terminated),
-            row(1_000, "alloc-c", Written::Running),
-            row(1_000, "alloc-b", Written::Terminated),
+            row(0, "alloc-workload-identity-capstone-0", Written::Running),
+            row(0, "alloc-workload-identity-capstone-1", Written::Running),
+            row(500, "alloc-workload-identity-capstone-0", Written::Terminated),
+            row(1_000, "alloc-workload-identity-capstone-2", Written::Running),
+            row(1_000, "alloc-workload-identity-capstone-1", Written::Terminated),
             SvidRow::Heal { at_ms: 1_100 },
         ],
     )

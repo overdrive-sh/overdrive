@@ -233,7 +233,7 @@ struct ExitWorld {
     events: broadcast::Receiver<LifecycleEvent>,
 }
 
-fn job_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
+pub(crate) fn job_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
     Job::from_submit(JobSpecInput {
         id: workload.to_string(),
         replicas: 1,
