@@ -21,17 +21,9 @@
 //! gate's release. Evidence tier: layer 3, example-only, guest-placed (never `native_launcher`).
 //! Contract shape: pure-function.
 //!
-//! PENDING: the test function is gated off until `Driver::await_end_observed` exists (ADR-0380
-//! C-2), because its body names that method; the trait has no way to carry a `should_panic` body
-//! over a method that does not compile. The fixture below compiles today. The work that adds the
-//! method removes the one gate line on the test and nothing else. Semantic RED once active, before
-//! any production change beyond the method's addition: "the end read resolves while the exit gate
-//! is closed" (the read stays parked, because the observed end is what resolves it).
+//! The end read's resolved value is asserted by `facts` (T-14b), which supersedes this test when it
+//! activates.
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
-#![allow(
-    dead_code,
-    reason = "the fixture is used only by the pending test, which the gate below keeps out of the build until Driver::await_end_observed exists"
-)]
 #![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
 
 use std::path::{Path, PathBuf};
@@ -277,5 +269,5 @@ async fn the_end_of_a_real_vmm_is_observed_while_the_exit_gate_is_still_closed()
     assert_eq!(event.alloc, vm.handle.alloc);
 }
 
-/// The end read's facts over the same real VMM (pending the type the design pins).
+/// The end read's facts over the same real VMM.
 mod facts;

@@ -2,30 +2,18 @@
 //! ADR-0380 amendment 2026-12-19; obligations T-17, T-18 and T-19 (b), (d), (e) of
 //! `docs/feature/guest-network-activation-bound/distill/test-scenarios.md`).
 //!
-//! PENDING: every body here names `EndObservation`, `ObservedExit` or
-//! `VmGuestExitedBeforeCommand`, which the design pins and no production code defines yet, so the
-//! module cannot compile and cannot carry a `should_panic` body. It is gated out as a whole. The
-//! bodies below are complete against the pinned shapes but have never been compiled: the first
-//! compile is the activating step's. The step that lands `Driver::await_end_observed ->
-//! EndObservation` (C-2), `GuestActivationFailure::VmmExited { alloc, end }` and
-//! `VmGuestExitedBeforeCommand` (C-6) removes the one gate line below; each test then runs as
-//! pending and is proven RED for the semantic reason named on it before any behaviour change.
-//!
-//! Test support that step adds with the `Driver` return-type change (the double's scripting is
-//! DISTILL's to shape; this is its shape, three edits in `RecordingVmDriver`): a field
-//! `ends: Mutex<BTreeMap<AllocationId, EndObservation>>`; a method
-//! `fn script_end(&self, alloc: &AllocationId, end: EndObservation)` that inserts into it; and
-//! `await_end_observed` returning `self.ends.lock().get(&handle.alloc).cloned()
-//! .unwrap_or(EndObservation::NotObserved)` where it now returns `()`. An unscripted end resolves
-//! `NotObserved` (C-2: "a double has no scripted exit facts").
+//! PENDING: the behaviour is not landed. The pinned types exist (`EndObservation`, `ObservedExit`,
+//! `VmGuestExitedBeforeCommand`) and every body compiles; each test is marked `should_panic` with
+//! the assertion that fails today and is proven RED for that reason. The step that implements C-2
+//! and C-6 removes the `should_panic` line from each test. The double scripts the end through
+//! `RecordingVmDriver::script_end`; an unscripted end resolves `NotObserved` (C-2: "a double has
+//! no scripted exit facts").
 //!
 //! Driven as `exit_facts` is: the production shim, owner, pool and convergence tick, faults at
 //! the driver port only. The facts the double resolves are the ones the production `VmDriver`
 //! watcher publishes: `Crashed { exit_code: None, signal }` and `oom` for the production shapes;
 //! `Crashed { exit_code: Some(n) }` and `CleanExit` only for a hostile guest that sent `EXIT`
 //! before EXEC (C-2 trust origin).
-// conformance-lint: pending-owner-api EndObservation and ObservedExit (overdrive_core::traits::driver), VmGuestExitedBeforeCommand (transition_reason) and RecordingVmDriver::script_end, added by the DELIVER step that changes Driver::await_end_observed to return EndObservation
-#![cfg(any())]
 
 use overdrive_core::aggregate::probe_descriptor::{ProbeDescriptor, ProbeMechanic};
 use overdrive_core::observation::{ProbeIdx, ProbeRole};
@@ -258,8 +246,8 @@ async fn a_service_with_a_startup_probe_whose_vm_is_out_of_memory_killed_finalis
     let id = "act-facts-svc-oom";
     declare_service_with_a_startup_probe(&fx, id).await;
     let launches = RESTART_BACKOFF_CEILING + 1;
-    let (last, launched) = drive_every_launch_to_a_vmm_end(&fx, id, &oom_killed(1), launches).await;
-    assert_eq!(launched, usize::try_from(launches).expect("fits"), "successors up to the ceiling");
+    let (last, count) = drive_every_launch_to_a_vmm_end(&fx, id, &oom_killed(1), launches).await;
+    assert_eq!(count, usize::try_from(launches).expect("fits"), "successors up to the ceiling");
     let terminal = terminal_after_the_budget(&fx, id, &last, launches).await;
     assert!(
         matches!(

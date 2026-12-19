@@ -2,13 +2,9 @@
 //! `guest-network-activation-bound`, ADR-0380 amendment 2026-12-19, C-2 and C-6; obligation T-17,
 //! typed half, of `docs/feature/guest-network-activation-bound/distill/test-scenarios.md`).
 //!
-//! PENDING: names `EndObservation`, `ObservedExit` and `GuestActivationFailure::VmmExited { end }`,
-//! which no production code defines yet; gated out as a whole until the step that changes
-//! `Driver::await_end_observed` to return `EndObservation` lands them and adds
-//! `RecordingVmDriver::script_end` (see `bound::exit_facts_pending_api` for that double's shape).
-//! The bodies are complete against the pinned shapes and have never been compiled.
-// conformance-lint: pending-owner-api EndObservation and ObservedExit (overdrive_core::traits::driver), GuestActivationFailure::VmmExited { end } (action_shim) and RecordingVmDriver::script_end, added by the DELIVER step that changes Driver::await_end_observed to return EndObservation
-#![cfg(any())]
+//! Not RED today: the shim already carries whatever the end read resolves with into
+//! `VmmExited { alloc, end }`, so this is a regression lock on that carrying, green before and
+//! after the activating step. The scripting is `RecordingVmDriver::script_end`.
 
 use overdrive_core::traits::driver::{EndObservation, ExitKind, ObservedExit};
 use overdrive_testing::placement;
@@ -20,7 +16,7 @@ placement!(host_pure);
 /// The facts the end read resolved with are the ones the typed end carries, compared by
 /// `matches!` on the variant and by equality on its payload, never by `Display`; with no scripted
 /// facts the end is `NotObserved`.
-/// Semantic RED: `VmmExited` carries no `end` field.
+/// Green today (the shim passes the resolved value through); locks it.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_vmm_that_ends_while_parked_carries_its_exit_facts_in_the_typed_end() {

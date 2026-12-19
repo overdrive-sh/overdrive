@@ -148,6 +148,9 @@ struct RecordingVmDriver {
     /// observes, independent of the exit-event gate).
     vmm_ended: Mutex<std::collections::BTreeSet<AllocationId>>,
     vmm_end_raised: tokio::sync::Notify,
+    /// The exit facts a test scripted for an allocation's end; an allocation with
+    /// none resolves `NotObserved` (a double has no scripted exit facts).
+    ends: Mutex<std::collections::BTreeMap<AllocationId, EndObservation>>,
     /// Allocations the shim registered as running (`on_alloc_running`).
     running_hooks: Mutex<Vec<AllocationId>>,
 }
@@ -164,6 +167,7 @@ impl RecordingVmDriver {
             refuse_next_write: Mutex::new(None),
             vmm_ended: Mutex::new(std::collections::BTreeSet::new()),
             vmm_end_raised: tokio::sync::Notify::new(),
+            ends: Mutex::new(std::collections::BTreeMap::new()),
             running_hooks: Mutex::new(Vec::new()),
         }
     }
@@ -172,6 +176,11 @@ impl RecordingVmDriver {
     fn raise_vmm_end(&self, alloc: &AllocationId) {
         self.vmm_ended.lock().insert(alloc.clone());
         self.vmm_end_raised.notify_waiters();
+    }
+
+    /// What the end read of `alloc` resolves with once its VMM ends.
+    fn script_end(&self, alloc: &AllocationId, end: EndObservation) {
+        self.ends.lock().insert(alloc.clone(), end);
     }
 
     fn running_hooks(&self) -> Vec<AllocationId> {
@@ -214,7 +223,12 @@ impl Driver for RecordingVmDriver {
             tokio::pin!(raised);
             raised.as_mut().enable();
             if self.vmm_ended.lock().contains(&handle.alloc) {
-                return EndObservation::NotObserved;
+                return self
+                    .ends
+                    .lock()
+                    .get(&handle.alloc)
+                    .cloned()
+                    .unwrap_or(EndObservation::NotObserved);
             }
             raised.await;
         }
