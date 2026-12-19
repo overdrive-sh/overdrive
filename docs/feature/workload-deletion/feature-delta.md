@@ -837,11 +837,24 @@ Existing ports reused as read inputs: `ServiceVipView::assigned_vip(digest)`, `L
 
 The failure this prevents: a deletion path whose pool exists only because a test hands it in, so that production `serve` hydrates `volumes` or executes `ReclaimWorkloadVolume` against nothing (a delete with `--volumes` that never erases), or a second, drifting pool handle.
 
-Pinned: the node's volume pool is probed **once per boot, in `boot_server`, from one `volume_pool: Arc<dyn VolumePoolProbe>` that is a field of `BootAdapters`** (moved there from `VmAdapters`; `VmAdapters.volume_pool` is removed, single-cut). `boot_server` runs the existing `compose_volume_backing` on it exactly once and delivers the one result to all three consumers:
+Pinned: the node's volume pool is probed **exactly once per boot, from one `volume_pool: Arc<dyn VolumePoolProbe>` that is a field of `BootAdapters`** (moved there from `VmAdapters`; `VmAdapters.volume_pool` is removed, single-cut). The real probe runs at the first composition step that needs the result:
+
+- `run_server` composes its `VmDriver` before `boot_server`, so it runs `compose_volume_backing` on `boot.volume_pool` itself, hands the backing to `compose_vm_driver`, and replaces `BootAdapters.volume_pool` with a crate-private, already-settled `VolumePoolProbe` whose `probe()` returns that same result (`Ok(Some(backing))` or `Ok(None)`; a probe failure refuses the boot before the replacement, so the settled adapter never returns `Err`). The settled adapter is not public API and no signature changes.
+- `run_server_with_obs_and_driver` and `_drivers` reach `boot_server` with the caller's `BootAdapters.volume_pool` unprobed, and `boot_server` runs `compose_volume_backing` on it.
+
+On both paths the underlying pool is probed once, `boot_server` reads the one result, and the `volume_backing.not_composed` event is emitted once per boot (a settled `None` does not log it a second time). `boot_server` delivers the one result to all three consumers:
 
 1. the `VmDriver` composition (`compose_vm_driver`'s `volumes`, as today);
 2. `AppState`'s `Arc<dyn VolumeFacts>`, from which the runtime builds `HydrationContext.volumes`: the composed backing when a pool exists, the `NoVolumePool` unit when `compose_volume_backing` returns `None` (never absent: `volumes` is a required field);
-3. the action shim's `ReclaimWorkloadVolume` executor, as `Option<Arc<dyn VolumeBacking>>` (`None` exactly when `NoVolumePool` is composed). The planner never emits the action for `PoolUnavailable`, so a `None` executor receiving it is a planner defect and fails the action with the existing typed action-failure result, never a silent success.
+3. the action shim's `ReclaimWorkloadVolume` executor, as `Option<Arc<dyn VolumeBacking>>` (`None` exactly when `NoVolumePool` is composed). The planner never emits the action for `PoolUnavailable`, so a `None` executor receiving it is a planner defect and fails the action with `ShimError::VolumePoolAbsent { workload_id: WorkloadId }`, never a silent success.
+
+**Failure channels of the volume erase** (the typed error taxonomy; each keeps its cause, none is flattened to a string at the shim or `Internal`):
+
+| Failure | Channel | Shape |
+|---|---|---|
+| `VolumeBacking::reclaim` returns `Err` (`Held`, `PoolCommand`) | `ReclaimWorkloadVolume` executor | `ShimError::VolumeReclaim(#[from] VolumeBackingError)`. The volume is left as the pool reports it; the planner's pacing (`attempts`, `last_attempt_at`) re-emits on a later tick. |
+| `ReclaimWorkloadVolume` dispatched with no pool composed | `ReclaimWorkloadVolume` executor | `ShimError::VolumePoolAbsent { workload_id }` (a planner defect, not a state an operator reaches). No existing `ShimError` variant names it: `GatewayIdentityDisabled` is the gateway's, and a pass-through of `VolumeBackingError` would invent a pool error for a pool that does not exist. |
+| `VolumeFacts::presence` returns `Err` during `hydrate_actual` | hydration | `HydrateError::VolumeRead(String)`, the `Display` of the `VolumeBackingError`, the same payload shape as `IntentRead`, `ObservationRead` and `DataplaneRead`. The evaluation ends with no View write and no dispatch, and the next resync pass re-evaluates; a failed report is never read as `Absent`. `VolumePresence::PoolUnavailable` is a successful answer, not an error, so it has no `HydrateError` variant and does not use this one. `HydrateError` converts to `ControlPlaneError::Hydrate` through the existing pass-through (see "Error projection"). |
 
 A boot refusal (`volume_backing.probe`) is unchanged. `run_server_with_obs_and_driver` and `_drivers` gain **no** parameter: both reach `boot_server` with a `BootAdapters`, so a caller-built driver registry still gets its pool for hydration and reclaim from the same `BootAdapters.volume_pool` that the composition root owns. A test supplies a `SimVolumePoolProbe` in `BootAdapters` exactly as production supplies `LvmVolumePoolProbe`; it supplies nothing the composition root does not itself install. A test-only second parameter was rejected: it would let the deletion path run on a pool production never wires. The `VmDriver` a test builds by hand still takes its own handle from the caller; the pin does not change that, and the Tier-1 volume tests keep the driver and the `BootAdapters` probe over the same `SimVolumeBacking`.
 
