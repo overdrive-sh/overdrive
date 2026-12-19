@@ -179,8 +179,13 @@ async fn walking_skeleton_running_alloc_issues_holds_audits_and_verifies_svid() 
     std::fs::write(&svid_pem, held_material.cert_pem().as_pem().as_bytes())
         .expect("write held-svid.pem");
 
+    // The held leaf was minted on the harness's SIMULATED wall clock, so the chain
+    // is verified at that same simulated instant — never against real time.
+    let verify_at = h.state.clock.unix_now().as_secs().to_string();
     let output = std::process::Command::new("openssl")
         .arg("verify")
+        .arg("-attime")
+        .arg(&verify_at)
         .arg("-CAfile")
         .arg(&root_pem)
         .arg("-untrusted")
@@ -380,8 +385,13 @@ async fn restart_reissues_each_still_running_alloc_with_audit_row() {
     // The ACTUAL re-held leaf cert — not a fresh mint (Finding 3).
     std::fs::write(&svid_pem, held0.cert_pem().as_pem().as_bytes()).expect("write held-svid.pem");
 
+    // The held leaf was minted on the harness's SIMULATED wall clock, so the chain
+    // is verified at that same simulated instant — never against real time.
+    let verify_at = h2.state.clock.unix_now().as_secs().to_string();
     let output = std::process::Command::new("openssl")
         .arg("verify")
+        .arg("-attime")
+        .arg(&verify_at)
         .arg("-CAfile")
         .arg(&root_pem)
         .arg("-untrusted")

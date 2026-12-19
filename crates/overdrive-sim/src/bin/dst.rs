@@ -806,6 +806,106 @@ mod tests {
         assert_eq!(exit_status(&red), 1);
     }
 
+    fn passing_result(name: &str, semantic: TraceDigest) -> InvariantResult {
+        InvariantResult {
+            name: name.to_owned(),
+            status: InvariantStatus::Pass,
+            tick: 3,
+            host: "host-a".to_owned(),
+            cause: None,
+            trace_digest: semantic,
+            semantic_digest: semantic,
+            spec_trace: None,
+        }
+    }
+
+    fn digest(byte: u8) -> TraceDigest {
+        TraceDigest::from_str(&format!("{byte:02x}").repeat(32)).expect("64 lowercase hex")
+    }
+
+    fn report_of(seed: RootSeed, invariants: Vec<InvariantResult>) -> RunReport {
+        RunReport { seed, invariants, wall_clock: Duration::ZERO, failures: Vec::new() }
+    }
+
+    #[test]
+    fn a_twin_mismatch_turns_the_scenario_into_a_twin_mismatch_failure_and_exit_status_one() {
+        let seed = RootSeed::new(9);
+        let report = report_of(seed, vec![passing_result("scenario-a", digest(1))]);
+        let mismatch = TwinMismatch {
+            invariant: "scenario-a".to_owned(),
+            index: 4,
+            first: Some("t=1ns scenario x: a".to_owned()),
+            second: None,
+        };
+        let run = SeedRun::new(seed, report, std::slice::from_ref(&mismatch));
+
+        assert_eq!(run.failures.len(), 1);
+        let failure = &run.failures[0];
+        assert_eq!(failure.kind.as_str(), "twin-mismatch");
+        assert_eq!(failure.invariant.as_deref(), Some("scenario-a"));
+        assert_eq!(failure.seed, seed);
+        assert_eq!(failure.cause, format!("twin-mismatch: {mismatch}"));
+        assert_eq!(failure.reproduce, "cargo dst --seed 9 --only scenario-a");
+        assert_eq!(run.report.invariants[0].status, InvariantStatus::Fail);
+
+        let outcome = Outcome {
+            mode: Mode::Single(seed),
+            failures: run.failures.clone(),
+            runs: vec![run],
+            distinct_traces: None,
+            wall_clock: Duration::ZERO,
+        };
+        assert_eq!(exit_status(&outcome), 1);
+    }
+
+    #[test]
+    fn thirty_two_identical_semantic_digests_yield_an_insensitive_failure_and_exit_status_one() {
+        let root = RootSeed::new(5);
+        let runs: Vec<SeedRun> = (0..32)
+            .map(|i| {
+                let seed = RootSeed::sweep_seed(root, i);
+                let report = report_of(seed, vec![passing_result("scenario-a", digest(7))]);
+                SeedRun::new(seed, report, &[])
+            })
+            .collect();
+
+        let (distinct, failures) = sensitivity_gate(root, &runs);
+
+        assert_eq!(distinct.get("scenario-a"), Some(&1));
+        assert_eq!(failures.len(), 1);
+        let failure = &failures[0];
+        assert_eq!(failure.kind.as_str(), "insensitive");
+        assert_eq!(failure.invariant.as_deref(), Some("scenario-a"));
+        assert_eq!(failure.seed, root);
+        assert_eq!(failure.host, "host-a");
+        assert!(failure.cause.starts_with("insensitive: 32 seeds"), "{}", failure.cause);
+        assert_eq!(failure.reproduce, "cargo dst --seeds 32 --only scenario-a");
+
+        let outcome = Outcome {
+            mode: Mode::Sweep(root),
+            runs,
+            failures,
+            distinct_traces: Some(distinct),
+            wall_clock: Duration::ZERO,
+        };
+        assert_eq!(exit_status(&outcome), 1);
+    }
+
+    #[test]
+    fn distinct_semantic_digests_over_a_sweep_are_not_insensitive() {
+        let root = RootSeed::new(5);
+        let runs: Vec<SeedRun> = (0..32_u8)
+            .map(|i| {
+                let seed = RootSeed::sweep_seed(root, u64::from(i));
+                let report = report_of(seed, vec![passing_result("scenario-a", digest(i))]);
+                SeedRun::new(seed, report, &[])
+            })
+            .collect();
+        let (distinct, failures) = sensitivity_gate(root, &runs);
+        assert_eq!(distinct.get("scenario-a"), Some(&32));
+        assert!(failures.is_empty());
+    }
+
     #[test]
     fn a_budget_always_admits_the_first_seed_and_stops_once_spent() {
         let limit = Limit::Budget(Duration::from_secs(2));

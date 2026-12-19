@@ -1111,4 +1111,44 @@ mod tests {
         assert!(check_no_drain_safety(&seen(0, 0, 0, 0), false, true, 0).is_err());
         assert!(check_no_drain_safety(&seen(0, 0, 0, 0), true, true, 1).is_err());
     }
+
+    fn attached(devices: &[&str]) -> Observed {
+        Observed {
+            attachments: devices
+                .iter()
+                .map(|device| Some(VolumeAttachment { device: PathBuf::from(device) }))
+                .collect(),
+            volumes_created: 1,
+            refused_while_held: 0,
+            alive: 0,
+        }
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_launch_that_attached_no_volume_is_refused_by_both_volume_oracles() {
+        let mut observed = attached(&["/dev/mapper/a"]);
+        observed.attachments.push(None);
+        assert!(check_single_writer(&attached(&["/dev/mapper/a"])).is_ok());
+        assert!(check_data_survives(&attached(&["/dev/mapper/a"])).is_ok());
+        assert!(check_single_writer(&observed).is_err());
+        assert!(check_data_survives(&observed).is_err());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn launches_that_attach_different_devices_are_refused() {
+        assert!(check_data_survives(&attached(&["/dev/mapper/a", "/dev/mapper/a"])).is_ok());
+        assert!(check_data_survives(&attached(&["/dev/mapper/a", "/dev/mapper/b"])).is_err());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_replacement_that_never_attaches_or_never_finishes_fails_the_liveness_check() {
+        let one = attached(&["/dev/mapper/a"]);
+        let two = attached(&["/dev/mapper/a", "/dev/mapper/a"]);
+        assert!(check_no_drain_liveness(&one, true).is_err());
+        assert!(check_no_drain_liveness(&two, false).is_err());
+        assert!(check_no_drain_liveness(&two, true).is_ok());
+    }
 }

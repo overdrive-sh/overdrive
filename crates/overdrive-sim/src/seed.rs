@@ -97,3 +97,27 @@ fn derive(root: u64, name: &str, kind: &str) -> [u8; 32] {
     }
     hasher.finalize().into()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::RootSeed;
+
+    #[test]
+    fn sweep_seeds_are_pairwise_distinct_over_a_range_of_indices() {
+        let root = RootSeed::new(42);
+        let seeds: BTreeSet<u64> = (0..1024).map(|i| RootSeed::sweep_seed(root, i).get()).collect();
+        assert_eq!(seeds.len(), 1024, "sweep seeds of one root must be pairwise distinct");
+    }
+
+    #[test]
+    fn sweep_seed_matches_the_hand_computed_derivation() {
+        // SHA-256 over u32-LE-length-prefixed [root as 8 bytes LE, "dst-sweep", decimal index];
+        // first eight digest bytes read little-endian. Values computed independently of the
+        // implementation (python hashlib).
+        assert_eq!(RootSeed::sweep_seed(RootSeed::new(42), 0).get(), 160_718_262_739_197_998);
+        assert_eq!(RootSeed::sweep_seed(RootSeed::new(42), 7).get(), 12_474_829_337_346_684_200);
+        assert_eq!(RootSeed::sweep_seed(RootSeed::new(0), 0).get(), 14_190_038_879_094_172_648);
+    }
+}

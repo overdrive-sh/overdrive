@@ -563,7 +563,7 @@ fn write_failure_fault_rows_drive_the_exit_scenario_to_its_escalation_outcome() 
 
 // ---------------------------------------------------------------------------
 // Defining fault and restart rows of the workflow and view-store scenarios
-// (feature-delta § "Workflow and view-store scenarios (roadmap 01-07)")
+// (feature-delta § "Workflow and view-store scenarios")
 // ---------------------------------------------------------------------------
 
 const VIEW_STORE_SCENARIO: &str = "write-through-ordering";
@@ -769,7 +769,7 @@ fn restart_engine_rows_follow_a_start_and_leave_the_terminal_a_restart_free_run_
 
 // ---------------------------------------------------------------------------
 // Defining fault and restart rows of the gateway and volume scenarios
-// (feature-delta § "Gateway scenarios (roadmap 01-08)" and § "Volume scenarios (roadmap 01-08)")
+// (feature-delta § "Gateway scenarios" and § "Volume scenarios")
 // ---------------------------------------------------------------------------
 
 const GATEWAY_LIFECYCLE_SCENARIO: &str = "gateway-application-generation-lifecycle-is-safe";
@@ -898,8 +898,8 @@ fn gateway_hold_release_restart_and_shutdown_rows_reach_the_owner() {
 }
 
 /// Contract (#44, #45): the volume fault and restart rows are rows of both seeded volume
-/// scenarios. Every plan ends with `heal` and holds 4..=12 workload and fault rows before it
-/// (legacy count); across 64 seeds each scenario plans `launch`, `restart-control-plane`,
+/// scenarios. Every plan ends with `heal` and holds 4..=12 workload and fault rows before it;
+/// across 64 seeds each scenario plans `launch`, `restart-control-plane`,
 /// `fault-vmm-kill`, `fault-volume-backing-drain`, `fault-volume-backing-node-reboot`,
 /// `fault-volume-backing-pause-ensure-after-create` and `fault-volume-backing-fail-next-command`
 /// at least once, and every pause row is followed by a `fault-volume-backing-resume-ensure` row.
@@ -1034,4 +1034,108 @@ fn the_no_drain_scenario_plans_launch_kill_successor_and_a_seeded_drain() {
         "the drain offset must vary with the seed; saw {drain_offsets:?}"
     );
     assert!(changed >= 1, "the drain row must change the observed trace on some seed");
+}
+
+// ---------------------------------------------------------------------------
+// Row enums are per scenario (feature-delta § "Row enums are per scenario"); the gateway
+// scenarios close with a shutdown (feature-delta § "Closing shutdown of #42")
+// ---------------------------------------------------------------------------
+
+/// A row carrying `op`, taken from a plan of `sibling` over 64 seeds, with its offset zeroed.
+fn sibling_row(dir: &std::path::Path, sibling: &str, op: &str) -> toml::Value {
+    for seed in spread_seeds(64) {
+        let (_, table) = planned_table(dir, seed, scenario(sibling));
+        if let Some(row) = rows(&table).iter().find(|row| op_of(row) == op) {
+            let mut row = row.clone();
+            row.as_table_mut().expect("a row table").insert("at_ms".into(), 0.into());
+            return row;
+        }
+    }
+    panic!("{sibling} must plan a {op} row on some of 64 seeds");
+}
+
+/// Contract: each scenario's row enum is exactly its own op union, so a row whose op belongs only
+/// to a sibling scenario is a `ScheduleFileError::Parse` carrying the path. One case per
+/// (scenario, sibling op): `restart-owner` and `withdraw-route` in a #43 file, `restart-control-plane`
+/// in a #46 file, `view-write` in a #33 file. Fault stimulus: the sibling's row, copied verbatim
+/// into an otherwise valid plan. Oracle: `ScheduleFile::read`. `CONTRACT_SHAPE`: pure-function.
+#[test]
+#[should_panic(expected = "a foreign op must be a Parse error")]
+fn a_row_whose_op_belongs_only_to_a_sibling_scenario_is_a_parse_error_that_names_its_path() {
+    let cases: [(&str, &str, &str); 4] = [
+        (GATEWAY_SHUTDOWN_SCENARIO, GATEWAY_LIFECYCLE_SCENARIO, "restart-owner"),
+        (GATEWAY_SHUTDOWN_SCENARIO, GATEWAY_LIFECYCLE_SCENARIO, "withdraw-route"),
+        (VOLUME_NO_DRAIN_SCENARIO, VOLUME_SINGLE_WRITER_SCENARIO, "restart-control-plane"),
+        (LANDING_SCENARIOS[0], "write-through-ordering", "view-write"),
+    ];
+    let dir = scratch();
+    for (name, sibling, op) in cases {
+        let foreign = sibling_row(dir.path(), sibling, op);
+        let (path, mut table) = planned_table(dir.path(), 7, scenario(name));
+        assert!(ScheduleFile::read(&path).is_ok(), "{name}: the unmodified plan must parse");
+
+        rows_mut(&mut table).insert(0, foreign);
+        write_table(&path, &table);
+
+        let outcome = ScheduleFile::read(&path);
+        assert!(outcome.is_err(), "{name}/{op}: a foreign op must be a Parse error");
+        assert!(
+            matches!(
+                outcome.as_ref().expect_err(op),
+                ScheduleFileError::Parse { path: carried, .. } if carried == &path
+            ),
+            "{name}/{op}: the error carries the path"
+        );
+    }
+}
+
+/// Contract (#42, ruling 2026-12-18): every #42 plan carries exactly one `begin-shutdown` row as
+/// its last workload row, directly before `heal`, at an offset after every other workload row and
+/// after every retain span (`at_ms + retain_span_ms`) has elapsed, and the plan replays green
+/// under the closing-report oracle. Fault stimulus: none. Oracle: the plan's rows over 64 seeds
+/// and the replay verdict. `CONTRACT_SHAPE`: bounded-change (the shutdown row is the only row
+/// that ends the owner).
+#[test]
+#[should_panic(expected = "exactly one begin-shutdown row")]
+fn every_generation_lifecycle_plan_ends_with_one_begin_shutdown_before_heal() {
+    let dir = scratch();
+    let invariant = scenario(GATEWAY_LIFECYCLE_SCENARIO);
+    for seed in spread_seeds(64) {
+        let (path, table) = planned_table(dir.path(), seed, invariant);
+        let all = rows(&table);
+        let shutdowns = all.iter().filter(|row| op_of(row) == BEGIN_SHUTDOWN_OP).count();
+        assert_eq!(shutdowns, 1, "{seed}: a #42 plan carries exactly one begin-shutdown row");
+
+        let (heal, workload) = all.split_last().expect("a plan has rows");
+        assert_eq!(op_of(heal), HEAL_OP, "{seed}: the heal row is last");
+        let (shutdown, others) = workload.split_last().expect("a plan has workload rows");
+        assert_eq!(
+            op_of(shutdown),
+            BEGIN_SHUTDOWN_OP,
+            "{seed}: begin-shutdown is the last workload row"
+        );
+        let latest_end = others
+            .iter()
+            .map(|row| {
+                let span = row.get("retain_span_ms").and_then(toml::Value::as_integer).unwrap_or(0);
+                at_ms_of(row) + span
+            })
+            .max()
+            .expect("a plan has other workload rows");
+        assert!(
+            at_ms_of(shutdown) >= latest_end,
+            "{seed}: begin-shutdown at {} ms precedes the end of another row or retain span at \
+             {latest_end} ms",
+            at_ms_of(shutdown)
+        );
+
+        let replayed = replay_table(&path, &table);
+        let replayed = only_result(&replayed);
+        assert_eq!(
+            replayed.status,
+            InvariantStatus::Pass,
+            "{seed}: the closing-report oracle must hold: {:?}",
+            replayed.cause
+        );
+    }
 }
