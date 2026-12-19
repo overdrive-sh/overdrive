@@ -91,8 +91,10 @@ carry nothing). A third was never weighed.
 
 **Decision (amended).** The VMM-end read resolves to what the driver's owner observed about the end: the guest's exit kind and the
 out-of-memory facts, or an explicit "ended, facts not observed". "It ended" and "how it ended" are one fact from one owner, read once. The
-shim carries them on the `VmmExited` failure, and the fail-closed path records the same reason class a crash after activation records (the one
-mapping the exit observer uses, shared), with the activation stage still visible on the row. The exit gate, the `ExitEvent` ordering after
+shim carries them on the `VmmExited` failure, and the fail-closed path records the existing reason whose meaning is correct for the event
+(user ruling 2026-12-19, D4.5: "use the correct one, and if a correct one doesn't exist, then create one"): `VmOutOfMemory` when the host
+observed an OOM-kill, otherwise `VmGuestExitUnreported`, because no workload ran and no guest exit report exists before EXEC;
+`WorkloadCrashedImmediately` would claim a workload exit that did not happen. The activation stage is in the row's `detail`. The exit gate, the `ExitEvent` ordering after
 the Running row, and EXEC after Active are unchanged.
 
 **Alternatives (amended).**
@@ -112,18 +114,18 @@ teardown; the added cost on the end-to-waiter path is that one local cgroup read
 the activation deadline backs it). Details: feature delta, C-2.
 
 **Consequences (amended).**
-- Positive: a `Failed` row for an end during activation names how the guest ended, the same way a crash after activation does; the restart
-  budget is charged as before for Services (the restart path reads no reason).
-- **Proposed consequence, pending user ruling (D4-R):** the workload lifecycle reconciler reads the crash reasons. A Service with a Startup
-  probe that exhausts its budget finalises `ServiceFailed { EarlyExit }` instead of `BackoffExhausted`; a Job (never restarted after an
-  activation failure, before or after this amendment) finalises `Failed { exit_code: None }` instead of the fabricated `Some(0)`, and
-  `Some(0)` still for an out-of-memory end. Whether an end before EXEC, with no guest report and no workload run, should record the
-  crash class or the existing `VmGuestExitUnreported` is open for the user (feature delta, C-6). The amendment is not final until ruled.
+- Positive: a `Failed` row for an end during activation says what happened (the VMM ended with no guest exit report, or was OOM-killed);
+  the restart budget is charged as before for Services (the restart path reads no reason).
+- Consumer effects, from the existing readings of the two reasons (feature delta, C-6): a Job (never restarted after an activation failure,
+  before or after this amendment) finalises `Failed { exit_code: None }` instead of the fabricated `Some(0)` for a non-OOM end; a Service
+  with a Startup probe finalises `ServiceFailed { EarlyExit }` instead of `BackoffExhausted` for an OOM end only. No new variant and no
+  persisted-layout change: `VmGuestExitUnreported`'s "before READY" wording widens to "before the guest reported an exit".
 - Negative: `Driver::await_end_observed` changes its return type, so every `Driver` implementer, test doubles included, changes (list in the
   feature delta, C-2). The change is mechanical.
 - Negative: the transition reason has no field for the activation stage, so the stage is visible on the row's `detail`, not in the typed
   reason.
-- Out of scope: the stderr tail (always `None` on every VM crash path, not only this one).
+- Out of scope: the stderr tail (always `None` on every VM crash path, not only this one), tracked by GH
+  [#422](https://github.com/overdrive-sh/overdrive/issues/422).
 
 Exact shapes: `docs/feature/guest-network-activation-bound/feature-delta.md` (C-2, C-6, D4).
 
