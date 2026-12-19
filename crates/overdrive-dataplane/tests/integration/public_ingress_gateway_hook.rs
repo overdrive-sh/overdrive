@@ -320,8 +320,11 @@ fn after_an_instance_restart_old_identities_and_receipts_are_gone_until_reprogra
 /// S-PIG-72. Updates racing `selected_backend_identity` never return a missing
 /// identity for an id a `Selected` receipt named: 2 000 rounds, each racing one
 /// production `update_service` of a fresh backend against registered dials whose
-/// `Selected` ids are read by four concurrent readers. Bounded at 60 s; the seed
-/// of the interleaving jitter and the rounds run are printed.
+/// `Selected` ids are read by four concurrent readers. The test is bounded by its
+/// rounds, not by wall-clock time: a round's cost depends on the host, and a
+/// time bound would turn a slower host into a failed correctness test. A hang
+/// is caught by the runner's slow-test termination. The seed of the
+/// interleaving jitter, the rounds run and the elapsed time are printed.
 ///
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "mtls-relay")]
@@ -329,7 +332,6 @@ fn after_an_instance_restart_old_identities_and_receipts_are_gone_until_reprogra
 fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_id() {
     const ROUNDS: u16 = 2_000;
     const SEED: u64 = 0x9e37_79b9_7f4a_7c15;
-    const BOUND: Duration = Duration::from_secs(60);
 
     let rig = HostRig::new("h72");
     let started = Instant::now();
@@ -340,9 +342,6 @@ fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_
     eprintln!("S-PIG-72 seed={SEED:#x} rounds={ROUNDS}");
 
     for round in 1..=ROUNDS {
-        if started.elapsed() > BOUND {
-            break;
-        }
         jitter =
             jitter.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let spin = (jitter >> 60) as u32;
@@ -388,10 +387,11 @@ fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_
     }
 
     eprintln!(
-        "S-PIG-72 rounds_run={rounds_run} selected={}",
-        selected_seen.load(Ordering::Relaxed)
+        "S-PIG-72 rounds_run={rounds_run} selected={} elapsed={:?}",
+        selected_seen.load(Ordering::Relaxed),
+        started.elapsed(),
     );
-    assert_eq!(rounds_run, ROUNDS, "all rounds complete within {BOUND:?}");
+    assert_eq!(rounds_run, ROUNDS, "every round ran");
     assert!(
         selected_seen.load(Ordering::Relaxed) > 0,
         "the race must have produced at least one Selected receipt",
