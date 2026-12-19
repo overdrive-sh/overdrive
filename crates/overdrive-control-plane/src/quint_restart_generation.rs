@@ -39,8 +39,8 @@
 //! | `StopAlloc(a)` | the convergence tick that emits `StopAllocation` and its dispatch |
 //! | `VmmCrash(a)` | `SimDriver::inject_exit_after`; the production exit observer writes the `Failed` row |
 //! | `JobExit(a)` | `SimDriver::inject_exit_after` (a clean exit); the exit observer writes the row |
-//! | `CpCrash` | the `serve` runtime is dropped (every task dies with it, the held tick included), the next composition reopens the stores and runs boot reclamation; an ISSUED launch leaves no row (minted, no row), a `Pending` row is ended `Abandoned` |
-//! | `NodeReboot` | every `Running` allocation's process exits, then as `CpCrash` |
+//! | `CpCrash` | the `serve` runtime is dropped (every task dies with it, the held tick included), the node's VM host surfaces stay, the next composition reopens the stores and runs boot reclamation; an ISSUED launch leaves no row (minted, no row), a `Pending` row is ended `Abandoned`, a `Running` row whose VMM survived is ended `Terminated` / `PlatformReclaimed` by `ReclaimAllocation` (RA12) |
+//! | `NodeReboot` | the `serve` runtime is dropped and the host loses every VMM's scope and run directory (the clone index persists), then boot reclamation as after `CpCrash`: nothing but boot writes a row |
 //! | `IdFaultOn` / `IdFaultOff` | the sim CA's `issue_svid` fails / succeeds |
 //! | `CapFill` / `CapDrain` | fill the sim guest pool to its cap through its own admission / release the fillers |
 //!
@@ -65,11 +65,18 @@
 //! | `why == W_PREFAIL` | a `Failed` row with an identity-issue or driver-internal reason |
 //! | `why == W_NOROW` | an issued id (`issued_generation_for_alloc`) with no row, not live in the driver, and no running dispatch: the dispatch's own `Err(AdmissionCapReached)`, or a dispatch dropped with its `serve` process |
 //! | `as == ABANDONED` (`why == W_LOST`) | a `Terminated` row with `terminal == None` and reason `LaunchSuperseded` or `LaunchLostWithControlPlane` (ADR-0355), not live in the driver. The row is written by the shim or boot reclamation and read through `alloc_status_rows()`; a launch that ended with `Ok` and no such row fails the projection |
+//! | `why == W_RECLAIMED` | a `Terminated` row with reason `Stopped { by: PlatformReclaimed }` (`is_platform_reclaimed`), written by boot reclamation and read through `alloc_status_rows()`; not a `jobTerm` row |
 //! | `as == ISSUED` | an issued id with no row whose held dispatch future has not completed |
 //! | `as == PENDING` | issued, the `Pending` row of the allocation (ADR-0353) in `alloc_status_rows()` |
 //! | `jobTerm(a)` | a `kind == Job` row with a `terminal` |
 //!
-//! `faults`, `declared`, `idFault`, `capFull`, `conf_step`, `og` and `gl` are model-only.
+//! `faults`, `declared`, `idFault`, `capFull`, `conf_step`, `og`, `orph` and `gl` are model-only.
+//!
+//! The node's VM host (`SimVmHostState`) is the OS: the sim VMM creates a scope, a run directory and
+//! a clone when `Driver::start` succeeds and removes them when it ends (`on_alloc_terminal`), they
+//! outlive a `serve` crash, and a reboot keeps only the clone. The driver never writes a row: boot
+//! reclamation (`vm_reclamation_boot::converge`) reads the host and authors the `PlatformReclaimed`
+//! row itself.
 //!
 //! Every named run passes against production. The derived `charged` and
 //! `exhausted` read the count basis (RB-13), and an abandoned row projects as state 5.
@@ -97,7 +104,7 @@
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -111,6 +118,7 @@ use itf::Value;
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput, VmInput, WorkloadKind};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::ca::issued_certificate_row::IssuedCertificateRow;
+use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::guest_network::{GuestNetworkExecWiring, MAX_GUEST_NETWORK_ATTACHMENTS};
 use overdrive_core::id::{AllocationId, CorrelationKey, IssuanceOrdinal, NodeId, ServiceId};
 use overdrive_core::observation::ProbeResultRow;
@@ -133,6 +141,7 @@ use overdrive_core::traits::observation_store::{
     ObservationStore, ObservationStoreError, ObservationWrite, ServiceBackendRow, TransitionSource,
     WorkloadSvidIssueStatusRowV1,
 };
+use overdrive_core::traits::vm_host_state::VmHostState;
 use overdrive_core::transition_reason::{TerminalCondition, TransitionReason, is_launch_abandoned};
 use overdrive_core::workflow::{SignalKey, SignalValue, WorkflowStatus};
 use overdrive_reconcilers::AnyState;
@@ -142,6 +151,7 @@ use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::driver::{SimDriver, StartPark};
 use overdrive_sim::adapters::entropy::SimEntropy;
 use overdrive_sim::adapters::observation_store::SimObservationStore;
+use overdrive_sim::adapters::vm_host_state::SimVmHostState;
 use overdrive_store_local::LocalIntentStore;
 use overdrive_testing::placement;
 use parking_lot::Mutex;
@@ -460,6 +470,32 @@ impl Ca for ToggleCa {
 struct OutcomeDriver {
     inner: Arc<SimDriver>,
     fail_next_start: AtomicBool,
+    /// The node's VM host surfaces (cgroup scope, run directory, rootfs clone). A VMM the driver
+    /// starts creates them, and a VMM that ends removes them, as the production driver does; they
+    /// outlive the `serve` process, so boot reclamation of the next process observes them.
+    host: SimVmHostState,
+}
+
+/// The PID the sim VMM's scope holds.
+const SIM_VMM_PID: u32 = 4242;
+
+impl OutcomeDriver {
+    /// What the production driver leaves on the host once a VMM runs for `alloc`.
+    fn create_vmm_surfaces(&self, alloc: &AllocationId) {
+        self.host.set_scope(alloc.clone(), BTreeSet::from([SIM_VMM_PID]));
+        self.host.set_run_dir(alloc.clone());
+        self.host.set_clone(alloc.clone(), std::path::PathBuf::from(format!("/clone/{alloc}.img")));
+    }
+
+    /// What the production driver's cleanup removes once the VMM of `alloc` has ended: both
+    /// host calls settle synchronously on the in-memory sim and never pend.
+    fn remove_vmm_surfaces(&self, alloc: &AllocationId) {
+        let scope = CgroupPath::for_alloc(alloc);
+        futures::executor::block_on(async {
+            self.host.kill_scope(&scope).await.expect("the sim host kills the scope");
+            self.host.discard_artifacts(alloc).await.expect("the sim host discards the artifacts");
+        });
+    }
 }
 
 #[async_trait]
@@ -487,7 +523,9 @@ impl Driver for OutcomeDriver {
                 },
             });
         }
-        self.inner.start(spec, supersession).await
+        let handle = self.inner.start(spec, supersession).await?;
+        self.create_vmm_surfaces(&spec.alloc);
+        Ok(handle)
     }
 
     async fn release_for_exit_emission(&self, handle: &AllocationHandle) {
@@ -525,6 +563,7 @@ impl Driver for OutcomeDriver {
 
     fn on_alloc_terminal(&self, alloc_id: &AllocationId) {
         self.inner.on_alloc_terminal(alloc_id);
+        self.remove_vmm_surfaces(alloc_id);
     }
 
     fn on_alloc_stable(&self, alloc_id: &AllocationId) {
@@ -552,6 +591,8 @@ struct Node {
     clock: Arc<SimClock>,
     obs: Arc<HoldObs>,
     ca: Arc<ToggleCa>,
+    /// The VM host surfaces the node's VMMs leave (the OS owns them: a `serve` crash keeps them).
+    host: SimVmHostState,
 }
 
 impl Node {
@@ -559,6 +600,7 @@ impl Node {
         let tmp = TempDir::new().expect("tmpdir");
         Self {
             tmp,
+            host: SimVmHostState::new(),
             clock: Arc::new(SimClock::new()),
             obs: HoldObs::over(Arc::new(SimObservationStore::single_peer(node_id()))),
             ca: Arc::new(ToggleCa {
@@ -623,9 +665,10 @@ fn boot_serve(node: &Node) -> Serve {
         let driver = Arc::new(OutcomeDriver {
             inner: Arc::clone(&sim),
             fail_next_start: AtomicBool::new(false),
+            host: node.host.clone(),
         });
         let pool = guest_pool();
-        let state = AppState::new(
+        let mut state = AppState::new(
             store,
             store_path,
             Arc::clone(&node.obs) as Arc<dyn ObservationStore>,
@@ -645,6 +688,9 @@ fn boot_serve(node: &Node) -> Serve {
             Arc::clone(&pool),
             false,
         );
+        // Boot reclamation observes the node's own host surfaces, which the sim VMMs create and the
+        // crash leaves behind (the default composition observes an empty host).
+        state.vm_host_state = Arc::new(node.host.clone());
         (state, owner, pool, sim, driver, wiring)
     });
     // The production exit observer writes each process exit's terminal row.
@@ -1169,19 +1215,24 @@ impl RgCore {
         self.boot(node)
     }
 
+    /// The node reboots: the `serve` process and every VMM die with it, the cgroup scopes and the
+    /// run directories are gone, and the clone index under the node's durable data dir persists
+    /// (`vm_host_state.rs:64-74`). Nothing writes a row: the next boot's reclamation ends each
+    /// `Running` row from the clone that is left.
     fn node_reboot(&mut self) -> std::result::Result<(), Why> {
-        let running: Vec<i64> = self
-            .alloc_of
-            .keys()
-            .copied()
-            .filter(|a| {
-                self.row_of(*a).ok().flatten().is_some_and(|row| row.state == AllocState::Running)
-            })
-            .collect();
-        for a in running {
-            self.vmm_crash(a)?;
+        let serve = self.serve.take().ok_or_else(|| why("no serve process: `Init` has not run"))?;
+        let mut node = self.node.take().ok_or_else(|| why("no node: `Init` has not run"))?;
+        let observed = serve
+            .rt
+            .block_on(node.host.observe())
+            .map_err(|error| why(format!("observing the host before the reboot: {error}")))?;
+        drop(serve);
+        let rebooted = SimVmHostState::new();
+        for (alloc, path) in observed.clones {
+            rebooted.set_clone(alloc, path);
         }
-        self.cp_crash()
+        node.host = rebooted;
+        self.boot(node)
     }
 
     fn id_fault(&self, on: bool) -> std::result::Result<(), Why> {
@@ -1313,6 +1364,9 @@ enum WhyClass {
     NoRow,
     /// A launch that ended before running without a failure: an abandoned row (`W_LOST`, ADR-0355).
     Lost,
+    /// A `Running` allocation whose VMM outlived the control plane or the boot: boot reclamation
+    /// ended its row `Terminated` with reason `Stopped { by: PlatformReclaimed }` (`W_RECLAIMED`, RA12).
+    Reclaimed,
 }
 
 /// The compared facts of one model allocation.
@@ -1376,11 +1430,15 @@ impl RgState {
                         Some(9) => WhyClass::PreFail,
                         Some(10) => WhyClass::NoRow,
                         Some(7) => WhyClass::Lost,
+                        Some(13) => WhyClass::Reclaimed,
                         _ => WhyClass::Other,
                     },
                     ig: ig.get(&a).copied().unwrap_or(0),
                     cnt: cnt.get(&a).copied().unwrap_or(0),
-                    job_term: job && has_row(a) && (state == 3 || state == 4),
+                    job_term: job
+                        && has_row(a)
+                        && (state == 3 || state == 4)
+                        && why_.get(&a) != Some(&13),
                 },
             );
         }
@@ -1465,6 +1523,8 @@ impl RgState {
                     WhyClass::PreFail
                 } else if state == 5 {
                     WhyClass::Lost
+                } else if overdrive_core::transition_reason::is_platform_reclaimed(row) {
+                    WhyClass::Reclaimed
                 } else {
                     WhyClass::Other
                 };
@@ -1773,6 +1833,43 @@ fn quint_rg_resume_of_stopped_job_does_nothing_and_issues_no_id() -> impl QuintD
 )]
 fn quint_rg_crash_restart_abandoned_by_operator_restart_forgives_the_crash() -> impl QuintDriver {
     RgDriver::new()
+}
+
+/// Named run `control_plane_crash_reclaims_running_vmm_and_relaunches_uncharged`.
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/restart-generation/restart_generation.qnt",
+    main = "rg_conf",
+    test = "control_plane_crash_reclaims_running_vmm_and_relaunches_uncharged",
+    max_samples = 1
+)]
+fn quint_rg_control_plane_crash_reclaims_running_vmm_and_relaunches_uncharged() -> impl QuintDriver
+{
+    RgDriver::new()
+}
+
+/// Named run `node_reboot_reclaims_running_vmm_as_after_a_control_plane_crash`.
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/restart-generation/restart_generation.qnt",
+    main = "rg_conf",
+    test = "node_reboot_reclaims_running_vmm_as_after_a_control_plane_crash",
+    max_samples = 1
+)]
+fn quint_rg_node_reboot_reclaims_running_vmm_as_after_a_control_plane_crash() -> impl QuintDriver {
+    RgDriver::new()
+}
+
+/// Named run `control_plane_crash_reclaims_running_job_and_redrives_it`.
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/restart-generation/restart_generation.qnt",
+    main = "rg_conf_job",
+    test = "control_plane_crash_reclaims_running_job_and_redrives_it",
+    max_samples = 1
+)]
+fn quint_rg_control_plane_crash_reclaims_running_job_and_redrives_it() -> impl QuintDriver {
+    RgJobDriver::new()
 }
 
 /// Named run `consecutive_abandoned_launches_charge_the_crash_once`.

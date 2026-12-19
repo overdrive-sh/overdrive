@@ -10,9 +10,10 @@ State 1: <Initial predicate>
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 2: <rg_bugPrefailNoRow_restart_generation_Declare line 308, col 3 to line 312, col 44 of module rg_bugPrefailNoRow>
+State 2: <rg_bugPrefailNoRow_restart_generation_Declare line 339, col 3 to line 343, col 44 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -24,9 +25,10 @@ State 2: <rg_bugPrefailNoRow_restart_generation_Declare line 308, col 3 to line 
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 3: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to line 1083, col 80 of module rg_bugPrefailNoRow>
+State 3: <rg_bugPrefailNoRow_restart_generation_WlStart line 1078, col 3 to line 1110, col 80 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -38,9 +40,10 @@ State 3: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to line
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 4: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 to line 629, col 55 of module rg_bugPrefailNoRow>
+State 4: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 664, col 3 to line 678, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -52,9 +55,10 @@ State 4: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 to
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 5: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 to line 659, col 55 of module rg_bugPrefailNoRow>
+State 5: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 684, col 3 to line 708, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -66,9 +70,10 @@ State 5: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 to
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 6: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to line 1083, col 80 of module rg_bugPrefailNoRow>
+State 6: <rg_bugPrefailNoRow_restart_generation_WlStart line 1078, col 3 to line 1110, col 80 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -80,9 +85,10 @@ State 6: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to line
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 7: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 to line 629, col 55 of module rg_bugPrefailNoRow>
+State 7: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 664, col 3 to line 678, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -94,9 +100,10 @@ State 7: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 to
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 8: <rg_bugPrefailNoRow_restart_generation_WorkloadRestart line 735, col 3 to line 800, col 61 of module rg_bugPrefailNoRow>
+State 8: <rg_bugPrefailNoRow_restart_generation_WorkloadRestart line 784, col 3 to line 849, col 61 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -108,9 +115,10 @@ State 8: <rg_bugPrefailNoRow_restart_generation_WorkloadRestart line 735, col 3 
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 9: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 to line 659, col 55 of module rg_bugPrefailNoRow>
+State 9: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 684, col 3 to line 708, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -122,9 +130,10 @@ State 9: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 to
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 10: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to line 1083, col 80 of module rg_bugPrefailNoRow>
+State 10: <rg_bugPrefailNoRow_restart_generation_WlStart line 1078, col 3 to line 1110, col 80 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -136,9 +145,10 @@ State 10: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to lin
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 11: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 to line 629, col 55 of module rg_bugPrefailNoRow>
+State 11: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 664, col 3 to line 678, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -150,9 +160,10 @@ State 11: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 t
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 12: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 to line 659, col 55 of module rg_bugPrefailNoRow>
+State 12: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 684, col 3 to line 708, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -164,9 +175,10 @@ State 12: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 t
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 13: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to line 1083, col 80 of module rg_bugPrefailNoRow>
+State 13: <rg_bugPrefailNoRow_restart_generation_WlStart line 1078, col 3 to line 1110, col 80 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -178,9 +190,10 @@ State 13: <rg_bugPrefailNoRow_restart_generation_WlStart line 1051, col 3 to lin
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 14: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 to line 629, col 55 of module rg_bugPrefailNoRow>
+State 14: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 664, col 3 to line 678, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -192,9 +205,10 @@ State 14: <rg_bugPrefailNoRow_restart_generation_LaunchPending line 615, col 3 t
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 15: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 to line 659, col 55 of module rg_bugPrefailNoRow>
+State 15: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 684, col 3 to line 708, col 55 of module rg_bugPrefailNoRow>
 /\ rg_bugPrefailNoRow_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugPrefailNoRow_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -206,6 +220,7 @@ State 15: <rg_bugPrefailNoRow_restart_generation_LaunchPreFail line 635, col 3 t
   cnt |-> <<0, 0, 0, 0>>,
   og |-> 0,
   idFault |-> TRUE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
 State 16: Stuttering

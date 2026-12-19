@@ -34,6 +34,14 @@ module rg_bugAbandonWritesNoRow {
     DGMAX = 1, JOB = false).* from "../restart_generation"
 }
 
+// ADR-0083 D7 (RA12): boot reclamation ends the row of a VMM that outlived the control plane or the boot, before the convergence loop
+// runs. Hazard: the RUNNING row survives the boot step with no process supervising it (the orphan): the ghost `orph` rises, and
+// `I_BOOT_LEAVES_NO_ORPHAN` is violated at once. Smallest bounds: one fault, one id, no operator action.
+module rg_bugOrphanSurvives {
+  import restart_generation(OFF = Set("orphanSurvives"), REC = false, OPS = Set(), NA = 2, FB = 1, LIMIT = 3,
+    DGMAX = 1, JOB = false).* from "../restart_generation"
+}
+
 // ADR-0355 item 2 (RB-13): a launch that never ran does not count; the count basis is the newest row that ran. Hazard: the basis is
 // the newest row, abandoned or not, so each abandoned launch is one more crash restart of the one before it. Counterexample: #1
 // crashes, #2 is its crash restart (count 1) and is lost, #3 is a crash restart of the abandoned #2 (count 2, expected 1); with

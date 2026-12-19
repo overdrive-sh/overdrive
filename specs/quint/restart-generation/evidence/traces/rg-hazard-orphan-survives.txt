@@ -1,0 +1,20 @@
+# rg-hazard-orphan-survives: counterexample, 6 state(s) (from the TLC trace)
+
+State 1
+  conf_step = [Init |-> [tag |-> "UNIT"]]
+  st = [ declared |-> FALSE, stopped |-> FALSE, as |-> <<0, 0>>, why |-> <<0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0>>, cnt |-> <<0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE, orph |-> FALSE ]
+
+State 2 [Declare]
+  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<0, 0>>, why |-> <<0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0>>, cnt |-> <<0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE, orph |-> FALSE ]
+
+State 3 [WlStart]
+  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<6, 0>>, why |-> <<0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0>>, cnt |-> <<0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE, orph |-> FALSE ]
+
+State 4 [LaunchPending]
+  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<1, 0>>, why |-> <<0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0>>, cnt |-> <<0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE, orph |-> FALSE ]
+
+State 5 [LaunchRunning]
+  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<2, 0>>, why |-> <<0, 0>>, faults |-> 1, dg |-> 0, ig |-> <<0, 0>>, cnt |-> <<0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE, orph |-> FALSE ]
+
+State 6 [CpCrash]
+  st = [ declared |-> TRUE, stopped |-> FALSE, as |-> <<2, 0>>, why |-> <<0, 0>>, faults |-> 0, dg |-> 0, ig |-> <<0, 0>>, cnt |-> <<0, 0>>, og |-> 0, idFault |-> FALSE, capFull |-> FALSE, orph |-> TRUE ]

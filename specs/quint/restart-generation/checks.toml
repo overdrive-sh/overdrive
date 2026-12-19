@@ -80,6 +80,43 @@ backend = "tlc"
 expect = "violation"
 ci = true
 
+# ADR-0083 D7 (RA12): boot reclamation leaves no orphan RUNNING allocation
+[[check]]
+name = "rg-hazard-orphan-survives"
+spec = "hazard/restart_generation_hazards.qnt"
+main = "rg_bugOrphanSurvives"
+invariant = "I_BOOT_LEAVES_NO_ORPHAN"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+[[check]]
+name = "rg-run-control-plane-crash-reclaims-running-vmm-and-relaunches-uncharged"
+spec = "restart_generation.qnt"
+main = "rg_conf"
+run = "control_plane_crash_reclaims_running_vmm_and_relaunches_uncharged"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "rg-run-node-reboot-reclaims-running-vmm-as-after-a-control-plane-crash"
+spec = "restart_generation.qnt"
+main = "rg_conf"
+run = "node_reboot_reclaims_running_vmm_as_after_a_control_plane_crash"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "rg-run-control-plane-crash-reclaims-running-job-and-redrives-it"
+spec = "restart_generation.qnt"
+main = "rg_conf_job"
+run = "control_plane_crash_reclaims_running_job_and_redrives_it"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
 [[check]]
 name = "rg-run-control-plane-crash-during-restart-launch-relaunches-once"
 spec = "restart_generation.qnt"

@@ -1,0 +1,89 @@
+State 1: <Initial predicate>
+/\ rg_bugOrphanSurvives_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ rg_bugOrphanSurvives_restart_generation_st = [ declared |-> FALSE,
+  stopped |-> FALSE,
+  as |-> <<0, 0>>,
+  why |-> <<0, 0>>,
+  faults |-> 1,
+  dg |-> 0,
+  ig |-> <<0, 0>>,
+  cnt |-> <<0, 0>>,
+  og |-> 0,
+  idFault |-> FALSE,
+  capFull |-> FALSE,
+  orph |-> FALSE ]
+
+State 2: <rg_bugOrphanSurvives_restart_generation_Declare line 337, col 3 to line 341, col 44 of module rg_bugOrphanSurvives>
+/\ rg_bugOrphanSurvives_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ rg_bugOrphanSurvives_restart_generation_st = [ declared |-> TRUE,
+  stopped |-> FALSE,
+  as |-> <<0, 0>>,
+  why |-> <<0, 0>>,
+  faults |-> 1,
+  dg |-> 0,
+  ig |-> <<0, 0>>,
+  cnt |-> <<0, 0>>,
+  og |-> 0,
+  idFault |-> FALSE,
+  capFull |-> FALSE,
+  orph |-> FALSE ]
+
+State 3: <rg_bugOrphanSurvives_restart_generation_WlStart line 1031, col 3 to line 1063, col 82 of module rg_bugOrphanSurvives>
+/\ rg_bugOrphanSurvives_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ rg_bugOrphanSurvives_restart_generation_st = [ declared |-> TRUE,
+  stopped |-> FALSE,
+  as |-> <<6, 0>>,
+  why |-> <<0, 0>>,
+  faults |-> 1,
+  dg |-> 0,
+  ig |-> <<0, 0>>,
+  cnt |-> <<0, 0>>,
+  og |-> 0,
+  idFault |-> FALSE,
+  capFull |-> FALSE,
+  orph |-> FALSE ]
+
+State 4: <rg_bugOrphanSurvives_restart_generation_LaunchPending line 664, col 3 to line 678, col 57 of module rg_bugOrphanSurvives>
+/\ rg_bugOrphanSurvives_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ rg_bugOrphanSurvives_restart_generation_st = [ declared |-> TRUE,
+  stopped |-> FALSE,
+  as |-> <<1, 0>>,
+  why |-> <<0, 0>>,
+  faults |-> 1,
+  dg |-> 0,
+  ig |-> <<0, 0>>,
+  cnt |-> <<0, 0>>,
+  og |-> 0,
+  idFault |-> FALSE,
+  capFull |-> FALSE,
+  orph |-> FALSE ]
+
+State 5: <rg_bugOrphanSurvives_restart_generation_LaunchRunning line 714, col 3 to line 730, col 57 of module rg_bugOrphanSurvives>
+/\ rg_bugOrphanSurvives_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ rg_bugOrphanSurvives_restart_generation_st = [ declared |-> TRUE,
+  stopped |-> FALSE,
+  as |-> <<2, 0>>,
+  why |-> <<0, 0>>,
+  faults |-> 1,
+  dg |-> 0,
+  ig |-> <<0, 0>>,
+  cnt |-> <<0, 0>>,
+  og |-> 0,
+  idFault |-> FALSE,
+  capFull |-> FALSE,
+  orph |-> FALSE ]
+
+State 6: <rg_bugOrphanSurvives_restart_generation_CpCrash line 847, col 3 to line 853, col 44 of module rg_bugOrphanSurvives>
+/\ rg_bugOrphanSurvives_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ rg_bugOrphanSurvives_restart_generation_st = [ declared |-> TRUE,
+  stopped |-> FALSE,
+  as |-> <<2, 0>>,
+  why |-> <<0, 0>>,
+  faults |-> 0,
+  dg |-> 0,
+  ig |-> <<0, 0>>,
+  cnt |-> <<0, 0>>,
+  og |-> 0,
+  idFault |-> FALSE,
+  capFull |-> FALSE,
+  orph |-> TRUE ]

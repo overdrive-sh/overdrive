@@ -103,6 +103,7 @@ module restart_generation {
   val W_NOROW = 10      // an id was minted and no row was written, nothing charged: admission refused by the guest-network pool, or an ISSUED launch lost with the control plane
   val W_STARTFAIL = 11  // one typed start failure (volume unavailable, held, driver rejection): a Failed row
   val W_DONE = 12       // a Job ran to completion (its natural exit): a Terminated row (JOB only)
+  val W_RECLAIMED = 13  // a RUNNING allocation whose VMM outlived the control plane (or the boot): boot reclamation killed it and wrote a Terminated row, `terminal: None`, reason `Stopped { by: PlatformReclaimed }`: uncharged, exempt from the ceiling, restarted with the count unchanged (ADR-0083 D7, RA12)
 
   type S = {
     declared: bool, stopped: bool,
@@ -113,7 +114,8 @@ module restart_generation {
     cnt: int -> int,      // the View's restart_counts at issue (R-1 = A); survives them too
     og: int,              // HAZARD-ONLY marker (stamp on emit): no production rule reads it
     idFault: bool,        // environment flag: SVID issuance fails / a non-start driver error
-    capFull: bool         // environment flag: the guest-network pool is at its cap
+    capFull: bool,        // environment flag: the guest-network pool is at its cap
+    orph: bool            // HAZARD-ONLY ghost (orphanSurvives): a RUNNING allocation the booted process does not supervise; never true without the hazard, never projected
   }
 
   var st: S
@@ -132,7 +134,7 @@ module restart_generation {
       as: AL.mapBy(a => UNMINTED), why: AL.mapBy(a => W_NONE),
       faults: FB,
       dg: 0, ig: AL.mapBy(a => 0), cnt: AL.mapBy(a => 0), og: 0,
-      idFault: OPS.contains("idFaultHeld"), capFull: false
+      idFault: OPS.contains("idFaultHeld"), capFull: false, orph: false
     },
     conf_step' = variant("Init", ()),
   }
@@ -167,9 +169,15 @@ module restart_generation {
   def ranA(s: S, a: int): bool = hasRow(s, a) and s.as.get(a) != ABANDONED
   def basisA(s: S): int =
     if (OFF.contains("abandonedRowCounts")) curA(s) else AL.fold(0, (m, a) => if (ranA(s, a) and a > m) a else m)
+  // the count basis is a reclaimed row (RA12): `restart_decision`'s `platform_reclaimed` leg admits it whatever the count and
+  // `restart_outcome` carries the count unchanged (`workload_lifecycle.rs:55-59`, `:1214-1219`), as for a generation replacement
+  def reclaimedBasis(s: S): bool = basisA(s) != 0 and isReclaimed(s, basisA(s))
   // H1 (ADR-0335 item 3): the row of `a` is a finished Job row (every ended Job row carries a terminal claim: Completed,
   // Failed from a natural exit, or Stopped{Operator} from a stop). The action shim's own immutability test.
-  def jobTerm(s: S, a: int): bool = and { JOB, hasRow(s, a), s.as.get(a) == TERMINATED or s.as.get(a) == FAILED }
+  // a reclaimed row (boot reclamation of an orphan VMM) has `terminal: None`: the platform owes a replacement, so it is neither a
+  // finished Job row nor a natural exit (`is_natural_exit` excludes `is_platform_reclaimed`, `workload_lifecycle.rs:1890`)
+  def isReclaimed(s: S, a: int): bool = s.as.get(a) == TERMINATED and s.why.get(a) == W_RECLAIMED
+  def jobTerm(s: S, a: int): bool = and { JOB, hasRow(s, a), s.as.get(a) == TERMINATED or s.as.get(a) == FAILED, not(isReclaimed(s, a)) }
   // a generation is pending until the allocation issued for it has a row THAT RAN (an abandoned successor handles nothing, RB-13),
   // and never against a finished Job row (H1).
   // Hazard "stampOnEmit": the marker stamped on emit decides (the defect SD-6 closes).
@@ -191,9 +199,10 @@ module restart_generation {
   def exhausted(s: S): bool = budgetExhausted(charged(s), LIMIT, nonTerminal(s))
   // a placement is admitted below the ceiling and for a generation replacement; the abandoned rows between the basis and the
   // newest row change neither (the launch they ended was admitted by this same rule against this same basis)
-  def mayRestart(s: S): bool = budgetMayRestart(charged(s), LIMIT, pendingGen(s))
-  // the count the next issued allocation carries (the shared rule, `restart_budget.qnt`), taken from the count basis
-  def startCnt(s: S): int = budgetStartCnt(basisA(s), s.cnt, pendingGen(s))
+  def mayRestart(s: S): bool = budgetMayRestart(charged(s), LIMIT, pendingGen(s) or reclaimedBasis(s))
+  // the count the next issued allocation carries (the shared rule, `restart_budget.qnt`), taken from the count basis; a reclaimed
+  // basis carries its count unchanged, like a generation replacement
+  def startCnt(s: S): int = budgetStartCnt(basisA(s), s.cnt, pendingGen(s) or reclaimedBasis(s))
 
   // ---------------------------------------------------------------- operator and environment facts
   action Declare = all {
@@ -226,14 +235,23 @@ module restart_generation {
     OPS.contains("capFull"), cur.capFull,
     commit({ ...cur, capFull: false }, variant("CapDrain", ())),
   }
-  // the loss a control-plane death inflicts on in-flight launches: boot's first step ends every PENDING row ABANDONED (reason
+  // the loss a control-plane death or a reboot inflicts: boot's first step ends every PENDING row ABANDONED (reason
   // `LaunchLostWithControlPlane`, no charge, the count unchanged); an ISSUED launch has no row, so boot has none to close: it
-  // ends with no row and no charge (W_NOROW); a RUNNING allocation stays RUNNING (the VMM survives the crash).
-  // abandonWritesNoRow: the PENDING row is left PENDING (and nothing resolves it)
+  // ends with no row and no charge (W_NOROW). A RUNNING allocation's VMM is an orphan to the booted process (its driver
+  // supervises nothing, `Observed(empty)`), and boot reclamation runs before the convergence loop (`vm_reclamation_boot::converge`):
+  // it kills the VMM and ends the row TERMINATED / W_RECLAIMED, uncharged and restartable (RA12). No RUNNING allocation survives
+  // the boot step, so `VmmCrash`, `StopAlloc` and `JobExit` only ever act on an allocation the live process launched.
+  // abandonWritesNoRow: the PENDING row is left PENDING (and nothing resolves it).
+  // orphanSurvives: the RUNNING row is left RUNNING with no process supervising it (`orph`)
   def abandonedAs: int = if (OFF.contains("abandonWritesNoRow")) PENDING else ABANDONED
+  def reclaims(s: S, a: int): bool = s.as.get(a) == RUNNING and not(OFF.contains("orphanSurvives"))
   def crashLoss(s: S): S =
-    { ...s, as: AL.mapBy(a => if (s.as.get(a) == PENDING) abandonedAs else if (s.as.get(a) == ISSUED) FAILED else s.as.get(a)),
-      why: AL.mapBy(a => if (s.as.get(a) == PENDING) W_LOST else if (s.as.get(a) == ISSUED) W_NOROW else s.why.get(a)) }
+    { ...s,
+      as: AL.mapBy(a => if (s.as.get(a) == PENDING) abandonedAs else if (s.as.get(a) == ISSUED) FAILED
+                        else if (reclaims(s, a)) TERMINATED else s.as.get(a)),
+      why: AL.mapBy(a => if (s.as.get(a) == PENDING) W_LOST else if (s.as.get(a) == ISSUED) W_NOROW
+                         else if (reclaims(s, a)) W_RECLAIMED else s.why.get(a)),
+      orph: s.orph or (OFF.contains("orphanSurvives") and AL.exists(a => s.as.get(a) == RUNNING)) }
 
   // ---------------------------------------------------------------- workload-lifecycle
   def canStart(s: S, a: int): bool = and {
@@ -243,7 +261,8 @@ module restart_generation {
     // H1, RA11: a Job is placed once; any row ends it (its natural exit is finalised, never restarted, a pre-driver failure
     // included), so no crash or failure restarts it. A launch that never ran is not a finished Job: its abandoned row
     // (`terminal: None`, not a natural exit) is relaunched
-    not(JOB) or basisA(s) == 0,
+    // a reclaimed Job row is re-driven: the workload never exited (S-VM-26)
+    not(JOB) or basisA(s) == 0 or reclaimedBasis(s),
     s.as.get(a) == UNMINTED, AL.forall(x => s.as.get(x) != UNMINTED or a <= x),
   }
   // the evaluation's placement (the occupancy check at hydration: not while the pool is at its cap, ADR-0338)
@@ -337,18 +356,18 @@ module restart_generation {
     JOB, cur.as.get(a) == RUNNING,
     commit({ ...cur, as: cur.as.set(a, TERMINATED), why: cur.why.set(a, W_DONE) }, variant("JobExit", { a: a })),
   }
-  // control-plane crash: a PENDING launch is lost (its row ends ABANDONED, no charge); a RUNNING allocation stays RUNNING (a RUNNING row
-  // blocks a placement as in production; RA5)
+  // control-plane crash: a PENDING launch is lost (its row ends ABANDONED, no charge); a RUNNING allocation's VMM survives the crash
+  // and boot reclamation ends its row TERMINATED / W_RECLAIMED (RA12)
   action CpCrash = all {
     cur.faults > 0,
     commit({ ...crashLoss(cur), faults: cur.faults - 1 }, variant("CpCrash", ())),
   }
-  // node reboot: as CpCrash, and a RUNNING allocation ends Failed (W_CRASH)
+  // node reboot: the VMM dies with the node, but its clone-index entry persists under the node's durable data dir
+  // (`vm_host_state.rs:64-74`), a VM-exclusive surface `plan_reclamation` reads (`vm_reclamation.rs:187-191`), so the boot ends a
+  // RUNNING row exactly as after a control-plane crash (RA12)
   action NodeReboot = all {
     cur.faults > 0,
-    commit({ ...crashLoss(cur), as: AL.mapBy(a => if (cur.as.get(a) == RUNNING) FAILED else crashLoss(cur).as.get(a)),
-             why: AL.mapBy(a => if (cur.as.get(a) == RUNNING) W_CRASH else crashLoss(cur).why.get(a)),
-             faults: cur.faults - 1 }, variant("NodeReboot", ())),
+    commit({ ...crashLoss(cur), faults: cur.faults - 1 }, variant("NodeReboot", ())),
   }
 
   // ---------------------------------------------------------------- composition
@@ -373,7 +392,7 @@ module restart_generation {
   // once the current row is finished no further id is minted (ids that end with no row, a supersession or a refusal, are not
   // counted: they leave no row). Vacuous for JOB = false.
   val I_FINISHED_JOB_ISSUES_NO_ID = not(JOB) or and {
-    AL.filter(a => hasRow(st, a) and st.as.get(a) != ABANDONED).size() <= 1,
+    AL.filter(a => hasRow(st, a) and st.as.get(a) != ABANDONED and not(isReclaimed(st, a))).size() <= 1,
     jobTerm(st, basisA(st)) implies
       not(AL.exists(a => a > basisA(st) and (st.as.get(a) == ISSUED or hasRow(st, a)))),
   }
@@ -384,10 +403,15 @@ module restart_generation {
   def delBasis(s: S, a: int): int = AL.fold(0, (m, b) => if (b < a and ranA(s, b) and b > m) b else m)
   def delCnt(s: S, a: int): int =
     if (delBasis(s, a) == 0) 0
-    else if (not(jobTerm(s, delBasis(s, a))) and s.ig.get(delBasis(s, a)) < s.ig.get(a)) s.cnt.get(delBasis(s, a))
+    else if (isReclaimed(s, delBasis(s, a))
+             or (not(jobTerm(s, delBasis(s, a))) and s.ig.get(delBasis(s, a)) < s.ig.get(a))) s.cnt.get(delBasis(s, a))
     else s.cnt.get(delBasis(s, a)) + 1
   val I_ABANDONED_ROWS_DO_NOT_COUNT = AL.forall(a => s_issued(st, a) implies st.cnt.get(a) == delCnt(st, a))
-  val Safety = and { I_FINISHED_JOB_ISSUES_NO_ID, I_CAPACITY_WAIT_NEVER_EXHAUSTS, I_ABANDONED_ROWS_DO_NOT_COUNT }
+  // RA12 (ADR-0083 D7): boot reclamation leaves no orphan: no RUNNING allocation exists that the booted process does not
+  // supervise. The ghost `orph` is never true unless the hazard "orphanSurvives" keeps the RUNNING row across the boot step.
+  val I_BOOT_LEAVES_NO_ORPHAN = not(st.orph)
+  val Safety = and { I_FINISHED_JOB_ISSUES_NO_ID, I_CAPACITY_WAIT_NEVER_EXHAUSTS, I_ABANDONED_ROWS_DO_NOT_COUNT,
+                     I_BOOT_LEAVES_NO_ORPHAN }
 
   // ---------------------------------------------------------------- liveness
   action fWlStart = { nondet a = AL.oneOf() WlStart(a) }
@@ -569,6 +593,41 @@ module restart_generation {
     .expect(canWlStart(st, 2))
     .then(WlStart(2)).then(LaunchPending(2)).then(LaunchRunning(2))
     .expect(st.as.get(2) == RUNNING and curA(st) == 2 and charged(st) == 0 and Safety)
+  // RA12 (ADR-0083 D7): a control-plane crash leaves the VMM of a RUNNING allocation alive; boot reclamation kills it and ends the
+  // row TERMINATED / W_RECLAIMED. The reclaimed row is uncharged and restartable, and the relaunch carries the count unchanged:
+  // #1 crashed (count 0, charged 1), #2 is its crash restart (count 1) and is reclaimed, #3 carries 1, not 2. After the boot no
+  // orphan remains, so the VMM fault acts only on an allocation the live process launched.
+  run control_plane_crash_reclaims_running_vmm_and_relaunches_uncharged = running1
+    .then(VmmCrash(1)).then(WlStart(2)).then(LaunchPending(2)).then(LaunchRunning(2)).then(CpCrash)
+    .expect(st.as.get(2) == TERMINATED and st.why.get(2) == W_RECLAIMED and isReclaimed(st, 2) and hasRow(st, 2) and curA(st) == 2
+            and basisA(st) == 2 and not(vetoed(st)) and not(nonTerminal(st)) and not(exhausted(st)) and charged(st) == 1
+            and canStart(st, 3) and Safety)
+    .then(WlStart(3))
+    .expect(st.cnt.get(3) == 1 and st.cnt.get(3) == st.cnt.get(2) and Safety)
+    .then(LaunchPending(3)).then(LaunchRunning(3))
+    .expect(st.as.get(3) == RUNNING and curA(st) == 3 and charged(st) == 1 and not(st.orph) and Safety)
+
+  // RA12: a node reboot ends the VMM with the node; its clone-index entry persists, so boot reclamation ends the RUNNING row exactly
+  // as after a control-plane crash (not as a charged crash), and a second boot with the replacement RUNNING reclaims that one too
+  run node_reboot_reclaims_running_vmm_as_after_a_control_plane_crash = running1
+    .then(NodeReboot)
+    .expect(st.as.get(1) == TERMINATED and st.why.get(1) == W_RECLAIMED and not(nonTerminal(st)) and charged(st) == 0
+            and not(exhausted(st)) and canStart(st, 2) and Safety)
+    .then(WlStart(2)).then(LaunchPending(2)).then(LaunchRunning(2))
+    .expect(st.as.get(2) == RUNNING and st.cnt.get(2) == 0 and Safety)
+    .then(CpCrash)
+    .expect(isReclaimed(st, 1) and isReclaimed(st, 2) and basisA(st) == 2 and charged(st) == 0 and canStart(st, 3) and Safety)
+
+  // RA12, H1: a reclaimed Job row has no terminal claim (the Job never exited): the platform owes it a replacement, so it is
+  // re-driven and issues an id, unlike a finished Job
+  run control_plane_crash_reclaims_running_job_and_redrives_it = running1
+    .then(CpCrash)
+    .expect(isReclaimed(st, 1) and not(jobTerm(st, 1)) and canStart(st, 2) and Safety)
+    .then(WlStart(2)).then(LaunchPending(2)).then(LaunchRunning(2))
+    .expect(st.as.get(2) == RUNNING and st.cnt.get(2) == 0 and curA(st) == 2 and Safety)
+    .then(JobExit(2))
+    .expect(st.as.get(2) == TERMINATED and st.why.get(2) == W_DONE and jobTerm(st, 2) and not(canStart(st, 3)) and Safety)
+
   // H1: `workload restart` of a Job that completed: the generation advances, nothing is pending, no id is issued
   run restart_of_completed_job_does_nothing_and_issues_no_id = running1
     .then(JobExit(1))

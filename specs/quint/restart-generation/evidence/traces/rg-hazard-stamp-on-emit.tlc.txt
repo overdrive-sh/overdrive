@@ -10,9 +10,10 @@ State 1: <Initial predicate>
   cnt |-> <<0, 0, 0>>,
   og |-> 0,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 2: <rg_bugStampOnEmit_restart_generation_Declare line 299, col 3 to line 303, col 44 of module rg_bugStampOnEmit>
+State 2: <rg_bugStampOnEmit_restart_generation_Declare line 330, col 3 to line 334, col 44 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -24,9 +25,10 @@ State 2: <rg_bugStampOnEmit_restart_generation_Declare line 299, col 3 to line 3
   cnt |-> <<0, 0, 0>>,
   og |-> 0,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 3: <rg_bugStampOnEmit_restart_generation_WlStart line 1056, col 3 to line 1088, col 79 of module rg_bugStampOnEmit>
+State 3: <rg_bugStampOnEmit_restart_generation_WlStart line 1083, col 3 to line 1115, col 79 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -38,9 +40,10 @@ State 3: <rg_bugStampOnEmit_restart_generation_WlStart line 1056, col 3 to line 
   cnt |-> <<0, 0, 0>>,
   og |-> 0,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 4: <rg_bugStampOnEmit_restart_generation_LaunchPending line 604, col 3 to line 618, col 54 of module rg_bugStampOnEmit>
+State 4: <rg_bugStampOnEmit_restart_generation_LaunchPending line 653, col 3 to line 667, col 54 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -52,9 +55,10 @@ State 4: <rg_bugStampOnEmit_restart_generation_LaunchPending line 604, col 3 to 
   cnt |-> <<0, 0, 0>>,
   og |-> 0,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 5: <rg_bugStampOnEmit_restart_generation_LaunchRunning line 654, col 3 to line 670, col 54 of module rg_bugStampOnEmit>
+State 5: <rg_bugStampOnEmit_restart_generation_LaunchRunning line 703, col 3 to line 719, col 54 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -66,9 +70,10 @@ State 5: <rg_bugStampOnEmit_restart_generation_LaunchRunning line 654, col 3 to 
   cnt |-> <<0, 0, 0>>,
   og |-> 0,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 6: <rg_bugStampOnEmit_restart_generation_WorkloadRestart line 731, col 3 to line 796, col 60 of module rg_bugStampOnEmit>
+State 6: <rg_bugStampOnEmit_restart_generation_WorkloadRestart line 780, col 3 to line 845, col 60 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -80,9 +85,10 @@ State 6: <rg_bugStampOnEmit_restart_generation_WorkloadRestart line 731, col 3 t
   cnt |-> <<0, 0, 0>>,
   og |-> 0,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 7: <rg_bugStampOnEmit_restart_generation_WlStart line 1056, col 3 to line 1088, col 79 of module rg_bugStampOnEmit>
+State 7: <rg_bugStampOnEmit_restart_generation_WlStart line 1083, col 3 to line 1115, col 79 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -94,9 +100,10 @@ State 7: <rg_bugStampOnEmit_restart_generation_WlStart line 1056, col 3 to line 
   cnt |-> <<0, 0, 0>>,
   og |-> 1,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
-State 8: <rg_bugStampOnEmit_restart_generation_CapFill line 404, col 3 to line 409, col 44 of module rg_bugStampOnEmit>
+State 8: <rg_bugStampOnEmit_restart_generation_CapFill line 435, col 3 to line 440, col 44 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -108,9 +115,10 @@ State 8: <rg_bugStampOnEmit_restart_generation_CapFill line 404, col 3 to line 4
   cnt |-> <<0, 0, 0>>,
   og |-> 1,
   idFault |-> FALSE,
-  capFull |-> TRUE ]
+  capFull |-> TRUE,
+  orph |-> FALSE ]
 
-State 9: <rg_bugStampOnEmit_restart_generation_LaunchRefused line 576, col 3 to line 598, col 54 of module rg_bugStampOnEmit>
+State 9: <rg_bugStampOnEmit_restart_generation_LaunchRefused line 625, col 3 to line 647, col 54 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -122,9 +130,10 @@ State 9: <rg_bugStampOnEmit_restart_generation_LaunchRefused line 576, col 3 to 
   cnt |-> <<0, 0, 0>>,
   og |-> 1,
   idFault |-> FALSE,
-  capFull |-> TRUE ]
+  capFull |-> TRUE,
+  orph |-> FALSE ]
 
-State 10: <rg_bugStampOnEmit_restart_generation_CapDrain line 415, col 3 to line 420, col 45 of module rg_bugStampOnEmit>
+State 10: <rg_bugStampOnEmit_restart_generation_CapDrain line 446, col 3 to line 451, col 45 of module rg_bugStampOnEmit>
 /\ rg_bugStampOnEmit_restart_generation_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ rg_bugStampOnEmit_restart_generation_st = [ declared |-> TRUE,
   stopped |-> FALSE,
@@ -136,6 +145,7 @@ State 10: <rg_bugStampOnEmit_restart_generation_CapDrain line 415, col 3 to line
   cnt |-> <<0, 0, 0>>,
   og |-> 1,
   idFault |-> FALSE,
-  capFull |-> FALSE ]
+  capFull |-> FALSE,
+  orph |-> FALSE ]
 
 State 11: Stuttering
