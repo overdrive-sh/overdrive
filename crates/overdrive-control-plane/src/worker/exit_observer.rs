@@ -342,7 +342,7 @@ enum RetryOutcome {
     },
     NoWrite,
     Failed {
-        error: ObservationStoreError,
+        error: HandleError,
         attempts: u32,
         /// Best-effort prior wire state read from `find_prior_row`
         /// before the failed write. Used to set `from` on the degraded
@@ -367,6 +367,10 @@ async fn run_with_retry(
     driver_kind: DriverType,
 ) -> RetryOutcome {
     let mut attempts: u32 = 0;
+    // Store errors consume the backoff schedule; lost LWW races do not (a
+    // lost race needs no pause, it needs a rebuild from the fresh winner).
+    let mut store_errors: usize = 0;
+    let mut lost_races: u32 = 0;
     loop {
         attempts = attempts.saturating_add(1);
         match handle_exit_event(obs, event, driver_kind).await {
@@ -376,9 +380,26 @@ async fn run_with_retry(
             Ok(None) => {
                 return RetryOutcome::NoWrite;
             }
+            Err(HandleError::LostRace) => {
+                // The store accepted a strictly newer-or-equal row between
+                // this attempt's read and write. Re-running re-reads the
+                // winner: a same-attempt terminal fence then ends as
+                // `NoWrite`, anything else is rebuilt on top of it.
+                lost_races = lost_races.saturating_add(1);
+                if lost_races < MAX_LOST_RACE_ATTEMPTS {
+                    continue;
+                }
+                let prior_state = read_prior_state(obs, &event.alloc).await;
+                return RetryOutcome::Failed {
+                    error: HandleError::LostRace,
+                    attempts,
+                    prior_state,
+                };
+            }
             Err(HandleError::Observation(err)) => {
                 let retryable = err.is_retryable();
-                let backoff = RETRY_BACKOFFS.get((attempts - 1) as usize).copied();
+                let backoff = RETRY_BACKOFFS.get(store_errors).copied();
+                store_errors = store_errors.saturating_add(1);
                 let prior_state = read_prior_state(obs, &event.alloc).await;
                 if let (true, Some(backoff)) = (retryable, backoff) {
                     tracing::warn!(
@@ -392,11 +413,22 @@ async fn run_with_retry(
                     clock.sleep(backoff).await;
                     continue;
                 }
-                return RetryOutcome::Failed { error: err, attempts, prior_state };
+                return RetryOutcome::Failed {
+                    error: HandleError::Observation(err),
+                    attempts,
+                    prior_state,
+                };
             }
         }
     }
 }
+
+/// Bound on consecutive lost last-writer-wins races for one exit event,
+/// (the `StopAllocation` arm rebuilds twice). Each lost race
+/// implies a strictly newer accepted write, so exhausting it means the row is
+/// contended beyond what a single crash observation can out-write; it
+/// escalates through the degraded path rather than dropping the exit.
+const MAX_LOST_RACE_ATTEMPTS: u32 = 3;
 
 /// Best-effort prior-state read for the degraded `LifecycleEvent`'s
 /// `from` field. Failures are absorbed to `Pending` (defensive default
@@ -418,7 +450,7 @@ async fn read_prior_state(obs: &dyn ObservationStore, alloc: &AllocationId) -> A
 fn build_escalation_event(
     event: &ExitEvent,
     prior_state: AllocStateWire,
-    error: &ObservationStoreError,
+    error: &HandleError,
     attempts: u32,
     driver_kind: DriverType,
 ) -> LifecycleEvent {
@@ -475,7 +507,10 @@ fn extract_job_id_or_unknown(alloc: &AllocationId) -> WorkloadId {
 /// success, so the caller can set the correct `from` field on the
 /// resulting `LifecycleEvent`. Returns `Ok(None)` when no prior row
 /// exists for the alloc, or when the existing same-attempt terminal
-/// fence makes a late exit an exact no-op.
+/// fence makes a late exit an exact no-op. Returns
+/// `Err(HandleError::LostRace)` when the store rejected the successor as
+/// non-dominating: a concurrent same-writer row landed between the prior read
+/// and the write, so the exit is NOT a no-op and must be rebuilt.
 async fn handle_exit_event(
     obs: &dyn ObservationStore,
     event: &ExitEvent,
@@ -567,7 +602,8 @@ async fn handle_exit_event(
     );
     let occurrence =
         obs.write_alloc_lifecycle(row.clone(), TransitionSource::Driver(driver_kind)).await?;
-    Ok(occurrence.map(|occurrence| (row, prior_state, occurrence)))
+    let occurrence = occurrence.ok_or(HandleError::LostRace)?;
+    Ok(Some((row, prior_state, occurrence)))
 }
 
 /// Map `(ExitKind, intentional_stop, oom)` to the typed obs row state +
@@ -648,7 +684,9 @@ async fn find_prior_row(
 #[derive(Debug, thiserror::Error)]
 enum HandleError {
     #[error("observation store rejected exit row: {0}")]
-    Observation(#[from] overdrive_core::traits::observation_store::ObservationStoreError),
+    Observation(#[from] ObservationStoreError),
+    #[error("exit row lost the last-writer-wins race on every rebuild")]
+    LostRace,
 }
 
 /// Truncate a multi-line string to its last `n` lines, joined by `\n`.
