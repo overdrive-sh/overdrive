@@ -64,7 +64,7 @@ use crate::harness::{
     Execution, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
 };
 use crate::invariants::Invariant;
-use crate::schedule::{Body, DrawSet, LandingDraws, Row, RunDraws, TimelineFile};
+use crate::schedule::{Body, DrawSet, LandingDraws, Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 
 /// The world's node name: the host a verdict names.
@@ -113,17 +113,6 @@ pub(crate) enum Shape {
 }
 
 impl Shape {
-    const fn label(&self) -> &'static str {
-        match self {
-            Self::Provision { .. } => "provision",
-            Self::ProvisionSleep { .. } => "provision-sleep",
-            Self::ProvisionSignal => "provision-signal",
-            Self::AlwaysTransient => "always-transient",
-            Self::PerStepAttempts { .. } => "per-step-attempts",
-            Self::PerStepDuration { .. } => "per-step-duration",
-        }
-    }
-
     fn describe(&self) -> String {
         match self {
             Self::Provision { port } => format!("provision port={port}"),
@@ -249,49 +238,265 @@ pub(crate) struct InstanceSpec {
     shape: Shape,
 }
 
-/// One row of the scenario's timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum WorkflowRow {
-    /// `WorkflowEngine::start` for the instance.
-    StartWorkflow { at_ms: u64, instance: InstanceSpec },
-    /// Write the signal row the signal instance waits for.
-    WriteSignal { at_ms: u64, value: String },
-    /// Drop the engine, build a successor over the same stores, and resume every unfinished
-    /// instance.
-    RestartEngine { at_ms: u64 },
-    /// One step of a raw `WorkflowCtx` over the shared journal, on `port`.
-    CtxRun { at_ms: u64, id: String, port: u16 },
-    /// Arm the journal's fsync failure.
-    FaultJournalFsyncFailure { at_ms: u64 },
-    /// The fault phase ends.
-    Heal { at_ms: u64 },
-}
-
-impl Row for WorkflowRow {
-    fn at_ms(&self) -> u64 {
-        Self::at_ms(self)
+row_enum! {
+    /// One row of `replay-equivalence-provision-record`.
+    pub(crate) enum ReplayEquivalenceRow {
+        /// `WorkflowEngine::start` for the instance.
+        StartWorkflow { instance: InstanceSpec } = "start-workflow",
+        /// Write the signal row the signal instance waits for.
+        WriteSignal { value: String } = "write-signal",
+        /// Drop the engine, build a successor over the same stores, and resume every unfinished
+        /// instance.
+        RestartEngine {} = "restart-engine",
+        /// The fault phase ends.
+        Heal {} = "heal",
     }
 }
 
-/// A planned run of the family: the schedule file, whose draws type `D` is the kind's.
-pub(crate) type WorkflowPlan<D> = TimelineFile<D, WorkflowRow>;
+row_enum! {
+    /// One row of `workflow-exactly-once-effect-on-resume`.
+    pub(crate) enum ExactlyOnceRow {
+        /// `WorkflowEngine::start` for the instance.
+        StartWorkflow { instance: InstanceSpec } = "start-workflow",
+        /// Write the signal row the signal instance waits for.
+        WriteSignal { value: String } = "write-signal",
+        /// Drop the engine, build a successor over the same stores, and resume every unfinished
+        /// instance.
+        RestartEngine {} = "restart-engine",
+        /// The fault phase ends.
+        Heal {} = "heal",
+    }
+}
 
-/// The ports every instance and raw step of the rows sends on.
-fn ports_of(rows: &[WorkflowRow]) -> BTreeSet<u16> {
-    rows.iter()
-        .flat_map(|row| match row {
-            WorkflowRow::StartWorkflow { instance, .. } => instance.shape.ports(),
-            WorkflowRow::CtxRun { port, .. } => vec![*port],
-            _ => Vec::new(),
-        })
-        .collect()
+row_enum! {
+    /// One row of `workflow-budget-exhaustion-mints-terminal`.
+    pub(crate) enum BudgetExhaustionRow {
+        /// `WorkflowEngine::start` for the instance.
+        StartWorkflow { instance: InstanceSpec } = "start-workflow",
+        /// The fault phase ends.
+        Heal {} = "heal",
+    }
+}
+
+row_enum! {
+    /// One row of `workflow-per-step-retry-policy-governs-redrive`.
+    pub(crate) enum PerStepPolicyRow {
+        /// `WorkflowEngine::start` for the instance.
+        StartWorkflow { instance: InstanceSpec } = "start-workflow",
+        /// The fault phase ends.
+        Heal {} = "heal",
+    }
+}
+
+row_enum! {
+    /// One row of `workflow-journal-write-ordering`.
+    pub(crate) enum JournalWriteOrderingRow {
+        /// One step of a raw `WorkflowCtx` over the shared journal, on `port`.
+        CtxRun { id: String, port: u16 } = "ctx-run",
+        /// Arm the journal's fsync failure.
+        FaultJournalFsyncFailure {} = "fault-journal-fsync-failure",
+        /// The fault phase ends.
+        Heal {} = "heal",
+    }
+}
+
+/// A planned run of the family: the schedule file, whose draws type `D` and row type `R` are the
+/// scenario's.
+pub(crate) type WorkflowPlan<D, R> = TimelineFile<D, R>;
+
+/// A scenario's row enum: it applies each of its rows to the world by calling the world's shared
+/// helpers.
+pub(crate) trait WorkflowRows: Row + Send + Sync + Sized + 'static {
+    fn op(&self) -> &'static str;
+
+    /// The row that ends the fault phase, at `at_ms`.
+    fn heal(at_ms: u64) -> Self;
+
+    /// The ports the row's instance or raw step sends on.
+    fn ports(&self) -> Vec<u16>;
+
+    fn apply(
+        &self,
+        world: &mut WorkflowWorld<Self>,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send;
+}
+
+/// The row of the scenario's rows that ends the fault phase, `extra_ms` after the last row.
+fn heal_after<R: WorkflowRows>(rows: &[R], extra_ms: u64) -> R {
+    let last = rows.iter().map(Row::at_ms).max().unwrap_or(0);
+    R::heal(last + extra_ms)
+}
+
+impl WorkflowRows for ReplayEquivalenceRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    fn heal(at_ms: u64) -> Self {
+        Self::Heal { at_ms }
+    }
+
+    fn ports(&self) -> Vec<u16> {
+        match self {
+            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
+            Self::WriteSignal { .. } | Self::RestartEngine { .. } | Self::Heal { .. } => Vec::new(),
+        }
+    }
+
+    async fn apply(
+        &self,
+        world: &mut WorkflowWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        match self {
+            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
+            Self::WriteSignal { value, .. } => world.write_signal(value, trace).await,
+            Self::RestartEngine { .. } => world.restart_engine(trace).await,
+            Self::Heal { .. } => {
+                world.heal(trace);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl WorkflowRows for ExactlyOnceRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    fn heal(at_ms: u64) -> Self {
+        Self::Heal { at_ms }
+    }
+
+    fn ports(&self) -> Vec<u16> {
+        match self {
+            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
+            Self::WriteSignal { .. } | Self::RestartEngine { .. } | Self::Heal { .. } => Vec::new(),
+        }
+    }
+
+    async fn apply(
+        &self,
+        world: &mut WorkflowWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        match self {
+            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
+            Self::WriteSignal { value, .. } => world.write_signal(value, trace).await,
+            Self::RestartEngine { .. } => world.restart_engine(trace).await,
+            Self::Heal { .. } => {
+                world.heal(trace);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl WorkflowRows for BudgetExhaustionRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    fn heal(at_ms: u64) -> Self {
+        Self::Heal { at_ms }
+    }
+
+    fn ports(&self) -> Vec<u16> {
+        match self {
+            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
+            Self::Heal { .. } => Vec::new(),
+        }
+    }
+
+    async fn apply(
+        &self,
+        world: &mut WorkflowWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        match self {
+            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
+            Self::Heal { .. } => {
+                world.heal(trace);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl WorkflowRows for PerStepPolicyRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    fn heal(at_ms: u64) -> Self {
+        Self::Heal { at_ms }
+    }
+
+    fn ports(&self) -> Vec<u16> {
+        match self {
+            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
+            Self::Heal { .. } => Vec::new(),
+        }
+    }
+
+    async fn apply(
+        &self,
+        world: &mut WorkflowWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        match self {
+            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
+            Self::Heal { .. } => {
+                world.heal(trace);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl WorkflowRows for JournalWriteOrderingRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    fn heal(at_ms: u64) -> Self {
+        Self::Heal { at_ms }
+    }
+
+    fn ports(&self) -> Vec<u16> {
+        match self {
+            Self::CtxRun { port, .. } => vec![*port],
+            Self::FaultJournalFsyncFailure { .. } | Self::Heal { .. } => Vec::new(),
+        }
+    }
+
+    async fn apply(
+        &self,
+        world: &mut WorkflowWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        match self {
+            Self::CtxRun { id, port, .. } => world.ctx_run(id, *port, trace).await,
+            Self::FaultJournalFsyncFailure { .. } => {
+                world.arm_fsync_failure(trace);
+                Ok(())
+            }
+            Self::Heal { .. } => {
+                world.heal(trace);
+                Ok(())
+            }
+        }
+    }
 }
 
 /// One scenario of the family: its invariant and its planner.
 pub(crate) trait WorkflowKind: 'static {
     const INVARIANT: Invariant;
-    fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow>;
+    /// The scenario's closed row enum.
+    type Row: WorkflowRows;
+    fn plan_rows(draws: &mut Draws) -> Vec<Self::Row>;
     /// The run-time draws the kind's file carries: the run draws, and for a kind whose store
     /// lands failing appends by a seeded draw, that draw from the `faults` stream.
     type Draws: DrawSet;
@@ -346,35 +551,6 @@ impl Draws {
 const SIGNAL_TOKENS: [&str; 4] =
     ["provision-signal-ready", "cert-ready", "dns-propagated", "validated"];
 
-fn heal_after(rows: &[WorkflowRow], extra_ms: u64) -> WorkflowRow {
-    let last = rows.iter().map(WorkflowRow::at_ms).max().unwrap_or(0);
-    WorkflowRow::Heal { at_ms: last + extra_ms }
-}
-
-impl WorkflowRow {
-    const fn at_ms(&self) -> u64 {
-        match self {
-            Self::StartWorkflow { at_ms, .. }
-            | Self::WriteSignal { at_ms, .. }
-            | Self::RestartEngine { at_ms }
-            | Self::CtxRun { at_ms, .. }
-            | Self::FaultJournalFsyncFailure { at_ms }
-            | Self::Heal { at_ms } => *at_ms,
-        }
-    }
-
-    const fn op(&self) -> &'static str {
-        match self {
-            Self::StartWorkflow { .. } => "start-workflow",
-            Self::WriteSignal { .. } => "write-signal",
-            Self::RestartEngine { .. } => "restart-engine",
-            Self::CtxRun { .. } => "ctx-run",
-            Self::FaultJournalFsyncFailure { .. } => "fault-journal-fsync-failure",
-            Self::Heal { .. } => "heal",
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Planners
 // ---------------------------------------------------------------------------
@@ -386,13 +562,14 @@ impl WorkflowKind for ReplayEquivalence {
     const INVARIANT: Invariant = Invariant::ReplayEquivalenceProvisionRecord;
     const REFERENCE: bool = true;
 
+    type Row = ReplayEquivalenceRow;
     type Draws = RunDraws;
 
     fn draws(run: RunDraws, _faults: &mut rand_chacha::ChaCha8Rng) -> RunDraws {
         run
     }
 
-    fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
+    fn plan_rows(draws: &mut Draws) -> Vec<ReplayEquivalenceRow> {
         let mut specs = vec![
             Shape::Provision { port: draws.port() },
             draws.sleep_shape(1..=120),
@@ -418,13 +595,16 @@ impl WorkflowKind for ReplayEquivalence {
                 let write_at = at_ms + draws.schedule.gen_range(200..8_000);
                 let value =
                     SIGNAL_TOKENS[draws.workload.gen_range(0..SIGNAL_TOKENS.len())].to_owned();
-                rows.push(WorkflowRow::WriteSignal { at_ms: write_at, value });
+                rows.push(ReplayEquivalenceRow::WriteSignal { at_ms: write_at, value });
                 signal_window = Some((at_ms, write_at));
             }
             let id = draws.id();
-            rows.push(WorkflowRow::StartWorkflow { at_ms, instance: InstanceSpec { id, shape } });
+            rows.push(ReplayEquivalenceRow::StartWorkflow {
+                at_ms,
+                instance: InstanceSpec { id, shape },
+            });
         }
-        let settled_by = rows.iter().map(WorkflowRow::at_ms).max().unwrap_or(0);
+        let settled_by = rows.iter().map(Row::at_ms).max().unwrap_or(0);
         for _ in 0..draws.workload.gen_range(0..=2) {
             let at_ms = match draws.workload.gen_range(0..5) {
                 0 => draws.schedule.gen_range(0..FIRST_ROW_MS),
@@ -440,7 +620,7 @@ impl WorkflowKind for ReplayEquivalence {
                     .map_or(settled_by, |(_, write)| write + draws.schedule.gen_range(1..1_500)),
                 _ => settled_by + 200,
             };
-            rows.push(WorkflowRow::RestartEngine { at_ms });
+            rows.push(ReplayEquivalenceRow::RestartEngine { at_ms });
         }
         rows.push(heal_after(&rows, 1_000));
         rows
@@ -454,13 +634,14 @@ impl WorkflowKind for ExactlyOnceOnResume {
     const INVARIANT: Invariant = Invariant::WorkflowExactlyOnceEffectOnResume;
     const REFERENCE: bool = true;
 
+    type Row = ExactlyOnceRow;
     type Draws = RunDraws;
 
     fn draws(run: RunDraws, _faults: &mut rand_chacha::ChaCha8Rng) -> RunDraws {
         run
     }
 
-    fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
+    fn plan_rows(draws: &mut Draws) -> Vec<ExactlyOnceRow> {
         let mut rows = Vec::new();
         let mut windows = Vec::new();
         let sleepers = draws.workload.gen_range(0..=2);
@@ -473,7 +654,10 @@ impl WorkflowKind for ExactlyOnceOnResume {
             };
             windows.push((at_ms, sleep_s * 1_000));
             let id = draws.id();
-            rows.push(WorkflowRow::StartWorkflow { at_ms, instance: InstanceSpec { id, shape } });
+            rows.push(ExactlyOnceRow::StartWorkflow {
+                at_ms,
+                instance: InstanceSpec { id, shape },
+            });
         }
         if with_signal {
             let at_ms = draws.start_at();
@@ -484,10 +668,10 @@ impl WorkflowKind for ExactlyOnceOnResume {
                 draws.schedule.gen_range(3_000..15_000)
             };
             let value = SIGNAL_TOKENS[draws.workload.gen_range(0..SIGNAL_TOKENS.len())].to_owned();
-            rows.push(WorkflowRow::WriteSignal { at_ms: at_ms + span, value });
+            rows.push(ExactlyOnceRow::WriteSignal { at_ms: at_ms + span, value });
             windows.push((at_ms, span));
             let id = draws.id();
-            rows.push(WorkflowRow::StartWorkflow {
+            rows.push(ExactlyOnceRow::StartWorkflow {
                 at_ms,
                 instance: InstanceSpec { id, shape: Shape::ProvisionSignal },
             });
@@ -496,7 +680,7 @@ impl WorkflowKind for ExactlyOnceOnResume {
             let (start, span) = windows[draws.workload.gen_range(0..windows.len())];
             // Strictly inside the parked window, after the instance's first recorded step.
             let at_ms = start + 1 + draws.schedule.gen_range(0..span.max(2) - 1);
-            rows.push(WorkflowRow::RestartEngine { at_ms });
+            rows.push(ExactlyOnceRow::RestartEngine { at_ms });
         }
         rows.push(heal_after(&rows, 1_000));
         rows
@@ -508,6 +692,7 @@ pub(crate) struct BudgetExhaustion;
 
 impl WorkflowKind for BudgetExhaustion {
     const INVARIANT: Invariant = Invariant::WorkflowBudgetExhaustionMintsTerminal;
+    type Row = BudgetExhaustionRow;
     type Draws = LandingDraws;
 
     fn draws(run: RunDraws, faults: &mut rand_chacha::ChaCha8Rng) -> LandingDraws {
@@ -519,12 +704,12 @@ impl WorkflowKind for BudgetExhaustion {
         }
     }
 
-    fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
+    fn plan_rows(draws: &mut Draws) -> Vec<BudgetExhaustionRow> {
         let mut rows = Vec::new();
         for _ in 0..draws.workload.gen_range(1..=3) {
             let at_ms = draws.start_at();
             let id = draws.id();
-            rows.push(WorkflowRow::StartWorkflow {
+            rows.push(BudgetExhaustionRow::StartWorkflow {
                 at_ms,
                 instance: InstanceSpec { id, shape: Shape::AlwaysTransient },
             });
@@ -556,6 +741,7 @@ impl PerStepPolicy {
 
 impl WorkflowKind for PerStepPolicy {
     const INVARIANT: Invariant = Invariant::WorkflowPerStepRetryPolicyGovernsRedrive;
+    type Row = PerStepPolicyRow;
     type Draws = LandingDraws;
 
     fn draws(run: RunDraws, faults: &mut rand_chacha::ChaCha8Rng) -> LandingDraws {
@@ -567,7 +753,7 @@ impl WorkflowKind for PerStepPolicy {
         }
     }
 
-    fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
+    fn plan_rows(draws: &mut Draws) -> Vec<PerStepPolicyRow> {
         let mut gates = vec![false, true];
         for _ in 0..draws.workload.gen_range(0..=2) {
             gates.push(draws.workload.gen_bool(0.5));
@@ -577,7 +763,10 @@ impl WorkflowKind for PerStepPolicy {
             let shape = Self::gate(draws, duration);
             let at_ms = draws.start_at_on(RETRY_STEP_MS);
             let id = draws.id();
-            rows.push(WorkflowRow::StartWorkflow { at_ms, instance: InstanceSpec { id, shape } });
+            rows.push(PerStepPolicyRow::StartWorkflow {
+                at_ms,
+                instance: InstanceSpec { id, shape },
+            });
         }
         rows.push(heal_after(&rows, 1_000));
         rows
@@ -590,15 +779,16 @@ pub(crate) struct JournalWriteOrdering;
 impl WorkflowKind for JournalWriteOrdering {
     const INVARIANT: Invariant = Invariant::WorkflowJournalWriteOrdering;
 
+    type Row = JournalWriteOrderingRow;
     type Draws = RunDraws;
 
     fn draws(run: RunDraws, _faults: &mut rand_chacha::ChaCha8Rng) -> RunDraws {
         run
     }
 
-    fn plan_rows(draws: &mut Draws) -> Vec<WorkflowRow> {
+    fn plan_rows(draws: &mut Draws) -> Vec<JournalWriteOrderingRow> {
         let fault_at = draws.schedule.gen_range(1_000..1_500);
-        let mut rows = vec![WorkflowRow::FaultJournalFsyncFailure { at_ms: fault_at }];
+        let mut rows = vec![JournalWriteOrderingRow::FaultJournalFsyncFailure { at_ms: fault_at }];
         for index in 0..draws.workload.gen_range(1..=2) {
             let id = draws.id();
             let port = draws.port();
@@ -610,7 +800,7 @@ impl WorkflowKind for JournalWriteOrdering {
             } else {
                 draws.schedule.gen_range(FIRST_ROW_MS..1_000)
             };
-            rows.push(WorkflowRow::CtxRun { at_ms, id, port });
+            rows.push(JournalWriteOrderingRow::CtxRun { at_ms, id, port });
         }
         rows.push(heal_after(&rows, 1_000));
         rows
@@ -1249,7 +1439,8 @@ struct Reference {
     seen: Observed,
 }
 
-struct WorkflowWorld {
+pub(crate) struct WorkflowWorld<R> {
+    scenario: PhantomData<fn(&R)>,
     live: Stack,
     reference: Option<Reference>,
     entropy_seed: u64,
@@ -1262,9 +1453,12 @@ struct WorkflowWorld {
     seen: Observed,
 }
 
-impl WorkflowWorld {
-    async fn build<D: DrawSet>(plan: &WorkflowPlan<D>, reference: bool) -> Result<Self, Violation> {
-        let ports = ports_of(&plan.row);
+impl<R: WorkflowRows> WorkflowWorld<R> {
+    async fn build<D: DrawSet>(
+        plan: &WorkflowPlan<D, R>,
+        reference: bool,
+    ) -> Result<Self, Violation> {
+        let ports: BTreeSet<u16> = plan.row.iter().flat_map(R::ports).collect();
         let entropy_seed = plan.draws.entropy_seed();
         let live = Stack::build(plan.draws.journal_landing_seed(), &ports, entropy_seed).await?;
         let reference = if reference {
@@ -1276,6 +1470,7 @@ impl WorkflowWorld {
             None
         };
         Ok(Self {
+            scenario: PhantomData,
             live,
             reference,
             entropy_seed,
@@ -1338,6 +1533,73 @@ impl WorkflowWorld {
             reference.seen.absorb(reading, &self.instances)?;
         }
         Ok(())
+    }
+
+    async fn start_workflow(
+        &mut self,
+        instance: &InstanceSpec,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        let correlation = CorrelationKey::derive(
+            &instance.id,
+            &ContentHash::of(instance.shape.spec().name.as_str().as_bytes()),
+            "start-workflow",
+        );
+        let started = Instance {
+            spec: instance.clone(),
+            correlation,
+            workflow_id: workflow_id(&instance.id)?,
+            attempts: Arc::new(AtomicUsize::new(0)),
+            reported_drives: 0,
+        };
+        trace.scenario(
+            "start",
+            format!("instance={} shape={}", instance.id, instance.shape.describe()),
+        );
+        self.live.start(&started, Arc::clone(&started.attempts)).await?;
+        if let Some(reference) = &self.reference {
+            reference.stack.start(&started, Arc::default()).await?;
+        }
+        self.instances.insert(instance.id.clone(), started);
+        Ok(())
+    }
+
+    async fn write_signal(&mut self, value: &str, trace: &mut Trace) -> Result<(), Violation> {
+        trace.scenario("write-signal", format!("value={value}"));
+        self.signal_arrived = true;
+        let write = || ObservationWrite::Signal {
+            key: ProvisionRecordWithSignalEmit::signal_key(),
+            value: SignalValue::new(value),
+        };
+        self.live
+            .obs
+            .write(write())
+            .await
+            .map_err(|error| violation(format!("write signal: {error:?}")))?;
+        if let Some(reference) = &self.reference {
+            reference
+                .stack
+                .obs
+                .write(write())
+                .await
+                .map_err(|error| violation(format!("write reference signal: {error:?}")))?;
+        }
+        Ok(())
+    }
+
+    fn arm_fsync_failure(&mut self, trace: &mut Trace) {
+        self.live.journal.inject_fsync_failure();
+        self.armed = true;
+        trace.scenario("fault", "journal fsync armed");
+    }
+
+    /// The `heal` row: a journal fsync failure still armed is cleared.
+    fn heal(&mut self, trace: &mut Trace) {
+        if self.armed {
+            self.live.journal.clear_fsync_failure();
+            self.armed = false;
+            trace.scenario("fault", "journal fsync cleared");
+        }
     }
 
     async fn restart_engine(&mut self, trace: &mut Trace) -> Result<(), Violation> {
@@ -1477,14 +1739,14 @@ impl WorkflowWorld {
     }
 }
 
-impl TimelineWorld for WorkflowWorld {
-    type Row = WorkflowRow;
+impl<R: WorkflowRows> TimelineWorld for WorkflowWorld<R> {
+    type Row = R;
 
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = HEAL_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn op(row: &WorkflowRow) -> &'static str {
+    fn op(row: &R) -> &'static str {
         row.op()
     }
 
@@ -1510,67 +1772,8 @@ impl TimelineWorld for WorkflowWorld {
         Ok(())
     }
 
-    async fn apply(&mut self, row: &WorkflowRow, trace: &mut Trace) -> Result<(), Violation> {
-        match row {
-            WorkflowRow::StartWorkflow { instance, .. } => {
-                let correlation = CorrelationKey::derive(
-                    &instance.id,
-                    &ContentHash::of(instance.shape.spec().name.as_str().as_bytes()),
-                    "start-workflow",
-                );
-                let started = Instance {
-                    spec: instance.clone(),
-                    correlation,
-                    workflow_id: workflow_id(&instance.id)?,
-                    attempts: Arc::new(AtomicUsize::new(0)),
-                    reported_drives: 0,
-                };
-                trace.scenario(
-                    "start",
-                    format!("instance={} shape={}", instance.id, instance.shape.describe()),
-                );
-                self.live.start(&started, Arc::clone(&started.attempts)).await?;
-                if let Some(reference) = &self.reference {
-                    reference.stack.start(&started, Arc::default()).await?;
-                }
-                self.instances.insert(instance.id.clone(), started);
-            }
-            WorkflowRow::WriteSignal { value, .. } => {
-                trace.scenario("write-signal", format!("value={value}"));
-                self.signal_arrived = true;
-                let write = || ObservationWrite::Signal {
-                    key: ProvisionRecordWithSignalEmit::signal_key(),
-                    value: SignalValue::new(value),
-                };
-                self.live
-                    .obs
-                    .write(write())
-                    .await
-                    .map_err(|error| violation(format!("write signal: {error:?}")))?;
-                if let Some(reference) = &self.reference {
-                    reference
-                        .stack
-                        .obs
-                        .write(write())
-                        .await
-                        .map_err(|error| violation(format!("write reference signal: {error:?}")))?;
-                }
-            }
-            WorkflowRow::RestartEngine { .. } => self.restart_engine(trace).await?,
-            WorkflowRow::CtxRun { id, port, .. } => self.ctx_run(id, *port, trace).await?,
-            WorkflowRow::FaultJournalFsyncFailure { .. } => {
-                self.live.journal.inject_fsync_failure();
-                self.armed = true;
-                trace.scenario("fault", "journal fsync armed");
-            }
-            WorkflowRow::Heal { .. } => {
-                if self.armed {
-                    self.live.journal.clear_fsync_failure();
-                    self.armed = false;
-                    trace.scenario("fault", "journal fsync cleared");
-                }
-            }
-        }
+    async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
+        row.apply(self, trace).await?;
         settle().await;
         self.observe(trace).await
     }
@@ -1645,11 +1848,11 @@ pub(crate) struct WorkflowScenario<K>(PhantomData<K>);
 
 impl<K: WorkflowKind> TimelineScenario for WorkflowScenario<K>
 where
-    WorkflowPlan<K::Draws>: Into<Body>,
+    WorkflowPlan<K::Draws, K::Row>: Into<Body>,
 {
-    type Plan = WorkflowPlan<K::Draws>;
+    type Plan = WorkflowPlan<K::Draws, K::Row>;
 
-    fn plan(seed: RootSeed) -> WorkflowPlan<K::Draws> {
+    fn plan(seed: RootSeed) -> WorkflowPlan<K::Draws, K::Row> {
         let mut schedule = seed.stream(K::INVARIANT, StreamKind::Schedule);
         let mut workload = seed.stream(K::INVARIANT, StreamKind::Workload);
         let mut ids = seed.stream(K::INVARIANT, StreamKind::Ids);
@@ -1663,8 +1866,12 @@ where
         TimelineFile::planned(K::INVARIANT, seed, draws, rows)
     }
 
-    fn execute(plan: &WorkflowPlan<K::Draws>) -> impl Future<Output = Execution> {
-        run_world(K::INVARIANT.as_canonical(), WorkflowWorld::build(plan, K::REFERENCE), &plan.row)
+    fn execute(plan: &WorkflowPlan<K::Draws, K::Row>) -> impl Future<Output = Execution> {
+        run_world(
+            K::INVARIANT.as_canonical(),
+            WorkflowWorld::<K::Row>::build(plan, K::REFERENCE),
+            &plan.row,
+        )
     }
 }
 

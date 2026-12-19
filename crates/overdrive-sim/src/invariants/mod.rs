@@ -227,8 +227,8 @@ pub enum Invariant {
     /// The scenario body lives in `crate::invariants::view_write_through`.
     WriteThroughOrdering,
 
-    /// phase-2-xdp-service-map per ADR-0042
-    /// + architecture.md § 8 *ESR pair*. Eventual: from a cold start
+    /// phase-2-xdp-service-map per ADR-0042 and
+    /// architecture.md § 8 *ESR pair*. Eventual: from a cold start
     /// (nothing programmed) for each of three fixed service shapes
     /// (remote-only, all-mesh, mixed mesh + remote), repeated reconcile
     /// ticks drive the programmed fingerprint (the hydrator's `actual`)
@@ -401,15 +401,16 @@ pub enum Invariant {
     /// public-ingress-gateway (ADR-0222) — always invariant (safety). Staged
     /// precedes promotion, the displaced Current drains while a retained
     /// connection is open, a stale connect-probe completion never promotes or
-    /// retires its successor, withdrawal converges, and restart relists durable
-    /// Route intent without resurrecting a withdrawn or superseded generation.
-    /// The evaluator body lives in `crate::invariants::gateway_application`.
+    /// retires its successor, withdrawal converges, restart relists durable
+    /// Route intent without resurrecting a withdrawn or superseded generation, and
+    /// the closing shutdown leaves nothing behind.
+    /// The scenario lives in `crate::invariants::gateway_application`.
     GatewayApplicationGenerationLifecycleIsSafe,
 
     /// public-ingress-gateway (ADR-0222) — convergence. After shutdown the
     /// listener is unbound, no Staged or Current application remains, retained
     /// leases are joined, the identity slot and ledger are empty and the
-    /// dataplane holds no intent or receipt. The evaluator body lives in
+    /// dataplane holds no intent or receipt. The scenario lives in
     /// `crate::invariants::gateway_application`.
     GatewayApplicationShutdownConverges,
 

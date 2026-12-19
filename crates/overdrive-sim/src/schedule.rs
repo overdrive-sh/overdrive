@@ -10,15 +10,20 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::invariants::exit_event_observable_outcome::ExitRow;
-use crate::invariants::gateway_application::GatewayRow;
+use crate::invariants::gateway_application::{GatewayLifecycleRow, GatewayShutdownRow};
 use crate::invariants::service_map_hydrator::HydratorRow;
 use crate::invariants::svid_running_set::SvidRow;
 use crate::invariants::terminal_contention::TerminalRow;
 use crate::invariants::view_write_through::ViewRow;
 use crate::invariants::vm_reclamation::VmRow;
-use crate::invariants::volume_launch::VolumeRow;
-use crate::invariants::workflow_timeline::WorkflowRow;
-use crate::invariants::workload_gc_absent_intent::GcRow;
+use crate::invariants::volume_launch::{
+    VolumeDataSurvivesRow, VolumeNoDrainRow, VolumeSingleWriterRow,
+};
+use crate::invariants::workflow_timeline::{
+    BudgetExhaustionRow, ExactlyOnceRow, JournalWriteOrderingRow, PerStepPolicyRow,
+    ReplayEquivalenceRow,
+};
+use crate::invariants::workload_gc_absent_intent::{GcOrphanRow, GcResubmitRow};
 use crate::{Invariant, RootSeed};
 
 /// A planned run: invariant, seed, git sha, the run-time draws and the rows.
@@ -32,11 +37,56 @@ pub trait Row {
     fn at_ms(&self) -> u64;
 }
 
+/// Declares a scenario's closed row enum: an internally tagged enum on `op` whose every variant
+/// carries its own `at_ms` and the listed fields, with `deny_unknown_fields`. The enum is exactly
+/// the scenario's op union, so an op outside it is a parse error for that scenario. The literal
+/// after `=` is the variant's kebab-case `op` name, the name the schedule file and the timeline
+/// driver use.
+macro_rules! row_enum {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $(
+                $(#[$variant_meta:meta])*
+                $variant:ident { $($field:ident : $ty:ty),* $(,)? } = $op:literal
+            ),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+        #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
+        $vis enum $name {
+            $(
+                $(#[$variant_meta])*
+                $variant { at_ms: u64 $(, $field: $ty)* }
+            ),+
+        }
+
+        impl $crate::schedule::Row for $name {
+            fn at_ms(&self) -> u64 {
+                match self {
+                    $(Self::$variant { at_ms, .. } => *at_ms),+
+                }
+            }
+        }
+
+        impl $name {
+            /// The row's op name.
+            $vis const fn op(&self) -> &'static str {
+                match self {
+                    $(Self::$variant { .. } => $op),+
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use row_enum;
+
 /// The run-time draws every scenario file carries: the stored form of `entropy_seed`, `ids_seed`
 /// and `runtime_rng_seed` (feature-delta § "Seed streams and run-time draws").
 pub trait DrawSet: Send + Sync {
     fn entropy_seed(&self) -> u64;
-    fn ids_seed(&self) -> u64;
     fn runtime_rng_seed(&self) -> u64;
     /// The seed of the journal store's landing decisions; `Some` only for the scenarios whose
     /// oracle checks landing.
@@ -144,21 +194,24 @@ bodies! {
     Hydrator(TimelineFile<RunDraws, HydratorRow>),
     Exit(TimelineFile<RunDraws, ExitRow>),
     Terminal(TimelineFile<RunDraws, TerminalRow>),
-    Gc(TimelineFile<RunDraws, GcRow>),
+    GcOrphan(TimelineFile<RunDraws, GcOrphanRow>),
+    GcResubmit(TimelineFile<RunDraws, GcResubmitRow>),
     Svid(TimelineFile<RunDraws, SvidRow>),
     Vm(TimelineFile<RunDraws, VmRow>),
     View(TimelineFile<RunDraws, ViewRow>),
-    Workflow(TimelineFile<RunDraws, WorkflowRow>),
-    WorkflowLanding(TimelineFile<LandingDraws, WorkflowRow>),
-    Gateway(TimelineFile<RunDraws, GatewayRow>),
-    Volume(TimelineFile<RunDraws, VolumeRow>),
+    WorkflowReplay(TimelineFile<RunDraws, ReplayEquivalenceRow>),
+    WorkflowJournal(TimelineFile<RunDraws, JournalWriteOrderingRow>),
+    WorkflowExactlyOnce(TimelineFile<RunDraws, ExactlyOnceRow>),
+    WorkflowBudget(TimelineFile<LandingDraws, BudgetExhaustionRow>),
+    WorkflowPerStep(TimelineFile<LandingDraws, PerStepPolicyRow>),
+    GatewayLifecycle(TimelineFile<RunDraws, GatewayLifecycleRow>),
+    GatewayShutdown(TimelineFile<RunDraws, GatewayShutdownRow>),
+    VolumeSingleWriter(TimelineFile<RunDraws, VolumeSingleWriterRow>),
+    VolumeDataSurvives(TimelineFile<RunDraws, VolumeDataSurvivesRow>),
+    VolumeNoDrain(TimelineFile<RunDraws, VolumeNoDrainRow>),
 }
 
 impl ScheduleFile {
-    pub(crate) const fn cluster(file: ClusterFile) -> Self {
-        Self { body: Body::Cluster(file) }
-    }
-
     pub(crate) fn of(body: impl Into<Body>) -> Self {
         Self { body: body.into() }
     }
@@ -202,24 +255,27 @@ impl ScheduleFile {
             Invariant::HydratorEventuallyConverges => Body::Hydrator(typed(table)?),
             Invariant::ExitEventObservableOutcome => Body::Exit(typed(table)?),
             Invariant::TerminalContentionConverges => Body::Terminal(typed(table)?),
-            Invariant::WorkloadGcOrphanConverges | Invariant::WorkloadGcResubmitCreatesFresh => {
-                Body::Gc(typed(table)?)
-            }
+            Invariant::WorkloadGcOrphanConverges => Body::GcOrphan(typed(table)?),
+            Invariant::WorkloadGcResubmitCreatesFresh => Body::GcResubmit(typed(table)?),
             Invariant::SvidRunningSetHoldsValidSvid => Body::Svid(typed(table)?),
             Invariant::VmReclamationConverges => Body::Vm(typed(table)?),
             Invariant::WriteThroughOrdering => Body::View(typed(table)?),
-            Invariant::ReplayEquivalenceProvisionRecord
-            | Invariant::WorkflowJournalWriteOrdering
-            | Invariant::WorkflowExactlyOnceEffectOnResume => Body::Workflow(typed(table)?),
-            Invariant::WorkflowBudgetExhaustionMintsTerminal
-            | Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
-                Body::WorkflowLanding(typed(table)?)
+            Invariant::ReplayEquivalenceProvisionRecord => Body::WorkflowReplay(typed(table)?),
+            Invariant::WorkflowJournalWriteOrdering => Body::WorkflowJournal(typed(table)?),
+            Invariant::WorkflowExactlyOnceEffectOnResume => {
+                Body::WorkflowExactlyOnce(typed(table)?)
             }
-            Invariant::GatewayApplicationGenerationLifecycleIsSafe
-            | Invariant::GatewayApplicationShutdownConverges => Body::Gateway(typed(table)?),
-            Invariant::VolumeSingleWriter
-            | Invariant::VolumeDataSurvivesRestart
-            | Invariant::VolumeNoDrainFailureChargesBudget => Body::Volume(typed(table)?),
+            Invariant::WorkflowBudgetExhaustionMintsTerminal => Body::WorkflowBudget(typed(table)?),
+            Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
+                Body::WorkflowPerStep(typed(table)?)
+            }
+            Invariant::GatewayApplicationGenerationLifecycleIsSafe => {
+                Body::GatewayLifecycle(typed(table)?)
+            }
+            Invariant::GatewayApplicationShutdownConverges => Body::GatewayShutdown(typed(table)?),
+            Invariant::VolumeSingleWriter => Body::VolumeSingleWriter(typed(table)?),
+            Invariant::VolumeDataSurvivesRestart => Body::VolumeDataSurvives(typed(table)?),
+            Invariant::VolumeNoDrainFailureChargesBudget => Body::VolumeNoDrain(typed(table)?),
         };
         body.check_offsets()?;
         Ok(Self { body })
@@ -273,9 +329,6 @@ impl DrawSet for ClusterDraws {
     fn entropy_seed(&self) -> u64 {
         self.entropy_seed
     }
-    fn ids_seed(&self) -> u64 {
-        self.ids_seed
-    }
     fn runtime_rng_seed(&self) -> u64 {
         self.runtime_rng_seed
     }
@@ -318,9 +371,6 @@ impl DrawSet for RunDraws {
     fn entropy_seed(&self) -> u64 {
         self.entropy_seed
     }
-    fn ids_seed(&self) -> u64 {
-        self.ids_seed
-    }
     fn runtime_rng_seed(&self) -> u64 {
         self.runtime_rng_seed
     }
@@ -349,9 +399,6 @@ impl DrawSet for LandingDraws {
     fn entropy_seed(&self) -> u64 {
         self.entropy_seed
     }
-    fn ids_seed(&self) -> u64 {
-        self.ids_seed
-    }
     fn runtime_rng_seed(&self) -> u64 {
         self.runtime_rng_seed
     }
@@ -376,12 +423,6 @@ impl Row for ClusterRow {
             Self::Write(row) => row.at_ms,
             Self::Heal(row) => row.at_ms,
         }
-    }
-}
-
-impl ClusterRow {
-    pub(crate) fn at_ms(&self) -> u64 {
-        Row::at_ms(self)
     }
 }
 

@@ -40,6 +40,7 @@
 )]
 
 use std::collections::BTreeSet;
+use std::marker::PhantomData;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -76,7 +77,6 @@ use overdrive_worker::vm_driver::VmHostLayout;
 use overdrive_worker::{BeaconIntake, GuestListenerBoard, VmDriver};
 use parking_lot::Mutex;
 use rand::{Rng as _, RngCore as _, SeedableRng as _};
-use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tokio::sync::Mutex as LaneMutex;
 
@@ -93,7 +93,7 @@ use crate::harness::{
     Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
 };
 use crate::invariants::Invariant;
-use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 
 const HOST: &str = "host-0";
@@ -144,52 +144,201 @@ impl Kind {
 // Rows and plans
 // ---------------------------------------------------------------------------
 
-/// One row of a volume scenario's timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum VolumeRow {
-    /// Launch the next allocation of the workload.
-    Launch { at_ms: u64 },
-    /// A launch placed while an earlier launch is pending or its VMM is alive. It applies exactly
-    /// as `launch` does and differs only in spec-trace eligibility.
-    AttackConcurrentLaunch { at_ms: u64 },
-    /// The control plane restarts: every in-flight launch ends.
-    RestartControlPlane { at_ms: u64 },
-    /// Kill the live VMM at `slot`; a no-op with none. Its claim lingers until a drain.
-    FaultVmmKill { at_ms: u64, slot: u32 },
-    /// The dead holder's in-flight I/O drains. A no-op while a VMM is alive.
-    FaultVolumeBackingDrain { at_ms: u64 },
-    /// The node reboots: every VMM is gone, the volume inactive, the control plane restarts.
-    FaultVolumeBackingNodeReboot { at_ms: u64 },
-    /// The next `ensure` parks after its create effect.
-    FaultVolumeBackingPauseEnsureAfterCreate { at_ms: u64 },
-    /// A parked `ensure` resumes.
-    FaultVolumeBackingResumeEnsure { at_ms: u64 },
-    /// The next `lvm` command fails.
-    FaultVolumeBackingFailNextCommand { at_ms: u64 },
-    /// The fault phase ends: a parked `ensure` resumes and a claim whose holder is dead drains.
-    Heal { at_ms: u64 },
+/// A scenario's row enum: it applies each of its rows to the world by calling the world's shared
+/// helpers.
+pub(crate) trait VolumeRows: Row + Send + Sync + Sized + 'static {
+    fn op(&self) -> &'static str;
+
+    fn apply(
+        &self,
+        world: &mut VolumeWorld<Self>,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send;
 }
 
-impl Row for VolumeRow {
-    fn at_ms(&self) -> u64 {
+/// The rows the mixed plan draws from: the constructors its planner calls.
+pub(crate) trait MixedRows: VolumeRows {
+    /// A launch; `attack` when an earlier launch is pending or its VMM is alive.
+    fn launch(at_ms: u64, attack: bool) -> Self;
+    fn restart(at_ms: u64) -> Self;
+    fn kill(at_ms: u64, slot: u32) -> Self;
+    fn drain(at_ms: u64) -> Self;
+    fn reboot(at_ms: u64) -> Self;
+    fn pause_ensure(at_ms: u64) -> Self;
+    fn resume_ensure(at_ms: u64) -> Self;
+    fn fail_next_command(at_ms: u64) -> Self;
+    fn heal(at_ms: u64) -> Self;
+}
+
+/// Declares the row enum of a scenario that draws the mixed plan, with its constructors and its
+/// application to the world. Each name is its own enum, so a file for one scenario parses only
+/// that scenario's op union.
+macro_rules! mixed_rows {
+    ($($(#[$meta:meta])* $name:ident),+ $(,)?) => {$(
+        row_enum! {
+            $(#[$meta])*
+            pub(crate) enum $name {
+                /// Launch the next allocation of the workload.
+                Launch {} = "launch",
+                /// A launch placed while an earlier launch is pending or its VMM is alive. It
+                /// applies exactly as `launch` does and differs only in spec-trace eligibility.
+                AttackConcurrentLaunch {} = "attack-concurrent-launch",
+                /// The control plane restarts: every in-flight launch ends.
+                RestartControlPlane {} = "restart-control-plane",
+                /// Kill the live VMM at `slot`; a no-op with none. Its claim lingers until a drain.
+                FaultVmmKill { slot: u32 } = "fault-vmm-kill",
+                /// The dead holder's in-flight I/O drains. A no-op while a VMM is alive.
+                FaultVolumeBackingDrain {} = "fault-volume-backing-drain",
+                /// The node reboots: every VMM is gone, the volume inactive, the control plane
+                /// restarts.
+                FaultVolumeBackingNodeReboot {} = "fault-volume-backing-node-reboot",
+                /// The next `ensure` parks after its create effect.
+                FaultVolumeBackingPauseEnsureAfterCreate {} =
+                    "fault-volume-backing-pause-ensure-after-create",
+                /// A parked `ensure` resumes.
+                FaultVolumeBackingResumeEnsure {} = "fault-volume-backing-resume-ensure",
+                /// The next `lvm` command fails.
+                FaultVolumeBackingFailNextCommand {} = "fault-volume-backing-fail-next-command",
+                /// The fault phase ends: a parked `ensure` resumes and a claim whose holder is
+                /// dead drains.
+                Heal {} = "heal",
+            }
+        }
+
+        impl VolumeRows for $name {
+            fn op(&self) -> &'static str {
+                Self::op(self)
+            }
+
+            async fn apply(
+                &self,
+                world: &mut VolumeWorld<Self>,
+                trace: &mut Trace,
+            ) -> Result<(), Violation> {
+                match self {
+                    Self::Launch { .. } | Self::AttackConcurrentLaunch { .. } => world.begin(trace),
+                    Self::RestartControlPlane { .. } => world.control_plane_restart(trace).await,
+                    Self::FaultVmmKill { slot, .. } => {
+                        world.kill_vmm(*slot, trace);
+                        Ok(())
+                    }
+                    Self::FaultVolumeBackingDrain { .. } => {
+                        world.drain(trace);
+                        Ok(())
+                    }
+                    Self::FaultVolumeBackingNodeReboot { .. } => world.node_reboot(trace).await,
+                    Self::FaultVolumeBackingPauseEnsureAfterCreate { .. } => {
+                        world.pause_ensure_after_create(trace);
+                        Ok(())
+                    }
+                    Self::FaultVolumeBackingResumeEnsure { .. } => {
+                        world.resume_ensure(trace);
+                        Ok(())
+                    }
+                    Self::FaultVolumeBackingFailNextCommand { .. } => {
+                        world.fail_next_command(trace);
+                        Ok(())
+                    }
+                    Self::Heal { .. } => {
+                        world.heal(trace);
+                        Ok(())
+                    }
+                }
+            }
+        }
+
+        impl MixedRows for $name {
+            fn launch(at_ms: u64, attack: bool) -> Self {
+                if attack { Self::AttackConcurrentLaunch { at_ms } } else { Self::Launch { at_ms } }
+            }
+
+            fn restart(at_ms: u64) -> Self {
+                Self::RestartControlPlane { at_ms }
+            }
+
+            fn kill(at_ms: u64, slot: u32) -> Self {
+                Self::FaultVmmKill { at_ms, slot }
+            }
+
+            fn drain(at_ms: u64) -> Self {
+                Self::FaultVolumeBackingDrain { at_ms }
+            }
+
+            fn reboot(at_ms: u64) -> Self {
+                Self::FaultVolumeBackingNodeReboot { at_ms }
+            }
+
+            fn pause_ensure(at_ms: u64) -> Self {
+                Self::FaultVolumeBackingPauseEnsureAfterCreate { at_ms }
+            }
+
+            fn resume_ensure(at_ms: u64) -> Self {
+                Self::FaultVolumeBackingResumeEnsure { at_ms }
+            }
+
+            fn fail_next_command(at_ms: u64) -> Self {
+                Self::FaultVolumeBackingFailNextCommand { at_ms }
+            }
+
+            fn heal(at_ms: u64) -> Self {
+                Self::Heal { at_ms }
+            }
+        }
+    )+};
+}
+
+mixed_rows! {
+    /// One row of `volume-single-writer`.
+    VolumeSingleWriterRow,
+    /// One row of `volume-data-survives-restart`.
+    VolumeDataSurvivesRow,
+}
+
+row_enum! {
+    /// One row of `volume-no-drain-failure-charges-budget`.
+    pub(crate) enum VolumeNoDrainRow {
+        /// Launch the next allocation of the workload.
+        Launch {} = "launch",
+        /// Kill the live VMM at `slot`; a no-op with none. Its claim lingers until a drain.
+        FaultVmmKill { slot: u32 } = "fault-vmm-kill",
+        /// The dead holder's in-flight I/O drains. A no-op while a VMM is alive.
+        FaultVolumeBackingDrain {} = "fault-volume-backing-drain",
+        /// The fault phase ends: a parked `ensure` resumes and a claim whose holder is dead
+        /// drains.
+        Heal {} = "heal",
+    }
+}
+
+impl VolumeRows for VolumeNoDrainRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    async fn apply(
+        &self,
+        world: &mut VolumeWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
         match self {
-            Self::Launch { at_ms }
-            | Self::AttackConcurrentLaunch { at_ms }
-            | Self::RestartControlPlane { at_ms }
-            | Self::FaultVmmKill { at_ms, .. }
-            | Self::FaultVolumeBackingDrain { at_ms }
-            | Self::FaultVolumeBackingNodeReboot { at_ms }
-            | Self::FaultVolumeBackingPauseEnsureAfterCreate { at_ms }
-            | Self::FaultVolumeBackingResumeEnsure { at_ms }
-            | Self::FaultVolumeBackingFailNextCommand { at_ms }
-            | Self::Heal { at_ms } => *at_ms,
+            Self::Launch { .. } => world.begin(trace),
+            Self::FaultVmmKill { slot, .. } => {
+                world.kill_vmm(*slot, trace);
+                Ok(())
+            }
+            Self::FaultVolumeBackingDrain { .. } => {
+                world.drain(trace);
+                Ok(())
+            }
+            Self::Heal { .. } => {
+                world.heal(trace);
+                Ok(())
+            }
         }
     }
 }
 
-/// A planned run: the schedule file.
-pub(crate) type VolumePlan = TimelineFile<RunDraws, VolumeRow>;
+/// A planned run: the schedule file of scenario row type `R`.
+pub(crate) type VolumePlan<R> = TimelineFile<RunDraws, R>;
 
 /// What a row group does, before its offsets are drawn.
 #[derive(Debug, Clone, Copy)]
@@ -217,7 +366,7 @@ impl Step {
 
 /// Plan the single-writer or data-survives scenario: a pure function of the seed (ADR-0392).
 /// Offsets and the runtime seed come from `schedule`; the op mix and slots from `workload`.
-fn plan_mixed(seed: RootSeed, kind: Kind) -> VolumePlan {
+fn plan_mixed<R: MixedRows>(seed: RootSeed, kind: Kind) -> VolumePlan<R> {
     let invariant = kind.invariant();
     let mut schedule = seed.stream(invariant, StreamKind::Schedule);
     let mut workload = seed.stream(invariant, StreamKind::Workload);
@@ -246,71 +395,55 @@ fn plan_mixed(seed: RootSeed, kind: Kind) -> VolumePlan {
             schedule.gen_range(SHORT_GAP_MS)
         };
         let mut placed = Vec::new();
-        let launch = |occupied: &mut bool| {
-            let attack = std::mem::replace(occupied, true);
-            (attack, 0_u64)
-        };
+        let launch = |occupied: &mut bool| std::mem::replace(occupied, true);
         match step {
             Step::Launch => {
-                let (attack, _) = launch(&mut occupied);
-                placed.push(if attack {
-                    VolumeRow::AttackConcurrentLaunch { at_ms }
-                } else {
-                    VolumeRow::Launch { at_ms }
-                });
+                let attack = launch(&mut occupied);
+                placed.push(R::launch(at_ms, attack));
             }
             Step::Kill => {
                 occupied = false;
-                placed
-                    .push(VolumeRow::FaultVmmKill { at_ms, slot: workload.gen_range(KILL_SLOTS) });
+                placed.push(R::kill(at_ms, workload.gen_range(KILL_SLOTS)));
             }
-            Step::Drain => placed.push(VolumeRow::FaultVolumeBackingDrain { at_ms }),
+            Step::Drain => placed.push(R::drain(at_ms)),
             Step::Reboot => {
                 occupied = false;
-                placed.push(VolumeRow::FaultVolumeBackingNodeReboot { at_ms });
+                placed.push(R::reboot(at_ms));
             }
             Step::Restart => {
                 occupied = false;
-                placed.push(VolumeRow::RestartControlPlane { at_ms });
+                placed.push(R::restart(at_ms));
             }
             Step::CrashMidEnsure => {
-                placed.push(VolumeRow::FaultVolumeBackingPauseEnsureAfterCreate { at_ms });
-                let (attack, _) = launch(&mut occupied);
+                placed.push(R::pause_ensure(at_ms));
+                let attack = launch(&mut occupied);
                 let mut next = at_ms + schedule.gen_range(GROUP_GAP_MS);
-                placed.push(if attack {
-                    VolumeRow::AttackConcurrentLaunch { at_ms: next }
-                } else {
-                    VolumeRow::Launch { at_ms: next }
-                });
+                placed.push(R::launch(next, attack));
                 next += schedule.gen_range(GROUP_GAP_MS);
-                placed.push(VolumeRow::RestartControlPlane { at_ms: next });
+                placed.push(R::restart(next));
                 occupied = false;
                 next += schedule.gen_range(GROUP_GAP_MS);
-                placed.push(VolumeRow::FaultVolumeBackingResumeEnsure { at_ms: next });
+                placed.push(R::resume_ensure(next));
                 at_ms = next;
             }
             Step::CommandFailure => {
-                placed.push(VolumeRow::FaultVolumeBackingFailNextCommand { at_ms });
-                let (attack, _) = launch(&mut occupied);
+                placed.push(R::fail_next_command(at_ms));
+                let attack = launch(&mut occupied);
                 let next = at_ms + schedule.gen_range(GROUP_GAP_MS);
-                placed.push(if attack {
-                    VolumeRow::AttackConcurrentLaunch { at_ms: next }
-                } else {
-                    VolumeRow::Launch { at_ms: next }
-                });
+                placed.push(R::launch(next, attack));
                 at_ms = next;
             }
         }
         used += step.rows();
         rows.extend(placed);
     }
-    rows.push(VolumeRow::Heal { at_ms: at_ms + HEAL_AFTER_MS });
+    rows.push(R::heal(at_ms + HEAL_AFTER_MS));
     TimelineFile::planned(invariant, seed, draws, rows)
 }
 
 /// Plan the no-drain scenario: the first launch, the kill of its VMM, the successor, and the drain
 /// at a seeded offset inside the bound.
-fn plan_no_drain(seed: RootSeed) -> VolumePlan {
+fn plan_no_drain(seed: RootSeed) -> VolumePlan<VolumeNoDrainRow> {
     let invariant = Kind::NoDrain.invariant();
     let mut schedule = seed.stream(invariant, StreamKind::Schedule);
     let mut workload = seed.stream(invariant, StreamKind::Workload);
@@ -321,11 +454,11 @@ fn plan_no_drain(seed: RootSeed) -> VolumePlan {
     let successor_at = kill_at + schedule.gen_range(SUCCESSOR_AFTER_KILL_MS);
     let drain_at = successor_at + schedule.gen_range(DRAIN_AFTER_SUCCESSOR_MS);
     let rows = vec![
-        VolumeRow::Launch { at_ms: 0 },
-        VolumeRow::FaultVmmKill { at_ms: kill_at, slot: 0 },
-        VolumeRow::Launch { at_ms: successor_at },
-        VolumeRow::FaultVolumeBackingDrain { at_ms: drain_at },
-        VolumeRow::Heal { at_ms: drain_at + HEAL_AFTER_MS },
+        VolumeNoDrainRow::Launch { at_ms: 0 },
+        VolumeNoDrainRow::FaultVmmKill { at_ms: kill_at, slot: 0 },
+        VolumeNoDrainRow::Launch { at_ms: successor_at },
+        VolumeNoDrainRow::FaultVolumeBackingDrain { at_ms: drain_at },
+        VolumeNoDrainRow::Heal { at_ms: drain_at + HEAL_AFTER_MS },
     ];
     TimelineFile::planned(invariant, seed, draws, rows)
 }
@@ -343,6 +476,8 @@ struct Observed {
     /// Creates that found the claim held.
     refused_while_held: usize,
     alive: usize,
+    /// The most VMM processes alive at once at any sampled point of the run.
+    peak_alive: usize,
 }
 
 /// A launch only creates its VMM once the claim was free, and at most one VMM is alive.
@@ -350,7 +485,7 @@ fn check_single_writer(seen: &Observed) -> Result<(), String> {
     if seen.attachments.iter().any(Option::is_none) {
         return Err("a launch that declares a volume must hold it through its VMM".to_owned());
     }
-    if seen.alive > 1 {
+    if seen.alive.max(seen.peak_alive) > 1 {
         return Err("two writers were alive at once".to_owned());
     }
     if seen.refused_while_held > 0 {
@@ -529,7 +664,8 @@ struct Launch {
     outcome: Option<Outcome>,
 }
 
-struct VolumeWorld {
+pub(crate) struct VolumeWorld<R> {
+    scenario: PhantomData<fn(&R)>,
     kind: Kind,
     _tmp: TempDir,
     root: PathBuf,
@@ -558,18 +694,21 @@ struct VolumeWorld {
     failures: usize,
     /// The launch ordinal of the successor in the no-drain plan.
     successor: Option<u32>,
+    /// The most VMM processes alive at once at any point the world sampled: every owner tick and
+    /// row response, and before any row that ends a process.
+    peak_alive: usize,
 }
 
 fn violation(cause: String) -> Violation {
     Violation { host: HOST.to_owned(), cause }
 }
 
-impl VolumeWorld {
-    async fn build(plan: &VolumePlan, kind: Kind) -> Result<Self, Violation> {
+impl<R: VolumeRows> VolumeWorld<R> {
+    async fn build(plan: &VolumePlan<R>, kind: Kind) -> Result<Self, Violation> {
         Self::start(plan, kind).await.map_err(violation)
     }
 
-    async fn start(plan: &VolumePlan, kind: Kind) -> Result<Self, String> {
+    async fn start(plan: &VolumePlan<R>, kind: Kind) -> Result<Self, String> {
         let mut ids = rand_chacha::ChaCha8Rng::seed_from_u64(plan.draws.ids_seed);
         let workload = WorkloadId::new(&format!("vol-{:08x}", ids.next_u32()))
             .map_err(|error| format!("workload id: {error}"))?;
@@ -595,6 +734,7 @@ impl VolumeWorld {
         let io = Arc::new(SimBeaconIo::stepped(vmm.clone()));
         let driver = Self::build_driver(&root, &recorder, &io, &clock, &pool).await?;
         Ok(Self {
+            scenario: PhantomData,
             kind,
             _tmp: tmp,
             root,
@@ -616,6 +756,7 @@ impl VolumeWorld {
             drained: false,
             failures: 0,
             successor: None,
+            peak_alive: 0,
         })
     }
 
@@ -809,6 +950,7 @@ impl VolumeWorld {
             trace.scenario("guest-ready", format!("alloc={index}"));
         }
         settle().await;
+        self.sample_alive();
         self.report(trace).await;
     }
 
@@ -865,7 +1007,14 @@ impl VolumeWorld {
             volumes_created: self.pool.volumes_created(),
             refused_while_held: self.recorder.refused_while_held.load(Ordering::SeqCst),
             alive: self.vmm.live_pids().len(),
+            peak_alive: self.peak_alive,
         }
+    }
+
+    /// Record the live VMM count: the peak is what the single-writer oracle checks, so a writer
+    /// that a later kill ends is still seen.
+    fn sample_alive(&mut self) {
+        self.peak_alive = self.peak_alive.max(self.vmm.live_pids().len());
     }
 
     fn successor_finished(&self) -> bool {
@@ -900,34 +1049,62 @@ impl VolumeWorld {
             trace.scenario("claim-drain-skipped", "a VMM is alive");
         }
     }
+
+    /// The `fault-vmm-kill` row: kill the live VMM at `slot`, if any.
+    fn kill_vmm(&self, slot: u32, trace: &mut Trace) {
+        let live = self.vmm.live_pids();
+        let victim =
+            usize::try_from(slot).ok().and_then(|slot| live.get(slot % live.len().max(1)).copied());
+        match victim {
+            Some(pid) => {
+                let alloc = self.alloc_of(pid).map_or_else(|| "-".to_owned(), |a| a.to_string());
+                self.vmm.exit_process(pid, Some(9), None);
+                trace.scenario("vmm-killed", format!("alloc={alloc}"));
+            }
+            None => trace.scenario("vmm-kill-skipped", "no live VMM"),
+        }
+    }
+
+    /// The `fault-volume-backing-node-reboot` row.
+    async fn node_reboot(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.kill_all();
+        self.pool.node_reboot();
+        trace.scenario("node-rebooted", "");
+        // A reboot takes the control plane with it.
+        self.control_plane_restart(trace).await
+    }
+
+    fn pause_ensure_after_create(&self, trace: &mut Trace) {
+        self.pool.pause_ensure_after_create(&self.workload);
+        trace.scenario("fault", "ensure paused after create");
+    }
+
+    fn resume_ensure(&self, trace: &mut Trace) {
+        self.pool.resume_ensure(&self.workload);
+        trace.scenario("fault", "ensure resumed");
+    }
+
+    fn fail_next_command(&self, trace: &mut Trace) {
+        self.pool.fail_next_command();
+        trace.scenario("fault", "next command fails");
+    }
+
+    /// The `heal` row: a parked `ensure` resumes and a dead holder's claim drains.
+    fn heal(&mut self, trace: &mut Trace) {
+        self.pool.resume_ensure(&self.workload);
+        self.drain(trace);
+    }
 }
 
-impl TimelineWorld for VolumeWorld {
-    type Row = VolumeRow;
+impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
+    type Row = R;
 
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn op(row: &VolumeRow) -> &'static str {
-        match row {
-            VolumeRow::Launch { .. } => "launch",
-            VolumeRow::AttackConcurrentLaunch { .. } => "attack-concurrent-launch",
-            VolumeRow::RestartControlPlane { .. } => "restart-control-plane",
-            VolumeRow::FaultVmmKill { .. } => "fault-vmm-kill",
-            VolumeRow::FaultVolumeBackingDrain { .. } => "fault-volume-backing-drain",
-            VolumeRow::FaultVolumeBackingNodeReboot { .. } => "fault-volume-backing-node-reboot",
-            VolumeRow::FaultVolumeBackingPauseEnsureAfterCreate { .. } => {
-                "fault-volume-backing-pause-ensure-after-create"
-            }
-            VolumeRow::FaultVolumeBackingResumeEnsure { .. } => {
-                "fault-volume-backing-resume-ensure"
-            }
-            VolumeRow::FaultVolumeBackingFailNextCommand { .. } => {
-                "fault-volume-backing-fail-next-command"
-            }
-            VolumeRow::Heal { .. } => "heal",
-        }
+    fn op(row: &R) -> &'static str {
+        row.op()
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -942,52 +1119,11 @@ impl TimelineWorld for VolumeWorld {
         Ok(())
     }
 
-    async fn apply(&mut self, row: &VolumeRow, trace: &mut Trace) -> Result<(), Violation> {
-        match row {
-            VolumeRow::Launch { .. } | VolumeRow::AttackConcurrentLaunch { .. } => {
-                self.begin(trace)?;
-            }
-            VolumeRow::RestartControlPlane { .. } => self.control_plane_restart(trace).await?,
-            VolumeRow::FaultVmmKill { slot, .. } => {
-                let live = self.vmm.live_pids();
-                let victim = usize::try_from(*slot)
-                    .ok()
-                    .and_then(|slot| live.get(slot % live.len().max(1)).copied());
-                match victim {
-                    Some(pid) => {
-                        let alloc =
-                            self.alloc_of(pid).map_or_else(|| "-".to_owned(), |a| a.to_string());
-                        self.vmm.exit_process(pid, Some(9), None);
-                        trace.scenario("vmm-killed", format!("alloc={alloc}"));
-                    }
-                    None => trace.scenario("vmm-kill-skipped", "no live VMM"),
-                }
-            }
-            VolumeRow::FaultVolumeBackingDrain { .. } => self.drain(trace),
-            VolumeRow::FaultVolumeBackingNodeReboot { .. } => {
-                self.kill_all();
-                self.pool.node_reboot();
-                trace.scenario("node-rebooted", "");
-                // A reboot takes the control plane with it.
-                self.control_plane_restart(trace).await?;
-            }
-            VolumeRow::FaultVolumeBackingPauseEnsureAfterCreate { .. } => {
-                self.pool.pause_ensure_after_create(&self.workload);
-                trace.scenario("fault", "ensure paused after create");
-            }
-            VolumeRow::FaultVolumeBackingResumeEnsure { .. } => {
-                self.pool.resume_ensure(&self.workload);
-                trace.scenario("fault", "ensure resumed");
-            }
-            VolumeRow::FaultVolumeBackingFailNextCommand { .. } => {
-                self.pool.fail_next_command();
-                trace.scenario("fault", "next command fails");
-            }
-            VolumeRow::Heal { .. } => {
-                self.pool.resume_ensure(&self.workload);
-                self.drain(trace);
-            }
-        }
+    async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
+        // A row that ends a process or the node comes after a sample, so the writers alive just
+        // before it count.
+        self.sample_alive();
+        row.apply(self, trace).await?;
         self.respond(trace).await;
         Ok(())
     }
@@ -1030,13 +1166,13 @@ impl TimelineWorld for VolumeWorld {
 pub(crate) struct VolumeSingleWriterScenario;
 
 impl TimelineScenario for VolumeSingleWriterScenario {
-    type Plan = VolumePlan;
+    type Plan = VolumePlan<VolumeSingleWriterRow>;
 
-    fn plan(seed: RootSeed) -> VolumePlan {
+    fn plan(seed: RootSeed) -> VolumePlan<VolumeSingleWriterRow> {
         plan_mixed(seed, Kind::SingleWriter)
     }
 
-    async fn execute(plan: &VolumePlan) -> Execution {
+    async fn execute(plan: &VolumePlan<VolumeSingleWriterRow>) -> Execution {
         let name = Kind::SingleWriter.invariant().as_canonical();
         run_world(name, VolumeWorld::build(plan, Kind::SingleWriter), &plan.row).await
     }
@@ -1046,13 +1182,13 @@ impl TimelineScenario for VolumeSingleWriterScenario {
 pub(crate) struct VolumeDataSurvivesScenario;
 
 impl TimelineScenario for VolumeDataSurvivesScenario {
-    type Plan = VolumePlan;
+    type Plan = VolumePlan<VolumeDataSurvivesRow>;
 
-    fn plan(seed: RootSeed) -> VolumePlan {
+    fn plan(seed: RootSeed) -> VolumePlan<VolumeDataSurvivesRow> {
         plan_mixed(seed, Kind::DataSurvives)
     }
 
-    async fn execute(plan: &VolumePlan) -> Execution {
+    async fn execute(plan: &VolumePlan<VolumeDataSurvivesRow>) -> Execution {
         let name = Kind::DataSurvives.invariant().as_canonical();
         run_world(name, VolumeWorld::build(plan, Kind::DataSurvives), &plan.row).await
     }
@@ -1062,13 +1198,13 @@ impl TimelineScenario for VolumeDataSurvivesScenario {
 pub(crate) struct VolumeNoDrainScenario;
 
 impl TimelineScenario for VolumeNoDrainScenario {
-    type Plan = VolumePlan;
+    type Plan = VolumePlan<VolumeNoDrainRow>;
 
-    fn plan(seed: RootSeed) -> VolumePlan {
+    fn plan(seed: RootSeed) -> VolumePlan<VolumeNoDrainRow> {
         plan_no_drain(seed)
     }
 
-    async fn execute(plan: &VolumePlan) -> Execution {
+    async fn execute(plan: &VolumePlan<VolumeNoDrainRow>) -> Execution {
         let name = Kind::NoDrain.invariant().as_canonical();
         run_world(name, VolumeWorld::build(plan, Kind::NoDrain), &plan.row).await
     }
@@ -1084,6 +1220,7 @@ mod tests {
             volumes_created: volumes,
             refused_while_held: refused,
             alive,
+            peak_alive: alive,
         }
     }
 
@@ -1121,6 +1258,7 @@ mod tests {
             volumes_created: 1,
             refused_while_held: 0,
             alive: 0,
+            peak_alive: 0,
         }
     }
 

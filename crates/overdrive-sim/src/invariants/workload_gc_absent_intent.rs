@@ -23,6 +23,7 @@
 //! driver Running, broker settle).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 use std::time::Duration;
 
 use overdrive_core::TerminalCondition;
@@ -38,8 +39,6 @@ use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 use overdrive_core::transition_reason::StoppedBy;
 use rand::Rng as _;
 
-use serde::{Deserialize, Serialize};
-
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
@@ -47,7 +46,7 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack};
-use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 
 /// The owner tick period: one reconcile pass per workload per tick.
@@ -69,33 +68,82 @@ const RESUBMIT_JITTER_MS: u64 = 300;
 /// Workloads a plan holds.
 const WORKLOADS: std::ops::RangeInclusive<usize> = 1..=3;
 
-/// One row of the scenario's timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum GcRow {
-    /// Put the workload's intent.
-    Submit { at_ms: u64, workload: WorkloadId },
-    /// Delete the workload's intent.
-    Orphan { at_ms: u64, workload: WorkloadId },
-    /// Put the workload's intent again.
-    Resubmit { at_ms: u64, workload: WorkloadId },
-    /// The fault phase ends.
-    Heal { at_ms: u64 },
+row_enum! {
+    /// One row of `workload-gc-orphan-converges`.
+    pub(crate) enum GcOrphanRow {
+        /// Put the workload's intent.
+        Submit { workload: WorkloadId } = "submit",
+        /// Delete the workload's intent.
+        Orphan { workload: WorkloadId } = "orphan",
+        /// The fault phase ends.
+        Heal {} = "heal",
+    }
 }
 
-impl Row for GcRow {
-    fn at_ms(&self) -> u64 {
+row_enum! {
+    /// One row of `workload-gc-resubmit-creates-fresh`.
+    pub(crate) enum GcResubmitRow {
+        /// Put the workload's intent.
+        Submit { workload: WorkloadId } = "submit",
+        /// Delete the workload's intent.
+        Orphan { workload: WorkloadId } = "orphan",
+        /// Put the workload's intent again.
+        Resubmit { workload: WorkloadId } = "resubmit",
+        /// The fault phase ends.
+        Heal {} = "heal",
+    }
+}
+
+/// A scenario's row enum: it applies each of its rows to the world by calling the world's shared
+/// helpers.
+pub(crate) trait GcRows: Row + Send + Sync + Sized + 'static {
+    /// Heal ticks the scenario's liveness check may consume (architecture.md § 7).
+    const LIVENESS_TICKS: u64;
+
+    fn op(&self) -> &'static str;
+
+    fn apply(
+        &self,
+        world: &mut GcWorld<Self>,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send;
+}
+
+impl GcRows for GcOrphanRow {
+    const LIVENESS_TICKS: u64 = GC_LIVENESS_TICKS;
+
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    async fn apply(&self, world: &mut GcWorld<Self>, trace: &mut Trace) -> Result<(), Violation> {
         match self {
-            Self::Submit { at_ms, .. }
-            | Self::Orphan { at_ms, .. }
-            | Self::Resubmit { at_ms, .. }
-            | Self::Heal { at_ms } => *at_ms,
+            Self::Heal { .. } => Ok(()),
+            Self::Submit { workload, .. } => world.submit(workload, trace).await,
+            Self::Orphan { workload, .. } => world.orphan(workload, trace).await,
         }
     }
 }
 
-/// A planned run: the schedule file.
-pub(crate) type GcPlan = TimelineFile<RunDraws, GcRow>;
+impl GcRows for GcResubmitRow {
+    const LIVENESS_TICKS: u64 = RESUBMIT_LIVENESS_TICKS;
+
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    async fn apply(&self, world: &mut GcWorld<Self>, trace: &mut Trace) -> Result<(), Violation> {
+        match self {
+            Self::Heal { .. } => Ok(()),
+            Self::Submit { workload, .. } => world.submit(workload, trace).await,
+            Self::Orphan { workload, .. } => world.orphan(workload, trace).await,
+            Self::Resubmit { workload, .. } => world.resubmit(workload, trace).await,
+        }
+    }
+}
+
+/// A planned run: the schedule file of scenario row type `R`.
+pub(crate) type GcPlan<R> = TimelineFile<RunDraws, R>;
 
 /// A fresh workload id from the `ids` stream, distinct from `taken`.
 fn draw_workload_id(ids: &mut impl rand::RngCore, taken: &mut BTreeSet<String>) -> WorkloadId {
@@ -108,10 +156,25 @@ fn draw_workload_id(ids: &mut impl rand::RngCore, taken: &mut BTreeSet<String>) 
     }
 }
 
-/// Plan one of the two GC scenarios: a pure function of the seed (ADR-0392). Offsets and the
+/// What the draws decided for one workload: the offsets of its rows.
+struct Outline {
+    id: WorkloadId,
+    submit_at: u64,
+    orphan_at: Option<u64>,
+    resubmit_at: Option<u64>,
+}
+
+/// What the draws decided for a whole plan, before they become a scenario's rows.
+struct Draft {
+    draws: RunDraws,
+    workloads: Vec<Outline>,
+    heal_at: u64,
+}
+
+/// Draw one of the two GC scenarios' plans: a pure function of the seed (ADR-0392). Offsets and the
 /// runtime seed come from `schedule`, the workload count, the orphan and resubmit choices and the
 /// entropy seed from `workload`, the ids from `ids`.
-fn plan_gc(seed: RootSeed, invariant: Invariant, resubmits: bool) -> GcPlan {
+fn draft(seed: RootSeed, invariant: Invariant, resubmits: bool) -> Draft {
     let mut schedule = seed.stream(invariant, StreamKind::Schedule);
     let mut workload = seed.stream(invariant, StreamKind::Workload);
     let mut ids = seed.stream(invariant, StreamKind::Ids);
@@ -120,28 +183,61 @@ fn plan_gc(seed: RootSeed, invariant: Invariant, resubmits: bool) -> GcPlan {
     let count = workload.gen_range(WORKLOADS);
 
     let mut taken = BTreeSet::new();
-    let mut rows = Vec::new();
+    let mut workloads = Vec::new();
     let mut last_ms = 0;
     for index in 0..count {
         let id = draw_workload_id(&mut ids, &mut taken);
         let submit_at = schedule.gen_range(0..SUBMIT_WINDOW_MS);
-        rows.push(GcRow::Submit { at_ms: submit_at, workload: id.clone() });
         last_ms = last_ms.max(submit_at + RUNNING_BOUND_MS);
+        let mut outline = Outline { id, submit_at, orphan_at: None, resubmit_at: None };
         // The first workload is always orphaned so the GC arm is always exercised.
-        if index > 0 && !workload.gen_bool(0.75) {
-            continue;
+        if index == 0 || workload.gen_bool(0.75) {
+            let orphan_at = submit_at + RUNNING_BOUND_MS + schedule.gen_range(0..ORPHAN_JITTER_MS);
+            last_ms = last_ms.max(orphan_at);
+            outline.orphan_at = Some(orphan_at);
+            if resubmits && (index == 0 || workload.gen_bool(0.75)) {
+                let resubmit_at =
+                    orphan_at + GC_SETTLE_MS + schedule.gen_range(0..RESUBMIT_JITTER_MS);
+                last_ms = last_ms.max(resubmit_at);
+                outline.resubmit_at = Some(resubmit_at);
+            }
         }
-        let orphan_at = submit_at + RUNNING_BOUND_MS + schedule.gen_range(0..ORPHAN_JITTER_MS);
-        rows.push(GcRow::Orphan { at_ms: orphan_at, workload: id.clone() });
-        last_ms = last_ms.max(orphan_at);
-        if resubmits && (index == 0 || workload.gen_bool(0.75)) {
-            let resubmit_at = orphan_at + GC_SETTLE_MS + schedule.gen_range(0..RESUBMIT_JITTER_MS);
-            rows.push(GcRow::Resubmit { at_ms: resubmit_at, workload: id });
-            last_ms = last_ms.max(resubmit_at);
-        }
+        workloads.push(outline);
     }
     let heal_at = last_ms + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
-    rows.push(GcRow::Heal { at_ms: heal_at });
+    Draft { draws, workloads, heal_at }
+}
+
+/// Plan `workload-gc-orphan-converges`.
+fn plan_gc_orphan(seed: RootSeed) -> GcPlan<GcOrphanRow> {
+    let invariant = Invariant::WorkloadGcOrphanConverges;
+    let Draft { draws, workloads, heal_at } = draft(seed, invariant, false);
+    let mut rows = Vec::new();
+    for Outline { id, submit_at, orphan_at, .. } in workloads {
+        rows.push(GcOrphanRow::Submit { at_ms: submit_at, workload: id.clone() });
+        if let Some(at_ms) = orphan_at {
+            rows.push(GcOrphanRow::Orphan { at_ms, workload: id });
+        }
+    }
+    rows.push(GcOrphanRow::Heal { at_ms: heal_at });
+    TimelineFile::planned(invariant, seed, draws, rows)
+}
+
+/// Plan `workload-gc-resubmit-creates-fresh`.
+fn plan_gc_resubmit(seed: RootSeed) -> GcPlan<GcResubmitRow> {
+    let invariant = Invariant::WorkloadGcResubmitCreatesFresh;
+    let Draft { draws, workloads, heal_at } = draft(seed, invariant, true);
+    let mut rows = Vec::new();
+    for Outline { id, submit_at, orphan_at, resubmit_at } in workloads {
+        rows.push(GcResubmitRow::Submit { at_ms: submit_at, workload: id.clone() });
+        if let Some(at_ms) = orphan_at {
+            rows.push(GcResubmitRow::Orphan { at_ms, workload: id.clone() });
+        }
+        if let Some(at_ms) = resubmit_at {
+            rows.push(GcResubmitRow::Resubmit { at_ms, workload: id });
+        }
+    }
+    rows.push(GcResubmitRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
 }
 
@@ -155,8 +251,8 @@ enum Intent {
     Resubmitted { held: BTreeSet<AllocationId> },
 }
 
-/// The world of both GC scenarios; `LIVENESS_TICKS` is the scenario's liveness bound.
-struct GcWorld<const LIVENESS_TICKS: u64> {
+/// The world of both GC scenarios, driven by the scenario's row enum `R`.
+pub(crate) struct GcWorld<R> {
     stack: OwnerStack,
     reconciler: ReconcilerName,
     pacer: TickPacer,
@@ -170,6 +266,7 @@ struct GcWorld<const LIVENESS_TICKS: u64> {
     stamped: BTreeSet<AllocationId>,
     /// Fresh allocations the trace recorded for resubmitted workloads.
     fresh: BTreeSet<AllocationId>,
+    rows_of_scenario: PhantomData<fn(&R)>,
 }
 
 fn job_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
@@ -213,8 +310,8 @@ fn id_list(ids: &BTreeSet<AllocationId>) -> String {
     ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
 }
 
-impl<const LIVENESS_TICKS: u64> GcWorld<LIVENESS_TICKS> {
-    async fn build(plan: &GcPlan) -> Result<Self, Violation> {
+impl<R: GcRows> GcWorld<R> {
+    async fn build(plan: &GcPlan<R>) -> Result<Self, Violation> {
         let clock = std::sync::Arc::new(SimClock::new());
         let stack = OwnerStack::build(
             clock,
@@ -235,6 +332,7 @@ impl<const LIVENESS_TICKS: u64> GcWorld<LIVENESS_TICKS> {
             reported: BTreeMap::new(),
             stamped: BTreeSet::new(),
             fresh: BTreeSet::new(),
+            rows_of_scenario: PhantomData,
         })
     }
 
@@ -341,22 +439,60 @@ impl<const LIVENESS_TICKS: u64> GcWorld<LIVENESS_TICKS> {
             .map_err(|error| violation(format!("put intent of {workload}: {error:?}")))?;
         Ok(())
     }
+
+    async fn submit(&mut self, workload: &WorkloadId, trace: &mut Trace) -> Result<(), Violation> {
+        declare_workload(&*self.stack.state.store, &job_intent(workload)?).await;
+        self.workloads.insert(workload.clone(), Intent::Present);
+        trace.scenario("submit", format!("workload={workload} intent=present"));
+        Ok(())
+    }
+
+    async fn orphan(&mut self, workload: &WorkloadId, trace: &mut Trace) -> Result<(), Violation> {
+        self.refresh().await?;
+        let held = self.held_by(workload);
+        let key = IntentKey::for_workload(workload);
+        self.stack
+            .state
+            .store
+            .delete(key.as_bytes())
+            .await
+            .map_err(|error| violation(format!("delete intent of {workload}: {error:?}")))?;
+        trace.scenario(
+            "orphan",
+            format!("workload={workload} intent=absent held={}", id_list(&held)),
+        );
+        self.workloads.insert(workload.clone(), Intent::Absent { held });
+        Ok(())
+    }
+
+    async fn resubmit(
+        &mut self,
+        workload: &WorkloadId,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        self.put_intent(workload).await?;
+        let held = match self.workloads.remove(workload) {
+            Some(Intent::Absent { held } | Intent::Resubmitted { held }) => held,
+            Some(Intent::Present) | None => BTreeSet::new(),
+        };
+        trace.scenario(
+            "resubmit",
+            format!("workload={workload} intent=present prior={}", id_list(&held)),
+        );
+        self.workloads.insert(workload.clone(), Intent::Resubmitted { held });
+        Ok(())
+    }
 }
 
-impl<const LIVENESS_TICKS: u64> TimelineWorld for GcWorld<LIVENESS_TICKS> {
-    type Row = GcRow;
+impl<R: GcRows> TimelineWorld for GcWorld<R> {
+    type Row = R;
 
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
-    const LIVENESS_BOUND_TICKS: u64 = LIVENESS_TICKS;
+    const LIVENESS_BOUND_TICKS: u64 = R::LIVENESS_TICKS;
 
-    fn op(row: &GcRow) -> &'static str {
-        match row {
-            GcRow::Submit { .. } => "submit",
-            GcRow::Orphan { .. } => "orphan",
-            GcRow::Resubmit { .. } => "resubmit",
-            GcRow::Heal { .. } => "heal",
-        }
+    fn op(row: &R) -> &'static str {
+        row.op()
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -370,40 +506,8 @@ impl<const LIVENESS_TICKS: u64> TimelineWorld for GcWorld<LIVENESS_TICKS> {
         Ok(())
     }
 
-    async fn apply(&mut self, row: &GcRow, trace: &mut Trace) -> Result<(), Violation> {
-        match row {
-            GcRow::Heal { .. } => {}
-            GcRow::Submit { workload, .. } => {
-                declare_workload(&*self.stack.state.store, &job_intent(workload)?).await;
-                self.workloads.insert(workload.clone(), Intent::Present);
-                trace.scenario("submit", format!("workload={workload} intent=present"));
-            }
-            GcRow::Orphan { workload, .. } => {
-                self.refresh().await?;
-                let held = self.held_by(workload);
-                let key = IntentKey::for_workload(workload);
-                self.stack.state.store.delete(key.as_bytes()).await.map_err(|error| {
-                    violation(format!("delete intent of {workload}: {error:?}"))
-                })?;
-                trace.scenario(
-                    "orphan",
-                    format!("workload={workload} intent=absent held={}", id_list(&held)),
-                );
-                self.workloads.insert(workload.clone(), Intent::Absent { held });
-            }
-            GcRow::Resubmit { workload, .. } => {
-                self.put_intent(workload).await?;
-                let held = match self.workloads.remove(workload) {
-                    Some(Intent::Absent { held } | Intent::Resubmitted { held }) => held,
-                    Some(Intent::Present) | None => BTreeSet::new(),
-                };
-                trace.scenario(
-                    "resubmit",
-                    format!("workload={workload} intent=present prior={}", id_list(&held)),
-                );
-                self.workloads.insert(workload.clone(), Intent::Resubmitted { held });
-            }
-        }
+    async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
+        row.apply(self, trace).await?;
         self.refresh().await
     }
 
@@ -501,15 +605,15 @@ impl<const LIVENESS_TICKS: u64> TimelineWorld for GcWorld<LIVENESS_TICKS> {
 pub(crate) struct WorkloadGcOrphanScenario;
 
 impl TimelineScenario for WorkloadGcOrphanScenario {
-    type Plan = GcPlan;
+    type Plan = GcPlan<GcOrphanRow>;
 
-    fn plan(seed: RootSeed) -> GcPlan {
-        plan_gc(seed, Invariant::WorkloadGcOrphanConverges, false)
+    fn plan(seed: RootSeed) -> GcPlan<GcOrphanRow> {
+        plan_gc_orphan(seed)
     }
 
-    async fn execute(plan: &GcPlan) -> Execution {
+    async fn execute(plan: &GcPlan<GcOrphanRow>) -> Execution {
         let name = Invariant::WorkloadGcOrphanConverges.as_canonical();
-        run_world(name, GcWorld::<GC_LIVENESS_TICKS>::build(plan), &plan.row).await
+        run_world(name, GcWorld::<GcOrphanRow>::build(plan), &plan.row).await
     }
 }
 
@@ -517,14 +621,14 @@ impl TimelineScenario for WorkloadGcOrphanScenario {
 pub(crate) struct WorkloadGcResubmitScenario;
 
 impl TimelineScenario for WorkloadGcResubmitScenario {
-    type Plan = GcPlan;
+    type Plan = GcPlan<GcResubmitRow>;
 
-    fn plan(seed: RootSeed) -> GcPlan {
-        plan_gc(seed, Invariant::WorkloadGcResubmitCreatesFresh, true)
+    fn plan(seed: RootSeed) -> GcPlan<GcResubmitRow> {
+        plan_gc_resubmit(seed)
     }
 
-    async fn execute(plan: &GcPlan) -> Execution {
+    async fn execute(plan: &GcPlan<GcResubmitRow>) -> Execution {
         let name = Invariant::WorkloadGcResubmitCreatesFresh.as_canonical();
-        run_world(name, GcWorld::<RESUBMIT_LIVENESS_TICKS>::build(plan), &plan.row).await
+        run_world(name, GcWorld::<GcResubmitRow>::build(plan), &plan.row).await
     }
 }

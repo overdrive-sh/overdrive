@@ -53,8 +53,8 @@ use serde::{Deserialize, Serialize};
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
-    Execution, InvariantResult, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation,
-    paused_runtime, run_world, settle,
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, paused_runtime,
+    run_world, settle,
 };
 use crate::invariants::Invariant;
 use crate::invariants::exit_event_observable_outcome::job_intent;
@@ -574,22 +574,6 @@ fn canonical_churn() -> SvidPlan {
     )
 }
 
-/// Execute the canonical churn on its own paused runtime from async code: the runtime is built
-/// and run on the blocking pool, so a caller already inside a runtime can wait for it.
-async fn execute_off_runtime(
-    plan: SvidPlan,
-    defect: Option<ExecutorDefect>,
-) -> Result<InvariantResult, String> {
-    tokio::task::spawn_blocking(move || {
-        let runtime = paused_runtime(plan.draws.runtime_rng_seed).map_err(|e| e.to_string())?;
-        let name = Invariant::SvidRunningSetHoldsValidSvid.as_canonical();
-        let world = SvidWorld::build(&plan, defect);
-        Ok(runtime.block_on(run_world(name, world, &plan.row)).result)
-    })
-    .await
-    .map_err(|error| format!("scenario thread failed: {error}"))?
-}
-
 /// Drive the fixed churn through the REAL convergence loop on its own paused runtime, optionally
 /// injecting `defect` after each production-executor tick to prove teeth.
 ///
@@ -598,9 +582,11 @@ async fn execute_off_runtime(
 /// Returns `Err(cause)` naming the violated sub-relation (`running ∧ ¬held`, `¬running ∧ held`,
 /// `held identity mismatch`, or `no audit row`) for triage. With `defect = None` the relation
 /// converges (the North-Star); with a defect it is violated.
-pub async fn drive_churn_with_executor_defect(
-    defect: Option<ExecutorDefect>,
-) -> Result<(), String> {
-    let result = execute_off_runtime(canonical_churn(), defect).await?;
+pub fn drive_churn_with_executor_defect(defect: Option<ExecutorDefect>) -> Result<(), String> {
+    let plan = canonical_churn();
+    let runtime = paused_runtime(plan.draws.runtime_rng_seed).map_err(|e| e.to_string())?;
+    let name = Invariant::SvidRunningSetHoldsValidSvid.as_canonical();
+    let world = SvidWorld::build(&plan, defect);
+    let result = runtime.block_on(run_world(name, world, &plan.row)).result;
     result.cause.map_or(Ok(()), Err)
 }

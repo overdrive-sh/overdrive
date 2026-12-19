@@ -57,6 +57,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
+use std::marker::PhantomData;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::num::NonZeroU16;
 use std::sync::Arc;
@@ -97,7 +98,6 @@ use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
 use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
 use overdrive_store_local::LocalIntentStore;
 use rand::{Rng as _, RngCore as _};
-use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
 use crate::RootSeed;
@@ -116,7 +116,7 @@ use crate::harness::{
     Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
 };
 use crate::invariants::Invariant;
-use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 
 const HOST: &str = "gateway-node";
@@ -140,9 +140,11 @@ const RESTART_GRACE: Duration = Duration::from_secs(5);
 /// Quiet time the planner leaves after a `restart-owner` row before the next row that needs the
 /// owner: longer than `RESTART_GRACE`, so the shutdown has finished and the successor composed.
 const RESTART_QUIET_MS: u64 = 6_000;
-/// An upper bound of the drain reserve the owner keeps from a shutdown's grace; a retained
-/// connection that closes this long before the grace ends is drained, not forced.
-const DRAIN_RESERVE_BOUND: Duration = Duration::from_secs(1);
+/// The tail of a shutdown's grace the owner reserves for its final joins
+/// (`GATEWAY_SHUTDOWN_JOIN_RESERVE` in `overdrive-gateway/src/application.rs`, 500 ms): the drain
+/// deadline is the grace minus this reserve, so a retained connection that closes before it is
+/// drained, not forced.
+const DRAIN_RESERVE: Duration = Duration::from_millis(500);
 /// Gaps between planned rows, whole milliseconds.
 const ROW_GAP_MS: std::ops::RangeInclusive<u64> = 50..=2_500;
 /// Retained connection idle spans, whole milliseconds.
@@ -190,71 +192,152 @@ impl Kind {
     }
 }
 
-/// One row of a gateway scenario's timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum GatewayRow {
-    /// Declare or replace the one Route. `hostname` is the plan's one public hostname, the name
-    /// its certificate covers.
-    ApplyRoute { at_ms: u64, route_id: String, hostname: String, path: String },
-    /// Withdraw the Route.
-    WithdrawRoute { at_ms: u64 },
-    /// Open a keep-alive connection on the Current generation that idles `retain_span_ms` of
-    /// injected time after its first response, then closes. The close is time-driven.
-    RetainConnection { at_ms: u64, retain_span_ms: u64 },
-    /// Stop the owner cleanly and compose it again over the unchanged durable stores.
-    RestartOwner { at_ms: u64 },
-    /// Begin the final shutdown with `grace_ms` of grace.
-    BeginShutdown { at_ms: u64, grace_ms: u64 },
-    /// Hold the staged gates parked at the connect probe or the identity wait.
-    FaultGatewayConnectHold { at_ms: u64 },
-    /// Release the hold.
-    FaultGatewayConnectRelease { at_ms: u64 },
-    /// The fault phase ends; any hold still open is released.
-    Heal { at_ms: u64 },
+row_enum! {
+    /// One row of `gateway-application-generation-lifecycle-is-safe`.
+    pub(crate) enum GatewayLifecycleRow {
+        /// Declare or replace the one Route. `hostname` is the plan's one public hostname, the
+        /// name its certificate covers.
+        ApplyRoute { route_id: String, hostname: String, path: String } = "apply-route",
+        /// Withdraw the Route.
+        WithdrawRoute {} = "withdraw-route",
+        /// Open a keep-alive connection on the Current generation that idles `retain_span_ms` of
+        /// injected time after its first response, then closes. The close is time-driven.
+        RetainConnection { retain_span_ms: u64 } = "retain-connection",
+        /// Stop the owner cleanly and compose it again over the unchanged durable stores.
+        RestartOwner {} = "restart-owner",
+        /// Begin the final shutdown with `grace_ms` of grace.
+        BeginShutdown { grace_ms: u64 } = "begin-shutdown",
+        /// Hold the staged gates parked at the connect probe or the identity wait.
+        FaultGatewayConnectHold {} = "fault-gateway-connect-hold",
+        /// Release the hold.
+        FaultGatewayConnectRelease {} = "fault-gateway-connect-release",
+        /// The fault phase ends; any hold still open is released.
+        Heal {} = "heal",
+    }
 }
 
-impl Row for GatewayRow {
-    fn at_ms(&self) -> u64 {
+row_enum! {
+    /// One row of `gateway-application-shutdown-converges`.
+    pub(crate) enum GatewayShutdownRow {
+        /// Declare or replace the one Route. `hostname` is the plan's one public hostname, the
+        /// name its certificate covers.
+        ApplyRoute { route_id: String, hostname: String, path: String } = "apply-route",
+        /// Open a keep-alive connection on the Current generation that idles `retain_span_ms` of
+        /// injected time after its first response, then closes. The close is time-driven.
+        RetainConnection { retain_span_ms: u64 } = "retain-connection",
+        /// Begin the shutdown with `grace_ms` of grace.
+        BeginShutdown { grace_ms: u64 } = "begin-shutdown",
+        /// Hold the staged gates parked at the connect probe or the identity wait.
+        FaultGatewayConnectHold {} = "fault-gateway-connect-hold",
+        /// Release the hold.
+        FaultGatewayConnectRelease {} = "fault-gateway-connect-release",
+        /// The fault phase ends; any hold still open is released.
+        Heal {} = "heal",
+    }
+}
+
+/// A scenario's row enum: it applies each of its rows to the world by calling the world's shared
+/// helpers.
+pub(crate) trait GatewayRows: Row + Send + Sync + Sized + 'static {
+    fn op(&self) -> &'static str;
+
+    /// The public hostname an `apply-route` row names.
+    fn hostname(&self) -> Option<&str>;
+
+    fn apply(
+        &self,
+        world: &mut GatewayWorld<Self>,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send;
+}
+
+impl GatewayRows for GatewayLifecycleRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    fn hostname(&self) -> Option<&str> {
         match self {
-            Self::ApplyRoute { at_ms, .. }
-            | Self::WithdrawRoute { at_ms }
-            | Self::RetainConnection { at_ms, .. }
-            | Self::RestartOwner { at_ms }
-            | Self::BeginShutdown { at_ms, .. }
-            | Self::FaultGatewayConnectHold { at_ms }
-            | Self::FaultGatewayConnectRelease { at_ms }
-            | Self::Heal { at_ms } => *at_ms,
+            Self::ApplyRoute { hostname, .. } => Some(hostname),
+            _ => None,
+        }
+    }
+
+    async fn apply(
+        &self,
+        world: &mut GatewayWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        match self {
+            Self::ApplyRoute { route_id, hostname, path, .. } => {
+                world.apply_route((route_id, hostname, path), trace).await
+            }
+            Self::WithdrawRoute { .. } => world.withdraw_route(trace).await,
+            Self::RetainConnection { retain_span_ms, .. } => {
+                world.retain_connection(*retain_span_ms, trace).await
+            }
+            Self::RestartOwner { .. } => world.restart_owner(trace).await,
+            Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms, trace).await,
+            Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
+            Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
+            Self::Heal { .. } => world.heal(trace).await,
         }
     }
 }
 
-impl GatewayRow {
-    /// Whether the row needs the owner to be running.
-    const fn needs_owner(&self) -> bool {
-        matches!(
-            self,
-            Self::ApplyRoute { .. }
-                | Self::WithdrawRoute { .. }
-                | Self::RetainConnection { .. }
-                | Self::RestartOwner { .. }
-                | Self::BeginShutdown { .. }
-        )
+impl GatewayRows for GatewayShutdownRow {
+    fn op(&self) -> &'static str {
+        Self::op(self)
+    }
+
+    fn hostname(&self) -> Option<&str> {
+        match self {
+            Self::ApplyRoute { hostname, .. } => Some(hostname),
+            _ => None,
+        }
+    }
+
+    async fn apply(
+        &self,
+        world: &mut GatewayWorld<Self>,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        match self {
+            Self::ApplyRoute { route_id, hostname, path, .. } => {
+                world.apply_route((route_id, hostname, path), trace).await
+            }
+            Self::RetainConnection { retain_span_ms, .. } => {
+                world.retain_connection(*retain_span_ms, trace).await
+            }
+            Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms, trace).await,
+            Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
+            Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
+            Self::Heal { .. } => world.heal(trace).await,
+        }
     }
 }
 
-/// A planned run: the schedule file.
-pub(crate) type GatewayPlan = TimelineFile<RunDraws, GatewayRow>;
+/// A planned run: the schedule file of scenario row type `R`.
+pub(crate) type GatewayPlan<R> = TimelineFile<RunDraws, R>;
 
-/// A row the planner places before it knows its offset.
-enum Token {
+/// A row the planner places before it knows its offset; `O` is the scenario's own rows.
+enum Token<O> {
     Apply { path: String },
-    Withdraw,
     Retain { span_ms: u64 },
-    Restart,
-    Shutdown { grace_ms: u64 },
     Hold,
     Release,
+    Own(O),
+}
+
+/// The rows only a lifecycle plan holds.
+enum LifecycleOwn {
+    Withdraw,
+    Restart,
+}
+
+/// The rows only a shutdown plan holds.
+enum ShutdownOwn {
+    Shutdown { grace_ms: u64 },
 }
 
 /// A path of one to three segments drawn from `ids`.
@@ -271,20 +354,21 @@ fn draw_path(ids: &mut rand_chacha::ChaCha8Rng) -> String {
 }
 
 /// Insert `windows` hold and release tokens into `body`: no hold opens after index `limit`, every
-/// hold is followed by at most one release, and a hold is never opened while another is open.
-fn insert_hold_windows(
-    body: &mut Vec<Token>,
+/// hold is followed by at most one release, and a hold is never opened while another is open. With
+/// `leave_last_open` the last window may be left unreleased (the `heal` row releases it).
+fn insert_hold_windows<O>(
+    body: &mut Vec<Token<O>>,
     windows: usize,
     limit: usize,
-    schedule: &mut rand_chacha::ChaCha8Rng,
-    faults: &mut rand_chacha::ChaCha8Rng,
+    leave_last_open: bool,
+    (schedule, faults): (&mut rand_chacha::ChaCha8Rng, &mut rand_chacha::ChaCha8Rng),
 ) {
     let mut cuts: Vec<usize> =
         (0..windows * 2).map(|_| schedule.gen_range(0..=body.len())).collect();
     cuts.sort_unstable();
     let mut pairs = Vec::new();
     for window in 0..windows {
-        let left_open = window + 1 == windows && !faults.gen_bool(0.8);
+        let left_open = leave_last_open && window + 1 == windows && !faults.gen_bool(0.8);
         pairs.push((cuts[window * 2].min(limit), cuts[window * 2 + 1], !left_open));
     }
     for (opens, closes, released) in pairs.into_iter().rev() {
@@ -295,63 +379,90 @@ fn insert_hold_windows(
     }
 }
 
-/// Plan one of the two scenarios: a pure function of the seed (ADR-0392). Offsets and the runtime
-/// seed come from `schedule`; counts, spans and graces from `workload`; the Route's id and paths
-/// from `ids`; where the hold windows fall from `faults`.
-fn plan_gateway(seed: RootSeed, kind: Kind) -> GatewayPlan {
-    let invariant = kind.invariant();
-    let mut schedule = seed.stream(invariant, StreamKind::Schedule);
-    let mut workload = seed.stream(invariant, StreamKind::Workload);
-    let mut ids = seed.stream(invariant, StreamKind::Ids);
-    let mut faults = seed.stream(invariant, StreamKind::Faults);
-    let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
+/// The seed streams of a gateway plan and what every plan draws first: the run-time draws, the
+/// Route's id and hostname, and the apply tokens with their drawn paths.
+struct Draft {
+    schedule: rand_chacha::ChaCha8Rng,
+    workload: rand_chacha::ChaCha8Rng,
+    faults: rand_chacha::ChaCha8Rng,
+    draws: RunDraws,
+    route_id: String,
+    hostname: String,
+    ids: rand_chacha::ChaCha8Rng,
+}
 
-    let route_id = format!("rt-{:08x}", ids.next_u32());
-    let hostname = format!("h{:08x}.{HOSTNAME_DOMAIN}", ids.next_u32());
-    let applies = workload.gen_range(match kind {
-        Kind::Lifecycle => LIFECYCLE_APPLIES,
-        Kind::Shutdown => SHUTDOWN_APPLIES,
-    });
-    let mut taken = BTreeSet::new();
-    let mut body: Vec<Token> = Vec::new();
-    while taken.len() < applies {
-        let path = draw_path(&mut ids);
-        if taken.insert(path.clone()) {
-            body.push(Token::Apply { path });
-        }
-    }
-    // Owner rows other than applies land after the first apply.
-    for _ in 0..workload.gen_range(0..=2) {
-        let at = schedule.gen_range(1..=body.len());
-        body.insert(at, Token::Retain { span_ms: workload.gen_range(RETAIN_SPAN_MS) });
-    }
-    match kind {
-        Kind::Lifecycle => {
-            for _ in 0..workload.gen_range(0..=2) {
-                let at = schedule.gen_range(1..=body.len());
-                body.insert(at, Token::Restart);
-            }
-            if workload.gen_bool(0.4) {
-                body.push(Token::Withdraw);
-            }
-            let windows = faults.gen_range(0..=2);
-            let limit = body.len();
-            insert_hold_windows(&mut body, windows, limit, &mut schedule, &mut faults);
-        }
-        Kind::Shutdown => {
-            body.push(Token::Shutdown { grace_ms: workload.gen_range(SHUTDOWN_GRACE_MS) });
-            let windows = faults.gen_range(0..=1);
-            let limit = body.len() - 1;
-            insert_hold_windows(&mut body, windows, limit, &mut schedule, &mut faults);
-        }
+impl Draft {
+    fn new(seed: RootSeed, invariant: Invariant) -> Self {
+        let mut schedule = seed.stream(invariant, StreamKind::Schedule);
+        let mut workload = seed.stream(invariant, StreamKind::Workload);
+        let mut ids = seed.stream(invariant, StreamKind::Ids);
+        let faults = seed.stream(invariant, StreamKind::Faults);
+        let draws = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
+        let route_id = format!("rt-{:08x}", ids.next_u32());
+        let hostname = format!("h{:08x}.{HOSTNAME_DOMAIN}", ids.next_u32());
+        Self { schedule, workload, faults, draws, route_id, hostname, ids }
     }
 
+    /// `applies` apply tokens with pairwise distinct paths, then retain tokens after the first
+    /// apply.
+    fn applies_and_retains<O>(
+        &mut self,
+        applies: std::ops::RangeInclusive<usize>,
+    ) -> Vec<Token<O>> {
+        let applies = self.workload.gen_range(applies);
+        let mut taken = BTreeSet::new();
+        let mut body = Vec::new();
+        while taken.len() < applies {
+            let path = draw_path(&mut self.ids);
+            if taken.insert(path.clone()) {
+                body.push(Token::Apply { path });
+            }
+        }
+        // Owner rows other than applies land after the first apply.
+        for _ in 0..self.workload.gen_range(0..=2) {
+            let at = self.schedule.gen_range(1..=body.len());
+            body.insert(at, Token::Retain { span_ms: self.workload.gen_range(RETAIN_SPAN_MS) });
+        }
+        body
+    }
+
+    /// The gap before the next row.
+    fn gap(&mut self) -> u64 {
+        self.schedule.gen_range(ROW_GAP_MS)
+    }
+}
+
+/// Plan `gateway-application-generation-lifecycle-is-safe`: a pure function of the seed
+/// (ADR-0392). Offsets and the runtime seed come from `schedule`; counts, spans and graces from
+/// `workload`; the Route's id and paths from `ids`; where the hold windows fall from `faults`.
+///
+/// Every plan ends with one `begin-shutdown` row, the last workload row: it is placed after every
+/// other row and after every retained connection's idle span has elapsed, and every hold window
+/// is closed by a planned release before it, so the closing report is clean by construction.
+fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
+    let invariant = Invariant::GatewayApplicationGenerationLifecycleIsSafe;
+    let mut draft = Draft::new(seed, invariant);
+    let mut body: Vec<Token<LifecycleOwn>> = draft.applies_and_retains(LIFECYCLE_APPLIES);
+    for _ in 0..draft.workload.gen_range(0..=2) {
+        let at = draft.schedule.gen_range(1..=body.len());
+        body.insert(at, Token::Own(LifecycleOwn::Restart));
+    }
+    if draft.workload.gen_bool(0.4) {
+        body.push(Token::Own(LifecycleOwn::Withdraw));
+    }
+    let windows = draft.faults.gen_range(0..=2);
+    let limit = body.len();
+    insert_hold_windows(&mut body, windows, limit, false, (&mut draft.schedule, &mut draft.faults));
+
+    let grace_ms = draft.workload.gen_range(SHUTDOWN_GRACE_MS);
+    let (route_id, hostname) = (draft.route_id.clone(), draft.hostname.clone());
     let mut rows = Vec::new();
     let mut at_ms = 0_u64;
+    let mut retained_until_ms = 0_u64;
     for token in body {
         let quiet = match token {
             Token::Apply { path } => {
-                rows.push(GatewayRow::ApplyRoute {
+                rows.push(GatewayLifecycleRow::ApplyRoute {
                     at_ms,
                     route_id: route_id.clone(),
                     hostname: hostname.clone(),
@@ -359,35 +470,74 @@ fn plan_gateway(seed: RootSeed, kind: Kind) -> GatewayPlan {
                 });
                 0
             }
-            Token::Withdraw => {
-                rows.push(GatewayRow::WithdrawRoute { at_ms });
-                0
-            }
             Token::Retain { span_ms } => {
-                rows.push(GatewayRow::RetainConnection { at_ms, retain_span_ms: span_ms });
-                0
-            }
-            Token::Restart => {
-                rows.push(GatewayRow::RestartOwner { at_ms });
-                RESTART_QUIET_MS
-            }
-            Token::Shutdown { grace_ms } => {
-                rows.push(GatewayRow::BeginShutdown { at_ms, grace_ms });
+                retained_until_ms = retained_until_ms.max(at_ms + span_ms);
+                rows.push(GatewayLifecycleRow::RetainConnection { at_ms, retain_span_ms: span_ms });
                 0
             }
             Token::Hold => {
-                rows.push(GatewayRow::FaultGatewayConnectHold { at_ms });
+                rows.push(GatewayLifecycleRow::FaultGatewayConnectHold { at_ms });
                 0
             }
             Token::Release => {
-                rows.push(GatewayRow::FaultGatewayConnectRelease { at_ms });
+                rows.push(GatewayLifecycleRow::FaultGatewayConnectRelease { at_ms });
                 0
             }
+            Token::Own(LifecycleOwn::Withdraw) => {
+                rows.push(GatewayLifecycleRow::WithdrawRoute { at_ms });
+                0
+            }
+            Token::Own(LifecycleOwn::Restart) => {
+                rows.push(GatewayLifecycleRow::RestartOwner { at_ms });
+                RESTART_QUIET_MS
+            }
         };
-        at_ms += quiet + schedule.gen_range(ROW_GAP_MS);
+        at_ms += quiet + draft.gap();
     }
-    rows.push(GatewayRow::Heal { at_ms });
-    TimelineFile::planned(invariant, seed, draws, rows)
+    let shutdown_at = at_ms.max(retained_until_ms);
+    rows.push(GatewayLifecycleRow::BeginShutdown { at_ms: shutdown_at, grace_ms });
+    rows.push(GatewayLifecycleRow::Heal { at_ms: shutdown_at + draft.gap() });
+    TimelineFile::planned(invariant, seed, draft.draws, rows)
+}
+
+/// Plan `gateway-application-shutdown-converges`: a pure function of the seed (ADR-0392). The
+/// shutdown is the last workload row; a retained connection may outlive its grace, and a hold
+/// window may still be open when it begins.
+fn plan_shutdown(seed: RootSeed) -> GatewayPlan<GatewayShutdownRow> {
+    let invariant = Invariant::GatewayApplicationShutdownConverges;
+    let mut draft = Draft::new(seed, invariant);
+    let mut body: Vec<Token<ShutdownOwn>> = draft.applies_and_retains(SHUTDOWN_APPLIES);
+    body.push(Token::Own(ShutdownOwn::Shutdown {
+        grace_ms: draft.workload.gen_range(SHUTDOWN_GRACE_MS),
+    }));
+    let windows = draft.faults.gen_range(0..=1);
+    let limit = body.len() - 1;
+    insert_hold_windows(&mut body, windows, limit, true, (&mut draft.schedule, &mut draft.faults));
+
+    let (route_id, hostname) = (draft.route_id.clone(), draft.hostname.clone());
+    let mut rows = Vec::new();
+    let mut at_ms = 0_u64;
+    for token in body {
+        rows.push(match token {
+            Token::Apply { path } => GatewayShutdownRow::ApplyRoute {
+                at_ms,
+                route_id: route_id.clone(),
+                hostname: hostname.clone(),
+                path,
+            },
+            Token::Retain { span_ms } => {
+                GatewayShutdownRow::RetainConnection { at_ms, retain_span_ms: span_ms }
+            }
+            Token::Hold => GatewayShutdownRow::FaultGatewayConnectHold { at_ms },
+            Token::Release => GatewayShutdownRow::FaultGatewayConnectRelease { at_ms },
+            Token::Own(ShutdownOwn::Shutdown { grace_ms }) => {
+                GatewayShutdownRow::BeginShutdown { at_ms, grace_ms }
+            }
+        });
+        at_ms += draft.gap();
+    }
+    rows.push(GatewayShutdownRow::Heal { at_ms });
+    TimelineFile::planned(invariant, seed, draft.draws, rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -522,21 +672,13 @@ fn check_sighting(sighting: &Sighting, facts: &Facts<'_>) -> Result<(), String> 
     Ok(())
 }
 
-/// The liveness oracle, from the `heal` row: everything the faults and the clock held back has
-/// resolved.
-fn check_settled(
-    sighting: &Sighting,
-    facts: &Facts<'_>,
-    owner_running: bool,
-    shut_down: bool,
-) -> Result<(), String> {
+/// The liveness oracle, from the `heal` row: every plan ended with a shutdown, and everything the
+/// faults and the clock held back has resolved.
+fn check_settled(sighting: &Sighting, facts: &Facts<'_>) -> Result<(), String> {
     if !facts.open_retained.is_empty() {
         return Err(format!("{} retained connection(s) still open", facts.open_retained.len()));
     }
-    if !shut_down && !owner_running {
-        return Err("the owner has not been composed again".to_owned());
-    }
-    if shut_down && sighting.listener_bound {
+    if sighting.listener_bound {
         return Err("the listener is still bound after shutdown".to_owned());
     }
     if sighting.staged.is_some() {
@@ -545,12 +687,10 @@ fn check_settled(
     if !sighting.draining.is_empty() {
         return Err(format!("{} generation(s) still Draining", sighting.draining.len()));
     }
-    let expected = if shut_down { None } else { facts.ledger.latest };
-    if sighting.current != expected {
+    if sighting.current.is_some() {
         return Err(format!(
-            "Current is {} where {} was expected",
-            render_ordinal(sighting.current),
-            render_ordinal(expected)
+            "Current is {} where nothing remains after shutdown",
+            render_ordinal(sighting.current)
         ));
     }
     Ok(())
@@ -596,8 +736,8 @@ impl ShutdownFacts {
 }
 
 /// A shutdown finishes with no failure of any task, cleanup or application command, an empty
-/// identity slot and no residual connect state; it forces no connection unless a retained
-/// connection was still open at the drain deadline.
+/// identity slot and no residual connect state; it forces no more connections than the retained
+/// connections still open at the drain deadline.
 fn check_shutdown_report(
     facts: &ShutdownFacts,
     drain_deadline_ns: u64,
@@ -612,11 +752,12 @@ fn check_shutdown_report(
     if facts.residual_connect {
         return Err("residual connect state after shutdown".to_owned());
     }
-    let outlived = open_retained_close_ns.iter().any(|close| *close > drain_deadline_ns);
-    if facts.forced_connections > 0 && !outlived {
+    let outlived =
+        open_retained_close_ns.iter().filter(|close| **close > drain_deadline_ns).count();
+    if usize::try_from(facts.forced_connections).unwrap_or(usize::MAX) > outlived {
         return Err(format!(
-            "{} connection(s) were forced though every retained connection closed before the \
-             drain deadline",
+            "{} connection(s) were forced though only {outlived} retained connection(s) outlived \
+             the drain deadline",
             facts.forced_connections
         ));
     }
@@ -819,16 +960,13 @@ async fn compose(
 }
 
 /// The one public hostname a plan's Route and certificate carry: every `apply-route` row names it.
-fn plan_hostname(plan: &GatewayPlan) -> Result<String, String> {
-    let mut names = plan.row.iter().filter_map(|row| match row {
-        GatewayRow::ApplyRoute { hostname, .. } => Some(hostname),
-        _ => None,
-    });
+fn plan_hostname<R: GatewayRows>(plan: &GatewayPlan<R>) -> Result<String, String> {
+    let mut names = plan.row.iter().filter_map(GatewayRows::hostname);
     let first = names.next().ok_or_else(|| "the plan applies no Route".to_owned())?;
     if let Some(other) = names.find(|name| *name != first) {
         return Err(format!("the plan names two hostnames: {first} and {other}"));
     }
-    Ok(first.clone())
+    Ok(first.to_owned())
 }
 
 /// DER: one tag-length-value.
@@ -981,8 +1119,8 @@ struct InFlight {
     open_close_ns: Vec<u64>,
 }
 
-struct GatewayWorld {
-    kind: Kind,
+pub(crate) struct GatewayWorld<R> {
+    scenario: PhantomData<fn(&R)>,
     ports: Ports,
     _dir: TempDir,
     _frontend_listener: std::net::TcpListener,
@@ -1008,12 +1146,12 @@ fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
-impl GatewayWorld {
-    async fn build(plan: &GatewayPlan, kind: Kind) -> Result<Self, Violation> {
+impl<R: GatewayRows> GatewayWorld<R> {
+    async fn build(plan: &GatewayPlan<R>, kind: Kind) -> Result<Self, Violation> {
         Self::start(plan, kind).await.map_err(violation)
     }
 
-    async fn start(plan: &GatewayPlan, kind: Kind) -> Result<Self, String> {
+    async fn start(plan: &GatewayPlan<R>, kind: Kind) -> Result<Self, String> {
         let (addresses, listener) = claim_addresses(kind.address_kind(), plan.draws.ids_seed)?;
         let dir = tempfile::tempdir().map_err(|error| format!("tempdir: {}", error.kind()))?;
         let chain_path = dir.path().join("api-origin-chain.pem");
@@ -1072,7 +1210,7 @@ impl GatewayWorld {
         };
         let (handle, routes, status) = compose(&ports).await?;
         Ok(Self {
-            kind,
+            scenario: PhantomData,
             ports,
             _dir: dir,
             _frontend_listener: listener,
@@ -1234,7 +1372,7 @@ impl GatewayWorld {
     }
 }
 
-impl GatewayWorld {
+impl<R: GatewayRows> GatewayWorld<R> {
     /// Open a keep-alive connection on the Current generation, scripted to serve one response
     /// and idle `span` of injected time before the peer's close_notify.
     async fn retain_connection(
@@ -1304,7 +1442,7 @@ impl GatewayWorld {
             .handle
             .take()
             .ok_or_else(|| violation("the plan stops an owner that is not running".to_owned()))?;
-        let drain_deadline = grace.saturating_sub(DRAIN_RESERVE_BOUND);
+        let drain_deadline = grace.saturating_sub(DRAIN_RESERVE);
         self.shutdown = Some(InFlight {
             task: tokio::spawn(handle.shutdown(grace)),
             purpose,
@@ -1387,24 +1525,15 @@ fn drain_clients(retained: &mut Vec<Retained>) {
     }
 }
 
-impl TimelineWorld for GatewayWorld {
-    type Row = GatewayRow;
+impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
+    type Row = R;
 
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
-    fn op(row: &GatewayRow) -> &'static str {
-        match row {
-            GatewayRow::ApplyRoute { .. } => "apply-route",
-            GatewayRow::WithdrawRoute { .. } => "withdraw-route",
-            GatewayRow::RetainConnection { .. } => "retain-connection",
-            GatewayRow::RestartOwner { .. } => "restart-owner",
-            GatewayRow::BeginShutdown { .. } => "begin-shutdown",
-            GatewayRow::FaultGatewayConnectHold { .. } => "fault-gateway-connect-hold",
-            GatewayRow::FaultGatewayConnectRelease { .. } => "fault-gateway-connect-release",
-            GatewayRow::Heal { .. } => "heal",
-        }
+    fn op(row: &R) -> &'static str {
+        row.op()
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -1420,43 +1549,8 @@ impl TimelineWorld for GatewayWorld {
         Ok(())
     }
 
-    async fn apply(&mut self, row: &GatewayRow, trace: &mut Trace) -> Result<(), Violation> {
-        match row {
-            GatewayRow::ApplyRoute { route_id, hostname, path, .. } => {
-                self.apply_route((route_id, hostname, path), trace).await
-            }
-            GatewayRow::WithdrawRoute { .. } => self.withdraw_route(trace).await,
-            GatewayRow::RetainConnection { retain_span_ms, .. } => {
-                self.retain_connection(*retain_span_ms, trace).await
-            }
-            GatewayRow::RestartOwner { .. } => {
-                self.begin_shutdown(RESTART_GRACE, Purpose::Restart)?;
-                trace.scenario("restart-owner", "shutdown begun");
-                Self::settle_hops().await;
-                Ok(())
-            }
-            GatewayRow::BeginShutdown { grace_ms, .. } => {
-                self.begin_shutdown(Duration::from_millis(*grace_ms), Purpose::Final)?;
-                trace.scenario("begin-shutdown", format!("grace_ms={grace_ms}"));
-                Self::settle_hops().await;
-                Ok(())
-            }
-            GatewayRow::FaultGatewayConnectHold { .. } => {
-                let frontend = frontend_for(self.ports.addresses).map_err(violation)?;
-                self.ports.hold.hold(frontend);
-                self.ledger.hold_open = true;
-                trace.scenario("fault", "connect probe held");
-                self.observe("fault-gateway-connect-hold", trace).await
-            }
-            GatewayRow::FaultGatewayConnectRelease { .. } => {
-                self.release_hold(trace);
-                self.observe("fault-gateway-connect-release", trace).await
-            }
-            GatewayRow::Heal { .. } => {
-                self.release_hold(trace);
-                self.observe("heal", trace).await
-            }
-        }
+    async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
+        row.apply(self, trace).await
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
@@ -1472,11 +1566,10 @@ impl TimelineWorld for GatewayWorld {
         let open = self.open_retained();
         let facts =
             Facts { ledger: &self.ledger, open_retained: &open, shutdown_in_progress: false };
-        check_settled(&sighting, &facts, self.handle.is_some(), self.shut_down())
-            .map_err(violation)?;
-        if self.kind == Kind::Shutdown && !self.shut_down() {
+        if !self.shut_down() {
             return Err(violation("the plan's shutdown has not begun or finished".to_owned()));
         }
+        check_settled(&sighting, &facts).map_err(violation)?;
         if self.live_counts() != (Some(0), Some(0)) {
             return Err(violation(format!(
                 "the connect path holds intents or receipts: {:?}",
@@ -1503,7 +1596,7 @@ impl TimelineWorld for GatewayWorld {
     }
 }
 
-impl GatewayWorld {
+impl<R: GatewayRows> GatewayWorld<R> {
     fn release_hold(&mut self, trace: &mut Trace) {
         if let Ok(frontend) = frontend_for(self.ports.addresses) {
             self.ports.hold.release(frontend);
@@ -1512,19 +1605,54 @@ impl GatewayWorld {
             trace.scenario("fault", "connect probe released");
         }
     }
+
+    /// The `restart-owner` row: begin the shutdown the successor is composed after.
+    async fn restart_owner(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.begin_shutdown(RESTART_GRACE, Purpose::Restart)?;
+        trace.scenario("restart-owner", "shutdown begun");
+        Self::settle_hops().await;
+        Ok(())
+    }
+
+    /// The `begin-shutdown` row: begin the final shutdown.
+    async fn final_shutdown(&mut self, grace_ms: u64, trace: &mut Trace) -> Result<(), Violation> {
+        self.begin_shutdown(Duration::from_millis(grace_ms), Purpose::Final)?;
+        trace.scenario("begin-shutdown", format!("grace_ms={grace_ms}"));
+        Self::settle_hops().await;
+        Ok(())
+    }
+
+    async fn hold_connect_probe(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let frontend = frontend_for(self.ports.addresses).map_err(violation)?;
+        self.ports.hold.hold(frontend);
+        self.ledger.hold_open = true;
+        trace.scenario("fault", "connect probe held");
+        self.observe("fault-gateway-connect-hold", trace).await
+    }
+
+    async fn release_connect_probe(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.release_hold(trace);
+        self.observe("fault-gateway-connect-release", trace).await
+    }
+
+    /// The `heal` row: any hold still open is released.
+    async fn heal(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.release_hold(trace);
+        self.observe("heal", trace).await
+    }
 }
 
 /// `gateway-application-generation-lifecycle-is-safe` on the timeline driver.
 pub(crate) struct GatewayLifecycleScenario;
 
 impl TimelineScenario for GatewayLifecycleScenario {
-    type Plan = GatewayPlan;
+    type Plan = GatewayPlan<GatewayLifecycleRow>;
 
-    fn plan(seed: RootSeed) -> GatewayPlan {
-        plan_gateway(seed, Kind::Lifecycle)
+    fn plan(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
+        plan_lifecycle(seed)
     }
 
-    async fn execute(plan: &GatewayPlan) -> Execution {
+    async fn execute(plan: &GatewayPlan<GatewayLifecycleRow>) -> Execution {
         let name = Kind::Lifecycle.invariant().as_canonical();
         run_world(name, GatewayWorld::build(plan, Kind::Lifecycle), &plan.row).await
     }
@@ -1534,13 +1662,13 @@ impl TimelineScenario for GatewayLifecycleScenario {
 pub(crate) struct GatewayShutdownScenario;
 
 impl TimelineScenario for GatewayShutdownScenario {
-    type Plan = GatewayPlan;
+    type Plan = GatewayPlan<GatewayShutdownRow>;
 
-    fn plan(seed: RootSeed) -> GatewayPlan {
-        plan_gateway(seed, Kind::Shutdown)
+    fn plan(seed: RootSeed) -> GatewayPlan<GatewayShutdownRow> {
+        plan_shutdown(seed)
     }
 
-    async fn execute(plan: &GatewayPlan) -> Execution {
+    async fn execute(plan: &GatewayPlan<GatewayShutdownRow>) -> Execution {
         let name = Kind::Shutdown.invariant().as_canonical();
         run_world(name, GatewayWorld::build(plan, Kind::Shutdown), &plan.row).await
     }

@@ -1,19 +1,9 @@
-//! Per-invariant evaluator functions for the catalogue.
+//! The cluster scenario, `sim-observation-lww-converges`, on the seeded timeline driver: its
+//! planner and its world.
 //!
-//! Each function takes the minimum state it needs to decide whether its
-//! invariant holds, and returns an [`InvariantResult`]. The harness
-//! ([`super::super::harness::Harness`]) composes these evaluators over
-//! the live [`Host`]s it owns.
-//!
-//! # Why evaluators are per-function rather than per-trait
-//!
-//! A single `trait InvariantEvaluator` would have to carry the union of
-//! every evaluator's inputs (an intent store, an observation cluster,
-//! an entropy seed, ...). Free functions keep each evaluator's surface
-//! narrow to the state it actually reads. The harness dispatches on the
-//! [`super::Invariant`] enum and calls the matching function directly —
-//! no dynamic dispatch, no erased interface, every caller's input list
-//! checked at compile time.
+//! Every other scenario has its own module under [`super`]; the harness
+//! ([`super::super::harness::Harness`]) dispatches on the [`super::Invariant`] enum and executes
+//! each plan on the timeline driver.
 
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
@@ -36,7 +26,8 @@ use crate::adapters::observation_store::{
 };
 use crate::harness::{Execution, TimelineWorld, Trace, Violation, run_world};
 use crate::schedule::{
-    ClusterDraws, ClusterFile, ClusterRow, HealRow, ScheduleFile, WriteRow, WriteState,
+    ClusterDraws, ClusterFile, ClusterRow, HealRow, ScheduleFile, TimelineFile, WriteRow,
+    WriteState,
 };
 use crate::seed::StreamKind;
 
@@ -110,17 +101,10 @@ pub(crate) fn plan_sim_observation_lww(seed: RootSeed) -> ScheduleFile {
             })
         })
         .collect();
-    rows.sort_by_key(ClusterRow::at_ms);
     rows.push(ClusterRow::Heal(HealRow { at_ms: CLUSTER_FAULT_PHASE_MS }));
 
-    ScheduleFile::cluster(ClusterFile {
-        invariant,
-        seed,
-        // Planning is pure and reads no git state; the field is informational on replay.
-        git_sha: "unknown".to_owned(),
-        draws,
-        row: rows,
-    })
+    // Planning is pure and reads no git state; the file's `git_sha` is informational on replay.
+    ScheduleFile::of(TimelineFile::planned(invariant, seed, draws, rows))
 }
 
 /// Run one cluster schedule on the timeline driver.

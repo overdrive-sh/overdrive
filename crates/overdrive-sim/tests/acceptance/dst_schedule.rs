@@ -1060,7 +1060,6 @@ fn sibling_row(dir: &std::path::Path, sibling: &str, op: &str) -> toml::Value {
 /// in a #46 file, `view-write` in a #33 file. Fault stimulus: the sibling's row, copied verbatim
 /// into an otherwise valid plan. Oracle: `ScheduleFile::read`. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "a foreign op must be a Parse error")]
 fn a_row_whose_op_belongs_only_to_a_sibling_scenario_is_a_parse_error_that_names_its_path() {
     let cases: [(&str, &str, &str); 4] = [
         (GATEWAY_SHUTDOWN_SCENARIO, GATEWAY_LIFECYCLE_SCENARIO, "restart-owner"),
@@ -1096,7 +1095,6 @@ fn a_row_whose_op_belongs_only_to_a_sibling_scenario_is_a_parse_error_that_names
 /// and the replay verdict. `CONTRACT_SHAPE`: bounded-change (the shutdown row is the only row
 /// that ends the owner).
 #[test]
-#[should_panic(expected = "exactly one begin-shutdown row")]
 fn every_generation_lifecycle_plan_ends_with_one_begin_shutdown_before_heal() {
     let dir = scratch();
     let invariant = scenario(GATEWAY_LIFECYCLE_SCENARIO);

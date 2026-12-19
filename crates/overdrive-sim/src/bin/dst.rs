@@ -5,8 +5,10 @@
 //!   derived from a printed sweep root seed; bare `cargo dst` runs one fresh seed from OS entropy.
 //! * The seed (`seed: S`) or the sweep root seed (`sweep root seed: R`) is printed on **line 1** of
 //!   stdout (survives a killed run); every result line names its seed.
-//! * On completion, writes `target/dst/output.log` (the stdout lines) and
-//!   `target/dst/summary.json` (schema in the `Summary` struct below).
+//! * `target/dst/output.log` mirrors the stdout lines in the order they are printed. A sweep writes
+//!   each line as it prints it, so a killed run leaves the log up to its last line; a single seed
+//!   writes it on completion. On completion `target/dst/summary.json` is written too (schema in
+//!   the `Summary` struct below).
 //! * Exit status: 0 every check passed, 1 any DST failure, 2 usage error (clap's own).
 //!
 //! `overdrive-sim` is a binary boundary for this entry point per ADR-0003; `rand::random` is
@@ -40,8 +42,8 @@ use color_eyre::eyre::{Result, WrapErr};
 use serde::Serialize;
 
 use overdrive_sim::{
-    Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport, Sensitivity,
-    TraceDigest, TwinMismatch, TwinnedReport, sensitivity,
+    Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport,
+    SENSITIVITY_MIN_SEEDS, Sensitivity, TraceDigest, TwinMismatch, TwinnedReport, sensitivity,
 };
 
 // SCAFFOLD (DISTILL, dst-seed-exploration): binary-only pure modules. DELIVER wires them in and
@@ -58,6 +60,9 @@ overdrive_test_default!(host_pure);
 /// Stack for a seed worker: the timeline drivers hold large futures on the calling thread, and a
 /// spawned thread gets far less than the main thread by default.
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// The log file name under the artifact directory.
+const LOG_FILE: &str = "output.log";
 
 #[derive(Parser, Debug)]
 #[command(
@@ -85,7 +90,7 @@ struct Args {
     /// Twin-check every Nth fresh seed of a sweep (a single seed is always twin-checked).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     twin_every: u64,
-    /// Validate the Quint trace of every Nth fresh seed; `0` turns Quint validation off.
+    /// Accepted, but Quint trace validation is not yet run: every value behaves as `0`.
     #[arg(long, default_value_t = 1)]
     validate_every: u64,
 }
@@ -224,6 +229,18 @@ impl SeedRun {
             let Some(result) =
                 report.invariants.iter_mut().find(|result| result.name == mismatch.invariant)
             else {
+                failures.push(FailureRecord {
+                    kind: FailureKind::Harness,
+                    seed,
+                    invariant: Some(mismatch.invariant.clone()),
+                    tick: 0,
+                    host: "none".to_owned(),
+                    cause: format!(
+                        "DST harness reported a twin mismatch for a scenario with no result in \
+                         the report: {mismatch}"
+                    ),
+                    reproduce: reproduce_seed(seed, Some(&mismatch.invariant)),
+                });
                 continue;
             };
             result.status = InvariantStatus::Fail;
@@ -253,7 +270,10 @@ fn reproduce_seed(seed: RootSeed, invariant: Option<&str>) -> String {
 #[derive(Debug)]
 struct Outcome {
     mode: Mode,
-    /// Seed runs in index order.
+    /// Seeds executed, a seed whose harness failed included.
+    seeds_run: usize,
+    /// The seed runs the summary reads: a single seed's, or a sweep's first seed and, per scenario,
+    /// the first seed it failed on (a sweep does not keep the rest), in index order.
     runs: Vec<SeedRun>,
     /// Every failure, in the order a reader should meet them.
     failures: Vec<FailureRecord>,
@@ -262,16 +282,49 @@ struct Outcome {
     wall_clock: Duration,
 }
 
-impl Outcome {
-    const fn seeds_run(&self) -> usize {
-        self.runs.len()
-    }
-}
-
 /// Exit status of a finished run: 0 iff nothing failed. A usage error (2) never reaches here:
 /// clap exits before a run starts.
 fn exit_status(outcome: &Outcome) -> u8 {
     u8::from(!outcome.failures.is_empty())
+}
+
+/// Where the run's stdout lines go: stdout, and the log when it is written as the run prints.
+struct Console {
+    log: Option<std::fs::File>,
+}
+
+impl Console {
+    /// Print only; the caller writes the log on completion.
+    const fn stdout_only() -> Self {
+        Self { log: None }
+    }
+
+    /// Print, and write each line to a fresh `output.log` as it prints.
+    fn streaming() -> Result<Self> {
+        let dir = dst_artifact_dir();
+        std::fs::create_dir_all(&dir)
+            .wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
+        let path = dir.join(LOG_FILE);
+        let log =
+            std::fs::File::create(&path).wrap_err_with(|| format!("create {}", path.display()))?;
+        Ok(Self { log: Some(log) })
+    }
+
+    fn line(&mut self, text: &str) {
+        println!("{text}");
+        self.mirror(text);
+    }
+
+    /// Write `text` to the log only.
+    fn mirror(&mut self, text: &str) {
+        use std::io::Write as _;
+
+        if let Some(log) = &mut self.log
+            && let Err(error) = writeln!(log, "{text}")
+        {
+            eprintln!("dst: cannot write {LOG_FILE}: {error}");
+        }
+    }
 }
 
 fn run(args: &Args) -> Result<Outcome> {
@@ -279,29 +332,38 @@ fn run(args: &Args) -> Result<Outcome> {
     match (args.seeds, args.budget) {
         (None, None) => {
             let seed = args.seed.unwrap_or_else(fresh_seed);
-            println!("seed: {seed}");
-            let mut outcome = run_single(seed, args.only, started);
-            finish(&mut outcome, started)?;
+            let mut console = Console::stdout_only();
+            console.line(&format!("seed: {seed}"));
+            let mut outcome = run_single(seed, args.only, started, &mut console);
+            finish(&mut outcome, started, console)?;
             Ok(outcome)
         }
         (seeds, budget) => {
             let root = fresh_seed();
-            println!("sweep root seed: {root}");
+            let mut console = Console::streaming().wrap_err("creating DST artifacts")?;
+            console.line(&format!("sweep root seed: {root}"));
             let limit =
                 seeds.map_or_else(|| Limit::Budget(budget.unwrap_or_default()), Limit::Count);
-            let mut outcome = run_sweep(root, limit, args, started);
-            finish(&mut outcome, started)?;
+            let mut outcome = run_sweep(root, limit, args, started, &mut console);
+            finish(&mut outcome, started, console)?;
             Ok(outcome)
         }
     }
 }
 
 /// Stamp the wall clock, write the artifacts and print the failure blocks.
-fn finish(outcome: &mut Outcome, started: Instant) -> Result<()> {
+fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Result<()> {
     outcome.wall_clock = started.elapsed();
     // Failure artifacts are *always* required (ADR-0006 "Upload both artifacts regardless of
     // success"), so they are written before any failure block is printed.
-    write_artifacts(outcome).wrap_err("writing DST artifacts")?;
+    if console.log.is_some() {
+        for line in tail_lines(outcome) {
+            console.mirror(&line);
+        }
+        write_summary(outcome).wrap_err("writing DST artifacts")?;
+    } else {
+        write_artifacts(outcome).wrap_err("writing DST artifacts")?;
+    }
     if outcome.failures.is_empty() {
         println!("{}", success_line(outcome));
     } else {
@@ -319,29 +381,53 @@ struct SeedAnswer {
     result: Result<(RunReport, Vec<TwinMismatch>), String>,
 }
 
+/// Run one seed, its twin check when `twin`. A harness that cannot be composed, or that panics, is
+/// an `Err` naming what happened; the seed's reproduce line is the failure record's.
 fn execute_seed(
     seed: RootSeed,
     only: Option<Invariant>,
     twin: bool,
 ) -> Result<(RunReport, Vec<TwinMismatch>), String> {
+    std::panic::catch_unwind(|| run_seed(seed, only, twin)).unwrap_or_else(|payload| {
+        let detail = payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a non-text panic payload".to_owned());
+        Err(format!("DST harness panicked: {detail}"))
+    })
+}
+
+fn run_seed(
+    seed: RootSeed,
+    only: Option<Invariant>,
+    twin: bool,
+) -> Result<(RunReport, Vec<TwinMismatch>), String> {
+    let compose =
+        |err: overdrive_sim::harness::HarnessError| format!("DST harness failed to compose: {err}");
     let harness = only.map_or_else(Harness::new, |inv| Harness::new().only(inv));
     if twin {
-        let TwinnedReport { report, mismatches } =
-            harness.run_twinned(seed).map_err(|err| err.to_string())?;
+        let TwinnedReport { report, mismatches } = harness.run_twinned(seed).map_err(compose)?;
         Ok((report, mismatches))
     } else {
-        Ok((harness.run(seed).map_err(|err| err.to_string())?, Vec::new()))
+        Ok((harness.run(seed).map_err(compose)?, Vec::new()))
     }
 }
 
 /// Run `seed` with its twin check and print its result lines.
-fn run_single(seed: RootSeed, only: Option<Invariant>, started: Instant) -> Outcome {
+fn run_single(
+    seed: RootSeed,
+    only: Option<Invariant>,
+    started: Instant,
+    console: &mut Console,
+) -> Outcome {
     let answer = SeedAnswer { index: 0, seed, result: execute_seed(seed, only, true) };
-    let (run, failures) = absorb(answer);
+    let (run, failures) = absorb(answer, console);
     let runs: Vec<SeedRun> = run.into_iter().collect();
     let failures = runs.iter().flat_map(|run| run.failures.clone()).chain(failures).collect();
     Outcome {
         mode: Mode::Single(seed),
+        seeds_run: 1,
         runs,
         failures,
         distinct_traces: None,
@@ -350,23 +436,23 @@ fn run_single(seed: RootSeed, only: Option<Invariant>, started: Instant) -> Outc
 }
 
 /// Turn a worker's answer into a seed run (printing its lines) or a harness failure.
-fn absorb(answer: SeedAnswer) -> (Option<SeedRun>, Vec<FailureRecord>) {
+fn absorb(answer: SeedAnswer, console: &mut Console) -> (Option<SeedRun>, Vec<FailureRecord>) {
     match answer.result {
         Ok((report, mismatches)) => {
             let run = SeedRun::new(answer.seed, report, &mismatches);
             for line in seed_lines(&run) {
-                println!("{line}");
+                console.line(&line);
             }
             (Some(run), Vec::new())
         }
-        Err(err) => {
+        Err(cause) => {
             let failure = FailureRecord {
                 kind: FailureKind::Harness,
                 seed: answer.seed,
                 invariant: None,
                 tick: 0,
                 host: "none".to_owned(),
-                cause: format!("DST harness failed to compose: {err}"),
+                cause,
                 reproduce: reproduce_seed(answer.seed, None),
             };
             (None, vec![failure])
@@ -374,16 +460,77 @@ fn absorb(answer: SeedAnswer) -> (Option<SeedRun>, Vec<FailureRecord>) {
     }
 }
 
+/// What a sweep keeps of the seeds it ran: counts, failures, the digests the sensitivity gate
+/// needs and the few runs the summary reads, never every seed's report.
+#[derive(Default)]
+struct SweepLedger {
+    seeds_run: usize,
+    first: Option<(u64, SeedRun)>,
+    earliest_failing: BTreeMap<String, (u64, SeedRun)>,
+    run_failures: Vec<(u64, FailureRecord)>,
+    harness_failures: Vec<(u64, FailureRecord)>,
+    digests: DigestLedger,
+}
+
+impl SweepLedger {
+    fn record(&mut self, index: u64, run: Option<SeedRun>, harness_failures: Vec<FailureRecord>) {
+        self.seeds_run += 1;
+        self.harness_failures.extend(harness_failures.into_iter().map(|failure| (index, failure)));
+        let Some(run) = run else { return };
+        self.digests.record(&run);
+        self.run_failures.extend(run.failures.iter().cloned().map(|failure| (index, failure)));
+        for result in run.report.invariants.iter().filter(|r| r.status == InvariantStatus::Fail) {
+            let earlier =
+                self.earliest_failing.get(&result.name).is_some_and(|(seen, _)| *seen <= index);
+            if !earlier {
+                self.earliest_failing.insert(result.name.clone(), (index, run.clone()));
+            }
+        }
+        if self.first.as_ref().is_none_or(|(seen, _)| index < *seen) {
+            self.first = Some((index, run));
+        }
+    }
+
+    fn into_outcome(mut self, root: RootSeed, started: Instant) -> Outcome {
+        let (distinct, insensitive) = self.digests.gate(root);
+        let mut retained: BTreeMap<u64, SeedRun> = self.earliest_failing.into_values().collect();
+        retained.extend(self.first);
+        self.run_failures.sort_by_key(|(index, _)| *index);
+        self.harness_failures.sort_by_key(|(index, _)| *index);
+        let failures = self
+            .run_failures
+            .into_iter()
+            .chain(self.harness_failures)
+            .map(|(_, failure)| failure)
+            .chain(insensitive)
+            .collect();
+        Outcome {
+            mode: Mode::Sweep(root),
+            seeds_run: self.seeds_run,
+            runs: retained.into_values().collect(),
+            failures,
+            distinct_traces: Some(distinct),
+            wall_clock: started.elapsed(),
+        }
+    }
+}
+
 /// Run a sweep of fresh seeds `RootSeed::sweep_seed(root, i)` on `--jobs` workers, each seed on
 /// its own runtime, then apply the sensitivity gate.
-fn run_sweep(root: RootSeed, limit: Limit, args: &Args, started: Instant) -> Outcome {
+fn run_sweep(
+    root: RootSeed,
+    limit: Limit,
+    args: &Args,
+    started: Instant,
+    console: &mut Console,
+) -> Outcome {
     let jobs = args.jobs.map_or_else(
         || std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
         |jobs| usize::try_from(jobs).unwrap_or(usize::MAX),
     );
     let next = AtomicU64::new(0);
     let (sender, receiver) = mpsc::channel::<SeedAnswer>();
-    let mut answers: Vec<(u64, Option<SeedRun>, Vec<FailureRecord>)> = Vec::new();
+    let mut ledger = SweepLedger::default();
 
     std::thread::scope(|scope| {
         for _ in 0..jobs {
@@ -410,64 +557,77 @@ fn run_sweep(root: RootSeed, limit: Limit, args: &Args, started: Instant) -> Out
         drop(sender);
         for answer in receiver {
             let index = answer.index;
-            let (run, failures) = absorb(answer);
-            answers.push((index, run, failures));
+            let (run, failures) = absorb(answer, console);
+            ledger.record(index, run, failures);
         }
     });
 
-    answers.sort_by_key(|(index, ..)| *index);
-    let mut runs = Vec::with_capacity(answers.len());
-    let mut failures = Vec::new();
-    for (_, run, harness_failures) in answers {
-        failures.extend(harness_failures);
-        runs.extend(run);
+    ledger.into_outcome(root, started)
+}
+
+/// One scenario's semantic digests over the fresh seeds, kept as the count and the distinct set.
+struct ScenarioDigests {
+    seeds: usize,
+    distinct: BTreeSet<TraceDigest>,
+    host: String,
+}
+
+/// Semantic digests per scenario over the fresh seeds, for the sensitivity gate.
+#[derive(Default)]
+struct DigestLedger {
+    scenarios: BTreeMap<String, ScenarioDigests>,
+}
+
+impl DigestLedger {
+    fn record(&mut self, run: &SeedRun) {
+        for result in &run.report.invariants {
+            let seen = self.scenarios.entry(result.name.clone()).or_insert_with(|| {
+                ScenarioDigests { seeds: 0, distinct: BTreeSet::new(), host: result.host.clone() }
+            });
+            seen.seeds += 1;
+            seen.distinct.insert(result.semantic_digest);
+        }
     }
-    let (distinct, insensitive) = sensitivity_gate(root, &runs);
-    failures.splice(0..0, runs.iter().flat_map(|run| run.failures.clone()));
-    failures.extend(insensitive);
-    Outcome {
-        mode: Mode::Sweep(root),
-        runs,
-        failures,
-        distinct_traces: Some(distinct),
-        wall_clock: started.elapsed(),
+
+    /// Distinct semantic digests per scenario, and a failure for every scenario that saw one
+    /// digest over enough seeds.
+    fn gate(&self, root: RootSeed) -> (BTreeMap<String, usize>, Vec<FailureRecord>) {
+        let mut distinct = BTreeMap::new();
+        let mut failures = Vec::new();
+        for (name, seen) in &self.scenarios {
+            distinct.insert(name.clone(), seen.distinct.len());
+            if sensitivity(&seen.digests_for_gate()) != Sensitivity::Insensitive {
+                continue;
+            }
+            failures.push(FailureRecord {
+                kind: FailureKind::Insensitive,
+                seed: root,
+                invariant: Some(name.clone()),
+                tick: 0,
+                host: seen.host.clone(),
+                cause: format!(
+                    "insensitive: {n} seeds produced one semantic trace digest; no seed changes \
+                     what this scenario does",
+                    n = seen.seeds
+                ),
+                reproduce: format!("cargo dst --seeds 32 --only {name}"),
+            });
+        }
+        (distinct, failures)
     }
 }
 
-/// Distinct semantic digests per scenario over the fresh seeds, and a failure for every scenario
-/// that saw one digest over enough seeds.
-fn sensitivity_gate(
-    root: RootSeed,
-    runs: &[SeedRun],
-) -> (BTreeMap<String, usize>, Vec<FailureRecord>) {
-    let mut digests: BTreeMap<&str, Vec<TraceDigest>> = BTreeMap::new();
-    let mut hosts: BTreeMap<&str, &str> = BTreeMap::new();
-    for result in runs.iter().flat_map(|run| &run.report.invariants) {
-        digests.entry(&result.name).or_default().push(result.semantic_digest);
-        hosts.entry(&result.name).or_insert(&result.host);
-    }
-    let mut distinct = BTreeMap::new();
-    let mut failures = Vec::new();
-    for (name, seen) in digests {
-        distinct.insert(name.to_owned(), seen.iter().collect::<BTreeSet<_>>().len());
-        if sensitivity(&seen) != Sensitivity::Insensitive {
-            continue;
+impl ScenarioDigests {
+    /// A digest list with this scenario's verdict under `sensitivity`: the distinct set, padded
+    /// with repeats to `SENSITIVITY_MIN_SEEDS` (or to the seed count, when fewer).
+    fn digests_for_gate(&self) -> Vec<TraceDigest> {
+        let mut digests: Vec<TraceDigest> = self.distinct.iter().copied().collect();
+        let wanted = self.seeds.min(SENSITIVITY_MIN_SEEDS).max(digests.len());
+        if let Some(first) = digests.first().copied() {
+            digests.resize(wanted, first);
         }
-        failures.push(FailureRecord {
-            kind: FailureKind::Insensitive,
-            seed: root,
-            invariant: Some(name.to_owned()),
-            tick: 0,
-            host: hosts.get(name).copied().unwrap_or("none").to_owned(),
-            cause: format!(
-                "insensitive: {n} seeds produced one semantic trace digest; no seed changes what \
-                 this scenario does",
-                n = seen.len()
-            ),
-            reproduce: format!("cargo dst --seeds 32 --only {name}"),
-        });
+        digests
     }
-    (distinct, failures)
 }
 
 /// Generate a fresh seed from OS entropy. The `dst` binary is a
@@ -505,7 +665,7 @@ fn success_line(outcome: &Outcome) -> String {
         }
         Mode::Sweep(root) => format!(
             "dst: {seeds} seeds x {n} scenarios passed in {ms} ms (sweep root seed={root})",
-            seeds = outcome.seeds_run(),
+            seeds = outcome.seeds_run,
             n = scenario_count(outcome),
         ),
     }
@@ -637,8 +797,31 @@ fn invariant_entries(outcome: &Outcome) -> Vec<InvariantEntry> {
         .collect()
 }
 
-/// The `output.log` mirror of stdout: the seed line, every seed's result lines in index order,
-/// and either the success line or the failures.
+/// The closing lines of the log: the success line, or one `FAILED` line per failure.
+fn tail_lines(outcome: &Outcome) -> Vec<String> {
+    if outcome.failures.is_empty() {
+        return vec![success_line(outcome)];
+    }
+    outcome
+        .failures
+        .iter()
+        .map(|failure| {
+            format!(
+                "FAILED: kind={kind} seed={seed} invariant={invariant} tick={tick} host={host} \
+                 cause={cause}",
+                kind = failure.kind.as_str(),
+                seed = failure.seed,
+                invariant = failure.invariant.as_deref().unwrap_or("-"),
+                tick = failure.tick,
+                host = failure.host,
+                cause = failure.cause,
+            )
+        })
+        .collect()
+}
+
+/// The `output.log` mirror of stdout for a run that did not stream it: the seed line, the seed's
+/// result lines and the closing lines.
 fn log_text(outcome: &Outcome) -> String {
     use std::fmt::Write as _;
 
@@ -647,36 +830,25 @@ fn log_text(outcome: &Outcome) -> String {
         Mode::Single(seed) => writeln!(log, "seed: {seed}").ok(),
         Mode::Sweep(root) => writeln!(log, "sweep root seed: {root}").ok(),
     };
-    for line in outcome.runs.iter().flat_map(seed_lines) {
+    for line in outcome.runs.iter().flat_map(seed_lines).chain(tail_lines(outcome)) {
         writeln!(log, "{line}").ok();
-    }
-    if outcome.failures.is_empty() {
-        writeln!(log, "{}", success_line(outcome)).ok();
-    }
-    for failure in &outcome.failures {
-        writeln!(
-            log,
-            "FAILED: kind={kind} seed={seed} invariant={invariant} tick={tick} host={host} \
-             cause={cause}",
-            kind = failure.kind.as_str(),
-            seed = failure.seed,
-            invariant = failure.invariant.as_deref().unwrap_or("-"),
-            tick = failure.tick,
-            host = failure.host,
-            cause = failure.cause,
-        )
-        .ok();
     }
     log
 }
 
+/// Write `output.log` and `summary.json`.
 fn write_artifacts(outcome: &Outcome) -> Result<()> {
     let dir = dst_artifact_dir();
     std::fs::create_dir_all(&dir).wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
-
-    let log_path = dir.join("output.log");
+    let log_path = dir.join(LOG_FILE);
     std::fs::write(&log_path, log_text(outcome))
         .wrap_err_with(|| format!("write {}", log_path.display()))?;
+    write_summary(outcome)
+}
+
+fn write_summary(outcome: &Outcome) -> Result<()> {
+    let dir = dst_artifact_dir();
+    std::fs::create_dir_all(&dir).wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
 
     let first_failure = outcome.failures.first();
     let (seed, sweep_root_seed) = match outcome.mode {
@@ -703,7 +875,7 @@ fn write_artifacts(outcome: &Outcome) -> Result<()> {
             .collect(),
         wall_clock_ms: outcome.wall_clock.as_millis(),
         sweep_root_seed,
-        seeds_run: outcome.seeds_run(),
+        seeds_run: outcome.seeds_run,
         scenarios: outcome.distinct_traces.as_ref().map(|distinct| {
             distinct
                 .iter()
@@ -751,13 +923,6 @@ fn toolchain() -> String {
     )
 }
 
-/// Guard against the status enum's kebab-case serialisation silently
-/// drifting — `InvariantStatus::Pass.as_str()` MUST stay "pass".
-#[allow(dead_code)]
-const fn _status_enum_used() -> InvariantStatus {
-    InvariantStatus::Pass
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -772,6 +937,7 @@ mod tests {
         let failures = run.failures.clone();
         Outcome {
             mode: Mode::Single(seed),
+            seeds_run: 1,
             runs: vec![run],
             failures,
             distinct_traces: None,
@@ -823,6 +989,14 @@ mod tests {
         TraceDigest::from_str(&format!("{byte:02x}").repeat(32)).expect("64 lowercase hex")
     }
 
+    fn gate_of(root: RootSeed, runs: &[SeedRun]) -> (BTreeMap<String, usize>, Vec<FailureRecord>) {
+        let mut ledger = DigestLedger::default();
+        for run in runs {
+            ledger.record(run);
+        }
+        ledger.gate(root)
+    }
+
     fn report_of(seed: RootSeed, invariants: Vec<InvariantResult>) -> RunReport {
         RunReport { seed, invariants, wall_clock: Duration::ZERO, failures: Vec::new() }
     }
@@ -850,6 +1024,7 @@ mod tests {
 
         let outcome = Outcome {
             mode: Mode::Single(seed),
+            seeds_run: 1,
             failures: run.failures.clone(),
             runs: vec![run],
             distinct_traces: None,
@@ -869,7 +1044,7 @@ mod tests {
             })
             .collect();
 
-        let (distinct, failures) = sensitivity_gate(root, &runs);
+        let (distinct, failures) = gate_of(root, &runs);
 
         assert_eq!(distinct.get("scenario-a"), Some(&1));
         assert_eq!(failures.len(), 1);
@@ -883,6 +1058,7 @@ mod tests {
 
         let outcome = Outcome {
             mode: Mode::Sweep(root),
+            seeds_run: runs.len(),
             runs,
             failures,
             distinct_traces: Some(distinct),
@@ -901,7 +1077,7 @@ mod tests {
                 SeedRun::new(seed, report, &[])
             })
             .collect();
-        let (distinct, failures) = sensitivity_gate(root, &runs);
+        let (distinct, failures) = gate_of(root, &runs);
         assert_eq!(distinct.get("scenario-a"), Some(&32));
         assert!(failures.is_empty());
     }

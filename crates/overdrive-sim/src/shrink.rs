@@ -6,6 +6,7 @@
 /// Shrink `rows` by greedy removal: for each row in order try the list without it; keep the
 /// removal if `still_fails` says the failure remains; repeat until a full pass removes
 /// nothing. A row for which `removable` is false (the `heal` row) is never tried.
+#[allow(dead_code, reason = "RED scaffold for ADR-0399; its caller lands with the shrink step")]
 pub fn shrink_rows<R: Clone>(
     rows: &[R],
     removable: impl Fn(&R) -> bool,

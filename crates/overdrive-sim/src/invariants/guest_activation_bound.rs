@@ -100,7 +100,7 @@ mod tests {
         state: overdrive_control_plane::AppState,
         clock: Arc<SimClock>,
         owner: Arc<SimSharedGuestNetworkOwner>,
-        driver: Arc<SimDriver>,
+        _driver: Arc<SimDriver>,
         _wiring: GuestNetworkExecWiring,
         _tmp: TempDir,
     }
@@ -175,7 +175,7 @@ mod tests {
                 pool,
                 false,
             );
-            Self { state, clock, owner, driver, _wiring: wiring, _tmp: tmp }
+            Self { state, clock, owner, _driver: driver, _wiring: wiring, _tmp: tmp }
         }
 
         fn start(name: &str) -> (AllocationId, Action) {

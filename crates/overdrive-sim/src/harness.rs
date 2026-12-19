@@ -358,43 +358,23 @@ impl Harness {
             Body::Hydrator(plan) => run_plan::<HydratorScenario>(plan),
             Body::Exit(plan) => run_plan::<ExitEventScenario>(plan),
             Body::Terminal(plan) => run_plan::<TerminalContentionScenario>(plan),
-            Body::Gc(plan) => match plan.invariant {
-                Invariant::WorkloadGcResubmitCreatesFresh => {
-                    run_plan::<WorkloadGcResubmitScenario>(plan)
-                }
-                _ => run_plan::<WorkloadGcOrphanScenario>(plan),
-            },
+            Body::GcOrphan(plan) => run_plan::<WorkloadGcOrphanScenario>(plan),
+            Body::GcResubmit(plan) => run_plan::<WorkloadGcResubmitScenario>(plan),
             Body::Svid(plan) => run_plan::<SvidRunningSetScenario>(plan),
             Body::Vm(plan) => run_plan::<VmReclamationScenario>(plan),
             Body::View(plan) => run_plan::<WriteThroughOrdering>(plan),
-            Body::Gateway(plan) => match plan.invariant {
-                Invariant::GatewayApplicationShutdownConverges => {
-                    run_plan::<GatewayShutdownScenario>(plan)
-                }
-                _ => run_plan::<GatewayLifecycleScenario>(plan),
-            },
-            Body::Volume(plan) => match plan.invariant {
-                Invariant::VolumeSingleWriter => run_plan::<VolumeSingleWriterScenario>(plan),
-                Invariant::VolumeDataSurvivesRestart => {
-                    run_plan::<VolumeDataSurvivesScenario>(plan)
-                }
-                _ => run_plan::<VolumeNoDrainScenario>(plan),
-            },
-            Body::Workflow(plan) => match plan.invariant {
-                Invariant::WorkflowJournalWriteOrdering => {
-                    run_plan::<WorkflowScenario<JournalWriteOrdering>>(plan)
-                }
-                Invariant::WorkflowExactlyOnceEffectOnResume => {
-                    run_plan::<WorkflowScenario<ExactlyOnceOnResume>>(plan)
-                }
-                _ => run_plan::<WorkflowScenario<ReplayEquivalence>>(plan),
-            },
-            Body::WorkflowLanding(plan) => match plan.invariant {
-                Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
-                    run_plan::<WorkflowScenario<PerStepPolicy>>(plan)
-                }
-                _ => run_plan::<WorkflowScenario<BudgetExhaustion>>(plan),
-            },
+            Body::GatewayLifecycle(plan) => run_plan::<GatewayLifecycleScenario>(plan),
+            Body::GatewayShutdown(plan) => run_plan::<GatewayShutdownScenario>(plan),
+            Body::VolumeSingleWriter(plan) => run_plan::<VolumeSingleWriterScenario>(plan),
+            Body::VolumeDataSurvives(plan) => run_plan::<VolumeDataSurvivesScenario>(plan),
+            Body::VolumeNoDrain(plan) => run_plan::<VolumeNoDrainScenario>(plan),
+            Body::WorkflowReplay(plan) => run_plan::<WorkflowScenario<ReplayEquivalence>>(plan),
+            Body::WorkflowJournal(plan) => run_plan::<WorkflowScenario<JournalWriteOrdering>>(plan),
+            Body::WorkflowExactlyOnce(plan) => {
+                run_plan::<WorkflowScenario<ExactlyOnceOnResume>>(plan)
+            }
+            Body::WorkflowBudget(plan) => run_plan::<WorkflowScenario<BudgetExhaustion>>(plan),
+            Body::WorkflowPerStep(plan) => run_plan::<WorkflowScenario<PerStepPolicy>>(plan),
         }
     }
 }

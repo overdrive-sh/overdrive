@@ -318,16 +318,10 @@ fn running_set_identity_invariant_fails_on_broken_hold_or_drop() {
     // SAME churn through the evaluator's driving port with each defect injected
     // and assert the relation is violated (Err) — falsifiability the green run
     // alone does not prove.
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime builds for the teeth drive");
-
     // 2a — a broken IssueSvid (mints but never holds): a Running alloc reads
     // `¬held` forever. The invariant MUST catch the unsatisfied
     // `running ∧ ¬held` relation.
-    let drops_hold =
-        rt.block_on(drive_churn_with_executor_defect(Some(ExecutorDefect::DropsTheHold)));
+    let drops_hold = drive_churn_with_executor_defect(Some(ExecutorDefect::DropsTheHold));
     assert!(
         drops_hold.is_err(),
         "TEETH: a broken IssueSvid that drops the hold MUST fail the held-vs-running relation \
@@ -341,8 +335,7 @@ fn running_set_identity_invariant_fails_on_broken_hold_or_drop() {
     // 2b — a broken DropSvid (never drops on stop): a Stopped alloc's held leaf
     // key stays reachable. The invariant MUST catch the leaked
     // `¬running ∧ held` relation (O2/K2 — leak resistance on stop).
-    let fails_drop =
-        rt.block_on(drive_churn_with_executor_defect(Some(ExecutorDefect::FailsToDropOnStop)));
+    let fails_drop = drive_churn_with_executor_defect(Some(ExecutorDefect::FailsToDropOnStop));
     assert!(
         fails_drop.is_err(),
         "TEETH: a broken DropSvid that fails to drop on stop MUST fail the held-vs-running \
@@ -356,7 +349,7 @@ fn running_set_identity_invariant_fails_on_broken_hold_or_drop() {
 
     // 2c — sanity: the SAME churn with NO defect converges cleanly (the teeth
     // failures above are caused by the defect, not by a flaky harness).
-    let healthy = rt.block_on(drive_churn_with_executor_defect(None));
+    let healthy = drive_churn_with_executor_defect(None);
     assert!(
         healthy.is_ok(),
         "the undefective churn must converge — the teeth failures must be caused by the defect, \
