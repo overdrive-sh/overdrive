@@ -17,6 +17,7 @@
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
+use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -38,13 +39,16 @@ use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{DriverInput, JobSpecInput, ResourcesInput};
 use overdrive_core::api::submit::{ListenerInput, ServiceSpecInput, SubmitSpecInput};
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
-use overdrive_core::reconcilers::{Action, TickContext};
+use overdrive_core::reconcilers::{Action, TargetResource, TickContext};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{Driver, DriverType};
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore,
 };
 use overdrive_core::transition_reason::StoppedBy;
+use overdrive_reconcilers::{
+    AnyReconciler, RESTART_BACKOFF_CEILING, WorkloadLifecycle, WorkloadLifecycleView,
+};
 use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::driver::SimDriver;
 use overdrive_sim::adapters::observation_store::SimObservationStore;
@@ -89,6 +93,14 @@ fn payments_spec() -> JobSpecInput {
 fn build_app_state(tmp: &TempDir, clock: Arc<dyn Clock>) -> AppState {
     let runtime =
         ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    build_app_state_with_runtime(tmp, clock, runtime)
+}
+
+fn build_app_state_with_runtime(
+    tmp: &TempDir,
+    clock: Arc<dyn Clock>,
+    runtime: ReconcilerRuntime,
+) -> AppState {
     let store_path = tmp.path().join("intent.redb");
     let store = Arc::new(LocalIntentStore::open(&store_path).expect("LocalIntentStore::open"));
     let obs: Arc<dyn ObservationStore> = Arc::new(SimObservationStore::single_peer(sample_node()));
@@ -1155,18 +1167,11 @@ async fn s_cp_12_pre_subscribe_terminal_does_not_hang_until_cap() {
 // ===========================================================================
 // Regression — AttemptFailed exit code comes from WorkloadCrashedImmediately
 //
-// Root cause: workload_event_from_lifecycle's AllocStateWire::Failed arm
-// called parse_exit_code_from_detail(event.detail.as_deref()), which was
-// written for the old "exit_code=137" string format in
-// DriverInternalError.detail. After the exit observer was refactored to
-// emit TransitionReason::WorkloadCrashedImmediately { exit_code, .. }, the
-// detail field is None — so parse_exit_code_from_detail(None) always falls
-// through to `return 1` and every AttemptFailed event carries exit code 1
-// regardless of what the workload actually returned.
-//
-// RED: fails against current code (detail: None → exit_code always 1).
-// GREEN: passes after workload_event_from_lifecycle reads exit_code from
-//        event.reason instead.
+// The Job stream's `attempt_failed` line reports the exit code carried by
+// `TransitionReason::WorkloadCrashedImmediately { exit_code, .. }`. The
+// lifecycle event's `detail` is `None` for that reason, so a projection that
+// parsed the code out of `detail` would report exit code 1 for every crash
+// regardless of what the workload returned.
 // ===========================================================================
 
 #[tokio::test]
@@ -1345,6 +1350,137 @@ async fn a_job_crash_streams_attempt_failed_that_will_not_restart() {
         attempt_failed["data"]["next_attempt_delay"].is_null(),
         "no next attempt, so no delay; got {attempt_failed}"
     );
+}
+
+/// Stream one Job crash of `payments-v0` through the production submit stream
+/// after seeding the workload-lifecycle view's `restart_counts` entry for the
+/// crashed allocation, and return the streamed `attempt_failed` line.
+async fn stream_job_crash_with_restart_count(restart_count: u32, exit_code: i32) -> Value {
+    let tmp = TempDir::new().expect("tmpdir");
+    let sim_clock = Arc::new(SimClock::new());
+    let mut runtime =
+        ReconcilerRuntime::new_with_redb_view_store_for_test(tmp.path()).expect("runtime");
+    runtime
+        .register(AnyReconciler::WorkloadLifecycle(WorkloadLifecycle::canonical()))
+        .await
+        .expect("register workload-lifecycle");
+    let mut state = build_app_state_with_runtime(&tmp, sim_clock.clone(), runtime);
+    state.streaming_cap = Duration::from_secs(60);
+    let router = build_router(state.clone());
+
+    let alloc_id = AllocationId::from_str("alloc-payments-0").expect("alloc id");
+    let workload_id = WorkloadId::from_str("payments-v0").expect("job id");
+    let target = TargetResource::new("workload/payments-v0").expect("target");
+    state.runtime.seed_workload_lifecycle_view_for_test(
+        &target,
+        WorkloadLifecycleView {
+            restart_counts: BTreeMap::from([(alloc_id.clone(), restart_count)]),
+            ..Default::default()
+        },
+    );
+
+    let request_task = tokio::spawn(async move {
+        let response = router
+            .oneshot(build_submit_request_with_kind(
+                &payments_spec(),
+                "application/x-ndjson",
+                Some("job"),
+            ))
+            .await
+            .expect("router oneshot");
+        assert_eq!(response.status(), StatusCode::OK);
+        body_ndjson_lines(response.into_body()).await
+    });
+
+    for _ in 0..100 {
+        if state.lifecycle_events.receiver_count() >= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // The crashed allocation's row, as the exit observer records it.
+    write_row(
+        state.obs.as_ref(),
+        &alloc_id,
+        &workload_id,
+        AllocState::Failed,
+        2,
+        Some(TransitionReason::WorkloadCrashedImmediately {
+            exit_code: Some(exit_code),
+            signal: None,
+            stderr_tail: None,
+        }),
+    )
+    .await;
+    let mut failed_event = make_lifecycle_event(
+        alloc_id,
+        workload_id,
+        AllocStateWire::Running,
+        AllocStateWire::Failed,
+        TransitionReason::WorkloadCrashedImmediately {
+            exit_code: Some(exit_code),
+            signal: None,
+            stderr_tail: None,
+        },
+    );
+    failed_event.terminal = None;
+    emit_lifecycle(&state, failed_event);
+
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    sim_clock.tick(Duration::from_secs(61));
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+
+    let lines = tokio::time::timeout(Duration::from_secs(5), request_task)
+        .await
+        .expect("request finishes within 5s")
+        .expect("task ok");
+    lines
+        .into_iter()
+        .find(|l| l["kind"] == "attempt_failed")
+        .expect("expected an attempt_failed line in the stream")
+}
+
+/// CONTRACT_SHAPE: pure-function.
+#[tokio::test]
+async fn a_job_crash_on_its_first_attempt_streams_attempt_one_that_will_not_restart() {
+    let line = stream_job_crash_with_restart_count(0, 42).await;
+    assert_eq!(line["data"]["attempt_index"], 1, "first attempt; got {line}");
+    assert_eq!(
+        line["data"]["will_restart"], false,
+        "a Job crash is finalized (GH #324); got {line}"
+    );
+    assert_eq!(line["data"]["exit_code"], 42, "got {line}");
+    assert!(line["data"]["next_attempt_delay"].is_null(), "no next attempt, no delay; got {line}");
+}
+
+/// CONTRACT_SHAPE: pure-function.
+#[tokio::test]
+async fn a_job_crash_mid_budget_streams_the_attempt_index_from_the_restart_count() {
+    let line = stream_job_crash_with_restart_count(3, 1).await;
+    assert_eq!(line["data"]["attempt_index"], 4, "restart_counts=3 is attempt 4; got {line}");
+    assert_eq!(
+        line["data"]["will_restart"], false,
+        "a Job crash is never placed again, below the ceiling too; got {line}"
+    );
+    assert!(line["data"]["next_attempt_delay"].is_null(), "no next attempt, no delay; got {line}");
+}
+
+/// CONTRACT_SHAPE: pure-function.
+#[tokio::test]
+async fn a_job_crash_at_the_restart_ceiling_streams_an_attempt_that_will_not_restart() {
+    let line = stream_job_crash_with_restart_count(RESTART_BACKOFF_CEILING, 1).await;
+    assert_eq!(
+        line["data"]["attempt_index"],
+        RESTART_BACKOFF_CEILING + 1,
+        "at the ceiling the index is CEILING + 1; got {line}"
+    );
+    assert_eq!(line["data"]["will_restart"], false, "got {line}");
+    assert!(line["data"]["next_attempt_delay"].is_null(), "no next attempt, no delay; got {line}");
 }
 
 /// Regression: on the `Unchanged` idempotency path the handler used to

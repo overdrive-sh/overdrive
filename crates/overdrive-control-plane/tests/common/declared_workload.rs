@@ -58,3 +58,16 @@ pub async fn declare_service<S: IntentStore + ?Sized>(store: &S, id: &str) {
     .expect("valid service spec");
     declare_workload(store, &WorkloadIntent::Service(service)).await;
 }
+
+/// A declared head whose floor owns every attempt index: the head a stream or
+/// reader scopes allocation rows by when the fixture seeds rows below the
+/// submit handler without declaring the workload.
+pub fn floor_zero_head() -> overdrive_core::aggregate::lineage::WorkloadHead {
+    use overdrive_core::aggregate::lineage::{AllocFloor, LifecyclePhase, WorkloadHead};
+    WorkloadHead {
+        generation: 1,
+        revision: overdrive_core::id::ContentHash::of(b"floor-zero"),
+        phase: LifecyclePhase::Declared,
+        alloc_floor: AllocFloor::ZERO,
+    }
+}

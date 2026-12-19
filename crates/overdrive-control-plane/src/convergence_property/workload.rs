@@ -3,7 +3,8 @@
 //! From an arbitrary starting `(intent, allocation row, View)` and up to one
 //! dropped dataplane-side effect (the driver rejecting the first start), the
 //! workload reaches the desired replica count of Running allocations within
-//! [`ROUNDS`] rounds (or none, after withdrawal), and further rounds change no
+//! [`ROUNDS`] rounds (or none, after withdrawal: a declared workload the
+//! operator stopped, never a body-absent one), and further rounds change no
 //! allocation row. The View generator includes `View::default()` (the
 //! forgotten View) and seeded retry memory (attempts, a failure seen just now
 //! or long ago) over the current allocation.
@@ -33,7 +34,9 @@ const ALLOC: &str = "alloc-payments-0";
 
 #[derive(Debug, Clone, Copy)]
 struct World {
-    /// The workload is wanted (otherwise the operator withdrew it with a stop).
+    /// The workload is wanted. Otherwise the operator withdrew it: the workload
+    /// is declared and then stopped (the stop marker is written under a
+    /// declared head), never body-absent or headless.
     intent: bool,
     /// The allocation row the node left.
     row: Row,

@@ -40,7 +40,9 @@ mod integration {
     mod node_config_loader;
 
     // Declares a workload as the submit handler does, for fixtures that seed
-    // allocation rows below it.
+    // allocation rows below it. The file is shared with the acceptance binary,
+    // which uses `floor_zero_head` and `declare_service`; this binary uses
+    // neither, and an unused-item allowance can only be placed on the mount.
     #[allow(dead_code)]
     #[path = "../common/declared_workload.rs"]
     pub mod declared_workload;

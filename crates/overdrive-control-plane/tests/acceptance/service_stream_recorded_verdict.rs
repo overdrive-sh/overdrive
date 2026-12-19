@@ -82,17 +82,6 @@ fn poll_once(stream: &mut Lines) -> Polled {
     }
 }
 
-/// A declared head whose floor owns every attempt index.
-fn floor_zero_head() -> overdrive_core::aggregate::lineage::WorkloadHead {
-    use overdrive_core::aggregate::lineage::{AllocFloor, LifecyclePhase, WorkloadHead};
-    WorkloadHead {
-        generation: 1,
-        revision: overdrive_core::id::ContentHash::of(b"floor-zero"),
-        phase: LifecyclePhase::Declared,
-        alloc_floor: AllocFloor::ZERO,
-    }
-}
-
 /// Open the stream for `workload` and consume its `Accepted` line (the subscribe
 /// point: the stream has not yet subscribed or read).
 async fn open(node: &Node, workload: &str, deadline: Duration) -> Lines {
@@ -104,7 +93,7 @@ async fn open(node: &Node, workload: &str, deadline: Duration) -> Lines {
     let mut stream: Lines = Box::pin(build_service_stream(
         node.state.clone(),
         WorkloadId::new(workload).expect("workload id"),
-        floor_zero_head(),
+        crate::acceptance::declared_workload::floor_zero_head(),
         accepted,
         deadline,
     ));

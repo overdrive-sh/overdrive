@@ -36,15 +36,9 @@ use std::time::Duration;
 use overdrive_control_plane::identity_mgr::IdentityMgr;
 use overdrive_control_plane::reconciler_runtime::{ReconcilerRuntime, run_convergence_tick};
 use overdrive_control_plane::{AppState, noop_heartbeat, svid_lifecycle};
-use overdrive_core::aggregate::{
-    DriverInput, Job, JobSpecInput, ResourcesInput, VmInput, WorkloadIntent,
-};
-use overdrive_core::byte_size::ByteSize;
-use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::eval_broker::Evaluation;
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{Reconciler, ReconcilerName, TargetResource};
-use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::ca::{
     Ca, CaError, IntermediateHandle, RootCaHandle, SvidMaterial, SvidRequest, TrustBundle,
 };
@@ -224,29 +218,6 @@ async fn build_state(
     )
 }
 
-/// Declare the Job `w` as the submit handler does (body, kind, revision, head):
-/// an allocation row only ever exists for a declared workload.
-async fn declare_job(state: &AppState, w: &WorkloadId) {
-    let job = Job::from_submit(JobSpecInput {
-        id: w.to_string(),
-        replicas: 1,
-        resources: ResourcesInput {
-            cpu: CpuQuantity::from_millis(100),
-            memory: ByteSize::new(128 * 1024 * 1024),
-        },
-        driver: DriverInput::Vm(VmInput {
-            volume: None,
-            command: "/bin/sleep".to_owned(),
-            args: vec!["3600".to_owned()],
-            kernel: "/kernel".to_owned(),
-            rootfs: "/rootfs".to_owned(),
-            nested_virtualization: false,
-        }),
-    })
-    .expect("valid job spec");
-    declare_workload(&*state.store, &WorkloadIntent::Job(job)).await;
-}
-
 async fn write_running_alloc(state: &AppState, w: &WorkloadId, a: &AllocationId, counter: u64) {
     let row = AllocStatusRow {
         alloc_id: a.clone(),
@@ -301,7 +272,7 @@ async fn issue_svid_surfaces_bundle_refresh_failure_without_unwinding_hold() {
     // One Running, unheld, no-retry alloc — the first-issue path. The reconciler
     // emits `IssueSvid`; the shim's executor issues + audits + holds successfully,
     // then the D6 bundle refresh calls the failing CA and fails.
-    declare_job(&state, &workload).await;
+    crate::acceptance::declared_workload::declare_job(&*state.store, workload.as_str()).await;
     write_running_alloc(&state, &workload, &alloc, 1).await;
     state.runtime.submit_evaluation(
         Evaluation { reconciler: svid_reconciler_name(), target: target.clone() },
