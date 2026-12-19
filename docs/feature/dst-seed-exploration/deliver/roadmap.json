@@ -416,7 +416,6 @@
             "A plan written by the library and replayed by the binary prints the digest of the seed run.",
             "A replay of an unreadable or unparseable file exits 1 with a schedule-file failure and a reproduce line.",
             "Every corpus entry replays green and its report names the scenario of its directory; a planned entry placed in its directory replays green.",
-            "A replay that fails a scenario check exits 1 and keeps the summary.json fields CI parses (seed, invariant, tick, host, reproduce, failing_invariant, cause).",
             "A sweep replays the corpus first and prints 'corpus: <path> ok|FAILED'."
           ],
           "scenario": "S-replay",
@@ -425,16 +424,15 @@
           "scenario_ids": [
             "a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run",
             "sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_schedule_file_failure",
-            "sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fields_ci_parses",
             "crates/overdrive-sim/tests/acceptance/dst_corpus.rs::every_corpus_entry_replays_green_and_belongs_to_a_catalogue_scenario",
             "crates/overdrive-sim/tests/acceptance/dst_corpus.rs::a_planned_entry_in_its_scenarios_directory_replays_green"
           ],
           "dependencies": ["02-01"],
           "estimate_hours": 6,
           "verification": [
-            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(dst_corpus) | test(a_planned_schedule_replayed) | test(sad_a_replay)'"
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(dst_corpus) | test(a_planned_schedule_replayed) | test(sad_a_replay_of)'"
           ],
-          "implementation_notes": "The failing-check replay test relies on --replay here and the strict reads of 02-01. --replay conflicts with --seed, --seeds, --budget and --only. The corpus always runs in full and never validates a Quint trace in nextest. Promotion is manual; no corpus entry is added by this step.",
+          "implementation_notes": "The replay that fails a scenario check (sad_a_replay_that_fails_a_scenario_check...) is delivered by 03-01: it needs the gossip partition row, which the cluster scenario plans only from 03-01. --replay conflicts with --seed, --seeds, --budget and --only. The corpus always runs in full and never validates a Quint trace in nextest. Promotion is manual; no corpus entry is added by this step.",
           "files_to_modify": [
             "crates/overdrive-sim/src/bin/dst.rs",
             "crates/overdrive-sim/src/harness.rs",
@@ -488,7 +486,8 @@
             "reorder_pending reverses the window on the named link only; a window of one and an empty link change nothing.",
             "A stalled node applies and emits nothing, keeps local writes, and flushes in order on unstall.",
             "After heal_all and a drain every peer holds the LWW merge of every write, for any fault sequence.",
-            "Removing the heal row from a persistent partition fails liveness; removing a loss or reorder row changes the semantic digest."
+            "Removing the heal row from a persistent partition fails liveness; removing a loss or reorder row changes the semantic digest.",
+            "A replay that fails a scenario check exits 1 and keeps the summary.json fields CI parses (seed, invariant, tick, host, reproduce, failing_invariant, cause)."
           ],
           "scenario": "S-gossip",
           "test_file": "crates/overdrive-sim/tests/acceptance/dst_sim_hooks.rs",
@@ -499,12 +498,14 @@
             "a_stalled_node_applies_and_emits_nothing_but_keeps_its_local_writes",
             "after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_every_write",
             "crates/overdrive-sim/tests/acceptance/dst_replay.rs::removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check",
-            "crates/overdrive-sim/tests/acceptance/dst_replay.rs::the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes"
+            "crates/overdrive-sim/tests/acceptance/dst_replay.rs::the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes",
+            "sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fields_ci_parses"
           ],
           "dependencies": ["02-03"],
           "estimate_hours": 10,
           "verification": [
             "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_sim_hooks) | test(sim_observation_gossip) | test(sim_observation_lww) | test(removing_the_heal_row) | test(the_gossip_loss_and_reorder)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --features integration-tests -E 'test(sad_a_replay_that_fails_a_scenario_check)'",
             "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 32 --only sim-observation-lww-converges --validate-every 0"
           ],
           "implementation_notes": "Row ops fault-gossip-partition, -loss, -reorder, -stall are pinned. Loss and reorder rows are placed immediately after a write on the same link at the same at_ms; unplaceable rows are dropped. FaultClass::ALL is the one enumeration and the planner match has no wildcard. Existing sim_observation_gossip* tests must stay green. Heal and fault planning is generic in the harness, not per scenario.",
