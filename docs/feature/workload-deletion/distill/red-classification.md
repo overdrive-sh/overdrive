@@ -259,3 +259,20 @@ Outcome (four consecutive full `quint_wd` runs, deterministic; the 4th run flake
 `randomized` diagnosis. The earlier text (`step 12 WlPlace ... the loop places an allocation within 600 ticks`, after Create, CpCrash, Boot, Stop, Restart, CpCrash, Boot) was a driver gap, not a production defect. Evidence: with the process log on, the second and third boots admitted `service-lifecycle` for `workload/wd-w` and never `workload-lifecycle` (head Declared, no `/stop`, generation 1, no rows). The loop admits one evaluation per target at a time; `service-lifecycle` is admitted first (the spec is a Service) and its empty backend row write sat on the closed backend gate, so `workload-lifecycle` for the same target was never admitted. After the backend gate admitted only membership-changing writes, that trace passes and the seed's first failing trace is a delete during a launch parked in `Vmm::create`, which is the 07-01 launch supersession (same divergence as `present_inactive_volume_reclaimed`: model row ended, production row `Pending`).
 
 `workload_deletion` subset on metal: 71 of 71. One earlier run of the subset failed `an_exhausted_restart_budget_does_not_carry_over_to_the_redeployed_workload` ("the restart budget is exhausted before the delete"); it passed in isolation twice and in the next subset run, and no file it uses changed (a load-dependent flake of the integration test, not traced).
+
+## Re-record after the volume erase stage (04-06)
+
+Erase stage landed (99b5c5b0f). Pending markers re-recorded; no production code changed.
+
+| Test | Action | Reason |
+|---|---|---|
+| erase_volumes::a_crash_while_a_launch_passes_the_claim_check_never_lets_a_vmm_overlap_the_reclaim | marker removed (GUARD) | passes end to end: the delete route already supersedes the lane and boot reclamation already ends the lost `Pending` row; 04-06's erase stage supplies the reclaim and `reclaim_calls >= 1`. The roadmap lists it under 07-03, which is now only a regression owner |
+| erase_volumes::a_delete_during_a_volume_claim_wait_supersedes_the_launch_and_erases_the_volume | marker removed (GUARD) | same: lane supersession (existing) plus the 04-06 erase that waits on the held claim. The roadmap lists it under 07-01/07-03 |
+| erase_volumes::a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_pacing | retargeted to "retries are paced, not tick cadence" | the erase stage now retries the held reclaim, but at tick cadence (17565 attempts over 1200 ticks, the assertion `attempts * 3 < span`); activator 04-07 (pacing) |
+| quint_wd_delete_during_launch_supersedes | marker removed (GUARD) | passes end to end after the driver fix below |
+| quint_wd_volume_held_by_draining_vmm_waits | marker removed (GUARD) | same |
+| quint_wd_present_inactive_volume_reclaimed | unchanged | still stops at `DeleteSupersede` (launch supersession in `Vmm::create`, 07-01) |
+
+Driver gap, not a production defect. With the erase stage, production's planner emits `ReclaimWorkloadVolume` as soon as the allocation has ended, during the ticks of the earlier `WlEnd` step, and the pool's step gate parks the call after `Begun`. So at `ReclaimBegin` the reclaim was already in flight and the step's guard ("a reclaim is in flight") failed (diagnostic: `head_deleting=true present=true parked=Some(Begun)`). The step gate holds a call between phases, not before its first. The driver now holds the reclaim before its first phase, as it holds the other effects: `GatedPool` / `GatedBacking` (decorators over the composed `SimVolumePoolProbe`, supplied as `BootAdapters.volume_pool`) wait on a `reclaim` `LoopGate` that is open only while ticking for `ReclaimBegin` (and during a boot). Test support only.
+
+Run: `workload_deletion` plus `quint_wd` on metal, 71 of 71 after the marker changes.

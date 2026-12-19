@@ -89,7 +89,7 @@
 )]
 
 use std::collections::BTreeMap;
-use std::path::Path as FsPath;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -146,10 +146,12 @@ use overdrive_core::traits::vmm::{
 };
 use overdrive_core::traits::volume_backing::{
     ClaimState, VolumeBacking, VolumeBackingError, VolumeFacts, VolumePoolProbe, VolumePresence,
+    VolumeProbeError,
 };
 use overdrive_core::traits::{ProgrammedServiceView, ServiceVipView};
 use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo};
 use overdrive_core::vm::config::{Gid, HostArch, VmConfig, VmConfinement, VmmIdentity, VsockPort};
+use overdrive_core::volume::VolumeSize;
 use overdrive_core::workflow::{SignalKey, SignalValue, WorkflowStatus};
 use overdrive_dataplane::allocators::PersistentServiceVipAllocator;
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
@@ -718,6 +720,8 @@ struct Gates {
     dataplane: Arc<LoopGate>,
     /// The driver's `stop` of an allocation (`WlEnd`).
     end: Arc<LoopGate>,
+    /// The pool's `reclaim` call, held before its first phase (`ReclaimBegin`).
+    reclaim: Arc<LoopGate>,
     /// The transaction completing a deletion (`TickComplete`).
     complete: Arc<LoopGate>,
 }
@@ -730,6 +734,7 @@ impl Gates {
             "HydratorProgram" | "HydratorPurge" => Some(&self.dataplane),
             "WlEnd" => Some(&self.end),
             "TickComplete" => Some(&self.complete),
+            "ReclaimBegin" => Some(&self.reclaim),
             _ => None,
         }
     }
@@ -740,6 +745,63 @@ impl Gates {
         self.dataplane.set(open);
         self.end.set(open);
         self.complete.set(open);
+        self.reclaim.set(open);
+    }
+}
+
+/// The node's volume pool probe as the serve process holds it: the backing it returns holds
+/// each `reclaim` call before its first phase until the driver's `ReclaimBegin` ticks, so the
+/// planner's emission (which production makes the moment the allocation has ended) does not
+/// enter the pool ahead of the spec's step. Everything else delegates.
+struct GatedPool {
+    inner: SimVolumePoolProbe,
+    gate: Arc<LoopGate>,
+}
+
+#[async_trait]
+impl VolumePoolProbe for GatedPool {
+    async fn probe(&self) -> std::result::Result<Option<Arc<dyn VolumeBacking>>, VolumeProbeError> {
+        Ok(self.inner.probe().await?.map(|inner| {
+            Arc::new(GatedBacking { inner, gate: Arc::clone(&self.gate) }) as Arc<dyn VolumeBacking>
+        }))
+    }
+}
+
+struct GatedBacking {
+    inner: Arc<dyn VolumeBacking>,
+    gate: Arc<LoopGate>,
+}
+
+#[async_trait]
+impl VolumeFacts for GatedBacking {
+    async fn presence(
+        &self,
+        workload: &WorkloadId,
+    ) -> std::result::Result<VolumePresence, VolumeBackingError> {
+        self.inner.presence(workload).await
+    }
+}
+
+#[async_trait]
+impl VolumeBacking for GatedBacking {
+    async fn ensure(
+        &self,
+        workload: &WorkloadId,
+        size: VolumeSize,
+    ) -> std::result::Result<PathBuf, VolumeBackingError> {
+        self.inner.ensure(workload, size).await
+    }
+
+    async fn claim_state(
+        &self,
+        workload: &WorkloadId,
+    ) -> std::result::Result<ClaimState, VolumeBackingError> {
+        self.inner.claim_state(workload).await
+    }
+
+    async fn reclaim(&self, workload: &WorkloadId) -> std::result::Result<(), VolumeBackingError> {
+        self.gate.pass().await;
+        self.inner.reclaim(workload).await
     }
 }
 
@@ -1363,7 +1425,10 @@ impl WdDriver {
             // The pool the node supplies through `BootAdapters.volume_pool`, as production
             // supplies `LvmVolumePoolProbe`; the hand-built `VmDriver` below is over the same
             // `SimVolumeBacking`.
-            boot.volume_pool = Arc::new(SimVolumePoolProbe::composed(node.backing.clone()));
+            boot.volume_pool = Arc::new(GatedPool {
+                inner: SimVolumePoolProbe::composed(node.backing.clone()),
+                gate: Arc::clone(&gates.reclaim),
+            });
             let intent = Arc::new(ScriptedStore::over(
                 Arc::clone(boot.stores.intent.store()),
                 Arc::clone(&gates.complete),
@@ -2509,9 +2574,6 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     test = "delete_during_launch_supersedes",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run delete_during_launch_supersedes] step 12 ReclaimBegin: the step did not settle within the settle bound: ReclaimBegin: the planner emits the reclaim and it parks after Begun within 600 ticks"
-)]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
 }
@@ -2594,9 +2656,6 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     main = "wd_conf",
     test = "volume_held_by_draining_vmm_waits",
     max_samples = 1
-)]
-#[should_panic(
-    expected = "[run volume_held_by_draining_vmm_waits] step 13 ReclaimBegin: the step did not settle within the settle bound: ReclaimBegin: the planner emits the reclaim and it parks after Begun within 600 ticks"
 )]
 fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
