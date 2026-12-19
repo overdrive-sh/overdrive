@@ -3,11 +3,7 @@
 //! `docs/feature/guest-network-activation-bound/distill/test-scenarios.md`): the T-14 test with the
 //! value the end read resolved with asserted.
 //!
-//! PENDING: `Driver::await_end_observed` resolves `NotObserved` for a real VMM until the watcher
-//! publishes facts (C-2), so the test is marked `should_panic` with the assertion that fails today
-//! and the activating step removes that line. The fixture (`start_real_vm`) is shared with the T-14
-//! test in the parent module. When activated, this test supersedes T-14 (its assertions are a
-//! strict superset), which the activating step deletes.
+//! The fixture (`start_real_vm`) is shared with the parent module.
 //!
 //! Evidence tier: layer 3, example-only, guest-placed (never `native_launcher`).
 
@@ -23,7 +19,6 @@ use overdrive_core::traits::driver::{EndObservation, ExitKind};
 #[overdrive_testing::overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial(cgroup)]
-#[should_panic(expected = "the end read carries the kill that ended the VMM")]
 async fn the_end_of_a_real_vmm_carries_the_kill_that_ended_it_while_the_exit_gate_is_still_closed()
 {
     const SIGKILL: i32 = 9;

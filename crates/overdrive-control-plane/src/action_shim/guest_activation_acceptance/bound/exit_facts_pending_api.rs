@@ -2,12 +2,8 @@
 //! ADR-0380 amendment 2026-12-19; obligations T-17, T-18 and T-19 (b), (d), (e) of
 //! `docs/feature/guest-network-activation-bound/distill/test-scenarios.md`).
 //!
-//! PENDING: the behaviour is not landed. The pinned types exist (`EndObservation`, `ObservedExit`,
-//! `VmGuestExitedBeforeCommand`) and every body compiles; each test is marked `should_panic` with
-//! the assertion that fails today and is proven RED for that reason. The step that implements C-2
-//! and C-6 removes the `should_panic` line from each test. The double scripts the end through
-//! `RecordingVmDriver::script_end`; an unscripted end resolves `NotObserved` (C-2: "a double has
-//! no scripted exit facts").
+//! The double scripts the end through `RecordingVmDriver::script_end`; an unscripted end resolves
+//! `NotObserved` (C-2: "a double has no scripted exit facts").
 //!
 //! Driven as `exit_facts` is: the production shim, owner, pool and convergence tick, faults at
 //! the driver port only. The facts the double resolves are the ones the production `VmDriver`
@@ -76,7 +72,6 @@ async fn row_after_the_vmm_ends_with(name: &str, end: EndObservation) -> AllocSt
 /// Semantic RED: the row records `WorkloadNetnsProvisionFailed`, which says the network failed.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the VMM's end records what the guest reported")]
 async fn a_vmm_end_with_no_guest_report_records_the_hypervisors_signal() {
     for (name, signal, expected) in [
         ("act-end-nosig", None, None),
@@ -102,7 +97,6 @@ async fn a_vmm_end_with_no_guest_report_records_the_hypervisors_signal() {
 /// Semantic RED: the row records `WorkloadNetnsProvisionFailed`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "a guest's own early exit report is recorded as given")]
 async fn a_guest_that_reports_an_exit_before_its_command_is_recorded_as_given() {
     for (name, end, guest_exit_code) in
         [("act-end-exit42", crashed(Some(42), None, None), 42), ("act-end-exit0", clean_exit(), 0)]
@@ -126,7 +120,6 @@ async fn a_guest_that_reports_an_exit_before_its_command_is_recorded_as_given() 
 /// Semantic RED: the row records `WorkloadNetnsProvisionFailed`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "an end the driver cannot describe records no facts")]
 async fn an_end_the_driver_cannot_describe_records_no_exit_facts() {
     let row = row_after_the_vmm_ends_with("act-end-unobserved", EndObservation::NotObserved).await;
     assert!(
@@ -144,7 +137,6 @@ async fn an_end_the_driver_cannot_describe_records_no_exit_facts() {
 /// Semantic RED: the row records `WorkloadNetnsProvisionFailed`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "an out-of-memory kill during activation records the host's observation")]
 async fn an_out_of_memory_kill_during_activation_records_the_hosts_observation() {
     let row = row_after_the_vmm_ends_with("act-end-oom", oom_killed(2)).await;
     assert!(
@@ -238,9 +230,6 @@ async fn terminal_after_the_budget(
 /// Semantic RED: the terminal is `BackoffExhausted`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(
-    expected = "an out-of-memory-killed Service with a startup probe finalises EarlyExit"
-)]
 async fn a_service_with_a_startup_probe_whose_vm_is_out_of_memory_killed_finalises_early_exit() {
     let fx = ShimFixture::build_registering(true).await;
     let id = "act-facts-svc-oom";
@@ -266,7 +255,6 @@ async fn a_service_with_a_startup_probe_whose_vm_is_out_of_memory_killed_finalis
 /// is `BackoffExhausted` today too, so the recorded reason is the pin).
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "a hostile guest's early exit is recorded as the guest's own report")]
 async fn a_service_with_a_startup_probe_whose_guest_reports_an_early_exit_finalises_backoff_exhausted()
  {
     let fx = ShimFixture::build_registering(true).await;
@@ -301,9 +289,6 @@ async fn a_service_with_a_startup_probe_whose_guest_reports_an_early_exit_finali
 /// Semantic RED: the terminal is `Failed { exit_code: Some(0) }`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(
-    expected = "a Job whose VMM ended during activation finalises Failed with no exit code"
-)]
 async fn a_job_whose_guest_reports_an_early_exit_or_is_killed_for_memory_finalises_with_no_exit_code()
  {
     for (id, end) in [

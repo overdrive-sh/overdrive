@@ -33,7 +33,8 @@ use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::Dataplane;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, Driver, DriverError, DriverRegistry, DriverStartClass,
-    DriverStartFailure, DriverType, EndObservation, LaunchSupersession, VmStartFailure,
+    DriverStartFailure, DriverType, EndObservation, ExitKind, LaunchSupersession, ObservedExit,
+    VmStartFailure,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -961,13 +962,7 @@ async fn fail_closed_on_guest_network_activation(
     let network_cleanup =
         teardown_for_dispatch(&running_row.alloc_id, Some(guest_network), host).await.err();
     let (reason, detail) = if mtls_cleanup.is_none() && network_cleanup.is_none() {
-        (
-            TransitionReason::WorkloadNetnsProvisionFailed {
-                stage: "guest_network_activate".to_owned(),
-                detail: cause.to_string(),
-            },
-            cause.to_string(),
-        )
+        (activation_failure_reason(cause), cause.to_string())
     } else {
         let mut detail = format!("primary activation refusal: {cause}");
         if let Some(error) = mtls_cleanup {
@@ -1008,6 +1003,69 @@ async fn fail_closed_on_guest_network_activation(
     let occurrence = write?;
     emit_lifecycle_occurrence(bus, occurrence.as_ref());
     Ok(())
+}
+
+/// The row's typed reason for a guest-network activation failure. A VMM end
+/// takes the reason its observed exit facts state; every other cause keeps the
+/// activation-stage reason.
+fn activation_failure_reason(cause: &ShimError) -> TransitionReason {
+    match cause {
+        ShimError::GuestActivation(GuestActivationFailure::VmmExited { end, .. }) => {
+            vmm_end_reason(end)
+        }
+        _ => TransitionReason::WorkloadNetnsProvisionFailed {
+            stage: "guest_network_activate".to_owned(),
+            detail: cause.to_string(),
+        },
+    }
+}
+
+fn vmm_end_reason(end: &EndObservation) -> TransitionReason {
+    let unreported =
+        |vmm_signal| TransitionReason::VmGuestExitUnreported { vmm_exit_code: None, vmm_signal };
+    match end {
+        EndObservation::NotObserved => unreported(None),
+        EndObservation::Exited(ObservedExit { kind, oom }) => {
+            match (kind, oom.filter(|facts| facts.oom_kill_count > 0)) {
+                (ExitKind::Crashed { .. }, Some(facts)) => TransitionReason::VmOutOfMemory {
+                    limit_bytes: facts.limit_bytes,
+                    oom_kill_count: facts.oom_kill_count,
+                },
+                (ExitKind::CleanExit, _) => {
+                    TransitionReason::VmGuestExitedBeforeCommand { guest_exit_code: 0 }
+                }
+                (ExitKind::Crashed { exit_code: Some(code), .. }, None) => {
+                    TransitionReason::VmGuestExitedBeforeCommand { guest_exit_code: *code }
+                }
+                (ExitKind::Crashed { exit_code: None, signal }, None) => {
+                    unreported(signal.map(|raw| u8::try_from(raw).unwrap_or(u8::MAX)))
+                }
+            }
+        }
+    }
+}
+
+/// The exit facts a VMM end resolved with, as the typed numeric fields only.
+fn describe_vmm_end(end: &EndObservation) -> String {
+    let EndObservation::Exited(ObservedExit { kind, oom }) = end else {
+        return "exit facts not observed".to_owned();
+    };
+    let exit = match kind {
+        ExitKind::CleanExit => "guest exit code 0".to_owned(),
+        ExitKind::Crashed { exit_code, signal } => {
+            format!("exit code {exit_code:?}, signal {signal:?}")
+        }
+    };
+    let memory = oom.map_or_else(
+        || "no out-of-memory kill observed".to_owned(),
+        |facts| {
+            format!(
+                "{} out-of-memory kills against a {} byte limit",
+                facts.oom_kill_count, facts.limit_bytes
+            )
+        },
+    );
+    format!("{exit}, {memory}")
 }
 
 fn emit_broadcast(bus: &broadcast::Sender<LifecycleEvent>, event: LifecycleEvent) {
@@ -1521,8 +1579,9 @@ pub enum GuestActivationFailure {
     /// The VMM ended while the activation attempt waited; the launch is
     /// failed and EXEC is never released.
     #[error(
-        "guest network activation of {alloc} ended because its VMM ended; \
-         the launch failed and EXEC was not released"
+        "guest network activation of {alloc} ended because its VMM ended ({facts}); \
+         the launch failed and EXEC was not released",
+        facts = describe_vmm_end(end)
     )]
     VmmExited {
         /// The allocation whose VMM ended.

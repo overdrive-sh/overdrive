@@ -21,8 +21,7 @@
 //! gate's release. Evidence tier: layer 3, example-only, guest-placed (never `native_launcher`).
 //! Contract shape: pure-function.
 //!
-//! The end read's resolved value is asserted by `facts` (T-14b), which supersedes this test when it
-//! activates.
+//! The end read's resolved value, with the gate closed, is asserted by `facts` (T-14b).
 #![allow(clippy::doc_markdown, reason = "kernel and protocol names in prose")]
 #![cfg(all(feature = "integration-tests", feature = "kvm-tests"))]
 
@@ -215,58 +214,6 @@ async fn start_real_vm(fixture: &VmFixture, name: &str) -> RunningVm {
     .expect("the stock guest reports READY within the launch bound")
     .expect("READY admits the VM");
     RunningVm { driver, handle, _data: data, _wiring: wiring }
-}
-
-/// A real hypervisor killed while the exit-event gate is closed resolves the end read: the guest
-/// report's beacon sees the real vsock reset, the real reaper feeds the exit watch, and the read
-/// resolves without the gate being released, an `ExitEvent` emitted, or `status()` changing. The
-/// exit event follows only when the gate is released.
-/// CONTRACT_SHAPE: pure-function.
-#[overdrive_testing::overdrive_test(guest = "cgroup-default", profile = "nested-launch")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial_test::serial(cgroup)]
-async fn the_end_of_a_real_vmm_is_observed_while_the_exit_gate_is_still_closed() {
-    let fixture = VmFixture::provision(&default_staging_root()).expect("fixture");
-    let vm = start_real_vm(&fixture, "end-observed-real").await;
-    let mut exits = vm.driver.take_exit_receiver().expect("the exit receiver is taken once");
-    let status_before = vm.driver.status(&vm.handle).await.expect("status");
-    assert_eq!(status_before, overdrive_core::traits::driver::AllocationState::Running);
-
-    let reader = {
-        let driver = vm.driver.clone();
-        let handle = vm.handle.clone();
-        tokio::spawn(async move { driver.await_end_observed(&handle).await })
-    };
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(!reader.is_finished(), "the VMM is up: its end is unresolved");
-
-    let pid = vm.handle.pid.expect("the handle names the VMM");
-    let killed = std::process::Command::new("kill")
-        .arg("-KILL")
-        .arg(pid.to_string())
-        .status()
-        .expect("kill");
-    assert!(killed.success(), "kill -KILL {pid} must succeed");
-    tokio::time::timeout(Duration::from_secs(30), reader)
-        .await
-        .expect("the end read resolves while the exit gate is closed")
-        .expect("the read joins");
-    assert!(
-        matches!(exits.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)),
-        "no ExitEvent is emitted before the gate is released"
-    );
-    assert_eq!(
-        vm.driver.status(&vm.handle).await.expect("status"),
-        status_before,
-        "the end read does not change status()"
-    );
-
-    vm.driver.release_for_exit_emission(&vm.handle).await;
-    let event = tokio::time::timeout(Duration::from_secs(30), exits.recv())
-        .await
-        .expect("the exit event follows the gate's release")
-        .expect("an exit event");
-    assert_eq!(event.alloc, vm.handle.alloc);
 }
 
 /// The end read's facts over the same real VMM.

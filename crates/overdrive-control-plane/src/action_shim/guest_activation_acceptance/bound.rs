@@ -301,49 +301,6 @@ async fn a_quiescence_lifted_within_the_bound_activates_the_launch() {
 }
 
 // ---------------------------------------------------------------------------
-// The VMM ends while the activation waits
-// ---------------------------------------------------------------------------
-
-/// A VMM that ends while the activation waits fails the launch at once, long
-/// before the deadline.
-/// CONTRACT_SHAPE: bounded-change.
-///
-/// Given a launched guest whose attempt is waiting for a session. When the VMM
-/// ends, with no time passing, then the launch ends Failed at the
-/// guest-network activation stage, the command was never released, and the
-/// clock never moved.
-#[tokio::test(flavor = "current_thread", start_paused = true)]
-async fn a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once() {
-    let fx = ShimFixture::build().await;
-    let name = "act-bound-vmm-end";
-    let mut dispatched = dispatch_start(&fx, name);
-    until_parked(&fx, &mut dispatched, name).await;
-    let before = fx.clock.now();
-
-    fx.driver.raise_vmm_end(&alloc_id(name));
-    let ended = expect_ended(
-        &mut dispatched,
-        "the activation attempt was still running after the VMM ended",
-    )
-    .await;
-    assert!(ended.is_ok(), "the fail-closed path completes: {ended:?}");
-    assert_eq!(fx.clock.now(), before, "the end was observed, not timed out");
-    assert_failed_at_activation(&fx, &alloc_id(name)).await;
-    assert!(fx.driver.exec_released().is_empty(), "EXEC is never released after a VMM end");
-    assert!(fx.driver.stopped.lock().contains(&alloc_id(name)), "the VM is stopped");
-    let row = row_of(&fx, &alloc_id(name)).await.unwrap_or_else(|| panic!("{name} has no row"));
-    assert!(
-        matches!(
-            &row.reason,
-            Some(TransitionReason::WorkloadNetnsProvisionFailed { detail, .. })
-                if detail.contains("because its VMM ended")
-        ),
-        "the failure names the VMM end as its cause: {:?}",
-        row.reason
-    );
-}
-
-// ---------------------------------------------------------------------------
 // Re-park without spinning; the deadline instant is fixed at the attempt's start
 // ---------------------------------------------------------------------------
 

@@ -98,7 +98,6 @@ pub(super) fn failed_occurrences(
 /// whose reason assertion the delivering step replaces.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(expected = "the end of the VMM during activation records VmGuestExitUnreported")]
 async fn a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_no_exit_report() {
     let fx = ShimFixture::build().await;
     let mut events = fx.state.lifecycle_events.subscribe();
@@ -147,9 +146,6 @@ async fn a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_
 /// falls through to `Failed { exit_code: Some(0) }`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
-#[should_panic(
-    expected = "a Job whose VMM ended during activation finalises Failed with no exit code"
-)]
 async fn a_job_whose_vmm_ends_during_activation_is_not_restarted_and_finalises_with_no_exit_code() {
     let fx = ShimFixture::build_registering(true).await;
     let id = "act-facts-job";

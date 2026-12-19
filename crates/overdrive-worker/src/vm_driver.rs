@@ -36,7 +36,8 @@ use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverPayload,
     DriverStartClass, DriverStartFailure, DriverType, EndObservation, ExitEvent, ExitKind,
-    LaunchSupersession, OomFacts, Resources, STDERR_TAIL_LINES, VmStartFailure, VolumePayload,
+    LaunchSupersession, ObservedExit, OomFacts, Resources, STDERR_TAIL_LINES, VmStartFailure,
+    VolumePayload,
 };
 use overdrive_core::traits::vmm::{
     Result as VmmResult, VM_BOOT_DEADLINE, VMM_CONSOLE_TAIL_MAX_BYTES, VmControl, VmExitWatch,
@@ -1044,7 +1045,7 @@ struct LiveVm {
     /// watcher once the guest report drained, independent of the exit-event
     /// gate above. The watcher holds a clone of this sender; when both are
     /// dropped a parked reader resolves (the allocation is no longer held).
-    end: watch::Sender<bool>,
+    end: watch::Sender<Option<ObservedExit>>,
 }
 
 /// The authorship claim on one allocation's ending, in one of three
@@ -1060,7 +1061,7 @@ enum VmSupervision {
     /// directory exists). Carries the end-level sender that moves into
     /// [`LiveVm`] on success; a failed start drops it, which resolves a
     /// parked [`Driver::await_end_observed`] reader.
-    Starting(watch::Sender<bool>),
+    Starting(watch::Sender<Option<ObservedExit>>),
     /// Running: the claim plus the per-allocation live state.
     Live(LiveVm),
     /// The ending is being authored; the live state has been released.
@@ -1509,7 +1510,7 @@ impl VmDriver {
                     ));
                 }
                 Entry::Vacant(entry) => {
-                    entry.insert(VmSupervision::Starting(watch::channel(false).0));
+                    entry.insert(VmSupervision::Starting(watch::channel(None).0));
                 }
             }
         }
@@ -1728,7 +1729,7 @@ impl VmDriver {
         limit_bytes: u64,
         gate_receiver: oneshot::Receiver<()>,
         beacon: Weak<BeaconWriter>,
-        end_level: watch::Sender<bool>,
+        end_level: watch::Sender<Option<ObservedExit>>,
     ) {
         let watcher_live = Arc::clone(&self.live);
         let watcher_tx = self.exit_tx.clone();
@@ -1736,6 +1737,7 @@ impl VmDriver {
         let watcher_cgroup_accounting = Arc::clone(&self.cgroup_accounting);
         let watcher_cgroup_root = self.layout.cgroup_root.clone();
         let watcher_beacon_state = Arc::clone(&self.beacon_state);
+        let watcher_clock = Arc::clone(&self.clock);
         tokio::spawn(async move {
             run_exit_watcher(
                 alloc,
@@ -1752,6 +1754,7 @@ impl VmDriver {
                 beacon,
                 watcher_beacon_state,
                 end_level,
+                watcher_clock,
             )
             .await;
         });
@@ -1891,7 +1894,7 @@ impl Driver for VmDriver {
             // parked during the boot race keeps watching the same channel.
             let end = match live.remove(&spec.alloc) {
                 Some(VmSupervision::Starting(end)) => end,
-                _ => watch::channel(false).0,
+                _ => watch::channel(None).0,
             };
             live.insert(
                 spec.alloc.clone(),
@@ -1976,7 +1979,7 @@ impl Driver for VmDriver {
                             live_vm.end.clone()
                         } else {
                             // No `Live` entry: nobody can observe this level.
-                            watch::channel(false).0
+                            watch::channel(None).0
                         };
                     // If the entry is no longer `Live` (a concurrent stop
                     // raced in), `gate_sender` drops here — the watcher's
@@ -2290,8 +2293,9 @@ impl Driver for VmDriver {
 
     async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
         // `None`: not supervised (the cases `status()` answers `NotFound`) —
-        // resolved. A `Starting` claim shares its channel with the `Live`
-        // entry it becomes; a failed start drops it and resolves the reader.
+        // resolved `NotObserved`. A `Starting` claim shares its channel with
+        // the `Live` entry it becomes; a failed start drops it and resolves
+        // the reader `NotObserved`.
         let held = {
             let live = self.live.lock();
             match live.get(&handle.alloc) {
@@ -2300,12 +2304,14 @@ impl Driver for VmDriver {
                 Some(VmSupervision::EndingInFlight) | None => None,
             }
         };
+        let Some(mut end) = held else {
+            return EndObservation::NotObserved;
+        };
         // `Err` means every sender dropped: the allocation is no longer held.
-        // Either way: resolved.
-        if let Some(mut end) = held {
-            let _ended = end.wait_for(|ended| *ended).await;
-        }
-        EndObservation::NotObserved
+        let Ok(observed) = end.wait_for(Option::is_some).await else {
+            return EndObservation::NotObserved;
+        };
+        observed.clone().map_or(EndObservation::NotObserved, EndObservation::Exited)
     }
 
     async fn resize(
@@ -2606,6 +2612,32 @@ fn finish_guest_report_line(
     }
 }
 
+/// The bound on the one out-of-memory read, on the injected `Clock`. A stalled
+/// `memory.events` read counts as "not observed" so the end is still published.
+const OOM_READ_BOUND: Duration = Duration::from_secs(1);
+
+/// The single out-of-memory read of an end with no guest report. A read error,
+/// a zero counter, or a read still pending after [`OOM_READ_BOUND`] all mean
+/// "not observed to be OOM" (`ExitEvent::oom`'s documented contract).
+async fn read_oom_facts(
+    cgroup_accounting: &dyn CgroupAccounting,
+    clock: &dyn Clock,
+    cgroup_root: &Path,
+    scope: &CgroupPath,
+    limit_bytes: u64,
+) -> Option<OomFacts> {
+    let memory_events_path = scope.resolve(cgroup_root).join("memory.events");
+    let read = cgroup_accounting.oom_kill_count(&memory_events_path);
+    tokio::select! {
+        biased;
+        counted = read => match counted {
+            Ok(count) if count > 0 => Some(OomFacts { limit_bytes, oom_kill_count: count }),
+            _ => None,
+        },
+        () = clock.sleep(OOM_READ_BOUND) => None,
+    }
+}
+
 /// The per-allocation exit watcher spawned by `start`'s beacon-win arm.
 /// Owns `exit` (the `VmExitWatch` moved intact out of the boot race —
 /// ADR-0082 §D3's correction: `VmExitWatch::recv` borrows so it can be
@@ -2636,14 +2668,22 @@ async fn run_exit_watcher(
     gate_receiver: oneshot::Receiver<()>,
     beacon: Weak<BeaconWriter>,
     beacon_state: Arc<Mutex<BeaconState>>,
-    end_level: watch::Sender<bool>,
+    end_level: watch::Sender<Option<ObservedExit>>,
+    clock: Arc<dyn Clock>,
 ) {
     let (guest_report, vmm_signal) = drain_guest_report(&mut exit, exit_lines).await;
-    // The end is observed. Raise the level `Driver::await_end_observed` reads
+    let kind = classify_vm_exit(guest_report, vmm_signal);
+    let oom = if guest_report.is_none() {
+        read_oom_facts(&*cgroup_accounting, &*clock, &cgroup_root, &scope, limit_bytes).await
+    } else {
+        None
+    };
+    // The end is observed. Publish the level and the facts in ONE write
     // BEFORE the Running-confirmed gate below: the activation wait must learn
-    // of the end while the gate is still closed. Raising neither releases the
+    // of the end, with how it ended, while the gate is still closed. A reader
+    // never sees the end without its facts. Publishing neither releases the
     // gate nor touches the exit event or `status()`.
-    end_level.send_replace(true);
+    end_level.send_replace(Some(ObservedExit { kind: kind.clone(), oom }));
     if let Some(writer) = beacon.upgrade()
         && let Some(task) = writer.request_stop()
     {
@@ -2655,20 +2695,6 @@ async fn run_exit_watcher(
         let mut state = beacon_state.lock();
         clear_beacon_launch(&mut state, &alloc);
     }
-    let kind = classify_vm_exit(guest_report, vmm_signal);
-    let oom = if guest_report.is_none() {
-        let memory_events_path = scope.resolve(&cgroup_root).join("memory.events");
-        match cgroup_accounting.oom_kill_count(&memory_events_path).await {
-            Ok(count) if count > 0 => Some(OomFacts { limit_bytes, oom_kill_count: count }),
-            // A read error, or a genuinely-zero counter, both collapse to
-            // "not observed to be OOM" per `ExitEvent::oom`'s own
-            // documented contract -- `None` does NOT mean "confirmed not
-            // OOM."
-            _ => None,
-        }
-    } else {
-        None
-    };
 
     // Running-confirmed gate: block until the action shim signals that
     // `obs.write(Running)` has committed (`release_for_exit_emission`),
@@ -3189,7 +3215,7 @@ mod tests {
             false,
         );
         let alloc = AllocationId::new("alloc-cleanup-partitions").expect("valid allocation");
-        driver.live.lock().insert(alloc.clone(), VmSupervision::Starting(watch::channel(false).0));
+        driver.live.lock().insert(alloc.clone(), VmSupervision::Starting(watch::channel(None).0));
         let scope = CgroupPath::for_alloc(&alloc);
         let master = temp.path().join("master.img");
         std::fs::write(&master, b"master").expect("write master");
@@ -3311,7 +3337,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
-                end: tokio::sync::watch::channel(false).0,
+                end: tokio::sync::watch::channel(None).0,
             }),
         )])));
 
@@ -3348,7 +3374,8 @@ mod tests {
                 gate_receiver,
                 beacon_witness,
                 Arc::new(Mutex::new(BeaconState::default())),
-                tokio::sync::watch::channel(false).0,
+                tokio::sync::watch::channel(None).0,
+                Arc::new(SimClock::new()),
             )
             .await;
             exit_rx.recv().await
@@ -3413,7 +3440,7 @@ mod tests {
         let (starting_beacon, starting_witness, _starting_lines) = test_beacon_writer().await;
         let starting_live = Arc::new(Mutex::new(BTreeMap::from([(
             alloc.clone(),
-            VmSupervision::Starting(watch::channel(false).0),
+            VmSupervision::Starting(watch::channel(None).0),
         )])));
         let mut starting_guard =
             ClaimGuard::new(alloc.clone(), Arc::clone(&starting_live), starting_witness);
@@ -3446,7 +3473,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
-                end: tokio::sync::watch::channel(false).0,
+                end: tokio::sync::watch::channel(None).0,
             }),
         )])));
         let mut pre_beacon_guard =
@@ -3485,7 +3512,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
-                end: tokio::sync::watch::channel(false).0,
+                end: tokio::sync::watch::channel(None).0,
             }),
         )])));
         let mut replacement_guard =
@@ -3525,7 +3552,7 @@ mod tests {
                     Path::new("/tmp"),
                 ),
                 gate_sender: None,
-                end: tokio::sync::watch::channel(false).0,
+                end: tokio::sync::watch::channel(None).0,
             }),
         )])));
         let mut original_guard =
