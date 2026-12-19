@@ -1236,6 +1236,22 @@ mod tests {
 
     /// CONTRACT_SHAPE: pure-function.
     #[test]
+    fn two_writers_alive_at_once_earlier_in_the_run_are_refused_even_if_one_remains() {
+        let mut overlapped = seen(0, 0, 0, 1);
+        overlapped.peak_alive = 2;
+        assert!(check_single_writer(&overlapped).is_err());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
+    fn a_single_writer_throughout_the_run_is_accepted() {
+        let mut steady = seen(0, 0, 0, 1);
+        steady.peak_alive = 1;
+        assert!(check_single_writer(&steady).is_ok());
+    }
+
+    /// CONTRACT_SHAPE: pure-function.
+    #[test]
     fn a_second_volume_is_refused() {
         assert!(check_data_survives(&seen(0, 1, 0, 0)).is_ok());
         assert!(check_data_survives(&seen(0, 2, 0, 0)).is_err());
