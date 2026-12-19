@@ -74,7 +74,7 @@ use itf::Value;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver as VmDriverPort, DriverError,
-    DriverType, LaunchSupersession, Resources,
+    DriverType, EndObservation, LaunchSupersession, Resources,
 };
 use overdrive_core::traits::vmm::VM_BOOT_DEADLINE;
 use overdrive_sim::adapters::launch_supersession::SimLaunchSupersession;
@@ -168,10 +168,11 @@ impl VmDriverPort for VmmDouble {
         Ok(())
     }
 
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
         let mut ended = self.ended.subscribe();
         // Level: resolves on its first poll when the end already holds.
         let _ = ended.wait_for(|ended| *ended).await;
+        EndObservation::NotObserved
     }
 }
 

@@ -29,7 +29,7 @@ use overdrive_core::id::{NodeId, WorkloadId};
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
-    LaunchSupersession, Resources,
+    EndObservation, LaunchSupersession, Resources,
 };
 use overdrive_core::traits::observation_store::{AllocState, ObservationStore};
 use overdrive_sim::adapters::clock::SimClock;
@@ -61,8 +61,8 @@ impl AlwaysFailDriver {
 
 #[async_trait]
 impl Driver for AlwaysFailDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {

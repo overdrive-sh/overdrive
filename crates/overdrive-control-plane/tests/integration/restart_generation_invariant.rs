@@ -130,8 +130,8 @@ use overdrive_core::traits::ca::{
 };
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
-    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, ExitKind,
-    LaunchSupersession, Resources,
+    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
+    EndObservation, ExitKind, LaunchSupersession, Resources,
 };
 use overdrive_core::traits::entropy::Entropy;
 use overdrive_core::traits::intent_store::IntentStore;
@@ -272,8 +272,8 @@ struct TraceDriver {
 
 #[async_trait]
 impl Driver for TraceDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

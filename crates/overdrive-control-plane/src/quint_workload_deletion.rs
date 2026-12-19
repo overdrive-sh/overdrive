@@ -130,7 +130,7 @@ use overdrive_core::traits::dataplane::{
 };
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver as ProductionDriver, DriverError,
-    DriverType, ExitEvent, LaunchSupersession, Resources,
+    DriverType, EndObservation, ExitEvent, LaunchSupersession, Resources,
 };
 use overdrive_core::traits::intent_store::{
     IntentStore, IntentStoreError, IntentSubscriptionEvent, PutOutcome, StateSnapshot, TxnOp,
@@ -513,8 +513,8 @@ impl ProductionDriver for RecordingDriver {
         self.inner.release_for_exit_emission(handle).await;
     }
 
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     async fn stop(&self, handle: &AllocationHandle) -> std::result::Result<(), DriverError> {

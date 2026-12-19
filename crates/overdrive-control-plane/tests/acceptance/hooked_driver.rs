@@ -26,8 +26,8 @@ use overdrive_core::id::AllocationId;
 use overdrive_core::observation::ProbeRole;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
-    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, ExitEvent,
-    LaunchSupersession, Resources,
+    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
+    EndObservation, ExitEvent, LaunchSupersession, Resources,
 };
 use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::driver::SimDriver;
@@ -148,8 +148,8 @@ async fn settle() {
 
 #[async_trait]
 impl Driver for HookedDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.sim.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.sim.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

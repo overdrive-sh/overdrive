@@ -41,8 +41,8 @@ use overdrive_core::api::submit::SubmitSpecInput;
 use overdrive_core::guest_transport::NodeVsockPortConfig;
 use overdrive_core::id::{AllocationId, NodeId};
 use overdrive_core::traits::driver::{
-    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, ExitEvent,
-    Resources,
+    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
+    EndObservation, ExitEvent, Resources,
 };
 use overdrive_core::traits::observation_store::{AllocState, ObservationStore};
 use overdrive_sim::adapters::{
@@ -141,8 +141,8 @@ struct ParkedStopDriver {
 
 #[async_trait]
 impl Driver for ParkedStopDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

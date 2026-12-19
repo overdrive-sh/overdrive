@@ -45,8 +45,8 @@ use overdrive_core::id::{AllocationId, NodeId};
 use overdrive_core::reconcilers::TargetResource;
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{
-    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, ExitEvent,
-    ExitKind, LaunchSupersession, Resources,
+    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
+    EndObservation, ExitEvent, ExitKind, LaunchSupersession, Resources,
 };
 use overdrive_core::traits::observation_store::{ObservationStore, ObservationStoreError};
 use overdrive_core::traits::vm_host_state::VmHostState;
@@ -117,8 +117,8 @@ impl ClaimTrackingDriver {
 
 #[async_trait]
 impl Driver for ClaimTrackingDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

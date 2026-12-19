@@ -121,7 +121,7 @@ use overdrive_core::traits::ca::{
 };
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverStartClass,
-    DriverStartFailure, DriverType, LaunchSupersession, Resources,
+    DriverStartFailure, DriverType, EndObservation, LaunchSupersession, Resources,
 };
 use overdrive_core::traits::mtls_enforcement::{MtlsEnforcement, MtlsLimits};
 use overdrive_core::traits::observation_store::{
@@ -375,8 +375,8 @@ struct JournalDriver {
 
 #[async_trait::async_trait]
 impl Driver for JournalDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {
@@ -1336,8 +1336,8 @@ impl Drop for HeldReleaseDrop<'_> {
 
 #[async_trait::async_trait]
 impl Driver for HoldingReleaseDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {
@@ -1649,8 +1649,8 @@ struct RestartAbortDriver {
 
 #[async_trait::async_trait]
 impl Driver for RestartAbortDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {

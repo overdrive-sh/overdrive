@@ -68,8 +68,8 @@ use overdrive_core::id::{AllocationId, ContentHash, MeshServiceName, NameAnswer,
 use overdrive_core::reconcilers::FrontendAddrView;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
-    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType, ExitEvent,
-    LaunchSupersession, Resources,
+    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
+    EndObservation, ExitEvent, LaunchSupersession, Resources,
 };
 use overdrive_core::traits::intent_store::{
     IntentStore, IntentStoreError, IntentSubscriptionEvent, PutOutcome, StateSnapshot, TxnOp,
@@ -2070,8 +2070,8 @@ struct RecordingDriver {
 
 #[async_trait]
 impl Driver for RecordingDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

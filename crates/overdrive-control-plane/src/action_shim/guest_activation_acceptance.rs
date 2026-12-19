@@ -56,8 +56,8 @@ use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::GuestAttachmentLease;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverPayload,
-    DriverStartClass, DriverStartFailure, DriverType, LaunchSupersession, Resources, VmPayload,
-    VmStartFailure,
+    DriverStartClass, DriverStartFailure, DriverType, EndObservation, LaunchSupersession,
+    Resources, VmPayload, VmStartFailure,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::mtls_resolve::{MtlsResolution, MtlsResolve};
@@ -208,13 +208,13 @@ impl RecordingVmDriver {
 impl Driver for RecordingVmDriver {
     /// Resolves once the VMM of `handle` ended, on its first poll if it
     /// already has.
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
         loop {
             let raised = self.vmm_end_raised.notified();
             tokio::pin!(raised);
             raised.as_mut().enable();
             if self.vmm_ended.lock().contains(&handle.alloc) {
-                return;
+                return EndObservation::NotObserved;
             }
             raised.await;
         }

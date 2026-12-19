@@ -112,8 +112,8 @@ use overdrive_core::traits::ca::{
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverPayload,
-    DriverRegistry, DriverStartClass, DriverStartFailure, DriverType, LaunchSupersession,
-    Resources, VmPayload, VmStartFailure,
+    DriverRegistry, DriverStartClass, DriverStartFailure, DriverType, EndObservation,
+    LaunchSupersession, Resources, VmPayload, VmStartFailure,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::mtls_enforcement::{MtlsEnforcement, MtlsLimits};
@@ -287,8 +287,8 @@ impl ScriptedStartDriver {
 
 #[async_trait]
 impl Driver for ScriptedStartDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {

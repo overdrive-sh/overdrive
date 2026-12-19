@@ -60,19 +60,20 @@ use crate::volume::VolumeUnavailableCause;
 /// | `WorkloadCrashedImmediately { exit_code, signal, stderr_tail }` | cause | VM driver — post-start exit-code observation | yes |
 /// | `MtlsInterceptInstallFailed { stage, detail }` | cause | action shim — per-alloc mTLS intercept install failed fail-closed | yes |
 /// | `WorkloadNetnsProvisionFailed { stage, detail }` | cause | action shim — per-workload netns/veth provision failed fail-closed | yes |
-/// | `VmOutOfMemory { limit_bytes, oom_kill_count }` | cause | VM exit observer — post-mortem `memory.events` read | yes |
+/// | `VmOutOfMemory { limit_bytes, oom_kill_count }` | cause | VM exit observer — post-mortem `memory.events` read; the action shim's fail-closed guest-network activation path (the same read, carried by the end read) | yes |
 /// | `VmKernelNotFound { path }` | cause | `VmDriver` — per-allocation kernel preflight | yes |
 /// | `VmRootfsNotFound { path }` | cause | `VmDriver` — per-allocation rootfs preflight | yes |
 /// | `VmHypervisorAbsent { searched }` | cause | `VmDriver` — `VmmError::HypervisorAbsent` join | yes |
 /// | `VmBootDeadlineExceeded { deadline_ms, console_tail }` | cause | `VmDriver` — boot-race deadline arm | yes |
 /// | `VmKernelFormatUnsupported { path, arch, detail }` | cause | `VmDriver` — `KernelImage::validate` rejection | yes |
 /// | `VmConfinementUnavailable { control, detail }` | cause | `VmDriver` — `VmmError::ConfinementUnavailable` join | NO — Slice 03 |
-/// | `VmGuestExitUnreported { vmm_exit_code, vmm_signal }` | cause | `VmDriver` — boot-race VMM-exit arm | yes |
+/// | `VmGuestExitUnreported { vmm_exit_code, vmm_signal }` | cause | `VmDriver` — boot-race VMM-exit arm; the action shim's guest-network activation failure | yes |
 /// | `VmGuestCommandDispatchFailed { detail }` | cause | `VmDriver` — post-READY `EXEC` write failure | yes |
 /// | `VmVolumeUnavailable { cause }` | cause | `TransitionReason::from(&DriverStartFailure)` maps a `VmStartFailure::VolumeUnavailable` start failure | NO — no driver constructs that failure yet |
 /// | `LaunchSuperseded` | progress | action shim — a launch superseded by a stop, a restart or node shutdown (ADR-0355) | NO — emit site is a later step |
 /// | `LaunchLostWithControlPlane` | progress | boot reclamation — a `Pending` row left by a lost control plane (ADR-0355) | NO — emit site is a later step |
 /// | `VmNestedNotOffered` | cause | `VmDriver` — an opted-in launch on a node whose configuration does not declare nested virtualization (ADR-0371) | yes |
+/// | `VmGuestExitedBeforeCommand { guest_exit_code }` | cause | action shim — fail-closed guest-network activation path, when the guest reported an exit before its command was released | yes |
 ///
 /// **Phase 2 emit-deferred variants**: `NoCapacity` is deferred until
 /// capacity accounting exists, and until 2026-08-11
@@ -207,7 +208,8 @@ pub enum TransitionReason {
     /// `MtlsInterceptInstallFailed { stage, detail }` cause-class shape — `stage`
     /// is a `String` carrying a closed vocabulary, NOT a sub-enum.
     WorkloadNetnsProvisionFailed { stage: String, detail: String },
-    /// A VM allocation's cgroup scope was OOM-killed mid-run — diagnosed
+    /// A VM allocation's cgroup scope was OOM-killed at any point while the
+    /// VMM ran, including before the guest command was released — diagnosed
     /// from a post-mortem `memory.events` `oom_kill` read (ADR-0082 §D8,
     /// the D-3 fold-in; ADR-0083 §D5 row 13). `limit_bytes` is the
     /// `memory.max` ceiling the VM was confined to
@@ -216,6 +218,8 @@ pub enum TransitionReason {
     /// observer's `classify()` precedence check, checked ahead of the
     /// default `WorkloadCrashedImmediately` mapping for the SAME
     /// `ExitKind::Crashed` case — never for `ExitKind::CleanExit`.
+    /// The action shim's fail-closed guest-network activation path writes it
+    /// from the same read, carried by the driver's end observation.
     /// `StoppedBy` disposition is `Process`, same as any other crash;
     /// **not** `PlatformReclaimed` (DD-1's third ending class is about
     /// the platform losing supervision, never about *why* a supervised
@@ -260,8 +264,11 @@ pub enum TransitionReason {
     VmKernelFormatUnsupported { path: String, arch: String, detail: String },
     /// The host could not supply one confinement control.
     VmConfinementUnavailable { control: ConfinementControl, detail: String },
-    /// The hypervisor process ended before the guest reported READY. The
-    /// hypervisor's own stderr stays in the row's verbatim `detail`.
+    /// The hypervisor process ended before the guest reported an exit
+    /// (before READY, or after READY and before the guest command was
+    /// released). Emitted by `VmDriver`'s boot-race arm and by the action
+    /// shim's guest-network activation failure. The hypervisor's own stderr
+    /// stays in the row's verbatim `detail`.
     VmGuestExitUnreported { vmm_exit_code: Option<i32>, vmm_signal: Option<u8> },
     /// READY arrived but the guest command could not be delivered before
     /// the allocation reached Running.
@@ -278,6 +285,12 @@ pub enum TransitionReason {
     /// configuration does not declare `[node] nested_virtualization`
     /// (ADR-0371).
     VmNestedNotOffered,
+    /// The guest reported an exit before its workload command was released,
+    /// and the VMM ended. No workload ran. `guest_exit_code` is the status on
+    /// the guest's own `EXIT <status>` line (0 included): guest-chosen and
+    /// untrusted; `overdrive-init` never sends it before EXEC, so only a
+    /// hostile guest produces this reason.
+    VmGuestExitedBeforeCommand { guest_exit_code: i32 },
 }
 
 /// The total, pure driver-start conversion (ADR-0032 §4, ADR-0083 §D5).
@@ -1012,7 +1025,7 @@ impl TransitionReason {
             }
             Self::VmGuestExitUnreported { vmm_exit_code, vmm_signal } => {
                 format!(
-                    "VM hypervisor exited before the guest reported ready (exit {vmm_exit_code:?}, signal {vmm_signal:?})",
+                    "VM hypervisor exited without a guest exit report (exit {vmm_exit_code:?}, signal {vmm_signal:?})",
                 )
             }
             Self::VmGuestCommandDispatchFailed { detail } => {
@@ -1029,6 +1042,9 @@ impl TransitionReason {
                  configuration does not declare it ([node] nested_virtualization); declare it and \
                  restart the node, or redeploy without nested_virtualization"
                 .to_owned(),
+            Self::VmGuestExitedBeforeCommand { guest_exit_code } => format!(
+                "VM guest reported an exit (status {guest_exit_code}) before its command was released"
+            ),
         }
     }
 
@@ -1072,7 +1088,8 @@ impl TransitionReason {
             | Self::VmGuestExitUnreported { .. }
             | Self::VmGuestCommandDispatchFailed { .. }
             | Self::VmVolumeUnavailable { .. }
-            | Self::VmNestedNotOffered => true,
+            | Self::VmNestedNotOffered
+            | Self::VmGuestExitedBeforeCommand { .. } => true,
         }
     }
 }

@@ -96,8 +96,8 @@ use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver as DriverPort, DriverError,
-    DriverPayload, DriverRegistry, DriverType, ExitEvent, ExitKind, LaunchSupersession, Resources,
-    VmPayload,
+    DriverPayload, DriverRegistry, DriverType, EndObservation, ExitEvent, ExitKind,
+    LaunchSupersession, Resources, VmPayload,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -309,8 +309,8 @@ impl PacedDriver {
 
 #[async_trait]
 impl DriverPort for PacedDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.sim.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.sim.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

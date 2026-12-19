@@ -35,7 +35,7 @@ use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
-    LaunchSupersession, Resources, VmPayload,
+    EndObservation, LaunchSupersession, Resources, VmPayload,
 };
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore,
@@ -67,8 +67,8 @@ impl RecordingDriver {
 
 #[async_trait]
 impl Driver for RecordingDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {

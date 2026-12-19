@@ -33,7 +33,7 @@ use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::Dataplane;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, Driver, DriverError, DriverRegistry, DriverStartClass,
-    DriverStartFailure, DriverType, LaunchSupersession, VmStartFailure,
+    DriverStartFailure, DriverType, EndObservation, LaunchSupersession, VmStartFailure,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -1527,6 +1527,8 @@ pub enum GuestActivationFailure {
     VmmExited {
         /// The allocation whose VMM ended.
         alloc: AllocationId,
+        /// What the driver's end read resolved with.
+        end: EndObservation,
     },
 }
 
@@ -1582,8 +1584,8 @@ async fn activate_guest_network(
             () = supersession.superseded() => {
                 return Ok(withhold_activation(plan, "superseded", ActivationOutcome::Withdrawn));
             }
-            () = driver.await_end_observed(handle) => {
-                return Err(vmm_exited(plan));
+            end = driver.await_end_observed(handle) => {
+                return Err(vmm_exited(plan, end));
             }
             () = deadline => {
                 let alloc = plan.alloc().clone();
@@ -1608,8 +1610,11 @@ async fn activate_guest_network(
     }
 }
 
-fn vmm_exited(plan: &crate::guest_network::GuestNetworkPlan) -> ShimError {
-    ShimError::GuestActivation(GuestActivationFailure::VmmExited { alloc: plan.alloc().clone() })
+fn vmm_exited(plan: &crate::guest_network::GuestNetworkPlan, end: EndObservation) -> ShimError {
+    ShimError::GuestActivation(GuestActivationFailure::VmmExited {
+        alloc: plan.alloc().clone(),
+        end,
+    })
 }
 
 fn withhold_activation(
@@ -4124,7 +4129,7 @@ mod fail_closed_mtls_tests {
     use overdrive_core::traits::driver::LaunchSupersession;
     use overdrive_core::traits::driver::{
         AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverStartClass,
-        DriverStartFailure, DriverType, Resources,
+        DriverStartFailure, DriverType, EndObservation, Resources,
     };
     use overdrive_core::traits::mtls_enforcement::{MtlsEnforcement, MtlsLimits};
     use overdrive_core::traits::mtls_resolve::{MtlsResolution, MtlsResolve};
@@ -4186,8 +4191,8 @@ mod fail_closed_mtls_tests {
 
     #[async_trait::async_trait]
     impl Driver for RecordingDriver {
-        async fn await_end_observed(&self, _handle: &AllocationHandle) {
-            std::future::pending::<()>().await;
+        async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+            std::future::pending::<EndObservation>().await
         }
 
         fn r#type(&self) -> DriverType {

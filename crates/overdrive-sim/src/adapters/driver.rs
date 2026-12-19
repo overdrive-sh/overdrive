@@ -29,7 +29,8 @@ use overdrive_core::id::AllocationId;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverStartClass,
-    DriverStartFailure, DriverType, ExitEvent, ExitKind, LaunchSupersession, Resources,
+    DriverStartFailure, DriverType, EndObservation, ExitEvent, ExitKind, LaunchSupersession,
+    Resources,
 };
 
 use crate::adapters::clock::SimClock;
@@ -677,15 +678,17 @@ impl Driver for SimDriver {
         Ok(())
     }
 
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
         // One lock is both the presence check and the subscribe. No level:
         // not supervised (never started, stopped, released): resolved.
         let Some(mut end) = self.end_levels.lock().get(&handle.alloc).map(watch::Sender::subscribe)
         else {
-            return;
+            return EndObservation::NotObserved;
         };
         // `Err` is the sender dropped by `stop` / `release_supervision`.
         let _ended = end.wait_for(|ended| *ended).await;
+        // The sim has no scripted exit facts.
+        EndObservation::NotObserved
     }
 
     fn take_exit_receiver(&self) -> Option<mpsc::Receiver<ExitEvent>> {

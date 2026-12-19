@@ -64,7 +64,7 @@ use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, Driver, DriverError, DriverPayload, DriverType,
-    LaunchSupersession, Resources, VmPayload,
+    EndObservation, LaunchSupersession, Resources, VmPayload,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -196,8 +196,8 @@ struct ProbeRunnerDriver {
 
 #[async_trait::async_trait]
 impl Driver for ProbeRunnerDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.sim.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.sim.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

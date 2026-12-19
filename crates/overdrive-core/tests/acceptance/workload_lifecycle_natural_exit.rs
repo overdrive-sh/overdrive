@@ -469,7 +469,6 @@ fn alloc_oom_killed() -> AllocStatusRow {
 /// through to `Failed { exit_code: Some(0) }`.
 /// CONTRACT_SHAPE: bounded-change (one finalization, no exit code, no restart, unchanged View).
 #[test]
-#[should_panic(expected = "an out-of-memory-killed Job finalises Failed with no exit code")]
 fn a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code() {
     let nodes = one_node_map("local");
     let alloc = alloc_oom_killed();

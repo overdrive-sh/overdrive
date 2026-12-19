@@ -60,7 +60,7 @@ use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverPayload,
-    DriverStartClass, DriverStartFailure, DriverType, Resources, VmPayload,
+    DriverStartClass, DriverStartFailure, DriverType, EndObservation, Resources, VmPayload,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::WorkloadSvidIssueStatusRowV1;
@@ -383,8 +383,8 @@ impl RecordingDriver {
 
 #[async_trait]
 impl Driver for RecordingDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {
@@ -478,8 +478,8 @@ impl OwnerPathDriver {
 
 #[async_trait]
 impl Driver for OwnerPathDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {

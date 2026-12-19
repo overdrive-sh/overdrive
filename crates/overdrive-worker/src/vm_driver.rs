@@ -35,8 +35,8 @@ use overdrive_core::traits::cgroup_accounting::CgroupAccounting;
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverPayload,
-    DriverStartClass, DriverStartFailure, DriverType, ExitEvent, ExitKind, LaunchSupersession,
-    OomFacts, Resources, STDERR_TAIL_LINES, VmStartFailure, VolumePayload,
+    DriverStartClass, DriverStartFailure, DriverType, EndObservation, ExitEvent, ExitKind,
+    LaunchSupersession, OomFacts, Resources, STDERR_TAIL_LINES, VmStartFailure, VolumePayload,
 };
 use overdrive_core::traits::vmm::{
     Result as VmmResult, VM_BOOT_DEADLINE, VMM_CONSOLE_TAIL_MAX_BYTES, VmControl, VmExitWatch,
@@ -2288,7 +2288,7 @@ impl Driver for VmDriver {
         }
     }
 
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
         // `None`: not supervised (the cases `status()` answers `NotFound`) —
         // resolved. A `Starting` claim shares its channel with the `Live`
         // entry it becomes; a failed start drops it and resolves the reader.
@@ -2305,6 +2305,7 @@ impl Driver for VmDriver {
         if let Some(mut end) = held {
             let _ended = end.wait_for(|ended| *ended).await;
         }
+        EndObservation::NotObserved
     }
 
     async fn resize(

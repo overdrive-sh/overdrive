@@ -1898,6 +1898,18 @@ fn classify_natural_exit_terminal(row: &AllocStatusRow) -> TerminalCondition {
     if let Some(TransitionReason::VmGuestExitUnreported { vmm_exit_code, .. }) = row.reason {
         return TerminalCondition::Failed { exit_code: vmm_exit_code };
     }
+    // No workload outcome exists for these two: the guest's chosen status and
+    // the cgroup kill are not a Job's exit code, and neither falls through to
+    // the fabricated `Some(0)`.
+    if matches!(
+        row.reason,
+        Some(
+            TransitionReason::VmGuestExitedBeforeCommand { .. }
+                | TransitionReason::VmOutOfMemory { .. }
+        )
+    ) {
+        return TerminalCondition::Failed { exit_code: None };
+    }
     if row.state == AllocState::Terminated
         && matches!(row.reason, Some(TransitionReason::Stopped { by: StoppedBy::Process }))
     {
@@ -1910,7 +1922,7 @@ fn classify_natural_exit_terminal(row: &AllocStatusRow) -> TerminalCondition {
 }
 
 #[cfg(test)]
-mod guest_pre_ready_exit_tests {
+mod guest_exit_unreported_tests {
     #![allow(clippy::doc_markdown)]
 
     use proptest::prelude::*;

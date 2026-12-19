@@ -1469,7 +1469,7 @@ mod mid_boot_volume_reclamation {
     use overdrive_core::traits::clock::Clock;
     use overdrive_core::traits::driver::{
         AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverType,
-        ExitEvent, LaunchSupersession, Resources,
+        EndObservation, ExitEvent, LaunchSupersession, Resources,
     };
     use overdrive_core::traits::observation_store::{
         AllocState, AllocStatusRow, LogicalTimestamp, ObservationStore, TransitionSource,
@@ -1599,8 +1599,8 @@ mod mid_boot_volume_reclamation {
 
     #[async_trait]
     impl Driver for StartRecordingDriver {
-        async fn await_end_observed(&self, handle: &AllocationHandle) {
-            self.inner.await_end_observed(handle).await;
+        async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+            self.inner.await_end_observed(handle).await
         }
 
         fn r#type(&self) -> DriverType {

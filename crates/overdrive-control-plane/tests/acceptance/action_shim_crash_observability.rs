@@ -54,7 +54,8 @@ use overdrive_core::public_ingress::{
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverStartClass,
-    DriverStartFailure, DriverType, LaunchSupersession, Resources, VmPayload, VmStartFailure,
+    DriverStartFailure, DriverType, EndObservation, LaunchSupersession, Resources, VmPayload,
+    VmStartFailure,
 };
 use overdrive_core::traits::observation_store::WorkloadSvidIssueStatusRowV1;
 use overdrive_core::traits::observation_store::{
@@ -90,8 +91,8 @@ struct ScriptedDriver {
 
 #[async_trait::async_trait]
 impl Driver for ScriptedDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {
@@ -715,8 +716,8 @@ impl TerminalFenceDriver {
 
 #[async_trait::async_trait]
 impl Driver for TerminalFenceDriver {
-    async fn await_end_observed(&self, _handle: &AllocationHandle) {
-        std::future::pending::<()>().await;
+    async fn await_end_observed(&self, _handle: &AllocationHandle) -> EndObservation {
+        std::future::pending::<EndObservation>().await
     }
 
     fn r#type(&self) -> DriverType {

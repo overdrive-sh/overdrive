@@ -124,7 +124,8 @@ use overdrive_core::traits::ca::{
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
     AllocationHandle, AllocationSpec, AllocationState, Driver, DriverError, DriverStartClass,
-    DriverStartFailure, DriverType, ExitKind, LaunchSupersession, Resources, VmStartFailure,
+    DriverStartFailure, DriverType, EndObservation, ExitKind, LaunchSupersession, Resources,
+    VmStartFailure,
 };
 use overdrive_core::traits::intent_store::IntentStore;
 use overdrive_core::traits::observation_store::{
@@ -463,8 +464,8 @@ struct OutcomeDriver {
 
 #[async_trait]
 impl Driver for OutcomeDriver {
-    async fn await_end_observed(&self, handle: &AllocationHandle) {
-        self.inner.await_end_observed(handle).await;
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation {
+        self.inner.await_end_observed(handle).await
     }
 
     fn r#type(&self) -> DriverType {

@@ -187,7 +187,9 @@ pub enum VmStartFailure {
     KernelFormatUnsupported { path: String, arch: String, detail: String },
     /// The host cannot supply one confinement control.
     ConfinementUnavailable { control: ConfinementControl, detail: String },
-    /// The hypervisor process ended before the guest reported READY.
+    /// The hypervisor process ended before the guest reported an exit
+    /// (before READY, or after READY and before the guest command was
+    /// released).
     GuestExitUnreported { vmm_exit_code: Option<i32>, vmm_signal: Option<u8> },
     /// READY arrived but the guest command could not be delivered before
     /// the allocation reached Running.
@@ -610,6 +612,28 @@ pub struct OomFacts {
     pub oom_kill_count: u64,
 }
 
+/// The exit facts a driver's own watcher observed for one end, read through
+/// [`Driver::await_end_observed`]. `kind` and `oom` are exactly the
+/// [`ExitEvent::kind`] and [`ExitEvent::oom`] the watcher puts on the
+/// `ExitEvent` for the same end. `ExitEvent::intentional_stop` and
+/// `stderr_tail` are not part of the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedExit {
+    pub kind: ExitKind,
+    pub oom: Option<OomFacts>,
+}
+
+/// What [`Driver::await_end_observed`] resolved with.
+///
+/// `Exited` when the driver's own watcher observed and classified the end.
+/// `NotObserved` when the allocation is not supervised at the read and no
+/// watcher published for it, or a double has no scripted exit facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EndObservation {
+    Exited(ObservedExit),
+    NotObserved,
+}
+
 /// Number of trailing stderr lines `VmDriver` retains for inclusion
 /// on the [`ExitEvent`]. The constant is the project-wide SSOT so the
 /// driver-side ring buffer (which fills it) and the renderer (which
@@ -768,7 +792,8 @@ pub trait Driver: Send + Sync + 'static {
     /// `Ok(AllocationState::Terminated)`.
     async fn status(&self, handle: &AllocationHandle) -> Result<AllocationState, DriverError>;
 
-    /// Resolve when the driver no longer holds a running workload for `handle`.
+    /// Resolve when the driver no longer holds a running workload for `handle`,
+    /// with the exit facts its watcher observed for that end.
     ///
     /// Required, no default: a default could only resolve at once or never, and
     /// either is a wrong answer for some driver. The action shim's guest
@@ -780,6 +805,17 @@ pub trait Driver: Send + Sync + 'static {
     ///   ended; a guest reset ends the VMM, so it counts), or (b) the
     ///   allocation is not supervised (stopped, ended, reclaimed, never
     ///   started: the cases `status()` answers `NotFound` for).
+    /// - `Exited(facts)` when the driver's own watcher observed and classified
+    ///   the end: `facts.kind` and `facts.oom` are exactly the `kind` and `oom`
+    ///   that watcher puts on the [`ExitEvent`] for that same end (same
+    ///   classification, same single out-of-memory read; `oom` is `None` for
+    ///   "not observed to be out of memory", including a failed read, as
+    ///   [`ExitEvent::oom`] documents). `NotObserved` when the allocation is
+    ///   not supervised at the read and no watcher published for it, or a
+    ///   double has no scripted exit facts.
+    /// - "Ended" and "how it ended" are one atomic read: for an `Exited` end
+    ///   the level and the facts are published in one write, so a reader never
+    ///   sees the end without its facts.
     /// - A level, not an edge: if the end is already observed, or the
     ///   allocation is not supervised, it resolves on its first poll with no
     ///   scheduler turn.
@@ -793,7 +829,7 @@ pub trait Driver: Send + Sync + 'static {
     ///
     /// # Edge cases
     /// - Unknown allocation (never started, or already released): resolves on
-    ///   its first poll.
+    ///   its first poll with `NotObserved`.
     /// - Start in progress (claimed, `start` not yet returned): stays
     ///   unresolved until the end is observed, or resolves if the start fails
     ///   and the claim is released.
@@ -801,7 +837,7 @@ pub trait Driver: Send + Sync + 'static {
     ///   resolves when its scripted exit is raised.
     /// - Never errors. Cancel-safe: dropping the future loses nothing. It is
     ///   not `status()` polling and not a read of the exit-event channel.
-    async fn await_end_observed(&self, handle: &AllocationHandle);
+    async fn await_end_observed(&self, handle: &AllocationHandle) -> EndObservation;
 
     async fn resize(
         &self,
