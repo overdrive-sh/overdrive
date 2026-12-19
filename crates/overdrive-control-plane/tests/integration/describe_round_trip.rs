@@ -13,8 +13,9 @@
 //! 5. Submit-then-describe proptest (`PROPTEST_CASES=256`) — mandatory
 //!    rkyv-roundtrip call site per `.claude/rules/testing.md`.
 //!
-//! Tier 3 — real redb file on `tempfile`, real axum server, real rustls
-//! handshake, real reqwest. Gated by the `integration-tests` feature at
+//! Tier 3 — real redb file on `tempfile`. The listener-path tests use a real
+//! axum server, real rustls handshake and real reqwest; the proptest drives
+//! the production handlers in process. Gated by the `integration-tests` feature at
 //! the `tests/integration.rs` entrypoint.
 
 use overdrive_core::byte_size::ByteSize;
@@ -568,46 +569,60 @@ proptest! {
     /// Why this shape: the mandatory "rkyv roundtrip" property per
     /// testing.md requires asserting that a rkyv-archived value, when
     /// read back through `access` + `deserialize`, yields the original.
-    /// Here the round trip is: operator's `JobSpecInput` → server
-    /// `Job::from_submit` → `rkyv::to_bytes` → `IntentStore::put` →
-    /// (new request) `IntentStore::get` → `rkyv::access` → `rkyv::deserialize`
-    /// → `JobSpecInput::from(&Job)` → wire. Every step is exercised.
+    /// Here the round trip is: operator's `JobSpecInput` → JSON wire →
+    /// `submit_workload` → `Job::from_submit` → `rkyv::to_bytes` →
+    /// `IntentStore::put` → (new request) `IntentStore::get` →
+    /// `rkyv::access` → `rkyv::deserialize` → `JobSpecInput::from(&Job)` →
+    /// `describe_workload` → JSON wire. Every step is exercised.
+    ///
+    /// Layer: the production `submit_workload` / `describe_workload`
+    /// handlers over a real redb `LocalIntentStore`, each request and
+    /// response passed through its `serde_json` wire form. The 256-spec
+    /// input space is a property of that codec and handler path, not of the
+    /// HTTP/TLS listener. Booting a full `run_server` per case (rustls
+    /// config, ephemeral CA, listener, reconciler runtime, shutdown) cost
+    /// about 0.9 s per case and put the 256-case run at the edge of its
+    /// 240 s budget. The listener path is exercised end to end by
+    /// `get_v1_jobs_id_returns_described_job_after_submit` and its
+    /// siblings above. Each case builds its own state, so cases stay
+    /// independent.
     #[overdrive_test(guest = "cgroup-default")]
     #[test]
     fn submit_then_describe_round_trips_spec_and_digest(spec in arb_valid_job_spec()) {
-        // `proptest!` test bodies are synchronous; we spin up a
-        // single-threaded tokio runtime per case. This is more
-        // expensive than a pooled runtime but keeps the test
-        // self-contained and isolated.
+        // `proptest!` test bodies are synchronous; a single-threaded tokio
+        // runtime per case drives the async handlers.
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("tokio runtime");
 
         let outcome: Result<(), TestCaseError> = rt.block_on(async {
-            let (handle, bound, _tmp, ca_pem) = spawn_server().await;
-            let client = client_trusting(&ca_pem);
+            let tmp = TempDir::new().expect("tempdir");
+            let state = build_in_process_state(&tmp);
 
-            let submit_url = format!("https://localhost:{}/v1/workloads", bound.port());
-            let submit_resp = client
-                .post(&submit_url)
-                .json(&SubmitWorkloadRequest { spec: SubmitSpecInput::Job(spec.clone()) })
-                .send()
-                .await
-                .expect("POST /v1/workloads");
-            prop_assert_eq!(submit_resp.status(), reqwest::StatusCode::OK);
+            let request = SubmitWorkloadRequest { spec: SubmitSpecInput::Job(spec.clone()) };
+            let request_wire = serde_json::to_vec(&request).expect("encode submit request");
+            let request: SubmitWorkloadRequest =
+                serde_json::from_slice(&request_wire).expect("decode submit request");
+
+            let submit_resp =
+                submit_workload(State(state.clone()), HeaderMap::new(), Json(request))
+                    .await
+                    .map_err(|e| TestCaseError::fail(format!("submit_workload: {e:?}")))?;
+            prop_assert_eq!(submit_resp.status(), axum::http::StatusCode::OK);
+            let submit_bytes =
+                to_bytes(submit_resp.into_body(), usize::MAX).await.expect("submit body bytes");
             let submit_body: SubmitWorkloadResponse =
-                submit_resp.json().await.expect("decode submit body");
+                serde_json::from_slice(&submit_bytes).expect("decode submit body");
 
-            let describe_url = format!(
-                "https://localhost:{}/v1/workloads/{}",
-                bound.port(),
-                submit_body.workload_id,
-            );
-            let describe_resp = client.get(&describe_url).send().await.expect("GET describe");
-            prop_assert_eq!(describe_resp.status(), reqwest::StatusCode::OK);
+            let described =
+                describe_workload(State(state), Path(submit_body.workload_id.clone()))
+                    .await
+                    .map_err(|e| TestCaseError::fail(format!("describe_workload: {e:?}")))?
+                    .0;
+            let description_wire = serde_json::to_vec(&described).expect("encode description");
             let description: WorkloadDescription =
-                describe_resp.json().await.expect("decode description");
+                serde_json::from_slice(&description_wire).expect("decode description");
 
             prop_assert_eq!(
                 &description.spec,
@@ -619,8 +634,6 @@ proptest! {
                 &expected_spec_digest(&spec),
                 "spec_digest must be ContentHash::of(rkyv-archived Job)",
             );
-
-            handle.shutdown(Duration::from_secs(2)).await.expect("clean server shutdown");
             Ok(())
         });
 
