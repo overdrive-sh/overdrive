@@ -93,8 +93,12 @@ carry nothing). A third was never weighed.
 out-of-memory facts, or an explicit "ended, facts not observed". "It ended" and "how it ended" are one fact from one owner, read once. The
 shim carries them on the `VmmExited` failure, and the fail-closed path records the existing reason whose meaning is correct for the event
 (user ruling 2026-12-19, D4.5: "use the correct one, and if a correct one doesn't exist, then create one"): `VmOutOfMemory` when the host
-observed an OOM-kill, otherwise `VmGuestExitUnreported`, because no workload ran and no guest exit report exists before EXEC;
-`WorkloadCrashedImmediately` would claim a workload exit that did not happen. The activation stage is in the row's `detail`. The exit gate, the `ExitEvent` ordering after
+observed an OOM-kill, otherwise `VmGuestExitUnreported`, because no workload ran and `overdrive-init` sends no exit report before EXEC;
+`WorkloadCrashedImmediately` would claim a workload exit that did not happen. A hostile guest can send an `EXIT` line before EXEC; no existing
+reason means "the guest reported an exit before its command was released" (`VmGuestExitUnreported` says it did not report;
+`WorkloadCrashedImmediately` says a workload ran), so one is created, `VmGuestExitedBeforeCommand { guest_exit_code }`, covering `EXIT n` and
+`EXIT 0`. A read that resolves `NotObserved` (not reachable through the activation wait; `VmDriver` returns it for an unsupervised handle, the trait's unknown-allocation edge case) records `VmGuestExitUnreported`
+with no exit code and no signal. The consequences this has for the lifecycle consumers were relayed to the user 2026-12-19; approval is pending. The activation stage is in the row's `detail`. The exit gate, the `ExitEvent` ordering after
 the Running row, and EXEC after Active are unchanged.
 
 **Alternatives (amended).**
@@ -107,19 +111,23 @@ the Running row, and EXEC after Active are unchanged.
   chosen option does, so it saves nothing there, and it gives up atomicity: there is a window where the end is observed and the facts are
   not yet readable, or are gone after `stop`.
 
-**Trust and cost.** `exit_code` is the guest's own `EXIT` line (guest-chosen; the exit observer extends the same trust after activation).
-`signal` and the out-of-memory facts are host-derived, and the out-of-memory read runs only when there is no guest report, so a guest
-cannot fabricate `VmOutOfMemory`. The end is published once, immediately after the single out-of-memory read and ahead of the beacon
-teardown; the added cost on the end-to-waiter path is that one local cgroup read and one watch write (the read has no bound of its own;
-the activation deadline backs it). Details: feature delta, C-2.
+**Trust and cost.** `exit_code` is the guest's own `EXIT` line: guest-chosen, and accepted whenever it arrives, so a hostile guest can send
+it before EXEC (the exit observer extends the same trust after activation). `signal` and the out-of-memory facts are host-derived, and the
+out-of-memory read runs only when there is no guest report, so a guest cannot fabricate `VmOutOfMemory`; it can only suppress the read and
+make a real OOM end read as `VmGuestExitedBeforeCommand`. The end is published once, immediately after the single out-of-memory read and
+ahead of the beacon teardown, for every VM exit; the added cost is that one local cgroup read (bounded at 1 s, expiry reads as `oom = None`;
+microseconds expected, not measured) and one watch write. Details: feature delta, C-2.
 
 **Consequences (amended).**
 - Positive: a `Failed` row for an end during activation says what happened (the VMM ended with no guest exit report, or was OOM-killed);
   the restart budget is charged as before for Services (the restart path reads no reason).
 - Consumer effects, from the existing readings of the two reasons (feature delta, C-6): a Job (never restarted after an activation failure,
   before or after this amendment) finalises `Failed { exit_code: None }` instead of the fabricated `Some(0)` for a non-OOM end; a Service
-  with a Startup probe finalises `ServiceFailed { EarlyExit }` instead of `BackoffExhausted` for an OOM end only. No new variant and no
-  persisted-layout change: `VmGuestExitUnreported`'s "before READY" wording widens to "before the guest reported an exit".
+  with a Startup probe finalises `ServiceFailed { EarlyExit }` instead of `BackoffExhausted` for an OOM end only. A hostile guest's early
+  `EXIT` finalises a Job `Failed { exit_code: None }` (never the guest's claim) and a Startup-probe Service `BackoffExhausted`. One new
+  `TransitionReason` variant, appended at the tail with the archived size unchanged: no `AllocStatusRowEnvelope` version and no new golden
+  fixture (ADR-0355 and ADR-0371 took the same case). `VmGuestExitUnreported`'s "before READY" wording widens to "before the guest reported
+  an exit", and its `human_readable` text becomes "VM hypervisor exited without a guest exit report (...)" (feature delta, C-6).
 - Negative: `Driver::await_end_observed` changes its return type, so every `Driver` implementer, test doubles included, changes (list in the
   feature delta, C-2). The change is mechanical.
 - Negative: the transition reason has no field for the activation stage, so the stage is visible on the row's `detail`, not in the typed
