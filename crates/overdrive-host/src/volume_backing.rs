@@ -50,6 +50,10 @@ const SCRATCH_BYTES: u64 = 4 * 1024 * 1024;
 const ZERO_RANGE_BYTES: u64 = 64 * 1024 * 1024;
 /// `lvs` listing the names of the logical volumes in the group.
 const LIST_VOLUMES_ARGV: [&str; 5] = ["lvs", "--noheadings", "-o", "lv_name", VOLUME_GROUP];
+/// `lvs` listing each logical volume's name with its attributes; the fifth attribute character is
+/// the volume's state.
+const LIST_VOLUME_STATES_ARGV: [&str; 5] =
+    ["lvs", "--noheadings", "-o", "lv_name,lv_attr", VOLUME_GROUP];
 /// `vgs` reporting the group's free space in bytes.
 const FREE_BYTES_ARGV: [&str; 8] =
     ["vgs", "--noheadings", "--units", "b", "--nosuffix", "-o", "vg_free", VOLUME_GROUP];
@@ -185,6 +189,22 @@ fn logical_volume_names(report: &str) -> impl Iterator<Item = &str> {
     report.lines().map(str::trim).filter(|line| !line.is_empty())
 }
 
+/// Whether a volume's `lv_attr` reports it neither active nor suspended. `lvchange -ay` on a
+/// suspended volume resumes it (measured on lvm2 as shipped with Ubuntu 26.04: `L-sw` becomes
+/// `L--w`), which releases I/O the volume was holding and with it the old holder's claim, so only
+/// a volume that is not in the active or suspended state is activated.
+fn needs_activation(attr: &str) -> bool {
+    !matches!(attr.chars().nth(4), Some('a' | 's'))
+}
+
+/// The `(name, lv_attr)` pairs in `lvs --noheadings -o lv_name,lv_attr` output.
+fn logical_volume_states(report: &str) -> impl Iterator<Item = (&str, &str)> {
+    report.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        Some((fields.next()?, fields.next().unwrap_or("")))
+    })
+}
+
 /// Sets the shutdown flag the blocking zero pass reads between ranges when the backing is dropped.
 #[derive(Debug)]
 struct StopOnDrop(Arc<AtomicBool>);
@@ -287,6 +307,19 @@ impl LvmVolumeBacking {
         Ok(logical_volume_names(&report).map(str::to_owned).collect())
     }
 
+    /// The `lv_attr` of `name` as the pool reports it, `None` when the pool lists no such volume.
+    async fn volume_attr(
+        &self,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<Option<String>, VolumeBackingError> {
+        let output = self.run(VolumeOperation::Report, &LIST_VOLUME_STATES_ARGV, deadline).await?;
+        let report = String::from_utf8_lossy(&output.stdout);
+        Ok(logical_volume_states(&report)
+            .find(|(listed, _)| *listed == name)
+            .map(|(_, attr)| attr.to_owned()))
+    }
+
     async fn free_bytes(&self, deadline: Instant) -> Result<u64, VolumeBackingError> {
         let output = self.run(VolumeOperation::Report, &FREE_BYTES_ARGV, deadline).await?;
         parse_free_bytes(&String::from_utf8_lossy(&output.stdout))
@@ -380,12 +413,17 @@ impl VolumeBacking for LvmVolumeBacking {
         // `lvm`'s report is the only observation of whether the volume exists. A device node is
         // not: it can outlive its volume (the dm device is gone, the node file is not, when a
         // removal ran with `udev_rules=1` over a node `udev_rules=0` created), and `claim_state`
-        // then opens a dead node and fails `ENXIO`. `lvchange -ay` on an active volume is a no-op,
-        // so every call activates and the node is always the one `lvm` just reported.
-        if !self.volume_names(deadline).await?.contains(&name) {
-            self.create(workload, &name, size, deadline).await?;
+        // then opens a dead node and fails `ENXIO`. The report's state decides activation too:
+        // `lvchange -ay` resumes a suspended volume, so a volume already active or suspended is
+        // returned as it is, and the node is always the one `lvm` just reported.
+        match self.volume_attr(&name, deadline).await? {
+            None => {
+                self.create(workload, &name, size, deadline).await?;
+                self.activate(&name, deadline).await?;
+            }
+            Some(attr) if needs_activation(&attr) => self.activate(&name, deadline).await?,
+            Some(_) => {}
         }
-        self.activate(&name, deadline).await?;
         Ok(node)
     }
 
