@@ -26,6 +26,7 @@ use crate::traits::driver::DriverRegistry;
 use crate::traits::intent_store::IntentStore;
 use crate::traits::observation_store::ObservationStore;
 use crate::traits::vm_host_state::VmHostState;
+use crate::traits::volume_backing::VolumeFacts;
 use crate::traits::{
     GuestAttachmentView, HeldSvidView, ListenerFacts, ProgrammedServiceView, ServiceVipView,
     WorkflowLiveSet,
@@ -93,6 +94,10 @@ pub struct HydrationContext<'a> {
     pub gateway_identity: &'a dyn GatewayIdentityView,
     /// The programmed service map read port (D-20, ADR-0324).
     pub programmed_services: &'a dyn ProgrammedServiceView,
+    /// The node's volume pool presence read port: the composed backing when a
+    /// pool exists, [`NoVolumePool`](crate::traits::volume_backing::NoVolumePool)
+    /// when none is composed.
+    pub volumes: &'a dyn VolumeFacts,
     /// The local node id (plain data).
     pub node_id: &'a NodeId,
     /// Path to the intent redb file (plain data — some hydrate bodies need the
@@ -142,6 +147,12 @@ pub enum HydrateError {
     /// `Display` of the `DataplaneError` the read returned.
     #[error("programmed service map read failed: {0}")]
     DataplaneRead(String),
+    /// A read of the volume pool's presence report failed
+    /// (`VolumeFacts::presence`): the `Display` of the `VolumeBackingError`
+    /// the read returned. The evaluation ends; a failed report is never read
+    /// as a volume that is absent.
+    #[error("volume pool presence read failed: {0}")]
+    VolumeRead(String),
     /// An observation row violates the Running => workload address contract:
     /// a Running Service allocation carries no workload address, so no backend
     /// address can be derived for it (ADR-0276). The tick for that Service

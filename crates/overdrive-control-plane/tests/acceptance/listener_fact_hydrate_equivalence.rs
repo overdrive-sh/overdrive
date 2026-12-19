@@ -201,6 +201,7 @@ fn build_ctx<'a>(
         guest_attachments: &GUEST_ATTACHMENTS,
         gateway_identity: state.gateway.identity_view(),
         programmed_services: &*PROGRAMMED,
+        volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
         node_id: &state.node_id,
         intent_redb_path: &state.intent_redb_path,
     }

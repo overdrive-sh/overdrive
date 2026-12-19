@@ -304,6 +304,16 @@ pub struct AppState {
     /// `mtls_worker: None` / empty-registry `workflow_engine` defaults on
     /// that constructor).
     pub vm_host_state: Arc<dyn overdrive_core::traits::vm_host_state::VmHostState>,
+    /// The node's volume-pool presence read port, from which the runtime builds
+    /// `HydrationContext.volumes`: the composed pool when one exists, the
+    /// `NoVolumePool` unit otherwise. The constructors default it to
+    /// `NoVolumePool`; `boot_server` sets the composed one (the same instance
+    /// as [`Self::volume_backing`]).
+    pub volumes: Arc<dyn overdrive_core::traits::volume_backing::VolumeFacts>,
+    /// The node's volume pool as the `ReclaimWorkloadVolume` executor uses it:
+    /// `Some` exactly when a pool was composed (`volumes` is then the same
+    /// pool), `None` exactly when `volumes` is `NoVolumePool`.
+    pub volume_backing: Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
     /// The one production shared guest-network owner used by boot and every
     /// allocation action path.
     pub(crate) shared_guest_network: Arc<dyn guest_network::SharedGuestNetworkOwner>,
@@ -820,6 +830,8 @@ impl AppState {
             runtime,
             drivers,
             vm_host_state,
+            volumes: Arc::new(overdrive_core::traits::volume_backing::NoVolumePool),
+            volume_backing: None,
             shared_guest_network,
             // Fresh, empty per-boot index (ADR-0083 §D2a(b), GH #42) — no
             // allocation has started yet at construction time.
@@ -3463,7 +3475,7 @@ pub async fn run_server(
     config: ServerConfig,
     adapters: NodeAdapters,
 ) -> Result<ServerHandle, error::ControlPlaneError> {
-    let NodeAdapters { boot, cgroup_fs: fs, probers, vm, guest_flow } = adapters;
+    let NodeAdapters { mut boot, cgroup_fs: fs, probers, vm, guest_flow } = adapters;
 
     // Per ADR-0028 (as superseded in part by ADR-0034), run the cgroup
     // v2 delegation pre-flight at the start of the boot path — BEFORE
@@ -3530,6 +3542,11 @@ pub async fn run_server(
     // (`health.startup.refused`, reason `vmm.probe`).
     let mut beacon_port = None;
     let volumes = compose_volume_backing(boot.volume_pool.as_ref()).await?;
+    // The `VmDriver` is composed below, before `boot_server`, so the one probe
+    // runs here; `boot_server` receives its result through the same
+    // `BootAdapters.volume_pool` slot and delivers it to hydration and the
+    // reclaim executor, so no second probe and no second pool handle exist.
+    boot.volume_pool = Arc::new(ProbedVolumePool(volumes.clone()));
     match compose_vm_driver(
         cgroup_root_path,
         overdrive_core::vm::config::clone_index_dir(&config.data_dir),
@@ -3770,6 +3787,23 @@ async fn compose_volume_backing(
             );
             Err(error::ControlPlaneError::VolumeBackingBoot(source))
         }
+    }
+}
+
+/// The result of the boot's one volume-pool probe, handed from `run_server` to
+/// `boot_server` through `BootAdapters.volume_pool` once the `VmDriver`
+/// composition has consumed it.
+struct ProbedVolumePool(Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>);
+
+#[async_trait::async_trait]
+impl overdrive_core::traits::volume_backing::VolumePoolProbe for ProbedVolumePool {
+    async fn probe(
+        &self,
+    ) -> std::result::Result<
+        Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
+        overdrive_core::traits::volume_backing::VolumeProbeError,
+    > {
+        Ok(self.0.clone())
     }
 }
 
@@ -4158,12 +4192,13 @@ async fn boot_server(
         mtls: mtls_adapters,
         guest_dns,
         gateway: gateway_adapters,
-        // SCAFFOLD: true — probed and composed once in `run_server_with_boot`'s volume
-        // composition today; DELIVER delivers the one result to `HydrationContext.volumes`
-        // and the `ReclaimWorkloadVolume` executor (feature-delta § "Composition of the
-        // volume pool into the deletion path").
-        volume_pool: _,
+        volume_pool,
     } = boot;
+    // The node's volume pool is composed once per boot; the one result reaches
+    // hydration (`AppState.volumes`) and the `ReclaimWorkloadVolume` executor
+    // (`AppState.volume_backing`) below. A caller-built registry's `VmDriver`
+    // holds the handle its caller supplied.
+    let volume_backing = compose_volume_backing(volume_pool.as_ref()).await?;
     // ND-10: the node's id is one resolved value (`[node] id`, default
     // `local`); every consumer below takes this value.
     let node_id = overdrive_worker::resolve_node_id(&config.node).map_err(|e| {
@@ -4690,7 +4725,7 @@ async fn boot_server(
     // lives — and because the index is under `data_dir` (never `/run`) it
     // survives a restart that loses the in-memory `RootfsPlan` (S-VM-84
     // ending 3).
-    let state: AppState = AppState::new_with_workflow_engine(
+    let mut state: AppState = AppState::new_with_workflow_engine(
         store,
         store_path,
         obs,
@@ -4724,6 +4759,13 @@ async fn boot_server(
         config.node.nested_virtualization,
         guest_alloc_dial,
     );
+    state.volumes = match &volume_backing {
+        Some(backing) => {
+            Arc::clone(backing) as Arc<dyn overdrive_core::traits::volume_backing::VolumeFacts>
+        }
+        None => Arc::new(overdrive_core::traits::volume_backing::NoVolumePool),
+    };
+    state.volume_backing = volume_backing;
     let tunnels_for_shutdown = Arc::clone(&state.tunnels);
     #[cfg(any(test, feature = "integration-tests"))]
     let read_ports = HydrationReadPorts::of(&state);

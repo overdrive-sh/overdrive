@@ -42,6 +42,7 @@ use overdrive_core::traits::observation_store::{
 };
 use overdrive_core::traits::vm_host_state::VmHostState;
 use overdrive_core::traits::vmm::VM_BOOT_DEADLINE;
+use overdrive_core::traits::volume_backing::VolumeBacking;
 use overdrive_core::transition_reason::TerminalCondition;
 use overdrive_dataplane::allocators::{PersistentAllocatorError, PersistentServiceVipAllocator};
 use tokio::sync::broadcast;
@@ -1085,6 +1086,7 @@ async fn dispatch_with_guest_network(
     guest_network: GuestNetworkProvisionerAndPool<'_>,
     guest_network_exec: Option<&overdrive_core::guest_network::GuestNetworkExecGate>,
     host: &dyn VmHostState,
+    volume_backing: Option<&dyn VolumeBacking>,
 ) -> Result<(), ShimError> {
     let mut first_error: Option<ShimError> = None;
 
@@ -1112,6 +1114,7 @@ async fn dispatch_with_guest_network(
             guest_network,
             guest_network_exec,
             host,
+            volume_backing,
         ))
         .await;
         if let Err(err) = result {
@@ -1300,6 +1303,7 @@ async fn dispatch_with_network_owner(
         )),
         Some(state.guest_network_exec.as_ref()),
         state.vm_host_state.as_ref(),
+        state.volume_backing.as_deref(),
     )
     .await
 }
@@ -1343,6 +1347,7 @@ pub async fn dispatch_with_guest_network_provisioner_for_test(
         Some((provisioner, state.guest_pool.as_ref(), state.guest_flow_ports.get().copied())),
         Some(state.guest_network_exec.as_ref()),
         state.vm_host_state.as_ref(),
+        state.volume_backing.as_deref(),
     )
     .await;
     preflight_err.map_or(dispatch_result, Err)
@@ -1792,6 +1797,7 @@ async fn dispatch_single(
     guest_network: GuestNetworkProvisionerAndPool<'_>,
     guest_network_exec: Option<&overdrive_core::guest_network::GuestNetworkExecGate>,
     host: &dyn VmHostState,
+    volume_backing: Option<&dyn VolumeBacking>,
 ) -> Result<(), ShimError> {
     match action {
         // No-op (Action::Noop) and the Phase 3 HttpCall placeholder are
@@ -3524,11 +3530,19 @@ async fn dispatch_single(
         Action::ReleaseServiceVip { spec_digest, correlation } => {
             release_service_vip::dispatch(&spec_digest, &correlation, allocator).await
         }
-        // SCAFFOLD: true — `ReleaseServiceFrontend` and `ReclaimWorkloadVolume`
-        // executors; shapes pinned by the feature-delta, behaviour lands in
-        // their roadmap steps.
-        Action::ReleaseServiceFrontend { .. } | Action::ReclaimWorkloadVolume { .. } => {
+        // SCAFFOLD: true — the `ReleaseServiceFrontend` executor; its shape is
+        // pinned by the feature-delta, behaviour lands in its roadmap step.
+        Action::ReleaseServiceFrontend { .. } => {
             panic!("RED scaffold: workload-deletion action executors are not implemented")
+        }
+        // Erase and remove the workload's volume through the node's one composed
+        // pool (`VolumeBacking::reclaim`, idempotent). A node with no pool never
+        // receives this action from the planner, so `None` fails the action.
+        Action::ReclaimWorkloadVolume { workload_id, .. } => {
+            let Some(pool) = volume_backing else {
+                return Err(ShimError::VolumePoolAbsent { workload_id });
+            };
+            pool.reclaim(&workload_id).await.map_err(ShimError::from)
         }
         Action::CompleteWorkloadDeletion { workload_id, .. } => {
             complete_workload_deletion::dispatch(&workload_id, intent, obs, clock)
@@ -3738,6 +3752,21 @@ pub enum ShimError {
     /// persisted lineage row; nothing was written.
     #[error("workload deletion completion failed")]
     CompleteWorkloadDeletion(#[from] complete_workload_deletion::CompleteWorkloadDeletionError),
+
+    /// The volume pool refused a `ReclaimWorkloadVolume` (a held claim or a
+    /// failed pool command); the volume is left as the pool reports it and the
+    /// next planning tick re-decides.
+    #[error("workload volume reclaim failed")]
+    VolumeReclaim(#[from] overdrive_core::traits::volume_backing::VolumeBackingError),
+
+    /// A `ReclaimWorkloadVolume` reached a node with no composed volume pool.
+    /// The planner never emits it for `PoolUnavailable`, so this is a planner
+    /// defect; the action fails and nothing is erased.
+    #[error("reclaim of the volume of workload {workload_id} reached a node with no volume pool")]
+    VolumePoolAbsent {
+        /// The workload whose volume the action named.
+        workload_id: overdrive_core::id::WorkloadId,
+    },
 }
 
 #[cfg(test)]

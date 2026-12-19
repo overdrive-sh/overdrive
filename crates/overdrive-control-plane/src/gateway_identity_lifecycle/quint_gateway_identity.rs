@@ -287,6 +287,7 @@ impl IdentityConfDriver {
             guest_attachments: &guest_attachments,
             gateway_identity: self.owners.slot.as_ref(),
             programmed_services: &programmed,
+            volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
             node_id: &node_id,
             intent_redb_path: &self.intent_path,
         };

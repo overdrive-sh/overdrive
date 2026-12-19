@@ -149,6 +149,7 @@ impl World {
             guest_attachments: &self.guest_attachments,
             gateway_identity: identity,
             programmed_services: &self.programmed,
+            volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
             node_id: &self.node_id,
             intent_redb_path: &self.intent_path,
         }

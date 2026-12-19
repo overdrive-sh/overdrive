@@ -287,9 +287,6 @@ async fn the_flag_on_a_volume_less_workload_deletes_it_and_touches_no_other_volu
 ///      volume (the old one is not attached).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "describe lists the volume-erasing stage as remaining while the volume is present"
-)]
 async fn a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_absent() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -363,7 +360,6 @@ async fn a_workload_is_reported_deleted_only_after_the_pool_reports_its_volume_a
 ///      keeps running.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the pool was asked to reclaim the deleted workload's volume")]
 async fn erasing_a_volume_never_touches_another_workloads_attached_or_detached_volume() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -413,9 +409,6 @@ async fn erasing_a_volume_never_touches_another_workloads_attached_or_detached_v
 ///      workload reads deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "herdr-box reads deleted while its volume is still present (after the worker ended the allocation)"
-)]
 async fn reclaim_is_never_called_while_an_allocation_is_still_live() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -612,9 +605,6 @@ async fn a_held_claim_keeps_the_erase_stage_and_the_reclaim_is_retried_with_paci
 ///      the delete finishes, volume included, without the verb being repeated.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "herdr-box reads deleted while its volume is still present (after the restart)"
-)]
 async fn the_volumes_request_survives_a_serve_restart_with_the_deletion_revision() {
     let dir = TempDir::new().expect("tempdir");
     let node = boot_with_pool(&dir).await;
@@ -718,7 +708,6 @@ async fn a_data_directory_restart_over_a_volume_with_no_declared_workload_erases
 ///      never reported deleted.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "a delete that cannot see its volume is never reported deleted")]
 async fn a_node_without_a_volume_pool_never_completes_a_volumes_delete() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot_with_volumes(&dir, VolumeNode::NoPool).await;

@@ -465,6 +465,7 @@ async fn dispatch_one(
         Some((&guest_network, &guest_pool, Some(flow_ports))),
         Some(gate.as_ref()),
         &SimVmHostState::new(),
+        None,
     )
     .await
 }

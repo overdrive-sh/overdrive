@@ -23,6 +23,7 @@ use overdrive_core::traits::GuestAttachmentObservation;
 use overdrive_core::traits::driver::{AllocationSpec, DriverPayload};
 use overdrive_core::traits::intent_store::TxnOp;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, ObservationRowKind};
+use overdrive_core::traits::volume_backing::VolumePresence;
 use overdrive_core::transition_reason::{
     ServiceFailureReason, StoppedBy, TerminalCondition, TransitionReason, is_launch_abandoned,
     is_platform_reclaimed,
@@ -669,7 +670,49 @@ async fn read_deletion(
             key.as_str()
         )));
     };
-    Ok(Some(Deletion { request, revision: head.revision }))
+    Ok(Some(Deletion { request, revision: head.revision, volume: None }))
+}
+
+/// The deletion the `actual` projection carries: the request and revision
+/// of [`read_deletion`] plus the pool's report of the volume the deletion
+/// erases. The desired side leaves that report unread.
+async fn read_deletion_with_volume(
+    ctx: &HydrationContext<'_>,
+    workload_id: &WorkloadId,
+) -> Result<Option<Deletion>, HydrateError> {
+    let Some(deletion) = read_deletion(ctx, workload_id).await? else { return Ok(None) };
+    let volume = erased_volume_presence(ctx, workload_id, &deletion.request).await?;
+    Ok(Some(Deletion { volume, ..deletion }))
+}
+
+/// The pool's report of the volume this deletion erases: `None` unless the
+/// request erases volumes and the declared spec (the body, which stays through
+/// `Deleting`) declares one, so the pool is asked only when it matters.
+async fn erased_volume_presence(
+    ctx: &HydrationContext<'_>,
+    workload_id: &WorkloadId,
+    request: &DeletionRequest,
+) -> Result<Option<VolumePresence>, HydrateError> {
+    if !request.volumes {
+        return Ok(None);
+    }
+    let (declared, _, _, _) = read_job(ctx, workload_id).await?;
+    if !declared.as_ref().is_some_and(declares_volume) {
+        return Ok(None);
+    }
+    let presence = ctx
+        .volumes
+        .presence(workload_id)
+        .await
+        .map_err(|e| HydrateError::VolumeRead(e.to_string()))?;
+    Ok(Some(presence))
+}
+
+/// Whether the declared spec carries a `[vm.volume]`.
+const fn declares_volume(job: &Job) -> bool {
+    match &job.driver {
+        WorkloadDriver::Vm(vm) => vm.volume.is_some(),
+    }
 }
 
 /// Probe the canonical `workloads/<id>/stop` key; presence is the signal.
@@ -790,7 +833,7 @@ async fn hydrate_workload_lifecycle_actual(
         probe_descriptors: Vec::new(),
         declared_listeners: Vec::new(),
         guest_attachments,
-        deletion: None,
+        deletion: read_deletion_with_volume(ctx, workload_id).await?,
     })
 }
 
@@ -2109,6 +2152,10 @@ pub struct Deletion {
     /// deletion derives its correlation from it, so a re-emitted action is the
     /// same effect.
     pub revision: ContentHash,
+    /// The pool's report of the volume this deletion erases: `None` when the
+    /// stage does not apply (the request keeps volumes, or the declared spec
+    /// declares none). Hydrated into `actual` only; the planner reads it there.
+    pub volume: Option<VolumePresence>,
 }
 
 /// Whether `facts` show `stage` done. A stage is satisfied from observed state
@@ -2118,25 +2165,35 @@ fn stage_satisfied(stage: TeardownStage, facts: &DeletionFacts<'_>) -> bool {
         TeardownStage::EndingAllocations => facts.allocations.iter().all(|row| {
             !matches!(row.state, AllocState::Pending | AllocState::Running | AllocState::Draining)
         }),
-        TeardownStage::PurgingService
-        | TeardownStage::ReleasingAddresses
-        | TeardownStage::ErasingVolume => true,
+        // The volume is gone only when the pool reports it absent: a node that
+        // cannot see its pool never satisfies the stage.
+        TeardownStage::ErasingVolume => {
+            matches!(facts.volume, None | Some(VolumePresence::Absent))
+        }
+        TeardownStage::PurgingService | TeardownStage::ReleasingAddresses => true,
     }
 }
 
 /// Every stage this planner decides, in declaration order.
-const DECIDED_STAGES: [TeardownStage; 1] = [TeardownStage::EndingAllocations];
+const DECIDED_STAGES: [TeardownStage; 2] =
+    [TeardownStage::EndingAllocations, TeardownStage::ErasingVolume];
 
 /// What the teardown planner observes of the workload being deleted.
 struct DeletionFacts<'a> {
     /// The workload's in-scope allocation rows.
     allocations: Vec<&'a AllocStatusRow>,
+    /// The pool's report of the volume the deletion erases; `None` when the
+    /// stage does not apply.
+    volume: Option<VolumePresence>,
 }
 
 impl<'a> DeletionFacts<'a> {
     /// Project the observed facts out of the hydrated `actual` state.
     fn observe(actual: &'a WorkloadLifecycleState) -> Self {
-        Self { allocations: actual.allocations.values().collect() }
+        Self {
+            allocations: actual.allocations.values().collect(),
+            volume: actual.deletion.as_ref().and_then(|deletion| deletion.volume),
+        }
     }
 }
 
@@ -2163,30 +2220,42 @@ pub fn remaining_teardown_stages(
 ///
 /// Running rows are stopped; `Pending` rows end through lane supersession or
 /// boot reclamation and `Draining` rows through the worker, so neither is
-/// stopped here. Once no stage remains the deletion completes.
+/// stopped here. The volume is reclaimed only once no allocation stage remains
+/// (nothing live), and only while the pool reports it present. Once no stage
+/// remains the deletion completes.
 fn plan_teardown(
     workload_id: &WorkloadId,
     deletion: &Deletion,
     facts: &DeletionFacts<'_>,
 ) -> Vec<Action> {
-    if !remaining_stages(facts, &deletion.request).is_empty() {
-        let terminal = Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc });
-        return facts
-            .allocations
-            .iter()
-            .filter(|row| row.state == AllocState::Running)
-            .map(|row| Action::StopAllocation {
-                alloc_id: row.alloc_id.clone(),
-                terminal: terminal.clone(),
-            })
-            .collect();
+    let correlation = |purpose: &str| {
+        CorrelationKey::derive(&format!("workload/{workload_id}"), &deletion.revision, purpose)
+    };
+    match remaining_stages(facts, &deletion.request).first() {
+        None => vec![Action::CompleteWorkloadDeletion {
+            workload_id: workload_id.clone(),
+            correlation: correlation("complete-workload-deletion"),
+        }],
+        Some(TeardownStage::ErasingVolume) if facts.volume == Some(VolumePresence::Present) => {
+            vec![Action::ReclaimWorkloadVolume {
+                workload_id: workload_id.clone(),
+                correlation: correlation("reclaim-workload-volume"),
+            }]
+        }
+        Some(TeardownStage::ErasingVolume) => Vec::new(),
+        Some(_) => {
+            let terminal = Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc });
+            facts
+                .allocations
+                .iter()
+                .filter(|row| row.state == AllocState::Running)
+                .map(|row| Action::StopAllocation {
+                    alloc_id: row.alloc_id.clone(),
+                    terminal: terminal.clone(),
+                })
+                .collect()
+        }
     }
-    let correlation = CorrelationKey::derive(
-        &format!("workload/{workload_id}"),
-        &deletion.revision,
-        "complete-workload-deletion",
-    );
-    vec![Action::CompleteWorkloadDeletion { workload_id: workload_id.clone(), correlation }]
 }
 
 /// Project the operator-declared probe descriptors of a
@@ -4534,6 +4603,8 @@ mod teardown_planner_properties {
     use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, LogicalTimestamp};
     use overdrive_core::wall_clock::UnixInstant;
 
+    use overdrive_core::traits::volume_backing::VolumePresence;
+
     use super::{Deletion, DeletionFacts, plan_teardown, remaining_stages};
 
     fn workload() -> WorkloadId {
@@ -4548,6 +4619,7 @@ mod teardown_planner_properties {
                 volumes,
             },
             revision: ContentHash::of(b"deletion-revision"),
+            volume: None,
         }
     }
 
@@ -4591,7 +4663,23 @@ mod teardown_planner_properties {
     }
 
     fn facts_of(rows: &[AllocStatusRow]) -> DeletionFacts<'_> {
-        DeletionFacts { allocations: rows.iter().collect() }
+        DeletionFacts { allocations: rows.iter().collect(), volume: None }
+    }
+
+    fn facts_with_volume(rows: &[AllocStatusRow], volume: VolumePresence) -> DeletionFacts<'_> {
+        DeletionFacts { allocations: rows.iter().collect(), volume: Some(volume) }
+    }
+
+    fn any_presence() -> impl Strategy<Value = VolumePresence> {
+        prop_oneof![
+            Just(VolumePresence::Absent),
+            Just(VolumePresence::Present),
+            Just(VolumePresence::PoolUnavailable),
+        ]
+    }
+
+    fn is_live(state: AllocState) -> bool {
+        matches!(state, AllocState::Pending | AllocState::Running | AllocState::Draining)
     }
 
     fn stopped(actions: &[Action]) -> Vec<&AllocationId> {
@@ -4605,6 +4693,65 @@ mod teardown_planner_properties {
     }
 
     proptest! {
+        /// The volume stage applies after the allocations end and nowhere
+        /// else: a reclaim is emitted only while the pool reports the volume
+        /// present and no allocation is live, a pool the node cannot see never
+        /// satisfies the stage or completes the deletion, and an absent volume
+        /// with nothing live completes.
+        #[test]
+        fn the_volume_is_reclaimed_only_when_present_with_nothing_live(
+            states in prop::collection::vec(any_state(), 0..8),
+            presence in any_presence(),
+        ) {
+            let deletion = deletion(true);
+            let rows = rows_of(&states);
+            let facts = facts_with_volume(&rows, presence);
+            let plan = plan_teardown(&workload(), &deletion, &facts);
+            let remaining = remaining_stages(&facts, &deletion.request);
+            let live = states.iter().any(|state| is_live(*state));
+            let reclaims = plan
+                .iter()
+                .filter(|action| matches!(action, Action::ReclaimWorkloadVolume { .. }))
+                .count();
+            let completes = plan
+                .iter()
+                .any(|action| matches!(action, Action::CompleteWorkloadDeletion { .. }));
+
+            prop_assert_eq!(reclaims, usize::from(!live && presence == VolumePresence::Present));
+            prop_assert_eq!(completes, !live && presence == VolumePresence::Absent);
+            prop_assert_eq!(
+                remaining.contains(&TeardownStage::ErasingVolume),
+                presence != VolumePresence::Absent
+            );
+            if presence == VolumePresence::PoolUnavailable {
+                prop_assert!(!completes);
+                prop_assert!(remaining.contains(&TeardownStage::ErasingVolume));
+            }
+            if reclaims == 1 {
+                prop_assert_eq!(plan.len(), 1);
+            }
+        }
+
+        /// A deletion without a volume stage (the request keeps volumes, or the
+        /// spec declares none) never reclaims and never lists the stage.
+        #[test]
+        fn a_deletion_without_a_volume_stage_never_reclaims(
+            states in prop::collection::vec(any_state(), 0..8),
+            volumes in any::<bool>(),
+        ) {
+            let deletion = deletion(volumes);
+            let rows = rows_of(&states);
+            let facts = facts_of(&rows);
+            let plan = plan_teardown(&workload(), &deletion, &facts);
+
+            let no_reclaim = plan
+                .iter()
+                .all(|action| !matches!(action, Action::ReclaimWorkloadVolume { .. }));
+            prop_assert!(no_reclaim);
+            prop_assert!(!remaining_stages(&facts, &deletion.request)
+                .contains(&TeardownStage::ErasingVolume));
+        }
+
         /// Re-planning after the first plan's stops took effect never re-emits
         /// a stop the plan already issued, and never reopens a satisfied stage.
         #[test]
