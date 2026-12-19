@@ -799,6 +799,25 @@ fn tool(name: &str) -> GuestFile {
     GuestFile { host, guest: Path::new("/usr/bin").join(name), with_shared_libraries: true }
 }
 
+/// GNU `dd`, staged as the guest's `dd`. The metal host's `/usr/bin/dd` is whatever
+/// coreutils the distribution defaults to (uutils on Ubuntu 26.04, whose `dd` rejects
+/// `iflag=direct` with `Invalid input`); the volume journeys prove data reached the
+/// device with direct reads, so the guest carries the GNU build the `gnu-coreutils`
+/// package installs as `/usr/bin/gnudd`, independent of that default.
+fn gnu_dd() -> GuestFile {
+    let host = Path::new("/usr/bin/gnudd");
+    assert!(
+        host.is_file(),
+        "required guest-suite tool GNU dd is not installed at {} (package gnu-coreutils)",
+        host.display()
+    );
+    GuestFile {
+        host: host.to_path_buf(),
+        guest: PathBuf::from("/usr/bin/dd"),
+        with_shared_libraries: true,
+    }
+}
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1247,9 +1266,10 @@ fn volume_pool_guest_support(
     dir: &Path,
     extra: &mut Vec<GuestFile>,
 ) -> Result<(), GuestKitError> {
-    for name in ["lvm", "sfdisk", "flock", "dmsetup", "insmod", "dd", "head", "printf"] {
+    for name in ["lvm", "sfdisk", "flock", "dmsetup", "insmod", "head", "printf"] {
         extra.push(tool(name));
     }
+    extra.push(gnu_dd());
     extra.push(host_module_file(
         kit,
         dir,

@@ -239,6 +239,12 @@ apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends \
 log "keyutils (keyctl for the example runners)"
 apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends keyutils
 
+# gnu-coreutils: the volume-pool guest stages GNU `dd` (/usr/bin/gnudd) for its
+# direct-I/O reads. The default `dd` on Ubuntu 26.04 is uutils, whose `dd` rejects
+# `iflag=direct`; the guest kit must not depend on which coreutils is the default.
+log "gnu-coreutils (GNU dd for the volume-pool guest)"
+apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends gnu-coreutils
+
 # ---------------------------------------------------------------------------
 log "Quint formal-methods toolchain (infra/provision/install-quint.sh)"
 # ---------------------------------------------------------------------------
