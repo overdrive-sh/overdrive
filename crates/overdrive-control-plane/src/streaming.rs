@@ -214,6 +214,7 @@ pub fn build_workload_accepted(
 pub fn build_workload_stream(
     state: AppState,
     workload_id: WorkloadId,
+    head: WorkloadHead,
     accepted: JobSubmitEvent,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
     let bus = state.lifecycle_events.clone();
@@ -241,15 +242,8 @@ pub fn build_workload_stream(
         // 3. Pre-subscribe race recovery — if the latest row already
         //    carries a terminal claim, emit the matching JobSubmitEvent
         //    terminal and end.
-        let head = match workload_head(&state, &workload_id).await {
-            Ok(head) => head,
-            Err(err) => {
-                yield Err(err);
-                return;
-            }
-        };
         if let Some(terminal) =
-            workload_terminal_from_snapshot(&*obs, &runtime, &workload_id, head.as_ref()).await
+            workload_terminal_from_snapshot(&*obs, &runtime, &workload_id, &head).await
         {
             match emit_workload_line(&terminal) {
                 Ok(line) => {
@@ -283,6 +277,7 @@ pub fn build_workload_stream(
                             let projected = match workload_event_from_lifecycle_with_state(
                                 &state,
                                 &workload_id,
+                                &head,
                                 &event,
                             ).await {
                                 Ok(projected) => projected,
@@ -311,18 +306,11 @@ pub fn build_workload_stream(
                             }
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
-                            let head = match workload_head(&state, &workload_id).await {
-                                Ok(head) => head,
-                                Err(err) => {
-                                    yield Err(err);
-                                    return;
-                                }
-                            };
                             if let Some(terminal) = workload_terminal_from_snapshot(
                                 &*obs,
                                 &runtime,
                                 &workload_id,
-                                head.as_ref(),
+                                &head,
                             ).await {
                                 match emit_workload_line(&terminal) {
                                     Ok(line) => {
@@ -343,9 +331,8 @@ pub fn build_workload_stream(
                             // "no kernel exit observed" (no genuine
                             // workload exit code is available — the
                             // bus closed before we saw one).
-                            let head = workload_head(&state, &workload_id).await.ok().flatten();
                             let attempts = best_effort_attempt_count(
-                                &*obs, &runtime, &workload_id, head.as_ref(),
+                                &*obs, &runtime, &workload_id, &head,
                             ).await;
                             let terminal = JobSubmitEvent::Failed {
                                 exit_code: Some(-1),
@@ -366,9 +353,8 @@ pub fn build_workload_stream(
                 }
                 () = &mut cap_future => {
                     let after_seconds = u32::try_from(cap.as_secs()).unwrap_or(u32::MAX);
-                    let head = workload_head(&state, &workload_id).await.ok().flatten();
                     let attempts = best_effort_attempt_count(
-                        &*obs, &runtime, &workload_id, head.as_ref(),
+                        &*obs, &runtime, &workload_id, &head,
                     ).await;
                     let terminal = JobSubmitEvent::Failed {
                         exit_code: Some(-1),
@@ -555,28 +541,6 @@ async fn workload_event_from_lifecycle(
     }
 }
 
-/// The head of `workload_id`, read once for the evaluation that scopes its
-/// allocation rows; `None` when the id was never declared.
-async fn workload_head(
-    state: &AppState,
-    workload_id: &WorkloadId,
-) -> std::io::Result<Option<WorkloadHead>> {
-    crate::handlers::read_head(state, workload_id)
-        .await
-        .map(|read| read.map(|read| read.head))
-        .map_err(std::io::Error::other)
-}
-
-/// The rows of `workload_id`'s current incarnation. A workload with no head has
-/// no incarnation and so no rows.
-fn scoped_rows<'a>(
-    head: Option<&WorkloadHead>,
-    workload_id: &WorkloadId,
-    rows: &'a [AllocStatusRow],
-) -> Vec<&'a AllocStatusRow> {
-    head.map_or_else(Vec::new, |head| in_scope_alloc_rows(head, workload_id, rows))
-}
-
 /// The production Job stream reads the same desired projection that
 /// `WorkloadLifecycle` consumes before asking its runtime for the restart
 /// decision. The event carries the failed row's allocation, state, reason and
@@ -588,6 +552,7 @@ fn scoped_rows<'a>(
 async fn workload_event_from_lifecycle_with_state(
     state: &AppState,
     workload_id: &WorkloadId,
+    head: &WorkloadHead,
     event: &LifecycleEvent,
 ) -> Result<Option<JobSubmitEvent>, std::io::Error> {
     if event.to != AllocStateWire::Failed || event.terminal.is_some() {
@@ -602,9 +567,8 @@ async fn workload_event_from_lifecycle_with_state(
     let ctx = build_hydration_context(state, &allocator, &listener_facts);
     let reconciler = WorkloadLifecycle::canonical();
     let desired = reconciler.hydrate_desired(&ctx, &target).await.map_err(std::io::Error::other)?;
-    let head = workload_head(state, workload_id).await?;
     let all_rows = state.obs.alloc_status_rows().await.map_err(std::io::Error::other)?;
-    let refs = scoped_rows(head.as_ref(), workload_id, &all_rows);
+    let refs = in_scope_alloc_rows(head, workload_id, &all_rows);
     let run_desired = desired.job.is_some() && !desired.desired_to_stop;
     let exit_code = match &event.reason {
         TransitionReason::WorkloadCrashedImmediately { exit_code, .. } => exit_code.unwrap_or(1),
@@ -713,11 +677,12 @@ async fn workload_terminal_from_snapshot(
     obs: &dyn ObservationStore,
     runtime: &ReconcilerRuntime,
     workload_id: &WorkloadId,
-    head: Option<&WorkloadHead>,
+    head: &WorkloadHead,
 ) -> Option<JobSubmitEvent> {
     let rows = obs.alloc_status_rows().await.ok()?;
-    let latest =
-        scoped_rows(head, workload_id, &rows).into_iter().max_by_key(|r| r.updated_at.counter)?;
+    let latest = in_scope_alloc_rows(head, workload_id, &rows)
+        .into_iter()
+        .max_by_key(|r| r.updated_at.counter)?;
     let cond = latest.terminal.as_ref()?;
     let duration = format!("{}@{}", latest.updated_at.counter, latest.updated_at.writer.as_str());
     let stderr_tail = latest.stderr_tail.clone();
@@ -767,11 +732,12 @@ async fn best_effort_attempt_count(
     obs: &dyn ObservationStore,
     runtime: &ReconcilerRuntime,
     workload_id: &WorkloadId,
-    head: Option<&WorkloadHead>,
+    head: &WorkloadHead,
 ) -> u32 {
     let Ok(rows) = obs.alloc_status_rows().await else { return 1 };
-    let latest =
-        scoped_rows(head, workload_id, &rows).into_iter().max_by_key(|r| r.updated_at.counter);
+    let latest = in_scope_alloc_rows(head, workload_id, &rows)
+        .into_iter()
+        .max_by_key(|r| r.updated_at.counter);
     latest.map_or(1, |row| {
         let target = TargetResource::new(&format!("workload/{workload_id}")).ok();
         target.as_ref().map_or(1, |t| runtime.attempt_index_for_alloc(t, &row.alloc_id))
@@ -1699,8 +1665,7 @@ mod tests {
         .expect("write");
 
         let result =
-            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, Some(&floor_zero_head()))
-                .await;
+            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         assert!(result.is_none(), "expected None when row has no terminal, got {result:?}");
     }
 
@@ -1728,8 +1693,7 @@ mod tests {
         .expect("write");
 
         let result =
-            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, Some(&floor_zero_head()))
-                .await;
+            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         assert!(result.is_none(), "expected None for non-matching workload_id, got {result:?}");
     }
 
@@ -1756,8 +1720,7 @@ mod tests {
         .expect("write");
 
         let result =
-            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, Some(&floor_zero_head()))
-                .await;
+            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         match result {
             Some(JobSubmitEvent::Succeeded { exit_code, attempts, .. }) => {
                 assert_eq!(exit_code, 0);
@@ -1790,8 +1753,7 @@ mod tests {
         .expect("write");
 
         let result =
-            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, Some(&floor_zero_head()))
-                .await;
+            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         match result {
             Some(JobSubmitEvent::Failed { exit_code, attempts, max_attempts, .. }) => {
                 assert_eq!(exit_code, Some(137));
@@ -1825,8 +1787,7 @@ mod tests {
         .expect("write");
 
         let result =
-            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, Some(&floor_zero_head()))
-                .await;
+            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         match result {
             Some(JobSubmitEvent::Stopped { stopped_by, attempts, .. }) => {
                 assert_eq!(stopped_by, StoppedBy::Operator);
@@ -1859,8 +1820,7 @@ mod tests {
         .expect("write");
 
         let result =
-            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, Some(&floor_zero_head()))
-                .await;
+            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         match result {
             Some(JobSubmitEvent::Failed { exit_code, attempts, max_attempts, .. }) => {
                 assert_eq!(exit_code, Some(1));
@@ -1898,8 +1858,7 @@ mod tests {
         .expect("write");
 
         let result =
-            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, Some(&floor_zero_head()))
-                .await;
+            workload_terminal_from_snapshot(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         match result {
             Some(JobSubmitEvent::Succeeded { exit_code, attempts, .. }) => {
                 assert_eq!(exit_code, 0);
@@ -1928,8 +1887,7 @@ mod tests {
         .await
         .expect("write");
 
-        let count =
-            best_effort_attempt_count(&*obs, &runtime, &wl_id, Some(&floor_zero_head())).await;
+        let count = best_effort_attempt_count(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         assert_eq!(count, 4, "3 restarts → attempt_index 4");
     }
 
@@ -1941,8 +1899,7 @@ mod tests {
         let node = NodeId::from_str("node-a").expect("node id");
         let obs = Arc::new(SimObservationStore::single_peer(node));
 
-        let count =
-            best_effort_attempt_count(&*obs, &runtime, &wl_id, Some(&floor_zero_head())).await;
+        let count = best_effort_attempt_count(&*obs, &runtime, &wl_id, &floor_zero_head()).await;
         assert_eq!(count, 1, "no obs rows → default 1");
     }
 
@@ -1964,8 +1921,7 @@ mod tests {
         .await
         .expect("write");
 
-        let count =
-            best_effort_attempt_count(&*obs, &runtime, &other_wl, Some(&floor_zero_head())).await;
+        let count = best_effort_attempt_count(&*obs, &runtime, &other_wl, &floor_zero_head()).await;
         assert_eq!(count, 1, "no obs rows for queried workload → default 1");
     }
 }

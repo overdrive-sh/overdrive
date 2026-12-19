@@ -480,6 +480,7 @@ pub async fn submit_workload(
                 let stream = crate::streaming::build_workload_stream(
                     state.clone(),
                     workload_id.clone(),
+                    head,
                     accepted,
                 );
                 Body::from_stream(stream)

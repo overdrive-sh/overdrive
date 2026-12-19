@@ -35,6 +35,7 @@ use overdrive_core::aggregate::{WorkloadDriver, WorkloadIntent, scan_workload_in
 use overdrive_core::id::WorkloadId;
 use overdrive_core::reconcilers::{HydrateError, HydrationContext};
 use overdrive_core::traits::driver::DriverType;
+use overdrive_core::traits::observation_store::AllocStatusRow;
 use overdrive_core::traits::vm_host_state::VmHostObservation;
 
 use super::{Action, Reconciler, ReconcilerName, TargetResource, TickContext};
@@ -349,13 +350,22 @@ pub async fn hydrate_vm_reclamation_desired(
         .await
         .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
 
+    // Group the rows by workload once, so each workload scopes only its own rows
+    // rather than every row on the node.
+    let mut rows_by_workload: BTreeMap<&WorkloadId, Vec<&AllocStatusRow>> = BTreeMap::new();
+    for row in &alloc_rows {
+        if vm_workloads.contains(&row.workload_id) {
+            rows_by_workload.entry(&row.workload_id).or_default().push(row);
+        }
+    }
+
     let mut allocations = BTreeMap::new();
-    for workload_id in &vm_workloads {
+    for (workload_id, group) in rows_by_workload {
         // A workload with no head has no incarnation and no in-scope rows.
         let Some(head) = crate::workload_lifecycle::read_head(ctx, workload_id).await? else {
             continue;
         };
-        for row in in_scope_alloc_rows(&head, workload_id, alloc_rows.iter()) {
+        for row in in_scope_alloc_rows(&head, workload_id, group) {
             allocations.insert(
                 row.alloc_id.clone(),
                 VmAllocFacts {
