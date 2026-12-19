@@ -7,10 +7,12 @@
 //! `LVM_SYSTEM_DIR=/run/lvm`, so [`LvmVolumeBacking`] is the only place `lvm` runs.
 
 use std::io;
+use std::io::{Seek as _, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -44,6 +46,8 @@ const SCRATCH_PREFIX: &str = "ovd-probe-";
 const SCRATCH_VOLUME: &str = "ovd-probe-scratch";
 /// One extent: the smallest volume `lvcreate` makes in a group of 4 MiB extents.
 const SCRATCH_BYTES: u64 = 4 * 1024 * 1024;
+/// The longest range one zeroing call covers; the shutdown flag is read between ranges.
+const ZERO_RANGE_BYTES: u64 = 64 * 1024 * 1024;
 /// `lvs` listing the names of the logical volumes in the group.
 const LIST_VOLUMES_ARGV: [&str; 5] = ["lvs", "--noheadings", "-o", "lv_name", VOLUME_GROUP];
 /// `vgs` reporting the group's free space in bytes.
@@ -181,6 +185,60 @@ fn logical_volume_names(report: &str) -> impl Iterator<Item = &str> {
     report.lines().map(str::trim).filter(|line| !line.is_empty())
 }
 
+/// Sets the shutdown flag the blocking zero pass reads between ranges when the backing is dropped.
+#[derive(Debug)]
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// How the blocking zero pass ended without zeroing the whole device.
+enum ZeroStopped {
+    /// Another opener holds the exclusive claim; nothing was zeroed.
+    Held,
+    /// The open, the size read or a zero range failed, or shutdown stopped the pass.
+    Failed(io::Error),
+}
+
+/// Opens `node` exclusively and zeroes the whole device in ranges of at most
+/// [`ZERO_RANGE_BYTES`], checking `stopping` before each; the claim is the open file, held across
+/// every range and released when the function returns.
+///
+/// `FALLOC_FL_ZERO_RANGE` on a block device is `blkdev_issue_zeroout` with `BLKDEV_ZERO_NOUNMAP`
+/// and without `NOFALLBACK`, the call `BLKZEROOUT` makes, so a successful range reads zero in
+/// every byte (`blkdev_fallocate`, `vendors/linux/block/fops.c:868-940 @ v7.0`; `BLKZEROOUT`,
+/// `vendors/linux/block/ioctl.c:224-251 @ v7.0`). It needs the file open for writing and ranges
+/// aligned to the logical block size; every range here is a multiple of the 4 MiB extent.
+fn zero_device(node: &Path, stopping: &AtomicBool) -> Result<(), ZeroStopped> {
+    let mut device = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_EXCL)
+        .open(node)
+        .map_err(|error| match error.raw_os_error() {
+            Some(libc::EBUSY) => ZeroStopped::Held,
+            _ => ZeroStopped::Failed(error),
+        })?;
+    let length = device.seek(SeekFrom::End(0)).map_err(ZeroStopped::Failed)?;
+    let mut offset = 0;
+    while offset < length {
+        if stopping.load(Ordering::Acquire) {
+            return Err(ZeroStopped::Failed(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "shutdown stopped the zero pass at a range boundary",
+            )));
+        }
+        let range = ZERO_RANGE_BYTES.min(length - offset);
+        rustix::fs::fallocate(&device, rustix::fs::FallocateFlags::ZERO_RANGE, offset, range)
+            .map_err(|errno| ZeroStopped::Failed(io::Error::from(errno)))?;
+        offset += range;
+    }
+    Ok(())
+}
+
 /// The only place that spawns `lvm`.
 ///
 /// Its constructor is `pub(crate)`, so only [`LvmVolumePoolProbe`] builds one, after the probe
@@ -188,12 +246,19 @@ fn logical_volume_names(report: &str) -> impl Iterator<Item = &str> {
 #[derive(Debug)]
 pub struct LvmVolumeBacking {
     tool: LvmTool,
+    stopping: Arc<AtomicBool>,
+    _stop_on_drop: StopOnDrop,
 }
 
 impl LvmVolumeBacking {
     /// A backing over the pool on `partition`, the node the label discovery found.
     pub(crate) fn new(partition: &Path) -> Self {
-        Self { tool: LvmTool::over(partition) }
+        let stopping = Arc::new(AtomicBool::new(false));
+        Self {
+            tool: LvmTool::over(partition),
+            _stop_on_drop: StopOnDrop(Arc::clone(&stopping)),
+            stopping,
+        }
     }
 
     /// Runs one `lvm` command inside the `ensure` deadline (see [`run_until`]).
@@ -353,10 +418,35 @@ impl VolumeBacking for LvmVolumeBacking {
         }
     }
 
-    // SCAFFOLD: true
+    /// Activate if inactive, zero the whole device under the exclusive claim, release it, then
+    /// `lvremove -f`. An absent volume is `Ok`. A claim another opener holds is `Held` with
+    /// nothing zeroed. A busy removal is `PoolCommand { Remove }`, retried by the caller (never by
+    /// a loop here). The zero pass has no deadline (it is size-proportional); each `lvm` command
+    /// has its own.
     async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
-        let _ = workload;
-        panic!("RED scaffold: LvmVolumeBacking::reclaim is not implemented")
+        let name = volume_name(workload);
+        let deadline = Instant::now() + ENSURE_DEADLINE;
+        if !self.volume_names(deadline).await?.contains(&name) {
+            return Ok(());
+        }
+        self.activate(&name, deadline).await?;
+        let node = device_node(&name);
+        let stopping = Arc::clone(&self.stopping);
+        tokio::task::spawn_blocking(move || zero_device(&node, &stopping))
+            .await
+            .map_err(|joined| pool_command(VolumeOperation::Zero, io::Error::other(joined)))?
+            .map_err(|stopped| match stopped {
+                ZeroStopped::Held => VolumeBackingError::Held { workload: workload.clone() },
+                ZeroStopped::Failed(source) => pool_command(VolumeOperation::Zero, source),
+            })?;
+        let removal_deadline = Instant::now() + ENSURE_DEADLINE;
+        self.run(
+            VolumeOperation::Remove,
+            &["lvremove", "-f", &format!("{VOLUME_GROUP}/{name}")],
+            removal_deadline,
+        )
+        .await
+        .map(drop)
     }
 }
 

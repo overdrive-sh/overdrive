@@ -180,7 +180,6 @@ fn reclaim_then_read_the_reused_extents(inactive: bool) {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_an_active_volume_zeroes_every_block_before_its_extents_are_reused() {
     reclaim_then_read_the_reused_extents(false);
 }
@@ -191,7 +190,6 @@ fn reclaiming_an_active_volume_zeroes_every_block_before_its_extents_are_reused(
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_a_present_but_inactive_volume_activates_zeroes_and_removes_it() {
     reclaim_then_read_the_reused_extents(true);
 }
@@ -202,7 +200,6 @@ fn reclaiming_a_present_but_inactive_volume_activates_zeroes_and_removes_it() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_a_volume_whose_claim_is_held_fails_held_and_zeroes_nothing() {
     let rt = runtime();
     let backing = rt.block_on(probed_backing("reclaiming_a_volume_whose_claim_is_held"));
@@ -234,7 +231,6 @@ fn reclaiming_a_volume_whose_claim_is_held_fails_held_and_zeroes_nothing() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "a reclaim in flight must hold the volume's claim until it is killed")]
 fn a_reclaim_killed_mid_zero_leaves_the_volume_and_the_next_reclaim_restarts() {
     let rt = runtime();
     let backing = rt.block_on(probed_backing("a_reclaim_killed_mid_zero"));
@@ -298,7 +294,6 @@ fn a_reclaim_killed_mid_zero_leaves_the_volume_and_the_next_reclaim_restarts() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn a_busy_removal_is_a_remove_pool_command_error_and_the_next_reclaim_succeeds() {
     let rt = runtime();
     let backing = rt.block_on(probed_backing("a_busy_removal"));
@@ -326,7 +321,6 @@ fn a_busy_removal_is_a_remove_pool_command_error_and_the_next_reclaim_succeeds()
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_one_volume_changes_only_that_logical_volume() {
     let rt = runtime();
     let backing =
@@ -371,7 +365,6 @@ fn reclaiming_one_volume_changes_only_that_logical_volume() {
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default", profile = "volume-pool")]
 #[test]
-#[should_panic(expected = "reclaim must answer a typed result, never unwind")]
 fn reclaiming_an_absent_volume_is_ok_and_changes_nothing() {
     let rt = runtime();
     let backing = rt.block_on(probed_backing("reclaiming_an_absent_volume"));
