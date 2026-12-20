@@ -268,7 +268,7 @@ impl overdrive_core::traits::vmm::Vmm for VolumeRecordingVmm {
 }
 
 /// The production composition end to end (H2): `run_server` composes the probed pool
-/// (`compose_volume_backing`), hands it to the VM driver (`compose_vm_driver`, `VmDriver::new`),
+/// (`probe_volume_backing`), hands it to the VM driver (`compose_vm_driver`, `VmDriver::new`),
 /// and a launch of a `[vm.volume]` workload ensures its volume through that same pool. Nothing is
 /// installed that production does not install: the pool is the probe's, the workload arrives
 /// through `deploy`. Observed: the VMM's `create` carried the volume attachment, the device the

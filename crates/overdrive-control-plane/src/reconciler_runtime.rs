@@ -1799,7 +1799,11 @@ pub(crate) fn build_hydration_context<'a>(
         guest_attachments: &state.guest_attachment_view,
         gateway_identity: state.gateway.identity_view(),
         programmed_services: state.dataplane.programmed_services().as_ref(),
-        volumes: state.volumes.as_ref(),
+        volumes: state.volume_backing.as_deref().map_or(
+            &overdrive_core::traits::volume_backing::NoVolumePool
+                as &dyn overdrive_core::traits::volume_backing::VolumeFacts,
+            |b| b as &dyn overdrive_core::traits::volume_backing::VolumeFacts,
+        ),
         node_id: &state.node_id,
         intent_redb_path: &state.intent_redb_path,
     }

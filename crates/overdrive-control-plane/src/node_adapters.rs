@@ -104,7 +104,7 @@ pub struct BootAdapters {
     /// calls them.
     pub gateway: GatewayAdapters,
     /// The node's volume pool probe, probed once per boot and composed once
-    /// (`compose_volume_backing`); the one result reaches the `VmDriver`
+    /// (`probe_volume_backing`); the one result reaches the `VmDriver`
     /// composition, `HydrationContext.volumes` and the
     /// `ReclaimWorkloadVolume` executor (feature-delta § "Composition of the
     /// volume pool into the deletion path"). `LvmVolumePoolProbe` in

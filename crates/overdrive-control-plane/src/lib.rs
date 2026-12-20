@@ -304,15 +304,10 @@ pub struct AppState {
     /// `mtls_worker: None` / empty-registry `workflow_engine` defaults on
     /// that constructor).
     pub vm_host_state: Arc<dyn overdrive_core::traits::vm_host_state::VmHostState>,
-    /// The node's volume-pool presence read port, from which the runtime builds
-    /// `HydrationContext.volumes`: the composed pool when one exists, the
-    /// `NoVolumePool` unit otherwise. The constructors default it to
-    /// `NoVolumePool`; `boot_server` sets the composed one (the same instance
-    /// as [`Self::volume_backing`]).
-    pub volumes: Arc<dyn overdrive_core::traits::volume_backing::VolumeFacts>,
-    /// The node's volume pool as the `ReclaimWorkloadVolume` executor uses it:
-    /// `Some` exactly when a pool was composed (`volumes` is then the same
-    /// pool), `None` exactly when `volumes` is `NoVolumePool`.
+    /// The node's one volume pool handle: `Some` exactly when a pool was
+    /// composed, `None` otherwise. `HydrationContext.volumes` is lent from it
+    /// (the backing as `VolumeFacts`, or `NoVolumePool` when `None`) and the
+    /// `ReclaimWorkloadVolume` executor reads the same field.
     pub volume_backing: Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
     /// The one production shared guest-network owner used by boot and every
     /// allocation action path.
@@ -830,7 +825,6 @@ impl AppState {
             runtime,
             drivers,
             vm_host_state,
-            volumes: Arc::new(overdrive_core::traits::volume_backing::NoVolumePool),
             volume_backing: None,
             shared_guest_network,
             // Fresh, empty per-boot index (ADR-0083 §D2a(b), GH #42) — no
@@ -3757,8 +3751,8 @@ const OVERDRIVE_VMM_RLIMIT_NOFILE: u64 = 256;
 
 /// Boot step: probe the node's volume pool (GH #348, ADR-0314). A present but
 /// broken pool refuses startup with `health.startup.refused`, reason
-/// `volume_backing.probe`. An absent pool is not announced here: the boot
-/// announces it once, in [`compose_volume_backing`].
+/// `volume_backing.probe`. An absent pool is not announced here: `boot_server`
+/// announces it once, inline.
 async fn probe_volume_backing(
     probe: &dyn overdrive_core::traits::volume_backing::VolumePoolProbe,
 ) -> std::result::Result<
@@ -3779,26 +3773,6 @@ async fn probe_volume_backing(
         );
         error::ControlPlaneError::VolumeBackingBoot(source)
     })
-}
-
-/// Compose the node's volume pool for the server boot: probe it and, when no
-/// pool exists, log `volume_backing.not_composed` (once per boot: the
-/// `VmDriver` composition ahead of this step probes through
-/// [`probe_volume_backing`], which stays silent).
-async fn compose_volume_backing(
-    probe: &dyn overdrive_core::traits::volume_backing::VolumePoolProbe,
-) -> std::result::Result<
-    Option<Arc<dyn overdrive_core::traits::volume_backing::VolumeBacking>>,
-    error::ControlPlaneError,
-> {
-    let backing = probe_volume_backing(probe).await?;
-    if backing.is_none() {
-        tracing::info!(
-            name: "volume_backing.not_composed",
-            "no labelled volume partition; volumes are refused at launch"
-        );
-    }
-    Ok(backing)
 }
 
 /// The result of the boot's one volume-pool probe, handed from `run_server` to
@@ -4205,11 +4179,17 @@ async fn boot_server(
         gateway: gateway_adapters,
         volume_pool,
     } = boot;
-    // The node's volume pool is composed once per boot; the one result reaches
-    // hydration (`AppState.volumes`) and the `ReclaimWorkloadVolume` executor
-    // (`AppState.volume_backing`) below. A caller-built registry's `VmDriver`
+    // The node's volume pool is probed once per boot; the one result reaches
+    // hydration and the `ReclaimWorkloadVolume` executor through
+    // `AppState.volume_backing` below. A caller-built registry's `VmDriver`
     // holds the handle its caller supplied.
-    let volume_backing = compose_volume_backing(volume_pool.as_ref()).await?;
+    let volume_backing = probe_volume_backing(volume_pool.as_ref()).await?;
+    if volume_backing.is_none() {
+        tracing::info!(
+            name: "volume_backing.not_composed",
+            "no labelled volume partition; volumes are refused at launch"
+        );
+    }
     // ND-10: the node's id is one resolved value (`[node] id`, default
     // `local`); every consumer below takes this value.
     let node_id = overdrive_worker::resolve_node_id(&config.node).map_err(|e| {
@@ -4770,12 +4750,6 @@ async fn boot_server(
         config.node.nested_virtualization,
         guest_alloc_dial,
     );
-    state.volumes = match &volume_backing {
-        Some(backing) => {
-            Arc::clone(backing) as Arc<dyn overdrive_core::traits::volume_backing::VolumeFacts>
-        }
-        None => Arc::new(overdrive_core::traits::volume_backing::NoVolumePool),
-    };
     state.volume_backing = volume_backing;
     let tunnels_for_shutdown = Arc::clone(&state.tunnels);
     #[cfg(any(test, feature = "integration-tests"))]
