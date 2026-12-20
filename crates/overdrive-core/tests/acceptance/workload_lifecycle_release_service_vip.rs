@@ -1,7 +1,5 @@
-//! `WorkloadLifecycle::reconcile` emits `Action::ReleaseServiceVip`
-//! exactly once when a Service-kind workload's **intent is withdrawn**
-//! (logical-workload deletion), and **retains** the VIP across a
-//! transient stop while the workload stays declared.
+//! `WorkloadLifecycle::reconcile` **retains** a Service-kind workload's VIP
+//! across a transient stop while the workload stays declared.
 //!
 //! Per ADR-0049 (amendment 2026-06-28 — **withhold-not-release**): the
 //! `ServiceVipAllocator` holds a content-addressed memo keyed by
@@ -16,12 +14,6 @@
 //! motivated the reversal — releasing on stop nulled the bridge's
 //! name-retraction input and the stopped name resolved forever.
 //!
-//! Per `.claude/rules/development.md` § "Persist inputs, not derived
-//! state": the `released_for_deletion: BTreeSet<ContentHash>` field on
-//! the View records the *input* "we already emitted release for this
-//! spec_digest" — never a derived "needs release now" cache. The
-//! gate is recomputed every tick.
-//!
 //! Per-layer scope: this step exercises the reconciler's emission
 //! contract only. It does NOT instantiate an action shim or an
 //! allocator.
@@ -31,7 +23,7 @@
 
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
@@ -226,7 +218,7 @@ fn declared_service_with_terminal_alloc_retains_vip() {
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
 
     let r = WorkloadLifecycle::canonical();
-    let (actions, next_view) = r.reconcile(&desired, &actual, &view, &tick);
+    let (actions, _) = r.reconcile(&desired, &actual, &view, &tick);
 
     let release_count =
         actions.iter().filter(|a| matches!(a, Action::ReleaseServiceVip { .. })).count();
@@ -235,166 +227,4 @@ fn declared_service_with_terminal_alloc_retains_vip() {
         "a still-declared Service (desired.job.is_some()) with a terminal alloc MUST \
          retain its VIP — release is deletion-only per ADR-0049 (2026-06-28); got {actions:?}",
     );
-    assert!(
-        !next_view.released_for_deletion.contains(&digest),
-        "no release emitted ⇒ digest must NOT be recorded in released_for_deletion; got {:?}",
-        next_view.released_for_deletion,
-    );
-}
-
-/// RELEASE-ON-DELETION: when the spec intent is WITHDRAWN
-/// (`desired.job.is_none()` — the Absent/GC signal) a Service emits
-/// exactly one `Action::ReleaseServiceVip` and records the digest in
-/// `next_view.released_for_deletion`.
-#[test]
-fn withdrawn_service_intent_emits_release_action_once() {
-    let digest = fake_spec_digest();
-    let (desired, actual) =
-        service_state_with_terminal_alloc("payments", Some(digest), /* declared */ false);
-    let view = WorkloadLifecycleView::default();
-    let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
-
-    let r = WorkloadLifecycle::canonical();
-    let (actions, next_view) = r.reconcile(&desired, &actual, &view, &tick);
-
-    let release_actions: Vec<&Action> =
-        actions.iter().filter(|a| matches!(a, Action::ReleaseServiceVip { .. })).collect();
-    assert_eq!(
-        release_actions.len(),
-        1,
-        "expected exactly one Action::ReleaseServiceVip on intent withdrawal; got {actions:?}",
-    );
-    match release_actions[0] {
-        Action::ReleaseServiceVip { spec_digest, .. } => {
-            assert_eq!(
-                *spec_digest, digest,
-                "release action must carry the workload's spec_digest"
-            );
-        }
-        _ => unreachable!("filtered to ReleaseServiceVip above"),
-    }
-
-    assert!(
-        next_view.released_for_deletion.contains(&digest),
-        "next_view.released_for_deletion must record the emitted digest; got {:?}",
-        next_view.released_for_deletion,
-    );
-}
-
-/// Idempotency: re-ticking a withdrawn Service with the digest already
-/// recorded in `view.released_for_deletion` does NOT re-emit a release
-/// action.
-#[test]
-fn withdrawn_service_release_action_idempotent_on_reemit() {
-    let digest = fake_spec_digest();
-    let (desired, actual) =
-        service_state_with_terminal_alloc("payments", Some(digest), /* declared */ false);
-    let mut released = BTreeSet::new();
-    released.insert(digest);
-    let view = WorkloadLifecycleView {
-        restart_counts: BTreeMap::new(),
-        last_failure_seen_at: BTreeMap::new(),
-        released_for_deletion: released,
-        issued_generation: BTreeMap::new(),
-        reclaim_attempts: BTreeMap::new(),
-        reclaim_emitted_at: BTreeMap::new(),
-        paced_emissions: BTreeMap::new(),
-    };
-    let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
-
-    let r = WorkloadLifecycle::canonical();
-    let (actions, next_view) = r.reconcile(&desired, &actual, &view, &tick);
-
-    let release_count =
-        actions.iter().filter(|a| matches!(a, Action::ReleaseServiceVip { .. })).count();
-    assert_eq!(
-        release_count, 0,
-        "re-tick must NOT re-emit ReleaseServiceVip once digest is in released_for_deletion; got {actions:?}",
-    );
-    assert!(
-        next_view.released_for_deletion.contains(&digest),
-        "next_view.released_for_deletion must still contain the digest after idempotent tick",
-    );
-}
-
-/// Regression: a withdrawn Service workload has `desired.job = None`.
-/// The release correlation key must embed the real workload ID from
-/// `desired.workload_id`, not fall back to `"unknown"`.
-#[test]
-fn service_release_correlation_uses_workload_id_not_unknown() {
-    use overdrive_core::id::CorrelationKey;
-
-    let digest = fake_spec_digest();
-    let nodes = one_node_map("local");
-    let mut allocations = BTreeMap::new();
-    allocations.insert(
-        aid("alloc-web-api-0"),
-        alloc_terminal_operator_stopped("alloc-web-api-0", "web-api", "local"),
-    );
-
-    let desired = WorkloadLifecycleState {
-        current_startup_probe: None,
-        workload_id: jid("web-api"),
-        job: None,
-        desired_to_stop: true,
-        generation: 0,
-        nodes: nodes.clone(),
-        allocations: BTreeMap::new(),
-        workload_kind: WorkloadKind::Service,
-        service_spec_digest: Some(digest),
-        probe_descriptors: Vec::new(),
-        declared_listeners: Vec::new(),
-        guest_attachments: GuestAttachmentObservation {
-            occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
-            leases: BTreeMap::new(),
-        },
-        deletion: None,
-    };
-    let actual = WorkloadLifecycleState {
-        current_startup_probe: None,
-        workload_id: jid("web-api"),
-        job: None,
-        desired_to_stop: false,
-        generation: 0,
-        nodes,
-        allocations,
-        workload_kind: WorkloadKind::Service,
-        service_spec_digest: Some(digest),
-        probe_descriptors: Vec::new(),
-        declared_listeners: Vec::new(),
-        guest_attachments: GuestAttachmentObservation {
-            occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
-            leases: BTreeMap::new(),
-        },
-        deletion: None,
-    };
-    let view = WorkloadLifecycleView::default();
-    let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
-
-    let r = WorkloadLifecycle::canonical();
-    let (actions, _) = r.reconcile(&desired, &actual, &view, &tick);
-
-    let release = actions
-        .iter()
-        .find(|a| matches!(a, Action::ReleaseServiceVip { .. }))
-        .expect("Service with terminal alloc must emit ReleaseServiceVip");
-
-    let expected_correlation =
-        CorrelationKey::derive("workload-lifecycle/web-api", &digest, "release-service-vip");
-    let wrong_correlation =
-        CorrelationKey::derive("workload-lifecycle/unknown", &digest, "release-service-vip");
-
-    match release {
-        Action::ReleaseServiceVip { correlation, .. } => {
-            assert_eq!(
-                *correlation, expected_correlation,
-                "correlation must embed the real workload ID 'web-api'"
-            );
-            assert_ne!(
-                *correlation, wrong_correlation,
-                "correlation must NOT embed 'unknown' for Service workloads"
-            );
-        }
-        _ => unreachable!(),
-    }
 }

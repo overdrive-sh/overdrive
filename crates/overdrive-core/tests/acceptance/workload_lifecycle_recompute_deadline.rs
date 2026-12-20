@@ -237,7 +237,6 @@ fn recomputes_deadline_at_window_boundary() {
     let view = WorkloadLifecycleView {
         restart_counts,
         last_failure_seen_at,
-        released_for_deletion: ::std::collections::BTreeSet::new(),
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
@@ -332,7 +331,6 @@ fn restart_survival_idempotence() {
     let view_a = WorkloadLifecycleView {
         restart_counts,
         last_failure_seen_at,
-        released_for_deletion: ::std::collections::BTreeSet::new(),
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),

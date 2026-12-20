@@ -192,9 +192,6 @@ async fn crash_at_each_stage(test: &str) {
 ///      allocator entry, frontend address, dataplane entry) is left held.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the workload reads deleted (and its id is deployable) while something is still held"
-)]
 async fn a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot() {
     Box::pin(crash_at_each_stage(
         "a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot",

@@ -44,7 +44,6 @@ async fn assert_both_free(node: &Node, id: &str, held: &Held, what: &str) {
 ///  And the neighbour still holds exactly the VIP and frontend address it held.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "after completion: the VIP must be free")]
 async fn both_addresses_are_free_when_the_delete_completes() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
@@ -134,7 +133,6 @@ async fn a_failed_allocator_delete_keeps_the_delete_deleting_and_is_retried_pace
 ///      "already released" marker survives the first delete).
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "after the first delete: the VIP must be free")]
 async fn a_second_delete_after_a_same_spec_redeploy_releases_again() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;

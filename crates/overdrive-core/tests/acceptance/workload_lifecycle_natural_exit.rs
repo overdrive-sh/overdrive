@@ -416,7 +416,6 @@ fn unreported_pre_ready_vmm_exit_finalizes_once_without_restart_or_view_change()
     let view = WorkloadLifecycleView {
         restart_counts,
         last_failure_seen_at: BTreeMap::new(),
-        released_for_deletion: std::collections::BTreeSet::new(),
         issued_generation: BTreeMap::from([(aid("alloc-payments-0"), 17)]),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
@@ -496,7 +495,6 @@ fn a_job_killed_for_out_of_memory_finalises_failed_with_no_exit_code() {
     let view = WorkloadLifecycleView {
         restart_counts: BTreeMap::new(),
         last_failure_seen_at: BTreeMap::new(),
-        released_for_deletion: std::collections::BTreeSet::new(),
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
@@ -586,7 +584,6 @@ fn service_kind_failed_alloc_preserves_restart_branch() {
     let view = WorkloadLifecycleView {
         restart_counts,
         last_failure_seen_at: BTreeMap::new(),
-        released_for_deletion: ::std::collections::BTreeSet::new(),
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),

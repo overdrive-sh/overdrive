@@ -681,8 +681,8 @@ async fn drive_convergence_ticks(state: &AppState, workload_id: &str, ticks: u64
 /// terminal window. The operator-stop intent retains the spec key, so
 /// `desired.job` stays `Some(_)` through the production hydrator
 /// (`read_job` projects a declared Service onto a kind-agnostic Job) —
-/// the new `service_vip_release_emission` gate (ADR-0049 amendment
-/// 2026-06-28) keys on `desired.job.is_none()` and MUST NOT fire here.
+/// the declared-intent VIP retention (ADR-0049 amendment 2026-06-28)
+/// MUST hold here: only a Deleting workload's teardown releases the VIP.
 ///
 /// On the superseded release-on-terminal gate this released the VIP
 /// mid-stop, which evicted the allocator memo the bridge's
@@ -741,22 +741,6 @@ async fn convergence_tick_retains_vip_on_stopped_but_declared_service() {
     }
 }
 
-// NOTE (design gap surfaced during #251 fix, NOT improvised past):
-// A production-convergence-path positive test for release-on-deletion
-// is intentionally NOT added here. Through `read_job`, withdrawing the
-// `workloads/<id>` spec intent zeroes BOTH `desired.job` (the trigger)
-// AND `desired.service_spec_digest` (the digest the release action needs
-// — `read_job` returns `intent_digest: None` once the intent is absent,
-// so the hydrator sets `service_spec_digest = None`). The new gate's
-// `desired.service_spec_digest?` extraction then short-circuits and no
-// release fires on the convergence path. This matches ADR-0049's D3
-// posture — deletion is UNWIRED today and a stopped/deleted Service
-// retains its VIP for the process lifetime (the 65 533-VIP pool absorbs
-// it). The gate's positive direction (`desired.job.is_none()` ⇒ release,
-// given a digest) is pinned at the unit level
-// (`workload_lifecycle.rs::service_vip_release_emission_tests::
-// withdrawn_service_intent_releases_vip`). Wiring a production deletion
-// path that ALSO supplies the digest at hydrate time is separate scope —
-// tracked in overdrive-sh/overdrive#211 (workload deletion / intent
-// withdrawal + service+dataplane teardown), per ADR-0049 D3/D5. Surfaced
-// here, not improvised past.
+// NOTE:
+// The release on deletion is the teardown planner's `ReleasingAddresses` stage;
+// the workload_deletion lane covers it.

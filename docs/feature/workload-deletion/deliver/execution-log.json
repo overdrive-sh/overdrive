@@ -624,6 +624,20 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-20T17:26:17Z"
+    },
+    {
+      "sid": "06-01",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: the pending markers were proven RED by 05-02 (ReleasingAddresses stalled); the run before the change failed the same 16 tests",
+      "t": "2026-12-20T19:13:53Z"
+    },
+    {
+      "sid": "06-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-20T19:13:53Z"
     }
   ]
 }

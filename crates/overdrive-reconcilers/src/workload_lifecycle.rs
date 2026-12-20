@@ -265,49 +265,12 @@ impl Reconciler for WorkloadLifecycle {
         view: &Self::View,
         tick: &TickContext,
     ) -> (Vec<Action>, Self::View) {
-        // service-vip-allocator step 03-01 — Service-arm VIP release
-        // per ADR-0049 (amendment 2026-06-28 — withhold-not-release).
-        //
-        // When the workload is a Service AND we have a spec_digest in
-        // scope AND the workload's intent is WITHDRAWN
-        // (`desired.job.is_none()` — logical-workload deletion) AND the
-        // digest has NOT already been recorded in
-        // `view.released_for_deletion`, emit `Action::ReleaseServiceVip`
-        // exactly once and stamp the digest onto
-        // `next_view.released_for_deletion` so the next tick's gate
-        // short-circuits. Per `.claude/rules/development.md` § "Persist
-        // inputs, not derived state": the recorded set is the input "we
-        // already emitted release for this digest" — never a derived
-        // "needs release now" boolean.
-        //
-        // A stopped-or-crashed-but-STILL-DECLARED Service
-        // (`desired.job.is_some()`) RETAINS its VIP — the VIP is an
-        // identity bound to the declared workload, symmetric with the
-        // dial-by-name frontend `F` (ADR-0072). The release decision is
-        // independent of (and additive to) the Stop / Absent / Run
-        // branches below, and now COINCIDES with the Absent/GC branch's
-        // own `desired.job.is_none()` trigger: on intent withdrawal the
-        // reconciler GCs the running allocs AND releases the VIP.
-        //
-        // A Deleting workload hydrates `desired.job = None` like a withdrawn
-        // one, but its addresses are released by the teardown planner's own
-        // stage, never by this gate.
-        let release_pair = if desired.deletion.is_some() {
-            None
-        } else {
-            service_vip_release_emission(desired, view)
-        };
-
         let (mut actions, mut next_view) = Self::reconcile_inner(desired, actual, view, tick);
         if desired.deletion.is_none() {
             // The deletion is over (or never was): its pacing inputs mean nothing now.
             next_view.paced_emissions.clear();
         }
         append_reclaim_actions(&mut actions, &mut next_view, desired, actual, view, tick);
-        if let Some((release_action, released_digest)) = release_pair {
-            actions.push(release_action);
-            next_view.released_for_deletion.insert(released_digest);
-        }
 
         // ADR-0101 — ServiceLifecycle is the sole complete backend-row
         // publisher. Wake it once for every allocation-mutating action on a
@@ -744,7 +707,7 @@ async fn held_addresses(
     }
     let frontend = MeshServiceName::new(&format!("{workload_id}.{}", MeshServiceName::SUFFIX))
         .is_ok_and(|name| ctx.frontend_addrs.frontend_of(&name).is_some());
-    Ok(AddressReport::Read(HeldAddresses { listener_facts, frontend, vip: vip.is_some() }))
+    Ok(AddressReport::Read(HeldAddresses { listener_facts, frontend, vip: vip.map(|_| *digest) }))
 }
 
 /// The declared Service the deletion purges: its spec digest (the VIP's key)
@@ -1532,72 +1495,6 @@ pub fn last_ran_alloc<'a>(allocs: &[&'a AllocStatusRow]) -> Option<&'a AllocStat
     current_alloc(&ran)
 }
 
-/// service-vip-allocator step 03-01 — pure helper for the Service-arm
-/// release-emission gate.
-///
-/// Returns `Some((action, digest))` when:
-///
-/// 1. `desired.workload_kind == WorkloadKind::Service`, AND
-/// 2. `desired.service_spec_digest` is `Some(digest)`, AND
-/// 3. `digest` is NOT already present in `view.released_for_deletion`,
-///    AND
-/// 4. the workload's intent is **withdrawn** — `desired.job.is_none()`
-///    (logical-workload deletion).
-///
-/// Returns `None` otherwise — i.e. for non-Service kinds, when the
-/// digest is absent (the runtime hydrator has not populated it), when
-/// the workload's intent is still declared (`desired.job.is_some()` —
-/// a stopped-or-crashed-but-still-declared Service RETAINS its VIP), or
-/// when the digest is already recorded as released.
-///
-/// **Withhold-not-release** per ADR-0049 (amendment 2026-06-28, D1):
-/// the VIP is an identity bound to the DECLARED workload and is released
-/// only on intent withdrawal, symmetric with the dial-by-name frontend
-/// `F` (ADR-0072 `FrontendAddrAllocator::release` = deletion-only). The
-/// gate keys on `desired.job.is_none()` — the same signal the Absent/GC
-/// branch in `reconcile_inner` uses — NOT on a terminal alloc,
-/// `desired_to_stop`, or any GC/terminal stamp. (Superseded the original
-/// release-on-terminal gate; § 6 / amendment 2026-05-15.)
-///
-/// The caller (the `WorkloadLifecycle::reconcile` wrapper) appends the
-/// returned action to the inner reconcile's action list and stamps the
-/// returned digest onto `next_view.released_for_deletion` so the next
-/// tick short-circuits. Per `.claude/rules/development.md` § "Persist
-/// inputs, not derived state".
-fn service_vip_release_emission(
-    desired: &WorkloadLifecycleState,
-    view: &WorkloadLifecycleView,
-) -> Option<(Action, overdrive_core::id::ContentHash)> {
-    if desired.workload_kind != WorkloadKind::Service {
-        return None;
-    }
-    let digest = desired.service_spec_digest?;
-    if view.released_for_deletion.contains(&digest) {
-        return None;
-    }
-    // ADR-0049 (amendment 2026-06-28, D1) — withhold-not-release. The
-    // VIP is an identity bound to the DECLARED workload; release it only
-    // when the workload's intent is withdrawn (logical-workload
-    // deletion), detected as `desired.job.is_none()` — the same signal
-    // the reconciler's Absent/GC branch (`reconcile_inner`,
-    // `match desired.job.as_ref() { None => … }`) keys on. A
-    // stopped-or-crashed-but-still-declared Service (`desired.job.is_some()`)
-    // RETAINS its VIP, symmetric with the dial-by-name frontend `F`
-    // (ADR-0072: `FrontendAddrAllocator::release` = deletion-only).
-    //
-    // MUST NOT key on `desired_to_stop`, `is_operator_stopped`,
-    // `row.terminal`, or the GC terminal stamp — those all fire on
-    // stop-while-declared, the exact case that must now retain the VIP.
-    // A stop intent (`POST /v1/workloads/{id}/stop`) retains the spec key, so
-    // under a stop `desired.job` stays `Some(_)`.
-    if desired.job.is_some() {
-        return None;
-    }
-    let target = format!("workload-lifecycle/{}", desired.workload_id.as_str());
-    let correlation = CorrelationKey::derive(&target, &digest, "release-service-vip");
-    Some((Action::ReleaseServiceVip { spec_digest: digest, correlation }, digest))
-}
-
 /// True iff the alloc row carries a terminal Operator-stop record.
 ///
 /// Two writers produce operator-stop rows with different field shapes:
@@ -2320,8 +2217,9 @@ struct HeldAddresses {
     listener_facts: bool,
     /// The frontend address `F` is still held.
     frontend: bool,
-    /// The VIP allocator entry is still held.
-    vip: bool,
+    /// The spec digest the VIP allocator still holds an entry for; `None`
+    /// once the VIP is free.
+    vip: Option<ContentHash>,
 }
 
 impl HeldAddresses {
@@ -2332,7 +2230,7 @@ impl HeldAddresses {
 
     /// Whether any address is still held.
     const fn any(self) -> bool {
-        self.frontend_half() || self.vip
+        self.frontend_half() || self.vip.is_some()
     }
 }
 
@@ -2478,7 +2376,10 @@ fn plan_teardown(
     // The purge emits nothing: `ServiceLifecycle` and `ServiceMapHydrator`
     // converge it. The frontend half of the addresses (listener facts and `F`)
     // is released only once the purge landed, because the purge derives its
-    // `ServiceId` from the facts. The volume is erased independently of both.
+    // `ServiceId` from the facts. The VIP is released on a tick that observes
+    // the frontend half gone and the allocator still holding it: the listener
+    // facts are keyed from the VIP, so it goes last. The volume is erased
+    // independently of all three.
     let mut actions = Vec::new();
     let frontend_held = matches!(
         facts.addresses,
@@ -2488,6 +2389,15 @@ fn plan_teardown(
         actions.push(Action::ReleaseServiceFrontend {
             workload_id: workload_id.clone(),
             correlation: correlation("release-service-frontend"),
+        });
+    }
+    if let AddressReport::Read(HeldAddresses { vip: Some(digest), .. }) = facts.addresses
+        && !frontend_held
+        && !remaining.contains(&TeardownStage::PurgingService)
+    {
+        actions.push(Action::ReleaseServiceVip {
+            spec_digest: digest,
+            correlation: correlation("release-service-vip"),
         });
     }
     if remaining.contains(&TeardownStage::ErasingVolume)
@@ -2741,20 +2651,6 @@ pub struct WorkloadLifecycleView {
     /// they reserve a successor without stamping a new failure.
     #[serde(default)]
     pub last_failure_seen_at: BTreeMap<AllocationId, UnixInstant>,
-    /// Set of `spec_digest`s for which `Action::ReleaseServiceVip`
-    /// has already been emitted.
-    ///
-    /// Records the *input* "we already emitted release for this digest;
-    /// do not re-emit" (per `.claude/rules/development.md` § "Persist
-    /// inputs, not derived state"). Per ADR-0049 (amendment 2026-06-28)
-    /// the release fires on logical-workload **deletion**
-    /// (`desired.job.is_none()`), not on a terminal alloc — hence the
-    /// `_for_deletion` name. The CBOR `#[serde(alias = ...)]` keeps any
-    /// pre-rename persisted `released_for_terminal` blob readable
-    /// (additive serde evolution per § "Reconciler I/O → Schema
-    /// evolution"); the semantics are unchanged.
-    #[serde(default, alias = "released_for_terminal")]
-    pub released_for_deletion: BTreeSet<overdrive_core::id::ContentHash>,
     /// The desired generation each issued allocation id serves (ADR-0335).
     /// Written at the two issuing sites (the restart arm and the placement
     /// arm) in the same `next_view` as the id's `restart_counts` entry and with
@@ -2991,260 +2887,6 @@ mod project_service_listen_ports_tests {
                 "projected listener-port set must equal the declared listener set",
             );
         }
-    }
-}
-
-#[cfg(test)]
-mod service_vip_release_emission_tests {
-    //! Direct unit partition for [`service_vip_release_emission`] — the
-    //! private release-emission gate. The function signature IS the
-    //! driving port (port-to-port at the domain scope), so calling it
-    //! directly is the correct port-to-port shape for this seam.
-    //!
-    //! Pins the **withhold-not-release** trigger per ADR-0049
-    //! (amendment 2026-06-28, D1 / crafter-facing design spec): the VIP
-    //! is an identity bound to the *declared* workload and is released
-    //! ONLY on logical-workload deletion (`desired.job.is_none()`),
-    //! NEVER on a transient terminal-alloc while the workload stays
-    //! declared. This is symmetric with the dial-by-name frontend `F`
-    //! (ADR-0072: `FrontendAddrAllocator::release` = deletion-only).
-    //!
-    //! `desired.job` is the SSOT for "declared": the production hydrator
-    //! (`reconciler_runtime::read_job`) returns `Some(job)` for a
-    //! declared Service (the kind-agnostic projection) and `None` only
-    //! when the spec intent is absent (withdrawn). A stop intent
-    //! (`POST /v1/workloads/{id}/stop`) retains the spec key, so under a stop
-    //! `desired.job` stays `Some(_)` — the case that must now RETAIN the
-    //! VIP. The gate keys on `desired.job.is_none()` alone, never on
-    //! `desired_to_stop`, `is_operator_stopped`, or `row.terminal`.
-
-    use overdrive_core::byte_size::ByteSize;
-    use overdrive_core::cpu_quantity::CpuQuantity;
-    use std::collections::{BTreeMap, BTreeSet};
-    use std::num::NonZeroU32;
-
-    use overdrive_core::aggregate::{Job, Vm, WorkloadDriver, WorkloadKind};
-    use overdrive_core::id::{ContentHash, WorkloadId};
-    use overdrive_core::reconcilers::Action;
-    use overdrive_core::traits::driver::Resources;
-
-    use overdrive_core::guest_network::GuestAttachmentOccupancy;
-    use overdrive_core::traits::GuestAttachmentObservation;
-
-    use super::{WorkloadLifecycleState, WorkloadLifecycleView, service_vip_release_emission};
-
-    fn wid(s: &str) -> WorkloadId {
-        WorkloadId::new(s).expect("valid WorkloadId")
-    }
-
-    fn make_job(id: &str) -> Job {
-        Job {
-            id: wid(id),
-            replicas: NonZeroU32::new(1).expect("1 is non-zero"),
-            resources: Resources {
-                cpu: CpuQuantity::from_millis(100),
-                memory: ByteSize::new(128 * 1024 * 1024),
-            },
-            driver: WorkloadDriver::Vm(Vm {
-                volume: None,
-                command: "/bin/serve".to_string(),
-                args: vec![],
-                kernel: "/kernel".to_string(),
-                rootfs: "/rootfs".to_string(),
-                nested_virtualization: false,
-            }),
-        }
-    }
-
-    fn fixture_digest() -> ContentHash {
-        ContentHash::of(b"adr-0049-2026-06-28-withhold-fixture-digest")
-    }
-
-    /// Build the `desired` Service state the new release gate reads.
-    ///
-    /// `declared` selects the intent-presence axis the gate keys on:
-    /// - `declared == true`  → `desired.job = Some(_)` (intent retained;
-    ///   a stop retains the spec key, so `desired_to_stop` is also true).
-    ///   The VIP MUST be retained.
-    /// - `declared == false` → `desired.job = None` (intent withdrawn /
-    ///   logical deletion). The VIP MUST be released.
-    ///
-    /// The gate is `actual`-independent (a terminal alloc no longer
-    /// triggers release), so the fixture builds only `desired`. The
-    /// "terminal alloc present yet still no release" falsifiability is
-    /// covered at the reconciler-level acceptance test
-    /// (`workload_lifecycle_release_service_vip.rs`), which drives a real
-    /// terminal alloc through the full `reconcile`.
-    fn desired_service_state(
-        workload_id: &str,
-        digest: ContentHash,
-        declared: bool,
-    ) -> WorkloadLifecycleState {
-        WorkloadLifecycleState {
-            current_startup_probe: None,
-            workload_id: wid(workload_id),
-            job: if declared { Some(make_job(workload_id)) } else { None },
-            // A stop intent retains the spec key, so under a stop both
-            // `desired_to_stop == true` AND `desired.job.is_some()`.
-            // The new gate MUST ignore `desired_to_stop`.
-            desired_to_stop: declared,
-            generation: 0,
-            nodes: BTreeMap::new(),
-            allocations: BTreeMap::new(),
-            workload_kind: WorkloadKind::Service,
-            service_spec_digest: Some(digest),
-            probe_descriptors: Vec::new(),
-            declared_listeners: Vec::new(),
-            guest_attachments: GuestAttachmentObservation {
-                occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
-                leases: BTreeMap::new(),
-            },
-            deletion: None,
-        }
-    }
-
-    /// WITHHOLD: a Service whose intent is STILL DECLARED
-    /// (`desired.job.is_some()`) MUST NOT emit `ReleaseServiceVip` — the
-    /// VIP is an identity retained across the stopped-but-declared window
-    /// (ADR-0049 D1), symmetric with the frontend `F`.
-    ///
-    /// This is the #251 RED → GREEN pin on the production gate. On the
-    /// superseded release-on-terminal gate a declared Service with a
-    /// terminal alloc returned `Some(ReleaseServiceVip)` (RED — which
-    /// evicted the VIP memo mid-stop and broke name-retraction); on the
-    /// new release-on-deletion gate a declared Service returns `None`.
-    #[test]
-    fn declared_service_retains_vip() {
-        let digest = fixture_digest();
-        let desired = desired_service_state("payments", digest, /* declared */ true);
-        let view = WorkloadLifecycleView::default();
-
-        let release = service_vip_release_emission(&desired, &view);
-
-        assert!(
-            release.is_none(),
-            "a still-declared Service (desired.job.is_some()) MUST retain its VIP — \
-             release is deletion-only per ADR-0049 (2026-06-28). got {release:?}",
-        );
-    }
-
-    /// RELEASE-ON-DELETION: when the spec intent is WITHDRAWN
-    /// (`desired.job.is_none()` — the same Absent/GC signal the
-    /// reconciler keys on) and the digest is not already released, a
-    /// Service MUST emit exactly one `ReleaseServiceVip` carrying that
-    /// digest (ADR-0049 D1 positive direction).
-    ///
-    /// SCOPE: this pins the gate's release-on-deletion **logic**, not a
-    /// v1-reachable production path. The `(job = None, digest = Some(_))`
-    /// input is NOT producible by the v1 hydrator — `reconciler_runtime::
-    /// read_job` returns `intent_digest = None` once the intent is
-    /// withdrawn, so `service_spec_digest = None` and the gate's
-    /// `let digest = desired.service_spec_digest?;` short-circuits.
-    /// Release-on-deletion is therefore **inert** on the v1 convergence
-    /// path (ADR-0049 D3); the stop-direction retention
-    /// (`declared_service_retains_vip`) is the path that is live today.
-    /// The logic pinned here goes live when the deletion verb wires a
-    /// hydrate-time digest — tracked in `overdrive-sh/overdrive#211`; see
-    /// the inline gap note in
-    /// `tests/integration/vip_allocator_lifecycle.rs`.
-    #[test]
-    fn withdrawn_service_intent_releases_vip() {
-        let digest = fixture_digest();
-        let desired = desired_service_state("payments", digest, /* declared */ false);
-        let view = WorkloadLifecycleView::default();
-
-        let release = service_vip_release_emission(&desired, &view);
-
-        match release {
-            Some((Action::ReleaseServiceVip { spec_digest, .. }, recorded)) => {
-                assert_eq!(
-                    spec_digest, digest,
-                    "release action must carry the workload's spec_digest"
-                );
-                assert_eq!(
-                    recorded, digest,
-                    "the recorded digest (stamped into released_for_deletion) must match"
-                );
-            }
-            other => panic!(
-                "withdrawn Service intent (desired.job.is_none()) MUST emit \
-                 ReleaseServiceVip; got {other:?}"
-            ),
-        }
-    }
-
-    /// INERT-IN-V1: the production convergence path. When the intent is
-    /// withdrawn, the v1 hydrator (`reconciler_runtime::read_job`) zeroes
-    /// BOTH `desired.job` (the trigger) AND `desired.service_spec_digest`
-    /// (`read_job` returns `intent_digest = None` once the intent is
-    /// absent). With `(job = None, digest = None)` the gate's
-    /// `service_spec_digest?` extraction short-circuits and NO release
-    /// fires — release-on-deletion is inert in v1 production per ADR-0049
-    /// D3, until `#211` wires a deletion verb that supplies the digest at
-    /// hydrate time. This pins that inert behavior so a future
-    /// digest-persistence change is a deliberate, test-visible decision
-    /// (the test flips red the moment a withdrawn intent starts carrying
-    /// a digest on the v1 path).
-    #[test]
-    fn withdrawn_service_without_digest_emits_no_release() {
-        let desired = WorkloadLifecycleState {
-            current_startup_probe: None,
-            workload_id: wid("payments"),
-            job: None,
-            desired_to_stop: false,
-            generation: 0,
-            nodes: BTreeMap::new(),
-            allocations: BTreeMap::new(),
-            workload_kind: WorkloadKind::Service,
-            // The v1 hydrator zeroes the digest alongside the intent.
-            service_spec_digest: None,
-            probe_descriptors: Vec::new(),
-            declared_listeners: Vec::new(),
-            guest_attachments: GuestAttachmentObservation {
-                occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
-                leases: BTreeMap::new(),
-            },
-            deletion: None,
-        };
-        let view = WorkloadLifecycleView::default();
-
-        let release = service_vip_release_emission(&desired, &view);
-
-        assert!(
-            release.is_none(),
-            "a withdrawn Service with no hydrated digest (the v1 production \
-             shape) MUST NOT emit ReleaseServiceVip — release-on-deletion is \
-             inert until #211 supplies the digest at hydrate time; got {release:?}",
-        );
-    }
-
-    /// Idempotency short-circuit is unchanged by the gate swap: once the
-    /// digest is recorded as already-released, a withdrawn intent does
-    /// NOT re-emit. Pins that the rename of the View field preserved the
-    /// short-circuit's role.
-    #[test]
-    fn withdrawn_service_does_not_reemit_when_already_recorded() {
-        let digest = fixture_digest();
-        let desired = desired_service_state("payments", digest, /* declared */ false);
-        let mut released = BTreeSet::new();
-        released.insert(digest);
-        let view = WorkloadLifecycleView {
-            restart_counts: BTreeMap::new(),
-            last_failure_seen_at: BTreeMap::new(),
-            released_for_deletion: released,
-            issued_generation: BTreeMap::new(),
-            reclaim_attempts: BTreeMap::new(),
-            reclaim_emitted_at: BTreeMap::new(),
-            paced_emissions: BTreeMap::new(),
-        };
-
-        let release = service_vip_release_emission(&desired, &view);
-
-        assert!(
-            release.is_none(),
-            "re-tick with the digest already in released_for_deletion MUST NOT \
-             re-emit ReleaseServiceVip; got {release:?}",
-        );
     }
 }
 
@@ -3512,7 +3154,7 @@ mod baseline_nodes_tests {
 mod eligibility_tests {
     use overdrive_core::byte_size::ByteSize;
     use overdrive_core::cpu_quantity::CpuQuantity;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
     use std::num::NonZeroU32;
     use std::time::{Duration, Instant};
 
@@ -3599,7 +3241,6 @@ mod eligibility_tests {
                 AllocationId::new("alloc-payments-0").expect("valid allocation id"),
                 seen_at,
             )]),
-            released_for_deletion: BTreeSet::new(),
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
@@ -3860,7 +3501,6 @@ mod netns_density_lifecycle_fixture {
         WorkloadLifecycleView {
             restart_counts: issued.into_iter().collect(),
             last_failure_seen_at: failure.into_iter().collect(),
-            released_for_deletion: BTreeSet::new(),
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),

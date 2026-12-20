@@ -69,7 +69,6 @@ WorkloadLifecycle(
             ): 0,
         },
         last_failure_seen_at: {},
-        released_for_deletion: {},
         issued_generation: {
             AllocationId(
                 "alloc-traj-job-0",
@@ -94,7 +93,6 @@ WorkloadLifecycle(
             ): 0,
         },
         last_failure_seen_at: {},
-        released_for_deletion: {},
         issued_generation: {
             AllocationId(
                 "alloc-traj-job-0",
@@ -140,7 +138,6 @@ WorkloadLifecycle(
             ): 0,
         },
         last_failure_seen_at: {},
-        released_for_deletion: {},
         issued_generation: {
             AllocationId(
                 "alloc-traj-job-0",
@@ -186,7 +183,6 @@ WorkloadLifecycle(
             ): 0,
         },
         last_failure_seen_at: {},
-        released_for_deletion: {},
         issued_generation: {
             AllocationId(
                 "alloc-traj-job-0",
@@ -211,7 +207,6 @@ WorkloadLifecycle(
             ): 0,
         },
         last_failure_seen_at: {},
-        released_for_deletion: {},
         issued_generation: {
             AllocationId(
                 "alloc-traj-job-0",

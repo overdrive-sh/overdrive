@@ -215,13 +215,10 @@ mod acceptance {
     // ADR-0047 §1.
     mod workload_lifecycle_natural_exit;
 
-    // `WorkloadLifecycle::reconcile` emits `Action::ReleaseServiceVip`
-    // exactly once on logical-workload DELETION (`desired.job.is_none()`)
-    // and RETAINS the VIP across a transient stop while the workload
-    // stays declared. Per-layer scope: reconciler emission only. Per
-    // ADR-0049 (amendment 2026-06-28 — withhold-not-release; #251) +
-    // persist-inputs discipline on
-    // `released_for_deletion: BTreeSet<ContentHash>`.
+    // `WorkloadLifecycle::reconcile` RETAINS the VIP across a transient stop
+    // while the workload stays declared. Per-layer scope: reconciler
+    // emission only. Per ADR-0049 (amendment 2026-06-28 —
+    // withhold-not-release; #251).
     mod workload_lifecycle_release_service_vip;
 
     // WorkloadLifecycle allocation mutations wake ServiceLifecycle for Service

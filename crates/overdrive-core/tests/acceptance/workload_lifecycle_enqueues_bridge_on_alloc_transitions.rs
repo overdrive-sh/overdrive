@@ -16,12 +16,12 @@ use std::time::{Duration, Instant};
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{Job, Node, Vm, WorkloadDriver, WorkloadKind};
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
-use overdrive_core::id::{AllocationId, ContentHash, NodeId, Region, WorkloadId};
+use overdrive_core::id::{AllocationId, NodeId, Region, WorkloadId};
 use overdrive_core::reconcilers::{Action, Reconciler, TargetResource, TickContext};
 use overdrive_core::traits::GuestAttachmentObservation;
 use overdrive_core::traits::driver::Resources;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow, LogicalTimestamp};
-use overdrive_core::transition_reason::{StoppedBy, TerminalCondition, TransitionReason};
+use overdrive_core::transition_reason::TerminalCondition;
 use overdrive_reconcilers::{
     RESTART_BACKOFF_CEILING, WorkloadLifecycle, WorkloadLifecycleState, WorkloadLifecycleView,
 };
@@ -508,107 +508,6 @@ fn converged_tick_emits_no_lifecycle_enqueue() {
         actions.is_empty(),
         "converged tick must emit zero actions (no spurious lifecycle enqueue); got {actions:?}"
     );
-}
-
-fn fake_spec_digest() -> ContentHash {
-    ContentHash::of(b"is-alloc-mutating-action-fixture-digest")
-}
-
-/// Construct an alloc row in the canonical "terminal-Operator-stopped
-/// Service alloc" shape — `state: Terminated` with a
-/// `terminal: Some(Stopped { by: Operator })` claim — used by the
-/// `service_vip_release_emission` path. Mirrors the shape used by
-/// `workload_lifecycle_release_service_vip.rs::alloc_terminal_operator_stopped`.
-fn terminal_operator_stopped_alloc(
-    alloc_id: &str,
-    workload_id: &str,
-    node_id: &str,
-) -> AllocStatusRow {
-    AllocStatusRow {
-        alloc_id: aid(alloc_id),
-        workload_id: jid(workload_id),
-        node_id: nid(node_id),
-        state: AllocState::Terminated,
-        updated_at: LogicalTimestamp { counter: 2, writer: nid(node_id) },
-        reason: Some(TransitionReason::Stopped { by: StoppedBy::Operator }),
-        detail: None,
-        terminal: Some(TerminalCondition::Stopped { by: StoppedBy::Operator }),
-        stderr_tail: None,
-        kind: WorkloadKind::Service,
-        listeners: Vec::new(),
-        started_at: Some(UnixInstant::from_unix_duration(Duration::from_secs(1_700_000_000))),
-        workload_addr: None,
-        last_terminated: None,
-        restart_count: 0,
-    }
-}
-
-/// CONTRACT_SHAPE: bounded-change.
-#[test]
-fn release_service_vip_only_tick_emits_no_lifecycle_enqueue() {
-    let workload_id = jid("payments");
-    let digest = fake_spec_digest();
-    let nodes = one_node_map("local");
-    let mut allocations = BTreeMap::new();
-    allocations.insert(
-        aid("alloc-payments-0"),
-        terminal_operator_stopped_alloc("alloc-payments-0", "payments", "local"),
-    );
-    let desired = WorkloadLifecycleState {
-        current_startup_probe: None,
-        workload_id: workload_id.clone(),
-        job: None,
-        desired_to_stop: false,
-        generation: 0,
-        nodes: nodes.clone(),
-        allocations: BTreeMap::new(),
-        workload_kind: WorkloadKind::Service,
-        service_spec_digest: Some(digest),
-        probe_descriptors: Vec::new(),
-        declared_listeners: Vec::new(),
-        guest_attachments: GuestAttachmentObservation {
-            occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
-            leases: BTreeMap::new(),
-        },
-        deletion: None,
-    };
-    let actual = WorkloadLifecycleState {
-        current_startup_probe: None,
-        workload_id,
-        job: None,
-        desired_to_stop: false,
-        generation: 0,
-        nodes,
-        allocations,
-        workload_kind: WorkloadKind::Service,
-        service_spec_digest: Some(digest),
-        probe_descriptors: Vec::new(),
-        declared_listeners: Vec::new(),
-        guest_attachments: GuestAttachmentObservation {
-            occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
-            leases: BTreeMap::new(),
-        },
-        deletion: None,
-    };
-    let view = WorkloadLifecycleView::default();
-    let tick = fresh_tick();
-
-    let r = WorkloadLifecycle::canonical();
-    let (actions, _next) = r.reconcile(&desired, &actual, &view, &tick);
-
-    assert_eq!(
-        actions.len(),
-        1,
-        "Service intent-withdrawal tick must emit exactly one action (ReleaseServiceVip); \
-         a lifecycle EnqueueEvaluation here would be spurious since no alloc-set mutation \
-         occurred (the sole alloc is Terminated, so the GC branch emits no StopAllocation); \
-         got {actions:?}"
-    );
-    assert!(
-        matches!(actions[0], Action::ReleaseServiceVip { .. }),
-        "the single emitted action must be ReleaseServiceVip; got {actions:?}"
-    );
-    assert_no_service_enqueue(&actions);
 }
 
 /// CONTRACT_SHAPE: bounded-change.

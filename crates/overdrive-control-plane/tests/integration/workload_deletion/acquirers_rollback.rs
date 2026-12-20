@@ -71,7 +71,6 @@ fn not_guarded(test: &str) -> String {
 ///      them: the VIP and `F` are free once the delete completes.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "the delete's own stage freed the VIP")]
 async fn a_refused_conflicting_submit_never_frees_the_vip_of_a_deleting_workload() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
