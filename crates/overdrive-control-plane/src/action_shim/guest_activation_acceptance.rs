@@ -144,13 +144,10 @@ struct RecordingVmDriver {
     /// Armed by a test: the next `start` makes the observation store refuse the
     /// next write (the allocation's `Running` row, which follows `start`).
     refuse_next_write: Mutex<Option<Arc<SimObservationStore>>>,
-    /// Allocations whose VMM a test ended (the scripted end the exit watcher
-    /// observes, independent of the exit-event gate).
-    vmm_ended: Mutex<std::collections::BTreeSet<AllocationId>>,
-    vmm_end_raised: tokio::sync::Notify,
-    /// The exit facts a test scripted for an allocation's end; an allocation with
-    /// none resolves `NotObserved` (a double has no scripted exit facts).
+    /// What the end read of each allocation whose VMM a test ended resolves with
+    /// (independent of the exit-event gate). An allocation absent here has not ended.
     ends: Mutex<std::collections::BTreeMap<AllocationId, EndObservation>>,
+    vmm_end_raised: tokio::sync::Notify,
     /// Allocations the shim registered as running (`on_alloc_running`).
     running_hooks: Mutex<Vec<AllocationId>>,
 }
@@ -165,22 +162,18 @@ impl RecordingVmDriver {
             probe: OnceLock::new(),
             samples: Mutex::new(Vec::new()),
             refuse_next_write: Mutex::new(None),
-            vmm_ended: Mutex::new(std::collections::BTreeSet::new()),
-            vmm_end_raised: tokio::sync::Notify::new(),
             ends: Mutex::new(std::collections::BTreeMap::new()),
+            vmm_end_raised: tokio::sync::Notify::new(),
             running_hooks: Mutex::new(Vec::new()),
         }
     }
 
-    /// The VMM of `alloc` ends (a test stimulus at the driver port).
-    fn raise_vmm_end(&self, alloc: &AllocationId) {
-        self.vmm_ended.lock().insert(alloc.clone());
-        self.vmm_end_raised.notify_waiters();
-    }
-
-    /// What the end read of `alloc` resolves with once its VMM ends.
-    fn script_end(&self, alloc: &AllocationId, end: EndObservation) {
+    /// The VMM of `alloc` ends (a test stimulus at the driver port) and the end read
+    /// resolves with `end`; `EndObservation::NotObserved` is a driver that can describe
+    /// nothing of the end.
+    fn raise_vmm_end(&self, alloc: &AllocationId, end: EndObservation) {
         self.ends.lock().insert(alloc.clone(), end);
+        self.vmm_end_raised.notify_waiters();
     }
 
     fn running_hooks(&self) -> Vec<AllocationId> {
@@ -222,13 +215,8 @@ impl Driver for RecordingVmDriver {
             let raised = self.vmm_end_raised.notified();
             tokio::pin!(raised);
             raised.as_mut().enable();
-            if self.vmm_ended.lock().contains(&handle.alloc) {
-                return self
-                    .ends
-                    .lock()
-                    .get(&handle.alloc)
-                    .cloned()
-                    .unwrap_or(EndObservation::NotObserved);
+            if let Some(end) = self.ends.lock().get(&handle.alloc).cloned() {
+                return end;
             }
             raised.await;
         }

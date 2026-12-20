@@ -3,11 +3,10 @@
 //! obligations T-17 and T-19 of
 //! `docs/feature/guest-network-activation-bound/distill/test-scenarios.md`).
 //!
-//! The half of the obligations that needs no new type: the reason the failed launch records when
-//! the VMM ended with no scripted exit facts (the `NotObserved` row of C-6), and the lifecycle
-//! consumers of that row per workload kind, driven through the production convergence tick and
-//! the production shim. The half that names `EndObservation`, `ObservedExit` or
-//! `VmGuestExitedBeforeCommand` is in `exit_facts_pending_api`.
+//! This file covers the reason the failed launch records when the VMM ended with no scripted exit
+//! facts (the `NotObserved` row of C-6), and the lifecycle consumers of that row per workload
+//! kind, driven through the production convergence tick and the production shim. The ends that
+//! carry scripted exit facts are in `observed_exit_facts`.
 //!
 //! Driven through the production operator handlers, the production `workload-lifecycle`
 //! reconciler through the production convergence tick, the production action shim, owner and
@@ -60,13 +59,15 @@ pub(super) async fn declare_job(fx: &ShimFixture, id: &str) {
         .expect("submit_workload accepts the Job");
 }
 
-/// Polls the launch's tick until it ends; the launch of `alloc` has its VMM end first.
+/// Polls the launch's tick until it ends; the launch of `alloc` has its VMM end first, and the end
+/// read resolves with `end`.
 pub(super) async fn vmm_ends_and_the_launch_fails(
     fx: &ShimFixture,
     tick: &mut Boxed<'_, Result<(), ConvergenceError>>,
     alloc: &AllocationId,
+    end: EndObservation,
 ) {
-    fx.driver.raise_vmm_end(alloc);
+    fx.driver.raise_vmm_end(alloc, end);
     let ended = match poll_for(tick, SETTLE_TURNS).await {
         Polled::Ended(result) => result,
         Polled::Running => panic!("the launch of {alloc} was still waiting after its VMM ended"),
@@ -92,10 +93,6 @@ pub(super) fn failed_occurrences(
 /// (the driver double scripts none) records `VmGuestExitUnreported` with both facts absent: the
 /// hypervisor ended and the guest gave no exit report. The row's detail names the activation;
 /// exactly one row transition records the end; the command is never released.
-///
-/// Pending (D4.5): today the row is `WorkloadNetnsProvisionFailed`, which says the network
-/// failed. Supersedes `bound::a_vmm_that_ends_while_the_activation_waits_fails_the_launch_at_once`,
-/// whose reason assertion the delivering step replaces.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_no_exit_report() {
@@ -107,7 +104,7 @@ async fn a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_
     until_parked(&fx, &mut dispatched, name).await;
     let before = fx.clock.now();
 
-    fx.driver.raise_vmm_end(&alloc);
+    fx.driver.raise_vmm_end(&alloc, EndObservation::NotObserved);
     let ended = expect_ended(
         &mut dispatched,
         "the activation attempt was still running after the VMM ended",
@@ -142,8 +139,7 @@ async fn a_vmm_that_ends_while_the_activation_waits_records_that_the_guest_gave_
 /// carries the fabricated `Some(0)`.
 ///
 /// Driven through the operator handler, the production convergence tick and the shim, not a
-/// seeded row (T-19 (a)). Pending (D4.5): today the row is `WorkloadNetnsProvisionFailed`, which
-/// falls through to `Failed { exit_code: Some(0) }`.
+/// seeded row (T-19 (a)).
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_job_whose_vmm_ends_during_activation_is_not_restarted_and_finalises_with_no_exit_code() {
@@ -154,7 +150,7 @@ async fn a_job_whose_vmm_ends_during_activation_is_not_restarted_and_finalises_w
     let alloc = until_launch_waits(&fx, &mut tick, &[])
         .await
         .expect("setup: the Job's launch waits for its session");
-    vmm_ends_and_the_launch_fails(&fx, &mut tick, &alloc).await;
+    vmm_ends_and_the_launch_fails(&fx, &mut tick, &alloc, EndObservation::NotObserved).await;
     assert_eq!(
         row_of(&fx, &alloc).await.map(|row| row.state),
         Some(AllocState::Failed),
@@ -182,7 +178,8 @@ async fn a_job_whose_vmm_ends_during_activation_is_not_restarted_and_finalises_w
 /// `RESTART_BACKOFF_CEILING` times (one successor per unit of budget) and then finalises `BackoffExhausted`: the restart path reads
 /// no reason, and the user required proof that the budget still ends this way (T-19 (c)).
 ///
-/// Green today and after the reason changes: a regression lock, not a pending test.
+/// A regression lock: the restart path reads no reason, so the budget ends the same way whatever
+/// reason the failed launches record.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_service_without_a_startup_probe_whose_vmm_keeps_ending_exhausts_its_restart_budget() {
@@ -198,7 +195,7 @@ async fn a_service_without_a_startup_probe_whose_vmm_keeps_ending_exhausts_its_r
         let alloc = until_launch_waits(&fx, &mut tick, &known)
             .await
             .unwrap_or_else(|| panic!("setup: attempt {attempt} did not launch"));
-        vmm_ends_and_the_launch_fails(&fx, &mut tick, &alloc).await;
+        vmm_ends_and_the_launch_fails(&fx, &mut tick, &alloc, EndObservation::NotObserved).await;
         known.push(alloc);
     }
     assert_eq!(

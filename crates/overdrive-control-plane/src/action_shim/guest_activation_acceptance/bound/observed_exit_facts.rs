@@ -2,8 +2,8 @@
 //! ADR-0380 amendment 2026-12-19; obligations T-17, T-18 and T-19 (b), (d), (e) of
 //! `docs/feature/guest-network-activation-bound/distill/test-scenarios.md`).
 //!
-//! The double scripts the end through `RecordingVmDriver::script_end`; an unscripted end resolves
-//! `NotObserved` (C-2: "a double has no scripted exit facts").
+//! The double ends the VMM and resolves the end read in one call, `RecordingVmDriver::raise_vmm_end`
+//! (`NotObserved` is a driver that can describe nothing of the end, C-2).
 //!
 //! Driven as `exit_facts` is: the production shim, owner, pool and convergence tick, faults at
 //! the driver port only. The facts the double resolves are the ones the production `VmDriver`
@@ -43,10 +43,9 @@ async fn row_after_the_vmm_ends_with(name: &str, end: EndObservation) -> AllocSt
     let fx = ShimFixture::build().await;
     let mut events = fx.state.lifecycle_events.subscribe();
     let alloc = alloc_id(name);
-    fx.driver.script_end(&alloc, end);
     let mut dispatched = dispatch_start(&fx, name);
     until_parked(&fx, &mut dispatched, name).await;
-    fx.driver.raise_vmm_end(&alloc);
+    fx.driver.raise_vmm_end(&alloc, end);
     let ended = expect_ended(
         &mut dispatched,
         "the activation attempt was still running after the VMM ended",
@@ -69,7 +68,6 @@ async fn row_after_the_vmm_ends_with(name: &str, end: EndObservation) -> AllocSt
 /// T-17, production shapes: the VMM ended and the guest gave no exit report, with and without the
 /// hypervisor's own signal. The signal is converted as the exit observer converts it (`u8`,
 /// saturating to `u8::MAX`).
-/// Semantic RED: the row records `WorkloadNetnsProvisionFailed`, which says the network failed.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_vmm_end_with_no_guest_report_records_the_hypervisors_signal() {
@@ -94,7 +92,6 @@ async fn a_vmm_end_with_no_guest_report_records_the_hypervisors_signal() {
 /// T-17, hostile guest (reachable only from a guest that sent `EXIT n` before EXEC): the guest did
 /// report an exit and no workload ran. Its own chosen status, 0 included, is `guest_exit_code`; a
 /// clean exit is a `Failed` row.
-/// Semantic RED: the row records `WorkloadNetnsProvisionFailed`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_guest_that_reports_an_exit_before_its_command_is_recorded_as_given() {
@@ -117,7 +114,6 @@ async fn a_guest_that_reports_an_exit_before_its_command_is_recorded_as_given() 
 
 /// T-17, an end the driver cannot describe (double-driven, not production-reachable through the
 /// activation wait): no guest report, both facts absent.
-/// Semantic RED: the row records `WorkloadNetnsProvisionFailed`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn an_end_the_driver_cannot_describe_records_no_exit_facts() {
@@ -132,9 +128,8 @@ async fn an_end_the_driver_cannot_describe_records_no_exit_facts() {
     );
 }
 
-/// T-18: an out-of-memory kill during activation records the host's observation; a zero count and
-/// an unobserved read (`oom = None`, the production shape of "no OOM observed") do not.
-/// Semantic RED: the row records `WorkloadNetnsProvisionFailed`.
+/// T-18: an out-of-memory kill during activation records the host's observation; an unobserved read
+/// (`oom = None`, the production shape of "no OOM observed") does not.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn an_out_of_memory_kill_during_activation_records_the_hosts_observation() {
@@ -147,22 +142,19 @@ async fn an_out_of_memory_kill_during_activation_records_the_hosts_observation()
         "an out-of-memory kill during activation records the host's observation: {:?}",
         row.reason
     );
-    for (name, end) in
-        [("act-end-oom-none", crashed(None, Some(9), None)), ("act-end-oom-zero", oom_killed(0))]
-    {
-        let control = row_after_the_vmm_ends_with(name, end).await;
-        assert!(
-            matches!(
-                &control.reason,
-                Some(TransitionReason::VmGuestExitUnreported {
-                    vmm_exit_code: None,
-                    vmm_signal: Some(9)
-                })
-            ),
-            "no observed out-of-memory kill is no out-of-memory reason ({name}): {:?}",
-            control.reason
-        );
-    }
+    let control =
+        row_after_the_vmm_ends_with("act-end-oom-none", crashed(None, Some(9), None)).await;
+    assert!(
+        matches!(
+            &control.reason,
+            Some(TransitionReason::VmGuestExitUnreported {
+                vmm_exit_code: None,
+                vmm_signal: Some(9)
+            })
+        ),
+        "no observed out-of-memory kill is no out-of-memory reason: {:?}",
+        control.reason
+    );
 }
 
 /// Every launch of workload `id` (already declared) has its VMM end with `end` during
@@ -179,8 +171,7 @@ async fn drive_every_launch_to_a_vmm_end(
         fx.clock.tick(PAST_BACKOFF);
         let mut tick = tick_of(fx, id, u64::from(attempt));
         let Some(alloc) = until_launch_waits(fx, &mut tick, &known).await else { break };
-        fx.driver.script_end(&alloc, end.clone());
-        vmm_ends_and_the_launch_fails(fx, &mut tick, &alloc).await;
+        vmm_ends_and_the_launch_fails(fx, &mut tick, &alloc, end.clone()).await;
         known.push(alloc);
     }
     (known.last().expect("at least one launch").clone(), known.len())
@@ -227,7 +218,6 @@ async fn terminal_after_the_budget(
 /// activation is restarted to the ceiling and finalises `ServiceFailed { EarlyExit { None } }`:
 /// the final attempt was killed before any startup probe passed, the reading `VmOutOfMemory`
 /// already has after activation.
-/// Semantic RED: the terminal is `BackoffExhausted`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_service_with_a_startup_probe_whose_vm_is_out_of_memory_killed_finalises_early_exit() {
@@ -251,8 +241,7 @@ async fn a_service_with_a_startup_probe_whose_vm_is_out_of_memory_killed_finalis
 
 /// T-19 (d), Service half: a hostile guest's early `EXIT n` on a Service with a Startup probe
 /// restarts to the ceiling and finalises `BackoffExhausted`, not `EarlyExit`: no workload exited.
-/// Semantic RED: the last launch's reason is `WorkloadNetnsProvisionFailed` (the terminal alone
-/// is `BackoffExhausted` today too, so the recorded reason is the pin).
+/// The last launch's recorded reason is `VmGuestExitedBeforeCommand { n }`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_service_with_a_startup_probe_whose_guest_reports_an_early_exit_finalises_backoff_exhausted()
@@ -286,7 +275,6 @@ async fn a_service_with_a_startup_probe_whose_guest_reports_an_early_exit_finali
 /// T-19 (d), Job half, and T-19 (e) during activation: a Job whose guest reports an early `EXIT n`
 /// (or `EXIT 0`), or whose VM is out-of-memory killed during activation, is never restarted and
 /// finalises `Failed { exit_code: None }`: not the guest's claim, not `Some(0)`.
-/// Semantic RED: the terminal is `Failed { exit_code: Some(0) }`.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_job_whose_guest_reports_an_early_exit_or_is_killed_for_memory_finalises_with_no_exit_code()

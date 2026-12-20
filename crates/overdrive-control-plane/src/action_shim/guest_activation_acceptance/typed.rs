@@ -186,7 +186,7 @@ async fn a_vmm_that_ends_while_parked_ends_the_attempt_as_vmm_exited() {
     let mut attempt = begin(&fx, &setup);
     until_parked(&mut attempt).await;
     let before = fx.clock.now();
-    fx.driver.raise_vmm_end(&setup.alloc);
+    fx.driver.raise_vmm_end(&setup.alloc, EndObservation::NotObserved);
     let ended = poll_once(&mut attempt).await;
     assert!(
         matches!(
@@ -261,7 +261,7 @@ async fn supersession_outranks_the_vmm_end_and_the_deadline() {
     let mut attempt = begin(&fx, &setup);
     until_parked(&mut attempt).await;
     setup.supersession.raise();
-    fx.driver.raise_vmm_end(&setup.alloc);
+    fx.driver.raise_vmm_end(&setup.alloc, EndObservation::NotObserved);
     fx.clock.tick(ACTIVATION_DEADLINE);
     let ended = poll_once(&mut attempt).await;
     assert!(matches!(ended, Poll::Ready(Ok(ActivationOutcome::Withdrawn))), "{ended:?}");
@@ -275,7 +275,7 @@ async fn the_vmm_end_outranks_the_deadline() {
     let setup = prepare(&fx, "act-tie-vmm").await;
     let mut attempt = begin(&fx, &setup);
     until_parked(&mut attempt).await;
-    fx.driver.raise_vmm_end(&setup.alloc);
+    fx.driver.raise_vmm_end(&setup.alloc, EndObservation::NotObserved);
     fx.clock.tick(ACTIVATION_DEADLINE);
     let ended = poll_once(&mut attempt).await;
     assert!(
@@ -318,7 +318,7 @@ async fn the_deadline_outranks_readiness() {
 async fn a_vmm_already_ended_at_the_step_boundary_ends_the_attempt_on_its_first_poll() {
     let fx = ShimFixture::build().await;
     let setup = prepare(&fx, "act-tie-boundary").await;
-    fx.driver.raise_vmm_end(&setup.alloc);
+    fx.driver.raise_vmm_end(&setup.alloc, EndObservation::NotObserved);
     let mut attempt = begin(&fx, &setup);
     let ended = poll_once(&mut attempt).await;
     assert!(
@@ -330,5 +330,5 @@ async fn a_vmm_already_ended_at_the_step_boundary_ends_the_attempt_on_its_first_
     );
 }
 
-/// The typed end carries the end read's facts (pending the types the design pins).
-mod end_facts_pending_api;
+/// The typed end carries the end read's facts.
+mod end_carries_exit_facts;
