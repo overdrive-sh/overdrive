@@ -15,8 +15,11 @@ use overdrive_core::aggregate::{
     WorkloadKind,
 };
 use overdrive_core::codec::VersionedEnvelope;
+use overdrive_core::dataplane::ServiceFrontend;
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
-use overdrive_core::id::{AllocationId, ContentHash, CorrelationKey, NodeId, WorkloadId};
+use overdrive_core::id::{
+    AllocationId, ContentHash, CorrelationKey, NodeId, ServiceId, WorkloadId,
+};
 use overdrive_core::observation::{ProbeIdx, ProbeRole, ProbeStatus};
 use overdrive_core::reconcilers::{HydrateError, HydrationContext};
 use overdrive_core::traits::GuestAttachmentObservation;
@@ -684,7 +687,12 @@ async fn read_deletion_of(
             key.as_str()
         )));
     };
-    Ok(Some(Deletion { request, revision: head.revision, volume: None }))
+    Ok(Some(Deletion {
+        request,
+        revision: head.revision,
+        volume: None,
+        purge: DataplanePurge::Unread,
+    }))
 }
 
 /// The deletion the `actual` projection carries: the request and revision
@@ -696,6 +704,7 @@ async fn read_deletion_with_volume(
     workload_id: &WorkloadId,
     head: Option<&WorkloadHead>,
     declared: Option<&Job>,
+    service: &DeclaredService<'_>,
     allocations: &BTreeMap<AllocationId, AllocStatusRow>,
 ) -> Result<Option<Deletion>, HydrateError> {
     let Some(head) = head else { return Ok(None) };
@@ -704,7 +713,53 @@ async fn read_deletion_with_volume(
     };
     let volume =
         erased_volume_presence(ctx, workload_id, &deletion.request, declared, allocations).await?;
-    Ok(Some(Deletion { volume, ..deletion }))
+    let purge = dataplane_purge(ctx, service).await?;
+    Ok(Some(Deletion { volume, purge, ..deletion }))
+}
+
+/// The declared Service the deletion purges: its spec digest (the VIP's key)
+/// and listeners. A workload that is not a Service carries neither.
+struct DeclaredService<'a> {
+    digest: Option<&'a ContentHash>,
+    listeners: &'a [Listener],
+}
+
+/// Whether the dataplane purge of the declared listeners landed: for each
+/// listener, its `service_backends` row is absent or has no backends and
+/// nothing is programmed for its frontend. A VIP that is no longer assigned
+/// leaves no `ServiceId` to derive, so nothing remains to purge.
+async fn dataplane_purge(
+    ctx: &HydrationContext<'_>,
+    service: &DeclaredService<'_>,
+) -> Result<DataplanePurge, HydrateError> {
+    let Some(digest) = service.digest else { return Ok(DataplanePurge::Landed) };
+    let Some(vip) = ctx.service_vip_view.assigned_vip(digest).await else {
+        return Ok(DataplanePurge::Landed);
+    };
+    for listener in service.listeners {
+        let service_id = ServiceId::derive(&vip, listener.port, listener.protocol, "service-map");
+        let rows = ctx
+            .observation_store
+            .service_backends_rows(&service_id)
+            .await
+            .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
+        if rows.iter().any(|row| !row.backends.is_empty()) {
+            return Ok(DataplanePurge::Held);
+        }
+        // A frontend that cannot be formed (a non-IPv4 VIP) is never programmed.
+        let Ok(frontend) = ServiceFrontend::new(vip, listener.port, listener.protocol) else {
+            continue;
+        };
+        let programmed = ctx
+            .programmed_services
+            .programmed_fingerprint(&frontend)
+            .await
+            .map_err(|e| HydrateError::DataplaneRead(e.to_string()))?;
+        if programmed.is_some() {
+            return Ok(DataplanePurge::Held);
+        }
+    }
+    Ok(DataplanePurge::Landed)
 }
 
 /// The pool's report of the volume this deletion erases: `None` unless the
@@ -844,12 +899,20 @@ async fn hydrate_workload_lifecycle_actual(
     let guest_attachments = ctx.guest_attachments.observe(&allocation_ids);
     let nodes = baseline_nodes_phase1(ctx.node_id);
     let workload_kind = read_workload_kind(ctx, workload_id).await?;
-    let (declared, intent_digest, _, _) = read_job(ctx, workload_id).await?;
+    let (declared, intent_digest, _, declared_listeners) = read_job(ctx, workload_id).await?;
     let service_spec_digest =
         if workload_kind == WorkloadKind::Service { intent_digest } else { None };
-    let deletion =
-        read_deletion_with_volume(ctx, workload_id, head.as_ref(), declared.as_ref(), &allocations)
-            .await?;
+    let service =
+        DeclaredService { digest: service_spec_digest.as_ref(), listeners: &declared_listeners };
+    let deletion = read_deletion_with_volume(
+        ctx,
+        workload_id,
+        head.as_ref(),
+        declared.as_ref(),
+        &service,
+        &allocations,
+    )
+    .await?;
     Ok(WorkloadLifecycleState {
         current_startup_probe,
         workload_id: workload_id.clone(),
@@ -2201,6 +2264,23 @@ pub struct Deletion {
     /// `actual` only; the planner reads it there, and a `desired` deletion with
     /// no `actual` counterpart reads as unread.
     pub volume: Option<VolumePresence>,
+    /// Whether the dataplane purge of the declared listeners has landed.
+    /// Hydrated into `actual` only; unread on the desired side.
+    purge: DataplanePurge,
+}
+
+/// The observed state of the dataplane purge of a deleted Service's listeners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DataplanePurge {
+    /// Not read (the `desired` side, or an `actual` that carries no deletion):
+    /// the stage fails closed.
+    Unread,
+    /// Some declared listener still has a backend row with backends or a
+    /// programmed dataplane entry.
+    Held,
+    /// Every declared listener's backend row is absent or empty and nothing is
+    /// programmed for it; also the state of a workload with no listener.
+    Landed,
 }
 
 /// Whether an allocation in `state` still holds the workload up.
@@ -2220,13 +2300,16 @@ fn stage_satisfied(stage: TeardownStage, facts: &DeletionFacts<'_>) -> bool {
         TeardownStage::ErasingVolume => {
             matches!(facts.volume, None | Some(VolumePresence::Absent))
         }
-        TeardownStage::PurgingService | TeardownStage::ReleasingAddresses => true,
+        // The purge is done only when the dataplane reports it landed: an unread
+        // report never satisfies the stage.
+        TeardownStage::PurgingService => facts.purge == DataplanePurge::Landed,
+        TeardownStage::ReleasingAddresses => true,
     }
 }
 
 /// Every stage this planner decides, in declaration order.
-const DECIDED_STAGES: [TeardownStage; 2] =
-    [TeardownStage::EndingAllocations, TeardownStage::ErasingVolume];
+const DECIDED_STAGES: [TeardownStage; 3] =
+    [TeardownStage::EndingAllocations, TeardownStage::PurgingService, TeardownStage::ErasingVolume];
 
 /// What the teardown planner observes of the workload being deleted.
 struct DeletionFacts<'a> {
@@ -2235,6 +2318,8 @@ struct DeletionFacts<'a> {
     /// The pool's report of the volume the deletion erases; `None` when the
     /// stage does not apply.
     volume: Option<VolumePresence>,
+    /// Whether the dataplane purge of the declared listeners landed.
+    purge: DataplanePurge,
 }
 
 impl<'a> DeletionFacts<'a> {
@@ -2248,6 +2333,10 @@ impl<'a> DeletionFacts<'a> {
                 .deletion
                 .as_ref()
                 .map_or(Some(VolumePresence::PoolUnavailable), |deletion| deletion.volume),
+            purge: actual
+                .deletion
+                .as_ref()
+                .map_or(DataplanePurge::Unread, |deletion| deletion.purge),
         }
     }
 }
@@ -2286,31 +2375,36 @@ fn plan_teardown(
     let correlation = |purpose: &str| {
         CorrelationKey::derive(&format!("workload/{workload_id}"), &deletion.revision, purpose)
     };
-    match remaining_stages(facts, &deletion.request).first() {
-        None => vec![Action::CompleteWorkloadDeletion {
+    let remaining = remaining_stages(facts, &deletion.request);
+    if remaining.is_empty() {
+        return vec![Action::CompleteWorkloadDeletion {
             workload_id: workload_id.clone(),
             correlation: correlation("complete-workload-deletion"),
-        }],
-        Some(TeardownStage::ErasingVolume) if facts.volume == Some(VolumePresence::Present) => {
-            vec![Action::ReclaimWorkloadVolume {
-                workload_id: workload_id.clone(),
-                correlation: correlation("reclaim-workload-volume"),
-            }]
-        }
-        Some(TeardownStage::ErasingVolume) => Vec::new(),
-        Some(_) => {
-            let terminal = Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc });
-            facts
-                .allocations
-                .iter()
-                .filter(|row| row.state == AllocState::Running)
-                .map(|row| Action::StopAllocation {
-                    alloc_id: row.alloc_id.clone(),
-                    terminal: terminal.clone(),
-                })
-                .collect()
-        }
+        }];
     }
+    if remaining.contains(&TeardownStage::EndingAllocations) {
+        let terminal = Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc });
+        return facts
+            .allocations
+            .iter()
+            .filter(|row| row.state == AllocState::Running)
+            .map(|row| Action::StopAllocation {
+                alloc_id: row.alloc_id.clone(),
+                terminal: terminal.clone(),
+            })
+            .collect();
+    }
+    // The purge emits nothing: `ServiceLifecycle` and `ServiceMapHydrator`
+    // converge it. The volume is erased independently of it.
+    if remaining.contains(&TeardownStage::ErasingVolume)
+        && facts.volume == Some(VolumePresence::Present)
+    {
+        return vec![Action::ReclaimWorkloadVolume {
+            workload_id: workload_id.clone(),
+            correlation: correlation("reclaim-workload-volume"),
+        }];
+    }
+    Vec::new()
 }
 
 /// The correlation of a teardown action that is retried with pacing: the
@@ -4782,6 +4876,7 @@ mod teardown_planner_properties {
             },
             revision: ContentHash::of(b"deletion-revision"),
             volume: None,
+            purge: super::DataplanePurge::Unread,
         }
     }
 
@@ -4825,11 +4920,19 @@ mod teardown_planner_properties {
     }
 
     fn facts_of(rows: &[AllocStatusRow]) -> DeletionFacts<'_> {
-        DeletionFacts { allocations: rows.iter().collect(), volume: None }
+        DeletionFacts {
+            allocations: rows.iter().collect(),
+            volume: None,
+            purge: super::DataplanePurge::Landed,
+        }
     }
 
     fn facts_with_volume(rows: &[AllocStatusRow], volume: VolumePresence) -> DeletionFacts<'_> {
-        DeletionFacts { allocations: rows.iter().collect(), volume: Some(volume) }
+        DeletionFacts {
+            allocations: rows.iter().collect(),
+            volume: Some(volume),
+            purge: super::DataplanePurge::Landed,
+        }
     }
 
     fn any_presence() -> impl Strategy<Value = VolumePresence> {
@@ -5019,10 +5122,16 @@ mod teardown_planner_properties {
         desired.deletion = recorded;
         actual.deletion = match hydrated {
             HydratedVolume::Unread => None,
-            HydratedVolume::NotApplicable => Some(Deletion { volume: None, ..deletion(false) }),
-            HydratedVolume::Reported(presence) => {
-                Some(Deletion { volume: Some(presence), ..deletion(false) })
-            }
+            HydratedVolume::NotApplicable => Some(Deletion {
+                volume: None,
+                purge: super::DataplanePurge::Landed,
+                ..deletion(false)
+            }),
+            HydratedVolume::Reported(presence) => Some(Deletion {
+                volume: Some(presence),
+                purge: super::DataplanePurge::Landed,
+                ..deletion(false)
+            }),
         };
         (desired, actual)
     }

@@ -333,20 +333,27 @@ impl Reconciler for ServiceMapHydrator {
 
     /// Every `ServiceId` a deployed Service intent declares through an assigned
     /// VIP (the id `hydrate_desired` derives from VIP, port and protocol),
-    /// unioned with every `ServiceId` that has a `service_backends` row (D-21).
+    /// unioned with every `ServiceId` that has a `service_backends` row while a
+    /// listener fact is held for it (D-21).
     /// A read failure is the whole call's failure.
     async fn managed_targets(
         &self,
         ctx: &HydrationContext<'_>,
     ) -> Result<BTreeSet<TargetResource>, HydrateError> {
-        let mut targets: BTreeSet<TargetResource> = ctx
+        // A `service_backends` row is managed only while a listener fact exists
+        // for it: observation rows are never deleted, and without the fact the
+        // hydrator cannot project the frontend, so nothing remains to converge.
+        let mut targets: BTreeSet<TargetResource> = BTreeSet::new();
+        for row in ctx
             .observation_store
             .all_service_backends_rows()
             .await
             .map_err(|e| HydrateError::ObservationRead(e.to_string()))?
-            .iter()
-            .map(|row| crate::service_target(row.service_id))
-            .collect();
+        {
+            if ctx.listener_facts.fact_for(row.service_id).await.is_some() {
+                targets.insert(crate::service_target(row.service_id));
+            }
+        }
         for (_workload_id, intent) in crate::workload_intents(ctx).await? {
             let WorkloadIntent::Service(service) = &intent else { continue };
             let digest =

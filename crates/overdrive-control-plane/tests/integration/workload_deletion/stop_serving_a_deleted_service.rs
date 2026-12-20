@@ -143,7 +143,6 @@ async fn a_deleted_udp_service_leaves_no_dataplane_entry_name_or_healthy_backend
 ///  And describe lists the purge stage as remaining while the entry stands.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(expected = "describe lists the purge stage while the dataplane holds the entry")]
 async fn addresses_and_listener_facts_are_released_only_after_the_dataplane_purge_landed() {
     let dir = TempDir::new().expect("tempdir");
     let node = Node::boot(&dir).await;
