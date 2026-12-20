@@ -22,16 +22,24 @@
     reason = "reasoned-pending acceptance bodies use exact diagnostics and real beacon fixtures"
 )]
 
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use async_trait::async_trait;
 
 use overdrive_core::SpiffeId;
 use overdrive_core::byte_size::ByteSize;
 use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::guest_network::GuestNetworkExecWiring;
 use overdrive_core::id::{AllocationId, NodeId};
+use overdrive_core::traits::cgroup_accounting::{
+    CgroupAccounting, CgroupAccountingError, CgroupAccountingProbeError,
+};
 use overdrive_core::traits::driver::{
-    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverPayload, Resources, VmPayload,
+    AllocationHandle, AllocationSpec, AllocationState, Driver, DriverPayload, EndObservation,
+    ExitKind, ObservedExit, Resources, VmPayload,
 };
 use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_core::vm::config::{Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfinement, VmmIdentity};
@@ -116,6 +124,16 @@ async fn started(
     tmp: &TempDir,
     name: &str,
 ) -> (VmDriver, SimVmm, AllocationHandle, GuestNetworkExecWiring) {
+    started_with(tmp, name, SimClock::new(), Arc::new(SimCgroupAccounting::new())).await
+}
+
+/// As [`started`], with the driver's injected clock and cgroup accounting supplied by the caller.
+async fn started_with(
+    tmp: &TempDir,
+    name: &str,
+    driver_clock: SimClock,
+    accounting: Arc<dyn CgroupAccounting>,
+) -> (VmDriver, SimVmm, AllocationHandle, GuestNetworkExecWiring) {
     let wiring = GuestNetworkExecWiring::new(Arc::new(SimClock::new()));
     assert!(wiring.supervisor().open_after_boot());
     let vmm = SimVmm::new(Arc::new(SimClock::new()));
@@ -123,9 +141,9 @@ async fn started(
     let board = Arc::new(overdrive_worker::GuestListenerBoard::new());
     let driver = VmDriver::new(
         beacon.vmm(Arc::new(vmm.clone())),
-        Arc::new(SimClock::new()),
+        Arc::new(driver_clock),
         Arc::new(SimCgroupFs::new()),
-        Arc::new(SimCgroupAccounting::new()),
+        accounting,
         probe_runner(&board),
         wiring.gate(),
         layout(tmp),
@@ -147,6 +165,28 @@ async fn started(
     let _guest = beacon.dial_ready(&assignment).await;
     let handle = start.await.expect("start joins").expect("READY admits the VM");
     (driver, vmm, handle, wiring)
+}
+
+/// Cgroup-accounting double whose `memory.events` read never completes (a stalled cgroup
+/// filesystem). Test support: it implements the existing port, nothing more.
+struct StalledOomRead {
+    entered: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl CgroupAccounting for StalledOomRead {
+    async fn oom_kill_count(&self, _path: &Path) -> Result<u64, CgroupAccountingError> {
+        self.entered.store(true, Ordering::SeqCst);
+        std::future::pending().await
+    }
+
+    async fn probe(&self) -> Result<(), CgroupAccountingProbeError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> &'static str {
+        "acceptance::StalledOomRead"
+    }
 }
 
 /// A VMM killed while the exit-event gate is closed resolves the end read at once: no exit event
@@ -219,5 +259,66 @@ async fn the_end_read_is_a_level_and_resolves_for_an_unsupervised_allocation() {
     assert!(
         driver.await_end_observed(&stranger).now_or_never().is_some(),
         "an allocation the driver does not hold resolves on its first poll"
+    );
+}
+
+/// A VMM that ends with no guest report while the cgroup's out-of-memory read never completes still
+/// publishes its end once the 1 s read bound (on the injected clock) expires: the exit is
+/// `Crashed` with no exit code, no out-of-memory facts, and the exit gate is still closed. Before
+/// the bound the end is not published.
+/// CONTRACT_SHAPE: pure-function.
+#[tokio::test]
+async fn a_stalled_oom_read_cannot_hold_the_end_of_the_vmm_past_one_second() {
+    let tmp = TempDir::new().expect("tempdir");
+    let clock = SimClock::new();
+    let entered = Arc::new(AtomicBool::new(false));
+    let (driver, vmm, handle, _wiring) = started_with(
+        &tmp,
+        "act-bound-end-stalled-oom",
+        clock.clone(),
+        Arc::new(StalledOomRead { entered: Arc::clone(&entered) }),
+    )
+    .await;
+    let mut exits = driver.take_exit_receiver().expect("the exit receiver is taken once");
+
+    let reader = {
+        let driver = driver.clone();
+        let handle = handle.clone();
+        tokio::spawn(async move { driver.await_end_observed(&handle).await })
+    };
+    assert!(vmm.kill(handle.pid.expect("the handle names the VMM")), "the VMM is killed");
+
+    // The watcher is parked in the stalled read, with the bound's timer registered, before time moves.
+    for _ in 0..64 {
+        if entered.load(Ordering::SeqCst) {
+            break;
+        }
+        yields().await;
+    }
+    assert!(entered.load(Ordering::SeqCst), "the watcher reads the out-of-memory count");
+
+    clock.tick(Duration::from_millis(999));
+    yields().await;
+    assert!(!reader.is_finished(), "before the 1 s bound the end is not published");
+
+    clock.tick(Duration::from_millis(2));
+    let end = tokio::time::timeout(Duration::from_secs(5), reader)
+        .await
+        .expect("the end is published once the read bound expires")
+        .expect("the read joins");
+    assert!(
+        matches!(
+            end,
+            EndObservation::Exited(ObservedExit {
+                kind: ExitKind::Crashed { exit_code: None, .. },
+                oom: None,
+            })
+        ),
+        "the stalled read yields no out-of-memory facts: {end:?}"
+    );
+    yields().await;
+    assert!(
+        matches!(exits.try_recv(), Err(TryRecvError::Empty)),
+        "no ExitEvent is emitted while the gate is closed"
     );
 }

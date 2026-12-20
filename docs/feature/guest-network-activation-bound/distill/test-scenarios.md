@@ -148,3 +148,11 @@ authored: it needs a guest image that sends `EXIT` before EXEC, a guest-kit gap,
 5. `guest_end_observed_real_vmm.rs` (T-14) and `overdrive-worker/tests/acceptance/vm_driver_end_observed.rs` take the new value; T-14 is
    subsumed by `facts.rs` and deleted when `facts.rs` activates.
 6. `guest_pre_ready_exit_tests` renames to `guest_exit_unreported_tests` (C-6 contract edits).
+
+## Amendment 2026-12-20 — a stalled out-of-memory read cannot hold the VMM's end (T-20, C-2 1 s bound)
+
+User-approved 2026-12-20 (C-2: the one `memory.events` read of an end with no guest report is bounded at 1 s, `OOM_READ_BOUND`, on the injected `Clock`; expiry yields `oom = None`).
+
+| Test | Obligation | Contract | Fault stimulus | Oracle | Tier / placement | Mech. |
+|---|---|---|---|---|---|---|
+| `crates/overdrive-worker/tests/acceptance/vm_driver_end_observed.rs::a_stalled_oom_read_cannot_hold_the_end_of_the_vmm_past_one_second` | T-20 | C-2: the end is published once, level and facts together, within the read bound; a read that never completes yields `oom = None`; the exit gate stays closed | `SimVmm::kill` of a VMM that sent no guest report, while the `CgroupAccounting` double (`StalledOomRead`, test support in the same file) never completes `oom_kill_count` | after `SimClock` +999 ms `await_end_observed` is unresolved; after +1 ms more it resolves `Exited(ObservedExit { kind: Crashed { exit_code: None, .. }, oom: None })`; `exits.try_recv()` is `Err(Empty)` | layer 2, in-process, `host_pure` (binary default), example-only | live, green; RED proven by removing the bound (the read then never resolves) |
