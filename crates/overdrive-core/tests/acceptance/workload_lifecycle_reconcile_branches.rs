@@ -681,8 +681,7 @@ fn run_with_failed_alloc_and_attempts(attempts: u32) -> Vec<Action> {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
-        action_attempts: BTreeMap::new(),
-        action_last_attempt_at: BTreeMap::new(),
+        paced_emissions: BTreeMap::new(),
     };
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
 
@@ -825,8 +824,7 @@ fn run_with_failed_alloc_and_seen_at(now_unix: UnixInstant, seen_at: UnixInstant
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
-        action_attempts: BTreeMap::new(),
-        action_last_attempt_at: BTreeMap::new(),
+        paced_emissions: BTreeMap::new(),
     };
     let tick = fresh_tick(Instant::now(), now_unix);
 
@@ -1259,8 +1257,7 @@ fn stop_branch_clears_last_failure_seen_at_when_no_running_allocs() {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: BTreeMap::new(),
         reclaim_emitted_at: BTreeMap::new(),
-        action_attempts: BTreeMap::new(),
-        action_last_attempt_at: BTreeMap::new(),
+        paced_emissions: BTreeMap::new(),
     };
     let tick = tick_at_unix(now, now_unix, 0);
 
@@ -1565,8 +1562,7 @@ fn absent_workload_with_no_allocs_clears_view_backoff() {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
-            action_attempts: BTreeMap::new(),
-            action_last_attempt_at: BTreeMap::new(),
+            paced_emissions: BTreeMap::new(),
         };
         let tick = tick_at_unix(now, now_unix, 0);
 
@@ -1655,8 +1651,7 @@ fn absent_workload_with_only_terminal_allocs_is_idempotent() {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
-            action_attempts: BTreeMap::new(),
-            action_last_attempt_at: BTreeMap::new(),
+            paced_emissions: BTreeMap::new(),
         };
         let tick = tick_at_unix(now, now_unix, 0);
 

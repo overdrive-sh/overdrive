@@ -109,8 +109,7 @@ const fn empty_view() -> WorkloadLifecycleView {
         issued_generation: BTreeMap::new(),
         reclaim_attempts: std::collections::BTreeMap::new(),
         reclaim_emitted_at: std::collections::BTreeMap::new(),
-        action_attempts: std::collections::BTreeMap::new(),
-        action_last_attempt_at: std::collections::BTreeMap::new(),
+        paced_emissions: std::collections::BTreeMap::new(),
     }
 }
 

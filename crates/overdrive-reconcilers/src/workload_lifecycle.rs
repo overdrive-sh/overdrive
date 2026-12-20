@@ -298,8 +298,7 @@ impl Reconciler for WorkloadLifecycle {
         let (mut actions, mut next_view) = Self::reconcile_inner(desired, actual, view, tick);
         if desired.deletion.is_none() {
             // The deletion is over (or never was): its pacing inputs mean nothing now.
-            next_view.action_attempts.clear();
-            next_view.action_last_attempt_at.clear();
+            next_view.paced_emissions.clear();
         }
         append_reclaim_actions(&mut actions, &mut next_view, desired, actual, view, tick);
         if let Some((release_action, released_digest)) = release_pair {
@@ -651,6 +650,15 @@ async fn read_deletion(
     workload_id: &WorkloadId,
 ) -> Result<Option<Deletion>, HydrateError> {
     let Some(head) = read_head(ctx, workload_id).await? else { return Ok(None) };
+    read_deletion_of(ctx, workload_id, &head).await
+}
+
+/// [`read_deletion`] for a head the caller already read.
+async fn read_deletion_of(
+    ctx: &HydrationContext<'_>,
+    workload_id: &WorkloadId,
+    head: &WorkloadHead,
+) -> Result<Option<Deletion>, HydrateError> {
     if !matches!(head.phase, LifecyclePhase::Deleting) {
         return Ok(None);
     }
@@ -681,30 +689,43 @@ async fn read_deletion(
 
 /// The deletion the `actual` projection carries: the request and revision
 /// of [`read_deletion`] plus the pool's report of the volume the deletion
-/// erases. The desired side leaves that report unread.
+/// erases. The desired side leaves that report unread. `head` and `declared`
+/// are the head and body the caller already read.
 async fn read_deletion_with_volume(
     ctx: &HydrationContext<'_>,
     workload_id: &WorkloadId,
+    head: Option<&WorkloadHead>,
+    declared: Option<&Job>,
+    allocations: &BTreeMap<AllocationId, AllocStatusRow>,
 ) -> Result<Option<Deletion>, HydrateError> {
-    let Some(deletion) = read_deletion(ctx, workload_id).await? else { return Ok(None) };
-    let volume = erased_volume_presence(ctx, workload_id, &deletion.request).await?;
+    let Some(head) = head else { return Ok(None) };
+    let Some(deletion) = read_deletion_of(ctx, workload_id, head).await? else {
+        return Ok(None);
+    };
+    let volume =
+        erased_volume_presence(ctx, workload_id, &deletion.request, declared, allocations).await?;
     Ok(Some(Deletion { volume, ..deletion }))
 }
 
 /// The pool's report of the volume this deletion erases: `None` unless the
 /// request erases volumes and the declared spec (the body, which stays through
 /// `Deleting`) declares one, so the pool is asked only when it matters.
+///
+/// While any allocation is live the planner cannot act on the report, so the
+/// pool is not consulted and the report stays `PoolUnavailable`: an unread
+/// report never satisfies the stage.
 async fn erased_volume_presence(
     ctx: &HydrationContext<'_>,
     workload_id: &WorkloadId,
     request: &DeletionRequest,
+    declared: Option<&Job>,
+    allocations: &BTreeMap<AllocationId, AllocStatusRow>,
 ) -> Result<Option<VolumePresence>, HydrateError> {
-    if !request.volumes {
+    if !request.volumes || !declared.is_some_and(declares_volume) {
         return Ok(None);
     }
-    let (declared, _, _, _) = read_job(ctx, workload_id).await?;
-    if !declared.as_ref().is_some_and(declares_volume) {
-        return Ok(None);
+    if allocations.values().any(|row| allocation_is_live(row.state)) {
+        return Ok(Some(VolumePresence::PoolUnavailable));
     }
     let presence = ctx
         .volumes
@@ -823,9 +844,12 @@ async fn hydrate_workload_lifecycle_actual(
     let guest_attachments = ctx.guest_attachments.observe(&allocation_ids);
     let nodes = baseline_nodes_phase1(ctx.node_id);
     let workload_kind = read_workload_kind(ctx, workload_id).await?;
-    let (_, intent_digest, _, _) = read_job(ctx, workload_id).await?;
+    let (declared, intent_digest, _, _) = read_job(ctx, workload_id).await?;
     let service_spec_digest =
         if workload_kind == WorkloadKind::Service { intent_digest } else { None };
+    let deletion =
+        read_deletion_with_volume(ctx, workload_id, head.as_ref(), declared.as_ref(), &allocations)
+            .await?;
     Ok(WorkloadLifecycleState {
         current_startup_probe,
         workload_id: workload_id.clone(),
@@ -839,7 +863,7 @@ async fn hydrate_workload_lifecycle_actual(
         probe_descriptors: Vec::new(),
         declared_listeners: Vec::new(),
         guest_attachments,
-        deletion: read_deletion_with_volume(ctx, workload_id).await?,
+        deletion,
     })
 }
 
@@ -2173,17 +2197,24 @@ pub struct Deletion {
     pub revision: ContentHash,
     /// The pool's report of the volume this deletion erases: `None` when the
     /// stage does not apply (the request keeps volumes, or the declared spec
-    /// declares none). Hydrated into `actual` only; the planner reads it there.
+    /// declares none); `PoolUnavailable` while it is unread. Hydrated into
+    /// `actual` only; the planner reads it there, and a `desired` deletion with
+    /// no `actual` counterpart reads as unread.
     pub volume: Option<VolumePresence>,
+}
+
+/// Whether an allocation in `state` still holds the workload up.
+const fn allocation_is_live(state: AllocState) -> bool {
+    matches!(state, AllocState::Pending | AllocState::Running | AllocState::Draining)
 }
 
 /// Whether `facts` show `stage` done. A stage is satisfied from observed state
 /// alone.
 fn stage_satisfied(stage: TeardownStage, facts: &DeletionFacts<'_>) -> bool {
     match stage {
-        TeardownStage::EndingAllocations => facts.allocations.iter().all(|row| {
-            !matches!(row.state, AllocState::Pending | AllocState::Running | AllocState::Draining)
-        }),
+        TeardownStage::EndingAllocations => {
+            facts.allocations.iter().all(|row| !allocation_is_live(row.state))
+        }
         // The volume is gone only when the pool reports it absent: a node that
         // cannot see its pool never satisfies the stage.
         TeardownStage::ErasingVolume => {
@@ -2211,7 +2242,12 @@ impl<'a> DeletionFacts<'a> {
     fn observe(actual: &'a WorkloadLifecycleState) -> Self {
         Self {
             allocations: actual.allocations.values().collect(),
-            volume: actual.deletion.as_ref().and_then(|deletion| deletion.volume),
+            // `desired` records a deletion that `actual` has not read (the two are
+            // separate reads): no report was hydrated, so the stage fails closed.
+            volume: actual
+                .deletion
+                .as_ref()
+                .map_or(Some(VolumePresence::PoolUnavailable), |deletion| deletion.volume),
         }
     }
 }
@@ -2289,9 +2325,8 @@ const fn paced_correlation(action: &Action) -> Option<&CorrelationKey> {
 /// The instant a paced action may next be emitted, recomputed from the persisted
 /// inputs and the live backoff policy; `None` when it was never emitted.
 fn paced_retry_deadline(view: &WorkloadLifecycleView, key: &CorrelationKey) -> Option<UnixInstant> {
-    let last_attempt_at = view.action_last_attempt_at.get(key)?;
-    let attempts = view.action_attempts.get(key).copied().unwrap_or(0);
-    Some(*last_attempt_at + backoff_for_attempt(attempts))
+    let emission = view.paced_emissions.get(key)?;
+    Some(emission.last_attempt_at + backoff_for_attempt(emission.attempts))
 }
 
 /// Hold back each paced action whose retry deadline has not passed and record
@@ -2305,8 +2340,7 @@ fn pace_teardown(
     let mut next_view = view.clone();
     let planned_keys: BTreeSet<&CorrelationKey> =
         planned.iter().filter_map(paced_correlation).collect();
-    next_view.action_attempts.retain(|key, _| planned_keys.contains(key));
-    next_view.action_last_attempt_at.retain(|key, _| planned_keys.contains(key));
+    next_view.paced_emissions.retain(|key, _| planned_keys.contains(key));
 
     let mut emitted = Vec::with_capacity(planned.len());
     for action in planned {
@@ -2317,9 +2351,11 @@ fn pace_teardown(
         if paced_retry_deadline(view, &key).is_some_and(|deadline| tick.now_unix < deadline) {
             continue;
         }
-        let attempts = view.action_attempts.get(&key).copied().unwrap_or(0);
-        next_view.action_attempts.insert(key.clone(), attempts.saturating_add(1));
-        next_view.action_last_attempt_at.insert(key, tick.now_unix);
+        let attempts = view.paced_emissions.get(&key).map_or(0, |emission| emission.attempts);
+        next_view.paced_emissions.insert(
+            key,
+            PacedEmission { attempts: attempts.saturating_add(1), last_attempt_at: tick.now_unix },
+        );
         emitted.push(action);
     }
     (emitted, next_view)
@@ -2473,6 +2509,17 @@ pub fn allocation_spec_for_live_intent(
     })
 }
 
+/// What the retry pacing remembers of one paced action: how often it went out
+/// and when it last did. The retry deadline is
+/// `last_attempt_at + backoff_for_attempt(attempts)`, recomputed every tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PacedEmission {
+    /// Emissions so far.
+    pub attempts: u32,
+    /// Wall-clock time of the latest emission.
+    pub last_attempt_at: UnixInstant,
+}
+
 /// `WorkloadLifecycle` reconciler's typed view — the runtime-persisted
 /// private memory per ADR-0035.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -2525,12 +2572,7 @@ pub struct WorkloadLifecycleView {
     /// records that an effect is in place, which the planner decides from
     /// observed state alone.
     #[serde(default)]
-    pub action_attempts: BTreeMap<CorrelationKey, u32>,
-    /// Wall-clock time each paced teardown action was last emitted, keyed like
-    /// [`Self::action_attempts`]. The retry deadline is
-    /// `last_attempt_at + backoff_for_attempt(attempts)`, recomputed every tick.
-    #[serde(default)]
-    pub action_last_attempt_at: BTreeMap<CorrelationKey, UnixInstant>,
+    pub paced_emissions: BTreeMap<CorrelationKey, PacedEmission>,
 }
 
 #[cfg(test)]
@@ -2986,8 +3028,7 @@ mod service_vip_release_emission_tests {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
-            action_attempts: BTreeMap::new(),
-            action_last_attempt_at: BTreeMap::new(),
+            paced_emissions: BTreeMap::new(),
         };
 
         let release = service_vip_release_emission(&desired, &view);
@@ -3355,8 +3396,7 @@ mod eligibility_tests {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
-            action_attempts: BTreeMap::new(),
-            action_last_attempt_at: BTreeMap::new(),
+            paced_emissions: BTreeMap::new(),
         };
         let tick = TickContext {
             now: Instant::now(),
@@ -3617,8 +3657,7 @@ mod netns_density_lifecycle_fixture {
             issued_generation: BTreeMap::new(),
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
-            action_attempts: BTreeMap::new(),
-            action_last_attempt_at: BTreeMap::new(),
+            paced_emissions: BTreeMap::new(),
         }
     }
 
@@ -3684,8 +3723,7 @@ mod netns_density_lifecycle_fixture {
         WorkloadLifecycleView {
             reclaim_attempts: BTreeMap::new(),
             reclaim_emitted_at: BTreeMap::new(),
-            action_attempts: BTreeMap::new(),
-            action_last_attempt_at: BTreeMap::new(),
+            paced_emissions: BTreeMap::new(),
             ..view.clone()
         }
     }

@@ -1142,8 +1142,7 @@ async fn runtime_reconcile_is_idempotent_across_simulated_control_plane_restart(
         issued_generation: view_pre.issued_generation.clone(),
         reclaim_attempts: std::collections::BTreeMap::new(),
         reclaim_emitted_at: std::collections::BTreeMap::new(),
-        action_attempts: std::collections::BTreeMap::new(),
-        action_last_attempt_at: std::collections::BTreeMap::new(),
+        paced_emissions: std::collections::BTreeMap::new(),
     };
     state.runtime.seed_workload_lifecycle_view_for_test(&target, view_post.clone());
 
@@ -1361,8 +1360,7 @@ async fn run_one_tick_with_seeded_view(restart_counts_value: u32) -> u64 {
         issued_generation: std::collections::BTreeMap::new(),
         reclaim_attempts: std::collections::BTreeMap::new(),
         reclaim_emitted_at: std::collections::BTreeMap::new(),
-        action_attempts: std::collections::BTreeMap::new(),
-        action_last_attempt_at: std::collections::BTreeMap::new(),
+        paced_emissions: std::collections::BTreeMap::new(),
     };
     state.runtime.seed_workload_lifecycle_view_for_test(&target, view);
 
@@ -1486,8 +1484,7 @@ async fn drop_workload_lifecycle_view_removes_seeded_view() {
         issued_generation: std::collections::BTreeMap::new(),
         reclaim_attempts: std::collections::BTreeMap::new(),
         reclaim_emitted_at: std::collections::BTreeMap::new(),
-        action_attempts: std::collections::BTreeMap::new(),
-        action_last_attempt_at: std::collections::BTreeMap::new(),
+        paced_emissions: std::collections::BTreeMap::new(),
     };
     state.runtime.seed_workload_lifecycle_view_for_test(&target, seeded);
 
