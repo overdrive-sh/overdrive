@@ -839,14 +839,18 @@ The failure this prevents: a deletion path whose pool exists only because a test
 
 Pinned: the node's volume pool is probed **exactly once per boot, from one `volume_pool: Arc<dyn VolumePoolProbe>` that is a field of `BootAdapters`** (moved there from `VmAdapters`; `VmAdapters.volume_pool` is removed, single-cut). The real probe runs at the first composition step that needs the result:
 
-- `run_server` composes its `VmDriver` before `boot_server`, so it runs `compose_volume_backing` on `boot.volume_pool` itself, hands the backing to `compose_vm_driver`, and replaces `BootAdapters.volume_pool` with a crate-private, already-settled `VolumePoolProbe` whose `probe()` returns that same result (`Ok(Some(backing))` or `Ok(None)`; a probe failure refuses the boot before the replacement, so the settled adapter never returns `Err`). The settled adapter is not public API and no signature changes.
-- `run_server_with_obs_and_driver` and `_drivers` reach `boot_server` with the caller's `BootAdapters.volume_pool` unprobed, and `boot_server` runs `compose_volume_backing` on it.
+The probe is one silent, boot-refusing function, `probe_volume_backing`: a present but broken pool refuses the boot (`health.startup.refused`, reason `volume_backing.probe`), an absent pool returns `None`. It never logs the absence. Two call sites use it:
 
-On both paths the underlying pool is probed once, `boot_server` reads the one result, and the `volume_backing.not_composed` event is emitted once per boot (a settled `None` does not log it a second time). `boot_server` delivers the one result to all three consumers:
+- `run_server` composes its `VmDriver` before `boot_server`, so it calls `probe_volume_backing` on `boot.volume_pool` itself, hands the backing to `compose_vm_driver`, and replaces `BootAdapters.volume_pool` with a crate-private, already-settled `VolumePoolProbe` (`ProbedVolumePool`) whose `probe()` returns that same result (`Ok(Some(backing))` or `Ok(None)`; a probe failure refuses the boot before the replacement, so the settled adapter never returns `Err`). The settled adapter is not public API and no signature changes.
+- `boot_server` calls `probe_volume_backing` on the slot it receives. On the `run_server` path that is the settled replay; on `run_server_with_obs_and_driver` and `_drivers` it is the caller's unprobed `BootAdapters.volume_pool`.
+
+On both paths the underlying pool is probed once. `boot_server` is the only site that announces absence: when its probe returns `None` it logs `volume_backing.not_composed` inline, once per boot. No separate announcing function exists. `boot_server` delivers the one result to all three consumers:
 
 1. the `VmDriver` composition (`compose_vm_driver`'s `volumes`, as today);
-2. `AppState`'s `Arc<dyn VolumeFacts>`, from which the runtime builds `HydrationContext.volumes`: the composed backing when a pool exists, the `NoVolumePool` unit when `compose_volume_backing` returns `None` (never absent: `volumes` is a required field);
-3. the action shim's `ReclaimWorkloadVolume` executor, as `Option<Arc<dyn VolumeBacking>>` (`None` exactly when `NoVolumePool` is composed). The planner never emits the action for `PoolUnavailable`, so a `None` executor receiving it is a planner defect and fails the action with `ShimError::VolumePoolAbsent { workload_id: WorkloadId }`, never a silent success.
+2. `AppState.volume_backing: Option<Arc<dyn VolumeBacking>>`, the node's one pool handle (`None` exactly when no pool is composed; `AppState` has no second pool field). `build_hydration_context` lends `HydrationContext.volumes` from it: the backing upcast to `&dyn VolumeFacts` (`VolumeBacking: VolumeFacts`; trait upcasting is stable since Rust 1.86, the workspace toolchain is 1.95), or `&NoVolumePool` when it is `None`. `volumes` stays a required `HydrationContext` field and is never absent;
+3. the action shim's `ReclaimWorkloadVolume` executor, which reads the same `AppState.volume_backing`. The planner never emits the action for `PoolUnavailable`, so a `None` executor receiving it is a planner defect and fails the action with `ShimError::VolumePoolAbsent { workload_id: WorkloadId }`, never a silent success.
+
+Because the hydration port and the executor read one field, "the hydrating pool and the reclaiming pool are the same instance, and `NoVolumePool` is lent exactly when the executor has none" holds by construction, not by a boot-time invariant.
 
 **Failure channels of the volume erase** (the typed error taxonomy; each keeps its cause, none is flattened to a string at the shim or `Internal`):
 
