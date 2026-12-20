@@ -2415,7 +2415,9 @@ fn plan_teardown(
 /// actions whose failure leaves the planner re-emitting them every tick.
 const fn paced_correlation(action: &Action) -> Option<&CorrelationKey> {
     match action {
-        Action::ReclaimWorkloadVolume { correlation, .. } => Some(correlation),
+        Action::ReclaimWorkloadVolume { correlation, .. }
+        | Action::ReleaseServiceFrontend { correlation, .. }
+        | Action::ReleaseServiceVip { correlation, .. } => Some(correlation),
         _ => None,
     }
 }
