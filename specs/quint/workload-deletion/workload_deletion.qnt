@@ -58,7 +58,7 @@ module workload_deletion_conf {
     | WlPlace | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int })
     | WlEnd({ a: int })
     | ServiceSync | HydratorProgram | HydratorPurge
-    | TickEvict | TickRelF | TickRelVip | TickRelVipFail
+    | TickRelFrontend | TickRelVip | TickRelVipFail
     | ReclaimBegin | ReclaimClaim | ReclaimHeld | ReclaimZero | ReclaimRelease | ReclaimRemove
     | TickComplete
     | GuestWrite | Drain | CpCrash | Boot | LvKill
@@ -308,23 +308,22 @@ module workload_deletion {
   }
 
   // ---------------------------------------------------------------- address release (DD-6, stage ReleasingAddresses)
-  action TickEvict: bool = all {
-    relGate(cur), cur.facts,
-    commit({ ...cur, facts: false }, variant("TickEvict", ())),
+  // ReleaseServiceFrontend (DD-6): one action whose executor removes the workload's listener facts AND releases the frontend
+  // address F, both idempotent in-memory removes, in one step. The planner emits it while either is held, so it also covers the
+  // boot-rebuilt state (F held with no facts: a boot after the VIP release rebuilds F from the body but no facts).
+  action TickRelFrontend: bool = all {
+    relGate(cur), cur.facts or cur.fr,
+    commit({ ...cur, facts: false, fr: false }, variant("TickRelFrontend", ())),
   }
-  action TickRelF: bool = all {
-    relGate(cur), cur.fr,
-    commit({ ...cur, fr: false }, variant("TickRelF", ())),
-  }
-  // the VIP is emitted while the allocator reports it held and no listener fact is held: the planner emits the frontend release
-  // (facts and F) first, and ReleaseServiceVip only on a tick that sees `fact_for` None for every listener (DD-6 release order,
+  // the VIP is emitted while the allocator reports it held and neither a listener fact nor F is held: the planner emits the frontend
+  // release first, and ReleaseServiceVip only on a tick that sees `fact_for` None for every listener (DD-6 release order,
   // so a released VIP never strands a fact). The VIP can be held while the facts are gone; facts held implies the VIP held.
   // Hazard "latch": it is emitted once (the act-once View marker),
   // i.e. not again after a release attempt. A marker variable is not needed: the marker is set exactly by a release attempt
   // that left the VIP held, which is a failed allocator write (`TickRelVipFail`, the only action that spends `faults` in the
   // hazard instance wd_bugLatch: OPS has only create, delete, relFail; FB = 1; NINC = 1, so no later create resets it). So
   // there the marker is set iff `faults != FB`. The equivalence holds only in that instance.
-  def emitVip(s: S): bool = s.vip and not(s.facts) and (not(OFF.contains("latch")) or s.faults == FB)
+  def emitVip(s: S): bool = s.vip and not(s.facts) and not(s.fr) and (not(OFF.contains("latch")) or s.faults == FB)
   action TickRelVip: bool = all {
     relGate(cur), emitVip(cur),
     commit({ ...cur, vip: false }, variant("TickRelVip", ())),
@@ -408,7 +407,7 @@ module workload_deletion {
   // boot reclamation (A4), before the first tick: strays killed (their claims linger), every non-terminal row ends
   // (LaunchLostWithControlPlane / reclaimed). F is rebuilt for every Service body of a Declared or Deleting head; the listener
   // facts only while the allocator still holds the VIP (a Service whose VIP is released is skipped), so after the VIP release a
-  // crash and boot leaves F held with no facts (which is why TickEvict and TickRelF are separate actions)
+  // crash and boot leaves F held with no facts (which is why the frontend release also covers F held with no facts)
   action Boot: bool = all {
     cur.down,
     commit({ ...cur, down: false, alive: AL.mapBy(a => false),
@@ -427,7 +426,7 @@ module workload_deletion {
       CreateRead(sp), CreateCommit, CreateConflict, StopRead, StopCommit, StopConflict, RestartRead, RestartCommit,
       RestartConflict, DeleteRead(v), DeleteCommit, DeleteConflict, DeleteSupersede,
       WlPlace, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), WlEnd(a),
-      ServiceSync, HydratorProgram, HydratorPurge, TickEvict, TickRelF, TickRelVip, TickRelVipFail,
+      ServiceSync, HydratorProgram, HydratorPurge, TickRelFrontend, TickRelVip, TickRelVipFail,
       ReclaimBegin, ReclaimClaim, ReclaimHeld, ReclaimZero, ReclaimRelease, ReclaimRemove,
       LvKill, TickComplete, GuestWrite, Drain, CpCrash, Boot,
     }
@@ -474,8 +473,7 @@ module workload_deletion {
   // ---------------------------------------------------------------- liveness
   action fSupersede = DeleteSupersede
   action fWlEnd = { nondet a = AL.oneOf() WlEnd(a) }
-  action fTickEvict = TickEvict
-  action fTickRelF = TickRelF
+  action fTickRelFrontend = TickRelFrontend
   action fTickRelVip = TickRelVip
   action fSync = ServiceSync
   action fProgram = HydratorProgram
@@ -493,7 +491,7 @@ module workload_deletion {
   // guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators (every handler read and commit) and every fault.
   temporal FairProgress = and {
     weakFair(fSupersede, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)),
-    weakFair(fTickEvict, (st, conf_step)), weakFair(fTickRelF, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
+    weakFair(fTickRelFrontend, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
     weakFair(fSync, (st, conf_step)), weakFair(fProgram, (st, conf_step)), weakFair(fPurge, (st, conf_step)),
     weakFair(fBegin, (st, conf_step)), weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
     weakFair(fZero, (st, conf_step)), weakFair(fRelease, (st, conf_step)), weakFair(fRemove, (st, conf_step)),
@@ -529,14 +527,14 @@ module workload_deletion {
   run delete_service_with_volume = volRunning(3).then(ServiceSync).then(HydratorProgram).then(GuestWrite)
     .expect(st.vip and st.fr and st.facts and st.backends and st.prog and st.dirty and Safety)
     .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
-    .expect(st.ph == H_DELETING and st.dreq and st.body and not(canEvict(st)) and not(canReclaim(st)) and Safety)
+    .expect(st.ph == H_DELETING and st.dreq and st.body and not(canRelFrontend(st)) and not(canReclaim(st)) and Safety)
     .then(WlEnd(1))
-    .expect(st.row.get(1) == R_END and st.claim == 1 and not(canEvict(st)) and canReclaim(st) and not(canComplete(st)))
+    .expect(st.row.get(1) == R_END and st.claim == 1 and not(canRelFrontend(st)) and canReclaim(st) and not(canComplete(st)))
     .then(ServiceSync)
-    .expect(not(st.backends) and st.prog and not(canEvict(st)))
+    .expect(not(st.backends) and st.prog and not(canRelFrontend(st)))
     .then(HydratorPurge)
-    .expect(not(st.prog) and canEvict(st) and Safety)
-    .then(TickEvict).then(TickRelF).then(TickRelVip)
+    .expect(not(st.prog) and canRelFrontend(st) and Safety)
+    .then(TickRelFrontend).then(TickRelVip)
     .expect(not(st.vip) and not(st.fr) and not(st.facts) and not(canComplete(st)) and st.vol == V_ACTIVE)
     .then(Drain)
     .then(ReclaimBegin).then(ReclaimClaim)
@@ -573,13 +571,13 @@ module workload_deletion {
     .then(Boot)
     .expect(not(st.down) and st.row.get(1) == R_END and not(st.alive.get(1)) and st.claim == 1 and st.facts and st.fr
             and st.backends and st.prog and Safety)
-    .then(ServiceSync).then(HydratorPurge).then(TickEvict)
+    .then(ServiceSync).then(HydratorPurge).then(TickRelFrontend)
     .then(CpCrash).then(Boot)
     .expect(st.facts and st.fr and st.vip and not(st.prog) and Safety)
-    .then(TickEvict).then(TickRelF)
+    .then(TickRelFrontend)
     .then(CpCrash).then(Boot)
     .expect(st.facts and st.fr and st.vip and Safety)
-    .then(TickEvict).then(TickRelF).then(TickRelVip).then(Drain)
+    .then(TickRelFrontend).then(TickRelVip).then(Drain)
     .then(ReclaimBegin).then(ReclaimClaim)
     .then(CpCrash)
     .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and st.dirty and Safety)
@@ -591,7 +589,7 @@ module workload_deletion {
     .then(Boot).then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease)
     .then(CpCrash).then(Boot)
     .expect(st.vol == V_ACTIVE and st.rph == RP_IDLE and not(canComplete(st)) and Safety)
-    .then(TickRelF)
+    .then(TickRelFrontend)
     .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
     .then(TickComplete)
     .expect(st.ph == H_DELETED and not(st.leaked) and addrSat(st) and Safety)
@@ -615,7 +613,7 @@ module workload_deletion {
   run release_failure_retried_until_free = init.then(CreateRead(2)).then(CreateCommit).then(WlPlace)
     .then(VmmSpawn(1)).then(GuestReady(1)).then(ServiceSync).then(HydratorProgram)
     .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1))
-    .then(ServiceSync).then(HydratorPurge).then(TickEvict).then(TickRelF)
+    .then(ServiceSync).then(HydratorPurge).then(TickRelFrontend)
     .expect(st.vip and not(st.facts) and not(st.fr) and not(canComplete(st)) and Safety)
     .then(TickRelVipFail)
     .expect(st.vip and canRelVip(st) and not(canComplete(st)) and st.faults == FB - 1 and Safety)
@@ -672,7 +670,7 @@ module workload_deletion {
   // run-readable enabled-ness (the planner's emission conditions)
   def canPlace(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s))
   def canComplete(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and addrSat(s) and volSat(s)
-  def canEvict(s: S): bool = relGate(s) and s.facts
+  def canRelFrontend(s: S): bool = relGate(s) and (s.facts or s.fr)
   def canRelVip(s: S): bool = relGate(s) and emitVip(s)
   def canReclaim(s: S): bool = reclaimGate(s) and s.rph == RP_IDLE
   def canCreateRead(s: S, sp: int): bool = (s.ph == H_NONE or s.ph == H_DELETED) and s.creates < NINC and SPECS.contains(sp)
