@@ -1045,27 +1045,33 @@ fn vmm_end_reason(end: &EndObservation) -> TransitionReason {
     }
 }
 
-/// The exit facts a VMM end resolved with, as the typed numeric fields only.
+/// The exit facts a VMM end resolved with, rendered from the typed numeric
+/// fields only.
 fn describe_vmm_end(end: &EndObservation) -> String {
     let EndObservation::Exited(ObservedExit { kind, oom }) = end else {
         return "exit facts not observed".to_owned();
     };
-    let exit = match kind {
-        ExitKind::CleanExit => "guest exit code 0".to_owned(),
-        ExitKind::Crashed { exit_code, signal } => {
-            format!("exit code {exit_code:?}, signal {signal:?}")
+    if let Some(facts) = oom {
+        return format!(
+            "out-of-memory kill ({} kills, limit {} bytes)",
+            facts.oom_kill_count, facts.limit_bytes
+        );
+    }
+    match kind {
+        ExitKind::CleanExit => {
+            "the guest reported exit 0 before its command was released".to_owned()
         }
-    };
-    let memory = oom.map_or_else(
-        || "no out-of-memory kill observed".to_owned(),
-        |facts| {
-            format!(
-                "{} out-of-memory kills against a {} byte limit",
-                facts.oom_kill_count, facts.limit_bytes
-            )
-        },
-    );
-    format!("{exit}, {memory}")
+        ExitKind::Crashed { exit_code: Some(code), .. } => {
+            format!("the guest reported exit {code} before its command was released")
+        }
+        ExitKind::Crashed { exit_code: None, signal: Some(signal) } => format!(
+            "the VMM ended on signal {signal} with no guest exit report; \
+             no out-of-memory kill observed"
+        ),
+        ExitKind::Crashed { exit_code: None, signal: None } => {
+            "the VMM ended with no guest exit report; no out-of-memory kill observed".to_owned()
+        }
+    }
 }
 
 fn emit_broadcast(bus: &broadcast::Sender<LifecycleEvent>, event: LifecycleEvent) {

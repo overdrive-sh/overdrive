@@ -2680,8 +2680,7 @@ async fn run_exit_watcher(
     };
     // The end is observed. Publish the level and the facts in ONE write
     // BEFORE the Running-confirmed gate below: the activation wait must learn
-    // of the end, with how it ended, while the gate is still closed. A reader
-    // never sees the end without its facts. Publishing neither releases the
+    // of the end, with how it ended, while the gate is still closed. Publishing neither releases the
     // gate nor touches the exit event or `status()`.
     end_level.send_replace(Some(ObservedExit { kind: kind.clone(), oom }));
     if let Some(writer) = beacon.upgrade()
