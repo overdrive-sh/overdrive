@@ -290,3 +290,18 @@ Tests added on user approval; each passes on HEAD. For each regression test the 
 | erase_volumes::a_pool_report_that_cannot_be_read_answers_500_never_an_empty_remaining | evidence (c): a hydrate failure answers 500, never an empty `remaining` | `remaining_stages_of` absorbing the error into an empty list: describe answers 200 with `remaining: []` |
 
 Interleavings are fixed schedules at the intent-store port (`AllocatorFaultStore`): the stop race uses a parked guarded commit plus a held store answer; the cancelled submit uses a parked guarded commit, a dropped request and `abandoned_commit_count`. Test support added: `hold_next_guarded_reply`, `abandoned_commit_count`, `VolumePoolFixture::fail_reports`.
+
+## Re-record after address release and pacing (06-02)
+
+No production code changed. Three Quint drivers and one property were re-recorded.
+
+| Test | Action | Reason |
+|---|---|---|
+| quint_wd_delete_service_with_volume | marker retargeted to "State invariant failed" | the old stop (step 17 `TickEvict` never settled) was a driver gap, fixed below. The remaining divergence is the compared `fr`: the spec's `TickEvict` leaves `F` held, `ReleaseServiceFrontend` releases the listener facts and `F` in one action. Activator: a spec change (see below) |
+| quint_wd_crash_at_each_stage_resumes | marker retargeted from step 15 `ServiceSync` to "State invariant failed" | same driver fix moved it past `ServiceSync`; it now diverges at the first `TickEvict` on `fr` |
+| quint_wd_release_failure_retried_until_free | marker retargeted from step 15 `TickEvict` unsettled to "State invariant failed" | after the driver fixes the only divergence is `fr` after `TickEvict` |
+| convergence_property managed_targets_containment::service_map_hydrator_manages_services_with_an_intent_or_a_backend_row | statement updated to the 05-01 pin | a backend row is managed only while a listener fact is held; the orphan row (no fact, no intent) is now asserted not managed, a row with a held fact and an intent is managed |
+
+Driver gaps fixed (test support only). (1) The planner emits `ReclaimWorkloadVolume` as soon as the allocation ended, before `ReclaimBegin`. The pool gate parked the call, and a parked dispatch holds the workload's evaluation, so the release of the facts and `F` (a later tick) was never admitted: `TickEvict` did not settle. A closed reclaim gate now answers `Held` at once with the pool untouched; the paced retry brings the call back when `ReclaimBegin` opens the gate. (2) `ReleaseServiceVip` ran on the tick after the frontend release, ahead of `TickRelVip`. A `vip_release` gate at the intent-store port refuses (`Busy`, uncounted) a delete of an allocator entry until `TickRelVip` or `TickRelVipFail` ticks.
+
+Spec gap, reported not edited. With both fixes the three runs diverge only on `fr` after `TickEvict`: model `fr: true`, production `fr: false`. `ReleaseServiceFrontend` is one action for the facts and `F` (feature-delta DD-6 pin), and `F` is a concrete in-memory allocator with no driven-port seam to hold it, so a step cannot show facts gone with `F` held on the normal path. The spec's `TickEvict`/`TickRelF` split exists for the post-boot-rebuild state (`F` held, no facts), not the normal one. The runs pass once the spec offers one action that evicts the facts and releases `F` together (keeping `TickRelF` alone for the rebuilt state).

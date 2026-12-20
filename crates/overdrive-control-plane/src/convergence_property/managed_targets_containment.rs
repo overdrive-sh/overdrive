@@ -282,8 +282,10 @@ fn svid_lifecycle_enumeration_returns_an_error_when_allocation_rows_cannot_be_re
     });
 }
 
-/// D-21: the hydrator manages a Service that has a workload intent or a
-/// `service_backends` row.
+/// D-21, as pinned by the release of a deleted Service's addresses: the hydrator manages a
+/// Service that has a workload intent, or a `service_backends` row while a listener fact is
+/// held for it. A row whose listener fact is gone (rows are never deleted) is not managed:
+/// without the fact the hydrator cannot project the frontend, so nothing remains to converge.
 #[cfg(test)]
 #[test]
 fn service_map_hydrator_manages_services_with_an_intent_or_a_backend_row() {
@@ -293,27 +295,46 @@ fn service_map_hydrator_manages_services_with_an_intent_or_a_backend_row() {
         let world = Composed::new(vec![crate::service_map_hydrator()]).await;
         // A deployed Service with an intent and no row of any kind.
         let (intent_only, _vip) = world.put_service("svc-intent").await;
-        // A Service id with a `service_backends` row and no intent.
-        let backend_only = orphan_service_id(7);
-        let backend_vip = orphan_vip(7);
+        // A deployed Service (so its listener fact is held) with a `service_backends` row.
+        let (row_with_fact, row_vip) = world.put_service("svc-row").await;
         world
             .obs
             .write(ObservationWrite::ServiceBackend(ServiceBackendRow {
-                service_id: backend_only,
-                vip: backend_vip.try_as_ipv4().expect("v4"),
+                service_id: row_with_fact,
+                vip: row_vip.try_as_ipv4().expect("v4"),
+                backends: vec![],
+                updated_at: LogicalTimestamp { counter: 1, writer: node("writer-1") },
+            }))
+            .await
+            .expect("backend row");
+        // A Service id left with a `service_backends` row after its listener fact and
+        // intent were released: nothing remains to converge.
+        let released = orphan_service_id(7);
+        world
+            .obs
+            .write(ObservationWrite::ServiceBackend(ServiceBackendRow {
+                service_id: released,
+                vip: orphan_vip(7).try_as_ipv4().expect("v4"),
                 backends: vec![],
                 updated_at: LogicalTimestamp { counter: 1, writer: node("writer-1") },
             }))
             .await
             .expect("backend row");
         let managed = world.managed_targets(&name).await.expect("managed_targets");
-        for (service, why) in [(intent_only, "a workload intent"), (backend_only, "a backend row")]
-        {
+        for (service, why) in [
+            (intent_only, "a workload intent"),
+            (row_with_fact, "a backend row and a listener fact"),
+        ] {
             assert!(
                 managed.contains(&target_of("service", &service.to_string())),
                 "service-map-hydrator managed_targets omitted the service with {why}: {managed:?}"
             );
         }
+        assert!(
+            !managed.contains(&target_of("service", &released.to_string())),
+            "service-map-hydrator managed_targets kept a service whose listener fact and \
+             intent are gone: {managed:?}"
+        );
     });
 }
 

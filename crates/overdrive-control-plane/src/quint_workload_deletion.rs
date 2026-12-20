@@ -283,16 +283,25 @@ struct ScriptedStore {
     /// Holds the transaction that completes a deletion (the one that removes the declaration)
     /// until the driver takes `TickComplete`.
     complete: Arc<LoopGate>,
+    /// Refuses a delete of a service-VIP allocator entry (`Busy`, not counted) until the driver
+    /// takes `TickRelVip` (or `TickRelVipFail`): the planner releases the VIP on the tick after
+    /// the frontend release, ahead of the spec's step. A refused write is retried with pacing.
+    vip_release: Arc<LoopGate>,
     /// Raised when the process holding this store dies: a request parked at the port goes with
     /// the process, so it never reaches the inner store and lets its handles go.
     dead: AtomicBool,
 }
 
 impl ScriptedStore {
-    fn over(inner: Arc<dyn IntentStore>, complete: Arc<LoopGate>) -> Self {
+    fn over(
+        inner: Arc<dyn IntentStore>,
+        complete: Arc<LoopGate>,
+        vip_release: Arc<LoopGate>,
+    ) -> Self {
         Self {
             inner,
             complete,
+            vip_release,
             arm_park: AtomicBool::new(false),
             parked: Mutex::new(Vec::new()),
             arm_post: AtomicBool::new(false),
@@ -324,7 +333,13 @@ impl ScriptedStore {
     }
 
     fn refuses(&self, key: &[u8]) -> bool {
-        if key.starts_with(VIP_ALLOCATOR_PREFIX) && self.fail_deletes.load(Ordering::SeqCst) {
+        if !key.starts_with(VIP_ALLOCATOR_PREFIX) {
+            return false;
+        }
+        if !self.vip_release.open.load(Ordering::SeqCst) {
+            return true;
+        }
+        if self.fail_deletes.load(Ordering::SeqCst) {
             self.failed_deletes.fetch_add(1, Ordering::SeqCst);
             return true;
         }
@@ -724,6 +739,8 @@ struct Gates {
     reclaim: Arc<LoopGate>,
     /// The transaction completing a deletion (`TickComplete`).
     complete: Arc<LoopGate>,
+    /// The allocator's removal of the Service's VIP entry (`TickRelVip`, `TickRelVipFail`).
+    vip_release: Arc<LoopGate>,
 }
 
 impl Gates {
@@ -734,6 +751,7 @@ impl Gates {
             "HydratorProgram" | "HydratorPurge" => Some(&self.dataplane),
             "WlEnd" => Some(&self.end),
             "TickComplete" => Some(&self.complete),
+            "TickRelVip" | "TickRelVipFail" => Some(&self.vip_release),
             "ReclaimBegin" => Some(&self.reclaim),
             _ => None,
         }
@@ -745,6 +763,7 @@ impl Gates {
         self.dataplane.set(open);
         self.end.set(open);
         self.complete.set(open);
+        self.vip_release.set(open);
         self.reclaim.set(open);
     }
 }
@@ -800,7 +819,15 @@ impl VolumeBacking for GatedBacking {
     }
 
     async fn reclaim(&self, workload: &WorkloadId) -> std::result::Result<(), VolumeBackingError> {
-        self.gate.pass().await;
+        // The planner emits the reclaim as soon as the allocation has ended, but the spec's
+        // `ReclaimBegin` owns its start. A call parked here would hold the workload's
+        // evaluation (one at a time per target), and with it the release of the addresses,
+        // which the spec orders independently of the reclaim. So a closed gate answers at once
+        // with the pool's `Held` answer, the pool untouched: the paced retry brings the call
+        // back, and it enters the pool once `ReclaimBegin` opens the gate.
+        if !self.gate.open.load(Ordering::SeqCst) {
+            return Err(VolumeBackingError::Held { workload: workload.clone() });
+        }
         self.inner.reclaim(workload).await
     }
 }
@@ -1432,6 +1459,7 @@ impl WdDriver {
             let intent = Arc::new(ScriptedStore::over(
                 Arc::clone(boot.stores.intent.store()),
                 Arc::clone(&gates.complete),
+                Arc::clone(&gates.vip_release),
             ));
             let intent_path = boot.stores.intent.path().to_path_buf();
             boot.stores.intent = IntentStoreAdapter::new(
@@ -2551,6 +2579,8 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
 
 /// Named run `delete_service_with_volume`. Invariants: I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE,
 /// I_NO_LEAK, I_ZERO_ONLY_WITHOUT_LIVE_ALLOC (via `Safety`).
+/// Pending: the spec's `TickEvict` leaves `F` held, and `ReleaseServiceFrontend` releases the
+/// listener facts and `F` in one action, so the compared `fr` diverges after `TickEvict`.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2558,9 +2588,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     test = "delete_service_with_volume",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run delete_service_with_volume] step 17 TickEvict: the step did not settle within the settle bound: TickEvict: the listener facts are evicted within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
 }
@@ -2580,6 +2608,8 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
 
 /// Named run `crash_at_each_stage_resumes`. Invariants: I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE,
 /// I_NO_LEAK, L_DELETE_COMPLETES' resume obligation (via `Safety`).
+/// Pending: the spec's `TickEvict` leaves `F` held, and `ReleaseServiceFrontend` releases the
+/// listener facts and `F` in one action, so the compared `fr` diverges after `TickEvict`.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2587,9 +2617,7 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     test = "crash_at_each_stage_resumes",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run crash_at_each_stage_resumes] step 15 ServiceSync: the step did not settle within the settle bound: ServiceSync: the backend row's membership changes within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
 }
@@ -2608,6 +2636,8 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
 
 /// Named run `release_failure_retried_until_free`. Invariants: I_ADDRESSES_FREE_AT_COMPLETE,
 /// I_COMPLETE_LAST.
+/// Pending: the spec's `TickEvict` leaves `F` held, and `ReleaseServiceFrontend` releases the
+/// listener facts and `F` in one action, so the compared `fr` diverges after `TickEvict`.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2615,9 +2645,7 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     test = "release_failure_retried_until_free",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "[run release_failure_retried_until_free] step 15 TickEvict: the step did not settle within the settle bound: TickEvict: the listener facts are evicted within 600 ticks"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
 }
