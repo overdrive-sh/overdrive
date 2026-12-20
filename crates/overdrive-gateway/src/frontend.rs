@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use overdrive_core::aggregate::lineage::{LifecyclePhase, WorkloadHeadEnvelope};
 use overdrive_core::aggregate::{IntentKey, WorkloadIntent, WorkloadIntentEnvelope};
 use overdrive_core::codec::decode_envelope_bytes;
 use overdrive_core::dataplane::ServiceFrontend;
+use overdrive_core::id::WorkloadId;
 use overdrive_core::public_ingress::ServiceListenerReference;
 use overdrive_core::traits::{IntentStore, ServiceVipView};
 
@@ -21,6 +23,30 @@ pub(crate) struct IntentServiceFrontendResolver {
 impl IntentServiceFrontendResolver {
     pub(crate) fn new(intent: Arc<dyn IntentStore>, vip_view: Arc<dyn ServiceVipView>) -> Self {
         Self { intent, vip_view }
+    }
+}
+
+impl IntentServiceFrontendResolver {
+    /// A head that is `Deleting` or `Deleted` makes the Service absent while its
+    /// body and VIP still stand; a workload with no head resolves as before.
+    async fn require_declared_head(
+        &self,
+        service: &WorkloadId,
+    ) -> Result<(), ServiceFrontendResolveError> {
+        let head_bytes = self
+            .intent
+            .get(IntentKey::for_workload_head(service).as_bytes())
+            .await
+            .map_err(ServiceFrontendResolveError::ServiceIntent)?;
+        let Some(head_bytes) = head_bytes else { return Ok(()) };
+        let head = decode_envelope_bytes::<WorkloadHeadEnvelope>(&head_bytes)
+            .map_err(|_| ServiceFrontendResolveError::ServiceIntentDecode)?;
+        match head.phase {
+            LifecyclePhase::Declared => Ok(()),
+            LifecyclePhase::Deleting | LifecyclePhase::Deleted { .. } => {
+                Err(ServiceFrontendResolveError::ServiceAbsent { service: service.clone() })
+            }
+        }
     }
 }
 
@@ -47,6 +73,7 @@ impl ServiceFrontendResolve for IntentServiceFrontendResolver {
             .ok_or_else(|| ServiceFrontendResolveError::ServiceAbsent {
                 service: service.clone(),
             })?;
+        self.require_declared_head(service).await?;
         let intent = decode_envelope_bytes::<WorkloadIntentEnvelope>(&bytes)
             .map_err(|_| ServiceFrontendResolveError::ServiceIntentDecode)?;
         let WorkloadIntent::Service(declared) = &intent else {
@@ -371,13 +398,8 @@ mod acceptance {
     /// a purged VIP and, after the release, `ServiceVipUnavailable`. A `Declared`
     /// head still resolves. The resolver reads; nothing is written.
     ///
-    /// Pending on the resolver: it does not yet read the head's phase, so a
-    /// `Deleting` or `Deleted` head still resolves and the contract assertion
-    /// below fails.
-    ///
     /// CONTRACT_SHAPE: unbounded-preservation.
     #[tokio::test]
-    #[should_panic(expected = "a Service whose head is not Declared must resolve ServiceAbsent")]
     async fn a_service_whose_head_is_not_declared_resolves_absent_while_its_body_stands() {
         use overdrive_core::aggregate::lineage::{
             AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1,
