@@ -77,6 +77,15 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 filter = 'package(overdrive-dataplane) & test(selection_receipt_receipt_conf_randomized_traces)'
 slow-timeout = { period = "60s", terminate-after = 4 }
 
+# The racing identity-read test runs all 2000 rounds with no wall-clock
+# cutoff (a time bound on a correctness test is a throughput target). It
+# takes about 70 seconds on the metal host; the user approved only this
+# test's finite 240-second wall-clock exception; its rounds and assertions
+# remain unchanged.
+[[profile.default.overrides]]
+filter = 'package(overdrive-dataplane) & test(updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_id)'
+slow-timeout = { period = "60s", terminate-after = 4 }
+
 # trybuild compiles every compile_fail / compile_pass fixture from
 # scratch on each run. Under cargo-mutants the tree is reproduced in
 # /tmp with a cold target dir and the per-fixture compile time stacks

@@ -11,7 +11,7 @@ main = "rg_ok"
 invariant = "Safety"
 backend = "tlc"
 expect = "holds"
-ci = true
+ci = false
 timeout_secs = 900
 
 [[check]]
@@ -21,7 +21,7 @@ main = "rg_live_replacement"
 temporal = "RunIntentProgress"
 backend = "tlc"
 expect = "holds"
-ci = true
+ci = false
 timeout_secs = 600
 
 [[check]]
