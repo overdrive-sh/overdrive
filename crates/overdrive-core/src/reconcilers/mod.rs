@@ -560,9 +560,7 @@ pub enum Action {
 
     /// Release a workload's in-memory frontend address and listener facts
     /// (`FrontendAddrAllocator::release` and `ListenerFactStore::remove_workload`);
-    /// idempotent. SCAFFOLD: true — shape pinned by feature-delta
-    /// workload-deletion § "Actions".
-    // SCAFFOLD: true
+    /// idempotent.
     ReleaseServiceFrontend {
         /// The workload whose frontend address and listener facts are released.
         workload_id: WorkloadId,

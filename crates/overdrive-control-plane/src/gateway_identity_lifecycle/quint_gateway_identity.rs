@@ -288,6 +288,8 @@ impl IdentityConfDriver {
             gateway_identity: self.owners.slot.as_ref(),
             programmed_services: &programmed,
             volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
+            frontend_addrs:
+                &crate::dns_responder::frontend_addr_allocator::FrontendAddrAllocator::new(),
             node_id: &node_id,
             intent_redb_path: &self.intent_path,
         };

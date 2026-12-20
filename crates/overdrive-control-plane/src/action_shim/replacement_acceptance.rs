@@ -466,6 +466,11 @@ async fn dispatch_one(
         Some(gate.as_ref()),
         &SimVmHostState::new(),
         None,
+        super::AddressOwners {
+            listener_facts: &crate::test_empty_listener_facts(),
+            frontend_addrs:
+                &crate::dns_responder::frontend_addr_allocator::FrontendAddrAllocator::new(),
+        },
     )
     .await
 }

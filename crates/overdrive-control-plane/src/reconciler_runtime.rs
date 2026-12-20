@@ -1804,6 +1804,7 @@ pub(crate) fn build_hydration_context<'a>(
                 as &dyn overdrive_core::traits::volume_backing::VolumeFacts,
             |b| b as &dyn overdrive_core::traits::volume_backing::VolumeFacts,
         ),
+        frontend_addrs: &state.frontend_addr_allocator,
         node_id: &state.node_id,
         intent_redb_path: &state.intent_redb_path,
     }

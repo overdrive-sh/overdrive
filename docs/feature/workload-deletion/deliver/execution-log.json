@@ -603,6 +603,20 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-20T15:47:19Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: the AT marker was already removed at 05-01 and its body passed; no RED to observe before the change",
+      "t": "2026-12-20T17:25:40Z"
+    },
+    {
+      "sid": "05-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-12-20T17:25:40Z"
     }
   ]
 }

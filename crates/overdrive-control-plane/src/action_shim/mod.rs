@@ -1126,6 +1126,15 @@ fn resolve_drivers_for_alloc<'a>(
     )
 }
 
+/// The node's in-memory address owners the frontend release executor removes
+/// from: the one listener-fact store and the one frontend-address allocator
+/// the composition root built (never a second instance).
+#[derive(Clone, Copy)]
+struct AddressOwners<'a> {
+    listener_facts: &'a Arc<tokio::sync::Mutex<crate::listener_facts::ListenerFactStore>>,
+    frontend_addrs: &'a crate::dns_responder::frontend_addr_allocator::FrontendAddrAllocator,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_with_guest_network(
     actions: Vec<Action>,
@@ -1149,6 +1158,7 @@ async fn dispatch_with_guest_network(
     guest_network_exec: Option<&overdrive_core::guest_network::GuestNetworkExecGate>,
     host: &dyn VmHostState,
     volume_backing: Option<&dyn VolumeBacking>,
+    address_owners: AddressOwners<'_>,
 ) -> Result<(), ShimError> {
     let mut first_error: Option<ShimError> = None;
 
@@ -1177,6 +1187,7 @@ async fn dispatch_with_guest_network(
             guest_network_exec,
             host,
             volume_backing,
+            address_owners,
         ))
         .await;
         if let Err(err) = result {
@@ -1366,6 +1377,10 @@ async fn dispatch_with_network_owner(
         Some(state.guest_network_exec.as_ref()),
         state.vm_host_state.as_ref(),
         state.volume_backing.as_deref(),
+        AddressOwners {
+            listener_facts: &state.listener_facts,
+            frontend_addrs: &state.frontend_addr_allocator,
+        },
     )
     .await
 }
@@ -1410,6 +1425,10 @@ pub async fn dispatch_with_guest_network_provisioner_for_test(
         Some(state.guest_network_exec.as_ref()),
         state.vm_host_state.as_ref(),
         state.volume_backing.as_deref(),
+        AddressOwners {
+            listener_facts: &state.listener_facts,
+            frontend_addrs: &state.frontend_addr_allocator,
+        },
     )
     .await;
     preflight_err.map_or(dispatch_result, Err)
@@ -1866,6 +1885,7 @@ async fn dispatch_single(
     guest_network_exec: Option<&overdrive_core::guest_network::GuestNetworkExecGate>,
     host: &dyn VmHostState,
     volume_backing: Option<&dyn VolumeBacking>,
+    address_owners: AddressOwners<'_>,
 ) -> Result<(), ShimError> {
     match action {
         // No-op (Action::Noop) and the Phase 3 HttpCall placeholder are
@@ -3598,10 +3618,18 @@ async fn dispatch_single(
         Action::ReleaseServiceVip { spec_digest, correlation } => {
             release_service_vip::dispatch(&spec_digest, &correlation, allocator).await
         }
-        // SCAFFOLD: true — the `ReleaseServiceFrontend` executor; its shape is
-        // pinned by the feature-delta, behaviour lands in its roadmap step.
-        Action::ReleaseServiceFrontend { .. } => {
-            panic!("RED scaffold: workload-deletion action executors are not implemented")
+        // Evict the workload's listener facts and release its frontend address
+        // `F`: both in-memory removes, idempotent. The fact store lock is
+        // released before returning (no lock across an await).
+        Action::ReleaseServiceFrontend { workload_id, .. } => {
+            address_owners.listener_facts.lock().await.remove_workload(&workload_id);
+            if let Ok(name) = overdrive_core::id::MeshServiceName::new(&format!(
+                "{workload_id}.{}",
+                overdrive_core::id::MeshServiceName::SUFFIX
+            )) {
+                address_owners.frontend_addrs.release(&name);
+            }
+            Ok(())
         }
         // Erase and remove the workload's volume through the node's one composed
         // pool (`VolumeBacking::reclaim`, idempotent). A node with no pool never

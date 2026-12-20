@@ -35,8 +35,8 @@ use crate::traits::{
 /// Read-only view of the stable per-workload frontend address `F`
 /// (workload-deletion hydration port).
 ///
-/// SCAFFOLD: true — pinned by feature-delta workload-deletion § "Hydration
-/// ports"; not yet a [`HydrationContext`] field.
+/// Implemented by the one `FrontendAddrAllocator` the node composes; lent to
+/// hydration as [`HydrationContext::frontend_addrs`].
 pub trait FrontendAddrView: Send + Sync {
     /// The frontend address currently held for `name`, or `None` when none is
     /// held. Read-only; never assigns.
@@ -98,6 +98,10 @@ pub struct HydrationContext<'a> {
     /// pool exists, [`NoVolumePool`](crate::traits::volume_backing::NoVolumePool)
     /// when none is composed.
     pub volumes: &'a dyn VolumeFacts,
+    /// The stable per-workload frontend address `F` read port: the one
+    /// `FrontendAddrAllocator` the node composes, read independently of the
+    /// listener facts so a boot that rebuilds `F` with no facts still sees it.
+    pub frontend_addrs: &'a dyn FrontendAddrView,
     /// The local node id (plain data).
     pub node_id: &'a NodeId,
     /// Path to the intent redb file (plain data — some hydrate bodies need the

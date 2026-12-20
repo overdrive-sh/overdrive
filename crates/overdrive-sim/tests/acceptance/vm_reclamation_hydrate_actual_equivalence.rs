@@ -141,6 +141,7 @@ async fn vm_reclamation_hydrate_actual_projects_host_observation_and_supervision
         // so it supplies a `SimDataplane` that is not read.
         programmed_services: &overdrive_sim::adapters::dataplane::SimDataplane::new(),
         volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
+        frontend_addrs: &overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAddrAllocator::new(),
         node_id: &node,
         intent_redb_path: &intent_path,
     };

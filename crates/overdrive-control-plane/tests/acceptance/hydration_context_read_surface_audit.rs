@@ -107,6 +107,7 @@ fn audit_field_set_is_exactly_the_read_surfaces(ctx: HydrationContext<'_>) {
         gateway_identity: _,
         programmed_services: _,
         volumes: _,
+        frontend_addrs: _,
         node_id: _,
         intent_redb_path: _,
     } = ctx;

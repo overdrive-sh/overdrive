@@ -202,6 +202,7 @@ fn build_ctx<'a>(
         gateway_identity: state.gateway.identity_view(),
         programmed_services: &*PROGRAMMED,
         volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
+        frontend_addrs: &state.frontend_addr_allocator,
         node_id: &state.node_id,
         intent_redb_path: &state.intent_redb_path,
     }

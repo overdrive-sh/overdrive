@@ -103,6 +103,8 @@ struct World {
     // This cell hydrates a reconciler other than the service-map hydrator,
     // so it supplies a `SimDataplane` that is not read.
     programmed: overdrive_sim::adapters::dataplane::SimDataplane,
+    frontend_addrs:
+        overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAddrAllocator,
     node_id: NodeId,
     /// One CA for the whole world, so successive issuances draw successive
     /// serials from its entropy stream as production does; the audit index is
@@ -131,6 +133,8 @@ impl World {
                 BTreeMap::new(),
             ),
             programmed: overdrive_sim::adapters::dataplane::SimDataplane::new(),
+            frontend_addrs:
+                overdrive_control_plane::dns_responder::frontend_addr_allocator::FrontendAddrAllocator::new(),
             node_id: node(),
             ca: SimCa::new(Arc::new(SimEntropy::new(0x61))),
         }
@@ -150,6 +154,7 @@ impl World {
             gateway_identity: identity,
             programmed_services: &self.programmed,
             volumes: &overdrive_core::traits::volume_backing::NoVolumePool,
+            frontend_addrs: &self.frontend_addrs,
             node_id: &self.node_id,
             intent_redb_path: &self.intent_path,
         }
