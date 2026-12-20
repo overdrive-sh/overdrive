@@ -3,7 +3,7 @@
 State 1
   table = TRUE
   cnt = 0
-  flowsOpen = 0
+  flowsOpen = 1
   conf_step = [InitDown |-> [tag |-> "UNIT"]]
   leaked = 0
   roundState = [C1 |-> "outside", C2 |-> "outside"]
@@ -19,6 +19,7 @@ State 1
 
 State 2 [LeakHold]
   cnt = 1
+  flowsOpen = 0
   leaked = 1
   latch = TRUE
   g = [ reopenEarly |-> FALSE, overlapped |-> FALSE, stillQuiesced |-> FALSE, failStopped |-> FALSE, dropped |-> TRUE, refusedBoot |-> FALSE, foreignChanged |-> FALSE ]

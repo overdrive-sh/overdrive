@@ -347,7 +347,11 @@ module quiescence {
   }
   // A full post-repair audit returns the first damaged component in fixed component order. That finding is healthy
   // for c only when it follows c; an idle finding starts its own recovery in the same supervisor result step.
-  def auditFinding: str = if (dmg.get("C1")) "C1" else if (dmg.get("C2")) "C2" else "none"
+  // Decision 3 (REPAIRKEY1): the shared audit skips a component whose repair is in flight (its task is being
+  // replaced, so it is not reported as damaged); once repaired the claim is released and it is visible again.
+  def repairInFlight(d: str): bool = rec.get(d) == "held" and resultPending(d)
+  def visiblyDamaged(d: str): bool = dmg.get(d) and not(repairInFlight(d))
+  def auditFinding: str = if (visiblyDamaged("C1")) "C1" else if (visiblyDamaged("C2")) "C2" else "none"
   def findingBlocks(c: str, finding: str): bool =
     finding == c or (c == "C2" and finding == "C1")
   def startsFinding(finding: str): bool =
@@ -525,6 +529,19 @@ module quiescence {
     .then(RecRedo("C2")).expect(Safety and rec.get("C2") == "held" and att.get("C2") == 1)
     .then(RecRepair("C2")).then(RecRestore("C2"))
     .expect(Safety and not(latch) and cnt == 0)
+  // Decision 3: C2's post-repair audit does not see C1 while C1's repair is in flight, so C2 restores its own hold
+  // (count 2 -> 1) and C1 stays held, still damaged, until its own repair decides
+  run LaterComponentAuditRestoresWhileEarlierComponentIsMidRepair = InitWith(0)
+    .then(Damage("C1")).then(RecQuiesce("C1")).then(Damage("C2")).then(RecQuiesce("C2"))
+    .then(RepFail("C1"))
+    .expect(Safety and roundState.get("C1") == "pending" and roundState.get("C2") == "pending" and att.get("C1") == 1)
+    .then(RecRepair("C2"))
+    .expect(Safety and rec.get("C2") == "repaired" and dmg.get("C1") and rec.get("C1") == "held" and auditFinding == "none")
+    .then(RecRestore("C2"))
+    .expect(Safety and roundState.get("C2") == "restore" and cnt == 2 and dmg.get("C1") and rec.get("C1") == "held")
+    .then(RepFail("C1"))
+    .expect(Safety and rec.get("C2") == "idle" and att.get("C2") == 0 and rec.get("C1") == "held" and dmg.get("C1")
+            and cnt == 1 and latch)
   // ADR-0124 (quiesce_live: a repair may fail forever): the budget is spent, serve fail-stops; the restart
   // converges again
   run SpentBudgetFailStopsAndRestartConverges = InitWith(0)

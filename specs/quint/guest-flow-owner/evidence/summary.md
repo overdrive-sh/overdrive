@@ -4,11 +4,11 @@ Written by `cargo xtask quint check --subsystem guest-flow-owner --record`; do n
 
 | | |
 |---|---|
-| Result | 302 of 302 check(s) matched `expect` |
-| Run | `1934799-1797596366.108`, 2026-12-18T12:19:26.107847168Z → 2026-12-18T13:10:04.002696704Z |
+| Result | 303 of 303 check(s) matched `expect` |
+| Run | `1670921-1797778989.949`, 2026-12-20T15:03:09.948585216Z → 2026-12-20T15:03:28.217814016Z |
 | Jobs | 64 |
-| Carried over | 214 check(s) were not re-run by this run: their inputs are unchanged since the run named in their `run_id` in summary.json |
-| Git | `40e15e2edb1b5802e49a412bb05d249c5eda5756` (dirty worktree) |
+| Carried over | 275 check(s) were not re-run by this run: their inputs are unchanged since the run named in their `run_id` in summary.json |
+| Git | `7c53cf52f0a01c99dc570ae14b40a99a2bb83552` (dirty worktree) |
 | Quint | 0.32.0 |
 | Apalache | 0.56.1 \| build: 70cdaf4 |
 | Java | openjdk version "21.0.12.1" 2026-08-18 LTS |
@@ -207,33 +207,34 @@ Written by `cargo xtask quint check --subsystem guest-flow-owner --record`; do n
 | cid-lease-hazard-remove-scope-while-populated | hazard/cid_lease_hazards.qnt | lease_bugRemoveScopeWhilePopulated | invariant `LeaseOutlivesVmm` | tlc | exhaustive | violation | violation | PASS | 1 | 47.3 | 0.0 | 47.3 | [traces/cid-lease-hazard-remove-scope-while-populated.txt](traces/cid-lease-hazard-remove-scope-while-populated.txt) [traces/cid-lease-hazard-remove-scope-while-populated.tlc.txt](traces/cid-lease-hazard-remove-scope-while-populated.tlc.txt) |
 | cid-lease-hazard-release-before-own-boundary | hazard/cid_lease_hazards.qnt | lease_bugReleaseBeforeOwnBoundary | run `StopTickWithAnAbsentScopeLateHolderReleasesItOnlyWhenTheOwnTeardownReturns` | evaluator | run | violation | violation | PASS | 1 | 8.6 | 0.0 | 8.6 | [traces/cid-lease-hazard-release-before-own-boundary.txt](traces/cid-lease-hazard-release-before-own-boundary.txt) [traces/cid-lease-hazard-release-before-own-boundary.test.txt](traces/cid-lease-hazard-release-before-own-boundary.test.txt) |
 | cid-lease-hazard-launch-before-record | hazard/cid_lease_hazards.qnt | lease_bugLaunchBeforeRecord | invariant `NoLaunchClash` | tlc | exhaustive | violation | violation | PASS | 1 | 54.1 | 0.0 | 54.1 | [traces/cid-lease-hazard-launch-before-record.txt](traces/cid-lease-hazard-launch-before-record.txt) [traces/cid-lease-hazard-launch-before-record.tlc.txt](traces/cid-lease-hazard-launch-before-record.tlc.txt) |
-| quiescence-safety-tlc | quiescence.qnt | quiesce_ok | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 9.4 | 0.0 | 9.4 |  |
-| quiescence-live-safety-tlc | quiescence.qnt | quiesce_live | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 8.6 | 0.0 | 8.6 |  |
-| quiescence-c1-episode-ends | quiescence.qnt | quiesce_live | temporal `C1EpisodeEnds` | tlc | exhaustive | holds | holds | PASS | 1 | 9.9 | 0.0 | 9.9 |  |
-| quiescence-c2-episode-ends | quiescence.qnt | quiesce_live | temporal `C2EpisodeEnds` | tlc | exhaustive | holds | holds | PASS | 1 | 9.6 | 0.0 | 9.6 |  |
-| quiescence-c1-repaired | quiescence.qnt | quiesce_live | temporal `C1Repaired` | tlc | exhaustive | holds | holds | PASS | 1 | 9.6 | 0.0 | 9.6 |  |
-| quiescence-foreign-hold-ends-in-fail-stop | quiescence.qnt | quiesce_live | temporal `ForeignHoldEndsInFailStop` | tlc | exhaustive | holds | holds | PASS | 1 | 9.6 | 0.0 | 9.6 |  |
-| quiescence-leaked-hold-ends-in-fail-stop | quiescence.qnt | quiesce_live | temporal `LeakedHoldEndsInFailStop` | tlc | exhaustive | holds | holds | PASS | 1 | 9.9 | 0.0 | 9.9 |  |
-| quiescence-ok-leaked-hold-ends-in-fail-stop | quiescence.qnt | quiesce_ok | temporal `LeakedHoldEndsInFailStop` | tlc | exhaustive | holds | holds | PASS | 1 | 10.1 | 0.0 | 10.1 |  |
-| quiescence-ok-c1-repaired | quiescence.qnt | quiesce_ok | temporal `C1Repaired` | tlc | exhaustive | holds | holds | PASS | 1 | 11.1 | 0.0 | 11.1 |  |
-| quiescence-hazard-bool-latch | hazard/quiescence_hazards.qnt | quiesce_bugBoolLatch | invariant `NoReopenBeforeRepair` | tlc | exhaustive | violation | violation | PASS | 1 | 9.9 | 0.0 | 9.9 | [traces/quiescence-hazard-bool-latch.txt](traces/quiescence-hazard-bool-latch.txt) [traces/quiescence-hazard-bool-latch.tlc.txt](traces/quiescence-hazard-bool-latch.tlc.txt) |
-| quiescence-hazard-leak-ignored | hazard/quiescence_hazards.qnt | quiesce_live_bugLeakIgnored | temporal `LeakedHoldEndsInFailStop` | tlc | exhaustive | violation | violation | PASS | 1 | 11.9 | 0.0 | 11.9 | [traces/quiescence-hazard-leak-ignored.txt](traces/quiescence-hazard-leak-ignored.txt) [traces/quiescence-hazard-leak-ignored.tlc.txt](traces/quiescence-hazard-leak-ignored.tlc.txt) |
-| quiescence-hazard-boot-continues | hazard/quiescence_hazards.qnt | quiesce_bugBootContinues | invariant `ServeRunsOnlyWithTable` | tlc | exhaustive | violation | violation | PASS | 1 | 10.6 | 0.0 | 10.6 | [traces/quiescence-hazard-boot-continues.txt](traces/quiescence-hazard-boot-continues.txt) [traces/quiescence-hazard-boot-continues.tlc.txt](traces/quiescence-hazard-boot-continues.tlc.txt) |
-| quiescence-run-ok-single-recovery-quiesces-repairs-restores | quiescence.qnt | quiesce_conf | run `SingleRecoveryQuiescesRepairsRestores` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
-| quiescence-run-ok-two-overlapping-recoveries-keep-forwarding-quiesced-until-the-last-restore | quiescence.qnt | quiesce_conf | run `TwoOverlappingRecoveriesKeepForwardingQuiescedUntilTheLastRestore` | evaluator | run | holds | holds | PASS | 1 | 2.0 | 0.0 | 2.0 |  |
-| quiescence-run-ok-no-flow-opens-while-counted-hold-remains | quiescence.qnt | quiesce_conf | run `NoFlowOpensWhileCountedHoldRemains` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
-| quiescence-run-ok-two-overlapping-recoveries-reopen-only-at-zero | quiescence.qnt | quiesce_conf | run `TwoOverlappingRecoveriesReopenOnlyAtZero` | evaluator | run | holds | holds | PASS | 1 | 2.0 | 0.0 | 2.0 |  |
-| quiescence-run-ok-dropped-hold-keeps-forwarding-quiesced-then-fail-stops | quiescence.qnt | quiesce_conf | run `DroppedHoldKeepsForwardingQuiescedThenFailStops` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
-| quiescence-run-ok-foreign-hold-restore-changes-nothing-then-fail-stops | quiescence.qnt | quiesce_conf | run `ForeignHoldRestoreChangesNothingThenFailStops` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
-| quiescence-run-ok-repair-failure-counts-attempt-then-repairs | quiescence.qnt | quiesce_conf | run `RepairFailureCountsAttemptThenRepairs` | evaluator | run | holds | holds | PASS | 1 | 2.0 | 0.0 | 2.0 |  |
-| quiescence-run-ok-post-repair-audit-failure-counts-attempt | quiescence.qnt | quiesce_conf | run `PostRepairAuditFailureCountsAttempt` | evaluator | run | holds | holds | PASS | 1 | 2.0 | 0.0 | 2.0 |  |
-| quiescence-run-live-spent-budget-fail-stops-and-restart-converges | quiescence.qnt | quiesce_conf | run `SpentBudgetFailStopsAndRestartConverges` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
-| quiescence-run-ok-crash-during-recovery-then-restart-recovers | quiescence.qnt | quiesce_conf | run `CrashDuringRecoveryThenRestartRecovers` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
-| quiescence-run-ok-failed-boot-table-write-refuses-boot-then-retry-succeeds | quiescence.qnt | quiesce_conf | run `FailedBootTableWriteRefusesBootThenRetrySucceeds` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
-| quiescence-hazard-quiesce-skips-flows | hazard/quiescence_hazards.qnt | quiesce_bugQuiesceSkipsFlows | invariant `QuiescedHoldsNoFlow` | tlc | exhaustive | violation | violation | PASS | 1 | 10.1 | 0.0 | 10.1 | [traces/quiescence-hazard-quiesce-skips-flows.txt](traces/quiescence-hazard-quiesce-skips-flows.txt) [traces/quiescence-hazard-quiesce-skips-flows.tlc.txt](traces/quiescence-hazard-quiesce-skips-flows.tlc.txt) |
-| quiescence-hazard-drop-decrements-leaked | hazard/quiescence_hazards.qnt | quiesce_bugDropDecrements | invariant `LeakedHoldKeepsForwardingQuiesced` | tlc | exhaustive | violation | violation | PASS | 1 | 10.4 | 0.0 | 10.4 | [traces/quiescence-hazard-drop-decrements-leaked.txt](traces/quiescence-hazard-drop-decrements-leaked.txt) [traces/quiescence-hazard-drop-decrements-leaked.tlc.txt](traces/quiescence-hazard-drop-decrements-leaked.tlc.txt) |
-| quiescence-hazard-foreign-decrements | hazard/quiescence_hazards.qnt | quiesce_bugForeignDecrements | invariant `ForeignRestoreChangesNothing` | tlc | exhaustive | violation | violation | PASS | 1 | 10.9 | 0.0 | 10.9 | [traces/quiescence-hazard-foreign-decrements.txt](traces/quiescence-hazard-foreign-decrements.txt) [traces/quiescence-hazard-foreign-decrements.tlc.txt](traces/quiescence-hazard-foreign-decrements.tlc.txt) |
-| quiescence-hazard-foreign-ignored | hazard/quiescence_hazards.qnt | quiesce_live_bugForeignIgnored | temporal `ForeignHoldEndsInFailStop` | tlc | exhaustive | violation | violation | PASS | 1 | 11.4 | 0.0 | 11.4 | [traces/quiescence-hazard-foreign-ignored.txt](traces/quiescence-hazard-foreign-ignored.txt) [traces/quiescence-hazard-foreign-ignored.tlc.txt](traces/quiescence-hazard-foreign-ignored.tlc.txt) |
+| quiescence-safety-tlc | quiescence.qnt | quiesce_ok | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 13.0 | 0.0 | 13.0 |  |
+| quiescence-live-safety-tlc | quiescence.qnt | quiesce_live | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 12.2 | 0.0 | 12.2 |  |
+| quiescence-c1-episode-ends | quiescence.qnt | quiesce_live | temporal `C1EpisodeEnds` | tlc | exhaustive | holds | holds | PASS | 1 | 13.5 | 0.0 | 13.5 |  |
+| quiescence-c2-episode-ends | quiescence.qnt | quiesce_live | temporal `C2EpisodeEnds` | tlc | exhaustive | holds | holds | PASS | 1 | 13.8 | 0.0 | 13.8 |  |
+| quiescence-c1-repaired | quiescence.qnt | quiesce_live | temporal `C1Repaired` | tlc | exhaustive | holds | holds | PASS | 1 | 13.8 | 0.0 | 13.8 |  |
+| quiescence-foreign-hold-ends-in-fail-stop | quiescence.qnt | quiesce_live | temporal `ForeignHoldEndsInFailStop` | tlc | exhaustive | holds | holds | PASS | 1 | 13.5 | 0.0 | 13.5 |  |
+| quiescence-leaked-hold-ends-in-fail-stop | quiescence.qnt | quiesce_live | temporal `LeakedHoldEndsInFailStop` | tlc | exhaustive | holds | holds | PASS | 1 | 13.5 | 0.0 | 13.5 |  |
+| quiescence-ok-leaked-hold-ends-in-fail-stop | quiescence.qnt | quiesce_ok | temporal `LeakedHoldEndsInFailStop` | tlc | exhaustive | holds | holds | PASS | 1 | 15.9 | 0.0 | 15.9 |  |
+| quiescence-ok-c1-repaired | quiescence.qnt | quiesce_ok | temporal `C1Repaired` | tlc | exhaustive | holds | holds | PASS | 1 | 16.6 | 0.0 | 16.6 |  |
+| quiescence-hazard-bool-latch | hazard/quiescence_hazards.qnt | quiesce_bugBoolLatch | invariant `NoReopenBeforeRepair` | tlc | exhaustive | violation | violation | PASS | 1 | 15.8 | 0.0 | 15.8 | [traces/quiescence-hazard-bool-latch.txt](traces/quiescence-hazard-bool-latch.txt) [traces/quiescence-hazard-bool-latch.tlc.txt](traces/quiescence-hazard-bool-latch.tlc.txt) |
+| quiescence-hazard-leak-ignored | hazard/quiescence_hazards.qnt | quiesce_live_bugLeakIgnored | temporal `LeakedHoldEndsInFailStop` | tlc | exhaustive | violation | violation | PASS | 1 | 17.7 | 0.0 | 17.7 | [traces/quiescence-hazard-leak-ignored.txt](traces/quiescence-hazard-leak-ignored.txt) [traces/quiescence-hazard-leak-ignored.tlc.txt](traces/quiescence-hazard-leak-ignored.tlc.txt) |
+| quiescence-hazard-boot-continues | hazard/quiescence_hazards.qnt | quiesce_bugBootContinues | invariant `ServeRunsOnlyWithTable` | tlc | exhaustive | violation | violation | PASS | 1 | 15.6 | 0.0 | 15.6 | [traces/quiescence-hazard-boot-continues.txt](traces/quiescence-hazard-boot-continues.txt) [traces/quiescence-hazard-boot-continues.tlc.txt](traces/quiescence-hazard-boot-continues.tlc.txt) |
+| quiescence-run-ok-single-recovery-quiesces-repairs-restores | quiescence.qnt | quiesce_conf | run `SingleRecoveryQuiescesRepairsRestores` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| quiescence-run-ok-two-overlapping-recoveries-keep-forwarding-quiesced-until-the-last-restore | quiescence.qnt | quiesce_conf | run `TwoOverlappingRecoveriesKeepForwardingQuiescedUntilTheLastRestore` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| quiescence-run-ok-no-flow-opens-while-counted-hold-remains | quiescence.qnt | quiesce_conf | run `NoFlowOpensWhileCountedHoldRemains` | evaluator | run | holds | holds | PASS | 1 | 3.6 | 0.0 | 3.6 |  |
+| quiescence-run-ok-two-overlapping-recoveries-reopen-only-at-zero | quiescence.qnt | quiesce_conf | run `TwoOverlappingRecoveriesReopenOnlyAtZero` | evaluator | run | holds | holds | PASS | 1 | 3.7 | 0.0 | 3.7 |  |
+| quiescence-run-ok-dropped-hold-keeps-forwarding-quiesced-then-fail-stops | quiescence.qnt | quiesce_conf | run `DroppedHoldKeepsForwardingQuiescedThenFailStops` | evaluator | run | holds | holds | PASS | 1 | 3.6 | 0.0 | 3.6 |  |
+| quiescence-run-ok-foreign-hold-restore-changes-nothing-then-fail-stops | quiescence.qnt | quiesce_conf | run `ForeignHoldRestoreChangesNothingThenFailStops` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| quiescence-run-ok-repair-failure-counts-attempt-then-repairs | quiescence.qnt | quiesce_conf | run `RepairFailureCountsAttemptThenRepairs` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
+| quiescence-run-ok-post-repair-audit-failure-counts-attempt | quiescence.qnt | quiesce_conf | run `PostRepairAuditFailureCountsAttempt` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| quiescence-run-ok-later-component-audit-restores-while-earlier-component-is-mid-repair | quiescence.qnt | quiesce_conf | run `LaterComponentAuditRestoresWhileEarlierComponentIsMidRepair` | evaluator | run | holds | holds | PASS | 1 | 3.7 | 0.0 | 3.7 |  |
+| quiescence-run-live-spent-budget-fail-stops-and-restart-converges | quiescence.qnt | quiesce_conf | run `SpentBudgetFailStopsAndRestartConverges` | evaluator | run | holds | holds | PASS | 1 | 3.9 | 0.0 | 3.9 |  |
+| quiescence-run-ok-crash-during-recovery-then-restart-recovers | quiescence.qnt | quiesce_conf | run `CrashDuringRecoveryThenRestartRecovers` | evaluator | run | holds | holds | PASS | 1 | 3.4 | 0.0 | 3.4 |  |
+| quiescence-run-ok-failed-boot-table-write-refuses-boot-then-retry-succeeds | quiescence.qnt | quiesce_conf | run `FailedBootTableWriteRefusesBootThenRetrySucceeds` | evaluator | run | holds | holds | PASS | 1 | 4.4 | 0.0 | 4.4 |  |
+| quiescence-hazard-quiesce-skips-flows | hazard/quiescence_hazards.qnt | quiesce_bugQuiesceSkipsFlows | invariant `QuiescedHoldsNoFlow` | tlc | exhaustive | violation | violation | PASS | 1 | 15.3 | 0.0 | 15.3 | [traces/quiescence-hazard-quiesce-skips-flows.txt](traces/quiescence-hazard-quiesce-skips-flows.txt) [traces/quiescence-hazard-quiesce-skips-flows.tlc.txt](traces/quiescence-hazard-quiesce-skips-flows.tlc.txt) |
+| quiescence-hazard-drop-decrements-leaked | hazard/quiescence_hazards.qnt | quiesce_bugDropDecrements | invariant `LeakedHoldKeepsForwardingQuiesced` | tlc | exhaustive | violation | violation | PASS | 1 | 15.6 | 0.0 | 15.6 | [traces/quiescence-hazard-drop-decrements-leaked.txt](traces/quiescence-hazard-drop-decrements-leaked.txt) [traces/quiescence-hazard-drop-decrements-leaked.tlc.txt](traces/quiescence-hazard-drop-decrements-leaked.tlc.txt) |
+| quiescence-hazard-foreign-decrements | hazard/quiescence_hazards.qnt | quiesce_bugForeignDecrements | invariant `ForeignRestoreChangesNothing` | tlc | exhaustive | violation | violation | PASS | 1 | 15.3 | 0.0 | 15.3 | [traces/quiescence-hazard-foreign-decrements.txt](traces/quiescence-hazard-foreign-decrements.txt) [traces/quiescence-hazard-foreign-decrements.tlc.txt](traces/quiescence-hazard-foreign-decrements.tlc.txt) |
+| quiescence-hazard-foreign-ignored | hazard/quiescence_hazards.qnt | quiesce_live_bugForeignIgnored | temporal `ForeignHoldEndsInFailStop` | tlc | exhaustive | violation | violation | PASS | 1 | 16.9 | 0.0 | 16.9 | [traces/quiescence-hazard-foreign-ignored.txt](traces/quiescence-hazard-foreign-ignored.txt) [traces/quiescence-hazard-foreign-ignored.tlc.txt](traces/quiescence-hazard-foreign-ignored.tlc.txt) |
 | udp-slots-safety-tlc | udp_slots.qnt | slots_live | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 77.4 | 0.0 | 77.4 |  |
 | udp-slots-safety-apalache | udp_slots.qnt | slots_ok | invariant `Safety` | apalache | max_steps=8 | holds | holds | PASS | 1 | 1462.8 | 0.0 | 1462.8 |  |
 | udp-slots-hazard-claim-split | hazard/udp_slots_hazards.qnt | slots_bugClaimSplit | invariant `SlotHeldOnce` | apalache | max_steps=12 | violation | violation | PASS | 1 | 29.7 | 0.0 | 29.7 | [traces/udp-slots-hazard-claim-split.txt](traces/udp-slots-hazard-claim-split.txt) [traces/udp-slots-hazard-claim-split.itf.json](traces/udp-slots-hazard-claim-split.itf.json) |
@@ -321,7 +322,7 @@ Written by `cargo xtask quint check --subsystem guest-flow-owner --record`; do n
 
 ## Inputs (sha256)
 
-- `checks.toml` `1848b4e1f2c927776df25ecf13f55062183df07c74f8d6907e787f98b4af460f`
+- `checks.toml` `55c4d46c7c2b73c126fb0bb0465c9b900024e5b3a0f61a8f4b1c26a19a0b005c`
 - `cid_lease.qnt` `be506529efb171f52b9b6130587146844d772f942b1fffcd98ba59a6a49a97bf`
 - `flow_quota.qnt` `a12f04068bced9c64b475e4cc4192f13ba6329fdd11cc148595a7f686c24fd04`
 - `fwd_pair.qnt` `4365cbb5b1137ae2bd4988a0b67fd259046fce7d31ba56e802a296836502ca81`
@@ -348,5 +349,5 @@ Written by `cargo xtask quint check --subsystem guest-flow-owner --record`; do n
 - `hazard/quiescence_hazards.qnt` `140d418b401dee79dc3a845b73ff252cc7bde8b142e3cf14f7900cb4748d332c`
 - `hazard/udp_slots_hazards.qnt` `22353abf32b30af91e3a515fd1f31543f85da5b43ec5afe8688f441f31643029`
 - `owner_flows.qnt` `a535b8a9334e07c6b9abe30c2a8ee68e087ab316f0dcb3416523ed8b62d216d7`
-- `quiescence.qnt` `f4a86d4ad99d9da352c39caa1bca5a4406e981ae70101a97a23e008ab6c6dde7`
+- `quiescence.qnt` `819d05027e8616f472e44b7f9c8b1d4f9fa4660878a5b5b05b893b3412bfe971`
 - `udp_slots.qnt` `b5fbbed1272cccf6e49e3f5c5ae59b9bd07eea0923d460539e36cd7de4ec1185`

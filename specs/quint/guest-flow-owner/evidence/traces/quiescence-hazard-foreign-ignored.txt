@@ -1,4 +1,4 @@
-# quiescence-hazard-foreign-ignored: counterexample, 9 state(s) (from the TLC trace)
+# quiescence-hazard-foreign-ignored: counterexample, 12 state(s) (from the TLC trace)
 
 State 1
   foreign = FALSE
@@ -17,34 +17,52 @@ State 1
   dmg = [C1 |-> FALSE, C2 |-> FALSE]
   att = [C1 |-> 0, C2 |-> 0]
 
-State 2 [Damage]
+State 2 [LeakHold]
+  leaked = 1
+  g = [ reopenEarly |-> FALSE, overlapped |-> FALSE, stillQuiesced |-> FALSE, failStopped |-> FALSE, dropped |-> TRUE, refusedBoot |-> FALSE, foreignChanged |-> FALSE ]
+  cnt = 1
+  latch = TRUE
+
+State 3 [recStep]
+  up = FALSE
+  leaked = 0
+  g = [ reopenEarly |-> FALSE, overlapped |-> FALSE, stillQuiesced |-> FALSE, failStopped |-> TRUE, dropped |-> TRUE, refusedBoot |-> FALSE, foreignChanged |-> FALSE ]
+  cnt = 0
+  stop = "failstop"
+  latch = FALSE
+
+State 4 [RestartWith]
+  up = TRUE
+  stop = "none"
+
+State 5 [Damage]
   dmg = [C1 |-> TRUE, C2 |-> FALSE]
 
-State 3 [Damage]
-  dmg = [C1 |-> TRUE, C2 |-> TRUE]
-
-State 4 [recStep]
+State 6 [recStep]
   rec = [C1 |-> "held", C2 |-> "idle"]
   cnt = 1
   roundState = [C1 |-> "pending", C2 |-> "outside"]
   latch = TRUE
 
-State 5 [ForeignRestore]
+State 7 [ForeignRestore]
   foreign = TRUE
 
-State 6 [RecRepair]
+State 8 [Damage]
+  dmg = [C1 |-> TRUE, C2 |-> TRUE]
+
+State 9 [RecRepair]
   rec = [C1 |-> "repaired", C2 |-> "idle"]
   dmg = [C1 |-> FALSE, C2 |-> TRUE]
 
-State 7 [RecRestore]
+State 10 [RecRestore]
   rec = [C1 |-> "idle", C2 |-> "held"]
-  g = [ reopenEarly |-> FALSE, overlapped |-> TRUE, stillQuiesced |-> TRUE, failStopped |-> FALSE, dropped |-> FALSE, refusedBoot |-> FALSE, foreignChanged |-> FALSE ]
+  g = [ reopenEarly |-> FALSE, overlapped |-> TRUE, stillQuiesced |-> TRUE, failStopped |-> TRUE, dropped |-> TRUE, refusedBoot |-> FALSE, foreignChanged |-> FALSE ]
   roundState = [C1 |-> "outside", C2 |-> "pending"]
 
-State 8 [RepFail]
+State 11 [RepFail]
   att = [C1 |-> 0, C2 |-> 1]
 
-State 9 [RepFail]
+State 12 [RepFail]
   att = [C1 |-> 0, C2 |-> 2]
 
--> stutters forever in State 9
+-> stutters forever in State 12

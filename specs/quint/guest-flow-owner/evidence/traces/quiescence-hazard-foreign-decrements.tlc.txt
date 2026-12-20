@@ -1,7 +1,7 @@
 State 1: <Initial predicate>
 /\ quiesce_bugForeignDecrements_quiescence_table = TRUE
 /\ quiesce_bugForeignDecrements_quiescence_cnt = 0
-/\ quiesce_bugForeignDecrements_quiescence_flowsOpen = 0
+/\ quiesce_bugForeignDecrements_quiescence_flowsOpen = 1
 /\ quiesce_bugForeignDecrements_quiescence_conf_step = [InitDown |-> [tag |-> "UNIT"]]
 /\ quiesce_bugForeignDecrements_quiescence_leaked = 0
 /\ quiesce_bugForeignDecrements_quiescence_roundState = [C1 |-> "outside", C2 |-> "outside"]

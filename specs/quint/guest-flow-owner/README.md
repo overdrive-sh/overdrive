@@ -671,6 +671,7 @@ actions' parameters: bound outside, TLC enumerated every action once per subset 
 | a leaked hold (`LeakHold`, during a live recovery) keeps forwarding quiesced past the recovery's restore, then the supervisor fail-stops serve; the restart converges (D-UP-3) | `DroppedHoldKeepsForwardingQuiescedThenFailStops` |
 | a restore with a hold another ledger issued (`ForeignRestore`, during a live recovery) returns `ForeignHold` and changes nothing — count, latch, leaked count, the recovery's own hold; the supervisor fail-stops serve (`ForeignQuiescenceHold`); the restart converges (D-UP-4, PD-1; R5-32's foreign-hold step) | `ForeignHoldRestoreChangesNothingThenFailStops` |
 | repair failure / failed post-repair audit count as attempts (UP-7) | `RepairFailureCountsAttemptThenRepairs`, `PostRepairAuditFailureCountsAttempt` |
+| the shared audit skips a component whose repair is in flight (decision 3) | `LaterComponentAuditRestoresWhileEarlierComponentIsMidRepair` |
 | spent budget fail-stops, restart converges (ADR-0124) | `SpentBudgetFailStopsAndRestartConverges` |
 | crash during a recovery | `CrashDuringRecoveryThenRestartRecovers` |
 | failed boot write of the shared table refuses boot, retry succeeds (ADR-0184) | `FailedBootTableWriteRefusesBootThenRetrySucceeds` |

@@ -2074,6 +2074,15 @@ expect = "holds"
 ci = true
 
 [[check]]
+name = "quiescence-run-ok-later-component-audit-restores-while-earlier-component-is-mid-repair"
+spec = "quiescence.qnt"
+main = "quiesce_conf"
+run = "LaterComponentAuditRestoresWhileEarlierComponentIsMidRepair"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
 name = "quiescence-run-live-spent-budget-fail-stops-and-restart-converges"
 spec = "quiescence.qnt"
 main = "quiesce_conf"

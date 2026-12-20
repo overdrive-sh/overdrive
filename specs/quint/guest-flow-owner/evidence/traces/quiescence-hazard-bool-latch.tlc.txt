@@ -21,7 +21,7 @@ State 1: <Initial predicate>
 /\ quiesce_bugBoolLatch_quiescence_latch = FALSE
 /\ quiesce_bugBoolLatch_quiescence_repLeft = 1
 
-State 2: <quiesce_bugBoolLatch_quiescence_Damage line 337, col 3 to line 373, col 53 of module quiesce_bugBoolLatch>
+State 2: <quiesce_bugBoolLatch_quiescence_Damage line 329, col 3 to line 365, col 53 of module quiesce_bugBoolLatch>
 /\ quiesce_bugBoolLatch_quiescence_rec = [C1 |-> "idle", C2 |-> "idle"]
 /\ quiesce_bugBoolLatch_quiescence_g = [ reopenEarly |-> FALSE,
   overlapped |-> FALSE,
@@ -44,7 +44,7 @@ State 2: <quiesce_bugBoolLatch_quiescence_Damage line 337, col 3 to line 373, co
 /\ quiesce_bugBoolLatch_quiescence_latch = FALSE
 /\ quiesce_bugBoolLatch_quiescence_repLeft = 1
 
-State 3: <quiesce_bugBoolLatch_quiescence_recStep line 1287, col 4 to line 1288, col 91 of module quiesce_bugBoolLatch>
+State 3: <quiesce_bugBoolLatch_quiescence_recStep line 1304, col 4 to line 1305, col 91 of module quiesce_bugBoolLatch>
 /\ quiesce_bugBoolLatch_quiescence_rec = [C1 |-> "held", C2 |-> "idle"]
 /\ quiesce_bugBoolLatch_quiescence_g = [ reopenEarly |-> FALSE,
   overlapped |-> FALSE,
@@ -67,7 +67,7 @@ State 3: <quiesce_bugBoolLatch_quiescence_recStep line 1287, col 4 to line 1288,
 /\ quiesce_bugBoolLatch_quiescence_latch = TRUE
 /\ quiesce_bugBoolLatch_quiescence_repLeft = 1
 
-State 4: <quiesce_bugBoolLatch_quiescence_RecRepair line 480, col 3 to line 525, col 53 of module quiesce_bugBoolLatch>
+State 4: <quiesce_bugBoolLatch_quiescence_RecRepair line 472, col 3 to line 517, col 53 of module quiesce_bugBoolLatch>
 /\ quiesce_bugBoolLatch_quiescence_rec = [C1 |-> "repaired", C2 |-> "idle"]
 /\ quiesce_bugBoolLatch_quiescence_g = [ reopenEarly |-> FALSE,
   overlapped |-> FALSE,
@@ -90,7 +90,7 @@ State 4: <quiesce_bugBoolLatch_quiescence_RecRepair line 480, col 3 to line 525,
 /\ quiesce_bugBoolLatch_quiescence_latch = TRUE
 /\ quiesce_bugBoolLatch_quiescence_repLeft = 1
 
-State 5: <quiesce_bugBoolLatch_quiescence_Damage line 337, col 3 to line 373, col 53 of module quiesce_bugBoolLatch>
+State 5: <quiesce_bugBoolLatch_quiescence_Damage line 329, col 3 to line 365, col 53 of module quiesce_bugBoolLatch>
 /\ quiesce_bugBoolLatch_quiescence_rec = [C1 |-> "repaired", C2 |-> "idle"]
 /\ quiesce_bugBoolLatch_quiescence_g = [ reopenEarly |-> FALSE,
   overlapped |-> FALSE,
@@ -113,7 +113,7 @@ State 5: <quiesce_bugBoolLatch_quiescence_Damage line 337, col 3 to line 373, co
 /\ quiesce_bugBoolLatch_quiescence_latch = TRUE
 /\ quiesce_bugBoolLatch_quiescence_repLeft = 1
 
-State 6: <quiesce_bugBoolLatch_quiescence_RecRestore line 1083, col 3 to line 1166, col 53 of module quiesce_bugBoolLatch>
+State 6: <quiesce_bugBoolLatch_quiescence_RecRestore line 1215, col 3 to line 1298, col 53 of module quiesce_bugBoolLatch>
 /\ quiesce_bugBoolLatch_quiescence_rec = [C1 |-> "idle", C2 |-> "idle"]
 /\ quiesce_bugBoolLatch_quiescence_g = [ reopenEarly |-> TRUE,
   overlapped |-> TRUE,
