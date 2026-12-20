@@ -229,8 +229,20 @@ test-group = 'host-kernel-shared'
 # These production-server simulations intentionally use the real host network
 # provisioner, so serialize them with the existing node-global kernel state
 # group; their in-process SimDriver does not provide a network-port override.
+#
+# The same holds for every other `overdrive-sim` test that boots the production
+# server: they probe the real `ovd-probe-scratch` LVM volume, so two of them in
+# parallel collide on it (the `vm_lifecycle_latency_283_spike` cases, the
+# `vm_reclamation::service_vm_boot_redrive` and `netns_density_boot_order`
+# library invariants, and the `netns_density_*` / `convergence_admission_stop`
+# integration and acceptance binaries). Per `.claude/rules/testing.md`
+# § "Node-global kernel state requires a catch-all nextest group", a filter
+# naming those tests goes stale when a new one lands, so the WHOLE package
+# joins the single-writer group, every binary and the library tests. This
+# serializes the package's pure tests too; that cost is preferred to an
+# unlisted fixture colliding with a sibling on the volume.
 [[profile.default.overrides]]
-filter = 'package(overdrive-sim) & binary(vm_lifecycle_latency_283_spike)'
+filter = 'package(overdrive-sim)'
 test-group = 'host-kernel-shared'
 
 # netns-density-295 recovery proof §3.2 (S-ND295-05D) fills one simulated node
@@ -239,7 +251,8 @@ test-group = 'host-kernel-shared'
 # quadratic in the cap, and the cap cannot be lowered without a production
 # change. The proof lives in the `overdrive-sim` integration binary; the filter
 # names the test so it survives the move. No kernel state (the sim-composed
-# worker binds nothing), so no test group; widened budget only.
+# worker binds nothing); the package-wide `host-kernel-shared` entry above
+# serializes it with its siblings, and this entry widens the budget only.
 # The body runs both default seeds (`186055177052160001`, `295032`), each on a
 # fresh node, so the budget covers two fills. One seed's fill ran 186.6 s on the
 # Lima VM in the phase-C run and about 280 s in the fix-pass run (G4-L06, both
