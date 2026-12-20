@@ -308,6 +308,94 @@ fn a_malformed_schedule_is_a_parse_error_that_names_its_path() {
     }
 }
 
+/// Asserts that `ScheduleFile::read` of `path` is a `Parse` error carrying `path`.
+fn assert_parse_error_naming(path: &std::path::Path, what: &str) {
+    let error = ScheduleFile::read(path).expect_err(what);
+    assert!(
+        matches!(&error, ScheduleFileError::Parse { path: carried, .. } if carried == path),
+        "{what}: a malformed file is a Parse error carrying its path; got {error:?}"
+    );
+}
+
+/// Contract: no scenario's file reads leniently. For every scenario in the catalogue (the cluster
+/// file and every timeline file, each with its own row enum and draws type) an unknown key at the
+/// top of the file, on a row or in `[draws]`, and a key missing from the file, a row or `[draws]`,
+/// is a `ScheduleFileError::Parse` carrying the path. Fault stimulus: one mutation of an
+/// otherwise valid plan, which is shown to parse first. Oracle: `ScheduleFile::read`.
+/// `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn every_scenarios_schedule_refuses_unknown_and_missing_keys() {
+    let cases: [(&str, Mutation); 6] = [
+        ("an unknown key at the top of the file", |t| {
+            t.insert("surprise".into(), "1".into());
+        }),
+        ("an unknown key on a row", |t| {
+            row_zero(t).insert("surprise".into(), 1.into());
+        }),
+        ("an unknown key in [draws]", |t| {
+            draws_of(t).insert("surprise".into(), "1".into());
+        }),
+        ("a missing key at the top of the file", |t| {
+            t.remove("git_sha");
+        }),
+        ("a missing key on a row", |t| {
+            row_zero(t).remove("at_ms");
+        }),
+        ("a missing key in [draws]", |t| {
+            draws_of(t).remove("runtime_rng_seed");
+        }),
+    ];
+
+    let dir = scratch();
+    for name in timeline_scenarios() {
+        for (what, mutate) in cases {
+            let (path, mut table) = planned_table(dir.path(), 7, scenario(name));
+            assert!(ScheduleFile::read(&path).is_ok(), "{name}: the unmodified plan must parse");
+
+            mutate(&mut table);
+            write_table(&path, &table);
+
+            assert_parse_error_naming(&path, &format!("{name}: {what}"));
+        }
+    }
+}
+
+/// Contract: a seed is a decimal `u64` string. A negative number, a decimal above `u64::MAX`, an
+/// empty string and a TOML integer in place of the string are each a `ScheduleFileError::Parse`
+/// carrying the path, for the seed and for a `[draws]` seed alike, in the cluster file and in a
+/// timeline file. Oracle: `ScheduleFile::read`. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn a_seed_that_is_not_a_decimal_u64_string_is_a_parse_error_that_names_its_path() {
+    let bad_seeds: [(&str, toml::Value); 4] = [
+        ("a negative seed", "-1".into()),
+        ("a seed above u64::MAX", "18446744073709551616".into()),
+        ("an empty seed", "".into()),
+        ("a seed written as a TOML integer", 42.into()),
+    ];
+
+    let dir = scratch();
+    for name in [CLUSTER_SCENARIO, "volume-single-writer"] {
+        for (what, bad) in &bad_seeds {
+            for place in ["seed", "entropy_seed"] {
+                let (path, mut table) = planned_table(dir.path(), 7, scenario(name));
+                assert!(
+                    ScheduleFile::read(&path).is_ok(),
+                    "{name}: the unmodified plan must parse"
+                );
+
+                if place == "seed" {
+                    table.insert("seed".into(), bad.clone());
+                } else {
+                    draws_of(&mut table).insert("entropy_seed".into(), bad.clone());
+                }
+                write_table(&path, &table);
+
+                assert_parse_error_naming(&path, &format!("{name}: {what} as {place}"));
+            }
+        }
+    }
+}
+
 /// Contract: a file that is not TOML is `ScheduleFileError::Parse` and an absent file is
 /// `ScheduleFileError::Io`; each carries the path. Oracle: the variants and their paths. `CONTRACT_SHAPE`:
 /// pure-function.
