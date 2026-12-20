@@ -1025,23 +1025,21 @@ fn vmm_end_reason(end: &EndObservation) -> TransitionReason {
         |vmm_signal| TransitionReason::VmGuestExitUnreported { vmm_exit_code: None, vmm_signal };
     match end {
         EndObservation::NotObserved => unreported(None),
-        EndObservation::Exited(ObservedExit { kind, oom }) => {
-            match (kind, oom.filter(|facts| facts.oom_kill_count > 0)) {
-                (ExitKind::Crashed { .. }, Some(facts)) => TransitionReason::VmOutOfMemory {
-                    limit_bytes: facts.limit_bytes,
-                    oom_kill_count: facts.oom_kill_count,
-                },
-                (ExitKind::CleanExit, _) => {
-                    TransitionReason::VmGuestExitedBeforeCommand { guest_exit_code: 0 }
-                }
-                (ExitKind::Crashed { exit_code: Some(code), .. }, None) => {
-                    TransitionReason::VmGuestExitedBeforeCommand { guest_exit_code: *code }
-                }
-                (ExitKind::Crashed { exit_code: None, signal }, None) => {
-                    unreported(signal.map(|raw| u8::try_from(raw).unwrap_or(u8::MAX)))
-                }
+        EndObservation::Exited(ObservedExit { kind, oom }) => match (kind, oom) {
+            (ExitKind::Crashed { .. }, Some(facts)) => TransitionReason::VmOutOfMemory {
+                limit_bytes: facts.limit_bytes,
+                oom_kill_count: facts.oom_kill_count,
+            },
+            (ExitKind::CleanExit, _) => {
+                TransitionReason::VmGuestExitedBeforeCommand { guest_exit_code: 0 }
             }
-        }
+            (ExitKind::Crashed { exit_code: Some(code), .. }, None) => {
+                TransitionReason::VmGuestExitedBeforeCommand { guest_exit_code: *code }
+            }
+            (ExitKind::Crashed { exit_code: None, signal }, None) => {
+                unreported(signal.map(|raw| u8::try_from(raw).unwrap_or(u8::MAX)))
+            }
+        },
     }
 }
 
