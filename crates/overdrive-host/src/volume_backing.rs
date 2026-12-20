@@ -205,16 +205,6 @@ fn logical_volume_states(report: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// Sets the shutdown flag the blocking zero pass reads between ranges when the backing is dropped.
-#[derive(Debug)]
-struct StopOnDrop(Arc<AtomicBool>);
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
-}
-
 /// How the blocking zero pass ended without zeroing the whole device.
 enum ZeroStopped {
     /// Another opener holds the exclusive claim; nothing was zeroed.
@@ -267,18 +257,19 @@ fn zero_device(node: &Path, stopping: &AtomicBool) -> Result<(), ZeroStopped> {
 pub struct LvmVolumeBacking {
     tool: LvmTool,
     stopping: Arc<AtomicBool>,
-    _stop_on_drop: StopOnDrop,
+}
+
+/// Dropping the backing sets the shutdown flag the blocking zero pass reads between ranges.
+impl Drop for LvmVolumeBacking {
+    fn drop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+    }
 }
 
 impl LvmVolumeBacking {
     /// A backing over the pool on `partition`, the node the label discovery found.
     pub(crate) fn new(partition: &Path) -> Self {
-        let stopping = Arc::new(AtomicBool::new(false));
-        Self {
-            tool: LvmTool::over(partition),
-            _stop_on_drop: StopOnDrop(Arc::clone(&stopping)),
-            stopping,
-        }
+        Self { tool: LvmTool::over(partition), stopping: Arc::new(AtomicBool::new(false)) }
     }
 
     /// Runs one `lvm` command inside the `ensure` deadline (see [`run_until`]).
