@@ -2322,11 +2322,30 @@ const fn paced_correlation(action: &Action) -> Option<&CorrelationKey> {
     }
 }
 
+/// The teardown retry schedule: the wait before the next emission of a paced
+/// teardown action, indexed by the emissions so far. Attempts beyond the last
+/// entry hold the last entry. Policy only: nothing here is persisted.
+const TEARDOWN_BACKOFF_SCHEDULE: [Duration; 6] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
+/// The wait before the next emission of a paced teardown action after
+/// `attempts` emissions. `attempts` 0 maps to the first entry.
+fn teardown_backoff(attempts: u32) -> Duration {
+    let index = usize::try_from(attempts.saturating_sub(1)).unwrap_or(usize::MAX);
+    TEARDOWN_BACKOFF_SCHEDULE[index.min(TEARDOWN_BACKOFF_SCHEDULE.len() - 1)]
+}
+
 /// The instant a paced action may next be emitted, recomputed from the persisted
-/// inputs and the live backoff policy; `None` when it was never emitted.
+/// inputs and the live teardown schedule; `None` when it was never emitted.
 fn paced_retry_deadline(view: &WorkloadLifecycleView, key: &CorrelationKey) -> Option<UnixInstant> {
     let emission = view.paced_emissions.get(key)?;
-    Some(emission.last_attempt_at + backoff_for_attempt(emission.attempts))
+    Some(emission.last_attempt_at + teardown_backoff(emission.attempts))
 }
 
 /// Hold back each paced action whose retry deadline has not passed and record
@@ -2511,7 +2530,7 @@ pub fn allocation_spec_for_live_intent(
 
 /// What the retry pacing remembers of one paced action: how often it went out
 /// and when it last did. The retry deadline is
-/// `last_attempt_at + backoff_for_attempt(attempts)`, recomputed every tick.
+/// `last_attempt_at + teardown_backoff(attempts)`, recomputed every tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PacedEmission {
     /// Emissions so far.
