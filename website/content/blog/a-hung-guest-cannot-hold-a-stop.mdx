@@ -1,0 +1,135 @@
+---
+title: A hung guest cannot hold a stop
+description: Why Overdrive's guest-network activation wait ends on an event or a deadline instead of retrying forever, and why we read the VMM's end from the driver instead of from its status.
+date: 2026-12-18
+author: The Overdrive team
+summary: A guest that never opened its control session held a worker forever and stalled stop and node shutdown. We replaced the retry loop with an event-driven wait that ends on readiness, supersession, the VMM's exit or a 30 second deadline.
+---
+
+A microVM workload reaches `Running` before its network forwarding is active.
+The node then activates forwarding for the guest, and only after that releases the
+guest's application command. Activation needs the guest to have opened its control
+session to the node, and it needs node forwarding to be out of quiescence, the
+short pause the node puts forwarding in while it changes shared state. The
+guest-flow owner, the component that tracks both, answers an early `activate` call
+with a refusal rather than waiting.
+
+Our action shim, the code that carries out lifecycle decisions, answered each
+refusal by yielding and calling `activate` again. Nothing bounded the loop. A guest
+that never opened its session kept the loop running forever. A quiescence that
+never lifted did the same. The loop ran inside the allocation's lane, the
+per-allocation queue that runs its lifecycle work one step at a time, so
+`workload stop` and node shutdown queued behind it and never ran.
+
+## Four things end the wait
+
+The wait has four legitimate ends, and the loop read none of them.
+
+- The owner can now activate. This is the wait's purpose.
+- A stop, a restart or node shutdown supersedes the launch. The lane raises a
+  supersession signal when that happens.
+- The VMM ends. A guest that crashed during boot will never open a session.
+- A deadline passes. A guest that stays up and silent needs a backstop.
+
+We chose to wait on all four at once. After the owner refuses, the shim parks in
+one `select!` over the supersession signal, the driver's report that the VMM
+ended, a deadline fixed once at the attempt's start, and an owner method that
+resolves when activation would no longer be refused. When several are true at the
+same instant, supersession wins, then the VMM end, then the deadline, then
+readiness. The deadline is the 30 second VM boot deadline, one constant shared by
+the driver and the shim.
+
+## What each outcome looks like
+
+Supersession withdraws the launch. The allocation is genuinely `Running`, so we
+still publish its `Running` event to live subscribers before the queued stop runs.
+Without that, a subscriber would see `Terminated` arrive from a state it never saw.
+On a restart, the withdrawn successor still triggers cleanup of its predecessor.
+Before this change a superseded successor skipped it. When the node is
+shutting down its guest networking, it refuses to release the guest's command.
+The attempt then ends with no failure row, abandons the successor to the
+shutdown, and publishes nothing.
+
+A VMM exit or a deadline fails the launch. The allocation's `Failed` row carries
+the stage `guest_network_activate`, and its detail says which cause ended the
+attempt. A deadline names whether the control session never opened or quiescence
+never lifted. The restart budget still applies, so a guest that fails activation on
+every launch ends in the backoff-exhausted terminal after five restarts.
+
+## Alternatives that lost
+
+**A bounded poll.** Keep the retry loop and end it on supersession or a deadline.
+This is the smallest change. We rejected it for three reasons. It keeps a poll where
+the owner has events. It burns CPU for the whole 30 seconds of a hung guest. And it
+cannot end early on a VMM exit, so a dead VM is found only at the deadline.
+
+**An event-driven wait with no deadline.** This ends on readiness, supersession and
+the VMM's exit, and nothing else. We rejected it because a guest that stays up and
+never opens its session parks the attempt forever. The model we checked has a
+variant of the design with the deadline removed, and the checker finds that
+counterexample.
+
+**A deadline with no VMM-end read.** A VMM that exits during the wait would hold
+the lane for the full 30 seconds. The model's run for that case requires the exit
+to end the attempt.
+
+**Reading `status()` for the VMM's end.** This looks free, since the driver already
+reports status. It fails. The VM driver holds its exit event at a gate until the
+shim reports activation succeeded, so the exit observer sees nothing during the
+wait, and `status()` answers `Running` for a VMM that has already ended. We added
+a driver method, `await_end_observed`, that resolves when the driver's exit watcher
+sees the end, independent of that gate. It does not release the gate, because
+releasing it early would write the activation beacon to a dead VM and break the
+order that the guest's command runs only after activation.
+
+**Making the end read a default trait method.** A default would have to be
+something, and the only safe default never resolves. A driver that forgot to
+implement it would silently turn the bounded wait back into an unbounded one. We
+made `await_end_observed` a required method with no default, as we did for the hooks
+that report a superseded launch.
+
+## What the design costs
+
+The required method is a cost. Every implementer of the `Driver` trait now takes a
+position on it, and there are 36 in the tree: one production driver, eight in the
+simulation crate, and 27 test and model-check doubles in the control plane.
+A default would have saved that edit and hidden the failure the method exists to
+prevent.
+
+The owner's wake is node-wide. One notifier wakes every parked activation on any
+session change, and each woken waiter takes the owner's state lock to reclassify
+its own guest. A burst of W concurrent launches costs on the order of W squared
+lock acquisitions. Issue
+[#421](https://github.com/overdrive-sh/overdrive/issues/421) tracks waking per
+guest. We have not benchmarked a burst, so we cannot say at what W the cost
+matters.
+
+The deadline is a fixed 30 seconds with no configuration. A guest that legitimately
+needs longer to open its session fails the launch. Issue
+[#416](https://github.com/overdrive-sh/overdrive/issues/416) tracks deriving it from
+the workload.
+
+## What the delivered work shows
+
+We checked the attempt as a Quint model, an executable specification that explores
+every ordering of its actions against stated properties. The model's progress
+property says every activation attempt ends. Its named runs cover the session
+already live, a guest that never opens its session, quiescence that never lifts,
+the session opening within the bound, and supersession. The variant without a
+deadline fails the progress property, which shows the deadline carries weight.
+
+We then replayed the model's traces against the production `activate_guest_network`
+function. The replay found a difference. The model treated the owner's refusal and
+the first check of the wait as two steps. Production does both in one step, so an
+attempt whose launch was already superseded ends in the same step as the refusal. We
+changed the model to describe one step and replayed again.
+
+Acceptance tests drive each end through the shim with simulated components. One
+integration test boots `serve` and deploys a VM workload whose simulated guest never
+opens its session. It stops the workload and requires `Terminated` within 15
+seconds, half the deadline, which only supersession can meet. A second shuts the node
+down under the same conditions with the same bound. A third test, against a real
+VMM, checks that the driver's end read resolves while the exit gate stays closed.
+
+We have not measured a burst of concurrent launches, and no test exercises a guest
+that needs more than 30 seconds. Both are open.

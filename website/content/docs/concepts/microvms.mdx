@@ -115,6 +115,14 @@ delivery to a VM backend is tracked in
 [#310](https://github.com/overdrive-sh/overdrive/issues/310). See
 [guest networking](/docs/concepts/guest-networking).
 
+## A hung guest cannot hold a stop
+
+After the allocation reaches `Running`, the node waits for the guest to open its
+network control session before it releases the application command. That wait
+ends on readiness, a stop, a restart, node shutdown, the VMM ending, or a 30
+second deadline. See
+[forwarding activation](/docs/concepts/guest-networking#forwarding-activation-waits-for-the-guest-and-the-wait-has-an-end).
+
 ## Running VMs inside a guest
 
 A guest has no hardware virtualization by default. A workload that must run its own VMs opts in with `nested_virtualization = true` in `[vm]`, on a node that declares it offers nesting. See [nested virtualization](/docs/concepts/nested-virtualization).

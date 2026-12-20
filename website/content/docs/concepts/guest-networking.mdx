@@ -277,6 +277,70 @@ node side.
   [#308: IPv6 over the guest transport](https://github.com/overdrive-sh/overdrive/issues/308)
   tracks it. The check does not cover AAAA records.
 
+## Forwarding activation waits for the guest, and the wait has an end
+
+A VM allocation reaches `Running` before its forwarding is active. The node then
+activates forwarding for the guest's address, and only after that releases the
+guest's application command. Activation needs two things: the guest has opened its
+control session to the node, and node forwarding is not quiesced. Until both hold,
+the guest-flow owner refuses, and the node waits for the owner to report that
+activation can proceed. It does not poll.
+
+One activation attempt ends on the first of four events:
+
+| Event | What happens |
+|---|---|
+| The owner reports activation can proceed | Forwarding activates and the guest's command is released. |
+| A stop, a restart or a node shutdown supersedes the launch | The attempt is withdrawn. The allocation stays `Running` until the stop takes effect, and live subscribers still see the `Running` event. On a restart, the predecessor allocation is cleaned up. |
+| The VMM ends | The launch fails at once. |
+| The 30 second activation deadline passes | The launch fails, and the cause says whether the guest's control session never opened or quiescence never lifted. |
+
+When two events are true at the same moment, supersession wins, then the VMM end,
+then the deadline, then readiness. A stop therefore takes effect at once, well before the deadline, even
+while a hung guest never opens its session.
+
+### What a failed attempt looks like
+
+A failed attempt stops the VM, tears down the allocation's guest network, and
+writes a `Failed` row. When cleanup succeeds, an attempt that hit its deadline
+carries the stage `guest_network_activate`, and the reason reads
+`workload netns provision failed (guest_network_activate): ` followed by one of
+these details:
+
+- `guest network activation of <alloc> timed out waiting for the guest's control session; the launch failed and EXEC was not released`
+- `guest network activation of <alloc> timed out waiting for forwarding quiescence to lift; the launch failed and EXEC was not released`
+
+An attempt whose VMM ended records the VMM's exit facts as the row's reason.
+The driver classifies the exit and reads the cgroup's out-of-memory count,
+bounded at one second, before it reports the end. The row then carries one of
+these reasons:
+
+- `VM out of memory (limit <n>b, oom_kill_count <n>)` when the kernel
+  OOM-killed the VMM.
+- `VM hypervisor exited without a guest exit report (exit None, signal <s>)`
+  when the guest never reported an exit. This is the normal case, because no
+  workload has run yet. The signal is the one that ended the VMM, if any.
+- `VM guest reported an exit (status <n>) before its command was released` if a
+  guest sends an exit report before the command is released.
+
+The row's detail still names the activation: `guest network activation of
+<alloc> ended because its VMM ended (<facts>); the launch failed and EXEC was
+not released`.
+
+A Job that fails this way finalises `Failed` with no exit code, since no
+command ran. A Service with a startup probe that is OOM-killed during activation
+ends `ServiceFailed` with an early exit, the same as an OOM kill after
+activation.
+
+If cleanup itself fails, the `Failed` row carries an unclassified driver start
+failure instead of that stage. Its detail begins `primary activation refusal:`
+with one of the causes above, followed by `mTLS partial teardown:` and
+`structural network teardown:` for whichever cleanup step failed.
+
+A failed allocation falls under the same restart budget as any other failure. A
+guest that fails activation on every launch is restarted five times, and the
+workload then ends in the backoff-exhausted terminal state.
+
 ## Supported traffic and current limits
 
 - **TCP and mesh identity.** Guest flows reach host resolution and mTLS
@@ -295,6 +359,21 @@ node side.
 - **CID generation recovery has an open crash window.** Replacement generation
   state can be lost across a `serve` crash; see
   [the recovery issue](https://github.com/overdrive-sh/overdrive/issues/325).
+- **The activation deadline is fixed at 30 seconds.** It is the same constant as
+  the VM boot deadline, and neither a workload spec nor a node setting changes
+  it. A guest that takes longer to open its control session fails the launch.
+  Issue
+  [#416: the VM boot and guest-network activation deadline is fixed](https://github.com/overdrive-sh/overdrive/issues/416)
+  tracks lifting this.
+- **A VM crash records no stderr tail.** This holds for every VM crash,
+  including one during activation. Issue
+  [#422](https://github.com/overdrive-sh/overdrive/issues/422) tracks it.
+- **One wake serves every waiting activation.** A change to any guest's control
+  session wakes every allocation waiting to activate, and each re-checks its own
+  guest. Issue
+  [#421: the activation wake is node-wide](https://github.com/overdrive-sh/overdrive/issues/421)
+  tracks waking per guest. A burst of concurrent launches has not been
+  benchmarked.
 - **No measured density or startup promise.** Native 64-VM tests establish
   correctness, address uniqueness, traffic outcomes, refusal, and cleanup.
   [Performance measurements](https://github.com/overdrive-sh/overdrive/issues/326)
