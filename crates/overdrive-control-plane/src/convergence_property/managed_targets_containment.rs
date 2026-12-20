@@ -282,9 +282,8 @@ fn svid_lifecycle_enumeration_returns_an_error_when_allocation_rows_cannot_be_re
     });
 }
 
-/// D-21, as pinned by the release of a deleted Service's addresses: the hydrator manages a
-/// Service that has a workload intent, or a `service_backends` row while a listener fact is
-/// held for it. A row whose listener fact is gone (rows are never deleted) is not managed:
+/// The hydrator manages a Service that has a workload intent, or a `service_backends` row
+/// while a listener fact is held for it. A row whose listener fact is gone (rows are never deleted) is not managed:
 /// without the fact the hydrator cannot project the frontend, so nothing remains to converge.
 #[cfg(test)]
 #[test]

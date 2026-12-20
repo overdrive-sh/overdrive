@@ -740,7 +740,3 @@ async fn convergence_tick_retains_vip_on_stopped_but_declared_service() {
         drop(guard);
     }
 }
-
-// NOTE:
-// The release on deletion is the teardown planner's `ReleasingAddresses` stage;
-// the workload_deletion lane covers it.

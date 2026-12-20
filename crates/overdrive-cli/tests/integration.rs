@@ -54,9 +54,12 @@ mod integration {
     // service-allocation-readiness-and-ending D10 item 7 (S-36) — the streaming submit
     // lane's total request timeout is the server deadline plus 30 s.
     mod deploy_stream_request_timeout;
+
+    // workload-deletion DD-9: how the delete stream ends (still-deleting vs deleted vs error).
     mod http_client;
     mod post_http_invalid_workload_id;
     mod walking_skeleton;
+    mod workload_delete_stream_end;
 
     // Slice 02 step 02-04 — Tier 3 streaming submit:
     //   * S-WS-01 (happy path: real `/bin/sleep` → Succeeded → exit 0)

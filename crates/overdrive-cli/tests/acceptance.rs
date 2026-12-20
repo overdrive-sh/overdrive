@@ -31,6 +31,7 @@ mod acceptance {
     // workload-deletion: argv surface of `overdrive workload delete`.
     mod render_workload_submit;
     mod workload_delete_cli_surface;
+    mod workload_delete_render;
 
     // Legacy `streaming_submit_cli_render` (Failed-block render
     // against deleted `TerminalReason`) and

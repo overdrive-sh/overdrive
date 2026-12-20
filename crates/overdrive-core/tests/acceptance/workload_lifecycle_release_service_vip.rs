@@ -1,22 +1,16 @@
 //! `WorkloadLifecycle::reconcile` **retains** a Service-kind workload's VIP
 //! across a transient stop while the workload stays declared.
 //!
-//! Per ADR-0049 (amendment 2026-06-28 — **withhold-not-release**): the
-//! `ServiceVipAllocator` holds a content-addressed memo keyed by
-//! `spec_digest`. The VIP is an identity bound to the *declared*
-//! workload, released ONLY on intent withdrawal (`desired.job.is_none()`)
-//! — symmetric with the dial-by-name frontend `F` (ADR-0072
-//! `FrontendAddrAllocator::release` = deletion-only). A
-//! stopped-or-crashed-but-still-declared Service (`desired.job.is_some()`)
-//! RETAINS its VIP. This SUPERSEDES the prior release-on-terminal trigger
-//! (§ 6 / amendment 2026-05-15) that fired on any terminal alloc; #251
-//! (RCA: `docs/analysis/rca-251-withhold-on-stop.md`) is the defect that
-//! motivated the reversal — releasing on stop nulled the bridge's
-//! name-retraction input and the stopped name resolved forever.
+//! The `ServiceVipAllocator` holds a content-addressed memo keyed by
+//! `spec_digest`. The VIP is an identity bound to the declared workload: a
+//! stopped-or-crashed Service that is still declared keeps it, symmetric with
+//! the dial-by-name frontend `F`. Releasing it is the `ReleasingAddresses`
+//! stage of the Deleting teardown, not a reaction to a terminal allocation (a
+//! release on stop evicted the VIP memo mid-stop and left the stopped name
+//! resolving for ever; RCA: `docs/analysis/rca-251-withhold-on-stop.md`).
 //!
-//! Per-layer scope: this step exercises the reconciler's emission
-//! contract only. It does NOT instantiate an action shim or an
-//! allocator.
+//! Per-layer scope: this exercises the reconciler's emission contract only. It
+//! does NOT instantiate an action shim or an allocator.
 
 #![allow(clippy::expect_used)]
 #![allow(clippy::doc_markdown)]
@@ -133,20 +127,12 @@ fn fake_spec_digest() -> ContentHash {
     ContentHash::of(b"service-vip-03-01-fixture-digest")
 }
 
-/// Build a Service `(desired, actual)` pair whose only observed
-/// allocation is terminal.
-///
-/// `declared` selects the intent-presence axis the new
-/// withhold-not-release gate keys on:
-/// - `declared == true`  → `desired.job = Some(_)` (intent retained; a
-///   stop retains the spec key, so `desired_to_stop` is also true). The
-///   VIP MUST be retained.
-/// - `declared == false` → `desired.job = None` (intent withdrawn /
-///   logical deletion). The VIP MUST be released.
+/// Build the `(desired, actual)` pair of a declared Service (`desired.job` is
+/// present, and a stop intent retains the spec key, so `desired_to_stop` is set)
+/// whose only observed allocation is terminal.
 fn service_state_with_terminal_alloc(
     workload_id: &str,
     spec_digest: Option<ContentHash>,
-    declared: bool,
 ) -> (WorkloadLifecycleState, WorkloadLifecycleState) {
     let nodes = one_node_map("local");
     let mut allocations = BTreeMap::new();
@@ -158,10 +144,10 @@ fn service_state_with_terminal_alloc(
     let desired = WorkloadLifecycleState {
         current_startup_probe: None,
         workload_id: jid(workload_id),
-        job: if declared { Some(make_job(workload_id)) } else { None },
+        job: Some(make_job(workload_id)),
         // A stop intent retains the spec key, so a declared-but-stopped
         // Service carries both desired_to_stop AND desired.job.is_some().
-        desired_to_stop: declared,
+        desired_to_stop: true,
         generation: 0,
         nodes: nodes.clone(),
         allocations: BTreeMap::new(),
@@ -197,23 +183,17 @@ fn service_state_with_terminal_alloc(
 }
 
 // -------------------------------------------------------------------
-// Withhold-not-release (ADR-0049 amendment 2026-06-28) — scenarios
+// A declared Service retains its VIP across a stop
 // -------------------------------------------------------------------
 
-/// WITHHOLD (#251 regression — RED on the old release-on-terminal gate):
-/// a Service whose intent is STILL DECLARED (`desired.job.is_some()`)
-/// but whose alloc reached a terminal stop MUST NOT emit
-/// `Action::ReleaseServiceVip`. The VIP is an identity retained across
-/// the stopped-but-declared window, symmetric with the frontend `F`.
-///
-/// On the superseded gate this emitted a release (which evicted the VIP
-/// memo mid-stop and broke the bridge's name-retraction → #251). On the
-/// new deletion gate it emits nothing and the View is unchanged.
+/// A Service whose intent is still declared (`desired.job.is_some()`) but whose
+/// allocation reached a terminal stop MUST NOT emit `Action::ReleaseServiceVip`:
+/// the VIP is an identity retained across the stopped-but-declared window,
+/// symmetric with the frontend `F`.
 #[test]
 fn declared_service_with_terminal_alloc_retains_vip() {
     let digest = fake_spec_digest();
-    let (desired, actual) =
-        service_state_with_terminal_alloc("payments", Some(digest), /* declared */ true);
+    let (desired, actual) = service_state_with_terminal_alloc("payments", Some(digest));
     let view = WorkloadLifecycleView::default();
     let tick = fresh_tick(Instant::now(), UnixInstant::from_unix_duration(Duration::from_secs(0)));
 
@@ -225,6 +205,6 @@ fn declared_service_with_terminal_alloc_retains_vip() {
     assert_eq!(
         release_count, 0,
         "a still-declared Service (desired.job.is_some()) with a terminal alloc MUST \
-         retain its VIP — release is deletion-only per ADR-0049 (2026-06-28); got {actions:?}",
+         retain its VIP — release is the Deleting teardown's ReleasingAddresses stage; got {actions:?}",
     );
 }

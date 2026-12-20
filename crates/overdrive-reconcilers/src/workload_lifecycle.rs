@@ -4913,3 +4913,47 @@ mod teardown_planner_properties {
         AllocStatusRow { state, ..source.clone() }
     }
 }
+
+#[cfg(test)]
+mod teardown_backoff_properties {
+    //! The wait between emissions of a paced teardown action, as a function of
+    //! the emissions so far (`teardown_backoff`; DD-6, DD-7 pacing). Pure.
+
+    use std::time::Duration;
+
+    use proptest::prelude::*;
+
+    use super::teardown_backoff;
+
+    #[test]
+    fn the_first_wait_is_one_second_and_zero_attempts_wait_the_same() {
+        assert_eq!(teardown_backoff(1), Duration::from_secs(1));
+        assert_eq!(teardown_backoff(0), teardown_backoff(1));
+    }
+
+    #[test]
+    fn the_schedule_reads_one_two_five_ten_thirty_sixty_seconds() {
+        let waits: Vec<u64> =
+            (1..=6).map(|attempts| teardown_backoff(attempts).as_secs()).collect();
+        assert_eq!(waits, vec![1, 2, 5, 10, 30, 60]);
+    }
+
+    proptest! {
+        /// More emissions never wait less.
+        #[test]
+        fn the_wait_never_shrinks_as_attempts_grow(attempts in 0_u32..u32::MAX) {
+            prop_assert!(teardown_backoff(attempts) <= teardown_backoff(attempts + 1));
+        }
+
+        /// There is no attempt cap, and the wait is capped at a minute: any
+        /// number of emissions, however large, waits at most 60 s, and from
+        /// the last entry on it waits exactly 60 s.
+        #[test]
+        fn the_wait_is_capped_at_sixty_seconds_for_any_attempts(attempts in any::<u32>()) {
+            prop_assert!(teardown_backoff(attempts) <= Duration::from_secs(60));
+            if attempts >= 6 {
+                prop_assert_eq!(teardown_backoff(attempts), Duration::from_secs(60));
+            }
+        }
+    }
+}

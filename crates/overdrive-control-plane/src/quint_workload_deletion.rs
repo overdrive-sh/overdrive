@@ -25,7 +25,7 @@
 //! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the `VmDriver`'s `start` held before its ensure and released / its parked `Vmm::create` released and the VMM's claim taken / the guest's READY through `SimBeaconIo` |
 //! | `WlEnd(a)` | the convergence loop (stop dispatch, exit observer), advanced until the Running row reads `Terminated` or `Failed`; the model ends the allocation in one step, and production keeps the row Running while the driver stops it, then writes the terminal row |
 //! | `ServiceSync` / `HydratorProgram` / `HydratorPurge` | the convergence loop, advanced until the backend rows / the dataplane port change; the backend row write (`GatedObs`) and the dataplane `update_service` (`GatedDataplane`) are each held until the ticks of the step that owns them |
-//! | `TickEvict` / `TickRelF` / `TickRelVip` / `TickRelVipFail` | the convergence loop, advanced until `F` (`FrontendAddrView`) / the allocator's persisted entries change; the failing write is `ScriptedStore::fail_allocator_deletes` at the intent-store port |
+//! | `TickRelFrontend` / `TickRelVip` / `TickRelVipFail` | the convergence loop, advanced until the listener facts and `F` (`FrontendAddrView`) are gone / the allocator's persisted entries change; the failing write is `ScriptedStore::fail_allocator_deletes` at the intent-store port |
 //! | `ReclaimBegin` .. `ReclaimRemove`, `LvKill` | the convergence loop (`ReclaimWorkloadVolume` through the pool): each step checks its guard in production first (a guard production does not show is `not enabled`, never a silent pass). The Sim's step gate (`SimVolumeBacking::step_reclaim`, user-approved test support, 2026-12-07) parks the one `reclaim` call after each phase: `ReclaimBegin` advances injected ticks until the planner's reclaim is parked after `Begun`, and each later step releases exactly one phase (`release_reclaim_phase`) and waits for the park after the next phase (`ReclaimClaim` → `Claimed`, `ReclaimZero` → `Zeroed`, `ReclaimRelease` → `Released`), then checks the claim the spec names; `ReclaimHeld` releases from `Begun` and the call ends `Err(Held)`; `ReclaimRemove` releases from `Released` and waits for the report to read absent; `LvKill` arms `SimVolumeBacking::fail_next_command` and releases from `Released`, so the removal fails and the volume is left present and inactive |
 //! | `TickComplete` | the convergence loop, advanced (at least one tick) until the head reads `Deleted` |
 //! | `GuestWrite` | no owner port (a guest fact, model-only variable `dirty`); the handler checks the action guard against the claim arbiter and fails `not enabled: GuestWrite` when the claim is not held, so the step is never a silent pass |
@@ -227,6 +227,11 @@ enum StepError {
     Unsettled(String),
     #[error("{0} has no pre-image in the model (the bijection is fixed by the driver)")]
     NoPreImage(String),
+    /// The spec enables the action, and production has already done what the action does (an
+    /// event-woken evaluation ran between the step that left it enabled and this one). That is a
+    /// divergence of the compared state, reported in the words the per-step comparison uses.
+    #[error("State invariant failed: {0}")]
+    Diverged(String),
     #[error("a production call failed: {0}")]
     Production(String),
     #[error("ITF: {0}")]
@@ -1996,28 +2001,33 @@ impl WdDriver {
         )
     }
 
-    fn tick_evict(&self) -> Res {
+    fn tick_rel_frontend(&self) -> Res {
         self.advance(
-            "TickEvict",
-            (|d: &Self| d.facts_held(), "no listener fact is held"),
-            (|d: &Self| !d.facts_held(), "the listener facts are evicted"),
+            "TickRelFrontend",
+            (
+                |d: &Self| d.facts_held() || d.frontend_held(),
+                "neither a listener fact nor the frontend address is held",
+            ),
+            (
+                |d: &Self| !d.facts_held() && !d.frontend_held(),
+                "the listener facts are removed and the frontend address is released",
+            ),
         )
-    }
-
-    fn tick_rel_f(&self) -> Res {
-        self.advance(
-            "TickRelF",
-            (|d: &Self| d.frontend_held(), "the frontend address is not held"),
-            (|d: &Self| !d.frontend_held(), "the frontend address is released"),
-        )
+        .map_err(|error| match error {
+            // The spec leaves this step enabled and production has already released both.
+            StepError::NotEnabled { why, .. } => {
+                StepError::Diverged(format!("TickRelFrontend: {why}"))
+            }
+            other => other,
+        })
     }
 
     fn tick_rel_vip(&self) -> Res {
         self.advance(
             "TickRelVip",
             (
-                |d: &Self| d.vip_held() && !d.facts_held(),
-                "the allocator does not hold the VIP, or a listener fact is still held (the VIP is released last)",
+                |d: &Self| d.vip_held() && !d.facts_held() && !d.frontend_held(),
+                "the allocator does not hold the VIP, or a listener fact or the frontend address is still held (the VIP is released last)",
             ),
             (|d: &Self| d.declared_vip_is_free(), "the allocator reports the VIP free"),
         )
@@ -2173,10 +2183,10 @@ impl WdDriver {
 
     fn tick_rel_vip_fail(&self) -> Res {
         let process = self.process("TickRelVipFail")?;
-        if !self.vip_held() || self.facts_held() {
+        if !self.vip_held() || self.facts_held() || self.frontend_held() {
             return Err(not_enabled(
                 "TickRelVipFail",
-                "the allocator does not hold the VIP, or a listener fact is still held (the VIP is released last)",
+                "the allocator does not hold the VIP, or a listener fact or the frontend address is still held (the VIP is released last)",
             ));
         }
         let intent = Arc::clone(&process.intent);
@@ -2309,8 +2319,7 @@ impl Driver for WdDriver {
             ServiceSync => Self::at(run, n, "ServiceSync", self.service_sync())?,
             HydratorProgram => Self::at(run, n, "HydratorProgram", self.hydrator_program())?,
             HydratorPurge => Self::at(run, n, "HydratorPurge", self.hydrator_purge())?,
-            TickEvict => Self::at(run, n, "TickEvict", self.tick_evict())?,
-            TickRelF => Self::at(run, n, "TickRelF", self.tick_rel_f())?,
+            TickRelFrontend => Self::at(run, n, "TickRelFrontend", self.tick_rel_frontend())?,
             TickRelVip => Self::at(run, n, "TickRelVip", self.tick_rel_vip())?,
             TickRelVipFail => Self::at(run, n, "TickRelVipFail", self.tick_rel_vip_fail())?,
             ReclaimBegin => Self::at(run, n, "ReclaimBegin", self.reclaim_begin())?,
@@ -2579,8 +2588,6 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
 
 /// Named run `delete_service_with_volume`. Invariants: I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE,
 /// I_NO_LEAK, I_ZERO_ONLY_WITHOUT_LIVE_ALLOC (via `Safety`).
-/// Pending: the spec's `TickEvict` leaves `F` held, and `ReleaseServiceFrontend` releases the
-/// listener facts and `F` in one action, so the compared `fr` diverges after `TickEvict`.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2588,7 +2595,6 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
     test = "delete_service_with_volume",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_service_with_volume() -> impl Driver {
     WdDriver::for_run("delete_service_with_volume")
 }
@@ -2608,8 +2614,11 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
 
 /// Named run `crash_at_each_stage_resumes`. Invariants: I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE,
 /// I_NO_LEAK, L_DELETE_COMPLETES' resume obligation (via `Safety`).
-/// Pending: the spec's `TickEvict` leaves `F` held, and `ReleaseServiceFrontend` releases the
-/// listener facts and `F` in one action, so the compared `fr` diverges after `TickEvict`.
+/// Pending (step 06-02 observation): the spec's boot rebuilds `F` and `ReclaimBegin` is enabled
+/// while `F` is held (`reclaimGate` does not require `addrSat`), but production's one tick (and an
+/// event-woken evaluation after a boot) emits `ReleaseServiceFrontend` together with the reclaim,
+/// so the compared `fr` reads false where the spec reads true. The frontend release has no step
+/// gate at a driven port, so the driver cannot hold it back.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2636,8 +2645,6 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
 
 /// Named run `release_failure_retried_until_free`. Invariants: I_ADDRESSES_FREE_AT_COMPLETE,
 /// I_COMPLETE_LAST.
-/// Pending: the spec's `TickEvict` leaves `F` held, and `ReleaseServiceFrontend` releases the
-/// listener facts and `F` in one action, so the compared `fr` diverges after `TickEvict`.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2645,7 +2652,6 @@ fn quint_wd_redeploy_refused_then_fresh() -> impl Driver {
     test = "release_failure_retried_until_free",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_release_failure_retried_until_free() -> impl Driver {
     WdDriver::for_run("release_failure_retried_until_free")
 }

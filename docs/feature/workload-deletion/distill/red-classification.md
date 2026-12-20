@@ -305,3 +305,23 @@ No production code changed. Three Quint drivers and one property were re-recorde
 Driver gaps fixed (test support only). (1) The planner emits `ReclaimWorkloadVolume` as soon as the allocation ended, before `ReclaimBegin`. The pool gate parked the call, and a parked dispatch holds the workload's evaluation, so the release of the facts and `F` (a later tick) was never admitted: `TickEvict` did not settle. A closed reclaim gate now answers `Held` at once with the pool untouched; the paced retry brings the call back when `ReclaimBegin` opens the gate. (2) `ReleaseServiceVip` ran on the tick after the frontend release, ahead of `TickRelVip`. A `vip_release` gate at the intent-store port refuses (`Busy`, uncounted) a delete of an allocator entry until `TickRelVip` or `TickRelVipFail` ticks.
 
 Spec gap, reported not edited. With both fixes the three runs diverge only on `fr` after `TickEvict`: model `fr: true`, production `fr: false`. `ReleaseServiceFrontend` is one action for the facts and `F` (feature-delta DD-6 pin), and `F` is a concrete in-memory allocator with no driven-port seam to hold it, so a step cannot show facts gone with `F` held on the normal path. The spec's `TickEvict`/`TickRelF` split exists for the post-boot-rebuild state (`F` held, no facts), not the normal one. The runs pass once the spec offers one action that evicts the facts and releases `F` together (keeping `TickRelF` alone for the rebuilt state).
+
+## Retarget after the single frontend-release step (06-02, 2026-12-20)
+
+The spec replaced `TickEvict` and `TickRelF` with one `TickRelFrontend` (`ReleaseServiceFrontend` removes the listener facts and releases `F` together, whichever is held) and `emitVip` also requires `F` released. The driver has one `TickRelFrontend` handler: it is enabled while a listener fact or `F` is held and ticks until both are gone; `TickRelVip` and `TickRelVipFail` also require `F` released. A step whose spec guard holds while production has already released both (an event-woken evaluation ran between the steps) reports `State invariant failed`, the divergence it is.
+
+| Test | Before | Now |
+|---|---|---|
+| quint_wd_delete_service_with_volume | pending, `fr` after `TickEvict` | marker removed, passes end to end |
+| quint_wd_release_failure_retried_until_free | pending, `fr` after `TickEvict` | marker removed, passes end to end |
+| quint_wd_crash_at_each_stage_resumes | pending, `fr` after `TickEvict` | pending, retargeted to "State invariant failed" at the `ReclaimBegin` after a `Boot`: the spec rebuilds `F` at boot and `reclaimGate` does not require `addrSat`, so `ReclaimBegin` is enabled with `F` held; production's tick emits `ReleaseServiceFrontend` together with the reclaim (and an event-woken evaluation after a boot can release it before the next step), so the compared `fr` is false where the spec has true. The frontend release has no step gate at a driven port. Not a production defect; the spec orders two actions production batches into one tick. Open decision: a gate on that executor (test seam in production) or a spec change |
+
+Seven of ten `quint_wd` tests pass end to end; three consecutive full runs: 10 of 10 (the pending one by its marker).
+
+## DD-9 CLI text and the teardown schedule (06-02)
+
+| Test | Class |
+|---|---|
+| `overdrive-cli` acceptance `workload_delete_render` (nine tests: stream accepted with and without volumes, Routes line, progress, deleted, detached accepted with and without volumes, repeat delete, still-deleting text) | GUARD (the render functions exist) |
+| `overdrive-cli` integration `workload_delete_stream_end` (clean end without `deleted` is `StillDeleting`, `deleted` is `Deleted`, a mid-stream connection failure is `CliError::Transport`) | GUARD, host-pure |
+| `overdrive-reconcilers` `teardown_backoff_properties` (first entry 1 s and 0 maps to it, the six-entry schedule, monotone non-decreasing, capped at 60 s for any attempts) | GUARD |
