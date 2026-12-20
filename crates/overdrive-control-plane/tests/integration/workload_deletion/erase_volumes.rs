@@ -813,3 +813,100 @@ async fn a_plain_redeploy_of_a_declared_volume_workload_keeps_the_same_volume() 
     assert_eq!(node.running_count(ID).await, 1);
     node.shutdown().await;
 }
+
+/// A volume workload whose delete with `--volumes` is accepted and stays at the
+/// erase stage because the volume's kernel claim is held: stopped (nothing
+/// live), claim held, delete accepted.
+async fn held_at_the_erase_stage(node: &Node, test: &str) {
+    deploy_running_volume_job(node, ID).await;
+    node.stop_until_terminated(ID).await;
+    pool(node).sim().hold_claim(&wid(ID));
+    let accepted = node.delete(ID, true).await;
+    assert_delete_accepted(&accepted, test);
+}
+
+/// Outcome anchor: OUT-WD-REMAINING-ERASING-VOLUME
+/// CONTRACT_SHAPE: bounded-change.
+///
+/// Given a stopped VM workload with a volume whose delete with `--volumes` is
+///   accepted and sits at the erase stage (the volume's claim is held)
+/// When the operator describes it, deploys it again and opens a tunnel to it
+/// Then describe reports it deleting with `erasing_volume` as the one stage
+///      remaining, and the deploy and the tunnel are each refused 409
+///      `workload_deleting` naming `erasing_volume` as the one stage remaining
+///      (never `none`), until the claim clears and the workload reads deleted.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_delete_at_the_erase_stage_lists_it_in_describe_and_in_every_refusal() {
+    let test = "a_delete_at_the_erase_stage_lists_it_in_describe_and_in_every_refusal";
+    let dir = TempDir::new().expect("tempdir");
+    let node = boot_with_pool(&dir).await;
+    held_at_the_erase_stage(&node, test).await;
+    node.settle(20).await;
+
+    let lifecycle = node.lifecycle(ID).await.expect("describe answers with a lifecycle");
+    assert_eq!(lifecycle.get("state").and_then(Value::as_str), Some("deleting"));
+    assert_eq!(
+        super::support::remaining_of(&lifecycle),
+        vec![erasing()],
+        "describe lists the erase stage, and only it, while the volume is present: {lifecycle}"
+    );
+
+    let redeploy = node.submit_vm_with_volume(ID, SIZE).await;
+    super::support::assert_workload_deleting(
+        &redeploy,
+        ID,
+        "a same-id deploy",
+        Some(&[ERASING_VOLUME]),
+    );
+    let tunnel = node.tunnel(ID).await;
+    super::support::assert_workload_deleting(&tunnel, ID, "a tunnel", Some(&[ERASING_VOLUME]));
+
+    pool(&node).sim().drain(&wid(ID));
+    tick_until_deleted_honestly(&node, ID, test).await;
+    node.shutdown().await;
+}
+
+/// Outcome anchor: OUT-WD-REMAINING-HYDRATE-FAILURE
+/// CONTRACT_SHAPE: bounded-change.
+///
+/// Given a stopped VM workload whose delete with `--volumes` is accepted and
+///   sits at the erase stage, and the pool's report then failing
+/// When the operator describes it and deploys it again
+/// Then both answer 500 `internal`: a report that cannot be read is never
+///      rendered as an empty `remaining` (only completion left), and the
+///      deploy is not refused as `workload_deleting` with `none`; once the
+///      report reads again describe lists `erasing_volume`.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pool_report_that_cannot_be_read_answers_500_never_an_empty_remaining() {
+    let test = "a_pool_report_that_cannot_be_read_answers_500_never_an_empty_remaining";
+    let dir = TempDir::new().expect("tempdir");
+    let node = boot_with_pool(&dir).await;
+    held_at_the_erase_stage(&node, test).await;
+    node.settle(20).await;
+
+    pool(&node).fail_reports(true);
+    let described = node.describe_lifecycle(ID).await;
+    assert_eq!(
+        described.status, 500,
+        "describe cannot know what remains and says so: {}",
+        described.raw
+    );
+    assert_eq!(described.error_code(), Some("internal"), "{}", described.raw);
+    let redeploy = node.submit_vm_with_volume(ID, SIZE).await;
+    assert_eq!(
+        redeploy.status, 500,
+        "the refusal cannot name what remains and answers 500: {}",
+        redeploy.raw
+    );
+    assert_eq!(redeploy.error_code(), Some("internal"), "{}", redeploy.raw);
+
+    pool(&node).fail_reports(false);
+    let lifecycle = node.lifecycle(ID).await.expect("describe answers once the report reads");
+    assert_eq!(super::support::remaining_of(&lifecycle), vec![erasing()], "{lifecycle}");
+
+    pool(&node).sim().drain(&wid(ID));
+    tick_until_deleted_honestly(&node, ID, test).await;
+    node.shutdown().await;
+}

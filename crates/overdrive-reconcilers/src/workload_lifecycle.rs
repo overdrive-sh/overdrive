@@ -4958,6 +4958,104 @@ mod teardown_planner_properties {
         }
     }
 
+    /// What `actual` hydrated of the deletion's volume stage: nothing read yet,
+    /// a stage that does not apply, or the pool's report. Each is reachable in
+    /// production (`desired` and `actual` are separate reads; the stage applies
+    /// only to a volume erase of a spec that declares a volume).
+    #[derive(Debug, Clone, Copy)]
+    enum HydratedVolume {
+        Unread,
+        NotApplicable,
+        Reported(VolumePresence),
+    }
+
+    fn any_hydrated_volume() -> impl Strategy<Value = HydratedVolume> {
+        prop_oneof![
+            Just(HydratedVolume::Unread),
+            Just(HydratedVolume::NotApplicable),
+            any_presence().prop_map(HydratedVolume::Reported),
+        ]
+    }
+
+    /// The `(desired, actual)` pair the reconciler hydrates for a workload whose
+    /// head records `deletion`, with `actual` carrying `rows` and the volume
+    /// report `hydrated`.
+    fn hydrated_pair(
+        recorded: Option<Deletion>,
+        rows: &[AllocStatusRow],
+        hydrated: HydratedVolume,
+    ) -> (super::WorkloadLifecycleState, super::WorkloadLifecycleState) {
+        use super::netns_density_lifecycle_fixture::{Intent, states};
+        use overdrive_core::guest_network::GuestAttachmentOccupancy;
+        use overdrive_core::traits::GuestAttachmentObservation;
+
+        let attachments = GuestAttachmentObservation {
+            occupancy: GuestAttachmentOccupancy { held: 0, retiring: 0 },
+            leases: std::collections::BTreeMap::new(),
+        };
+        let (mut desired, mut actual) =
+            states(Intent::Deleted, WorkloadKind::Job, rows.iter().cloned(), &attachments);
+        desired.workload_id = workload();
+        actual.workload_id = workload();
+        desired.deletion = recorded;
+        actual.deletion = match hydrated {
+            HydratedVolume::Unread => None,
+            HydratedVolume::NotApplicable => Some(Deletion { volume: None, ..deletion(false) }),
+            HydratedVolume::Reported(presence) => {
+                Some(Deletion { volume: Some(presence), ..deletion(false) })
+            }
+        };
+        (desired, actual)
+    }
+
+    proptest! {
+        /// The public `remaining_teardown_stages` agrees with the planner the
+        /// reconciler runs: the deletion completes (through `reconcile`, the
+        /// driving port) exactly when the list is empty, the answer is `None`
+        /// exactly when `desired` records no deletion, and the list is the one
+        /// `remaining_stages` decides from the same observed facts.
+        #[test]
+        fn the_public_remaining_agrees_with_the_planner(
+            states in prop::collection::vec(any_state(), 0..8),
+            volumes in any::<bool>(),
+            records_deletion in any::<bool>(),
+            hydrated in any_hydrated_volume(),
+        ) {
+            use super::netns_density_lifecycle_fixture::{at, tick};
+            use super::{WorkloadLifecycle, WorkloadLifecycleView};
+            use overdrive_core::reconcilers::Reconciler;
+
+            let rows = rows_of(&states);
+            let recorded = records_deletion.then(|| deletion(volumes));
+            let (desired, actual) = hydrated_pair(recorded, &rows, hydrated);
+
+            let answer = super::remaining_teardown_stages(&desired, &actual);
+            prop_assert_eq!(answer.is_none(), !records_deletion);
+
+            if let Some(remaining) = answer {
+                let deleting = recorded.expect("a deletion is recorded");
+                let facts = super::DeletionFacts::observe(&actual);
+                prop_assert_eq!(&remaining, &remaining_stages(&facts, &deleting.request));
+
+                let (actions, _) = WorkloadLifecycle::canonical().reconcile(
+                    &desired,
+                    &actual,
+                    &WorkloadLifecycleView::default(),
+                    &tick(at(1_700_000_000_000)),
+                );
+                let completions = actions
+                    .iter()
+                    .filter(|action| matches!(action, Action::CompleteWorkloadDeletion { .. }))
+                    .count();
+                prop_assert_eq!(completions, usize::from(remaining.is_empty()));
+                prop_assert_eq!(
+                    remaining.contains(&TeardownStage::EndingAllocations),
+                    states.iter().any(|state| is_live(*state))
+                );
+            }
+        }
+    }
+
     fn row_with(source: &AllocStatusRow, state: AllocState) -> AllocStatusRow {
         AllocStatusRow { state, ..source.clone() }
     }

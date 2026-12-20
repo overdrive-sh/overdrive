@@ -275,3 +275,96 @@ async fn a_stop_or_a_restart_racing_a_delete_leaves_exactly_one_outcome_and_no_s
     }
     node.shutdown().await;
 }
+
+/// Wait until `what` holds, polling the real clock.
+///
+/// # Panics
+///
+/// With `label` when the condition never holds.
+async fn wait_until(label: &str, mut what: impl FnMut() -> bool) {
+    for _ in 0..2_000 {
+        if what() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    panic!("{label}");
+}
+
+/// Outcome anchor: OUT-WD-HEAD-STOP-CONFLICT-REREAD
+/// CONTRACT_SHAPE: bounded-change.
+///
+/// Given a declared Job and a stop (the subject) that has read the stop marker
+///   absent and is held at its guarded commit, a first stop that commits,
+///   the subject's commit run against the store and conflicting with the first
+///   stop's marker (its answer held back), and a restart that clears the marker
+///   before the subject learns of the conflict
+/// When the subject retries, reads the marker absent and is held at its second
+///   guarded commit, and a second stop commits the marker again
+/// Then the subject's second commit conflicts too, and it answers 200
+///      `already_stopped`, never a spurious 409 `conflict`: only the stop
+///      marker moved, and it is present, which is what a stop asks for. Both
+///      other stops answer `stopped`, the restart answers `resumed`, and the
+///      marker is present once at the end.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_whose_commits_conflict_only_on_the_stop_marker_answers_already_stopped() {
+    const ID: &str = "nightly-report";
+    let dir = TempDir::new().expect("tempdir");
+    let node = Node::boot(&dir).await;
+    let submitted = node.submit(job_spec(ID)).await;
+    assert!(submitted.ok(), "submit: {}", submitted.raw);
+    let not_reached = |what: &str| {
+        format!(
+            "a_stop_whose_commits_conflict_only_on_the_stop_marker_answers_already_stopped: {what}"
+        )
+    };
+
+    node.faults.park_next_guarded_commit();
+    let subject = node.stop(ID);
+    let driver = async {
+        wait_until(&not_reached("the subject stop never reached its guarded commit"), || {
+            node.faults.has_parked_commit()
+        })
+        .await;
+
+        let first = node.stop(ID).await;
+        assert!(first.ok(), "the first stop commits: {}", first.raw);
+        assert_eq!(first.text("outcome"), Some("stopped"), "{}", first.raw);
+
+        node.faults.hold_next_guarded_reply();
+        node.faults.release_parked_commit();
+        wait_until(&not_reached("the subject's commit never ran against the store"), || {
+            node.faults.has_held_reply()
+        })
+        .await;
+
+        let restarted = node.restart(ID).await;
+        assert!(restarted.ok(), "the restart clears the marker: {}", restarted.raw);
+        assert_eq!(restarted.text("outcome"), Some("resumed"), "{}", restarted.raw);
+
+        node.faults.park_next_guarded_commit();
+        node.faults.release_held_reply();
+        wait_until(&not_reached("the subject never retried to a second guarded commit"), || {
+            node.faults.has_parked_commit()
+        })
+        .await;
+
+        let second = node.stop(ID).await;
+        assert!(second.ok(), "the second stop commits the marker again: {}", second.raw);
+        assert_eq!(second.text("outcome"), Some("stopped"), "{}", second.raw);
+        node.faults.release_parked_commit();
+    };
+    let (subject, ()) = tokio::join!(subject, driver);
+
+    assert!(
+        subject.ok(),
+        "a stop that lost every commit to another stop's marker is not a conflict: {} {}",
+        subject.status,
+        subject.raw
+    );
+    assert_eq!(subject.text("outcome"), Some("already_stopped"), "{}", subject.raw);
+    let keys = node.workload_keys(ID).await;
+    assert!(keys.contains_key("stop"), "the stop marker is present at the end: {keys:?}");
+    node.shutdown().await;
+}

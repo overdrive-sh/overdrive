@@ -289,3 +289,64 @@ async fn a_failed_create_frees_only_its_own_vip_and_leaves_the_addresses_of_the_
     );
     node.shutdown().await;
 }
+
+const CANCELLED_SUBMIT: &str =
+    "a_submit_cancelled_at_its_commit_still_releases_the_addresses_it_acquired";
+
+/// Outcome anchor: OUT-WD-ACQUIRERS-CANCELLED-SUBMIT
+/// CONTRACT_SHAPE: bounded-change.
+///
+/// Given a submit of a new Service held at its guarded create commit (it has
+///   already taken `F` and the digest's VIP entry), and its client gives up
+///   (the request is cancelled while the commit waits)
+/// When the held commit then fails with a hard store error
+/// Then the cancelled submit still settles: the VIP entry and `F` are free,
+///      the allocator holds nothing, and no head exists for the id, so repeated
+///      cancelled submits of distinct specs cannot exhaust the address pools.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_submit_cancelled_at_its_commit_still_releases_the_addresses_it_acquired() {
+    let dir = TempDir::new().expect("tempdir");
+    let node = Node::boot(&dir).await;
+    node.faults.park_next_guarded_commit();
+
+    let not_reached = not_guarded(CANCELLED_SUBMIT);
+    tokio::select! {
+        reply = node.submit(service_spec(ID, 8080)) => {
+            panic!("the submit answered before its commit was released: {}", reply.raw);
+        }
+        () = wait_for_parked_commit(&node, &not_reached) => {}
+    }
+    assert_eq!(
+        node.allocator_entries().await.len(),
+        1,
+        "the held submit acquired its VIP entry before the client gave up"
+    );
+    assert!(node.frontend_of(ID).is_some(), "and its frontend address");
+
+    // The request is dropped. Give the server the time it needs to notice the disconnect and, if
+    // it is going to, drop the handler (and with it the held commit) before the commit fails.
+    for _ in 0..2_000 {
+        if node.faults.abandoned_commit_count() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    node.faults.fail_parked_commit();
+    for _ in 0..2_000 {
+        if node.frontend_of(ID).is_none() && node.allocator_entries().await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+
+    let entries = node.allocator_entries().await;
+    assert!(entries.is_empty(), "a cancelled submit left its VIP entry held: {entries:?}");
+    assert!(
+        node.frontend_of(ID).is_none(),
+        "a cancelled submit left its frontend address assigned"
+    );
+    assert!(node.head(ID).await.is_none(), "the failed create left no head");
+    node.shutdown().await;
+}

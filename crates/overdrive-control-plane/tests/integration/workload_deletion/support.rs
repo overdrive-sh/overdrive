@@ -87,7 +87,7 @@ use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo};
 use overdrive_core::vm::config::{
     Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfig, VmConfinement, VmmIdentity, VsockPort,
 };
-use overdrive_core::volume::VolumeSize;
+use overdrive_core::volume::{VolumeOperation, VolumeSize};
 use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
 use overdrive_host::ca::PublicCertifiedKeyAeadCodec;
 use overdrive_sim::adapters::beacon_io::SimBeaconIo;
@@ -1268,6 +1268,29 @@ pub struct AllocatorFaultStore {
     /// The commits parked now, oldest first: each gate holds [`PARK_WAITING`] until the commit
     /// is released ([`PARK_RUN`]) or failed ([`PARK_FAIL`]).
     parked: std::sync::Mutex<std::collections::VecDeque<Arc<std::sync::atomic::AtomicU8>>>,
+    /// How many parked commits were dropped before they were released or failed (the request
+    /// that issued them was cancelled while they waited).
+    abandoned: AtomicUsize,
+    /// Whether the next guarded commit that runs holds its answer back after the store decided it.
+    arm_hold_reply: AtomicBool,
+    /// Whether a guarded commit has run and is holding its answer back now.
+    reply_held: AtomicBool,
+    /// Set to let the held answer go.
+    reply_released: AtomicBool,
+}
+
+/// Counts a parked commit as abandoned when its future is dropped while it still waits.
+struct ParkedCommit<'a> {
+    abandoned: &'a AtomicUsize,
+    waiting: bool,
+}
+
+impl Drop for ParkedCommit<'_> {
+    fn drop(&mut self) {
+        if self.waiting {
+            self.abandoned.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 const PARK_WAITING: u8 = 0;
@@ -1284,7 +1307,38 @@ impl AllocatorFaultStore {
             failed_deletes: AtomicUsize::new(0),
             arm_park: AtomicUsize::new(0),
             parked: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            abandoned: AtomicUsize::new(0),
+            arm_hold_reply: AtomicBool::new(false),
+            reply_held: AtomicBool::new(false),
+            reply_released: AtomicBool::new(false),
         }
+    }
+
+    /// How many parked guarded commits were dropped while they waited: the request that issued
+    /// them was cancelled. A commit that is released or failed is not counted.
+    #[must_use]
+    pub fn abandoned_commit_count(&self) -> usize {
+        self.abandoned.load(Ordering::SeqCst)
+    }
+
+    /// Hold back the answer of the next guarded commit that runs: the store decides it (commits
+    /// or conflicts) at once, and the caller learns the outcome only when
+    /// [`Self::release_held_reply`] is called. The window between the store's decision and the
+    /// caller's next read becomes a real interleaving with another request.
+    pub fn hold_next_guarded_reply(&self) {
+        self.reply_released.store(false, Ordering::SeqCst);
+        self.arm_hold_reply.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a guarded commit has run against the store and is holding its answer back.
+    #[must_use]
+    pub fn has_held_reply(&self) -> bool {
+        self.reply_held.load(Ordering::SeqCst)
+    }
+
+    /// Let the held answer go to its caller.
+    pub fn release_held_reply(&self) {
+        self.reply_released.store(true, Ordering::SeqCst);
     }
 
     /// Park the next guarded lifecycle commit (a `txn` holding a `Require`) before it runs:
@@ -1411,16 +1465,27 @@ impl IntentStore for AllocatorFaultStore {
         {
             let gate = Arc::new(std::sync::atomic::AtomicU8::new(PARK_WAITING));
             self.parked.lock().expect("the park slot locks").push_back(Arc::clone(&gate));
+            let mut parked = ParkedCommit { abandoned: &self.abandoned, waiting: true };
             while gate.load(Ordering::SeqCst) == PARK_WAITING {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
+            parked.waiting = false;
             if gate.load(Ordering::SeqCst) == PARK_FAIL {
                 return Err(IntentStoreError::Io(std::io::Error::other(
                     "the parked guarded commit failed with a hard store error",
                 )));
             }
         }
-        self.inner.txn(ops).await
+        let hold = guarded && self.arm_hold_reply.swap(false, Ordering::SeqCst);
+        let outcome = self.inner.txn(ops).await;
+        if hold {
+            self.reply_held.store(true, Ordering::SeqCst);
+            while !self.reply_released.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            self.reply_held.store(false, Ordering::SeqCst);
+        }
+        outcome
     }
 
     async fn watch(
@@ -1679,6 +1744,8 @@ pub struct VolumePoolFixture {
     backing: SimVolumeBacking,
     log: Arc<Mutex<Vec<PoolEvent>>>,
     process_alive: Arc<AtomicBool>,
+    /// While set, the pool's report fails (the port answers an error, not a presence).
+    report_fails: Arc<AtomicBool>,
 }
 
 impl VolumePoolFixture {
@@ -1695,7 +1762,14 @@ impl VolumePoolFixture {
             backing: SimVolumeBacking::with_capacity(size),
             log: Arc::new(Mutex::new(Vec::new())),
             process_alive: Arc::new(AtomicBool::new(true)),
+            report_fails: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Fail (or stop failing) every report the node asks of the pool: the volume port answers
+    /// an error instead of a presence, as a pool whose listing command fails does.
+    pub fn fail_reports(&self, failing: bool) {
+        self.report_fails.store(failing, Ordering::SeqCst);
     }
 
     /// The Sim pool, for its public fault and claim hooks (`hold_claim`,
@@ -1708,7 +1782,11 @@ impl VolumePoolFixture {
     /// The pool as a port: every call is logged.
     #[must_use]
     pub fn recording_pool(&self) -> Arc<RecordingPool> {
-        Arc::new(RecordingPool { inner: self.backing.clone(), log: Arc::clone(&self.log) })
+        Arc::new(RecordingPool {
+            inner: self.backing.clone(),
+            log: Arc::clone(&self.log),
+            report_fails: Arc::clone(&self.report_fails),
+        })
     }
 
     /// The probe a composition hands the node's pool through.
@@ -1789,6 +1867,7 @@ impl VolumePoolFixture {
             backing: self.backing.clone(),
             log: Arc::clone(&self.log),
             process_alive: Arc::new(AtomicBool::new(true)),
+            report_fails: Arc::clone(&self.report_fails),
         }
     }
 
@@ -1845,6 +1924,7 @@ impl VolumeNode {
 pub struct RecordingPool {
     inner: SimVolumeBacking,
     log: Arc<Mutex<Vec<PoolEvent>>>,
+    report_fails: Arc<AtomicBool>,
 }
 
 impl RecordingPool {
@@ -1856,6 +1936,12 @@ impl RecordingPool {
 #[async_trait]
 impl VolumeFacts for RecordingPool {
     async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
+        if self.report_fails.load(Ordering::SeqCst) {
+            return Err(VolumeBackingError::PoolCommand {
+                operation: VolumeOperation::Report,
+                source: std::io::Error::other("the pool's report failed"),
+            });
+        }
         self.inner.presence(workload).await
     }
 }

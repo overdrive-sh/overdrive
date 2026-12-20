@@ -276,3 +276,17 @@ Erase stage landed (99b5c5b0f). Pending markers re-recorded; no production code 
 Driver gap, not a production defect. With the erase stage, production's planner emits `ReclaimWorkloadVolume` as soon as the allocation has ended, during the ticks of the earlier `WlEnd` step, and the pool's step gate parks the call after `Begun`. So at `ReclaimBegin` the reclaim was already in flight and the step's guard ("a reclaim is in flight") failed (diagnostic: `head_deleting=true present=true parked=Some(Begun)`). The step gate holds a call between phases, not before its first. The driver now holds the reclaim before its first phase, as it holds the other effects: `GatedPool` / `GatedBacking` (decorators over the composed `SimVolumePoolProbe`, supplied as `BootAdapters.volume_pool`) wait on a `reclaim` `LoopGate` that is open only while ticking for `ReclaimBegin` (and during a boot). Test support only.
 
 Run: `workload_deletion` plus `quint_wd` on metal, 71 of 71 after the marker changes.
+
+## Regression and `remaining` evidence tests (04-07)
+
+Tests added on user approval; each passes on HEAD. For each regression test the fix was reverted in the working tree (never committed) and the test failed for the stated reason; the fix was then restored.
+
+| Test | Covers | RED with the fix reverted |
+|---|---|---|
+| acquirers_rollback::a_submit_cancelled_at_its_commit_still_releases_the_addresses_it_acquired | SEC-1, 51605b0a4 (a cancelled submit settles the addresses it acquired) | the create ran inline in the handler future instead of the spawned task: "a cancelled submit left its VIP entry held" |
+| head_transitions::a_stop_whose_commits_conflict_only_on_the_stop_marker_answers_already_stopped | spurious stop 409, 95e162ce6 | the conflict re-read removed: the subject stop answers 409 `conflict` |
+| reconcilers `teardown_planner_properties::the_public_remaining_agrees_with_the_planner` | P1-P3 evidence (a): `remaining_teardown_stages` agrees with the planner and `reconcile` | `remaining_teardown_stages` answering `Some([])`: `left: [], right: [ErasingVolume]` |
+| erase_volumes::a_delete_at_the_erase_stage_lists_it_in_describe_and_in_every_refusal | evidence (b): describe, deploy and tunnel name `erasing_volume` | same mutation: describe `remaining` is `[]` |
+| erase_volumes::a_pool_report_that_cannot_be_read_answers_500_never_an_empty_remaining | evidence (c): a hydrate failure answers 500, never an empty `remaining` | `remaining_stages_of` absorbing the error into an empty list: describe answers 200 with `remaining: []` |
+
+Interleavings are fixed schedules at the intent-store port (`AllocatorFaultStore`): the stop race uses a parked guarded commit plus a held store answer; the cancelled submit uses a parked guarded commit, a dropped request and `abandoned_commit_count`. Test support added: `hold_next_guarded_reply`, `abandoned_commit_count`, `VolumePoolFixture::fail_reports`.
