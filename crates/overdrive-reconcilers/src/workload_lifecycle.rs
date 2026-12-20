@@ -18,7 +18,8 @@ use overdrive_core::codec::VersionedEnvelope;
 use overdrive_core::dataplane::ServiceFrontend;
 use overdrive_core::guest_network::GuestAttachmentOccupancy;
 use overdrive_core::id::{
-    AllocationId, ContentHash, CorrelationKey, MeshServiceName, NodeId, ServiceId, WorkloadId,
+    AllocationId, ContentHash, CorrelationKey, MeshServiceName, NodeId, ServiceId, ServiceVip,
+    WorkloadId,
 };
 use overdrive_core::observation::{ProbeIdx, ProbeRole, ProbeStatus};
 use overdrive_core::reconcilers::{HydrateError, HydrationContext};
@@ -654,8 +655,8 @@ async fn read_deletion_of(
         request,
         revision: head.revision,
         volume: None,
-        purge: DataplanePurge::Unread,
-        addresses: AddressReport::Unread,
+        purge_landed: false,
+        addresses: None,
     }))
 }
 
@@ -677,67 +678,89 @@ async fn read_deletion_with_volume(
     };
     let volume =
         erased_volume_presence(ctx, workload_id, &deletion.request, declared, allocations).await?;
-    let purge = dataplane_purge(ctx, service).await?;
-    let addresses = held_addresses(ctx, workload_id, service).await?;
-    Ok(Some(Deletion { volume, purge, addresses, ..deletion }))
+    // The dataplane reads exist only while a VIP is assigned. Until nothing is
+    // live they stay unread, which never satisfies their stages, so a failing
+    // dataplane read cannot hold up the allocation stage. With no VIP there is
+    // nothing to read and the report is exact at once.
+    let vip = service.assigned_vip(ctx).await;
+    if vip.is_some() && allocations.values().any(|row| allocation_is_live(row.state)) {
+        return Ok(Some(Deletion { volume, ..deletion }));
+    }
+    let purge_landed = dataplane_purge_landed(ctx, service, vip).await?;
+    let addresses = held_addresses(ctx, workload_id, service, vip).await?;
+    Ok(Some(Deletion { volume, purge_landed, addresses, ..deletion }))
 }
 
 /// Which of the workload's addresses are still held, read through the three
 /// address read-ports. The frontend address `F` is read through its own port,
-/// independently of the listener facts, so a boot that rebuilds `F` with no
-/// facts still reads it held. Listener facts are keyed by a `ServiceId` derived
-/// from the VIP, so they are read only while the VIP is assigned: the release
-/// order frees the facts before the VIP.
+/// keyed by the workload id, independently of the listener facts, so a boot that
+/// rebuilds `F` with no facts still reads it held. Listener facts are keyed by a
+/// `ServiceId` derived from the VIP, so they are read only while the VIP is
+/// assigned: the release order frees the facts before the VIP. `None` when a
+/// Service's spec digest is unknown: its VIP cannot be read, so the report fails
+/// closed.
 async fn held_addresses(
     ctx: &HydrationContext<'_>,
     workload_id: &WorkloadId,
     service: &DeclaredService<'_>,
-) -> Result<AddressReport, HydrateError> {
-    let Some(digest) = service.digest else {
-        return Ok(AddressReport::Read(HeldAddresses::default()));
-    };
-    let vip = ctx.service_vip_view.assigned_vip(digest).await;
-    let mut listener_facts = false;
+    vip: Option<ServiceVip>,
+) -> Result<Option<HeldAddresses>, HydrateError> {
+    if service.is_service && service.digest.is_none() {
+        return Ok(None);
+    }
+    let mut frontend_half = false;
     if let Some(vip) = vip {
-        for listener in service.listeners {
-            let service_id =
-                ServiceId::derive(&vip, listener.port, listener.protocol, "service-map");
-            listener_facts |= ctx.listener_facts.fact_for(service_id).await.is_some();
+        for (service_id, _) in service.listener_ids(vip) {
+            frontend_half |= ctx.listener_facts.fact_for(service_id).await.is_some();
         }
     }
-    let frontend = MeshServiceName::new(&format!("{workload_id}.{}", MeshServiceName::SUFFIX))
+    // A workload id that is not a single mesh label never acquired a frontend
+    // address (the acquirer derives the name the same way), so none is held.
+    frontend_half |= MeshServiceName::new(&format!("{workload_id}.{}", MeshServiceName::SUFFIX))
         .is_ok_and(|name| ctx.frontend_addrs.frontend_of(&name).is_some());
-    Ok(AddressReport::Read(HeldAddresses { listener_facts, frontend, vip: vip.map(|_| *digest) }))
+    Ok(Some(HeldAddresses { frontend_half, vip: vip.and(service.digest).copied() }))
 }
 
 /// The declared Service the deletion purges: its spec digest (the VIP's key)
 /// and listeners. A workload that is not a Service carries neither.
 struct DeclaredService<'a> {
+    is_service: bool,
     digest: Option<&'a ContentHash>,
     listeners: &'a [Listener],
+}
+
+impl DeclaredService<'_> {
+    /// The VIP the allocator still holds for the declared spec, if any.
+    async fn assigned_vip(&self, ctx: &HydrationContext<'_>) -> Option<ServiceVip> {
+        ctx.service_vip_view.assigned_vip(self.digest?).await
+    }
+
+    /// Each declared listener with the `ServiceId` its frontend is keyed by.
+    fn listener_ids(&self, vip: ServiceVip) -> impl Iterator<Item = (ServiceId, &Listener)> {
+        self.listeners.iter().map(move |listener| {
+            (ServiceId::derive(&vip, listener.port, listener.protocol, "service-map"), listener)
+        })
+    }
 }
 
 /// Whether the dataplane purge of the declared listeners landed: for each
 /// listener, its `service_backends` row is absent or has no backends and
 /// nothing is programmed for its frontend. A VIP that is no longer assigned
 /// leaves no `ServiceId` to derive, so nothing remains to purge.
-async fn dataplane_purge(
+async fn dataplane_purge_landed(
     ctx: &HydrationContext<'_>,
     service: &DeclaredService<'_>,
-) -> Result<DataplanePurge, HydrateError> {
-    let Some(digest) = service.digest else { return Ok(DataplanePurge::Landed) };
-    let Some(vip) = ctx.service_vip_view.assigned_vip(digest).await else {
-        return Ok(DataplanePurge::Landed);
-    };
-    for listener in service.listeners {
-        let service_id = ServiceId::derive(&vip, listener.port, listener.protocol, "service-map");
+    vip: Option<ServiceVip>,
+) -> Result<bool, HydrateError> {
+    let Some(vip) = vip else { return Ok(true) };
+    for (service_id, listener) in service.listener_ids(vip) {
         let rows = ctx
             .observation_store
             .service_backends_rows(&service_id)
             .await
             .map_err(|e| HydrateError::ObservationRead(e.to_string()))?;
         if rows.iter().any(|row| !row.backends.is_empty()) {
-            return Ok(DataplanePurge::Held);
+            return Ok(false);
         }
         // A frontend that cannot be formed (a non-IPv4 VIP) is never programmed.
         let Ok(frontend) = ServiceFrontend::new(vip, listener.port, listener.protocol) else {
@@ -749,10 +772,10 @@ async fn dataplane_purge(
             .await
             .map_err(|e| HydrateError::DataplaneRead(e.to_string()))?;
         if programmed.is_some() {
-            return Ok(DataplanePurge::Held);
+            return Ok(false);
         }
     }
-    Ok(DataplanePurge::Landed)
+    Ok(true)
 }
 
 /// The pool's report of the volume this deletion erases: `None` unless the
@@ -895,8 +918,11 @@ async fn hydrate_workload_lifecycle_actual(
     let (declared, intent_digest, _, declared_listeners) = read_job(ctx, workload_id).await?;
     let service_spec_digest =
         if workload_kind == WorkloadKind::Service { intent_digest } else { None };
-    let service =
-        DeclaredService { digest: service_spec_digest.as_ref(), listeners: &declared_listeners };
+    let service = DeclaredService {
+        is_service: workload_kind == WorkloadKind::Service,
+        digest: service_spec_digest.as_ref(),
+        listeners: &declared_listeners,
+    };
     let deletion = read_deletion_with_volume(
         ctx,
         workload_id,
@@ -2192,60 +2218,29 @@ pub struct Deletion {
     /// no `actual` counterpart reads as unread.
     pub volume: Option<VolumePresence>,
     /// Whether the dataplane purge of the declared listeners has landed.
-    /// Hydrated into `actual` only; unread on the desired side.
-    purge: DataplanePurge,
+    /// Hydrated into `actual` only; `false` (unread) on the desired side.
+    purge_landed: bool,
     /// Which addresses the workload still holds. Hydrated into `actual` only;
-    /// unread on the desired side.
-    addresses: AddressReport,
-}
-
-/// The addresses a deleting workload may still hold, as read from the address
-/// read-ports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AddressReport {
-    /// Not read (the `desired` side, or an `actual` that carries no deletion):
-    /// the stage fails closed.
-    Unread,
-    /// The read-ports' report.
-    Read(HeldAddresses),
+    /// `None` (unread) on the desired side.
+    addresses: Option<HeldAddresses>,
 }
 
 /// The addresses a deleting workload still holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct HeldAddresses {
-    /// A listener fact is still held for some declared listener.
-    listener_facts: bool,
-    /// The frontend address `F` is still held.
-    frontend: bool,
+    /// A listener fact for a declared listener, or the frontend address `F`, is
+    /// still held.
+    frontend_half: bool,
     /// The spec digest the VIP allocator still holds an entry for; `None`
     /// once the VIP is free.
     vip: Option<ContentHash>,
 }
 
 impl HeldAddresses {
-    /// Whether the frontend half (listener facts or `F`) is still held.
-    const fn frontend_half(self) -> bool {
-        self.listener_facts || self.frontend
-    }
-
     /// Whether any address is still held.
     const fn any(self) -> bool {
-        self.frontend_half() || self.vip.is_some()
+        self.frontend_half || self.vip.is_some()
     }
-}
-
-/// The observed state of the dataplane purge of a deleted Service's listeners.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DataplanePurge {
-    /// Not read (the `desired` side, or an `actual` that carries no deletion):
-    /// the stage fails closed.
-    Unread,
-    /// Some declared listener still has a backend row with backends or a
-    /// programmed dataplane entry.
-    Held,
-    /// Every declared listener's backend row is absent or empty and nothing is
-    /// programmed for it; also the state of a workload with no listener.
-    Landed,
 }
 
 /// Whether an allocation in `state` still holds the workload up.
@@ -2267,12 +2262,10 @@ fn stage_satisfied(stage: TeardownStage, facts: &DeletionFacts<'_>) -> bool {
         }
         // The purge is done only when the dataplane reports it landed: an unread
         // report never satisfies the stage.
-        TeardownStage::PurgingService => facts.purge == DataplanePurge::Landed,
+        TeardownStage::PurgingService => facts.purge_landed,
         // Every address is gone only when the read-ports report so: an unread
         // report never satisfies the stage.
-        TeardownStage::ReleasingAddresses => {
-            matches!(facts.addresses, AddressReport::Read(held) if !held.any())
-        }
+        TeardownStage::ReleasingAddresses => facts.addresses.is_some_and(|held| !held.any()),
     }
 }
 
@@ -2292,9 +2285,9 @@ struct DeletionFacts<'a> {
     /// stage does not apply.
     volume: Option<VolumePresence>,
     /// Whether the dataplane purge of the declared listeners landed.
-    purge: DataplanePurge,
-    /// Which addresses the workload still holds.
-    addresses: AddressReport,
+    purge_landed: bool,
+    /// Which addresses the workload still holds; `None` while unread.
+    addresses: Option<HeldAddresses>,
 }
 
 impl<'a> DeletionFacts<'a> {
@@ -2308,14 +2301,8 @@ impl<'a> DeletionFacts<'a> {
                 .deletion
                 .as_ref()
                 .map_or(Some(VolumePresence::PoolUnavailable), |deletion| deletion.volume),
-            purge: actual
-                .deletion
-                .as_ref()
-                .map_or(DataplanePurge::Unread, |deletion| deletion.purge),
-            addresses: actual
-                .deletion
-                .as_ref()
-                .map_or(AddressReport::Unread, |deletion| deletion.addresses),
+            purge_landed: actual.deletion.as_ref().is_some_and(|deletion| deletion.purge_landed),
+            addresses: actual.deletion.as_ref().and_then(|deletion| deletion.addresses),
         }
     }
 }
@@ -2381,17 +2368,14 @@ fn plan_teardown(
     // facts are keyed from the VIP, so it goes last. The volume is erased
     // independently of all three.
     let mut actions = Vec::new();
-    let frontend_held = matches!(
-        facts.addresses,
-        AddressReport::Read(held) if held.frontend_half()
-    );
+    let frontend_held = facts.addresses.is_some_and(|held| held.frontend_half);
     if frontend_held && !remaining.contains(&TeardownStage::PurgingService) {
         actions.push(Action::ReleaseServiceFrontend {
             workload_id: workload_id.clone(),
             correlation: correlation("release-service-frontend"),
         });
     }
-    if let AddressReport::Read(HeldAddresses { vip: Some(digest), .. }) = facts.addresses
+    if let Some(HeldAddresses { vip: Some(digest), .. }) = facts.addresses
         && !frontend_held
         && !remaining.contains(&TeardownStage::PurgingService)
     {
@@ -4612,8 +4596,8 @@ mod teardown_planner_properties {
             },
             revision: ContentHash::of(b"deletion-revision"),
             volume: None,
-            purge: super::DataplanePurge::Unread,
-            addresses: super::AddressReport::Unread,
+            purge_landed: false,
+            addresses: None,
         }
     }
 
@@ -4660,8 +4644,8 @@ mod teardown_planner_properties {
         DeletionFacts {
             allocations: rows.iter().collect(),
             volume: None,
-            purge: super::DataplanePurge::Landed,
-            addresses: super::AddressReport::Read(super::HeldAddresses::default()),
+            purge_landed: true,
+            addresses: Some(super::HeldAddresses::default()),
         }
     }
 
@@ -4669,8 +4653,8 @@ mod teardown_planner_properties {
         DeletionFacts {
             allocations: rows.iter().collect(),
             volume: Some(volume),
-            purge: super::DataplanePurge::Landed,
-            addresses: super::AddressReport::Read(super::HeldAddresses::default()),
+            purge_landed: true,
+            addresses: Some(super::HeldAddresses::default()),
         }
     }
 
@@ -4863,14 +4847,14 @@ mod teardown_planner_properties {
             HydratedVolume::Unread => None,
             HydratedVolume::NotApplicable => Some(Deletion {
                 volume: None,
-                purge: super::DataplanePurge::Landed,
-                addresses: super::AddressReport::Read(super::HeldAddresses::default()),
+                purge_landed: true,
+                addresses: Some(super::HeldAddresses::default()),
                 ..deletion(false)
             }),
             HydratedVolume::Reported(presence) => Some(Deletion {
                 volume: Some(presence),
-                purge: super::DataplanePurge::Landed,
-                addresses: super::AddressReport::Read(super::HeldAddresses::default()),
+                purge_landed: true,
+                addresses: Some(super::HeldAddresses::default()),
                 ..deletion(false)
             }),
         };

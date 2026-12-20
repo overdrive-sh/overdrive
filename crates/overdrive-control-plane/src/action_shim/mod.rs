@@ -3623,6 +3623,8 @@ async fn dispatch_single(
         // released before returning (no lock across an await).
         Action::ReleaseServiceFrontend { workload_id, .. } => {
             address_owners.listener_facts.lock().await.remove_workload(&workload_id);
+            // A workload id that is not a single mesh label never acquired an `F`
+            // (the acquirer derives the name the same way), so there is none to release.
             if let Ok(name) = overdrive_core::id::MeshServiceName::new(&format!(
                 "{workload_id}.{}",
                 overdrive_core::id::MeshServiceName::SUFFIX

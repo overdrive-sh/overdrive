@@ -23,8 +23,8 @@
 //!
 //! `PersistentServiceVipAllocator::release` is idempotent — releasing
 //! a digest not in the memo is a no-op (returns Ok(())). The
-//! teardown planner emits it only while the allocator still holds the VIP
-//! (ADR-0049 amendment 2026-06-28), but a duplicate `Action::ReleaseServiceVip` for an
+//! teardown planner emits it only while the allocator still holds the VIP,
+//! but a duplicate `Action::ReleaseServiceVip` for an
 //! already-released digest on the dispatch path does NOT panic; it logs
 //! a debug event and returns Ok.
 

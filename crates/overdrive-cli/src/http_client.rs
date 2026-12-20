@@ -669,6 +669,12 @@ async fn http_status_error(resp: reqwest::Response) -> CliError {
 /// Connect deadline shared by every client the CLI builds.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Idle time before the untimed client's TCP keepalive probes a silent peer.
+/// A dead-peer detector, not a time limit: a healthy streaming delete is never
+/// cut, but a control plane that died without closing the connection eventually
+/// errors the read.
+const UNTIMED_KEEPALIVE: Duration = Duration::from_secs(30);
+
 /// Build the reqwest client from a loaded trust triple, returning a
 /// stripped cause string on failure so callers can wrap it as
 /// [`CliError::ConfigLoad`].
@@ -694,6 +700,7 @@ fn build_untimed_client(triple: &TrustTriple) -> Result<reqwest::Client, String>
     trusted_client_builder(triple)?
         .http1_only()
         .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_keepalive(UNTIMED_KEEPALIVE)
         .build()
         .map_err(|e| format!("failed to build HTTPS untimed client: {e}"))
 }

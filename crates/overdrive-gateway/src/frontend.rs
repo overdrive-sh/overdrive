@@ -27,8 +27,9 @@ impl IntentServiceFrontendResolver {
 }
 
 impl IntentServiceFrontendResolver {
-    /// A head that is `Deleting` or `Deleted` makes the Service absent while its
-    /// body and VIP still stand; a workload with no head resolves as before.
+    /// A head that is `Deleting` or `Deleted`, or absent, makes the Service
+    /// absent: production writes the body and head atomically, so a body with no
+    /// head is not a declared Service. Its body and VIP may still stand.
     async fn require_declared_head(
         &self,
         service: &WorkloadId,
@@ -38,7 +39,9 @@ impl IntentServiceFrontendResolver {
             .get(IntentKey::for_workload_head(service).as_bytes())
             .await
             .map_err(ServiceFrontendResolveError::ServiceIntent)?;
-        let Some(head_bytes) = head_bytes else { return Ok(()) };
+        let Some(head_bytes) = head_bytes else {
+            return Err(ServiceFrontendResolveError::ServiceAbsent { service: service.clone() });
+        };
         let head = decode_envelope_bytes::<WorkloadHeadEnvelope>(&head_bytes)
             .map_err(|_| ServiceFrontendResolveError::ServiceIntentDecode)?;
         match head.phase {
@@ -230,6 +233,25 @@ mod acceptance {
         store.scan_prefix(IntentKey::workload_prefix()).await.expect("intent universe scan")
     }
 
+    async fn seed_head(store: &dyn IntentStore, id: &WorkloadId, phase: LifecyclePhase) {
+        use overdrive_core::aggregate::lineage::{AllocFloor, WorkloadHeadV1};
+        use overdrive_core::codec::VersionedEnvelope;
+
+        let head = WorkloadHeadV1 {
+            generation: 2,
+            revision: ContentHash::from_bytes([0x22; 32]),
+            phase,
+            alloc_floor: AllocFloor::ZERO,
+        };
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
+            .expect("archive the head");
+        store
+            .put(IntentKey::for_workload_head(id).as_bytes(), &bytes)
+            .await
+            .expect("seed the head");
+    }
+
+    /// Production writes the body and a `Declared` head together.
     async fn seed(store: &dyn IntentStore, id: &WorkloadId, intent: &WorkloadIntent) {
         store
             .put(
@@ -238,6 +260,7 @@ mod acceptance {
             )
             .await
             .expect("seed intent");
+        seed_head(store, id, LifecyclePhase::Declared).await;
     }
 
     /// S-PIG-49: the seven closed resolution errors are cause-distinct: no
@@ -311,6 +334,7 @@ mod acceptance {
             .put(IntentKey::for_workload(&malformed_id).as_bytes(), b"not-an-envelope")
             .await
             .expect("seed malformed intent");
+        seed_head(store.as_ref(), &malformed_id, LifecyclePhase::Declared).await;
         assert!(matches!(
             resolver.resolve(&reference(&malformed_id)).await,
             Err(ServiceFrontendResolveError::ServiceIntentDecode)
@@ -401,10 +425,6 @@ mod acceptance {
     /// CONTRACT_SHAPE: unbounded-preservation.
     #[tokio::test]
     async fn a_service_whose_head_is_not_declared_resolves_absent_while_its_body_stands() {
-        use overdrive_core::aggregate::lineage::{
-            AllocFloor, LifecyclePhase, WorkloadHeadEnvelope, WorkloadHeadV1,
-        };
-        use overdrive_core::codec::VersionedEnvelope;
         use overdrive_core::wall_clock::UnixInstant;
 
         const CONTRACT: &str = "a Service whose head is not Declared must resolve ServiceAbsent";
@@ -426,7 +446,6 @@ mod acceptance {
             )]),
         ));
         let resolver = IntentServiceFrontendResolver::new(store.clone(), vips);
-        let head_key = IntentKey::for_workload_head(&id);
 
         for phase in [
             LifecyclePhase::Declared,
@@ -435,15 +454,7 @@ mod acceptance {
                 deleted_at: UnixInstant::from_unix_duration(std::time::Duration::from_secs(1)),
             },
         ] {
-            let head = WorkloadHeadV1 {
-                generation: 2,
-                revision: ContentHash::from_bytes([0x22; 32]),
-                phase,
-                alloc_floor: AllocFloor::ZERO,
-            };
-            let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&WorkloadHeadEnvelope::latest(head))
-                .expect("archive the head");
-            store.put(head_key.as_bytes(), &bytes).await.expect("seed the head");
+            seed_head(store.as_ref(), &id, phase).await;
             let before = universe(store.as_ref()).await;
             let outcome = resolver.resolve(&reference(&id)).await;
             if matches!(phase, LifecyclePhase::Declared) {
