@@ -312,6 +312,9 @@ mod integration {
         mod crash_recovery;
         mod crash_recovery_obs_write_rejected;
         mod exit_observer;
+        /// A crash that loses the last-writer-wins race to a `Stable` row is
+        /// rebuilt on the winner and replaced, never dropped.
+        mod exit_observer_lost_race;
         /// Step 01-01 of `fix-exit-observer-running-gate` — RED
         /// regression for the producer-ordering race between the
         /// action shim's `obs.write(Running)` and the worker exit
