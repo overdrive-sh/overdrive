@@ -244,8 +244,9 @@ impl tokio::io::AsyncWrite for TunnelStream {
 #[derive(Debug, Clone)]
 pub struct ApiClient {
     inner: reqwest::Client,
-    /// HTTP/1-only client with no total timeout, for the tunnel upgrade.
-    tunnel_client: reqwest::Client,
+    /// HTTP/1-only client with the connect timeout and no total timeout, for
+    /// the tunnel upgrade and the streaming delete.
+    untimed_client: reqwest::Client,
     base: Url,
 }
 
@@ -278,9 +279,9 @@ impl ApiClient {
         let config_err =
             |cause: String| CliError::ConfigLoad { path: path.display().to_string(), cause };
         let inner = build_reqwest_client(&triple).map_err(config_err)?;
-        let tunnel_client = build_tunnel_client(&triple).map_err(config_err)?;
+        let untimed_client = build_untimed_client(&triple).map_err(config_err)?;
 
-        Ok(Self { inner, tunnel_client, base })
+        Ok(Self { inner, untimed_client, base })
     }
 
     /// The base URL this client posts to — useful for diagnostics and
@@ -312,7 +313,7 @@ impl ApiClient {
             }
         }
         let resp = self
-            .tunnel_client
+            .untimed_client
             .get(url)
             .header(reqwest::header::CONNECTION, "Upgrade")
             .header(reqwest::header::UPGRADE, TUNNEL_UPGRADE_TOKEN)
@@ -516,9 +517,10 @@ impl ApiClient {
     /// a non-2xx status is parsed into [`CliError::HttpStatus`] before the
     /// body is touched.
     ///
-    /// The server bounds no part of a teardown (a volume erase has no wall
-    /// bound) and a dropped connection never cancels it, so the client-wide
-    /// request timeout is replaced by [`DELETE_STREAM_TIMEOUT`].
+    /// The server ends the stream (at its `streaming_cap`) and a dropped
+    /// connection never cancels the delete, so the client sets no total
+    /// request timeout: the request goes through the untimed client, which
+    /// keeps only the connect timeout.
     ///
     /// # Errors
     ///
@@ -531,11 +533,10 @@ impl ApiClient {
     ) -> Result<reqwest::Response, CliError> {
         let url = self.build_url(&format!("v1/workloads/{id}"))?;
         let resp = self
-            .inner
+            .untimed_client
             .delete(url)
             .query(&[("volumes", volumes)])
             .header(reqwest::header::ACCEPT, "application/x-ndjson")
-            .timeout(DELETE_STREAM_TIMEOUT)
             .send()
             .await
             .map_err(|e| self.transport_err(&e))?;
@@ -665,12 +666,6 @@ async fn http_status_error(resp: reqwest::Response) -> CliError {
     CliError::HttpStatus { status: status.as_u16(), body }
 }
 
-/// Whole-request timeout of the streaming delete. A teardown has no server
-/// wall bound, so the stream is held open for as long as the operator waits;
-/// the day is the ceiling on a single `overdrive workload delete`, after which
-/// the operator re-runs it (a repeat delete is idempotent) or `--detach`es.
-const DELETE_STREAM_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
-
 /// Connect deadline shared by every client the CLI builds.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -690,17 +685,17 @@ fn build_reqwest_client(triple: &TrustTriple) -> Result<reqwest::Client, String>
         .map_err(|e| format!("failed to build HTTPS client: {e}"))
 }
 
-/// The client for the tunnel upgrade: the same trust triple, HTTP/1.1 only
-/// (the default ALPN negotiates h2, where the upgrade fails with
-/// `PROTOCOL_ERROR`), the connect timeout kept, and no total timeout — a
-/// total timeout governs only the request before `101`, never the upgraded
-/// stream.
-fn build_tunnel_client(triple: &TrustTriple) -> Result<reqwest::Client, String> {
+/// The client for requests with no client-side time limit: the same trust
+/// triple, HTTP/1.1 only (the default ALPN negotiates h2, where the tunnel
+/// upgrade fails with `PROTOCOL_ERROR`), the connect timeout kept, and no
+/// total timeout — a total timeout governs only the request before `101` for
+/// the tunnel, and would cut a streaming delete the server is still serving.
+fn build_untimed_client(triple: &TrustTriple) -> Result<reqwest::Client, String> {
     trusted_client_builder(triple)?
         .http1_only()
         .connect_timeout(CONNECT_TIMEOUT)
         .build()
-        .map_err(|e| format!("failed to build HTTPS tunnel client: {e}"))
+        .map_err(|e| format!("failed to build HTTPS untimed client: {e}"))
 }
 
 /// A client builder pinning the minted CA as the sole root and attaching the

@@ -18,6 +18,7 @@ use clap::Parser;
 use color_eyre::eyre::Result;
 use overdrive_cli::cli::Cli;
 use overdrive_cli::commands::deploy::DeployResourceOutput;
+use overdrive_cli::commands::workload::DeleteStreamEnd;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> Result<()> {
@@ -193,10 +194,17 @@ async fn run(cli: Cli) -> Result<()> {
                     print!("{}", overdrive_cli::render::workload_delete_accepted(&out));
                 })
             } else {
+                let id = args.id.clone();
                 overdrive_cli::commands::workload::delete_streaming(args, |event| {
                     print!("{}", overdrive_cli::render::workload_delete_event(event));
                 })
                 .await
+                .map(|end| match end {
+                    DeleteStreamEnd::Deleted => {}
+                    DeleteStreamEnd::StillDeleting => {
+                        print!("{}", overdrive_cli::render::workload_delete_still_deleting(&id));
+                    }
+                })
             };
             match outcome {
                 Ok(()) => Ok(()),

@@ -155,20 +155,34 @@ pub async fn delete_detached(args: DeleteArgs) -> Result<DeleteOutput, CliError>
     })
 }
 
-/// Delete `args.id` and follow the NDJSON stream until the workload is
-/// deleted, handing every [`DeleteEvent`] to `on_event` as it arrives so the
-/// operator sees progress while the teardown runs.
+/// How a streaming delete ended without an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteStreamEnd {
+    /// The terminal `deleted` event arrived.
+    Deleted,
+    /// The server ended the stream cleanly without `deleted`: the delete was
+    /// accepted and continues on the control plane, as after `--detach`.
+    StillDeleting,
+}
+
+/// Delete `args.id` and follow the NDJSON stream to its end.
+///
+/// Every [`DeleteEvent`] goes to `on_event` as it arrives so the operator sees
+/// progress while the teardown runs. The client sets no time limit: the server
+/// ends the stream.
+///
+/// A stream that ends cleanly without `deleted` is not an error; it yields
+/// [`DeleteStreamEnd::StillDeleting`].
 ///
 /// # Errors
 ///
-/// The errors of [`delete_detached`], plus [`CliError::Transport`] when the
-/// stream ends before the terminal `deleted` event (the delete itself keeps
-/// going; re-running the verb reports where it stands) and
-/// [`CliError::BodyDecode`] for a line that is not a `DeleteEvent`.
+/// The errors of [`delete_detached`], plus [`CliError::Transport`] for a
+/// chunk error mid-stream and [`CliError::BodyDecode`] for a line that is not
+/// a `DeleteEvent`.
 pub async fn delete_streaming(
     args: DeleteArgs,
     mut on_event: impl FnMut(&DeleteEvent),
-) -> Result<(), CliError> {
+) -> Result<DeleteStreamEnd, CliError> {
     validated_delete_id(&args.id)?;
     let client = ApiClient::from_config(&args.config_path)?;
     let endpoint = client.base_url().to_string();
@@ -185,14 +199,11 @@ pub async fn delete_streaming(
         while let Some(event) = lines.next_event()? {
             on_event(&event);
             if matches!(event, DeleteEvent::Deleted { .. }) {
-                return Ok(());
+                return Ok(DeleteStreamEnd::Deleted);
             }
         }
     }
-    Err(CliError::Transport {
-        endpoint,
-        cause: "the stream ended before the workload was deleted".to_string(),
-    })
+    Ok(DeleteStreamEnd::StillDeleting)
 }
 
 // ---------------------------------------------------------------------------

@@ -219,11 +219,14 @@ pub fn workload_delete_accepted(out: &DeleteOutput) -> String {
     let id = &out.workload_id;
     match out.outcome {
         DeleteOutcome::Accepted => {
-            let _ = writeln!(
-                s,
-                "Accepted the deletion of workload '{id}' (volumes: {}).",
-                volumes_word(out.volumes),
-            );
+            if out.volumes {
+                let _ = writeln!(
+                    s,
+                    "Accepted the deletion of workload '{id}' and the erasure of its volumes."
+                );
+            } else {
+                let _ = writeln!(s, "Accepted the deletion of workload '{id}'.");
+            }
         }
         DeleteOutcome::AlreadyDeleting => {
             let _ = writeln!(s, "Workload '{id}' is already being deleted.");
@@ -242,16 +245,24 @@ pub fn workload_delete_accepted(out: &DeleteOutput) -> String {
 #[must_use]
 pub fn workload_delete_event(event: &DeleteEvent) -> String {
     match event {
-        DeleteEvent::Accepted { workload_id, volumes, routes } => format!(
-            "Deleting workload '{workload_id}' (volumes: {}).\n{}",
-            volumes_word(*volumes),
-            delete_routes_line(routes),
-        ),
+        DeleteEvent::Accepted { workload_id, volumes, routes } => {
+            let erasing = if *volumes { " and erasing its volumes" } else { "" };
+            format!("Deleting workload '{workload_id}'{erasing}.\n{}", delete_routes_line(routes))
+        }
         DeleteEvent::Progress { remaining } => {
             format!("Remaining  {}\n", remaining_stages(remaining))
         }
         DeleteEvent::Deleted { workload_id } => format!("Deleted workload '{workload_id}'.\n"),
     }
+}
+
+/// Render the end of a streaming `overdrive workload delete` that the server
+/// closed before the workload was deleted.
+#[must_use]
+pub fn workload_delete_still_deleting(workload_id: &str) -> String {
+    format!(
+        "Workload '{workload_id}' is still being deleted. The delete continues on the control plane.\nNext: overdrive workload describe {workload_id}\n"
+    )
 }
 
 /// Render a `WorkloadDescribeOutput` as the single, operator-facing,
