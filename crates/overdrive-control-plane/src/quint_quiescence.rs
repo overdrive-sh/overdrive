@@ -726,6 +726,18 @@ fn quiescence_failed_boot_table_write_refuses_boot_then_retry_succeeds() -> impl
     QuiescenceDriver::fresh()
 }
 
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/guest-flow-owner/quiescence.qnt",
+    main = "quiesce_conf",
+    test = "LaterComponentAuditRestoresWhileEarlierComponentIsMidRepair",
+    max_samples = 1
+)]
+fn quiescence_later_component_audit_restores_while_earlier_component_is_mid_repair() -> impl Driver
+{
+    QuiescenceDriver::fresh()
+}
+
 /// Randomized traces of the conformance main (seed printed on failure).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(spec = "../../specs/quint/guest-flow-owner/quiescence.qnt", main = "quiesce_conf")]
