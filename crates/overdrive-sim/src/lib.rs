@@ -22,10 +22,9 @@ pub mod harness;
 pub mod invariants;
 mod schedule;
 mod seed;
+pub mod shrink;
 mod spec_trace;
 mod trace;
-
-mod shrink;
 
 pub use adapters::guest_network::{
     SimSharedGuestNetworkOwner, test_wiring as shared_guest_network_test_wiring,

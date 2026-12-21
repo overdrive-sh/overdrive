@@ -48,7 +48,7 @@ use serde::Serialize;
 use overdrive_sim::{
     Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport,
     SENSITIVITY_MIN_SEEDS, ScheduleFile, Sensitivity, TraceDigest, TwinMismatch, TwinnedReport,
-    sensitivity,
+    sensitivity, shrink::shrink_schedule,
 };
 
 // SCAFFOLD (DISTILL, dst-seed-exploration): binary-only pure modules. DELIVER wires them in and
@@ -651,6 +651,14 @@ fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Resu
 /// `schedule-file` failure of its own, recorded after the others; the failure it belongs to keeps
 /// no schedule path.
 fn write_failure_files(outcome: &mut Outcome) {
+    write_failure_files_of(outcome, Harness::plan);
+}
+
+/// [`write_failure_files`] over the plan of a failing seed `plan_of` yields.
+fn write_failure_files_of(
+    outcome: &mut Outcome,
+    plan_of: impl Fn(RootSeed, Invariant) -> ScheduleFile,
+) {
     if matches!(outcome.mode, Mode::Replay(_)) {
         return;
     }
@@ -667,7 +675,7 @@ fn write_failure_files(outcome: &mut Outcome) {
         let written = std::fs::create_dir_all(&dir)
             .wrap_err_with(|| format!("create_dir_all({})", dir.display()))
             .and_then(|()| {
-                Harness::plan(seed, invariant)
+                shrink_failing_plan(&plan_of(seed, invariant), invariant)
                     .write(&path)
                     .wrap_err_with(|| format!("write {}", path.display()))
             });
@@ -687,6 +695,17 @@ fn write_failure_files(outcome: &mut Outcome) {
         }
     }
     outcome.failures.extend(write_errors);
+}
+
+/// `plan` less every row the failure of `invariant` does not need (ADR-0399): a candidate stands
+/// when its replay still fails `invariant`, by any cause. A candidate that cannot be replayed does
+/// not stand.
+fn shrink_failing_plan(plan: &ScheduleFile, invariant: Invariant) -> ScheduleFile {
+    let name = invariant.as_canonical();
+    shrink_schedule(plan, |candidate| {
+        execute_replay(candidate)
+            .is_ok_and(|report| report.failures.iter().any(|failure| failure.invariant == name))
+    })
 }
 
 /// A seed worker's answer.
@@ -1862,6 +1881,89 @@ mod tests {
             "{summary}"
         );
         assert!(failures[1].get("schedule").is_none());
+    }
+
+    fn row_count(path: &Path) -> usize {
+        std::fs::read_to_string(path)
+            .expect("read the schedule")
+            .lines()
+            .filter(|line| line.trim() == "[[row]]")
+            .count()
+    }
+
+    fn failed_cluster_report(seed: RootSeed) -> RunReport {
+        let mut result = passing_result(CLUSTER, digest(1));
+        result.status = InvariantStatus::Fail;
+        let mut report = report_of(seed, vec![result]);
+        report.failures = vec![overdrive_sim::Failure {
+            invariant: CLUSTER.to_owned(),
+            tick: 3,
+            host: "host-a".to_owned(),
+            cause: "ghost writer".to_owned(),
+        }];
+        report
+    }
+
+    /// Criterion: a failing seed writes its shrunk schedule, with the original seed, to the
+    /// failure path; the block names the file; the file has fewer rows and still fails on replay.
+    #[test]
+    fn a_failing_seed_writes_its_shrunk_schedule_with_the_original_seed() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+        let full = tmp.path().join("full.toml");
+        write_ghost_writer_entry(&full, 9);
+        let mut outcome = outcome_of(failed_cluster_report(RootSeed::new(9)));
+
+        write_failure_files_of(&mut outcome, |_, _| ScheduleFile::read(&full).expect("reads"));
+        drop(guard);
+
+        let written = tmp.path().join("dst").join(FAILURES_DIR).join(format!("{CLUSTER}-9.toml"));
+        let failure = &outcome.failures[0];
+        assert_eq!(failure.schedule.as_deref(), Some(written.as_path()));
+        assert!(
+            failure_block_lines(failure)
+                .iter()
+                .any(|line| line.contains(&format!("failure_file = {}", written.display())))
+        );
+        assert!(row_count(&written) < row_count(&full), "the failure file is shrunk");
+        let text = std::fs::read_to_string(&written).expect("read the failure file");
+        assert!(text.lines().any(|line| line == "seed = \"9\""), "original seed kept:\n{text}");
+        let shrunk = ScheduleFile::read(&written).expect("the failure file parses");
+        let report = execute_replay(&shrunk).expect("replays");
+        assert!(report.failures.iter().any(|f| f.invariant == CLUSTER), "{report:?}");
+    }
+
+    /// Criterion: a twin mismatch has no schedule to shrink and writes no file.
+    #[test]
+    fn a_twin_mismatch_writes_no_failure_file() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+        let seed = RootSeed::new(9);
+        let mismatch = TwinMismatch {
+            invariant: CLUSTER.to_owned(),
+            index: 4,
+            first: Some("t=1ns scenario x: a".to_owned()),
+            second: None,
+        };
+        let run = SeedRun::new(
+            seed,
+            report_of(seed, vec![passing_result(CLUSTER, digest(1))]),
+            std::slice::from_ref(&mismatch),
+        );
+        let mut outcome = Outcome {
+            mode: Mode::Single(seed),
+            seeds_run: 1,
+            failures: run.failures.clone(),
+            runs: vec![run],
+            distinct_traces: None,
+            wall_clock: Duration::ZERO,
+        };
+
+        write_failure_files_of(&mut outcome, |_, _| unreachable!("a twin mismatch has no plan"));
+        drop(guard);
+
+        assert!(!tmp.path().join("dst").join(FAILURES_DIR).exists());
+        assert!(outcome.failures[0].schedule.is_none());
     }
 
     /// Serialises env-var mutation across tests in this module — cargo

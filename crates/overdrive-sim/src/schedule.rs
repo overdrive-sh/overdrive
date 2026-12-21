@@ -185,6 +185,18 @@ macro_rules! bodies {
                     $(Self::$variant(file) => file.check_offsets(),)*
                 }
             }
+
+            /// This body's schedule less the rows `still_fails` does not need (ADR-0399).
+            pub(crate) fn shrunk(
+                &self,
+                still_fails: &mut dyn FnMut(&ScheduleFile) -> bool,
+            ) -> ScheduleFile {
+                match self {
+                    $(Self::$variant(file) => {
+                        ScheduleFile::of(crate::shrink::shrink_file(file, still_fails))
+                    })*
+                }
+            }
         }
     };
 }
