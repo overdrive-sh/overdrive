@@ -209,7 +209,6 @@ fn validate_every_zero_runs_a_spec_covered_scenario_without_quint() {
 /// failure block on stderr, and `summary.json` records a `schedule-file` failure with its
 /// reproduce line. Oracle: exit status, stderr, `failures[0]`. CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "an unreadable schedule file is a DST failure")]
 fn sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_schedule_file_failure()
 {
     for (label, content) in [("garbage", Some("invariant = [unterminated")), ("absent", None)] {
@@ -239,7 +238,6 @@ fn sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_sch
 /// `ScheduleFile::write`, then `dst --replay`, against `dst --seed S --only X`. Oracle: the full
 /// digests on the two result lines. CONTRACT_SHAPE: pure-function.
 #[test]
-#[should_panic(expected = "a planned schedule replays green")]
 fn a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run() {
     let seed = 42_u64;
     let invariant: Invariant = CLUSTER_SCENARIO.parse().expect("a catalogue scenario");
@@ -264,7 +262,6 @@ fn a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run()
 /// Oracle: exit status, stderr and stdout. CONTRACT_SHAPE: unbounded-preservation (the file is
 /// read at most, never rewritten).
 #[test]
-#[should_panic(expected = "a replay combined with another run selector is a usage conflict")]
 fn sad_a_replay_combined_with_another_run_selector_is_a_usage_error() {
     let invariant: Invariant = CLUSTER_SCENARIO.parse().expect("a catalogue scenario");
     let dir = tempfile::tempdir().expect("tempdir");

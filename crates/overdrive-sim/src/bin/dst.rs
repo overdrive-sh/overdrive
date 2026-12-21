@@ -9,6 +9,9 @@
 //!   each line as it prints it, so a killed run leaves the log up to its last line; a single seed
 //!   writes it on completion. On completion `target/dst/summary.json` is written too (schema in
 //!   the `Summary` struct below).
+//! * `--replay FILE` replays one schedule file (never twinned); a sweep replays the promoted corpus
+//!   (`crates/overdrive-sim/dst-corpus`) first and prints `corpus: <path> ok|FAILED` per entry. A
+//!   failing fresh seed writes its schedule to `target/dst/failures/<invariant>-<seed>.toml`.
 //! * Exit status: 0 every check passed, 1 any DST failure, 2 usage error (clap's own).
 //!
 //! `overdrive-sim` is a binary boundary for this entry point per ADR-0003; `rand::random` is
@@ -30,7 +33,7 @@ compile_error!(
 );
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::str::FromStr as _;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,7 +46,8 @@ use serde::Serialize;
 
 use overdrive_sim::{
     Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport,
-    SENSITIVITY_MIN_SEEDS, Sensitivity, TraceDigest, TwinMismatch, TwinnedReport, sensitivity,
+    SENSITIVITY_MIN_SEEDS, ScheduleFile, Sensitivity, TraceDigest, TwinMismatch, TwinnedReport,
+    sensitivity,
 };
 
 // SCAFFOLD (DISTILL, dst-seed-exploration): binary-only pure modules. DELIVER wires them in and
@@ -61,6 +65,9 @@ overdrive_test_default!(host_pure);
 /// spawned thread gets far less than the main thread by default.
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+/// The failure files' directory under the artifact directory.
+const FAILURES_DIR: &str = "failures";
+
 /// The log file name under the artifact directory.
 const LOG_FILE: &str = "output.log";
 
@@ -68,7 +75,7 @@ const LOG_FILE: &str = "output.log";
 #[command(
     about = "Run the Overdrive DST harness",
     version,
-    group(ArgGroup::new("mode").args(["seed", "seeds", "budget"]).multiple(false))
+    group(ArgGroup::new("mode").args(["seed", "seeds", "budget", "replay"]).multiple(false))
 )]
 struct Args {
     /// One run with this seed, plus its twin check.
@@ -81,11 +88,15 @@ struct Args {
     /// flight finishes and at least one seed runs.
     #[arg(long, value_parser = parse_budget)]
     budget: Option<Duration>,
+    /// Replay one schedule file; never twinned. Conflicts with `--seed`, `--seeds`, `--budget`
+    /// and `--only`.
+    #[arg(long, value_name = "FILE")]
+    replay: Option<PathBuf>,
     /// Seeds run in parallel (default: available parallelism).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     jobs: Option<u64>,
     /// Run only the named scenario (e.g. `sim-observation-lww-converges`).
-    #[arg(long, value_parser = parse_only)]
+    #[arg(long, value_parser = parse_only, conflicts_with = "replay")]
     only: Option<Invariant>,
     /// Twin-check every Nth fresh seed of a sweep (a single seed is always twin-checked).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
@@ -143,6 +154,19 @@ enum Mode {
     Single(RootSeed),
     /// A sweep from this root seed.
     Sweep(RootSeed),
+    /// One schedule file replayed; the seed is the file's, absent when the file could not be read.
+    Replay(Option<RootSeed>),
+}
+
+impl Mode {
+    /// The seed the summary names: the run's seed, a sweep's root seed, a replayed file's seed (0
+    /// when the file could not be read).
+    const fn summary_seed(self) -> RootSeed {
+        match self {
+            Self::Single(seed) | Self::Sweep(seed) | Self::Replay(Some(seed)) => seed,
+            Self::Replay(None) => RootSeed::new(0),
+        }
+    }
 }
 
 /// How many fresh seeds a sweep draws.
@@ -175,6 +199,10 @@ enum FailureKind {
     Insensitive,
     /// The harness could not be composed.
     Harness,
+    /// A corpus entry's scenario check failed, or it belongs to another scenario's directory.
+    Corpus,
+    /// A schedule file could not be read, parsed or placed.
+    ScheduleFile,
 }
 
 impl FailureKind {
@@ -184,6 +212,8 @@ impl FailureKind {
             Self::TwinMismatch => "twin-mismatch",
             Self::Insensitive => "insensitive",
             Self::Harness => "harness",
+            Self::Corpus => "corpus",
+            Self::ScheduleFile => "schedule-file",
         }
     }
 }
@@ -197,6 +227,24 @@ struct FailureRecord {
     host: String,
     cause: String,
     reproduce: String,
+    /// The failure file written for this failure, when one was.
+    schedule: Option<PathBuf>,
+}
+
+impl FailureRecord {
+    /// A failure of one schedule file, named by its path: no scenario result, no tick.
+    fn of_file(kind: FailureKind, seed: RootSeed, cause: String, path: &Path) -> Self {
+        Self {
+            kind,
+            seed,
+            invariant: None,
+            tick: 0,
+            host: "none".to_owned(),
+            cause,
+            reproduce: format!("cargo dst --replay {}", path.display()),
+            schedule: None,
+        }
+    }
 }
 
 /// One seed's executions: its report and the failures it produced.
@@ -222,6 +270,7 @@ impl SeedRun {
                 host: failure.host.clone(),
                 cause: failure.cause.clone(),
                 reproduce: reproduce_seed(seed, Some(&failure.invariant)),
+                schedule: None,
             })
             .collect();
         for mismatch in mismatches {
@@ -240,6 +289,7 @@ impl SeedRun {
                          the report: {mismatch}"
                     ),
                     reproduce: reproduce_seed(seed, Some(&mismatch.invariant)),
+                    schedule: None,
                 });
                 continue;
             };
@@ -253,6 +303,7 @@ impl SeedRun {
                 host: result.host.clone(),
                 cause,
                 reproduce: reproduce_seed(seed, Some(&result.name)),
+                schedule: None,
             });
         }
         Self { seed, report, failures }
@@ -329,6 +380,12 @@ impl Console {
 
 fn run(args: &Args) -> Result<Outcome> {
     let started = Instant::now();
+    if let Some(path) = &args.replay {
+        let mut console = Console::stdout_only();
+        let mut outcome = run_replay(path, started, &mut console);
+        finish(&mut outcome, started, console)?;
+        return Ok(outcome);
+    }
     match (args.seeds, args.budget) {
         (None, None) => {
             let seed = args.seed.unwrap_or_else(fresh_seed);
@@ -344,16 +401,208 @@ fn run(args: &Args) -> Result<Outcome> {
             console.line(&format!("sweep root seed: {root}"));
             let limit =
                 seeds.map_or_else(|| Limit::Budget(budget.unwrap_or_default()), Limit::Count);
-            let mut outcome = run_sweep(root, limit, args, started, &mut console);
+            let mut outcome =
+                sweep_with_corpus(&corpus_root(), root, limit, args, started, &mut console);
             finish(&mut outcome, started, console)?;
             Ok(outcome)
         }
     }
 }
 
+/// Replay the corpus under `corpus` (every entry, whatever the budget), then the fresh seeds of the
+/// sweep: the corpus lines print first and its failures lead the outcome's.
+fn sweep_with_corpus(
+    corpus: &Path,
+    root: RootSeed,
+    limit: Limit,
+    args: &Args,
+    started: Instant,
+    console: &mut Console,
+) -> Outcome {
+    let corpus_failures = replay_corpus(corpus, args.only, console);
+    let mut outcome = run_sweep(root, limit, args, started, console);
+    outcome.failures.splice(0..0, corpus_failures);
+    outcome
+}
+
+/// The promoted corpus (ADR-0398): one directory per scenario, one schedule file per entry.
+fn corpus_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("dst-corpus")
+}
+
+/// The entries of `dir`, in path order.
+fn sorted_paths(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = std::fs::read_dir(dir)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<std::io::Result<Vec<PathBuf>>>()?;
+    paths.sort();
+    Ok(paths)
+}
+
+/// Replay every corpus entry under `root` (only `only`'s directory when set), printing
+/// `corpus: <path> ok|FAILED` as each finishes. An entry that does not parse, or sits outside a
+/// scenario directory, fails; nothing is skipped.
+fn replay_corpus(
+    root: &Path,
+    only: Option<Invariant>,
+    console: &mut Console,
+) -> Vec<FailureRecord> {
+    let mut failures = Vec::new();
+    if !root.exists() {
+        return failures;
+    }
+    let mut report = |path: &Path, failure: Option<FailureRecord>| {
+        let state = if failure.is_none() { "ok" } else { "FAILED" };
+        console.line(&format!("corpus: {} {state}", path.display()));
+        failures.extend(failure);
+    };
+    let unreadable = |path: &Path, cause: String| {
+        Some(FailureRecord::of_file(FailureKind::ScheduleFile, RootSeed::new(0), cause, path))
+    };
+    let directories = match sorted_paths(root) {
+        Ok(directories) => directories,
+        Err(error) => {
+            report(
+                root,
+                unreadable(root, format!("{}: cannot list the corpus: {error}", root.display())),
+            );
+            return failures;
+        }
+    };
+    for directory in directories {
+        let scenario = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.parse::<Invariant>().ok());
+        let Some(scenario) = scenario.filter(|_| directory.is_dir()) else {
+            let cause = format!(
+                "{}: the corpus holds only directories named after a catalogue scenario",
+                directory.display()
+            );
+            report(&directory, unreadable(&directory, cause));
+            continue;
+        };
+        if only.is_some_and(|only| only != scenario) {
+            continue;
+        }
+        let files = match sorted_paths(&directory) {
+            Ok(files) => files,
+            Err(error) => {
+                let cause = format!("{}: cannot list the directory: {error}", directory.display());
+                report(&directory, unreadable(&directory, cause));
+                continue;
+            }
+        };
+        for file in files {
+            report(&file, replay_corpus_entry(&file, scenario));
+        }
+    }
+    failures
+}
+
+/// Replay one corpus entry: it must parse and replay green as the scenario of its directory. The
+/// failure, when it does not.
+fn replay_corpus_entry(file: &Path, scenario: Invariant) -> Option<FailureRecord> {
+    let unreplayed =
+        |kind, cause| Some(FailureRecord::of_file(kind, RootSeed::new(0), cause, file));
+    let schedule = match ScheduleFile::read(file) {
+        Ok(schedule) => schedule,
+        Err(error) => return unreplayed(FailureKind::ScheduleFile, error.to_string()),
+    };
+    let report = match execute_replay(&schedule) {
+        Ok(report) => report,
+        Err(cause) => return unreplayed(FailureKind::Harness, cause),
+    };
+    let name = scenario.as_canonical();
+    let result = report
+        .invariants
+        .iter()
+        .find(|result| result.status == InvariantStatus::Fail || result.name != name)?;
+    let cause = match (&result.status, &result.cause) {
+        (InvariantStatus::Fail, Some(cause)) => cause.clone(),
+        (InvariantStatus::Fail, None) => "invariant evaluator reported failure".to_owned(),
+        (InvariantStatus::Pass, _) => {
+            format!("the entry selects {} but sits in the directory of {name}", result.name)
+        }
+    };
+    Some(FailureRecord {
+        invariant: Some(result.name.clone()),
+        tick: result.tick,
+        host: result.host.clone(),
+        ..FailureRecord::of_file(FailureKind::Corpus, report.seed, cause, file)
+    })
+}
+
+/// Replay one schedule file with no twin check and print its result lines.
+fn run_replay(path: &Path, started: Instant, console: &mut Console) -> Outcome {
+    let failed = |failure: FailureRecord| Outcome {
+        mode: Mode::Replay(None),
+        seeds_run: 0,
+        runs: Vec::new(),
+        failures: vec![failure],
+        distinct_traces: None,
+        wall_clock: started.elapsed(),
+    };
+    let schedule = match ScheduleFile::read(path) {
+        Ok(schedule) => schedule,
+        Err(error) => {
+            let cause = error.to_string();
+            return failed(FailureRecord::of_file(
+                FailureKind::ScheduleFile,
+                RootSeed::new(0),
+                cause,
+                path,
+            ));
+        }
+    };
+    let report = match execute_replay(&schedule) {
+        Ok(report) => report,
+        Err(cause) => {
+            return failed(FailureRecord::of_file(
+                FailureKind::Harness,
+                RootSeed::new(0),
+                cause,
+                path,
+            ));
+        }
+    };
+    let seed = report.seed;
+    let run = SeedRun::new(seed, report, &[]);
+    for line in seed_lines(&run) {
+        console.line(&line);
+    }
+    Outcome {
+        mode: Mode::Replay(Some(seed)),
+        seeds_run: 1,
+        failures: run.failures.clone(),
+        runs: vec![run],
+        distinct_traces: None,
+        wall_clock: started.elapsed(),
+    }
+}
+
+/// Execute a stored schedule once; a harness that cannot be composed, or that panics, is an `Err`
+/// naming what happened.
+fn execute_replay(schedule: &ScheduleFile) -> Result<RunReport, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Harness::replay(schedule))) {
+        Ok(result) => result.map_err(|err| format!("DST harness failed to compose: {err}")),
+        Err(payload) => Err(format!("DST harness panicked: {}", panic_detail(payload.as_ref()))),
+    }
+}
+
+/// The text of a panic payload.
+fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a non-text panic payload".to_owned())
+}
+
 /// Stamp the wall clock, write the artifacts and print the failure blocks.
 fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Result<()> {
     outcome.wall_clock = started.elapsed();
+    write_failure_files(outcome).wrap_err("writing DST failure files")?;
     // Failure artifacts are *always* required (ADR-0006 "Upload both artifacts regardless of
     // success"), so they are written before any failure block is printed.
     if console.log.is_some() {
@@ -374,6 +623,31 @@ fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Resu
     Ok(())
 }
 
+/// Write the schedule of every failing fresh seed to `failures/<invariant>-<seed>.toml` and record
+/// the path on the failure. A twin mismatch or an insensitive scenario has no schedule to write; a
+/// replayed file and a corpus entry already are one.
+fn write_failure_files(outcome: &mut Outcome) -> Result<()> {
+    if matches!(outcome.mode, Mode::Replay(_)) {
+        return Ok(());
+    }
+    let dir = dst_artifact_dir().join(FAILURES_DIR);
+    for failure in outcome.failures.iter_mut().filter(|f| f.kind == FailureKind::Invariant) {
+        let Some(invariant) =
+            failure.invariant.as_deref().and_then(|name| name.parse::<Invariant>().ok())
+        else {
+            continue;
+        };
+        std::fs::create_dir_all(&dir)
+            .wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
+        let path = dir.join(format!("{}-{}.toml", invariant.as_canonical(), failure.seed));
+        Harness::plan(failure.seed, invariant)
+            .write(&path)
+            .wrap_err_with(|| format!("write {}", path.display()))?;
+        failure.schedule = Some(path);
+    }
+    Ok(())
+}
+
 /// A seed worker's answer.
 struct SeedAnswer {
     index: u64,
@@ -389,12 +663,7 @@ fn execute_seed(
     twin: bool,
 ) -> Result<(RunReport, Vec<TwinMismatch>), String> {
     std::panic::catch_unwind(|| run_seed(seed, only, twin)).unwrap_or_else(|payload| {
-        let detail = payload
-            .downcast_ref::<&str>()
-            .map(|text| (*text).to_owned())
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "a non-text panic payload".to_owned());
-        Err(format!("DST harness panicked: {detail}"))
+        Err(format!("DST harness panicked: {}", panic_detail(payload.as_ref())))
     })
 }
 
@@ -454,6 +723,7 @@ fn absorb(answer: SeedAnswer, console: &mut Console) -> (Option<SeedRun>, Vec<Fa
                 host: "none".to_owned(),
                 cause,
                 reproduce: reproduce_seed(answer.seed, None),
+                schedule: None,
             };
             (None, vec![failure])
         }
@@ -611,6 +881,7 @@ impl DigestLedger {
                     n = seen.seeds
                 ),
                 reproduce: format!("cargo dst --seeds 32 --only {name}"),
+                schedule: None,
             });
         }
         (distinct, failures)
@@ -663,6 +934,13 @@ fn success_line(outcome: &Outcome) -> String {
         Mode::Single(seed) => {
             format!("dst: {} invariants passed in {ms} ms (seed={seed})", scenario_count(outcome))
         }
+        Mode::Replay(_) => {
+            format!(
+                "dst: {} invariants passed in {ms} ms (seed={})",
+                scenario_count(outcome),
+                outcome.mode.summary_seed()
+            )
+        }
         Mode::Sweep(root) => format!(
             "dst: {seeds} seeds x {n} scenarios passed in {ms} ms (sweep root seed={root})",
             seeds = outcome.seeds_run,
@@ -682,6 +960,9 @@ fn print_failure_block(failure: &FailureRecord) {
     eprintln!("  host       = {}", failure.host);
     eprintln!("  cause      = {}", failure.cause);
     eprintln!("  reproduce  = {}", failure.reproduce);
+    if let Some(schedule) = &failure.schedule {
+        eprintln!("  failure_file = {}", schedule.display());
+    }
 }
 
 /// Directory artifacts land in: `$CARGO_TARGET_DIR/dst/` per ADR-0006
@@ -765,6 +1046,8 @@ struct FailureEntry {
     host: String,
     cause: String,
     reproduce: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    schedule: Option<String>,
 }
 
 /// One entry per scenario: the first failing seed's result, else the first seed's.
@@ -829,6 +1112,7 @@ fn log_text(outcome: &Outcome) -> String {
     match outcome.mode {
         Mode::Single(seed) => writeln!(log, "seed: {seed}").ok(),
         Mode::Sweep(root) => writeln!(log, "sweep root seed: {root}").ok(),
+        Mode::Replay(_) => None,
     };
     for line in outcome.runs.iter().flat_map(seed_lines).chain(tail_lines(outcome)) {
         writeln!(log, "{line}").ok();
@@ -851,9 +1135,10 @@ fn write_summary(outcome: &Outcome) -> Result<()> {
     std::fs::create_dir_all(&dir).wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
 
     let first_failure = outcome.failures.first();
-    let (seed, sweep_root_seed) = match outcome.mode {
-        Mode::Single(seed) => (seed, None),
-        Mode::Sweep(root) => (root, Some(root.get())),
+    let seed = outcome.mode.summary_seed();
+    let sweep_root_seed = match outcome.mode {
+        Mode::Sweep(root) => Some(root.get()),
+        Mode::Single(_) | Mode::Replay(_) => None,
     };
     let summary = Summary {
         seed: first_failure.map_or(seed, |f| f.seed).get(),
@@ -871,6 +1156,7 @@ fn write_summary(outcome: &Outcome) -> Result<()> {
                 host: f.host.clone(),
                 cause: f.cause.clone(),
                 reproduce: f.reproduce.clone(),
+                schedule: f.schedule.as_ref().map(|path| path.display().to_string()),
             })
             .collect(),
         wall_clock_ms: outcome.wall_clock.as_millis(),
@@ -945,6 +1231,54 @@ mod tests {
         }
     }
 
+    /// Criterion: a sweep replays the corpus first and prints `corpus: <path> ok|FAILED` for each
+    /// entry before any fresh-seed result line; an entry that does not parse fails the run with a
+    /// `schedule-file` failure naming its path.
+    #[test]
+    fn a_sweep_replays_the_corpus_first_and_reports_each_entry() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let corpus = dir.path().join("corpus");
+        let scenario: Invariant = "write-through-ordering".parse().expect("a catalogue scenario");
+        let scenario_dir = corpus.join(scenario.as_canonical());
+        std::fs::create_dir_all(&scenario_dir).expect("create the scenario directory");
+        let good = scenario_dir.join("21.toml");
+        overdrive_sim::Harness::plan(RootSeed::new(21), scenario)
+            .write(&good)
+            .expect("plan writes");
+        let bad = scenario_dir.join("bad.toml");
+        std::fs::write(&bad, "invariant = [unterminated").expect("write the entry");
+        let log_path = dir.path().join("output.log");
+        let mut console =
+            Console { log: Some(std::fs::File::create(&log_path).expect("create the log")) };
+        let args = Args::parse_from(["dst", "--seeds", "1", "--only", "write-through-ordering"]);
+
+        let outcome = sweep_with_corpus(
+            &corpus,
+            RootSeed::new(5),
+            Limit::Count(1),
+            &args,
+            Instant::now(),
+            &mut console,
+        );
+
+        let log = std::fs::read_to_string(&log_path).expect("read the log");
+        let lines: Vec<&str> = log.lines().collect();
+        let position = |needle: &str| lines.iter().position(|line| line.starts_with(needle));
+        let ok_line = format!("corpus: {} ok", good.display());
+        let failed_line = format!("corpus: {} FAILED", bad.display());
+        let good_at = position(&ok_line).unwrap_or_else(|| panic!("{ok_line} missing in {log}"));
+        let bad_at =
+            position(&failed_line).unwrap_or_else(|| panic!("{failed_line} missing in {log}"));
+        let first_fresh = position("invariant:").expect("a fresh seed result line");
+        assert!(good_at < first_fresh && bad_at < first_fresh, "corpus lines come first: {log}");
+        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        let failure = &outcome.failures[0];
+        assert_eq!(failure.kind.as_str(), "schedule-file");
+        assert!(failure.cause.contains(&bad.display().to_string()), "{}", failure.cause);
+        assert_eq!(failure.reproduce, format!("cargo dst --replay {}", bad.display()));
+        assert_eq!(exit_status(&outcome), 1);
+    }
+
     #[test]
     fn exit_status_is_zero_without_failures_and_one_with_any() {
         let green = outcome_of(RunReport {
@@ -968,6 +1302,7 @@ mod tests {
             host: "none".to_owned(),
             cause: "c".to_owned(),
             reproduce: "r".to_owned(),
+            schedule: None,
         });
         assert_eq!(exit_status(&red), 1);
     }
