@@ -68,5 +68,37 @@ mod tests {
             expected.push(Row::Heal);
             prop_assert_eq!(shrunk, expected);
         }
+
+        /// Contract: shrinking terminates within rows × passes oracle calls, and `heal` is never
+        /// removed, so no candidate offered to the oracle lacks it. A pass offers at most one
+        /// candidate per removable row, and every pass but the last removes at least one row,
+        /// so passes ≤ removals + 1. Oracle: the counted calls and the candidates the oracle
+        /// saw. Tier 1. `CONTRACT_SHAPE`: pure-function.
+        #[test]
+        #[should_panic(expected = "RED scaffold: shrink_rows is not implemented")]
+        fn shrinking_stays_within_rows_times_passes_oracle_calls_and_never_offers_a_schedule_without_heal(
+            needed in proptest::collection::btree_set(0_u32..16, 0..6)
+        ) {
+            let full = schedule(16);
+            let removable_rows = full.iter().filter(|row| is_op(row)).count();
+            let mut calls = 0_usize;
+            let mut offered_without_heal = 0_usize;
+
+            let shrunk = shrink_rows(&full, is_op, |rows| {
+                calls += 1;
+                if !rows.contains(&Row::Heal) {
+                    offered_without_heal += 1;
+                }
+                needed.iter().all(|n| rows.contains(&Row::Op(*n)))
+            });
+
+            let removed = full.len() - shrunk.len();
+            let passes = removed + 1;
+            prop_assert!(
+                calls <= removable_rows * passes,
+                "oracle called {calls} times, bound is {removable_rows} rows x {passes} passes"
+            );
+            prop_assert_eq!(offered_without_heal, 0);
+        }
     }
 }
