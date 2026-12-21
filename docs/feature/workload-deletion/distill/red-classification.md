@@ -318,6 +318,17 @@ The spec replaced `TickEvict` and `TickRelF` with one `TickRelFrontend` (`Releas
 
 Seven of ten `quint_wd` tests pass end to end; three consecutive full runs: 10 of 10 (the pending one by its marker).
 
+## Combined reclaim and frontend-release tick (06-02, 2026-12-21)
+
+The spec's `ReclaimBegin` also clears the listener facts and `F` in the same step when the frontend release is enabled on that tick (`relGate` and facts or `F`), matching the planner emitting `ReleaseServiceFrontend` and `ReclaimWorkloadVolume` together. The driver's `ReclaimBegin` computes that condition from production before ticking (head Deleting, nothing programmed, no backend row, a fact or `F` held) and ends only when the reclaim is parked after `Begun` and, when enabled, both are gone; when not enabled the facts and `F` are left as they were and the projection compares them. The `StepError::Diverged` mapping on `TickRelFrontend` is deleted (its only reader was the old marker).
+
+| Test | Before | Now |
+|---|---|---|
+| quint_wd_crash_at_each_stage_resumes | pending, `State invariant failed` at the `ReclaimBegin` after a `Boot` | passes through `ReclaimBegin`; the open divergence moved to `TickRelFrontend` after a `Boot` (step 23 or 41): `NotEnabled`, neither a fact nor `F` held, because the post-boot evaluation has already released both. Racy (failed in 3 of 4 runs, passed once), so no `should_panic` can pin it; `#[ignore]` with the reason. Variable: `facts`/`fr` after `Boot`. Class: the spec's `Boot` leaves the release for a later tick, production's post-boot evaluation performs it unprompted, and `F` is a concrete in-memory allocator with no driven-port seam to hold it. Not a production defect. Open decision: a step gate on the `ReleaseServiceFrontend` executor, or a spec change letting `Boot` carry the release |
+| quint_wd_randomized, quint_wd_present_inactive_volume_reclaimed, quint_wd_delete_during_launch_supersedes | pending, phase-07 reasons | unchanged: each still fails with its recorded `DeleteSupersede` unsettled text |
+
+Three consecutive runs: 9 of 9 each (the ignored one skipped). `workload_deletion` subset: 74 of 74.
+
 ## DD-9 CLI text and the teardown schedule (06-02)
 
 | Test | Class |
