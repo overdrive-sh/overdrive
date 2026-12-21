@@ -413,13 +413,16 @@ module workload_deletion {
   // (LaunchLostWithControlPlane / reclaimed). F is rebuilt for every Service body of a Declared or Deleting head; the listener
   // facts only while the allocator still holds the VIP (a Service whose VIP is released is skipped), so after the VIP release a
   // crash and boot leaves F held with no facts (which is why the frontend release also covers F held with no facts)
+  // The boot is followed by the resync pass, whose first evaluation of a Deleting workload emits ReleaseServiceFrontend at once when
+  // it is enabled (purge landed, facts or F held after the rebuild): Boot runs that evaluation to quiescence for the frontend release.
   action Boot: bool = all {
     cur.down,
-    commit({ ...cur, down: false, alive: AL.mapBy(a => false),
+    val booted = { ...cur, down: false, alive: AL.mapBy(a => false),
              row: AL.mapBy(a => if (cur.row.get(a) == R_UNM) R_UNM else R_END),
              facts: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) and cur.vip,
-             fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) },
-      variant("Boot", ())),
+             fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) }
+    val rel = relGate(booted) and (booted.facts or booted.fr)
+    commit({ ...booted, facts: if (rel) false else booted.facts, fr: if (rel) false else booted.fr }, variant("Boot", ())),
   }
 
   // ---------------------------------------------------------------- composition
@@ -578,23 +581,21 @@ module workload_deletion {
             and st.backends and st.prog and Safety)
     .then(ServiceSync).then(HydratorPurge).then(TickRelFrontend)
     .then(CpCrash).then(Boot)
-    .expect(st.facts and st.fr and st.vip and not(st.prog) and Safety)
-    .then(TickRelFrontend)
+    .expect(not(st.facts) and not(st.fr) and st.vip and not(st.prog) and Safety)
     .then(CpCrash).then(Boot)
-    .expect(st.facts and st.fr and st.vip and Safety)
-    .then(TickRelFrontend).then(TickRelVip).then(Drain)
+    .expect(not(st.facts) and not(st.fr) and st.vip and Safety)
+    .then(TickRelVip).then(Drain)
     .then(ReclaimBegin).then(ReclaimClaim)
     .then(CpCrash)
     .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and st.dirty and Safety)
     .then(Boot)
-    .expect(st.fr and not(st.facts) and not(st.vip) and Safety)
+    .expect(not(st.fr) and not(st.facts) and not(st.vip) and Safety)
     .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero)
     .then(CpCrash)
     .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and not(st.dirty) and Safety)
     .then(Boot).then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease)
     .then(CpCrash).then(Boot)
     .expect(st.vol == V_ACTIVE and st.rph == RP_IDLE and not(canComplete(st)) and Safety)
-    .then(TickRelFrontend)
     .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
     .then(TickComplete)
     .expect(st.ph == H_DELETED and not(st.leaked) and addrSat(st) and Safety)

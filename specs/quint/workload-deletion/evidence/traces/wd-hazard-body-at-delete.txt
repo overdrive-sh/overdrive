@@ -13,10 +13,10 @@ State 3 [CreateCommit]
 State 4 [WlPlace]
   st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 2, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<2, 0, 0, 0>>, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 5 [DeleteRead]
-  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 2, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<2, 0, 0, 1>>, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 5 [VmmSpawn]
+  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 2, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<2, 0, 0, 0>>, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 6 [VmmSpawn]
+State 6 [DeleteRead]
   st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 2, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<2, 0, 0, 1>>, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
 State 7 [GuestReady]
@@ -28,10 +28,10 @@ State 8 [ServiceSync]
 State 9 [DeleteCommit]
   st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> FALSE, stopF |-> FALSE, spec |-> 2, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<2, 0, 0, 1>>, supDue |-> TRUE, row |-> <<2, 0>>, lp |-> <<0, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> TRUE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 10 [HydratorProgram]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> FALSE, stopF |-> FALSE, spec |-> 2, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<2, 0, 0, 1>>, supDue |-> TRUE, row |-> <<2, 0>>, lp |-> <<0, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> TRUE, prog |-> TRUE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 10 [DeleteSupersede]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> FALSE, stopF |-> FALSE, spec |-> 2, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<2, 0, 0, 1>>, supDue |-> FALSE, row |-> <<2, 0>>, lp |-> <<0, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> TRUE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 11 [DeleteSupersede]
+State 11 [HydratorProgram]
   st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> FALSE, stopF |-> FALSE, spec |-> 2, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<2, 0, 0, 1>>, supDue |-> FALSE, row |-> <<2, 0>>, lp |-> <<0, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> TRUE, prog |-> TRUE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
 State 12 [WlEnd]
