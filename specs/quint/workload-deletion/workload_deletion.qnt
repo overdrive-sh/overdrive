@@ -340,9 +340,14 @@ module workload_deletion {
   def reclaimGate(s: S): bool = and {
     s.ph == H_DELETING, not(s.down), volApplies(s), s.vol != V_ABSENT, endSat(s) or OFF.contains("reclaimNoGuard"),
   }
+  // The planner tick that begins the reclaim also emits ReleaseServiceFrontend when that release is enabled on the same tick
+  // (its gate open: purge landed, and facts or F held): the erase is gated only on the allocations ending (DD-7), not on
+  // addrSat, so both actions leave in one tick and their executors run together. Modelled as one step that clears facts and F.
   action ReclaimBegin: bool = all {
     reclaimGate(cur), cur.rph == RP_IDLE,
-    commit({ ...cur, vol: V_ACTIVE, rph: RP_BEGUN }, variant("ReclaimBegin", ())),
+    val relTogether = relGate(cur) and (cur.facts or cur.fr)
+    commit({ ...cur, vol: V_ACTIVE, rph: RP_BEGUN, facts: if (relTogether) false else cur.facts, fr: if (relTogether) false else cur.fr },
+           variant("ReclaimBegin", ())),
   }
   action ReclaimClaim: bool = all {
     not(cur.down), cur.rph == RP_BEGUN,
