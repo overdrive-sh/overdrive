@@ -229,7 +229,11 @@ fn sad_a_replay_of_an_unreadable_or_unparseable_file_exits_one_and_records_a_sch
         assert!(stderr_of(&out).contains("dst: FAILED"), "the failure block is printed ({label})");
         let failure = &summary(target.path())["failures"][0];
         assert_eq!(failure["kind"].as_str(), Some("schedule-file"), "{label}");
-        assert!(failure["reproduce"].as_str().is_some_and(|r| r.contains("cargo dst")), "{label}");
+        assert_eq!(
+            failure["reproduce"].as_str(),
+            Some(format!("cargo dst --replay {}", file.display()).as_str()),
+            "{label}"
+        );
     }
 }
 
@@ -347,7 +351,12 @@ fn sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fiel
     assert!(summary["tick"].is_u64(), "tick stays a number CI can print");
     assert!(summary["host"].as_str().is_some_and(|h| !h.is_empty()), "host stays");
     assert!(summary["cause"].as_str().is_some_and(|c| !c.is_empty()), "cause stays");
-    assert!(summary["reproduce"].as_str().is_some_and(|r| r.contains("cargo dst")));
+    let replay_line = format!("cargo dst --replay {}", file.display());
+    assert_eq!(
+        summary["reproduce"].as_str(),
+        Some(replay_line.as_str()),
+        "a failed replay reproduces by replaying its (edited) file, never by re-planning the seed"
+    );
     let failure = &summary["failures"][0];
     assert!(
         matches!(failure["kind"].as_str(), Some("invariant" | "corpus")),
@@ -355,7 +364,7 @@ fn sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fiel
     );
     assert_eq!(failure["seed"].to_string().trim_matches('"'), seed.to_string());
     assert_eq!(failure["invariant"].as_str(), Some(CLUSTER_SCENARIO));
-    assert!(failure["reproduce"].as_str().is_some_and(|r| r.contains("cargo dst")));
+    assert_eq!(failure["reproduce"].as_str(), Some(replay_line.as_str()));
     if let Some(schedule) = failure["schedule"].as_str() {
         assert!(Path::new(schedule).is_file(), "a recorded failure file exists: {schedule}");
     }
