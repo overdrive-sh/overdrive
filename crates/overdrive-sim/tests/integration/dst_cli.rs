@@ -258,6 +258,43 @@ fn a_planned_schedule_replayed_by_the_binary_prints_the_digest_of_the_seed_run()
     assert!(digest(&direct).is_some(), "and the result line carries one");
 }
 
+/// Contract: `--replay` conflicts with `--seed`, `--seeds`, `--budget` and `--only`; a conflict is
+/// clap's own usage error, exit 2, raised before any run starts (no seed line on stdout). The file
+/// is a readable planned schedule, so a missing conflict would run it instead of refusing it.
+/// Oracle: exit status, stderr and stdout. CONTRACT_SHAPE: unbounded-preservation (the file is
+/// read at most, never rewritten).
+#[test]
+#[should_panic(expected = "a replay combined with another run selector is a usage conflict")]
+fn sad_a_replay_combined_with_another_run_selector_is_a_usage_error() {
+    let invariant: Invariant = CLUSTER_SCENARIO.parse().expect("a catalogue scenario");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("planned.toml");
+    Harness::plan(RootSeed::new(7), invariant).write(&file).expect("the plan writes");
+    let file = file.to_str().expect("utf-8 path");
+
+    for selector in
+        [["--seed", "1"], ["--seeds", "2"], ["--budget", "2s"], ["--only", CLUSTER_SCENARIO]]
+    {
+        let out = run_dst(dir.path(), &["--replay", file, selector[0], selector[1]]);
+
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "a replay combined with another run selector is a usage conflict ({}); stderr:\n{}",
+            selector[0],
+            stderr_of(&out)
+        );
+        assert!(
+            stderr_of(&out).contains("cannot be used with"),
+            "a replay combined with another run selector is a usage conflict ({}), not an \
+             unknown flag; stderr:\n{}",
+            selector[0],
+            stderr_of(&out)
+        );
+        assert!(!stdout_of(&out).contains("seed:"), "no run started ({})", selector[0]);
+    }
+}
+
 /// Contract: a DST failure (here a scenario's own liveness check, not a schedule file that cannot
 /// be read) is exit 1, the failure block on stderr, and a `summary.json` that keeps every field
 /// `.github/workflows/ci.yml` parses at the top level (`seed`, `invariant`, `tick`, `host`,
