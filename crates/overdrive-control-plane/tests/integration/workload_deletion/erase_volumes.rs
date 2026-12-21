@@ -166,18 +166,7 @@ async fn tick_until_deleted_honestly(node: &Node, id: &str, context: &str) {
 /// workload that reads deleted holds no volume and no allocation. Answers whether
 /// the workload read deleted at this observation.
 async fn check_volume_honest_state(node: &Node, id: &str, context: &str) -> bool {
-    // Describe is read first and the head second: the completion lands between two reads,
-    // so a describe that reads deleted must find the head already Deleted (a head only moves
-    // forward), while the converse is a harmless race and not asserted.
-    let reads_deleted = node.lifecycle_state(id).await.as_deref() == Some("deleted");
-    let head_deleted = node
-        .head(id)
-        .await
-        .is_some_and(|head| matches!(head.phase, LifecyclePhase::Deleted { .. }));
-    assert!(
-        head_deleted || !reads_deleted,
-        "describe reads {id} deleted while its head is not Deleted ({context})"
-    );
+    let reads_deleted = node.describe_reads_deleted_not_ahead_of_head(id, context).await;
     if pool(node).reclaim_calls(id) > 0 {
         assert!(
             nothing_live(node, id).await,

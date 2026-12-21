@@ -1207,6 +1207,29 @@ impl Node {
         Some(envelope.into_latest().expect("the head envelope projects to its latest payload"))
     }
 
+    /// Whether `id` reads deleted through describe at this observation, asserting that
+    /// describe is never ahead of the head.
+    ///
+    /// Describe is read first and the head second: completion can land between the two reads,
+    /// so a describe that reads deleted must find the head already `Deleted` (a head only
+    /// moves forward), while the converse is a harmless race and is not asserted. A
+    /// persistent disagreement is caught by the caller's wait for the workload to read deleted.
+    ///
+    /// # Panics
+    ///
+    /// When describe reads deleted while the head is not `Deleted`.
+    pub async fn describe_reads_deleted_not_ahead_of_head(&self, id: &str, context: &str) -> bool {
+        let reads_deleted = self.lifecycle_state(id).await.as_deref() == Some("deleted");
+        let head_deleted = self.head(id).await.is_some_and(|head| {
+            matches!(head.phase, overdrive_core::aggregate::lineage::LifecyclePhase::Deleted { .. })
+        });
+        assert!(
+            head_deleted || !reads_deleted,
+            "describe reads {id} deleted while its head is not Deleted ({context})"
+        );
+        reads_deleted
+    }
+
     /// The decoded revision rows of `id` as `(key hash hex, revision)`, in
     /// generation order.
     ///

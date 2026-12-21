@@ -346,3 +346,11 @@ Five consecutive runs of `quint_wd`: 10 of 10 each, no ignored test. `workload_d
 | `overdrive-cli` acceptance `workload_delete_render` (nine tests: stream accepted with and without volumes, Routes line, progress, deleted, detached accepted with and without volumes, repeat delete, still-deleting text) | GUARD (the render functions exist) |
 | `overdrive-cli` integration `workload_delete_stream_end` (clean end without `deleted` is `StillDeleting`, `deleted` is `Deleted`, a mid-stream connection failure is `CliError::Transport`) | GUARD, host-pure |
 | `overdrive-reconcilers` `teardown_backoff_properties` (first entry 1 s and 0 maps to it, the six-entry schedule, monotone non-decreasing, capped at 60 s for any attempts) | GUARD |
+
+## The crash-at-every-stage honesty check reads describe before the head (06-02, 2026-12-21)
+
+The flake recorded under "The Boot step runs the boot evaluation to the frontend release" (`a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot`, seed=211001 crash_point=1 dataplane_refusals=1 allocator_fault=true: "describe and the head disagree about whether the workload is deleted") is the same two-read race already corrected in `erase_volumes.rs`. `check_honest_state` read the head first and describe second and asserted equality; the delete completes between the two reads, so a head read as not-yet-Deleted followed by a describe that reads deleted failed an assertion that holds at every instant only in one direction. Under the full subset's load the window widened. It was a test race, not a production defect.
+
+The check now reads describe first and the head second and asserts only that describe never reads deleted ahead of the head (a head only moves forward); the converse is a harmless race. The two copies share one helper, `Node::describe_reads_deleted_not_ahead_of_head` in `support.rs`, used by `check_honest_state` and `check_volume_honest_state`. A persistent disagreement still fails: if describe never reads deleted the liveness loop's "did not finish the delete" (or `tick_until_deleted_honestly`) fails, and describe ahead of the head fails at once. No other honest-state helper in `workload_deletion/` reads both describe and the head.
+
+Results on metal: the failing test alone 1 of 1; `workload_deletion` subset three consecutive runs, 75 of 75 each.

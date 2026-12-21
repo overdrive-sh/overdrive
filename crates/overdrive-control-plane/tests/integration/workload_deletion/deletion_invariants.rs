@@ -17,7 +17,6 @@
 
 use std::collections::BTreeMap;
 
-use overdrive_core::aggregate::lineage::LifecyclePhase;
 use overdrive_core::traits::dataplane::DataplaneError;
 use overdrive_core::traits::entropy::Entropy;
 use overdrive_core::traits::observation_store::AllocState;
@@ -82,16 +81,8 @@ async fn check_honest_state(
     vip: Option<std::net::Ipv4Addr>,
     context: &str,
 ) {
-    let head_deleted = node
-        .head(ID)
-        .await
-        .is_some_and(|head| matches!(head.phase, LifecyclePhase::Deleted { .. }));
-    let reads_deleted = node.lifecycle_state(ID).await.as_deref() == Some("deleted");
-    assert_eq!(
-        head_deleted, reads_deleted,
-        "describe and the head disagree about whether the workload is deleted ({context})"
-    );
-    if head_deleted || reads_deleted {
+    let reads_deleted = node.describe_reads_deleted_not_ahead_of_head(ID, context).await;
+    if reads_deleted {
         let held = held(node, entries, vip).await;
         assert!(
             !held.any(),
