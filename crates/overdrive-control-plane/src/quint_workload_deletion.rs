@@ -2282,8 +2282,21 @@ impl WdDriver {
         self.crash_process()
     }
 
+    /// `Boot`: the new process comes up and its boot resync evaluation runs to quiescence for the
+    /// frontend release. When the spec's `relGate and (facts or fr)` holds after the rebuild (the
+    /// head is Deleting, nothing is programmed, no backend row, a listener fact or `F` is held),
+    /// the boot evaluation releases both on its own; the step waits, by ticking the owner, until
+    /// both are gone. Otherwise the facts and `F` are left as the rebuild produced them.
     fn boot(&mut self) -> Res {
-        self.boot_process()
+        self.boot_process()?;
+        if self.release_enabled() {
+            self.tick_until(
+                "Boot",
+                "the boot evaluation releases the listener facts and the frontend address",
+                |d| !d.facts_held() && !d.frontend_held(),
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -2618,12 +2631,8 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
 
 /// Named run `crash_at_each_stage_resumes`. Invariants: I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE,
 /// I_NO_LEAK, L_DELETE_COMPLETES' resume obligation (via `Safety`).
-/// Pending (step 06-02 observation): `ReclaimBegin` now matches production's combined tick. A
-/// `Boot` still races the next step: the post-boot evaluation releases the listener facts and `F`
-/// (`ReleaseServiceFrontend`) on its own, and that release has no step gate at a driven port (`F`
-/// is a concrete in-memory allocator), so `TickRelFrontend` finds both already gone in about three
-/// runs of four, at the first or second `TickRelFrontend` after a `Boot`. Racy, so no
-/// `should_panic` can pin it.
+/// `Boot` carries the frontend release: when the gate holds after the rebuild, the step ticks the
+/// owner until the listener facts and `F` are gone.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2631,7 +2640,6 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     test = "crash_at_each_stage_resumes",
     max_samples = 1
 )]
-#[ignore = "the post-boot frontend release has no step gate at a driven port; the race with the next TickRelFrontend step is open (red-classification.md, 06-02)"]
 fn quint_wd_crash_at_each_stage_resumes() -> impl Driver {
     WdDriver::for_run("crash_at_each_stage_resumes")
 }

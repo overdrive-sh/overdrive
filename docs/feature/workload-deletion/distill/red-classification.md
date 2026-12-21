@@ -329,6 +329,16 @@ The spec's `ReclaimBegin` also clears the listener facts and `F` in the same ste
 
 Three consecutive runs: 9 of 9 each (the ignored one skipped). `workload_deletion` subset: 74 of 74.
 
+## The Boot step runs the boot evaluation to the frontend release (06-02, 2026-12-21)
+
+The spec's `Boot` rebuilds `F` (and the listener facts when the VIP is held) and, when `relGate` holds and facts or `F` are held, releases both in the same step; `crash_at_each_stage_resumes` no longer has a `TickRelFrontend` after those boots. The driver's `Boot` handler brings the process up, then, when production's equivalent holds after the rebuild (head Deleting, nothing programmed, no backend row, a fact or `F` held), ticks the owner (no wall-clock sleeps) until the facts and `F` are both gone; otherwise it leaves them and the projection compares them (the first, launch-lost `Boot`: purge not landed, gate closed). The `#[ignore]` on `quint_wd_crash_at_each_stage_resumes` is removed.
+
+| Test | Before | Now |
+|---|---|---|
+| quint_wd_crash_at_each_stage_resumes | `#[ignore]` (racy `TickRelFrontend` after `Boot`) | passes, no marker |
+
+Five consecutive runs of `quint_wd`: 10 of 10 each, no ignored test. `workload_deletion` subset, one run: 74 of 75; the failure is `deletion_invariants::a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot` (seed=211001 crash_point=1 dataplane_refusals=1 allocator_fault=true: "describe and the head disagree about whether the workload is deleted"). That integration test is production-path and does not compile the driver changed here; it passed three of three isolated reruns, so it is a load-dependent flake in the full subset, not caused by this change. Not diagnosed further.
+
 ## DD-9 CLI text and the teardown schedule (06-02)
 
 | Test | Class |
