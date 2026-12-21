@@ -3,8 +3,9 @@
 //!
 //! * `--seed S` runs one seed plus its twin check; `--seeds N` and `--budget DUR` sweep seeds
 //!   derived from a printed sweep root seed; bare `cargo dst` runs one fresh seed from OS entropy.
-//! * The seed (`seed: S`) or the sweep root seed (`sweep root seed: R`) is printed on **line 1** of
-//!   stdout (survives a killed run); every result line names its seed.
+//! * A single seed run and a sweep print their seed (`seed: S`) or sweep root seed
+//!   (`sweep root seed: R`) on **line 1** of stdout (survives a killed run); a replay prints no seed
+//!   line, its file carries the seed. Every result line names its seed.
 //! * `target/dst/output.log` mirrors the stdout lines in the order they are printed. A sweep writes
 //!   each line as it prints it, so a killed run leaves the log up to its last line; a single seed
 //!   writes it on completion. On completion `target/dst/summary.json` is written too (schema in
@@ -159,12 +160,12 @@ enum Mode {
 }
 
 impl Mode {
-    /// The seed the summary names: the run's seed, a sweep's root seed, a replayed file's seed (0
-    /// when the file could not be read).
-    const fn summary_seed(self) -> RootSeed {
+    /// The seed the summary names: the run's seed, a sweep's root seed, a replayed file's seed;
+    /// absent when the replayed file never replayed.
+    const fn seed(self) -> Option<RootSeed> {
         match self {
-            Self::Single(seed) | Self::Sweep(seed) | Self::Replay(Some(seed)) => seed,
-            Self::Replay(None) => RootSeed::new(0),
+            Self::Single(seed) | Self::Sweep(seed) | Self::Replay(Some(seed)) => Some(seed),
+            Self::Replay(None) => None,
         }
     }
 }
@@ -221,7 +222,9 @@ impl FailureKind {
 #[derive(Debug, Clone)]
 struct FailureRecord {
     kind: FailureKind,
-    seed: RootSeed,
+    /// The failing run's seed; absent when no run of a seed happened (a file that never parsed or
+    /// replayed, a corpus walk that could not read its directory).
+    seed: Option<RootSeed>,
     invariant: Option<String>,
     tick: u64,
     host: String,
@@ -232,8 +235,13 @@ struct FailureRecord {
 }
 
 impl FailureRecord {
-    /// A failure of one schedule file, named by its path: no scenario result, no tick.
-    fn of_file(kind: FailureKind, seed: RootSeed, cause: String, path: &Path) -> Self {
+    /// A failure with no scenario result and no tick.
+    fn unplayed(
+        kind: FailureKind,
+        seed: Option<RootSeed>,
+        cause: String,
+        reproduce: String,
+    ) -> Self {
         Self {
             kind,
             seed,
@@ -241,10 +249,34 @@ impl FailureRecord {
             tick: 0,
             host: "none".to_owned(),
             cause,
-            reproduce: format!("cargo dst --replay {}", path.display()),
+            reproduce,
             schedule: None,
         }
     }
+
+    /// A failure of one schedule file, named by its path; replaying the file reproduces it.
+    fn of_file(kind: FailureKind, seed: Option<RootSeed>, cause: String, path: &Path) -> Self {
+        Self::unplayed(kind, seed, cause, reproduce_replay(path))
+    }
+
+    /// A failure of the corpus walk's structure (its root, a stray entry, an unlistable
+    /// directory): no file replay reproduces it, the sweep that walks the corpus does.
+    fn of_corpus_walk(cause: String) -> Self {
+        Self::unplayed(FailureKind::ScheduleFile, None, cause, CORPUS_SWEEP_REPRODUCE.to_owned())
+    }
+}
+
+/// The command that walks the whole corpus: any sweep does, and the corpus always runs in full.
+const CORPUS_SWEEP_REPRODUCE: &str = "cargo dst --seeds 1";
+
+/// The command that reproduces a failure of the schedule file at `path`.
+fn reproduce_replay(path: &Path) -> String {
+    format!("cargo dst --replay {}", path.display())
+}
+
+/// A seed as the artifacts print it: its decimal value, or `none` when no seed ran.
+fn seed_text(seed: Option<RootSeed>) -> String {
+    seed.map_or_else(|| "none".to_owned(), |seed| seed.to_string())
 }
 
 /// One seed's executions: its report and the failures it produced.
@@ -264,7 +296,7 @@ impl SeedRun {
             .iter()
             .map(|failure| FailureRecord {
                 kind: FailureKind::Invariant,
-                seed,
+                seed: Some(seed),
                 invariant: Some(failure.invariant.clone()),
                 tick: failure.tick,
                 host: failure.host.clone(),
@@ -280,7 +312,7 @@ impl SeedRun {
             else {
                 failures.push(FailureRecord {
                     kind: FailureKind::Harness,
-                    seed,
+                    seed: Some(seed),
                     invariant: Some(mismatch.invariant.clone()),
                     tick: 0,
                     host: "none".to_owned(),
@@ -297,7 +329,7 @@ impl SeedRun {
             result.cause.get_or_insert_with(|| cause.clone());
             failures.push(FailureRecord {
                 kind: FailureKind::TwinMismatch,
-                seed,
+                seed: Some(seed),
                 invariant: Some(result.name.clone()),
                 tick: result.tick,
                 host: result.host.clone(),
@@ -440,32 +472,27 @@ fn sorted_paths(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Replay every corpus entry under `root` (only `only`'s directory when set), printing
-/// `corpus: <path> ok|FAILED` as each finishes. An entry that does not parse, or sits outside a
-/// scenario directory, fails; nothing is skipped.
+/// `corpus: <path> ok|FAILED` as each finishes. A root that does not exist is an empty corpus; any
+/// other error reading it fails. An entry that does not parse, or sits outside a scenario
+/// directory, fails; nothing is skipped.
 fn replay_corpus(
     root: &Path,
     only: Option<Invariant>,
     console: &mut Console,
 ) -> Vec<FailureRecord> {
     let mut failures = Vec::new();
-    if !root.exists() {
-        return failures;
-    }
     let mut report = |path: &Path, failure: Option<FailureRecord>| {
         let state = if failure.is_none() { "ok" } else { "FAILED" };
         console.line(&format!("corpus: {} {state}", path.display()));
         failures.extend(failure);
     };
-    let unreadable = |path: &Path, cause: String| {
-        Some(FailureRecord::of_file(FailureKind::ScheduleFile, RootSeed::new(0), cause, path))
-    };
+    let structural = |cause: String| Some(FailureRecord::of_corpus_walk(cause));
     let directories = match sorted_paths(root) {
         Ok(directories) => directories,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return failures,
         Err(error) => {
-            report(
-                root,
-                unreadable(root, format!("{}: cannot list the corpus: {error}", root.display())),
-            );
+            let cause = format!("{}: cannot list the corpus: {error}", root.display());
+            report(root, structural(cause));
             return failures;
         }
     };
@@ -479,7 +506,7 @@ fn replay_corpus(
                 "{}: the corpus holds only directories named after a catalogue scenario",
                 directory.display()
             );
-            report(&directory, unreadable(&directory, cause));
+            report(&directory, structural(cause));
             continue;
         };
         if only.is_some_and(|only| only != scenario) {
@@ -489,7 +516,7 @@ fn replay_corpus(
             Ok(files) => files,
             Err(error) => {
                 let cause = format!("{}: cannot list the directory: {error}", directory.display());
-                report(&directory, unreadable(&directory, cause));
+                report(&directory, structural(cause));
                 continue;
             }
         };
@@ -503,8 +530,7 @@ fn replay_corpus(
 /// Replay one corpus entry: it must parse and replay green as the scenario of its directory. The
 /// failure, when it does not.
 fn replay_corpus_entry(file: &Path, scenario: Invariant) -> Option<FailureRecord> {
-    let unreplayed =
-        |kind, cause| Some(FailureRecord::of_file(kind, RootSeed::new(0), cause, file));
+    let unreplayed = |kind, cause| Some(FailureRecord::of_file(kind, None, cause, file));
     let schedule = match ScheduleFile::read(file) {
         Ok(schedule) => schedule,
         Err(error) => return unreplayed(FailureKind::ScheduleFile, error.to_string()),
@@ -529,7 +555,7 @@ fn replay_corpus_entry(file: &Path, scenario: Invariant) -> Option<FailureRecord
         invariant: Some(result.name.clone()),
         tick: result.tick,
         host: result.host.clone(),
-        ..FailureRecord::of_file(FailureKind::Corpus, report.seed, cause, file)
+        ..FailureRecord::of_file(FailureKind::Corpus, Some(report.seed), cause, file)
     })
 }
 
@@ -547,27 +573,21 @@ fn run_replay(path: &Path, started: Instant, console: &mut Console) -> Outcome {
         Ok(schedule) => schedule,
         Err(error) => {
             let cause = error.to_string();
-            return failed(FailureRecord::of_file(
-                FailureKind::ScheduleFile,
-                RootSeed::new(0),
-                cause,
-                path,
-            ));
+            return failed(FailureRecord::of_file(FailureKind::ScheduleFile, None, cause, path));
         }
     };
     let report = match execute_replay(&schedule) {
         Ok(report) => report,
         Err(cause) => {
-            return failed(FailureRecord::of_file(
-                FailureKind::Harness,
-                RootSeed::new(0),
-                cause,
-                path,
-            ));
+            return failed(FailureRecord::of_file(FailureKind::Harness, None, cause, path));
         }
     };
     let seed = report.seed;
-    let run = SeedRun::new(seed, report, &[]);
+    let mut run = SeedRun::new(seed, report, &[]);
+    // Whatever failed, replaying the same file reproduces it; re-planning the seed would not.
+    for failure in &mut run.failures {
+        failure.reproduce = reproduce_replay(path);
+    }
     for line in seed_lines(&run) {
         console.line(&line);
     }
@@ -599,20 +619,22 @@ fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "a non-text panic payload".to_owned())
 }
 
-/// Stamp the wall clock, write the artifacts and print the failure blocks.
+/// Stamp the wall clock, write the artifacts and print the failure blocks. The artifacts are
+/// written whatever failed before them; a write error is returned once the failure blocks are
+/// printed.
 fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Result<()> {
     outcome.wall_clock = started.elapsed();
-    write_failure_files(outcome).wrap_err("writing DST failure files")?;
+    write_failure_files(outcome);
     // Failure artifacts are *always* required (ADR-0006 "Upload both artifacts regardless of
     // success"), so they are written before any failure block is printed.
-    if console.log.is_some() {
+    let artifacts = if console.log.is_some() {
         for line in tail_lines(outcome) {
             console.mirror(&line);
         }
-        write_summary(outcome).wrap_err("writing DST artifacts")?;
+        write_summary(outcome)
     } else {
-        write_artifacts(outcome).wrap_err("writing DST artifacts")?;
-    }
+        write_artifacts(outcome)
+    };
     if outcome.failures.is_empty() {
         println!("{}", success_line(outcome));
     } else {
@@ -620,32 +642,51 @@ fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Resu
             print_failure_block(failure);
         }
     }
-    Ok(())
+    artifacts.wrap_err("writing DST artifacts")
 }
 
 /// Write the schedule of every failing fresh seed to `failures/<invariant>-<seed>.toml` and record
 /// the path on the failure. A twin mismatch or an insensitive scenario has no schedule to write; a
-/// replayed file and a corpus entry already are one.
-fn write_failure_files(outcome: &mut Outcome) -> Result<()> {
+/// replayed file and a corpus entry already are one. A file that cannot be written is a
+/// `schedule-file` failure of its own, recorded after the others; the failure it belongs to keeps
+/// no schedule path.
+fn write_failure_files(outcome: &mut Outcome) {
     if matches!(outcome.mode, Mode::Replay(_)) {
-        return Ok(());
+        return;
     }
     let dir = dst_artifact_dir().join(FAILURES_DIR);
+    let mut write_errors = Vec::new();
     for failure in outcome.failures.iter_mut().filter(|f| f.kind == FailureKind::Invariant) {
-        let Some(invariant) =
-            failure.invariant.as_deref().and_then(|name| name.parse::<Invariant>().ok())
-        else {
+        let (Some(seed), Some(invariant)) = (
+            failure.seed,
+            failure.invariant.as_deref().and_then(|name| name.parse::<Invariant>().ok()),
+        ) else {
             continue;
         };
-        std::fs::create_dir_all(&dir)
-            .wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
-        let path = dir.join(format!("{}-{}.toml", invariant.as_canonical(), failure.seed));
-        Harness::plan(failure.seed, invariant)
-            .write(&path)
-            .wrap_err_with(|| format!("write {}", path.display()))?;
-        failure.schedule = Some(path);
+        let path = dir.join(format!("{}-{seed}.toml", invariant.as_canonical()));
+        let written = std::fs::create_dir_all(&dir)
+            .wrap_err_with(|| format!("create_dir_all({})", dir.display()))
+            .and_then(|()| {
+                Harness::plan(seed, invariant)
+                    .write(&path)
+                    .wrap_err_with(|| format!("write {}", path.display()))
+            });
+        match written {
+            Ok(()) => failure.schedule = Some(path),
+            Err(error) => write_errors.push(FailureRecord {
+                invariant: failure.invariant.clone(),
+                seed: failure.seed,
+                reproduce: failure.reproduce.clone(),
+                ..FailureRecord::unplayed(
+                    FailureKind::ScheduleFile,
+                    None,
+                    format!("cannot write the failure file {}: {error:#}", path.display()),
+                    String::new(),
+                )
+            }),
+        }
     }
-    Ok(())
+    outcome.failures.extend(write_errors);
 }
 
 /// A seed worker's answer.
@@ -717,7 +758,7 @@ fn absorb(answer: SeedAnswer, console: &mut Console) -> (Option<SeedRun>, Vec<Fa
         Err(cause) => {
             let failure = FailureRecord {
                 kind: FailureKind::Harness,
-                seed: answer.seed,
+                seed: Some(answer.seed),
                 invariant: None,
                 tick: 0,
                 host: "none".to_owned(),
@@ -871,7 +912,7 @@ impl DigestLedger {
             }
             failures.push(FailureRecord {
                 kind: FailureKind::Insensitive,
-                seed: root,
+                seed: Some(root),
                 invariant: Some(name.clone()),
                 tick: 0,
                 host: seen.host.clone(),
@@ -934,11 +975,11 @@ fn success_line(outcome: &Outcome) -> String {
         Mode::Single(seed) => {
             format!("dst: {} invariants passed in {ms} ms (seed={seed})", scenario_count(outcome))
         }
-        Mode::Replay(_) => {
+        Mode::Replay(seed) => {
             format!(
                 "dst: {} invariants passed in {ms} ms (seed={})",
                 scenario_count(outcome),
-                outcome.mode.summary_seed()
+                seed_text(seed)
             )
         }
         Mode::Sweep(root) => format!(
@@ -949,19 +990,28 @@ fn success_line(outcome: &Outcome) -> String {
     }
 }
 
-/// The failure block on stderr, ADR-0006's shape.
-fn print_failure_block(failure: &FailureRecord) {
-    eprintln!();
-    eprintln!("dst: FAILED");
-    eprintln!("  kind       = {}", failure.kind.as_str());
-    eprintln!("  seed       = {}", failure.seed);
-    eprintln!("  invariant  = {}", failure.invariant.as_deref().unwrap_or("-"));
-    eprintln!("  tick       = {}", failure.tick);
-    eprintln!("  host       = {}", failure.host);
-    eprintln!("  cause      = {}", failure.cause);
-    eprintln!("  reproduce  = {}", failure.reproduce);
+/// The failure block on stderr, ADR-0006's shape; a failure with no seed prints `seed = none`.
+fn failure_block_lines(failure: &FailureRecord) -> Vec<String> {
+    let mut lines = vec![
+        String::new(),
+        "dst: FAILED".to_owned(),
+        format!("  kind       = {}", failure.kind.as_str()),
+        format!("  seed       = {}", seed_text(failure.seed)),
+        format!("  invariant  = {}", failure.invariant.as_deref().unwrap_or("-")),
+        format!("  tick       = {}", failure.tick),
+        format!("  host       = {}", failure.host),
+        format!("  cause      = {}", failure.cause),
+        format!("  reproduce  = {}", failure.reproduce),
+    ];
     if let Some(schedule) = &failure.schedule {
-        eprintln!("  failure_file = {}", schedule.display());
+        lines.push(format!("  failure_file = {}", schedule.display()));
+    }
+    lines
+}
+
+fn print_failure_block(failure: &FailureRecord) {
+    for line in failure_block_lines(failure) {
+        eprintln!("{line}");
     }
 }
 
@@ -983,7 +1033,8 @@ fn dst_artifact_dir() -> PathBuf {
 /// failure on a red run, and omitted on a green run. They exist so CI
 /// dashboards can read the failure without descending into the
 /// `failures` array. `seed` is the first failure's seed, so it is the seed to reproduce; on a
-/// green run it is the run's seed (a sweep's root seed).
+/// green run it is the run's seed (a sweep's root seed). It is `null` (so is a failure's) when no
+/// seed ran: a replayed file that never parsed or replayed.
 ///
 /// # Field-naming compatibility
 ///
@@ -995,7 +1046,7 @@ fn dst_artifact_dir() -> PathBuf {
 /// acceptance test).
 #[derive(Serialize)]
 struct Summary {
-    seed: u64,
+    seed: Option<u64>,
     git_sha: String,
     toolchain: String,
     invariants: Vec<InvariantEntry>,
@@ -1040,7 +1091,7 @@ struct ScenarioEntry {
 #[derive(Serialize)]
 struct FailureEntry {
     kind: &'static str,
-    seed: u64,
+    seed: Option<u64>,
     invariant: Option<String>,
     tick: u64,
     host: String,
@@ -1093,7 +1144,7 @@ fn tail_lines(outcome: &Outcome) -> Vec<String> {
                 "FAILED: kind={kind} seed={seed} invariant={invariant} tick={tick} host={host} \
                  cause={cause}",
                 kind = failure.kind.as_str(),
-                seed = failure.seed,
+                seed = seed_text(failure.seed),
                 invariant = failure.invariant.as_deref().unwrap_or("-"),
                 tick = failure.tick,
                 host = failure.host,
@@ -1135,13 +1186,12 @@ fn write_summary(outcome: &Outcome) -> Result<()> {
     std::fs::create_dir_all(&dir).wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
 
     let first_failure = outcome.failures.first();
-    let seed = outcome.mode.summary_seed();
     let sweep_root_seed = match outcome.mode {
         Mode::Sweep(root) => Some(root.get()),
         Mode::Single(_) | Mode::Replay(_) => None,
     };
     let summary = Summary {
-        seed: first_failure.map_or(seed, |f| f.seed).get(),
+        seed: first_failure.map_or_else(|| outcome.mode.seed(), |f| f.seed).map(RootSeed::get),
         git_sha: git_sha(),
         toolchain: toolchain(),
         invariants: invariant_entries(outcome),
@@ -1150,7 +1200,7 @@ fn write_summary(outcome: &Outcome) -> Result<()> {
             .iter()
             .map(|f| FailureEntry {
                 kind: f.kind.as_str(),
-                seed: f.seed.get(),
+                seed: f.seed.map(RootSeed::get),
                 invariant: f.invariant.clone(),
                 tick: f.tick,
                 host: f.host.clone(),
@@ -1296,7 +1346,7 @@ mod tests {
         });
         red.failures.push(FailureRecord {
             kind: FailureKind::Insensitive,
-            seed: RootSeed::new(1),
+            seed: Some(RootSeed::new(1)),
             invariant: None,
             tick: 0,
             host: "none".to_owned(),
@@ -1352,7 +1402,7 @@ mod tests {
         let failure = &run.failures[0];
         assert_eq!(failure.kind.as_str(), "twin-mismatch");
         assert_eq!(failure.invariant.as_deref(), Some("scenario-a"));
-        assert_eq!(failure.seed, seed);
+        assert_eq!(failure.seed, Some(seed));
         assert_eq!(failure.cause, format!("twin-mismatch: {mismatch}"));
         assert_eq!(failure.reproduce, "cargo dst --seed 9 --only scenario-a");
         assert_eq!(run.report.invariants[0].status, InvariantStatus::Fail);
@@ -1386,7 +1436,7 @@ mod tests {
         let failure = &failures[0];
         assert_eq!(failure.kind.as_str(), "insensitive");
         assert_eq!(failure.invariant.as_deref(), Some("scenario-a"));
-        assert_eq!(failure.seed, root);
+        assert_eq!(failure.seed, Some(root));
         assert_eq!(failure.host, "host-a");
         assert!(failure.cause.starts_with("insensitive: 32 seeds"), "{}", failure.cause);
         assert_eq!(failure.reproduce, "cargo dst --seeds 32 --only scenario-a");
@@ -1572,6 +1622,246 @@ mod tests {
             Some("sim-observation-lww-converges")
         );
         assert_eq!(summary["failures"][0]["cause"].as_str(), Some("two leaders"));
+    }
+
+    const CLUSTER: &str = "sim-observation-lww-converges";
+
+    fn cluster() -> Invariant {
+        CLUSTER.parse().expect("a catalogue scenario")
+    }
+
+    fn logging_console(path: &Path) -> Console {
+        Console { log: Some(std::fs::File::create(path).expect("create the log")) }
+    }
+
+    /// A planned schedule for `scenario`, stored at `path`.
+    fn write_planned(path: &Path, scenario: Invariant, seed: u64) {
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("create the directory");
+        overdrive_sim::Harness::plan(RootSeed::new(seed), scenario).write(path).expect("plans");
+    }
+
+    /// A cluster schedule whose writes name a peer the cluster does not have: it parses, and its
+    /// replay fails the scenario's own check.
+    fn write_ghost_writer_entry(path: &Path, seed: u64) {
+        write_planned(path, cluster(), seed);
+        let text = std::fs::read_to_string(path).expect("read the plan");
+        let edited: Vec<String> = text
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("writer = ") {
+                    "writer = \"ghost\"".to_owned()
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        assert_ne!(edited.join("\n"), text.trim_end(), "the plan has write rows to edit");
+        std::fs::write(path, edited.join("\n")).expect("write the edited plan");
+    }
+
+    /// Criterion: `--only` restricts the corpus walk: an entry in another scenario's directory is
+    /// not replayed (here it would fail if it were).
+    #[test]
+    fn the_only_restriction_replays_just_that_scenarios_corpus_directory() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let corpus = dir.path().join("corpus");
+        let kept = cluster();
+        let good = corpus.join(kept.as_canonical()).join("21.toml");
+        write_planned(&good, kept, 21);
+        let other = *Invariant::ALL.iter().find(|inv| **inv != kept).expect("a second scenario");
+        let skipped = corpus.join(other.as_canonical()).join("bad.toml");
+        std::fs::create_dir_all(skipped.parent().expect("a parent")).expect("create");
+        std::fs::write(&skipped, "invariant = [unterminated").expect("write the entry");
+        let log_path = dir.path().join("output.log");
+        let mut console = logging_console(&log_path);
+
+        let failures = replay_corpus(&corpus, Some(kept), &mut console);
+
+        let log = std::fs::read_to_string(&log_path).expect("read the log");
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(log.contains(&format!("corpus: {} ok", good.display())), "{log}");
+        assert!(!log.contains(&skipped.display().to_string()), "{log}");
+    }
+
+    /// Criterion: an entry whose scenario is not its directory's is a `corpus` failure.
+    #[test]
+    fn an_entry_outside_its_scenarios_directory_is_a_corpus_failure() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let corpus = dir.path().join("corpus");
+        let entry = corpus.join(cluster().as_canonical()).join("misplaced.toml");
+        let selected: Invariant = "write-through-ordering".parse().expect("a catalogue scenario");
+        write_planned(&entry, selected, 21);
+        let mut console = logging_console(&dir.path().join("output.log"));
+
+        let failures = replay_corpus(&corpus, None, &mut console);
+
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        let failure = &failures[0];
+        assert_eq!(failure.kind.as_str(), "corpus");
+        assert_eq!(failure.invariant.as_deref(), Some(selected.as_canonical()));
+        assert!(
+            failure.cause.contains(&format!("sits in the directory of {CLUSTER}")),
+            "{}",
+            failure.cause
+        );
+        assert_eq!(failure.reproduce, format!("cargo dst --replay {}", entry.display()));
+    }
+
+    /// Criterion: an entry whose scenario check fails is a `corpus` failure that reproduces by
+    /// replaying the entry.
+    #[test]
+    fn a_failing_corpus_entry_is_a_corpus_failure_that_reproduces_by_its_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let corpus = dir.path().join("corpus");
+        let entry = corpus.join(CLUSTER).join("ghost.toml");
+        write_ghost_writer_entry(&entry, 21);
+        let mut console = logging_console(&dir.path().join("output.log"));
+
+        let failures = replay_corpus(&corpus, None, &mut console);
+
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        let failure = &failures[0];
+        assert_eq!(failure.kind.as_str(), "corpus");
+        assert_eq!(failure.seed, Some(RootSeed::new(21)));
+        assert_eq!(failure.invariant.as_deref(), Some(CLUSTER));
+        assert!(failure.cause.contains("ghost"), "{}", failure.cause);
+        assert_eq!(failure.reproduce, format!("cargo dst --replay {}", entry.display()));
+    }
+
+    /// Criterion: every failure of a replayed file reproduces by replaying that file, whatever
+    /// the failure's kind.
+    #[test]
+    fn a_failed_replay_reproduces_by_replaying_its_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("ghost.toml");
+        write_ghost_writer_entry(&file, 21);
+
+        let outcome = run_replay(&file, Instant::now(), &mut Console::stdout_only());
+
+        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        let failure = &outcome.failures[0];
+        assert_eq!(failure.kind.as_str(), "invariant");
+        assert_eq!(failure.seed, Some(RootSeed::new(21)), "the file's own seed");
+        assert_eq!(failure.invariant.as_deref(), Some(CLUSTER));
+        assert_eq!(failure.reproduce, format!("cargo dst --replay {}", file.display()));
+        assert_eq!(exit_status(&outcome), 1);
+    }
+
+    /// Criterion: a replayed file that never parsed has no seed: the record, the failure block and
+    /// `summary.json` say so (`null`, `none`) instead of naming a made-up seed.
+    #[test]
+    fn a_replayed_file_that_never_parsed_has_no_seed_anywhere() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+        let file = tmp.path().join("garbage.toml");
+        std::fs::write(&file, "invariant = [unterminated").expect("write the file");
+
+        let outcome = run_replay(&file, Instant::now(), &mut Console::stdout_only());
+        write_artifacts(&outcome).expect("write_artifacts");
+        drop(guard);
+
+        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        let failure = &outcome.failures[0];
+        assert_eq!(failure.kind.as_str(), "schedule-file");
+        assert_eq!(failure.seed, None);
+        assert!(
+            failure_block_lines(failure).contains(&"  seed       = none".to_owned()),
+            "{:?}",
+            failure_block_lines(failure)
+        );
+        let log = std::fs::read_to_string(tmp.path().join("dst").join(LOG_FILE)).expect("log");
+        assert!(log.contains("seed=none"), "{log}");
+        let summary: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(tmp.path().join("dst").join("summary.json")).expect("read"),
+        )
+        .expect("json");
+        assert!(summary["seed"].is_null(), "{summary}");
+        assert!(summary["failures"][0]["seed"].is_null(), "{summary}");
+    }
+
+    /// Criterion: a corpus root that is absent is an empty corpus; any other error reading the root
+    /// (here: the root is a file) is a `schedule-file` failure naming it, reproduced by the sweep
+    /// that walks the corpus.
+    #[test]
+    fn only_an_absent_corpus_root_is_an_empty_corpus() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut console = logging_console(&dir.path().join("output.log"));
+
+        let absent = replay_corpus(&dir.path().join("absent"), None, &mut console);
+        assert!(absent.is_empty(), "{absent:?}");
+
+        let root = dir.path().join("not-a-directory");
+        std::fs::write(&root, "a file").expect("write the file");
+        let failures = replay_corpus(&root, None, &mut console);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[0].kind.as_str(), "schedule-file");
+        assert!(failures[0].cause.contains(&root.display().to_string()), "{}", failures[0].cause);
+        assert_eq!(failures[0].reproduce, "cargo dst --seeds 1");
+    }
+
+    /// Criterion: a structural corpus failure (a file or an unknown directory at the corpus root)
+    /// is reproduced by the sweep that walks the corpus, not by replaying its path.
+    #[test]
+    fn a_structural_corpus_failure_reproduces_by_the_corpus_sweep() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let corpus = dir.path().join("corpus");
+        std::fs::create_dir_all(corpus.join("not-a-scenario")).expect("create the directory");
+        std::fs::write(corpus.join("stray.toml"), "x = 1").expect("write the file");
+        let mut console = logging_console(&dir.path().join("output.log"));
+
+        let failures = replay_corpus(&corpus, None, &mut console);
+
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        for failure in &failures {
+            assert_eq!(failure.kind.as_str(), "schedule-file");
+            assert_eq!(failure.reproduce, "cargo dst --seeds 1");
+        }
+        assert!(failures[0].cause.contains("not-a-scenario"), "{}", failures[0].cause);
+        assert!(failures[1].cause.contains("stray.toml"), "{}", failures[1].cause);
+    }
+
+    /// Criterion: a failure-file write error does not lose the artifacts: the summary and the log
+    /// are written, and the error is a failure of its own.
+    #[test]
+    fn a_failure_file_write_error_is_its_own_failure_and_the_summary_is_still_written() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let guard = EnvGuard::set("CARGO_TARGET_DIR", tmp.path().to_str().unwrap());
+        let dst = tmp.path().join("dst");
+        std::fs::create_dir_all(&dst).expect("create the artifact directory");
+        std::fs::write(dst.join(FAILURES_DIR), "a file where the directory belongs")
+            .expect("block the failures directory");
+        let seed = RootSeed::new(9);
+        let mut result = passing_result(CLUSTER, digest(1));
+        result.status = InvariantStatus::Fail;
+        let mut report = report_of(seed, vec![result]);
+        report.failures = vec![overdrive_sim::Failure {
+            invariant: CLUSTER.to_owned(),
+            tick: 3,
+            host: "host-a".to_owned(),
+            cause: "two leaders".to_owned(),
+        }];
+        let mut outcome = outcome_of(report);
+
+        let finished = finish(&mut outcome, Instant::now(), Console::stdout_only());
+        drop(guard);
+
+        assert!(finished.is_ok(), "{finished:?}");
+        assert_eq!(exit_status(&outcome), 1);
+        let summary: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dst.join("summary.json")).expect("summary.json is written"),
+        )
+        .expect("json");
+        assert!(dst.join(LOG_FILE).is_file(), "output.log is written");
+        let failures = summary["failures"].as_array().expect("failures");
+        assert_eq!(failures.len(), 2, "{summary}");
+        assert_eq!(failures[0]["kind"].as_str(), Some("invariant"));
+        assert!(failures[0].get("schedule").is_none(), "no failure file was written");
+        assert_eq!(failures[1]["kind"].as_str(), Some("schedule-file"));
+        assert!(
+            failures[1]["cause"].as_str().is_some_and(|cause| cause.contains(FAILURES_DIR)),
+            "{summary}"
+        );
+        assert!(failures[1].get("schedule").is_none());
     }
 
     /// Serialises env-var mutation across tests in this module — cargo
