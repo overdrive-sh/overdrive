@@ -257,26 +257,17 @@ fn draws_of(table: &mut Table) -> &mut Table {
 }
 
 /// Contract: a schedule the file format does not accept is a `ScheduleFileError::Parse` carrying
-/// its path. One table row per policy the file format itself owns: an unknown row op, an unknown
-/// row key, an unknown `[draws]` key, a missing draw, a missing landing draw on a landing scenario,
-/// a landing draw on a scenario that does not check landing, a seed that is not a decimal string,
-/// and an unknown invariant. Oracle: `ScheduleFile::read` of the
-/// mutated file. `CONTRACT_SHAPE`: pure-function.
+/// its path. One table row per policy the file format itself owns beyond the per-scenario key
+/// strictness (`every_scenarios_schedule_refuses_unknown_and_missing_keys`): an unknown row op, a
+/// missing landing draw on a landing scenario, a landing draw on a scenario that does not check
+/// landing, a seed that is not a decimal string, and an unknown invariant. Oracle:
+/// `ScheduleFile::read` of the mutated file. `CONTRACT_SHAPE`: pure-function.
 #[test]
 fn a_malformed_schedule_is_a_parse_error_that_names_its_path() {
     let landing = LANDING_SCENARIOS[0];
-    let cases: [(&str, &str, Mutation); 8] = [
+    let cases: [(&str, &str, Mutation); 5] = [
         ("an unknown op", "volume-single-writer", |t| {
             row_zero(t).insert("op".into(), "teleport".into());
-        }),
-        ("an unknown row key", "volume-single-writer", |t| {
-            row_zero(t).insert("surprise".into(), 1.into());
-        }),
-        ("an unknown draws key", "volume-single-writer", |t| {
-            draws_of(t).insert("surprise".into(), "1".into());
-        }),
-        ("a missing draw", "volume-single-writer", |t| {
-            draws_of(t).remove("entropy_seed");
         }),
         ("a missing landing draw", landing, |t| {
             draws_of(t).remove("journal_landing_seed");
@@ -300,11 +291,7 @@ fn a_malformed_schedule_is_a_parse_error_that_names_its_path() {
         mutate(&mut table);
         write_table(&path, &table);
 
-        let error = ScheduleFile::read(&path).expect_err(what);
-        assert!(
-            matches!(&error, ScheduleFileError::Parse { path: carried, .. } if carried == &path),
-            "{what}: a malformed file is a Parse error carrying its path; got {error:?}"
-        );
+        assert_parse_error_naming(&path, what);
     }
 }
 

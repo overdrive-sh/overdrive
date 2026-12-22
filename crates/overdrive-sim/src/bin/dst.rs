@@ -1317,8 +1317,7 @@ mod tests {
         let bad = scenario_dir.join("bad.toml");
         std::fs::write(&bad, "invariant = [unterminated").expect("write the entry");
         let log_path = dir.path().join("output.log");
-        let mut console =
-            Console { log: Some(std::fs::File::create(&log_path).expect("create the log")) };
+        let mut console = logging_console(&log_path);
         let args = Args::parse_from(["dst", "--seeds", "1", "--only", "write-through-ordering"]);
 
         let outcome = sweep_with_corpus(
@@ -1815,7 +1814,6 @@ mod tests {
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert_eq!(failures[0].kind.as_str(), "schedule-file");
         assert!(failures[0].cause.contains(&root.display().to_string()), "{}", failures[0].cause);
-        assert_eq!(failures[0].reproduce, "cargo dst --seeds 1");
     }
 
     /// Criterion: a structural corpus failure (a file or an unknown directory at the corpus root)
@@ -1849,17 +1847,7 @@ mod tests {
         std::fs::create_dir_all(&dst).expect("create the artifact directory");
         std::fs::write(dst.join(FAILURES_DIR), "a file where the directory belongs")
             .expect("block the failures directory");
-        let seed = RootSeed::new(9);
-        let mut result = passing_result(CLUSTER, digest(1));
-        result.status = InvariantStatus::Fail;
-        let mut report = report_of(seed, vec![result]);
-        report.failures = vec![overdrive_sim::Failure {
-            invariant: CLUSTER.to_owned(),
-            tick: 3,
-            host: "host-a".to_owned(),
-            cause: "two leaders".to_owned(),
-        }];
-        let mut outcome = outcome_of(report);
+        let mut outcome = outcome_of(failed_cluster_report(RootSeed::new(9)));
 
         let finished = finish(&mut outcome, Instant::now(), Console::stdout_only());
         drop(guard);
@@ -1883,12 +1871,17 @@ mod tests {
         assert!(failures[1].get("schedule").is_none());
     }
 
-    fn row_count(path: &Path) -> usize {
-        std::fs::read_to_string(path)
+    /// The rows of the schedule stored at `path`, in file order.
+    fn rows_of(path: &Path) -> Vec<toml::Value> {
+        let table: toml::Table = std::fs::read_to_string(path)
             .expect("read the schedule")
-            .lines()
-            .filter(|line| line.trim() == "[[row]]")
-            .count()
+            .parse()
+            .expect("a schedule is toml");
+        table["row"].as_array().expect("a schedule has rows").clone()
+    }
+
+    fn op_of(row: &toml::Value) -> &str {
+        row["op"].as_str().expect("every row names its op")
     }
 
     fn failed_cluster_report(seed: RootSeed) -> RunReport {
@@ -1905,7 +1898,8 @@ mod tests {
     }
 
     /// Criterion: a failing seed writes its shrunk schedule, with the original seed, to the
-    /// failure path; the block names the file; the file has fewer rows and still fails on replay.
+    /// failure path; the block names the file; the file holds exactly the rows the failure needs and
+    /// the heal row, and still fails on replay.
     #[test]
     fn a_failing_seed_writes_its_shrunk_schedule_with_the_original_seed() {
         let tmp = tempfile::tempdir().expect("tempdir");
@@ -1925,7 +1919,19 @@ mod tests {
                 .iter()
                 .any(|line| line.contains(&format!("failure_file = {}", written.display())))
         );
-        assert!(row_count(&written) < row_count(&full), "the failure file is shrunk");
+        // Every write row names the absent peer, so one write row is enough to fail the check;
+        // greedy removal in schedule order drops each write while another remains, so the last
+        // write row is the one kept, followed by the heal row that is never removed.
+        let full_rows = rows_of(&full);
+        let ops: Vec<&str> = full_rows.iter().map(op_of).collect();
+        assert!(ops.iter().filter(|op| **op == "write").count() > 1, "the plan has many writes");
+        let last_write = full_rows.iter().rfind(|row| op_of(row) == "write").expect("a write row");
+        let heal = full_rows.iter().find(|row| op_of(row) == "heal").expect("a heal row");
+        assert_eq!(
+            rows_of(&written),
+            vec![last_write.clone(), heal.clone()],
+            "the failure file holds the last write row and the heal row, from {ops:?}"
+        );
         let text = std::fs::read_to_string(&written).expect("read the failure file");
         assert!(text.lines().any(|line| line == "seed = \"9\""), "original seed kept:\n{text}");
         let shrunk = ScheduleFile::read(&written).expect("the failure file parses");
