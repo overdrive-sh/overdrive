@@ -701,6 +701,34 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-22T02:07:39Z"
+    },
+    {
+      "sid": "07-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: scenario already active and green",
+      "t": "2026-12-22T02:23:51Z"
+    },
+    {
+      "sid": "07-03",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: scenarios already active and green",
+      "t": "2026-12-22T02:24:13Z"
+    },
+    {
+      "sid": "07-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-22T02:35:03Z"
+    },
+    {
+      "sid": "07-02",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-22T02:35:06Z"
     }
   ]
 }
