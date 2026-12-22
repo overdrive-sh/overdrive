@@ -258,20 +258,22 @@ impl FailureRecord {
     fn of_file(kind: FailureKind, seed: Option<RootSeed>, cause: String, path: &Path) -> Self {
         Self::unplayed(kind, seed, cause, reproduce_replay(path))
     }
-
-    /// A failure of the corpus walk's structure (its root, a stray entry, an unlistable
-    /// directory): no file replay reproduces it, the sweep that walks the corpus does.
-    fn of_corpus_walk(cause: String) -> Self {
-        Self::unplayed(FailureKind::ScheduleFile, None, cause, CORPUS_SWEEP_REPRODUCE.to_owned())
-    }
 }
 
-/// The command that walks the whole corpus: any sweep does, and the corpus always runs in full.
-const CORPUS_SWEEP_REPRODUCE: &str = "cargo dst --seeds 1";
-
-/// The command that reproduces a failure of the schedule file at `path`.
+/// The command that reproduces a failure of the schedule file at `path`. A path the shell would
+/// split or expand is single-quoted, so the line pastes as written.
 fn reproduce_replay(path: &Path) -> String {
-    format!("cargo dst --replay {}", path.display())
+    format!("cargo dst --replay {}", shell_word(&path.display().to_string()))
+}
+
+/// `word` as one shell word: bare when it holds nothing the shell treats specially, otherwise
+/// single-quoted with an embedded `'` written `'\''`.
+fn shell_word(word: &str) -> String {
+    const SPECIAL: &str = "$;&|()<>\"'\\*?[]{}~#`";
+    if !word.is_empty() && !word.chars().any(|c| c.is_whitespace() || SPECIAL.contains(c)) {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', "'\\''"))
 }
 
 /// A seed as the artifacts print it: its decimal value, or `none` when no seed ran.
@@ -311,17 +313,16 @@ impl SeedRun {
                 report.invariants.iter_mut().find(|result| result.name == mismatch.invariant)
             else {
                 failures.push(FailureRecord {
-                    kind: FailureKind::Harness,
-                    seed: Some(seed),
                     invariant: Some(mismatch.invariant.clone()),
-                    tick: 0,
-                    host: "none".to_owned(),
-                    cause: format!(
-                        "DST harness reported a twin mismatch for a scenario with no result in \
-                         the report: {mismatch}"
-                    ),
-                    reproduce: reproduce_seed(seed, Some(&mismatch.invariant)),
-                    schedule: None,
+                    ..FailureRecord::unplayed(
+                        FailureKind::Harness,
+                        Some(seed),
+                        format!(
+                            "DST harness reported a twin mismatch for a scenario with no result \
+                             in the report: {mismatch}"
+                        ),
+                        reproduce_seed(seed, Some(&mismatch.invariant)),
+                    )
                 });
                 continue;
             };
@@ -486,7 +487,15 @@ fn replay_corpus(
         console.line(&format!("corpus: {} {state}", path.display()));
         failures.extend(failure);
     };
-    let structural = |cause: String| Some(FailureRecord::of_corpus_walk(cause));
+    // A failure of the corpus walk's structure: no file replay reproduces it, any sweep does.
+    let structural = |cause: String| {
+        Some(FailureRecord::unplayed(
+            FailureKind::ScheduleFile,
+            None,
+            cause,
+            "cargo dst --seeds 1".to_owned(),
+        ))
+    };
     let directories = match sorted_paths(root) {
         Ok(directories) => directories,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return failures,
@@ -619,12 +628,13 @@ fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "a non-text panic payload".to_owned())
 }
 
-/// Stamp the wall clock, write the artifacts and print the failure blocks. The artifacts are
-/// written whatever failed before them; a write error is returned once the failure blocks are
-/// printed.
+/// Write the failure files, stamp the wall clock, write the artifacts and print the failure blocks.
+/// The artifacts are written whatever failed before them; a write error is returned once the
+/// failure blocks are printed, and in place of the success line.
 fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Result<()> {
+    write_failure_files(outcome, Harness::plan);
+    // Stamped after the failure files, so the wall clock includes the shrink.
     outcome.wall_clock = started.elapsed();
-    write_failure_files(outcome);
     // Failure artifacts are *always* required (ADR-0006 "Upload both artifacts regardless of
     // success"), so they are written before any failure block is printed.
     let artifacts = if console.log.is_some() {
@@ -636,11 +646,13 @@ fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Resu
         write_artifacts(outcome)
     };
     if outcome.failures.is_empty() {
+        // A run is not reported successful when its artifacts could not be written.
+        artifacts.wrap_err("writing DST artifacts")?;
         println!("{}", success_line(outcome));
-    } else {
-        for failure in &outcome.failures {
-            print_failure_block(failure);
-        }
+        return Ok(());
+    }
+    for failure in &outcome.failures {
+        print_failure_block(failure);
     }
     artifacts.wrap_err("writing DST artifacts")
 }
@@ -650,12 +662,7 @@ fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Resu
 /// replayed file and a corpus entry already are one. A file that cannot be written is a
 /// `schedule-file` failure of its own, recorded after the others; the failure it belongs to keeps
 /// no schedule path.
-fn write_failure_files(outcome: &mut Outcome) {
-    write_failure_files_of(outcome, Harness::plan);
-}
-
-/// [`write_failure_files`] over the plan of a failing seed `plan_of` yields.
-fn write_failure_files_of(
+fn write_failure_files(
     outcome: &mut Outcome,
     plan_of: impl Fn(RootSeed, Invariant) -> ScheduleFile,
 ) {
@@ -683,13 +690,11 @@ fn write_failure_files_of(
             Ok(()) => failure.schedule = Some(path),
             Err(error) => write_errors.push(FailureRecord {
                 invariant: failure.invariant.clone(),
-                seed: failure.seed,
-                reproduce: failure.reproduce.clone(),
                 ..FailureRecord::unplayed(
                     FailureKind::ScheduleFile,
-                    None,
+                    failure.seed,
                     format!("cannot write the failure file {}: {error:#}", path.display()),
-                    String::new(),
+                    failure.reproduce.clone(),
                 )
             }),
         }
@@ -775,16 +780,12 @@ fn absorb(answer: SeedAnswer, console: &mut Console) -> (Option<SeedRun>, Vec<Fa
             (Some(run), Vec::new())
         }
         Err(cause) => {
-            let failure = FailureRecord {
-                kind: FailureKind::Harness,
-                seed: Some(answer.seed),
-                invariant: None,
-                tick: 0,
-                host: "none".to_owned(),
+            let failure = FailureRecord::unplayed(
+                FailureKind::Harness,
+                Some(answer.seed),
                 cause,
-                reproduce: reproduce_seed(answer.seed, None),
-                schedule: None,
-            };
+                reproduce_seed(answer.seed, None),
+            );
             (None, vec![failure])
         }
     }
@@ -1298,6 +1299,24 @@ mod tests {
             distinct_traces: None,
             wall_clock: Duration::from_millis(5),
         }
+    }
+
+    /// A reproduce line pastes as written: a plain path stays bare, and a path the shell would
+    /// split or expand is single-quoted, an embedded quote escaped.
+    #[test]
+    fn a_reproduce_line_quotes_a_path_the_shell_would_split_or_expand() {
+        assert_eq!(
+            reproduce_replay(Path::new("/work/dst-corpus/a-1.toml")),
+            "cargo dst --replay /work/dst-corpus/a-1.toml"
+        );
+        assert_eq!(
+            reproduce_replay(Path::new("/my checkout/a-1.toml")),
+            "cargo dst --replay '/my checkout/a-1.toml'"
+        );
+        assert_eq!(
+            reproduce_replay(Path::new("/it's/a$(x)-1.toml")),
+            "cargo dst --replay '/it'\\''s/a$(x)-1.toml'"
+        );
     }
 
     /// Criterion: a sweep replays the corpus first and prints `corpus: <path> ok|FAILED` for each
@@ -1908,7 +1927,7 @@ mod tests {
         write_ghost_writer_entry(&full, 9);
         let mut outcome = outcome_of(failed_cluster_report(RootSeed::new(9)));
 
-        write_failure_files_of(&mut outcome, |_, _| ScheduleFile::read(&full).expect("reads"));
+        write_failure_files(&mut outcome, |_, _| ScheduleFile::read(&full).expect("reads"));
         drop(guard);
 
         let written = tmp.path().join("dst").join(FAILURES_DIR).join(format!("{CLUSTER}-9.toml"));
@@ -1965,7 +1984,7 @@ mod tests {
             wall_clock: Duration::ZERO,
         };
 
-        write_failure_files_of(&mut outcome, |_, _| unreachable!("a twin mismatch has no plan"));
+        write_failure_files(&mut outcome, |_, _| unreachable!("a twin mismatch has no plan"));
         drop(guard);
 
         assert!(!tmp.path().join("dst").join(FAILURES_DIR).exists());

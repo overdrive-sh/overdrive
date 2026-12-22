@@ -36,24 +36,9 @@ where
     let row = shrink_rows(
         &file.row,
         |row| !is_heal(row),
-        |rows| {
-            let candidate = TimelineFile {
-                invariant: file.invariant,
-                seed: file.seed,
-                git_sha: file.git_sha.clone(),
-                draws: file.draws.clone(),
-                row: rows.to_vec(),
-            };
-            still_fails(&ScheduleFile::of(candidate))
-        },
+        |rows| still_fails(&ScheduleFile::of(TimelineFile { row: rows.to_vec(), ..file.clone() })),
     );
-    TimelineFile {
-        invariant: file.invariant,
-        seed: file.seed,
-        git_sha: file.git_sha.clone(),
-        draws: file.draws.clone(),
-        row,
-    }
+    TimelineFile { row, ..file.clone() }
 }
 
 /// Whether `row` is the `heal` row: every scenario's row enum is internally tagged on `op`.
@@ -61,7 +46,8 @@ fn is_heal<R: Serialize>(row: &R) -> bool {
     toml::Value::try_from(row)
         .ok()
         .and_then(|value| value.get("op").and_then(toml::Value::as_str).map(|op| op == HEAL_OP))
-        // A row that does not serialise is kept: removing it is never safe to assume.
+        // A row that does not serialise to TOML (a `u64` above `i64::MAX`) is kept: removing it is
+        // never safe to assume.
         .unwrap_or(true)
 }
 
