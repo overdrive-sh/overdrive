@@ -191,6 +191,11 @@ module workload_deletion {
       else if (acc.lp.get(a) == LP_ENS) { ...acc, lp: acc.lp.set(a, LP_SUP) }
       else acc)
 
+  // the handlers' supersede_workload_lane call (stop, restart and delete each make it after their commit): the lane abandons the
+  // launches above and an in-flight placement dispatch (place 1 to 2) makes its row write land Ended
+  def laneSupersede(s: S): S =
+    { ...supersedeAll(s), place: if (s.place == 1) 2 else s.place }
+
   // ---------------------------------------------------------------- operator handlers (DD-2)
   // submit: only a head none or Deleted admits a create; every other phase is decided at the read (409 / unchanged)
   action CreateRead(sp: int): bool = all {
@@ -220,7 +225,9 @@ module workload_deletion {
   }
   action StopCommit: bool = all {
     not(cur.down), cur.hp.get(K_ST) != -1, guardOk(cur, K_ST),
-    commit({ ...hpClear(cur, K_ST), stopF: true, stray: cur.stray or cur.ph != H_DECL }, variant("StopCommit", ())),
+    // stop_workload calls supersede_workload_lane right after its commit; the signal is part of this step (the commit's
+    // effect on the lane is never observed apart from it)
+    commit({ ...laneSupersede(hpClear(cur, K_ST)), stopF: true, stray: cur.stray or cur.ph != H_DECL }, variant("StopCommit", ())),
   }
   action StopConflict: bool = all {
     not(cur.down), cur.hp.get(K_ST) != -1, conflict(cur, K_ST),
@@ -234,7 +241,9 @@ module workload_deletion {
   }
   action RestartCommit: bool = all {
     not(cur.down), cur.hp.get(K_RS) != -1, guardOk(cur, K_RS),
-    commit({ ...hpClear(cur, K_RS), stopF: false, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
+    // restart_workload supersedes the lane after its commit exactly as stop does; the fresh placement under the new
+    // generation is the next WlPlace
+    commit({ ...laneSupersede(hpClear(cur, K_RS)), stopF: false, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
   }
   action RestartConflict: bool = all {
     not(cur.down), cur.hp.get(K_RS) != -1, conflict(cur, K_RS),
@@ -263,7 +272,7 @@ module workload_deletion {
   // (every launch step is one atomic step here, so the abandonment is the same step as the signal)
   action DeleteSupersede: bool = all {
     not(cur.down), cur.supDue,
-    commit({ ...supersedeAll(cur), place: if (cur.place == 1) 2 else cur.place, supDue: false }, variant("DeleteSupersede", ())),
+    commit({ ...laneSupersede(cur), supDue: false }, variant("DeleteSupersede", ())),
   }
 
   // ---------------------------------------------------------------- placement and launch (phase Declared only)
