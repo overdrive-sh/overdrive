@@ -97,7 +97,7 @@ State 3: <wd_bugCompleteEarly_workload_deletion_CreateCommit line 496, col 3 to 
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 4: <wd_bugCompleteEarly_workload_deletion_WlPlace line 1212, col 3 to line 1238, col 44 of module wd_bugCompleteEarly>
+State 4: <wd_bugCompleteEarly_workload_deletion_WlPlace line 1233, col 3 to line 1259, col 44 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -130,7 +130,40 @@ State 4: <wd_bugCompleteEarly_workload_deletion_WlPlace line 1212, col 3 to line
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 5: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 704, col 3 to line 720, col 62 of module wd_bugCompleteEarly>
+State 5: <wd_bugCompleteEarly_workload_deletion_LaunchEnsure line 813, col 3 to line 844, col 55 of module wd_bugCompleteEarly>
+/\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 1,
+  hv |-> 1,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 3,
+  dreq |-> FALSE,
+  hp |-> <<-1, -1, -1, -1>>,
+  hpArg |-> <<3, 0, 0, 0>>,
+  supDue |-> FALSE,
+  row |-> <<1, 0>>,
+  lp |-> <<2, 0>>,
+  alive |-> <<FALSE, FALSE>>,
+  nxt |-> 2,
+  cbase |-> 1,
+  vol |-> 1,
+  claim |-> 0,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> TRUE,
+  fr |-> TRUE,
+  facts |-> TRUE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE ]
+/\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 6: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 704, col 3 to line 720, col 62 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -143,11 +176,11 @@ State 5: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 704, col 3 to li
   hpArg |-> <<3, 0, 0, 1>>,
   supDue |-> FALSE,
   row |-> <<1, 0>>,
-  lp |-> <<1, 0>>,
+  lp |-> <<2, 0>>,
   alive |-> <<FALSE, FALSE>>,
   nxt |-> 2,
   cbase |-> 1,
-  vol |-> 0,
+  vol |-> 1,
   claim |-> 0,
   dirty |-> FALSE,
   rph |-> 0,
@@ -163,7 +196,7 @@ State 5: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 704, col 3 to li
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 6: <wd_bugCompleteEarly_workload_deletion_DeleteCommit line 726, col 3 to line 760, col 49 of module wd_bugCompleteEarly>
+State 7: <wd_bugCompleteEarly_workload_deletion_DeleteCommit line 726, col 3 to line 760, col 49 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
@@ -176,11 +209,11 @@ State 6: <wd_bugCompleteEarly_workload_deletion_DeleteCommit line 726, col 3 to 
   hpArg |-> <<3, 0, 0, 1>>,
   supDue |-> TRUE,
   row |-> <<1, 0>>,
-  lp |-> <<1, 0>>,
+  lp |-> <<2, 0>>,
   alive |-> <<FALSE, FALSE>>,
   nxt |-> 2,
   cbase |-> 1,
-  vol |-> 0,
+  vol |-> 1,
   claim |-> 0,
   dirty |-> FALSE,
   rph |-> 0,
@@ -196,7 +229,7 @@ State 6: <wd_bugCompleteEarly_workload_deletion_DeleteCommit line 726, col 3 to 
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 7: <wd_bugCompleteEarly_workload_deletion_TickComplete line 1314, col 3 to line 1343, col 49 of module wd_bugCompleteEarly>
+State 8: <wd_bugCompleteEarly_workload_deletion_TickComplete line 1335, col 3 to line 1364, col 49 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
   creates |-> 1,
@@ -209,11 +242,11 @@ State 7: <wd_bugCompleteEarly_workload_deletion_TickComplete line 1314, col 3 to
   hpArg |-> <<3, 0, 0, 1>>,
   supDue |-> FALSE,
   row |-> <<1, 0>>,
-  lp |-> <<1, 0>>,
+  lp |-> <<2, 0>>,
   alive |-> <<FALSE, FALSE>>,
   nxt |-> 2,
   cbase |-> 1,
-  vol |-> 0,
+  vol |-> 1,
   claim |-> 0,
   dirty |-> FALSE,
   rph |-> 0,
