@@ -97,6 +97,7 @@ module workload_deletion {
   val LP_LANE = 1       // lane open, before ensure
   val LP_ENS = 2        // volume ensured
   val LP_BOOT = 3       // VMM spawned, guest not ready
+  val LP_SUP = 4        // volume ensured, create in flight, supersession signal raised: ends at the boot wait
   // volume
   val V_ABSENT = 0
   val V_ACTIVE = 1
@@ -176,10 +177,15 @@ module workload_deletion {
 
   def abandon(s: S, a: int): S =
     { ...s, row: s.row.set(a, R_END), lp: s.lp.set(a, LP_NONE), alive: s.alive.set(a, false) }
-  // ADR-0334 / reconcilers.md "Superseded in-flight work runs to its bound": supersession abandons only a launch that has not
-  // begun its effect (lane open, before ensure); a launch past ensure (volume ensured, or VMM spawned) runs to its end
+  // ADR-0334 / ADR-0355: supersession abandons a launch before any effect (lane open) at once; a launch at the guest-boot wait
+  // (VMM spawned) abandons at once (row Ended, VMM killed, claim lingers until Drain); a launch mid-create (volume ensured)
+  // finishes the create, and its boot wait then sees the raised signal and abandons the same way (LP_SUP, read by VmmSpawn)
   def supersedeAll(s: S): S =
-    AL.fold(s, (acc, a) => if (acc.row.get(a) == R_PEND and acc.lp.get(a) == LP_LANE) abandon(acc, a) else acc)
+    AL.fold(s, (acc, a) =>
+      if (acc.row.get(a) != R_PEND) acc
+      else if (acc.lp.get(a) == LP_LANE or acc.lp.get(a) == LP_BOOT) abandon(acc, a)
+      else if (acc.lp.get(a) == LP_ENS) { ...acc, lp: acc.lp.set(a, LP_SUP) }
+      else acc)
 
   // ---------------------------------------------------------------- operator handlers (DD-2)
   // submit: only a head none or Deleted admits a create; every other phase is decided at the read (409 / unchanged)
@@ -270,23 +276,28 @@ module workload_deletion {
   }
   def spawnReady(s: S, a: int): bool = and {
     s.row.get(a) == R_PEND,
-    if (hasVol(s.spec)) and { s.lp.get(a) == LP_ENS, s.vol == V_ACTIVE, s.claim == 0 } else s.lp.get(a) == LP_LANE,
+    if (hasVol(s.spec)) and { s.lp.get(a) == LP_ENS or s.lp.get(a) == LP_SUP, s.vol == V_ACTIVE, s.claim == 0 } else s.lp.get(a) == LP_LANE,
   }
   action VmmSpawn(a: int): bool = all {
     not(cur.down), spawnReady(cur, a),
-    commit({ ...cur, alive: cur.alive.set(a, true), lp: cur.lp.set(a, LP_BOOT), claim: if (hasVol(cur.spec)) a else cur.claim },
-      variant("VmmSpawn", { a: a })),
+    // a superseded launch's create runs to its end (the claim is taken), then the boot wait sees the signal: row Ended, VMM
+    // killed, claim lingers; it never reaches GuestReady
+    if (cur.lp.get(a) == LP_SUP)
+      commit({ ...abandon(cur, a), claim: a }, variant("VmmSpawn", { a: a }))
+    else
+      commit({ ...cur, alive: cur.alive.set(a, true), lp: cur.lp.set(a, LP_BOOT), claim: if (hasVol(cur.spec)) a else cur.claim },
+        variant("VmmSpawn", { a: a })),
   }
   action GuestReady(a: int): bool = all {
     not(cur.down), cur.row.get(a) == R_PEND, cur.lp.get(a) == LP_BOOT, cur.alive.get(a),
     commit({ ...cur, row: cur.row.set(a, R_RUN), lp: cur.lp.set(a, LP_NONE) }, variant("GuestReady", { a: a })),
   }
 
-  // ADR-0334: a launch past ensure runs to its end or to its deadline (the VMM create is bounded); on the deadline the launch
-  // fails: the row ends, the VMM is killed and its claim lingers until Drain. The deadline is Overdrive's own timer (fair); the
-  // guest's `GuestReady` is not, so this bound is what lets a superseded launch finish.
+  // the guest-boot wait's own bound (VM_BOOT_DEADLINE): a non-superseded launch whose guest never readies fails: the row ends,
+  // the VMM is killed and its claim lingers until Drain. The deadline is Overdrive's own timer (fair); the guest's
+  // `GuestReady` is not, so this bound is what lets such a launch finish.
   action LaunchDeadline(a: int): bool = all {
-    not(cur.down), cur.row.get(a) == R_PEND, cur.lp.get(a) == LP_ENS or cur.lp.get(a) == LP_BOOT,
+    not(cur.down), cur.row.get(a) == R_PEND, cur.lp.get(a) == LP_BOOT,
     commit(abandon(cur, a), variant("LaunchDeadline", { a: a })),
   }
 
@@ -493,6 +504,8 @@ module workload_deletion {
   action fSupersede = DeleteSupersede
   action fWlEnd = { nondet a = AL.oneOf() WlEnd(a) }
   action fDeadline = { nondet a = AL.oneOf() LaunchDeadline(a) }
+  // the worker's create runs to its end (bounded by the VMM create deadline): a superseded launch mid-create finishes
+  action fSpawn = { nondet a = AL.oneOf() VmmSpawn(a) }
   action fTickRelFrontend = TickRelFrontend
   action fTickRelVip = TickRelVip
   action fSync = ServiceSync
@@ -506,11 +519,11 @@ module workload_deletion {
   action fRemove = ReclaimRemove
   action fComplete = TickComplete
   action fBoot = Boot
-  // Weak fairness only on Overdrive's own actions: the delete handler's supersession, the launch deadline, the reconcile ticks and their executors
+  // Weak fairness only on Overdrive's own actions: the delete handler's supersession, the launch deadline, the worker's create (`VmmSpawn`), the reconcile ticks and their executors
   // (ending, release, reclaim steps, completion), the worker, the service owners' syncs and boot reclamation. NOT fair: the
   // guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators (every handler read and commit) and every fault.
   temporal FairProgress = and {
-    weakFair(fSupersede, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fDeadline, (st, conf_step)),
+    weakFair(fSupersede, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fDeadline, (st, conf_step)), weakFair(fSpawn, (st, conf_step)),
     weakFair(fTickRelFrontend, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
     weakFair(fSync, (st, conf_step)), weakFair(fProgram, (st, conf_step)), weakFair(fPurge, (st, conf_step)),
     weakFair(fBegin, (st, conf_step)), weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
@@ -565,8 +578,8 @@ module workload_deletion {
     .expect(st.ph == H_DELETED and not(st.body) and not(st.leaked) and addrSat(st) and Safety)
 
   // a launch hydrated before the delete commit continues across the commit (it spawns a VMM and its guest writes); the
-  // handler's supersession does not interrupt a launch past ensure (ADR-0334: the create runs to its end), so the row becomes
-  // Running and the Deleting branch ends it; the dead VMM's claim lingers; the erase waits for the drain and zeroes the writes
+  // handler's supersession abandons a launch at its boot wait at once (ADR-0334/0355: row Ended, VMM killed); the dead VMM's
+  // claim lingers; the erase waits for the drain and zeroes the writes
   run delete_during_launch_supersedes = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1))
     .then(DeleteRead(true)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and st.row.get(1) == R_PEND and not(canPlace(st)) and not(endSat(st)) and not(canReclaim(st))
@@ -574,13 +587,8 @@ module workload_deletion {
     .then(VmmSpawn(1)).then(GuestWrite)
     .expect(st.alive.get(1) and st.claim == 1 and st.dirty and st.row.get(1) == R_PEND and not(canReclaim(st)) and Safety)
     .then(DeleteSupersede)
-    .expect(st.row.get(1) == R_PEND and st.alive.get(1) and st.lp.get(1) == LP_BOOT and st.claim == 1 and st.dirty
-            and not(canReclaim(st)) and not(st.supDue) and Safety)
-    .then(GuestReady(1))
-    .expect(st.row.get(1) == R_RUN and st.alive.get(1) and not(endSat(st)) and not(canReclaim(st)) and Safety)
-    .then(WlEnd(1))
     .expect(st.row.get(1) == R_END and not(st.alive.get(1)) and st.lp.get(1) == LP_NONE and st.claim == 1 and st.dirty
-            and canReclaim(st) and deadHolder(st) and Safety)
+            and canReclaim(st) and deadHolder(st) and not(st.supDue) and Safety)
     .then(Drain)
     .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
     .expect(st.vol == V_ABSENT and not(st.leaked) and Safety)
@@ -663,8 +671,10 @@ module workload_deletion {
   // and the whole device is zeroed again from the start
   run present_inactive_volume_reclaimed = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1))
     .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
-    .expect(st.row.get(1) == R_PEND and st.lp.get(1) == LP_ENS and st.vol == V_ACTIVE and not(canReclaim(st)) and Safety)
-    .then(VmmSpawn(1)).then(GuestReady(1)).then(WlEnd(1)).then(Drain)
+    .expect(st.row.get(1) == R_PEND and st.lp.get(1) == LP_SUP and st.vol == V_ACTIVE and not(canReclaim(st)) and Safety)
+    .then(VmmSpawn(1))
+    .expect(st.row.get(1) == R_END and not(st.alive.get(1)) and st.claim == 1 and canReclaim(st) and Safety)
+    .then(Drain)
     .expect(st.row.get(1) == R_END and st.vol == V_ACTIVE and st.claim == 0 and canReclaim(st) and Safety)
     .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(LvKill)
     .expect(st.vol == V_INACT and st.rph == RP_IDLE and not(volSat(st)) and canReclaim(st) and not(canComplete(st)) and Safety)
