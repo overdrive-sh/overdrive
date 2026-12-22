@@ -20,10 +20,10 @@
 //! | `CreateRead` / `CreateCommit` / `CreateConflict` | `POST /v1/workloads`; the request parks at the intent-store port on its guarded commit (`ScriptedStore`, a driven-port wrapper), is released to commit, or released after another transition moved the head (a 409). `CreateCommit` is the whole submit: the handler acquires the Service's VIP and `F` before the guarded commit and upserts the listener facts after it, so a committed Service create shows all three held |
 //! | `StopRead` / `StopCommit` / `StopConflict`, `RestartRead` / `RestartCommit` / `RestartConflict` | the same, through `POST .../stop` and `POST .../restart` |
 //! | `DeleteRead(vol)` / `DeleteConflict` | the same, through `DELETE /v1/workloads/:id?volumes=<bool>` |
-//! | `DeleteCommit` / `DeleteSupersede` | **one** `DELETE` call. `DeleteCommit` releases the request's guarded commit; the intent-store wrapper then holds the *return* of the committed transaction (a post-commit park, at the same driven port), so the head has left `Declared` while the handler has not yet reached its lane supersession. `DeleteSupersede` releases that return: the handler supersedes the lane and answers `accepted`; a launch before its ensure abandons, a launch past its ensure is not waited for. The trace's steps between the two (a launch step, a crash that loses the supersession) interleave exactly as the spec says; no spec change and no production gate |
+//! | `DeleteCommit` / `DeleteSupersede` | **one** `DELETE` call. `DeleteCommit` releases the request's guarded commit; the intent-store wrapper then holds the *return* of the committed transaction (a post-commit park, at the same driven port), so the head has left `Declared` while the handler has not yet reached its lane supersession. `DeleteSupersede` releases that return: the handler supersedes the lane and answers `accepted`; a launch before its ensure and a launch at the guest-boot wait end at once (the boot wait observes the signal), a launch mid-create stays `Pending` until `VmmSpawn`. The trace's steps between the two (a launch step, a crash that loses the supersession) interleave exactly as the spec says; no spec change and no production gate |
 //! | `WlPlace` | the convergence loop (`WorkloadLifecycle` places), advanced one injected tick at a time until the next `Pending` row; the row's write is held at the observation port (`GatedObs`, a driven-port wrapper) until this step's ticks |
 //! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the `VmDriver`'s `start` held before its ensure and released / its parked `Vmm::create` released and the VMM's claim taken / the guest's READY through `SimBeaconIo` |
-//! | `LaunchDeadline(a)` | the launch past its ensure reaches production's bound: the only deadline on the launch path is the guest-boot wait (`VM_BOOT_DEADLINE`) that follows `Vmm::create`, so a create the driver still holds is released (no kernel claim is taken for it) and the injected clock advances until the launch fails and its row reads `Terminated` or `Failed` |
+//! | `LaunchDeadline(a)` | a launch at the guest-boot wait (VMM spawned, no supersession) reaches `VM_BOOT_DEADLINE`: the injected clock advances until the launch fails and its row reads `Terminated` or `Failed`; not enabled while the create is still held |
 //! | `WlEnd(a)` | the convergence loop (stop dispatch, exit observer), advanced until the Running row reads `Terminated` or `Failed`; the model ends the allocation in one step, and production keeps the row Running while the driver stops it, then writes the terminal row |
 //! | `ServiceSync` / `HydratorProgram` / `HydratorPurge` | the convergence loop, advanced until the backend rows / the dataplane port change; the backend row write (`GatedObs`) and the dataplane `update_service` (`GatedDataplane`) are each held until the ticks of the step that owns them |
 //! | `TickRelFrontend` / `TickRelVip` / `TickRelVipFail` | the convergence loop, advanced until the listener facts and `F` (`FrontendAddrView`) are gone / the allocator's persisted entries change; the failing write is `ScriptedStore::fail_allocator_deletes` at the intent-store port |
@@ -1090,8 +1090,11 @@ struct WdDriver {
     /// Parks each `Vmm::create` until the driver releases it; outlives a `serve` process.
     gate: Arc<CreateGate>,
     /// Allocation indices whose launch the driver has taken past its ensure (`LaunchEnsure`,
-    /// `VmmSpawn`): the launches a delete's supersession does not abandon (ADR-0334).
+    /// `VmmSpawn`).
     past_ensure: Mutex<BTreeSet<i64>>,
+    /// Allocation indices whose `Vmm::create` was held when the delete's supersession was raised
+    /// (the spec's `LP_SUP`): the create runs to its end and the boot wait then abandons.
+    superseded: Mutex<BTreeSet<i64>>,
     next_beacon_port: u32,
     step_no: usize,
 }
@@ -1125,6 +1128,7 @@ impl WdDriver {
             gates: Gates::default(),
             gate: Arc::new(CreateGate::default()),
             past_ensure: Mutex::new(BTreeSet::new()),
+            superseded: Mutex::new(BTreeSet::new()),
             next_beacon_port: BEACON_PORT_BASE,
             step_no: 0,
         }
@@ -1777,22 +1781,32 @@ impl WdDriver {
                 recorder.start_gate.release(alloc);
             }
         }
+        // A launch past its ensure with no VMM yet is mid-create: its create runs to its end
+        // (ADR-0334) and the boot wait then observes the signal (the spec's `LP_SUP`, read by
+        // `VmmSpawn`).
+        let node = self.node("DeleteSupersede")?;
+        for (alloc, a) in &self.alloc_of {
+            if self.past_ensure.lock().contains(a) && node.host.pids_of(alloc).is_empty() {
+                self.superseded.lock().insert(*a);
+            }
+        }
         // The handler's wake enqueues the reconciler's evaluation. Its effects (ending the
         // allocation, completing the deletion) wait at their gates for the steps that own them
         // (`WlEnd`, `TickComplete`), so nothing of it lands before this step is projected.
         // The lane's supersession is the one effect of this step itself: a launch that has not
-        // begun its effect abandons at its next step boundary, which production reaches after
-        // the handler has answered, so the step ends when no such allocation is left `Pending`.
-        // A launch past its ensure keeps running (ADR-0334: `ensure` and `Vmm::create` run to
-        // their end), so it is not waited for.
+        // begun its effect abandons at its next step boundary, and a launch at the guest-boot wait
+        // (VMM spawned) observes the signal there and ends (ADR-0334 / ADR-0355: row ended, VMM
+        // killed), which production reaches after the handler has answered. A launch mid-create
+        // stays `Pending` until `VmmSpawn`, so the step ends when no other allocation is left
+        // `Pending`.
         self.settle(
-            "an in-flight launch before its ensure is abandoned (no such allocation is left Pending)",
+            "an in-flight launch before its create ends or is mid-create (no other allocation is left Pending)",
             |driver| {
                 driver.rows("DeleteSupersede").is_ok_and(|rows| {
-                    let launched = driver.past_ensure.lock();
+                    let mid_create = driver.superseded.lock();
                     rows.iter().all(|row| {
                         row.state != AllocState::Pending
-                            || driver.alloc_of.get(&row.alloc_id).is_some_and(|a| launched.contains(a))
+                            || driver.alloc_of.get(&row.alloc_id).is_some_and(|a| mid_create.contains(a))
                     })
                 })
             },
@@ -1869,9 +1883,15 @@ impl WdDriver {
         })?;
         self.gate.release(&alloc);
         self.past_ensure.lock().insert(a);
+        let superseded = self.superseded.lock().contains(&a);
         self.settle("the parked create proceeds and the VMM exists", |driver| {
             // Waiting for the released `create` to reach the recording `Vmm` double; not a projection.
-            driver.node.as_ref().is_some_and(|node| !node.host.pids_of(&alloc).is_empty())
+            // A superseded launch's boot wait observes the signal and ends the row (VMM killed).
+            if superseded {
+                driver.row_is(a, &[AllocState::Terminated, AllocState::Failed])
+            } else {
+                driver.node.as_ref().is_some_and(|node| !node.host.pids_of(&alloc).is_empty())
+            }
         })?;
         if self.has_volume() {
             // The VMM's open of the device takes the kernel claim (`SimVmm::create` does not touch the pool).
@@ -1881,24 +1901,21 @@ impl WdDriver {
         Ok(())
     }
 
-    /// `LaunchDeadline`: a launch past its ensure that never becomes Running reaches the bound
-    /// production gives it. The only deadline on the launch path is the guest-boot wait
-    /// (`VM_BOOT_DEADLINE`, read from the injected clock) that follows `Vmm::create`, so a create
-    /// the driver still holds is let run to its end (no kernel claim is taken for it: the model's
-    /// claim is the VMM's open of the device, `VmmSpawn`), and the injected clock then advances
-    /// until the launch fails and its row ends.
+    /// `LaunchDeadline`: a launch at the guest-boot wait (VMM spawned, guest not ready, no
+    /// supersession) reaches `VM_BOOT_DEADLINE`, read from the injected clock; the launch fails
+    /// and its row ends. A launch whose create the driver still holds is not at the boot wait.
     fn launch_deadline(&self, a: i64) -> Res {
         let alloc = self
             .alloc_id(a)
             .ok_or_else(|| not_enabled("LaunchDeadline", format!("{a} has no allocation")))?;
-        if !self.past_ensure.lock().contains(&a) || !self.row_is(a, &[AllocState::Pending]) {
+        if !self.past_ensure.lock().contains(&a)
+            || !self.row_is(a, &[AllocState::Pending])
+            || self.gate.is_parked(&alloc)
+        {
             return Err(not_enabled(
                 "LaunchDeadline",
-                format!("{a}'s launch is not past its ensure"),
+                format!("{a}'s launch is not at its guest-boot wait"),
             ));
-        }
-        if self.gate.is_parked(&alloc) {
-            self.gate.release(&alloc);
         }
         self.advance(
             "LaunchDeadline",
@@ -2279,15 +2296,22 @@ impl WdDriver {
         let backing = &self.node("LvKill")?.backing;
         backing.fail_next_command();
         backing.release_reclaim_phase(&workload_id());
-        self.settle("the failed removal ends the reclaim", |d| d.reclaim_parked().is_none())?;
-        if self.present()
-            && matches!(self.claim("LvKill"), Ok(Err(VolumeBackingError::NotFound { .. })))
-        {
+        // The release un-parks the call before its removal runs, so the reclaim reads as not
+        // parked while the removal is still to come; the killed removal leaves the volume with no
+        // device node, which the claim read reports. `presence` is read only afterwards: it
+        // would consume the armed failure the removal is waiting for.
+        self.settle("the failed removal ends the reclaim", |d| {
+            d.reclaim_parked().is_none()
+                && matches!(d.claim("LvKill"), Ok(Err(VolumeBackingError::NotFound { .. })))
+        })?;
+        let present = self.present();
+        let claim = self.claim("LvKill");
+        if present && matches!(claim, Ok(Err(VolumeBackingError::NotFound { .. }))) {
             Ok(())
         } else {
-            Err(production(
-                "a killed lvremove must leave the volume present and inactive (no device node)",
-            ))
+            Err(production(format!(
+                "a killed lvremove must leave the volume present and inactive (no device node): present={present}, claim={claim:?}"
+            )))
         }
     }
 
@@ -2323,6 +2347,7 @@ impl WdDriver {
         self.crash_process()?;
         self.alloc_of.clear();
         self.past_ensure.lock().clear();
+        self.superseded.lock().clear();
         self.held.clear();
         self.pre_create = None;
         self.spec = 0;
@@ -2688,7 +2713,6 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
     test = "delete_during_launch_supersedes",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
     WdDriver::for_run("delete_during_launch_supersedes")
 }
@@ -2753,7 +2777,6 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
     test = "present_inactive_volume_reclaimed",
     max_samples = 1
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
     WdDriver::for_run("present_inactive_volume_reclaimed")
 }

@@ -372,3 +372,30 @@ Launch-deadline row mapping (production): the boot race's `Deadline` arm returns
 Spec question (back to the modeler): in production a launch past ensure is not left to run until `GuestReady`. ADR-0334 lets only `ensure` and `Vmm::create` run to their end. The guest-boot wait that follows `Vmm::create` observes the signal (observation point 6, `vm_driver.rs` boot race, `() = supersession.superseded()`), so a launch whose create finishes after the delete's signal, or whose boot wait is running when the signal is raised, tears the VMM down and the shim writes a `Terminated` row (`LaunchSuperseded`, ADR-0355). The model's `LP_ENS`/`LP_BOOT` launch that stays `Pending` until `GuestReady` is not what production does; after the signal the row ends at the end of the create (VMM killed, claim lingering until `Drain`), and `GuestReady` is not enabled. The spec's `LaunchDeadline` is reachable in production only for a signal-free boot wait.
 
 Three consecutive runs of `quint_wd` on metal: 10 of 10 each (the three markers above pass as expected failures). `workload_deletion` subset, one run: 75 of 75.
+
+## The driver drives the superseded boot wait (07-01, 2026-12-21)
+
+Against spec commit `7042b08b3` (`DeleteSupersede` ends an `LP_BOOT` launch itself; `LP_ENS` becomes `LP_SUP`, which `VmmSpawn` finishes and abandons at the boot wait; `LaunchDeadline` only from `LP_BOOT`). `lp` is model-only and not projected, so no projection change.
+
+Driver changes: `DeleteSupersede` records the launches past their ensure with no VMM yet as mid-create (`superseded`, the spec's `LP_SUP`) and waits until no other allocation is `Pending` (the boot-wait launches end at once: production's boot wait reads the lane signal, row `Terminated`, VMM killed, claim lingers until `Drain`). `VmmSpawn` of a mid-create launch releases the create and waits for the row to end instead of for a VMM; the claim is then taken as for any spawn. `LaunchDeadline` is not enabled while the create is held (only the guest-boot wait has the 30 s bound).
+
+Two defects found on the way, both beyond the supersession itself:
+
+| Where | Defect | Class | Fix |
+|---|---|---|---|
+| `LvKill` (step 15 of `present_inactive_volume_reclaimed`, never reached before) | the release un-parks the reclaim before its removal runs, so `reclaim_parked().is_none()` held with the removal still to come; the driver's `presence` read then consumed the armed command failure | driver | settle on the claim reading `NotFound` (the killed removal's device-less volume) before any `presence` read |
+| second `ReclaimBegin` after `LvKill` (step 15 of the trace) | the model's `ReclaimBegin` activates the volume (`vol` 1); `SimVolumeBacking::reclaim` parked at `Begun` before activating, so the compared `vol` was 2 | test support (sim adapter) | the sim activates a present inactive volume before the `Begun` park; the `sim_volume_backing_contract` stepped-reclaim tests (active volume) pass unchanged |
+
+| Test | Before | Now |
+|---|---|---|
+| quint_wd_delete_during_launch_supersedes | `should_panic` (weak RED) | marker removed, passes end to end |
+| quint_wd_present_inactive_volume_reclaimed | `should_panic` (weak RED) | marker removed, passes end to end |
+| quint_wd_randomized (seed 1) | `should_panic`, step 285 `TickComplete` | unchanged (see below) |
+
+### Placement gate (RCA `root-cause-analysis-workload-deletion-stuck-after-restart.md`): no clean seam
+
+Not changed. The driver's gates sit on effects (the `Pending` row write, the backend write, the dataplane update, the reclaim, completion), by design never inside hydration. The convergence loop takes a target at admission (`active_targets.insert` before `run_convergence_tick`), and the driver has no injected port at that point: the loop is woken by `submitted()` and admits the evaluation in real time. Every driver-reachable point (observation reads, intent reads, the row write) is after the target is taken, so a hold there parks the target exactly as the row-write gate does. Moving the hold to hydration start would need a conditional "would place" test in the gate (head `Declared`, not stopped, no live row) that duplicates the planner and blocks other reconcilers of the target on a wrong guess. Releasing `place` at `TickComplete` lands a `Pending` row the model lacks.
+
+Proposal for the user (spec, not driver): the modeler splits placement into two actions (dispatch begun, row written) and disables `TickComplete` while a dispatch is in flight and not superseded. Cost: one state variable and the checks that range over it. Until then `quint_wd_randomized` stays a `should_panic` on step 285 (diverging variable `ph`: model 3, production 2 after 600 injected ticks; class: spec/driver abstraction mismatch, not a production defect).
+
+Three consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one passes as an expected failure). `workload_deletion` subset, one run: 75 of 75.

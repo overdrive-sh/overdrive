@@ -70,7 +70,8 @@ enum PauseState {
 /// steps. The removal is the last phase and has no park: it ends the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReclaimPhase {
-    /// `reclaim` was called and has taken nothing yet (the planner emitted it).
+    /// `reclaim` was called and the volume is active (a present but inactive volume was
+    /// activated first); it has taken no claim yet (the planner emitted it).
     Begun,
     /// The reclaimer holds the exclusive claim.
     Claimed,
@@ -593,16 +594,16 @@ impl VolumeBacking for SimVolumeBacking {
         Ok(if held { ClaimState::Held } else { ClaimState::Free })
     }
 
-    // Activate, claim, zero, release, remove, parking after `Begun`, `Claimed`, `Zeroed` and
+    // Activate (before the `Begun` park), claim, zero, release, remove, parking after `Begun`, `Claimed`, `Zeroed` and
     // `Released` when a step gate is armed. A scripted command failure on the removal (the model's
     // `LvKill`) leaves the volume present and inactive. A failed or cancelled call restarts from
     // the beginning on the next call: no progress is kept.
     async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
+        self.activate_for_reclaim(workload)?;
         self.park_after(workload, ReclaimPhase::Begun).await;
         if !self.pool.lock().volumes.contains_key(workload) {
             return Ok(());
         }
-        self.activate_for_reclaim(workload)?;
         let claim = self.take_claim(workload)?;
         self.park_after(workload, ReclaimPhase::Claimed).await;
         self.zero()?;
