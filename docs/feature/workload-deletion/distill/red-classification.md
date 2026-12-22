@@ -441,3 +441,30 @@ Seeds 2, 3, 4 (attribute seed edited locally, not committed; `QUINT_SEED` does n
 Proposal for the user (spec): the model lets a delete's tick actions run with no placement dispatch begun (`place == 0`, head Declared at the create's commit), a state production cannot hold open, since the create's commit wakes the loop at once and its dispatch holds the target. Either the model begins the dispatch at `CreateCommit` / `RestartCommit` (placement is then not optional) or the driver would have to stop the loop from admitting the evaluation, which has no injected seam (see the placement-gate note above). The reserved-id gap (seed 1) needs the model to carry the reservation too.
 
 Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75.
+
+## The driver drives eager placement and the reserved index (07-04, 2026-12-22)
+
+Against spec commit `0127e46eb` (`WlPlace` reserves its index by advancing `nxt`; `WlPlaceWrite` writes at `nxt - 1`; completion's floor is `raised_above` the rows only; model-only `due` set by the create's and restart's commit and by `Boot`; `due` or `place` disables `WlEnd`, the release stages, `ReclaimBegin` and `TickComplete`; `WlPlace` may follow a delete or stop commit).
+
+Driver changes: (1) `WlPlaceWrite` takes the model index from the allocation id's production index plus one (it was the count of allocations seen), so an index a dropped dispatch reserved without a row is skipped as production skips it; (2) `boot_process` keeps the `place` gate closed while the boot runs (`set_all(true)` had opened it), so the boot resync's placement dispatch parks at its row write like the create commit's wake does. `WlPlace` already waits for a parked dispatch, so it covers a dispatch begun by the commit's wake or the boot pass, including after a delete commit. `place`, `due`, `nxt` stay unprojected.
+
+| Test | Before | Now |
+|---|---|---|
+| the nine named `quint_wd_*` drivers | pass | pass (5/5) |
+| quint_wd_randomized (seed 1) | `should_panic`, `TickComplete` floor | `should_panic`, step 11 `WlPlaceWrite` (marker retained) |
+
+Seed 1 trace: Init, CreateRead, CreateCommit, StopRead, CpCrash, Boot, DeleteRead, CpCrash, Boot, WlPlace, StopRead, WlPlaceWrite. Diverging variable `row`: model row at index 1, production at index 3 (model numbering). Production's eager evaluation reserves an index at the create commit (process 1), at each boot (processes 2 and 3) and parks at the row write; each `CpCrash` drops the dispatch with its reservation. The spec sets `due` at those points but reserves only at `WlPlace` and a crash drops `due` with nothing consumed, so the model mints one index where production skipped three. Class: spec abstraction gap, not a driver or production defect (the reservation is deliberate; the dispatch begins when the evaluation is admitted, not when the spec steps `WlPlace`). Boot-sets-`due` itself matches production: the boot pass admits the evaluation for a Declared unstopped workload with nothing live, and it dispatches at once.
+
+Spec question (modeler): an evaluation pending in `due` has already reserved its index in production. Either `CreateCommit`, `RestartCommit` and `Boot` advance `nxt` when they set `due` (and `WlPlace` stops advancing it; `WlPlaceWrite` writes at `nxt - 1`), or `CpCrash` advances `nxt` when `due != 0`.
+
+Seeds 2 to 4 (attribute seed edited locally, not committed), marker removed for the run:
+
+| Seed | Step | Divergence | Class |
+|---|---|---|---|
+| 2 | last trace, `WlPlaceWrite` after Create(sp 3), DeleteRead, DeleteCommit, DeleteSupersede, WlPlace | `fr` and `facts`: model held, production released | driver seam gap: the delete's queued evaluation runs the moment the dispatch returns and `ReleaseServiceFrontend` has no gate, so it lands inside the `WlPlaceWrite` settle; the model gives `TickRelFrontend` its own step |
+| 3 | `WlPlaceWrite` after CreateCommit, (CpCrash, Boot) x2, WlPlace | `row` index | same reserved-index gap as seed 1 |
+| 4 | `WlPlaceWrite` after RestartCommit, CpCrash, Boot, StopRead, WlPlace | `row` index | same reserved-index gap as seed 1 |
+
+Seed 2 needs a hold on the frontend release effect at a driven port (the executor's call into the address owner); that seam does not exist, so it is a proposal, not a driver change made here.
+
+Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75. 07-04's no-marker criterion is still not met for `quint_wd_randomized`.

@@ -1461,6 +1461,9 @@ impl WdDriver {
         let composed = self.composed.as_ref().ok_or_else(|| not_enabled("Boot", "no node"))?;
         // Boot reclamation reads the rows before the first step: the loop runs while it boots.
         self.gates.set_all(true);
+        // The boot's resync evaluation places a Declared workload with nothing live (the spec's `due`
+        // after `Boot`): its dispatch holds the target at the row write until `WlPlaceWrite`.
+        self.gates.place.set(false);
         let boot_fut = async {
             let clock = Arc::clone(&node.clock);
             let mut config = composed.config();
@@ -1902,7 +1905,18 @@ impl WdDriver {
             )));
         }
         let alloc = fresh.remove(0);
-        let index = i64::try_from(self.alloc_of.len()).map_err(production)? + 1;
+        // The dispatch reserved its index before the row (the spec's `nxt - 1`): the model index is
+        // the production index in the allocation's id plus one, so an index a dropped dispatch
+        // reserved without a row is skipped here exactly as production skips it.
+        let index = alloc
+            .to_string()
+            .rsplit('-')
+            .next()
+            .and_then(|tail| tail.parse::<i64>().ok())
+            .ok_or_else(|| {
+                production(format!("WlPlaceWrite: allocation id {alloc} has no index"))
+            })?
+            + 1;
         self.alloc_of.insert(alloc.clone(), index);
         if std::mem::take(&mut self.place_superseded) {
             // The lane's signal was raised during the dispatch: the launch abandons at its first
