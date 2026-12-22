@@ -56,7 +56,7 @@ module workload_deletion_conf {
     | StopRead | StopCommit | StopConflict
     | RestartRead | RestartCommit | RestartConflict
     | DeleteRead({ vol: bool }) | DeleteCommit | DeleteConflict | DeleteSupersede
-    | WlPlace | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int })
+    | WlPlace | WlPlaceWrite | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int })
     | WlEnd({ a: int }) | LaunchDeadline({ a: int })
     | ServiceSync | HydratorProgram | HydratorPurge
     | TickRelFrontend | TickRelVip | TickRelVipFail
@@ -118,6 +118,7 @@ module workload_deletion {
     // creates: model-only, bounds the number of creates by NINC
     hp: int -> int,       // a handler's pending commit: the head version it read, -1 when none
     hpArg: int -> int,    // the handler's request: submit's spec, delete's --volumes (1/0)
+    place: int,           // placement dispatch of WorkloadLifecycle: 0 none, 1 in flight (row not yet written), 2 in flight and superseded
     supDue: bool,         // the delete handler committed and has not yet superseded the lane
     row: int -> int, lp: int -> int, alive: int -> bool,
     nxt: int,             // the next index to mint
@@ -144,7 +145,7 @@ module workload_deletion {
     st' = {
       // model index = production index + 1: production indices are 0-based, the driver projects alloc_floor + 1
       ph: H_NONE, hv: 0, creates: 0, floor: 1, body: false, stopF: false, spec: 0, dreq: false,
-      hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), supDue: false,
+      hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), place: 0, supDue: false,
       row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false),
       nxt: 1, cbase: 0, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
       vip: false, fr: false, facts: false, backends: false, prog: false,
@@ -173,7 +174,10 @@ module workload_deletion {
   def purgeSat(s: S): bool = not(isSvc(s.spec)) or (not(s.backends) and not(s.prog))
   def addrSat(s: S): bool = not(s.facts) and not(s.fr) and not(s.vip)
   def volSat(s: S): bool = not(volApplies(s)) or s.vol == V_ABSENT
-  def relGate(s: S): bool = s.ph == H_DELETING and not(s.down) and endSat(s) and purgeSat(s)
+  // one evaluation per target: no other WorkloadLifecycle evaluation of the workload runs while a placement dispatch is in flight
+  // (a superseded dispatch still holds the target until it returns: it only makes the launch end at once)
+  def placing(s: S): bool = s.place != 0
+  def relGate(s: S): bool = s.ph == H_DELETING and not(placing(s)) and not(s.down) and endSat(s) and purgeSat(s)
 
   def abandon(s: S, a: int): S =
     { ...s, row: s.row.set(a, R_END), lp: s.lp.set(a, LP_NONE), alive: s.alive.set(a, false) }
@@ -259,15 +263,23 @@ module workload_deletion {
   // (every launch step is one atomic step here, so the abandonment is the same step as the signal)
   action DeleteSupersede: bool = all {
     not(cur.down), cur.supDue,
-    commit({ ...supersedeAll(cur), supDue: false }, variant("DeleteSupersede", ())),
+    commit({ ...supersedeAll(cur), place: if (cur.place == 1) 2 else cur.place, supDue: false }, variant("DeleteSupersede", ())),
   }
 
   // ---------------------------------------------------------------- placement and launch (phase Declared only)
   // DD-5: nothing is placed unless the head is Declared; the index is never below the floor (nxt >= floor, I_FRESH_INCARNATION)
+  // the dispatch of StartAllocation begins: the evaluation holds the target until the dispatch ends
   action WlPlace: bool = all {
-    not(cur.down), cur.ph == H_DECL, not(cur.stopF), cur.nxt <= NA, not(liveVis(cur)),
-    commit({ ...cur, row: cur.row.set(cur.nxt, R_PEND), lp: cur.lp.set(cur.nxt, LP_LANE),
-             nxt: cur.nxt + 1 }, variant("WlPlace", ())),
+    not(cur.down), cur.place == 0, cur.ph == H_DECL, not(cur.stopF), cur.nxt <= NA, not(liveVis(cur)),
+    commit({ ...cur, place: 1 }, variant("WlPlace", ())),
+  }
+  // inside that dispatch the Pending row is written. A delete that raised the lane signal meanwhile (place 2) abandons the launch
+  // at its first boundary: the row is Pending and Ended at once, as in supersedeAll
+  action WlPlaceWrite: bool = all {
+    not(cur.down), cur.place != 0,
+    commit({ ...cur, row: cur.row.set(cur.nxt, if (cur.place == 2) R_END else R_PEND),
+             lp: cur.lp.set(cur.nxt, if (cur.place == 2) LP_NONE else LP_LANE), nxt: cur.nxt + 1, place: 0 },
+           variant("WlPlaceWrite", ())),
   }
   action LaunchEnsure(a: int): bool = all {
     not(cur.down), cur.row.get(a) == R_PEND, cur.lp.get(a) == LP_LANE, hasVol(cur.spec),
@@ -306,7 +318,7 @@ module workload_deletion {
   // ends the allocation (feature-delta G-8; nothing writes Draining): the VMM is killed and the row becomes Ended; the kernel
   // claim lingers until Drain (spike B2b, A3).
   action WlEnd(a: int): bool = all {
-    not(cur.down), vis(cur, a), cur.row.get(a) == R_RUN,
+    not(cur.down), not(placing(cur)), vis(cur, a), cur.row.get(a) == R_RUN,
     (cur.ph == H_DECL and cur.stopF) or cur.ph == H_DELETING,
     commit({ ...cur, row: cur.row.set(a, R_END), lp: cur.lp.set(a, LP_NONE), alive: cur.alive.set(a, false) },
       variant("WlEnd", { a: a })),
@@ -360,7 +372,7 @@ module workload_deletion {
   // the one place a reclaim is emitted: the Deleting branch, request had volumes, a volume present, no in-scope live row.
   // Hazard "reclaimNoGuard": no live-allocation gate and no kernel claim.
   def reclaimGate(s: S): bool = and {
-    s.ph == H_DELETING, not(s.down), volApplies(s), s.vol != V_ABSENT, endSat(s) or OFF.contains("reclaimNoGuard"),
+    s.ph == H_DELETING, not(placing(s)), not(s.down), volApplies(s), s.vol != V_ABSENT, endSat(s) or OFF.contains("reclaimNoGuard"),
   }
   // The planner tick that begins the reclaim also emits ReleaseServiceFrontend when that release is enabled on the same tick
   // (its gate open: purge landed, and facts or F held): the erase is gated only on the allocations ending (DD-7), not on
@@ -407,7 +419,7 @@ module workload_deletion {
   // every applicable stage satisfied; one transaction removes the declaration and moves the head to Deleted with the floor
   // raised above every row of the incarnation. Hazard "completeEarly" drops the stage prerequisites.
   action TickComplete: bool = all {
-    not(cur.down), cur.ph == H_DELETING,
+    not(cur.down), not(placing(cur)), cur.ph == H_DELETING,
     OFF.contains("completeEarly") or and { endSat(cur), purgeSat(cur), addrSat(cur), volSat(cur) },
     commit({ ...cur, ph: H_DELETED, hv: cur.hv + 1, body: false, stopF: false,
              floor: if (OFF.contains("noFloor")) cur.floor else cur.nxt, supDue: false }, variant("TickComplete", ())),
@@ -427,7 +439,7 @@ module workload_deletion {
   // fd; in-memory facts and F are lost; spawned VMMs keep running (strays) and rows stay as they were until Boot.
   action CpCrash: bool = all {
     OPS.contains("crash"), not(cur.down), cur.faults > 0,
-    commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), supDue: false, rph: RP_IDLE,
+    commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), place: 0, supDue: false, rph: RP_IDLE,
              claim: if (cur.claim == RC) 0 else cur.claim, facts: false, fr: false, faults: cur.faults - 1 },
       variant("CpCrash", ())),
   }
@@ -455,7 +467,7 @@ module workload_deletion {
     any {
       CreateRead(sp), CreateCommit, CreateConflict, StopRead, StopCommit, StopConflict, RestartRead, RestartCommit,
       RestartConflict, DeleteRead(v), DeleteCommit, DeleteConflict, DeleteSupersede,
-      WlPlace, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), WlEnd(a), LaunchDeadline(a),
+      WlPlace, WlPlaceWrite, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), WlEnd(a), LaunchDeadline(a),
       ServiceSync, HydratorProgram, HydratorPurge, TickRelFrontend, TickRelVip, TickRelVipFail,
       ReclaimBegin, ReclaimClaim, ReclaimHeld, ReclaimZero, ReclaimRelease, ReclaimRemove,
       LvKill, TickComplete, GuestWrite, Drain, CpCrash, Boot,
@@ -502,6 +514,7 @@ module workload_deletion {
 
   // ---------------------------------------------------------------- liveness
   action fSupersede = DeleteSupersede
+  action fPlaceWrite = WlPlaceWrite
   action fWlEnd = { nondet a = AL.oneOf() WlEnd(a) }
   action fDeadline = { nondet a = AL.oneOf() LaunchDeadline(a) }
   // the worker's create runs to its end (bounded by the VMM create deadline): a superseded launch mid-create finishes
@@ -523,7 +536,7 @@ module workload_deletion {
   // (ending, release, reclaim steps, completion), the worker, the service owners' syncs and boot reclamation. NOT fair: the
   // guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators (every handler read and commit) and every fault.
   temporal FairProgress = and {
-    weakFair(fSupersede, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fDeadline, (st, conf_step)), weakFair(fSpawn, (st, conf_step)),
+    weakFair(fSupersede, (st, conf_step)), weakFair(fPlaceWrite, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fDeadline, (st, conf_step)), weakFair(fSpawn, (st, conf_step)),
     weakFair(fTickRelFrontend, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
     weakFair(fSync, (st, conf_step)), weakFair(fProgram, (st, conf_step)), weakFair(fPurge, (st, conf_step)),
     weakFair(fBegin, (st, conf_step)), weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
@@ -540,11 +553,11 @@ module workload_deletion {
   // ---------------------------------------------------------------- named runs (one per critical scenario)
   // prefix: a Job-with-volume (spec 1) or Service-with-volume (spec 3) Running as allocation 1
   action volRunning(sp: int): bool =
-    init.then(CreateRead(sp)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1)).then(VmmSpawn(1)).then(GuestReady(1))
+    init.then(CreateRead(sp)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(LaunchEnsure(1)).then(VmmSpawn(1)).then(GuestReady(1))
 
   // a Job with no volume: delete ends the allocation, completion is last and raises the floor; the declaration stays
   // through Deleting
-  run delete_volume_less_job = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(VmmSpawn(1)).then(GuestReady(1))
+  run delete_volume_less_job = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(VmmSpawn(1)).then(GuestReady(1))
     .expect(st.ph == H_DECL and st.row.get(1) == R_RUN and st.claim == 0 and Safety)
     .then(DeleteRead(false)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and st.body and not(st.dreq) and st.supDue and not(canPlace(st)) and Safety)
@@ -580,7 +593,7 @@ module workload_deletion {
   // a launch hydrated before the delete commit continues across the commit (it spawns a VMM and its guest writes); the
   // handler's supersession abandons a launch at its boot wait at once (ADR-0334/0355: row Ended, VMM killed); the dead VMM's
   // claim lingers; the erase waits for the drain and zeroes the writes
-  run delete_during_launch_supersedes = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1))
+  run delete_during_launch_supersedes = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(LaunchEnsure(1))
     .then(DeleteRead(true)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and st.row.get(1) == R_PEND and not(canPlace(st)) and not(endSat(st)) and not(canReclaim(st))
             and Safety)
@@ -628,7 +641,7 @@ module workload_deletion {
 
   // submit is refused while Deleting; a create after Deleted is a fresh incarnation: the floor hides every old row and the
   // new allocation is minted above it
-  run redeploy_refused_then_fresh = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(VmmSpawn(1)).then(GuestReady(1))
+  run redeploy_refused_then_fresh = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(VmmSpawn(1)).then(GuestReady(1))
     .then(DeleteRead(false)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and not(canCreateRead(st, 0)) and not(canCreateRead(st, 1)) and not(st.redeploy) and Safety)
     .then(DeleteSupersede).then(WlEnd(1)).then(TickComplete)
@@ -636,13 +649,13 @@ module workload_deletion {
     .then(CreateRead(0)).then(CreateCommit)
     .expect(st.ph == H_DECL and st.creates == 2 and st.floor == 2 and AL.forall(a => not(vis(st, a)))
             and not(st.stopF) and Safety)
-    .then(WlPlace)
+    .then(WlPlace).then(WlPlaceWrite)
     .expect(st.row.get(2) == R_PEND and vis(st, 2) and not(vis(st, 1)) and st.nxt == 3 and st.cbase == 2
             and not(st.redeploy) and Safety)
 
   // the allocator write fails: the stage stays, the VIP is read from the allocator and retried until it reports free, then the
   // completion is allowed
-  run release_failure_retried_until_free = init.then(CreateRead(2)).then(CreateCommit).then(WlPlace)
+  run release_failure_retried_until_free = init.then(CreateRead(2)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite)
     .then(VmmSpawn(1)).then(GuestReady(1)).then(ServiceSync).then(HydratorProgram)
     .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1))
     .then(ServiceSync).then(HydratorPurge).then(TickRelFrontend)
@@ -657,7 +670,7 @@ module workload_deletion {
     .expect(st.ph == H_DELETED and addrSat(st) and not(st.prog) and not(st.backends) and Safety)
 
   // a stop that read the head Declared commits after the delete: the head `Require` conflicts it, nothing is written
-  run stop_racing_delete_conflicts = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(VmmSpawn(1)).then(GuestReady(1))
+  run stop_racing_delete_conflicts = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(VmmSpawn(1)).then(GuestReady(1))
     .then(StopRead)
     .expect(st.hp.get(K_ST) == st.hv and not(st.stopF) and Safety)
     .then(DeleteRead(false)).then(DeleteCommit)
@@ -669,7 +682,7 @@ module workload_deletion {
 
   // a killed lvremove leaves the volume present and inactive: presence still reports Present, the next reclaim activates it,
   // and the whole device is zeroed again from the start
-  run present_inactive_volume_reclaimed = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(LaunchEnsure(1))
+  run present_inactive_volume_reclaimed = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(LaunchEnsure(1))
     .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
     .expect(st.row.get(1) == R_PEND and st.lp.get(1) == LP_SUP and st.vol == V_ACTIVE and not(canReclaim(st)) and Safety)
     .then(VmmSpawn(1))

@@ -10,6 +10,7 @@ State 1: <Initial predicate>
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
@@ -31,7 +32,7 @@ State 1: <Initial predicate>
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 470, col 3 to line 488, col 50 of module wd_bugNoFloor>
+State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 477, col 3 to line 495, col 50 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
@@ -43,6 +44,7 @@ State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 470, col 3 to line 488
   dreq |-> FALSE,
   hp |-> <<0, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
@@ -64,7 +66,7 @@ State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 470, col 3 to line 488
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 494, col 3 to line 564, col 49 of module wd_bugNoFloor>
+State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 501, col 3 to line 571, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -76,6 +78,7 @@ State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 494, col 3 to line 5
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
@@ -97,7 +100,7 @@ State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 494, col 3 to line 5
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 697, col 3 to line 713, col 56 of module wd_bugNoFloor>
+State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 704, col 3 to line 720, col 56 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -109,6 +112,7 @@ State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 697, col 3 to line 713
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, 1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
@@ -130,7 +134,7 @@ State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 697, col 3 to line 713
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1251, col 3 to line 1277, col 44 of module wd_bugNoFloor>
+State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1302, col 3 to line 1313, col 44 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -142,11 +146,12 @@ State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1251, col 3 to line 1277,
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, 1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 1,
   supDue |-> FALSE,
-  row |-> <<1, 0, 0>>,
-  lp |-> <<1, 0, 0>>,
+  row |-> <<0, 0, 0>>,
+  lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  nxt |-> 2,
+  nxt |-> 1,
   cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
@@ -163,7 +168,7 @@ State 5: <wd_bugNoFloor_workload_deletion_WlPlace line 1251, col 3 to line 1277,
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 719, col 3 to line 753, col 49 of module wd_bugNoFloor>
+State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 726, col 3 to line 760, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -175,11 +180,12 @@ State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 719, col 3 to line 7
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 1,
   supDue |-> TRUE,
-  row |-> <<1, 0, 0>>,
-  lp |-> <<1, 0, 0>>,
+  row |-> <<0, 0, 0>>,
+  lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  nxt |-> 2,
+  nxt |-> 1,
   cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
@@ -196,7 +202,7 @@ State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 719, col 3 to line 7
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1239, col 3 to line 1245, col 52 of module wd_bugNoFloor>
+State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1284, col 3 to line 1296, col 52 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -208,6 +214,41 @@ State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1239, col 3 to li
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 2,
+  supDue |-> FALSE,
+  row |-> <<0, 0, 0>>,
+  lp |-> <<0, 0, 0>>,
+  alive |-> <<FALSE, FALSE, FALSE>>,
+  nxt |-> 1,
+  cbase |-> 1,
+  vol |-> 0,
+  claim |-> 0,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> FALSE,
+  fr |-> FALSE,
+  facts |-> FALSE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE ]
+
+State 8: <wd_bugNoFloor_workload_deletion_WlPlaceWrite line 830, col 3 to line 858, col 49 of module wd_bugNoFloor>
+/\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+/\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
+  hv |-> 2,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 0,
+  dreq |-> FALSE,
+  hp |-> <<-1, -1, -1, -1>>,
+  hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
@@ -229,7 +270,7 @@ State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1239, col 3 to li
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 8: <wd_bugNoFloor_workload_deletion_TickComplete line 1338, col 3 to line 1367, col 49 of module wd_bugNoFloor>
+State 9: <wd_bugNoFloor_workload_deletion_TickComplete line 1376, col 3 to line 1406, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
@@ -241,6 +282,7 @@ State 8: <wd_bugNoFloor_workload_deletion_TickComplete line 1338, col 3 to line 
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
@@ -262,7 +304,7 @@ State 8: <wd_bugNoFloor_workload_deletion_TickComplete line 1338, col 3 to line 
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 9: <wd_bugNoFloor_workload_deletion_CreateRead line 470, col 3 to line 488, col 50 of module wd_bugNoFloor>
+State 10: <wd_bugNoFloor_workload_deletion_CreateRead line 477, col 3 to line 495, col 50 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
@@ -274,6 +316,7 @@ State 9: <wd_bugNoFloor_workload_deletion_CreateRead line 470, col 3 to line 488
   dreq |-> FALSE,
   hp |-> <<3, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
@@ -295,7 +338,7 @@ State 9: <wd_bugNoFloor_workload_deletion_CreateRead line 470, col 3 to line 488
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 10: <wd_bugNoFloor_workload_deletion_CreateCommit line 494, col 3 to line 564, col 49 of module wd_bugNoFloor>
+State 11: <wd_bugNoFloor_workload_deletion_CreateCommit line 501, col 3 to line 571, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 4,
@@ -307,6 +350,7 @@ State 10: <wd_bugNoFloor_workload_deletion_CreateCommit line 494, col 3 to line 
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 0,
   supDue |-> FALSE,
   row |-> <<4, 0, 0>>,
   lp |-> <<0, 0, 0>>,
