@@ -416,3 +416,28 @@ Driver changes: the `Pending` row write gate (`GatedObs`, `gates.place`) now par
 Spec question (back to the modeler): model the lane supersession that `stop` and `restart` raise after their commit (a `StopSupersede`/`RestartSupersede` step, or a shared `supDue`-style step), including its effect on an in-flight dispatch (`place` 1 to 2) and on launches before their ensure and at their boot wait. Until then `quint_wd_randomized` stays a `should_panic` on step 32, so 07-04's no-marker criterion is not met for this one driver.
 
 Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75.
+
+## Stop and restart supersede the launch lane in the driver (07-04, 2026-12-22)
+
+Against spec commit `6997719d4` (new `laneSupersede`; `StopCommit` and `RestartCommit` apply it in their own step: `LP_LANE` abandons, `LP_ENS` becomes `LP_SUP`, `LP_BOOT` ends, an in-flight placement dispatch goes `place` 1 to 2).
+
+Driver changes: the supersession handling `DeleteSupersede` did inline is now one method, `supersede_lane` (superseded flag for a parked placement dispatch, release of launches held before their first effect, mid-create record for launches past ensure, wait for boot-wait rows to end). `DeleteSupersede` calls it after its reply; `StopCommit` / `RestartCommit` call it through `lane_commit` after the commit's reply (production's handlers raise the signal before answering). `WlPlaceWrite` already releases a held launch on the shared `place_superseded` flag, so it now covers stop and restart too.
+
+| Test | Before | Now |
+|---|---|---|
+| the nine named `quint_wd_*` drivers | pass | pass (5/5) |
+| quint_wd_randomized (seed 1) | `should_panic`, step 32 `LaunchEnsure` | `should_panic(expected = "State invariant failed")`, `TickComplete` of the last trace (marker retained, re-pinned) |
+
+Step 32 passes. Seed 1 now diverges in trace 13: Init, CreateRead(sp 0), CreateCommit, CpCrash, Boot, DeleteRead(vol false), StopRead, WlPlace, DeleteCommit, DeleteSupersede, StopConflict, WlPlaceWrite, (CpCrash, Boot) x4, TickComplete. Variable `floor`: model 2, production 3. The only mint in that trace is `alloc-wd-w-1` (diagnostic print, since removed); the model mints index 0. Cause: the create's commit wakes the loop while the first process is up, so a placement evaluation reaches its dispatch (parked at the row-write gate) and its `restart_counts` reservation is persisted before the `CpCrash`; the crash drops the dispatch without a row, and `next_allocation_attempt` (`workload_lifecycle.rs`) then skips the reserved index 0. Class: spec abstraction gap (model has no durable id reservation that outlives a dropped dispatch; the model's `place` begins only at `WlPlace`), not a driver defect and not a production defect (the reservation is deliberate: ids are never reused).
+
+Seeds 2, 3, 4 (attribute seed edited locally, not committed; `QUINT_SEED` does not override the pinned `seed = "1"`) all fail, each at a different step:
+
+| Seed | Step | Trace tail | Divergence | Class |
+|---|---|---|---|---|
+| 2 | 50 `TickRelFrontend` | Create(sp 3), DeleteRead(vol), DeleteCommit, TickRelFrontend | does not settle within 600 ticks | spec/driver abstraction: `place` is 0 so the model allows the release stage, but production's create commit already woke the loop and its placement dispatch holds the target (parked at the row-write gate) |
+| 3 | 136 `TickRelFrontend` | Create(sp 2), Stop, Restart, Delete(vol), DeleteCommit, TickRelFrontend | same | same |
+| 4 | 386 `TickComplete` | Create(sp 0), DeleteRead, DeleteCommit, TickComplete | head never reads Deleted within 600 ticks | same |
+
+Proposal for the user (spec): the model lets a delete's tick actions run with no placement dispatch begun (`place == 0`, head Declared at the create's commit), a state production cannot hold open, since the create's commit wakes the loop at once and its dispatch holds the target. Either the model begins the dispatch at `CreateCommit` / `RestartCommit` (placement is then not optional) or the driver would have to stop the loop from admitting the evaluation, which has no injected seam (see the placement-gate note above). The reserved-id gap (seed 1) needs the model to carry the reservation too.
+
+Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75.

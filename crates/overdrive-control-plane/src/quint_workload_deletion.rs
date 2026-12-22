@@ -18,11 +18,11 @@
 //! |---|---|
 //! | `Init` | a fresh node and a `serve` process over it (`boot_process`) |
 //! | `CreateRead` / `CreateCommit` / `CreateConflict` | `POST /v1/workloads`; the request parks at the intent-store port on its guarded commit (`ScriptedStore`, a driven-port wrapper), is released to commit, or released after another transition moved the head (a 409). `CreateCommit` is the whole submit: the handler acquires the Service's VIP and `F` before the guarded commit and upserts the listener facts after it, so a committed Service create shows all three held |
-//! | `StopRead` / `StopCommit` / `StopConflict`, `RestartRead` / `RestartCommit` / `RestartConflict` | the same, through `POST .../stop` and `POST .../restart` |
+//! | `StopRead` / `StopCommit` / `StopConflict`, `RestartRead` / `RestartCommit` / `RestartConflict` | the same, through `POST .../stop` and `POST .../restart`; `StopCommit` and `RestartCommit` also take the handler's lane supersession, which it raises before answering (the same driver-side handling as `DeleteSupersede`) |
 //! | `DeleteRead(vol)` / `DeleteConflict` | the same, through `DELETE /v1/workloads/:id?volumes=<bool>` |
 //! | `DeleteCommit` / `DeleteSupersede` | **one** `DELETE` call. `DeleteCommit` releases the request's guarded commit; the intent-store wrapper then holds the *return* of the committed transaction (a post-commit park, at the same driven port), so the head has left `Declared` while the handler has not yet reached its lane supersession. `DeleteSupersede` releases that return: the handler supersedes the lane and answers `accepted`; a launch before its ensure and a launch at the guest-boot wait end at once (the boot wait observes the signal), a launch mid-create stays `Pending` until `VmmSpawn`. The trace's steps between the two (a launch step, a crash that loses the supersession) interleave exactly as the spec says; no spec change and no production gate |
 //! | `WlPlace` | the convergence loop (`WorkloadLifecycle` places), advanced one injected tick at a time until the evaluation is inside its `StartAllocation` dispatch with the `Pending` row write parked at the observation port (`GatedObs`, a driven-port wrapper): production holds the target for the whole dispatch |
-//! | `WlPlaceWrite` | releases the parked row write and waits until the row reads `Pending`; when a delete raised the lane's supersession during the dispatch, the held launch is let go and the step waits until the row ends |
+//! | `WlPlaceWrite` | releases the parked row write and waits until the row reads `Pending`; when a delete, stop or restart raised the lane's supersession during the dispatch, the held launch is let go and the step waits until the row ends |
 //! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the `VmDriver`'s `start` held before its ensure and released / its parked `Vmm::create` released and the VMM's claim taken / the guest's READY through `SimBeaconIo` |
 //! | `LaunchDeadline(a)` | a launch at the guest-boot wait (VMM spawned, no supersession) reaches `VM_BOOT_DEADLINE`: the injected clock advances until the launch fails and its row reads `Terminated` or `Failed`; not enabled while the create is still held |
 //! | `WlEnd(a)` | the convergence loop (stop dispatch, exit observer), advanced until the Running row reads `Terminated` or `Failed`; the model ends the allocation in one step, and production keeps the row Running while the driver stops it, then writes the terminal row |
@@ -1112,10 +1112,10 @@ struct WdDriver {
     /// Allocation indices whose launch the driver has taken past its ensure (`LaunchEnsure`,
     /// `VmmSpawn`).
     past_ensure: Mutex<BTreeSet<i64>>,
-    /// Allocation indices whose `Vmm::create` was held when the delete's supersession was raised
+    /// Allocation indices whose `Vmm::create` was held when the lane's supersession was raised
     /// (the spec's `LP_SUP`): the create runs to its end and the boot wait then abandons.
     superseded: Mutex<BTreeSet<i64>>,
-    /// A delete raised the lane's supersession while the placement dispatch was in flight (the
+    /// A delete, stop or restart raised the lane's supersession while the placement dispatch was in flight (the
     /// spec's `place == 2`): the launch the dispatch writes ends at once.
     place_superseded: bool,
     next_beacon_port: u32,
@@ -1787,22 +1787,17 @@ impl WdDriver {
         Ok(())
     }
 
-    /// `DeleteSupersede`: the held return is released; the handler raises the lane's supersession
-    /// and answers `accepted`.
-    fn delete_supersede(&mut self) -> Res {
-        let held = self.take_held("DeleteSupersede", K_DEL)?;
-        let post = held
-            .post
-            .ok_or_else(|| not_enabled("DeleteSupersede", "the delete has not committed"))?;
-        post.release();
-        let reply = self.join("DeleteSupersede", held.reply)?;
+    /// The handler's `supersede_workload_lane` call (the spec's `laneSupersede`): delete raises it in
+    /// `DeleteSupersede`, stop and restart right after their commit (`lane_commit`). The driver's side of
+    /// it is the same for all three, so it is written once.
+    fn supersede_lane(&mut self, action: &'static str) -> Res {
         if self.gates.place.is_parked() {
             self.place_superseded = true;
         }
         // A launch held before its first effect has begun nothing: letting it go lets production
         // read the raised signal at its first boundary and abandon (the hold is the driver's
         // stand-in for the lane's wait before its first effect).
-        let recorder = Arc::clone(&self.process("DeleteSupersede")?.recorder);
+        let recorder = Arc::clone(&self.process(action)?.recorder);
         for (alloc, a) in &self.alloc_of {
             if !self.past_ensure.lock().contains(a) && recorder.start_gate.is_parked(alloc) {
                 recorder.start_gate.release(alloc);
@@ -1811,7 +1806,7 @@ impl WdDriver {
         // A launch past its ensure with no VMM yet is mid-create: its create runs to its end
         // (ADR-0334) and the boot wait then observes the signal (the spec's `LP_SUP`, read by
         // `VmmSpawn`).
-        let node = self.node("DeleteSupersede")?;
+        let node = self.node(action)?;
         for (alloc, a) in &self.alloc_of {
             if self.past_ensure.lock().contains(a) && node.host.pids_of(alloc).is_empty() {
                 self.superseded.lock().insert(*a);
@@ -1829,7 +1824,7 @@ impl WdDriver {
         self.settle(
             "an in-flight launch before its create ends or is mid-create (no other allocation is left Pending)",
             |driver| {
-                driver.rows("DeleteSupersede").is_ok_and(|rows| {
+                driver.rows(action).is_ok_and(|rows| {
                     let mid_create = driver.superseded.lock();
                     rows.iter().all(|row| {
                         row.state != AllocState::Pending
@@ -1838,6 +1833,26 @@ impl WdDriver {
                 })
             },
         )?;
+        Ok(())
+    }
+
+    /// `StopCommit` / `RestartCommit`: the guarded commit runs and the handler raises the lane's
+    /// supersession before it answers.
+    fn lane_commit(&mut self, action: &'static str, class: i64) -> Res {
+        self.commit_op(action, class)?;
+        self.supersede_lane(action)
+    }
+
+    /// `DeleteSupersede`: the held return is released; the handler raises the lane's supersession
+    /// and answers `accepted`.
+    fn delete_supersede(&mut self) -> Res {
+        let held = self.take_held("DeleteSupersede", K_DEL)?;
+        let post = held
+            .post
+            .ok_or_else(|| not_enabled("DeleteSupersede", "the delete has not committed"))?;
+        post.release();
+        let reply = self.join("DeleteSupersede", held.reply)?;
+        self.supersede_lane("DeleteSupersede")?;
         if reply.ok() && reply.body.contains("accepted") {
             Ok(())
         } else {
@@ -1867,7 +1882,7 @@ impl WdDriver {
     }
 
     /// `WlPlaceWrite`: the parked row write is released and the step waits until the row reads
-    /// `Pending` (or ended, when a delete superseded the lane during the dispatch).
+    /// `Pending` (or ended, when a delete, stop or restart superseded the lane during the dispatch).
     fn wl_place_write(&mut self) -> Res {
         self.process("WlPlaceWrite")?;
         if !self.gates.place.is_parked() {
@@ -2463,10 +2478,10 @@ impl Driver for WdDriver {
             CreateCommit => Self::at(run, n, "CreateCommit", self.commit_op("CreateCommit", K_CR))?,
             CreateConflict => Self::at(run, n, "CreateConflict", self.conflict_op("CreateConflict", K_CR))?,
             StopRead => Self::at(run, n, "StopRead", self.stop_read())?,
-            StopCommit => Self::at(run, n, "StopCommit", self.commit_op("StopCommit", K_ST))?,
+            StopCommit => Self::at(run, n, "StopCommit", self.lane_commit("StopCommit", K_ST))?,
             StopConflict => Self::at(run, n, "StopConflict", self.conflict_op("StopConflict", K_ST))?,
             RestartRead => Self::at(run, n, "RestartRead", self.restart_read())?,
-            RestartCommit => Self::at(run, n, "RestartCommit", self.commit_op("RestartCommit", K_RS))?,
+            RestartCommit => Self::at(run, n, "RestartCommit", self.lane_commit("RestartCommit", K_RS))?,
             RestartConflict => {
                 Self::at(run, n, "RestartConflict", self.conflict_op("RestartConflict", K_RS))?;
             }
@@ -2862,9 +2877,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     main = "wd_conf",
     seed = "1"
 )]
-#[should_panic(
-    expected = "[run randomized] step 32 LaunchEnsure: LaunchEnsure(1): the step did not settle within the settle bound: the launch's ensure activates the volume"
-)]
+#[should_panic(expected = "State invariant failed")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }
