@@ -119,6 +119,8 @@ module workload_deletion {
     hp: int -> int,       // a handler's pending commit: the head version it read, -1 when none
     hpArg: int -> int,    // the handler's request: submit's spec, delete's --volumes (1/0)
     place: int,           // placement dispatch of WorkloadLifecycle: 0 none, 1 in flight (row not yet written), 2 in flight and superseded
+    due: int,             // a WorkloadLifecycle evaluation of the target is enqueued and not yet dispatched (the create's or restart's
+                          // commit wakes the loop; boot's resync pass evaluates the target): 0 none, 1 pending, 2 pending and superseded
     supDue: bool,         // the delete handler committed and has not yet superseded the lane
     row: int -> int, lp: int -> int, alive: int -> bool,
     nxt: int,             // the next index to mint
@@ -145,7 +147,7 @@ module workload_deletion {
     st' = {
       // model index = production index + 1: production indices are 0-based, the driver projects alloc_floor + 1
       ph: H_NONE, hv: 0, creates: 0, floor: 1, body: false, stopF: false, spec: 0, dreq: false,
-      hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), place: 0, supDue: false,
+      hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), place: 0, due: 0, supDue: false,
       row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false),
       nxt: 1, cbase: 0, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
       vip: false, fr: false, facts: false, backends: false, prog: false,
@@ -176,7 +178,15 @@ module workload_deletion {
   def volSat(s: S): bool = not(volApplies(s)) or s.vol == V_ABSENT
   // one evaluation per target: no other WorkloadLifecycle evaluation of the workload runs while a placement dispatch is in flight
   // (a superseded dispatch still holds the target until it returns: it only makes the launch end at once)
-  def placing(s: S): bool = s.place != 0
+  // the evaluation a create / restart commit enqueues (or boot's resync pass) is the next WorkloadLifecycle step of the target: it
+  // is admitted at once, hydrates the committed state and places, so no other WL step of the target runs before its dispatch
+  def placing(s: S): bool = s.place != 0 or s.due != 0
+  // the evaluation needs a placement: Declared, not stopped, no live row of the incarnation, an index left to mint
+  def needsPlace(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s)) and s.nxt <= NA
+  // production's completion floor (`AllocFloor::raised_above`): never lower than the head's, one above the greatest row index of the
+  // workload. An index reserved by a dropped dispatch has no row and is not counted.
+  def rowTop(s: S): int = AL.fold(0, (m, a) => if (s.row.get(a) != R_UNM and a > m) a else m)
+  def raisedFloor(s: S): int = if (rowTop(s) == 0) s.floor else if (s.floor > rowTop(s) + 1) s.floor else rowTop(s) + 1
   def relGate(s: S): bool = s.ph == H_DELETING and not(placing(s)) and not(s.down) and endSat(s) and purgeSat(s)
 
   def abandon(s: S, a: int): S =
@@ -194,7 +204,7 @@ module workload_deletion {
   // the handlers' supersede_workload_lane call (stop, restart and delete each make it after their commit): the lane abandons the
   // launches above and an in-flight placement dispatch (place 1 to 2) makes its row write land Ended
   def laneSupersede(s: S): S =
-    { ...supersedeAll(s), place: if (s.place == 1) 2 else s.place }
+    { ...supersedeAll(s), place: if (s.place == 1) 2 else s.place, due: if (s.due == 1) 2 else s.due }
 
   // ---------------------------------------------------------------- operator handlers (DD-2)
   // submit: only a head none or Deleted admits a create; every other phase is decided at the read (409 / unchanged)
@@ -206,6 +216,8 @@ module workload_deletion {
   action CreateCommit: bool = all {
     not(cur.down), cur.hp.get(K_CR) != -1, cur.creates < NINC, guardOk(cur, K_CR),
     commit({ ...hpClear(cur, K_CR), ph: H_DECL, hv: cur.hv + 1, creates: cur.creates + 1, cbase: cur.nxt, body: true,
+             // the handler enqueues a WorkloadLifecycle evaluation right after the commit; a fresh head needs a placement
+             due: if (cur.nxt <= NA) 1 else 0,
              stopF: false, spec: cur.hpArg.get(K_CR), dreq: false,
              // DD-6: the submit handler acquires the Service's VIP and F before the guarded create and upserts the listener
              // facts after it; the commit takes them as held (a Job holds none). Before a create the head is none or Deleted,
@@ -243,7 +255,9 @@ module workload_deletion {
     not(cur.down), cur.hp.get(K_RS) != -1, guardOk(cur, K_RS),
     // restart_workload supersedes the lane after its commit exactly as stop does; the fresh placement under the new
     // generation is the next WlPlace
-    commit({ ...laneSupersede(hpClear(cur, K_RS)), stopF: false, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
+    // and enqueues the evaluation (after the supersession); it places when no live row of the incarnation remains
+    val after = { ...laneSupersede(hpClear(cur, K_RS)), stopF: false }
+    commit({ ...after, due: if (needsPlace(after)) 1 else 0, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
   }
   action RestartConflict: bool = all {
     not(cur.down), cur.hp.get(K_RS) != -1, conflict(cur, K_RS),
@@ -279,15 +293,20 @@ module workload_deletion {
   // DD-5: nothing is placed unless the head is Declared; the index is never below the floor (nxt >= floor, I_FRESH_INCARNATION)
   // the dispatch of StartAllocation begins: the evaluation holds the target until the dispatch ends
   action WlPlace: bool = all {
-    not(cur.down), cur.place == 0, cur.ph == H_DECL, not(cur.stopF), cur.nxt <= NA, not(liveVis(cur)),
-    commit({ ...cur, place: 1 }, variant("WlPlace", ())),
+    // an enqueued evaluation (`due`) hydrated the committed state and dispatches whatever the head has become since; otherwise the
+    // placement is decided from the observed state
+    not(cur.down), cur.place == 0, cur.nxt <= NA, cur.due != 0 or needsPlace(cur),
+    // the dispatch reserves its index in the View before it is dispatched (`restart_counts`, persisted first), so the index
+    // is consumed even if a crash drops the dispatch before any row: the next mint skips it
+    commit({ ...cur, place: if (cur.due == 2) 2 else 1, due: 0, nxt: cur.nxt + 1 }, variant("WlPlace", ())),
   }
   // inside that dispatch the Pending row is written. A delete that raised the lane signal meanwhile (place 2) abandons the launch
   // at its first boundary: the row is Pending and Ended at once, as in supersedeAll
   action WlPlaceWrite: bool = all {
     not(cur.down), cur.place != 0,
-    commit({ ...cur, row: cur.row.set(cur.nxt, if (cur.place == 2) R_END else R_PEND),
-             lp: cur.lp.set(cur.nxt, if (cur.place == 2) LP_NONE else LP_LANE), nxt: cur.nxt + 1, place: 0 },
+    // the row lands at the index the dispatch reserved
+    commit({ ...cur, row: cur.row.set(cur.nxt - 1, if (cur.place == 2) R_END else R_PEND),
+             lp: cur.lp.set(cur.nxt - 1, if (cur.place == 2) LP_NONE else LP_LANE), place: 0 },
            variant("WlPlaceWrite", ())),
   }
   action LaunchEnsure(a: int): bool = all {
@@ -431,7 +450,7 @@ module workload_deletion {
     not(cur.down), not(placing(cur)), cur.ph == H_DELETING,
     OFF.contains("completeEarly") or and { endSat(cur), purgeSat(cur), addrSat(cur), volSat(cur) },
     commit({ ...cur, ph: H_DELETED, hv: cur.hv + 1, body: false, stopF: false,
-             floor: if (OFF.contains("noFloor")) cur.floor else cur.nxt, supDue: false }, variant("TickComplete", ())),
+             floor: if (OFF.contains("noFloor")) cur.floor else raisedFloor(cur), supDue: false }, variant("TickComplete", ())),
   }
 
   // ---------------------------------------------------------------- kernel, guest and environment
@@ -448,7 +467,7 @@ module workload_deletion {
   // fd; in-memory facts and F are lost; spawned VMMs keep running (strays) and rows stay as they were until Boot.
   action CpCrash: bool = all {
     OPS.contains("crash"), not(cur.down), cur.faults > 0,
-    commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), place: 0, supDue: false, rph: RP_IDLE,
+    commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), place: 0, due: 0, supDue: false, rph: RP_IDLE,
              claim: if (cur.claim == RC) 0 else cur.claim, facts: false, fr: false, faults: cur.faults - 1 },
       variant("CpCrash", ())),
   }
@@ -465,7 +484,8 @@ module workload_deletion {
              facts: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) and cur.vip,
              fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) }
     val rel = relGate(booted) and (booted.facts or booted.fr)
-    commit({ ...booted, facts: if (rel) false else booted.facts, fr: if (rel) false else booted.fr }, variant("Boot", ())),
+    // the boot's resync pass evaluates the target: a Declared workload with nothing live is placed at once
+    commit({ ...booted, due: if (needsPlace(booted)) 1 else 0, facts: if (rel) false else booted.facts, fr: if (rel) false else booted.fr }, variant("Boot", ())),
   }
 
   // ---------------------------------------------------------------- composition
@@ -523,6 +543,7 @@ module workload_deletion {
 
   // ---------------------------------------------------------------- liveness
   action fSupersede = DeleteSupersede
+  action fPlace = WlPlace
   action fPlaceWrite = WlPlaceWrite
   action fWlEnd = { nondet a = AL.oneOf() WlEnd(a) }
   action fDeadline = { nondet a = AL.oneOf() LaunchDeadline(a) }
@@ -545,7 +566,7 @@ module workload_deletion {
   // (ending, release, reclaim steps, completion), the worker, the service owners' syncs and boot reclamation. NOT fair: the
   // guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators (every handler read and commit) and every fault.
   temporal FairProgress = and {
-    weakFair(fSupersede, (st, conf_step)), weakFair(fPlaceWrite, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fDeadline, (st, conf_step)), weakFair(fSpawn, (st, conf_step)),
+    weakFair(fSupersede, (st, conf_step)), weakFair(fPlace, (st, conf_step)), weakFair(fPlaceWrite, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fDeadline, (st, conf_step)), weakFair(fSpawn, (st, conf_step)),
     weakFair(fTickRelFrontend, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
     weakFair(fSync, (st, conf_step)), weakFair(fProgram, (st, conf_step)), weakFair(fPurge, (st, conf_step)),
     weakFair(fBegin, (st, conf_step)), weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
