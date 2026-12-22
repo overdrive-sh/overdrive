@@ -21,7 +21,8 @@
 //! | `StopRead` / `StopCommit` / `StopConflict`, `RestartRead` / `RestartCommit` / `RestartConflict` | the same, through `POST .../stop` and `POST .../restart` |
 //! | `DeleteRead(vol)` / `DeleteConflict` | the same, through `DELETE /v1/workloads/:id?volumes=<bool>` |
 //! | `DeleteCommit` / `DeleteSupersede` | **one** `DELETE` call. `DeleteCommit` releases the request's guarded commit; the intent-store wrapper then holds the *return* of the committed transaction (a post-commit park, at the same driven port), so the head has left `Declared` while the handler has not yet reached its lane supersession. `DeleteSupersede` releases that return: the handler supersedes the lane and answers `accepted`; a launch before its ensure and a launch at the guest-boot wait end at once (the boot wait observes the signal), a launch mid-create stays `Pending` until `VmmSpawn`. The trace's steps between the two (a launch step, a crash that loses the supersession) interleave exactly as the spec says; no spec change and no production gate |
-//! | `WlPlace` | the convergence loop (`WorkloadLifecycle` places), advanced one injected tick at a time until the next `Pending` row; the row's write is held at the observation port (`GatedObs`, a driven-port wrapper) until this step's ticks |
+//! | `WlPlace` | the convergence loop (`WorkloadLifecycle` places), advanced one injected tick at a time until the evaluation is inside its `StartAllocation` dispatch with the `Pending` row write parked at the observation port (`GatedObs`, a driven-port wrapper): production holds the target for the whole dispatch |
+//! | `WlPlaceWrite` | releases the parked row write and waits until the row reads `Pending`; when a delete raised the lane's supersession during the dispatch, the held launch is let go and the step waits until the row ends |
 //! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the `VmDriver`'s `start` held before its ensure and released / its parked `Vmm::create` released and the VMM's claim taken / the guest's READY through `SimBeaconIo` |
 //! | `LaunchDeadline(a)` | a launch at the guest-boot wait (VMM spawned, no supersession) reaches `VM_BOOT_DEADLINE`: the injected clock advances until the launch fails and its row reads `Terminated` or `Failed`; not enabled while the create is still held |
 //! | `WlEnd(a)` | the convergence loop (stop dispatch, exit observer), advanced until the Running row reads `Terminated` or `Failed`; the model ends the allocation in one step, and production keeps the row Running while the driver stops it, then writes the terminal row |
@@ -708,6 +709,17 @@ struct Addresses {
 #[derive(Default)]
 struct LoopGate {
     open: AtomicBool,
+    /// Effects parked at the gate right now (a guard, so a task dropped with its process leaves).
+    waiting: AtomicUsize,
+}
+
+/// One effect parked at a [`LoopGate`]; leaves the count when the effect passes or is dropped.
+struct Parked<'a>(&'a AtomicUsize);
+
+impl Drop for Parked<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl LoopGate {
@@ -715,7 +727,14 @@ impl LoopGate {
         self.open.store(open, Ordering::SeqCst);
     }
 
+    /// Whether an effect is parked at the gate.
+    fn is_parked(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst) > 0
+    }
+
     async fn pass(&self) {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let _parked = Parked(&self.waiting);
         while !self.open.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -728,7 +747,8 @@ impl LoopGate {
 /// owns each, which maps each model action to one owner call.
 #[derive(Clone, Default)]
 struct Gates {
-    /// A launch's `Pending` row (`WlPlace`).
+    /// A launch's `Pending` row write inside the placement dispatch (`WlPlace` runs the
+    /// evaluation up to it; `WlPlaceWrite` releases it).
     place: Arc<LoopGate>,
     /// The Service's backend row write (`ServiceSync`).
     backends: Arc<LoopGate>,
@@ -747,7 +767,7 @@ struct Gates {
 impl Gates {
     fn owned_by(&self, action: &str) -> Option<&LoopGate> {
         match action {
-            "WlPlace" => Some(&self.place),
+            "WlPlaceWrite" => Some(&self.place),
             "ServiceSync" => Some(&self.backends),
             "HydratorProgram" | "HydratorPurge" => Some(&self.dataplane),
             "WlEnd" => Some(&self.end),
@@ -1095,6 +1115,9 @@ struct WdDriver {
     /// Allocation indices whose `Vmm::create` was held when the delete's supersession was raised
     /// (the spec's `LP_SUP`): the create runs to its end and the boot wait then abandons.
     superseded: Mutex<BTreeSet<i64>>,
+    /// A delete raised the lane's supersession while the placement dispatch was in flight (the
+    /// spec's `place == 2`): the launch the dispatch writes ends at once.
+    place_superseded: bool,
     next_beacon_port: u32,
     step_no: usize,
 }
@@ -1129,6 +1152,7 @@ impl WdDriver {
             gate: Arc::new(CreateGate::default()),
             past_ensure: Mutex::new(BTreeSet::new()),
             superseded: Mutex::new(BTreeSet::new()),
+            place_superseded: false,
             next_beacon_port: BEACON_PORT_BASE,
             step_no: 0,
         }
@@ -1772,6 +1796,9 @@ impl WdDriver {
             .ok_or_else(|| not_enabled("DeleteSupersede", "the delete has not committed"))?;
         post.release();
         let reply = self.join("DeleteSupersede", held.reply)?;
+        if self.gates.place.is_parked() {
+            self.place_superseded = true;
+        }
         // A launch held before its first effect has begun nothing: letting it go lets production
         // read the raised signal at its first boundary and abandon (the hold is the driver's
         // stand-in for the lane's wait before its first effect).
@@ -1823,15 +1850,36 @@ impl WdDriver {
 
     // ----- placement and launch ----------------------------------------------------------------
 
+    /// `WlPlace`: the placement evaluation is admitted and runs up to its `StartAllocation`
+    /// dispatch; the `Pending` row write inside the dispatch is parked at the observation port
+    /// (`GatedObs`), so the evaluation holds the target as production does. The create's commit
+    /// already woke the loop, so the dispatch may be in flight before this step: it then has
+    /// begun.
     fn wl_place(&mut self) -> Res {
         // Every launch holds before its first effect (its ensure, or its `Vmm::create` when it
         // declares no volume) until the step that owns it: `LaunchEnsure` / `VmmSpawn`, or the
         // delete's supersession, which lets the launch observe the signal at its first boundary.
-        self.process("WlPlace")?.recorder.hold_start.store(true, Ordering::SeqCst);
-        self.tick_until("WlPlace", "the loop places an allocation", |driver| {
-            driver.fresh_allocs("WlPlace").is_ok_and(|fresh| !fresh.is_empty())
-        })?;
-        let mut fresh = self.fresh_allocs("WlPlace")?;
+        let process = self.process("WlPlace")?;
+        process.recorder.hold_start.store(true, Ordering::SeqCst);
+        self.tick_until("WlPlace", "the loop begins a placement dispatch", |driver| {
+            driver.gates.place.is_parked()
+        })
+    }
+
+    /// `WlPlaceWrite`: the parked row write is released and the step waits until the row reads
+    /// `Pending` (or ended, when a delete superseded the lane during the dispatch).
+    fn wl_place_write(&mut self) -> Res {
+        self.process("WlPlaceWrite")?;
+        if !self.gates.place.is_parked() {
+            return Err(not_enabled("WlPlaceWrite", "no placement dispatch is in flight"));
+        }
+        self.gates.place.set(true);
+        let written = self.settle("the dispatch writes the allocation's row", |driver| {
+            driver.fresh_allocs("WlPlaceWrite").is_ok_and(|fresh| !fresh.is_empty())
+        });
+        self.gates.place.set(false);
+        written.map_err(|error| production(format!("WlPlaceWrite: {error}")))?;
+        let mut fresh = self.fresh_allocs("WlPlaceWrite")?;
         if fresh.len() != 1 {
             return Err(StepError::NoPreImage(format!(
                 "placement minted {} allocations in one step",
@@ -1840,7 +1888,19 @@ impl WdDriver {
         }
         let alloc = fresh.remove(0);
         let index = i64::try_from(self.alloc_of.len()).map_err(production)? + 1;
-        self.alloc_of.insert(alloc, index);
+        self.alloc_of.insert(alloc.clone(), index);
+        if std::mem::take(&mut self.place_superseded) {
+            // The lane's signal was raised during the dispatch: the launch abandons at its first
+            // boundary, so the held launch is let go and the row ends.
+            let recorder = Arc::clone(&self.process("WlPlaceWrite")?.recorder);
+            self.settle("the superseded launch ends", |driver| {
+                if recorder.start_gate.is_parked(&alloc) {
+                    recorder.start_gate.release(&alloc);
+                }
+                driver.state_of(index).is_some_and(|state| state != AllocState::Pending)
+            })
+            .map_err(|error| production(format!("WlPlaceWrite: {error}")))?;
+        }
         Ok(())
     }
 
@@ -2364,6 +2424,7 @@ impl WdDriver {
     }
 
     fn cp_crash(&mut self) -> Res {
+        self.place_superseded = false;
         self.crash_process()
     }
 
@@ -2414,6 +2475,7 @@ impl Driver for WdDriver {
             DeleteConflict => Self::at(run, n, "DeleteConflict", self.conflict_op("DeleteConflict", K_DEL))?,
             DeleteSupersede => Self::at(run, n, "DeleteSupersede", self.delete_supersede())?,
             WlPlace => Self::at(run, n, "WlPlace", self.wl_place())?,
+            WlPlaceWrite => Self::at(run, n, "WlPlaceWrite", self.wl_place_write())?,
             LaunchEnsure(a: i64) => Self::at(run, n, "LaunchEnsure", self.launch_ensure(a))?,
             VmmSpawn(a: i64) => Self::at(run, n, "VmmSpawn", self.vmm_spawn(a))?,
             GuestReady(a: i64) => Self::at(run, n, "GuestReady", self.guest_ready(a))?,
@@ -2801,7 +2863,7 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     seed = "1"
 )]
 #[should_panic(
-    expected = "[run randomized] step 285 TickComplete: the step did not settle within the settle bound: TickComplete: the head reads Deleted within 600 ticks"
+    expected = "[run randomized] step 32 LaunchEnsure: LaunchEnsure(1): the step did not settle within the settle bound: the launch's ensure activates the volume"
 )]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")

@@ -399,3 +399,20 @@ Not changed. The driver's gates sit on effects (the `Pending` row write, the bac
 Proposal for the user (spec, not driver): the modeler splits placement into two actions (dispatch begun, row written) and disables `TickComplete` while a dispatch is in flight and not superseded. Cost: one state variable and the checks that range over it. Until then `quint_wd_randomized` stays a `should_panic` on step 285 (diverging variable `ph`: model 3, production 2 after 600 injected ticks; class: spec/driver abstraction mismatch, not a production defect).
 
 Three consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one passes as an expected failure). `workload_deletion` subset, one run: 75 of 75.
+
+## The driver drives placement dispatch and row write as separate steps (07-04, 2026-12-21)
+
+Against spec commit `6feaf05cf` (`WlPlace` is the dispatch begun, model-only `place` 0 to 1; new `WlPlaceWrite` writes the row, `place` back to 0, and lands the row `R_END`/`LP_NONE` at once when `place == 2`; `DeleteSupersede` moves `place` 1 to 2; `CpCrash` resets it; while `place != 0` the release stages, `WlEnd`, `ReclaimBegin` and `TickComplete` are disabled). `place` is model-only and not projected, so no projection change.
+
+Driver changes: the `Pending` row write gate (`GatedObs`, `gates.place`) now parks the placement evaluation inside its `StartAllocation` dispatch. `WlPlace` advances injected ticks (gate closed) until an effect is parked at the gate; the evaluation holds the target for that time, as production does. The create's commit already wakes the loop, so the dispatch can be parked before the `WlPlace` step: the step then has nothing to wait for. `WlPlaceWrite` (new arm, no catch-all) opens the gate, waits until the row reads `Pending`, and closes it; when `DeleteSupersede` ran while the dispatch was parked, it also lets the held launch go and waits until the row ends. A crash resets the superseded flag and drops the parked write with its process (the parked-effect count is a drop guard).
+
+| Test | Before | Now |
+|---|---|---|
+| the nine named `quint_wd_*` drivers | pass | pass (5/5) |
+| quint_wd_randomized (seed 1) | `should_panic`, step 285 `TickComplete` | `should_panic`, step 32 `LaunchEnsure` (marker retained, re-pinned; see below) |
+
+`quint_wd_randomized` now passes step 285 (the stuck-after-restart divergence is gone: the dispatch holds the target in both model and production). It stops earlier, at a different trace: Init, CpCrash, Boot, CreateRead(sp 1), CreateCommit, `WlPlace`, `StopRead`, `StopCommit`, `RestartRead`, `WlPlaceWrite`, `LaunchEnsure(1)`. The model keeps the launch on its lane after `StopCommit` (`lp` LANE, `LaunchEnsure` enabled); production's launch never activates the volume. Diverging variable: `row`/`lp` (the model's launch continues, production's launch has abandoned at its first boundary). Class: spec abstraction gap, not a driver or production defect. Evidence: `stop_workload` (`handlers.rs:1683`) and `restart_workload` (`handlers.rs:1785`) call `supersede_workload_lane` after their commit, exactly as the delete handler does, and the stop here committed while a lane was open (the parked dispatch); the spec's `StopCommit` and `RestartCommit` write no supersession (only `DeleteSupersede` does). This did not show before because a stop committed with a launch held was never reached by seed 1 ahead of step 285. No driver change is honest here: letting the held launch survive the signal would shape production.
+
+Spec question (back to the modeler): model the lane supersession that `stop` and `restart` raise after their commit (a `StopSupersede`/`RestartSupersede` step, or a shared `supDue`-style step), including its effect on an in-flight dispatch (`place` 1 to 2) and on launches before their ensure and at their boot wait. Until then `quint_wd_randomized` stays a `should_panic` on step 32, so 07-04's no-marker criterion is not met for this one driver.
+
+Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75.
