@@ -284,6 +284,14 @@ against the implementation and compares state after every step.
   gap: route it back to DESIGN (`.claude/rules/design.md` § "Concurrent
   protocols carry a model-checked Quint specification"), never write the
   driver around it.
+- **A diverging randomized trace with no production defect is a spec-shape
+  finding.** When a `#[quint_run]` trace diverges and the trace is one
+  production cannot produce, route it to DESIGN as a mismatch between the
+  spec's actions and the owner's units of work (`.claude/rules/design.md`
+  § "What the specification contains", item "Actions are the production
+  owner's units of work"). Do not patch the spec per seed, and do not add
+  driver logic that runs production work outside the step the action names. After a second such round, stop patching and
+  rewrite the actions around the owner's execution model.
 - **Complementary to `overdrive-sim`, never a substitute.** Conformance shows
   the code follows the modelled protocol along generated traces. Seeded
   simulation still covers the real composition — action dispatch, ports,

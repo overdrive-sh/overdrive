@@ -497,6 +497,33 @@ same way as `Lifecycle Gate Ownership`.
   an assumption in the model, never a modelled fact. Each assumption maps to
   the validation item, proven spike fact, or Tier-3 scenario that discharges
   it. An assumption with no discharging item is a design finding.
+- **Actions are the production owner's units of work.** Before writing a
+  single action, state the runtime's execution model as an assumption in the
+  spec's `README.md`: what one atomic step of the owner is (for a reconciler,
+  one evaluation of one target that hydrates, plans and applies the whole
+  planner output at once), what completes asynchronously afterwards (an
+  executor's effect, a dispatched action's result), and what the environment
+  does (crash, restart, workload exit). Then model exactly those as actions:
+  one `Evaluate(target)` applying everything the planner emits for that tick,
+  one action per executor completion, one per environment event. Do not split
+  one production step into several actions, or merge several into one, to make
+  an invariant easier to state. A spec whose actions do not match the owner's
+  units of work produces randomized traces production cannot follow, and the
+  conformance driver has to fake the missing interleavings.
+
+  **Symptoms during review:** a randomized conformance run that fails seed
+  after seed while each round finds no production defect; spec fixes landed
+  one seed at a time ("this action also releases X", "advance the counter on
+  crash too"); a driver handler that performs part of a production step, or
+  runs extra production work inside a "settle" to catch up with the model; an
+  execution model that lives only in the driver's comments.
+
+  **Precedent:** the workload-deletion spec modelled placement, frontend
+  release and index reservation as separate fine-grained actions. Seven
+  alignment rounds each fixed the seeds then failing and found zero production
+  defects, because production reserves an index at every commit and boot and
+  runs a target's whole planner output in one evaluation. The fix was to
+  rewrite the actions around the evaluation as the unit of work.
 - **Environment faults** the design claims to survive (crash at each step,
   foreign mutation of shared kernel state, restart) are modelled as actions.
 - **Fairness only on Overdrive's own actions.** A liveness property may rely
