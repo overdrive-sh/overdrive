@@ -530,8 +530,6 @@ pub(crate) fn draw_swarm(
 
 /// The op name of the row that ends the fault phase.
 const HEAL_OP: &str = "heal";
-/// Every fault row's op name starts with this (feature-delta § "Schedule file").
-const FAULT_OP_PREFIX: &str = "fault-";
 
 /// What a scenario provides to the timeline driver (feature-delta § "Timeline driver").
 ///
@@ -550,6 +548,11 @@ pub(crate) trait TimelineWorld: Send {
 
     /// The row's op name: `heal` for the row that ends the fault phase, `fault-…` for a fault.
     fn op(row: &Self::Row) -> &'static str;
+    /// The fault class a fault row belongs to; `None` for a workload row and the `heal` row, and
+    /// for every row of a world that declares no fault class yet.
+    fn fault_class(_row: &Self::Row) -> Option<FaultClass> {
+        None
+    }
     /// Tick the world's own clock by `delta` and run every owner tick that elapses, each awaited
     /// to completion, recording what the owners did in `trace`.
     fn advance(
@@ -557,12 +560,23 @@ pub(crate) trait TimelineWorld: Send {
         delta: Duration,
         trace: &mut Trace,
     ) -> impl Future<Output = Result<(), Violation>> + Send;
-    /// Apply one row.
+    /// Apply one workload or fault row.
     fn apply(
         &mut self,
         row: &Self::Row,
         trace: &mut Trace,
     ) -> impl Future<Output = Result<(), Violation>> + Send;
+    /// Clear every fault of `remaining` (each class's clearing form, in the order given:
+    /// `FaultClass::ALL` order), recording what the owners did in `trace`. The driver calls it
+    /// for the `heal` row, before [`Self::apply`] of that row. A world that declares no fault
+    /// class has nothing to clear.
+    fn heal(
+        &mut self,
+        _remaining: &[FaultClass],
+        _trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send {
+        async { Ok(()) }
+    }
     /// The safety property; checked after every row and heal tick.
     fn safety(&mut self) -> impl Future<Output = Result<(), Violation>> + Send;
     /// The liveness property; checked after every heal tick.
@@ -652,8 +666,8 @@ async fn run_timeline<W: TimelineWorld>(
     let mut ordered: Vec<&W::Row> = rows.iter().collect();
     ordered.sort_by_key(|row| crate::schedule::Row::at_ms(*row));
 
+    let remaining = remaining_fault_classes::<W>(rows);
     let mut now_ms = 0;
-    let mut armed_faults: Vec<&'static str> = Vec::new();
     for (ordinal, row) in (0_u64..).zip(ordered) {
         let stop = |violation| Stopped { tick: ordinal, violation };
         let at_ms = crate::schedule::Row::at_ms(row);
@@ -662,8 +676,10 @@ async fn run_timeline<W: TimelineWorld>(
         now_ms = at_ms;
         trace.now_ns = at_ms.saturating_mul(1_000_000);
         trace.driver("row", format!("{ordinal} {op}"));
+        if op == HEAL_OP {
+            world.heal(&remaining, trace).await.map_err(stop)?;
+        }
         world.apply(row, trace).await.map_err(stop)?;
-        note_fault_phase(op, &mut armed_faults, trace);
         settle().await;
         world.safety().await.map_err(stop)?;
     }
@@ -685,15 +701,14 @@ async fn run_timeline<W: TimelineWorld>(
     Err(Stopped { tick: W::LIVENESS_BOUND_TICKS, violation: last })
 }
 
-/// Track the faults the fault rows armed; the `heal` row clears every one that remains and the
-/// trace records how many it cleared and which.
-fn note_fault_phase(op: &'static str, armed: &mut Vec<&'static str>, trace: &mut Trace) {
-    if op == HEAL_OP {
-        trace.scenario("heal", format!("faults-cleared={} [{}]", armed.len(), armed.join(",")));
-        armed.clear();
-    } else if op.starts_with(FAULT_OP_PREFIX) {
-        armed.push(op);
-    }
+/// The classes whose fault rows remain when the `heal` row runs, in `FaultClass::ALL` order: a
+/// fault row's effect stays until the heal clears it, so every class the schedule's fault rows
+/// name remains.
+fn remaining_fault_classes<W: TimelineWorld>(rows: &[W::Row]) -> Vec<FaultClass> {
+    FaultClass::ALL
+        .into_iter()
+        .filter(|class| rows.iter().any(|row| W::fault_class(row) == Some(*class)))
+        .collect()
 }
 
 /// Advance the paused tokio clock and the world, then settle.

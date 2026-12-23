@@ -229,7 +229,6 @@ fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes(
 /// ahead of every write. Oracle: the semantic digest with and without it, over 32 seeds, per
 /// class. `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "with nothing pending on its link changed what the cluster observes")]
 fn a_gossip_fault_with_nothing_pending_does_not_change_what_the_cluster_scenario_observes() {
     let dir = scratch();
     let invariant = scenario(CLUSTER_SCENARIO);

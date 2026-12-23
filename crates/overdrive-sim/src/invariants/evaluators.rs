@@ -7,7 +7,7 @@
 
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
@@ -53,8 +53,8 @@ const CLUSTER_HOST: &str = "cluster";
 // Liveness, from the `heal` row: every peer holds the last-write-wins merge of everything
 // written. The bound is `CLUSTER_LIVENESS_BOUND_TICKS` ticks of `CLUSTER_HEAL_TICK`: the
 // gossip delay is at most `GOSSIP_DELAY_MS.end()` ms, so a delivery enqueued by the last write
-// or re-offered by the heal lands within the first heal tick, and the rest of the bound is
-// slack. The scenario declares the four gossip classes; the `heal` row repairs every partition,
+// or re-offered by the heal lands within the first heal tick, which is all the owner needs. The
+// scenario declares the four gossip classes; the `heal` row repairs every partition,
 // unstalls every node and re-offers every withheld delivery.
 
 /// The cluster's peers.
@@ -69,13 +69,18 @@ const CLUSTER_FAULT_PHASE_MS: u64 = 1_000;
 const GOSSIP_DELAY_MS: std::ops::RangeInclusive<u64> = 10..=100;
 /// Writes a plan holds.
 const CLUSTER_WRITES: std::ops::RangeInclusive<usize> = 2..=5;
-/// Largest counter a planned write carries; at least [`CLUSTER_WRITES`]'s upper bound, so every
-/// write of a plan gets a distinct counter.
+/// Largest counter a planned write carries; at least [`CLUSTER_WRITES`]'s upper bound, so a
+/// writer always has a counter left that it has not used in the plan.
 const CLUSTER_COUNTER_MAX: u64 = 8;
 /// One heal-phase tick.
-const CLUSTER_HEAL_TICK: Duration = Duration::from_millis(100);
-/// Heal ticks the liveness check may consume.
-const CLUSTER_LIVENESS_BOUND_TICKS: u64 = 10;
+const CLUSTER_HEAL_TICK: Duration = Duration::from_millis(CLUSTER_HEAL_TICK_MS);
+/// [`CLUSTER_HEAL_TICK`] in milliseconds.
+const CLUSTER_HEAL_TICK_MS: u64 = 100;
+/// Heal ticks the liveness check may consume: after `heal_all` re-offers every withheld delivery
+/// at `now + gossip_delay`, and the gossip delay is at most `GOSSIP_DELAY_MS.end()` ms, one
+/// heal tick later every delivery is due, so the peers hold the merge by the end of the first
+/// heal tick. The bound is the smallest tick count covering that delay.
+const CLUSTER_LIVENESS_BOUND_TICKS: u64 = (*GOSSIP_DELAY_MS.end()).div_ceil(CLUSTER_HEAL_TICK_MS);
 /// The fault classes the cluster scenario declares: its world holds the router every one of
 /// them acts on, and ADR-0395 states what the owner promises under each.
 const CLUSTER_CLASSES: [FaultClass; 4] = [
@@ -186,14 +191,11 @@ fn plan_writes(
     use rand::Rng as _;
 
     let write_count = workload.gen_range(CLUSTER_WRITES);
-    // A writer never reuses a counter, so no two writes carry one stamp: with equal stamps the
-    // winner would be whichever delivery a peer applied first, which a reorder or a loss changes.
-    let mut counters: Vec<u64> = (1..=CLUSTER_COUNTER_MAX).collect();
     let mut writes: Vec<WriteRow> = (0..write_count)
         .map(|_| WriteRow {
             at_ms: schedule.gen_range(0..CLUSTER_FAULT_PHASE_MS),
             writer: CLUSTER_PEERS[workload.gen_range(0..CLUSTER_PEERS.len())].to_owned(),
-            counter: counters.swap_remove(workload.gen_range(0..counters.len())),
+            counter: 0,
             state: if workload.gen_bool(0.5) { WriteState::Running } else { WriteState::Pending },
         })
         .collect();
@@ -204,6 +206,19 @@ fn plan_writes(
         writes[0].at_ms = base;
         writes[1].at_ms = within_one_delay;
         writes[1].writer = first_peer;
+    }
+    // A writer never reuses a counter, as in production, so no two writes carry one
+    // `(counter, writer)` stamp: with equal stamps the winner would be whichever delivery a peer
+    // applied first, which a reorder or a loss changes. Two writers may carry the same counter;
+    // last-write-wins breaks that tie by writer.
+    let mut stamped: BTreeSet<(u64, String)> = BTreeSet::new();
+    for write in &mut writes {
+        write.counter = loop {
+            let counter = workload.gen_range(1..=CLUSTER_COUNTER_MAX);
+            if stamped.insert((counter, write.writer.clone())) {
+                break counter;
+            }
+        };
     }
     writes
 }
@@ -377,7 +392,10 @@ impl ClusterWorld {
     /// Record, per peer in name order, every row the peer accepted since the last call. The
     /// subscription carries accepted rows only, so a delivery the router withheld, held back or
     /// reordered shows up as a row that is missing, late or out of order.
-    fn observe(&mut self, trace: &mut Trace) {
+    ///
+    /// A peer whose subscription lagged missed rows it should have seen: in DST that is a real
+    /// bug in the sim, so the run fails.
+    fn observe(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         for (name, stream) in &mut self.subscriptions {
             while let Some(Some(event)) = stream.next().now_or_never() {
                 match event {
@@ -390,11 +408,17 @@ impl ClusterWorld {
                     ),
                     SubscriptionEvent::Row(_) => {}
                     SubscriptionEvent::Lagged { missed } => {
-                        trace.scenario("lagged", format!("peer={name} missed={missed}"));
+                        return Err(Violation {
+                            host: name.clone(),
+                            cause: format!(
+                                "the peer's subscription lagged and missed {missed} rows"
+                            ),
+                        });
                     }
                 }
             }
         }
+        Ok(())
     }
 
     fn node_id(&self, name: &str) -> Result<NodeId, Violation> {
@@ -415,10 +439,8 @@ impl ClusterWorld {
     /// repairs every partition, unstalls every node and re-offers every withheld delivery.
     async fn apply_row(&mut self, row: &ClusterRow, trace: &mut Trace) -> Result<(), Violation> {
         match row {
-            ClusterRow::Heal(_) => {
-                self.cluster.heal_all().await;
-                Ok(())
-            }
+            // The driver cleared the remaining faults through `heal` before this row.
+            ClusterRow::Heal(_) => Ok(()),
             ClusterRow::GossipPartition(partition) => {
                 let (a, b) = (self.node_id(&partition.a)?, self.node_id(&partition.b)?);
                 self.cluster.partition(&a, &b).await;
@@ -517,16 +539,34 @@ impl TimelineWorld for ClusterWorld {
         }
     }
 
+    fn fault_class(row: &ClusterRow) -> Option<FaultClass> {
+        match row {
+            ClusterRow::GossipPartition(_) => Some(FaultClass::GossipPartition),
+            ClusterRow::GossipLoss(_) => Some(FaultClass::GossipLoss),
+            ClusterRow::GossipReorder(_) => Some(FaultClass::GossipReorder),
+            ClusterRow::GossipStall(_) => Some(FaultClass::GossipStall),
+            ClusterRow::Write(_) | ClusterRow::Heal(_) => None,
+        }
+    }
+
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
         self.cluster.advance(delta).await;
-        self.observe(trace);
-        Ok(())
+        self.observe(trace)
+    }
+
+    /// Every cluster class clears through the gossip router: `heal_all` repairs every
+    /// partition, unstalls every node and re-offers every withheld delivery, so it runs when a
+    /// gossip class remains. The re-offered deliveries show up as the rows the peers accept.
+    async fn heal(&mut self, remaining: &[FaultClass], trace: &mut Trace) -> Result<(), Violation> {
+        if remaining.iter().any(|class| CLUSTER_CLASSES.contains(class)) {
+            self.cluster.heal_all().await;
+        }
+        self.observe(trace)
     }
 
     async fn apply(&mut self, row: &ClusterRow, trace: &mut Trace) -> Result<(), Violation> {
         self.apply_row(row, trace).await?;
-        self.observe(trace);
-        Ok(())
+        self.observe(trace)
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {

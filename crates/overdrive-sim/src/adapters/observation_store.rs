@@ -1069,6 +1069,8 @@ impl SimObservationCluster {
     /// harness's logical clock at that point.
     #[allow(clippy::unused_async)]
     pub async fn partition(&self, a: &NodeId, b: &NodeId) {
+        self.assert_known(a);
+        self.assert_known(b);
         self.router.partition(a.clone(), b.clone());
     }
 
@@ -1079,6 +1081,8 @@ impl SimObservationCluster {
     /// [`partition`]: Self::partition
     #[allow(clippy::unused_async)]
     pub async fn repair(&self, a: &NodeId, b: &NodeId) {
+        self.assert_known(a);
+        self.assert_known(b);
         self.router.repair(a, b);
     }
 

@@ -672,7 +672,6 @@ fn gossip_loss_and_reorder_rows_are_placed_where_deliveries_are_pending() {
 /// writers (last-write-wins breaks that tie by writer, so the tie-break is exercised). Oracle: the
 /// `write` rows of the written files. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "some cluster plan must hold equal counters from different writers")]
 fn cluster_writes_may_share_a_counter_across_writers_but_never_a_counter_and_writer_pair() {
     let dir = scratch();
     let mut shared_across_writers = false;
