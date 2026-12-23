@@ -256,13 +256,22 @@ async fn a_stalled_node_applies_and_emits_nothing_but_keeps_its_local_writes() {
     );
     assert_eq!(held(&cluster, "node-c"), vec!["alloc-in"], "b emitted nothing outgoing");
     assert_eq!(held(&cluster, "node-a"), vec!["alloc-in"]);
+    assert_eq!(
+        on_a(),
+        vec!["alloc-in"],
+        "a's stream holds only its own local write: nothing arrived from the stalled b"
+    );
 
     cluster.unstall(&node("node-b")).await;
     cluster.advance(PAST_DELAY).await;
 
     assert_eq!(held(&cluster, "node-b"), vec!["alloc-in", "alloc-out-1", "alloc-out-2"]);
     assert_eq!(held(&cluster, "node-c"), vec!["alloc-in", "alloc-out-1", "alloc-out-2"]);
-    assert_eq!(on_a(), vec!["alloc-out-1", "alloc-out-2"], "queued traffic keeps its order");
+    assert_eq!(
+        on_a(),
+        vec!["alloc-out-1", "alloc-out-2"],
+        "b's queued traffic reaches a after the unstall, in the order b wrote it"
+    );
 
     let idle = cluster_of_two();
     write(&idle, "node-a", "alloc-1", 1).await;

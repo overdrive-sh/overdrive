@@ -76,6 +76,11 @@ fn assert_scenario_is_sensitive(invariant: Invariant) {
 }
 
 #[test]
+fn sim_observation_lww_converges_is_seed_sensitive() {
+    assert_scenario_is_sensitive(Invariant::SimObservationLwwConverges);
+}
+
+#[test]
 fn hydrator_eventually_converges_is_seed_sensitive() {
     assert_scenario_is_sensitive(Invariant::HydratorEventuallyConverges);
 }

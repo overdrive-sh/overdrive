@@ -101,14 +101,19 @@ fn is_partition_row(row: &toml::Value) -> bool {
 
 /// Contract: the heal row clears every fault, so liveness holds after it; with the heal row
 /// removed from a schedule that holds a persistent partition, the liveness check fails (the check
-/// has teeth). Fault stimulus: a gossip partition. Oracle: the scenario verdict with and without
-/// the heal row. Seeds are scanned until one plans a partition. `CONTRACT_SHAPE`: bounded-change.
+/// has teeth). A partition between two peers holds back only the writes those two peers make, so
+/// a plan whose partition cuts no traffic stays converged without the heal row: the check is that
+/// the heal row is load-bearing for some seed, and that every healed plan passes. Fault stimulus:
+/// a gossip partition. Oracle: the scenario verdict with and without the heal row. Seeds are
+/// scanned until one plans a partition whose unhealed replay fails. `CONTRACT_SHAPE`:
+/// bounded-change.
 #[test]
 #[should_panic(expected = "over 32 seeds the cluster scenario must plan a gossip partition")]
 fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() {
     let dir = scratch();
     let invariant = scenario(CLUSTER_SCENARIO);
     let mut tried = 0;
+    let mut has_teeth = false;
     for seed in seeds().take(32) {
         let (path, mut table) = planned_table(dir.path(), seed, invariant);
         if !rows(&table).iter().any(is_partition_row) {
@@ -120,14 +125,63 @@ fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() 
 
         rows_mut(&mut table).retain(|row| op_of(row) != "heal");
         let without_heal = replay_table(&path, &table);
-        assert_eq!(
-            only_result(&without_heal).status,
-            InvariantStatus::Fail,
-            "seed {seed}: with the heal row removed a persistent partition must fail liveness"
-        );
-        break;
+        if only_result(&without_heal).status == InvariantStatus::Fail {
+            has_teeth = true;
+            break;
+        }
     }
     assert!(tried > 0, "over 32 seeds the cluster scenario must plan a gossip partition");
+    assert!(
+        has_teeth,
+        "with the heal row removed a persistent partition must fail liveness for some seed"
+    );
+}
+
+const GOSSIP_STALL_OP: &str = "fault-gossip-stall";
+
+/// Contract: the heal row also clears the two other persistent gossip faults, withheld deliveries
+/// (`gossip-loss`) and a stalled node (`gossip-stall`): with that one class's rows kept and every
+/// other fault row removed, the plan passes with its heal row and, for some seed, fails liveness
+/// without it. Isolating the class keeps a co-planned partition from being the reason the
+/// unhealed replay fails. Fault stimulus: the class's own rows. Oracle: the scenario verdict with
+/// and without the heal row. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+#[should_panic(expected = "over 64 seeds the cluster scenario must plan gossip-loss")]
+fn the_heal_row_also_clears_withheld_deliveries_and_stalled_nodes() {
+    let dir = scratch();
+    let invariant = scenario(CLUSTER_SCENARIO);
+    for (class, class_op) in [("loss", GOSSIP_LOSS_OP), ("stall", GOSSIP_STALL_OP)] {
+        let mut planned = 0;
+        let mut has_teeth = false;
+        for index in 0..64_u64 {
+            let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index);
+            let (path, mut table) = planned_table(dir.path(), seed, invariant);
+            if !rows(&table).iter().any(|row| op_of(row) == class_op) {
+                continue;
+            }
+            planned += 1;
+            rows_mut(&mut table)
+                .retain(|row| !op_of(row).starts_with("fault-") || op_of(row) == class_op);
+            let with_heal = replay_table(&path, &table);
+            assert_eq!(
+                only_result(&with_heal).status,
+                InvariantStatus::Pass,
+                "seed {seed}: the heal row clears gossip-{class}"
+            );
+
+            rows_mut(&mut table).retain(|row| op_of(row) != "heal");
+            let without_heal = replay_table(&path, &table);
+            if only_result(&without_heal).status == InvariantStatus::Fail {
+                has_teeth = true;
+                break;
+            }
+        }
+        assert!(planned > 0, "over 64 seeds the cluster scenario must plan gossip-{class}");
+        assert!(
+            has_teeth,
+            "with the heal row removed gossip-{class} must fail liveness for some seed"
+        );
+    }
 }
 
 /// Contract: the gossip faults bite. Removing a `gossip-loss` row from a schedule changes what

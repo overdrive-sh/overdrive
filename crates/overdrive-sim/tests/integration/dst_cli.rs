@@ -15,7 +15,7 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-use overdrive_sim::{Harness, Invariant, RootSeed};
+use overdrive_sim::{Harness, Invariant, InvariantStatus, RootSeed, ScheduleFile};
 
 /// A scenario with no Quint spec: its runs never reach the `quint` spawn.
 const CLUSTER_SCENARIO: &str = "sim-observation-lww-converges";
@@ -314,23 +314,35 @@ fn sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fiel
             rows.iter().any(|row| row["op"].as_str() == Some("fault-gossip-partition"))
         })
     };
-    let mut table = None;
-    let seed = (0..32_u64)
+    let plan_text = |seed: u64| {
+        Harness::plan(RootSeed::new(seed), invariant).write(&file).expect("the plan writes");
+        std::fs::read_to_string(&file).expect("read").parse::<toml::Table>().expect("a TOML table")
+    };
+    let candidates: Vec<u64> = (0..32_u64)
         .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(i))
+        .filter(|seed| has_partition(&plan_text(*seed)))
+        .collect();
+    assert!(
+        !candidates.is_empty(),
+        "over 32 seeds the cluster scenario must plan a gossip partition"
+    );
+    // A partition holds back only the traffic of the two peers it cuts, so a plan whose
+    // partition cuts nothing stays converged without its heal row: take the first plan whose
+    // unhealed replay fails its liveness check.
+    let seed = candidates
+        .into_iter()
         .find(|seed| {
-            Harness::plan(RootSeed::new(*seed), invariant).write(&file).expect("the plan writes");
-            let planned: toml::Table =
-                std::fs::read_to_string(&file).expect("read").parse().expect("a TOML table");
-            let found = has_partition(&planned);
-            if found {
-                table = Some(planned);
-            }
-            found
+            let mut unhealed = plan_text(*seed);
+            unhealed["row"]
+                .as_array_mut()
+                .expect("rows")
+                .retain(|row| row["op"].as_str() != Some("heal"));
+            std::fs::write(&file, toml::to_string(&unhealed).expect("serialises")).expect("write");
+            let report = Harness::replay(&ScheduleFile::read(&file).expect("the file reads"))
+                .expect("the file replays");
+            report.invariants[0].status == InvariantStatus::Fail
         })
-        .expect("over 32 seeds the cluster scenario must plan a gossip partition");
-    let mut table = table.expect("the partition schedule was kept");
-    table["row"].as_array_mut().expect("rows").retain(|row| row["op"].as_str() != Some("heal"));
-    std::fs::write(&file, toml::to_string(&table).expect("serialises")).expect("write");
+        .expect("a persistent partition with its heal row removed must fail liveness for a seed");
 
     let out = run_dst(dir.path(), &["--replay", file.to_str().expect("utf-8 path")]);
 
@@ -358,14 +370,16 @@ fn sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fiel
         "a failed replay reproduces by replaying its (edited) file, never by re-planning the seed"
     );
     let failure = &summary["failures"][0];
-    assert!(
-        matches!(failure["kind"].as_str(), Some("invariant" | "corpus")),
+    assert_eq!(
+        failure["kind"].as_str(),
+        Some("invariant"),
         "the failure kind names a scenario failure; got {failure}"
     );
     assert_eq!(failure["seed"].to_string().trim_matches('"'), seed.to_string());
     assert_eq!(failure["invariant"].as_str(), Some(CLUSTER_SCENARIO));
     assert_eq!(failure["reproduce"].as_str(), Some(replay_line.as_str()));
-    if let Some(schedule) = failure["schedule"].as_str() {
-        assert!(Path::new(schedule).is_file(), "a recorded failure file exists: {schedule}");
-    }
+    assert!(
+        failure.get("schedule").is_none_or(Value::is_null),
+        "a replay writes no failure file, so the failure records none; got {failure}"
+    );
 }

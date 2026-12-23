@@ -543,6 +543,125 @@ fn every_fault_class_is_declared_by_some_scenario_and_every_fault_op_belongs_to_
     );
 }
 
+// ---------------------------------------------------------------------------
+// Cluster swarm (feature-delta § "Planner behaviour", rules 2, 10 and 11)
+// ---------------------------------------------------------------------------
+
+/// The classes the cluster scenario declares (feature-delta § "Scenarios, declared classes and
+/// spec coverage", scenario #4).
+const CLUSTER_CLASSES: [FaultClass; 4] = [
+    FaultClass::GossipPartition,
+    FaultClass::GossipLoss,
+    FaultClass::GossipReorder,
+    FaultClass::GossipStall,
+];
+
+/// Sixty-four well-spread seeds.
+fn sixty_four_seeds() -> impl Iterator<Item = u64> {
+    (0..64_u64).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
+}
+
+fn class_of(op: &str) -> Option<FaultClass> {
+    CLUSTER_CLASSES.into_iter().find(|class| class_ops(*class).contains(&op))
+}
+
+/// Contract: the cluster scenario's swarm is a subset of its four declared gossip classes
+/// (planner rule 2). Every fault row of every plan belongs to a declared class, every declared
+/// class is planned by some seed, and the chosen subset varies: some plan holds fewer than all
+/// four classes and at least two distinct subsets occur. Oracle: the fault ops of the written
+/// files over 64 seeds. `CONTRACT_SHAPE`: pure-function.
+#[test]
+#[should_panic(
+    expected = "over 64 seeds the cluster scenario must plan every declared gossip class"
+)]
+fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
+    let dir = scratch();
+    let mut seen = BTreeSet::new();
+    let mut subsets = BTreeSet::new();
+    for seed in sixty_four_seeds() {
+        let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
+        let mut subset = BTreeSet::new();
+        for row in rows(&table).iter().filter(|row| op_of(row).starts_with("fault-")) {
+            let class = class_of(op_of(row)).unwrap_or_else(|| {
+                panic!("{seed}: {} is not an op of a class the scenario declares", op_of(row))
+            });
+            subset.insert(class.as_str());
+        }
+        seen.extend(subset.iter().copied());
+        subsets.insert(subset);
+    }
+    assert_eq!(
+        seen.len(),
+        CLUSTER_CLASSES.len(),
+        "over 64 seeds the cluster scenario must plan every declared gossip class; saw {seen:?}"
+    );
+    assert!(
+        subsets.iter().any(|subset| subset.len() < CLUSTER_CLASSES.len()),
+        "a swarm picks a subset of the declared classes, not all of them every time"
+    );
+    assert!(subsets.len() >= 2, "the chosen subset varies with the seed; saw {subsets:?}");
+}
+
+/// Contract: a gossip loss or reorder row acts on something (planner rules 10 and 11). Every such
+/// row sits at the same offset as a `write` by its `from` peer that precedes it in file order
+/// (only other fault rows of that offset may come between), `from` differs from `to`, `messages`
+/// is at least one, a `window` is at least two (a window of one is never planned), neither
+/// exceeds the writes `from` has made so far, and a reorder has a write pair on its link inside
+/// one gossip delay (two writes by `from` within `draws.gossip_delay_ms` ending at the row's
+/// offset). Rows that cannot be placed under this rule are dropped by the planner, so no plan
+/// holds one. Some seed over 64 plans each class. Oracle: the rows and draws of the written
+/// files. `CONTRACT_SHAPE`: pure-function.
+#[test]
+#[should_panic(expected = "over 64 seeds the cluster scenario must plan a gossip-loss row")]
+fn gossip_loss_and_reorder_rows_are_placed_where_deliveries_are_pending() {
+    let dir = scratch();
+    let (mut losses, mut reorders) = (0, 0);
+    for seed in sixty_four_seeds() {
+        let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
+        let delay = table["draws"]["gossip_delay_ms"].as_integer().expect("a delay in ms");
+        let rows = rows(&table);
+        for (index, row) in rows.iter().enumerate() {
+            let op = op_of(row);
+            if op != "fault-gossip-loss" && op != "fault-gossip-reorder" {
+                continue;
+            }
+            let from = row["from"].as_str().expect("a link source");
+            assert_ne!(from, row["to"].as_str().expect("a link target"), "{seed}: a self link");
+            let at = at_ms_of(row);
+            let is_write_by_from = |other: &toml::Value| {
+                op_of(other) == "write" && other["writer"].as_str() == Some(from)
+            };
+            let placed_after = rows[..index]
+                .iter()
+                .rev()
+                .find(|other| !(at_ms_of(other) == at && op_of(other).starts_with("fault-")));
+            assert!(
+                placed_after.is_some_and(|other| is_write_by_from(other) && at_ms_of(other) == at),
+                "{seed}: {op} at {at} ms must follow a write by {from} at the same offset"
+            );
+            let writes_so_far =
+                rows[..index].iter().filter(|other| is_write_by_from(other)).count();
+            let bound = i64::try_from(writes_so_far).expect("a small count");
+            if op == "fault-gossip-loss" {
+                losses += 1;
+                let messages = row["messages"].as_integer().expect("a message count");
+                assert!((1..=bound).contains(&messages), "{seed}: loses {messages} of {bound}");
+            } else {
+                reorders += 1;
+                let window = row["window"].as_integer().expect("a window");
+                assert!((2..=bound).contains(&window), "{seed}: window {window} of {bound}");
+                let in_one_delay = rows[..=index]
+                    .iter()
+                    .filter(|other| is_write_by_from(other) && at - at_ms_of(other) < delay)
+                    .count();
+                assert!(in_one_delay >= 2, "{seed}: a reorder needs a write pair inside one delay");
+            }
+        }
+    }
+    assert!(losses > 0, "over 64 seeds the cluster scenario must plan a gossip-loss row");
+    assert!(reorders > 0, "over 64 seeds the cluster scenario must plan a gossip-reorder row");
+}
+
 /// Contract: the workload ops the design pins by name appear in their scenarios' plans: the
 /// cluster scenario's `write`, the volume scenarios' `launch`, and the single-writer attack
 /// `attack-concurrent-launch`; and no workload op starts with `fault-` or equals `heal`. Oracle:
