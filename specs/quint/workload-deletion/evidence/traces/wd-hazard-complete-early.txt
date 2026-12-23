@@ -10,17 +10,17 @@ State 2 [CreateRead]
 State 3 [CreateCommit]
   st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 3, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<3, 0, 0, 0>>, place |-> 0, due |-> 1, supDue |-> FALSE, row |-> <<0, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 1, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 4 [WlPlace]
+State 4 [EvaluateWorkload]
   st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 3, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<3, 0, 0, 0>>, place |-> 1, due |-> 0, supDue |-> FALSE, row |-> <<0, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 5 [WlPlaceWrite]
-  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 3, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<3, 0, 0, 0>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 5 [DeleteRead]
+  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 3, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<3, 0, 0, 1>>, place |-> 1, due |-> 0, supDue |-> FALSE, row |-> <<0, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 6 [DeleteRead]
-  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 3, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<3, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 6 [DeleteCommit]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 3, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<3, 0, 0, 1>>, place |-> 1, due |-> 0, supDue |-> TRUE, row |-> <<0, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 7 [DeleteCommit]
+State 7 [WlPlaceWrite]
   st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 3, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<3, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 8 [TickComplete]
+State 8 [EvaluateWorkload]
   st = [ ph |-> 3, hv |-> 3, creates |-> 1, floor |-> 2, body |-> FALSE, stopF |-> FALSE, spec |-> 3, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<3, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> TRUE, fr |-> TRUE, facts |-> TRUE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]

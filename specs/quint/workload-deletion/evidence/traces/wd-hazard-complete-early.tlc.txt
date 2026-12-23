@@ -33,7 +33,7 @@ State 1: <Initial predicate>
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 2: <wd_bugCompleteEarly_workload_deletion_CreateRead line 490, col 3 to line 508, col 56 of module wd_bugCompleteEarly>
+State 2: <wd_bugCompleteEarly_workload_deletion_CreateRead line 497, col 3 to line 516, col 56 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
   creates |-> 0,
@@ -68,7 +68,7 @@ State 2: <wd_bugCompleteEarly_workload_deletion_CreateRead line 490, col 3 to li
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 3: <wd_bugCompleteEarly_workload_deletion_CreateCommit line 514, col 3 to line 598, col 49 of module wd_bugCompleteEarly>
+State 3: <wd_bugCompleteEarly_workload_deletion_CreateCommit line 522, col 3 to line 603, col 49 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -103,7 +103,7 @@ State 3: <wd_bugCompleteEarly_workload_deletion_CreateCommit line 514, col 3 to 
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 4: <wd_bugCompleteEarly_workload_deletion_WlPlace line 1443, col 3 to line 1461, col 44 of module wd_bugCompleteEarly>
+State 4: <wd_bugCompleteEarly_workload_deletion_EvaluateWorkload line 1574, col 3 to line 1679, col 62 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -138,42 +138,7 @@ State 4: <wd_bugCompleteEarly_workload_deletion_WlPlace line 1443, col 3 to line
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 5: <wd_bugCompleteEarly_workload_deletion_WlPlaceWrite line 812, col 3 to line 837, col 49 of module wd_bugCompleteEarly>
-/\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 1,
-  hv |-> 1,
-  creates |-> 1,
-  floor |-> 1,
-  body |-> TRUE,
-  stopF |-> FALSE,
-  spec |-> 3,
-  dreq |-> FALSE,
-  hp |-> <<-1, -1, -1, -1>>,
-  hpArg |-> <<3, 0, 0, 0>>,
-  place |-> 0,
-  due |-> 0,
-  supDue |-> FALSE,
-  row |-> <<1, 0>>,
-  lp |-> <<1, 0>>,
-  alive |-> <<FALSE, FALSE>>,
-  nxt |-> 2,
-  cbase |-> 1,
-  vol |-> 0,
-  claim |-> 0,
-  dirty |-> FALSE,
-  rph |-> 0,
-  vip |-> TRUE,
-  fr |-> TRUE,
-  facts |-> TRUE,
-  backends |-> FALSE,
-  prog |-> FALSE,
-  down |-> FALSE,
-  faults |-> 0,
-  leaked |-> FALSE,
-  stray |-> FALSE,
-  redeploy |-> FALSE ]
-/\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
-
-State 6: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 735, col 3 to line 751, col 62 of module wd_bugCompleteEarly>
+State 5: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 735, col 3 to line 752, col 62 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -184,11 +149,11 @@ State 6: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 735, col 3 to li
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, 1>>,
   hpArg |-> <<3, 0, 0, 1>>,
-  place |-> 0,
+  place |-> 1,
   due |-> 0,
   supDue |-> FALSE,
-  row |-> <<1, 0>>,
-  lp |-> <<1, 0>>,
+  row |-> <<0, 0>>,
+  lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
   nxt |-> 2,
   cbase |-> 1,
@@ -208,7 +173,42 @@ State 6: <wd_bugCompleteEarly_workload_deletion_DeleteRead line 735, col 3 to li
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 7: <wd_bugCompleteEarly_workload_deletion_DeleteCommit line 757, col 3 to line 791, col 49 of module wd_bugCompleteEarly>
+State 6: <wd_bugCompleteEarly_workload_deletion_DeleteCommit line 758, col 3 to line 793, col 49 of module wd_bugCompleteEarly>
+/\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 2,
+  hv |-> 2,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 3,
+  dreq |-> TRUE,
+  hp |-> <<-1, -1, -1, -1>>,
+  hpArg |-> <<3, 0, 0, 1>>,
+  place |-> 1,
+  due |-> 0,
+  supDue |-> TRUE,
+  row |-> <<0, 0>>,
+  lp |-> <<0, 0>>,
+  alive |-> <<FALSE, FALSE>>,
+  nxt |-> 2,
+  cbase |-> 1,
+  vol |-> 0,
+  claim |-> 0,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> TRUE,
+  fr |-> TRUE,
+  facts |-> TRUE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE ]
+/\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 7: <wd_bugCompleteEarly_workload_deletion_WlPlaceWrite line 906, col 3 to line 931, col 49 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
@@ -243,7 +243,7 @@ State 7: <wd_bugCompleteEarly_workload_deletion_DeleteCommit line 757, col 3 to 
   redeploy |-> FALSE ]
 /\ wd_bugCompleteEarly_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 8: <wd_bugCompleteEarly_workload_deletion_TickComplete line 1492, col 3 to line 1522, col 49 of module wd_bugCompleteEarly>
+State 8: <wd_bugCompleteEarly_workload_deletion_EvaluateWorkload line 1574, col 3 to line 1679, col 62 of module wd_bugCompleteEarly>
 /\ wd_bugCompleteEarly_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
   creates |-> 1,

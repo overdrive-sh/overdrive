@@ -33,7 +33,7 @@ State 1: <Initial predicate>
   redeploy |-> FALSE ]
 /\ wd_bugUnguarded_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 2: <wd_bugUnguarded_workload_deletion_CreateRead line 499, col 3 to line 517, col 52 of module wd_bugUnguarded>
+State 2: <wd_bugUnguarded_workload_deletion_CreateRead line 506, col 3 to line 525, col 52 of module wd_bugUnguarded>
 /\ wd_bugUnguarded_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
   creates |-> 0,
@@ -68,7 +68,7 @@ State 2: <wd_bugUnguarded_workload_deletion_CreateRead line 499, col 3 to line 5
   redeploy |-> FALSE ]
 /\ wd_bugUnguarded_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 3: <wd_bugUnguarded_workload_deletion_CreateCommit line 523, col 3 to line 603, col 49 of module wd_bugUnguarded>
+State 3: <wd_bugUnguarded_workload_deletion_CreateCommit line 531, col 3 to line 608, col 49 of module wd_bugUnguarded>
 /\ wd_bugUnguarded_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -103,7 +103,7 @@ State 3: <wd_bugUnguarded_workload_deletion_CreateCommit line 523, col 3 to line
   redeploy |-> FALSE ]
 /\ wd_bugUnguarded_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 4: <wd_bugUnguarded_workload_deletion_StopRead line 624, col 3 to line 636, col 50 of module wd_bugUnguarded>
+State 4: <wd_bugUnguarded_workload_deletion_EvaluateWorkload line 1550, col 3 to line 1651, col 58 of module wd_bugUnguarded>
 /\ wd_bugUnguarded_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -112,15 +112,15 @@ State 4: <wd_bugUnguarded_workload_deletion_StopRead line 624, col 3 to line 636
   stopF |-> FALSE,
   spec |-> 0,
   dreq |-> FALSE,
-  hp |-> <<-1, 1, -1, -1>>,
+  hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
-  place |-> 0,
-  due |-> 1,
+  place |-> 1,
+  due |-> 0,
   supDue |-> FALSE,
   row |-> <<0, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
-  nxt |-> 1,
+  nxt |-> 2,
   cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
@@ -138,7 +138,42 @@ State 4: <wd_bugUnguarded_workload_deletion_StopRead line 624, col 3 to line 636
   redeploy |-> FALSE ]
 /\ wd_bugUnguarded_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 5: <wd_bugUnguarded_workload_deletion_DeleteRead line 740, col 3 to line 756, col 58 of module wd_bugUnguarded>
+State 5: <wd_bugUnguarded_workload_deletion_DeleteRead line 740, col 3 to line 757, col 58 of module wd_bugUnguarded>
+/\ wd_bugUnguarded_workload_deletion_st = [ ph |-> 1,
+  hv |-> 1,
+  creates |-> 1,
+  floor |-> 1,
+  body |-> TRUE,
+  stopF |-> FALSE,
+  spec |-> 0,
+  dreq |-> FALSE,
+  hp |-> <<-1, -1, -1, 1>>,
+  hpArg |-> <<0, 0, 0, 0>>,
+  place |-> 1,
+  due |-> 0,
+  supDue |-> FALSE,
+  row |-> <<0, 0>>,
+  lp |-> <<0, 0>>,
+  alive |-> <<FALSE, FALSE>>,
+  nxt |-> 2,
+  cbase |-> 1,
+  vol |-> 0,
+  claim |-> 0,
+  dirty |-> FALSE,
+  rph |-> 0,
+  vip |-> FALSE,
+  fr |-> FALSE,
+  facts |-> FALSE,
+  backends |-> FALSE,
+  prog |-> FALSE,
+  down |-> FALSE,
+  faults |-> 0,
+  leaked |-> FALSE,
+  stray |-> FALSE,
+  redeploy |-> FALSE ]
+/\ wd_bugUnguarded_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
+
+State 6: <wd_bugUnguarded_workload_deletion_StopRead line 630, col 3 to line 643, col 50 of module wd_bugUnguarded>
 /\ wd_bugUnguarded_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
   creates |-> 1,
@@ -149,13 +184,13 @@ State 5: <wd_bugUnguarded_workload_deletion_DeleteRead line 740, col 3 to line 7
   dreq |-> FALSE,
   hp |-> <<-1, 1, -1, 1>>,
   hpArg |-> <<0, 0, 0, 0>>,
-  place |-> 0,
-  due |-> 1,
+  place |-> 1,
+  due |-> 0,
   supDue |-> FALSE,
   row |-> <<0, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
-  nxt |-> 1,
+  nxt |-> 2,
   cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
@@ -173,7 +208,7 @@ State 5: <wd_bugUnguarded_workload_deletion_DeleteRead line 740, col 3 to line 7
   redeploy |-> FALSE ]
 /\ wd_bugUnguarded_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 6: <wd_bugUnguarded_workload_deletion_DeleteCommit line 762, col 3 to line 796, col 49 of module wd_bugUnguarded>
+State 7: <wd_bugUnguarded_workload_deletion_DeleteCommit line 763, col 3 to line 798, col 49 of module wd_bugUnguarded>
 /\ wd_bugUnguarded_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
@@ -184,13 +219,13 @@ State 6: <wd_bugUnguarded_workload_deletion_DeleteCommit line 762, col 3 to line
   dreq |-> FALSE,
   hp |-> <<-1, 1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
-  place |-> 0,
-  due |-> 1,
+  place |-> 1,
+  due |-> 0,
   supDue |-> TRUE,
   row |-> <<0, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
-  nxt |-> 1,
+  nxt |-> 2,
   cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
@@ -208,7 +243,7 @@ State 6: <wd_bugUnguarded_workload_deletion_DeleteCommit line 762, col 3 to line
   redeploy |-> FALSE ]
 /\ wd_bugUnguarded_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 
-State 7: <wd_bugUnguarded_workload_deletion_StopCommit line 1354, col 3 to line 1371, col 47 of module wd_bugUnguarded>
+State 8: <wd_bugUnguarded_workload_deletion_StopCommit line 1412, col 3 to line 1433, col 47 of module wd_bugUnguarded>
 /\ wd_bugUnguarded_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
   creates |-> 1,
@@ -219,13 +254,13 @@ State 7: <wd_bugUnguarded_workload_deletion_StopCommit line 1354, col 3 to line 
   dreq |-> FALSE,
   hp |-> <<-1, -1, -1, -1>>,
   hpArg |-> <<0, 0, 0, 0>>,
-  place |-> 0,
-  due |-> 2,
+  place |-> 2,
+  due |-> 1,
   supDue |-> TRUE,
   row |-> <<0, 0>>,
   lp |-> <<0, 0>>,
   alive |-> <<FALSE, FALSE>>,
-  nxt |-> 1,
+  nxt |-> 2,
   cbase |-> 1,
   vol |-> 0,
   claim |-> 0,

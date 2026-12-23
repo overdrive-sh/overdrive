@@ -7,6 +7,14 @@
  * ONE volume. A workload spec is an int `sp`: bit 0 = declares a volume, bit 1 = Service kind (listeners, VIP, `F`, facts,
  * dataplane entry); 0 = Job without volume, 1 = Job with volume, 2 = Service, 3 = Service with volume.
  *
+ * THE ACTIONS ARE THE PRODUCTION OWNERS' UNITS OF WORK (README.md, "Execution model"). In particular:
+ *   - one reconciler evaluation of one target is ONE action (`EvaluateWorkload`, `EvaluateService`, `EvaluateHydrator`): it
+ *     hydrates the current state, plans, persists the View (reserving a placement's allocation index) and applies the planner's
+ *     whole output; a dispatched action whose executor does not return at once (the placement dispatch, the volume reclaim
+ *     call) leaves its evaluation IN FLIGHT, which holds the target until the executor returns (`place`, `rph`);
+ *   - one action per executor completion (`WlPlaceWrite`, the reclaim call's steps, the launch lane's steps);
+ *   - one action per environment event (crash, boot, kernel drain, guest write, the operator verbs' handler steps).
+ *
  * Owners and what they decide:
  *   intent head (DD-1, DD-2)  `ph` (none / Declared / Deleting / Deleted) with its byte-version `hv` (every head write bumps
  *                             it; a `Require(head == bytes read)` is `hv == hv read`) and the alloc floor `floor` (DD-4; the
@@ -15,36 +23,34 @@
  *   operator handlers (DD-2)  submit (CR), stop (ST), restart (RS), delete (DEL): each is a READ of the head (the decision is
  *                             taken on the phase read) and a later COMMIT, so the read-then-commit gap is a real interleaving.
  *                             Commit with a changed head is a Conflict with no write; hazard `unguarded` drops the `Require`.
- *                             The delete handler's lane supersession is a separate step after its commit (`supDue`).
- *   workload-lifecycle (DD-5) places in phase Declared only (`WlPlace`, `Pending` row + launch lane), ends `Running` rows when
- *                             stopped or Deleting (`WlEnd`: one executor step, `Running -> Ended`, VMM killed, claim lingers until `Drain`), and in the Deleting branch plans each stage from OBSERVED state
- *                             every tick, nothing persists "done": EndingAllocations, PurgingService, ReleasingAddresses,
- *                             ErasingVolume, Completion. Each stage action is one atomic step (tick decision + executor effect;
- *                             a crash between them equals a crash before); the crash can fall between any two steps.
+ *                             A create, stop or restart commit is followed in the same step by the handler's lane supersession
+ *                             and its WorkloadLifecycle enqueue (`due`); the delete handler's wake is the separate step
+ *                             `DeleteSupersede` (`supDue`), so a crash can fall between the delete's commit and its wake.
+ *   workload-lifecycle (DD-5) `EvaluateWorkload`: in phase Declared places (the reserved index, `StartAllocation` in flight) or,
+ *                             when stopped, ends Running rows; in the Deleting branch plans each stage from OBSERVED state
+ *                             every evaluation, nothing persists "done": EndingAllocations, PurgingService, ReleasingAddresses,
+ *                             ErasingVolume, Completion.
  *   launch lane               `Pending -> Running` (`LaunchEnsure` creates/activates the volume, `VmmSpawn` takes the kernel
- *                             claim and starts the VMM, `GuestReady` writes `Running`); the delete handler's supersession
- *                             abandons a launch that has not begun its effect (lane open, before ensure: row `Ended`); a launch past
- *                             ensure runs to its end (ADR-0334), then the Deleting branch ends it (`WlEnd`).
- *   service owners            `ServiceSync` (backend row), `HydratorProgram` / `HydratorPurge` (dataplane entry; both need
- *                             the listener facts and the VIP, which is why the purge precedes the release, G-4).
+ *                             claim and starts the VMM, `GuestReady` writes `Running`); the lane supersession (delete, stop or
+ *                             restart) abandons a launch that has not begun its effect or is at its boot wait.
+ *   service owners            `EvaluateService` (ServiceLifecycle, backend row; its target is the workload's, so it never runs
+ *                             beside a WorkloadLifecycle evaluation in flight), `EvaluateHydrator` (ServiceMapHydrator, its own
+ *                             target: dataplane entry; needs the listener fact and the VIP, which is why the purge precedes the
+ *                             release, G-4).
  *   address owners (DD-6)     VIP (durable allocator), `F` and listener facts (in-memory: lost by a control-plane crash,
  *                             rebuilt at boot: `F` from the body for every Service of a Declared or Deleting head, the facts only while the VIP is
- *                             still held). The submit handler
- *                             acquires them: VIP and `F` before the guarded create (released or reused by the re-decide on a
- *                             Conflict), the facts upsert after the commit. The model abstracts both into `CreateCommit`
- *                             (a Service create commits holding all three); the pre-commit window holds addresses only for
- *                             a create that is committed or released, which the deletion protocol never reads; a crash
- *                             between the commit and the upsert is the `Boot` repair. No acquisition is a separate step.
+ *                             still held). The submit handler acquires them (abstracted into `CreateCommit`, README M5).
  *   volume pool (DD-7)        `vol` absent / active / inactive; kernel claim `claim` (0 free, a > 0 a VMM, RC the reclaimer);
- *                             `dirty` (model-only: a VMM wrote since the last full zero); reclaim is a multi-step call
- *                             `rph`: begin (activate if inactive), claim, zero, release, remove, one step each.
+ *                             `dirty` (model-only: a VMM wrote since the last full zero); the reclaim is ONE dispatched call
+ *                             (`rph` != RP_IDLE while it runs, its evaluation in flight): begun by the evaluation, then claim,
+ *                             zero, release, remove, one executor step each.
  *
  * Environment actions (finite budget `faults`, an explicit assumption): `CpCrash` (control plane dies: every in-flight
- * handler, lane and reclaim call is lost, the reclaimer's claim closes with its fd, in-memory facts and `F` are lost, spawned
- * VMMs keep running as strays), `LvKill` (a killed `lvremove` leaves the volume present and inactive), `TickRelVipFail` (a
- * failing allocator write). `Boot` is boot reclamation (A4): atomic, before any tick; kills strays, ends every non-terminal
- * row, rebuilds `F` and (while the VIP is held) facts. `Drain` (a dead VMM's in-flight I/O drains) and `GuestWrite` (a dead or live VMM writes
- * through its claim) are the kernel/guest and get no fairness.
+ * handler, lane, evaluation and reclaim call is lost, the reclaimer's claim closes with its fd, in-memory facts and `F` are lost,
+ * spawned VMMs keep running as strays), `LvKill` (a killed `lvremove`), the failing allocator write (the `vipFail` outcome of an
+ * evaluation that releases the VIP). `Boot` is boot reclamation (A4): atomic, before any evaluation; it ends with the resync pass
+ * enqueuing the workload's evaluation (`due`). `Drain` (a dead VMM's in-flight I/O drains) and `GuestWrite` (a dead or live VMM
+ * writes through its claim) are the kernel/guest and get no fairness.
  *
  * Instances: wd_ok (exhaustive safety), wd_conf (named runs, REC = true), wd_live (liveness), hazards under hazard/.
  * Assumptions: see README.md.
@@ -56,12 +62,9 @@ module workload_deletion_conf {
     | StopRead | StopCommit | StopConflict
     | RestartRead | RestartCommit | RestartConflict
     | DeleteRead({ vol: bool }) | DeleteCommit | DeleteConflict | DeleteSupersede
-    | WlPlace | WlPlaceWrite | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int })
-    | WlEnd({ a: int }) | LaunchDeadline({ a: int })
-    | ServiceSync | HydratorProgram | HydratorPurge
-    | TickRelFrontend | TickRelVip | TickRelVipFail
-    | ReclaimBegin | ReclaimClaim | ReclaimHeld | ReclaimZero | ReclaimRelease | ReclaimRemove
-    | TickComplete
+    | EvaluateWorkload({ vipFail: bool }) | EvaluateService | EvaluateHydrator
+    | WlPlaceWrite | LaunchEnsure({ a: int }) | VmmSpawn({ a: int }) | GuestReady({ a: int }) | LaunchDeadline({ a: int })
+    | ReclaimClaim | ReclaimHeld | ReclaimZero | ReclaimRelease | ReclaimRemove
     | GuestWrite | Drain | CpCrash | Boot | LvKill
 }
 
@@ -118,9 +121,8 @@ module workload_deletion {
     // creates: model-only, bounds the number of creates by NINC
     hp: int -> int,       // a handler's pending commit: the head version it read, -1 when none
     hpArg: int -> int,    // the handler's request: submit's spec, delete's --volumes (1/0)
-    place: int,           // placement dispatch of WorkloadLifecycle: 0 none, 1 in flight (row not yet written), 2 in flight and superseded
-    due: int,             // a WorkloadLifecycle evaluation of the target is enqueued and not yet dispatched (the create's or restart's
-                          // commit wakes the loop; boot's resync pass evaluates the target): 0 none, 1 pending, 2 pending and superseded
+    place: int,           // the WorkloadLifecycle evaluation in flight in its StartAllocation dispatch (it holds the target; the index is reserved, the row not yet written): 0 none, 1 in flight, 2 in flight and superseded
+    due: int,             // a WorkloadLifecycle evaluation of the target is enqueued and not yet admitted (a handler's wake, or boot's resync pass): 0 none, 1 queued
     supDue: bool,         // the delete handler committed and has not yet superseded the lane
     row: int -> int, lp: int -> int, alive: int -> bool,
     nxt: int,             // the next index to mint
@@ -156,6 +158,7 @@ module workload_deletion {
     conf_step' = variant("Init", ()),
   }
 
+
   // ---------------------------------------------------------------- helpers
   // DD-4: a row is visible to the head's incarnation iff its index is at or above the head's alloc floor
   def vis(s: S, a: int): bool = s.row.get(a) != R_UNM and a >= s.floor
@@ -176,18 +179,18 @@ module workload_deletion {
   def purgeSat(s: S): bool = not(isSvc(s.spec)) or (not(s.backends) and not(s.prog))
   def addrSat(s: S): bool = not(s.facts) and not(s.fr) and not(s.vip)
   def volSat(s: S): bool = not(volApplies(s)) or s.vol == V_ABSENT
-  // one evaluation per target: no other WorkloadLifecycle evaluation of the workload runs while a placement dispatch is in flight
-  // (a superseded dispatch still holds the target until it returns: it only makes the launch end at once)
-  // the evaluation a create / restart commit enqueues (or boot's resync pass) is the next WorkloadLifecycle step of the target: it
-  // is admitted at once, hydrates the committed state and places, so no other WL step of the target runs before its dispatch
-  def placing(s: S): bool = s.place != 0 or s.due != 0
-  // the evaluation needs a placement: Declared, not stopped, no live row of the incarnation, an index left to mint
-  def needsPlace(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s)) and s.nxt <= NA
+
+  // The target `workload/<id>` is held by one evaluation at a time (WorkloadLifecycle, ServiceLifecycle and svid-lifecycle all use
+  // it): while the placement dispatch or the reclaim call of a WorkloadLifecycle evaluation is in flight, that evaluation holds it
+  // (a superseded dispatch still holds it until it returns: supersession only makes the launch end at once)
+  def busy(s: S): bool = s.place != 0 or s.rph != RP_IDLE
+  // the loop admits a queued evaluation as soon as its target is free (A-ADMIT): until it has, no handler step and no crash is taken
+  def quiet(s: S): bool = s.due == 0
+
   // production's completion floor (`AllocFloor::raised_above`): never lower than the head's, one above the greatest row index of the
   // workload. An index reserved by a dropped dispatch has no row and is not counted.
   def rowTop(s: S): int = AL.fold(0, (m, a) => if (s.row.get(a) != R_UNM and a > m) a else m)
   def raisedFloor(s: S): int = if (rowTop(s) == 0) s.floor else if (s.floor > rowTop(s) + 1) s.floor else rowTop(s) + 1
-  def relGate(s: S): bool = s.ph == H_DELETING and not(placing(s)) and not(s.down) and endSat(s) and purgeSat(s)
 
   def abandon(s: S, a: int): S =
     { ...s, row: s.row.set(a, R_END), lp: s.lp.set(a, LP_NONE), alive: s.alive.set(a, false) }
@@ -204,20 +207,20 @@ module workload_deletion {
   // the handlers' supersede_workload_lane call (stop, restart and delete each make it after their commit): the lane abandons the
   // launches above and an in-flight placement dispatch (place 1 to 2) makes its row write land Ended
   def laneSupersede(s: S): S =
-    { ...supersedeAll(s), place: if (s.place == 1) 2 else s.place, due: if (s.due == 1) 2 else s.due }
+    { ...supersedeAll(s), place: if (s.place == 1) 2 else s.place }
 
   // ---------------------------------------------------------------- operator handlers (DD-2)
   // submit: only a head none or Deleted admits a create; every other phase is decided at the read (409 / unchanged)
   action CreateRead(sp: int): bool = all {
-    OPS.contains("create"), not(cur.down), cur.hp.get(K_CR) == -1, SPECS.contains(sp),
+    OPS.contains("create"), not(cur.down), quiet(cur), cur.hp.get(K_CR) == -1, SPECS.contains(sp),
     cur.ph == H_NONE or cur.ph == H_DELETED, cur.creates < NINC,
     commit(hpSet(cur, K_CR, cur.hv, sp), variant("CreateRead", { sp: sp })),
   }
   action CreateCommit: bool = all {
-    not(cur.down), cur.hp.get(K_CR) != -1, cur.creates < NINC, guardOk(cur, K_CR),
+    not(cur.down), quiet(cur), cur.hp.get(K_CR) != -1, cur.creates < NINC, guardOk(cur, K_CR),
     commit({ ...hpClear(cur, K_CR), ph: H_DECL, hv: cur.hv + 1, creates: cur.creates + 1, cbase: cur.nxt, body: true,
-             // the handler enqueues a WorkloadLifecycle evaluation right after the commit; a fresh head needs a placement
-             due: if (cur.nxt <= NA) 1 else 0,
+             // the handler enqueues a WorkloadLifecycle evaluation right after the commit (`enqueue_workload_lifecycle_eval`)
+             due: 1,
              stopF: false, spec: cur.hpArg.get(K_CR), dreq: false,
              // DD-6: the submit handler acquires the Service's VIP and F before the guarded create and upserts the listener
              // facts after it; the commit takes them as held (a Job holds none). Before a create the head is none or Deleted,
@@ -227,88 +230,130 @@ module workload_deletion {
              redeploy: cur.redeploy or cur.ph == H_DELETING }, variant("CreateCommit", ())),
   }
   action CreateConflict: bool = all {
-    not(cur.down), cur.hp.get(K_CR) != -1, conflict(cur, K_CR),
+    not(cur.down), quiet(cur), cur.hp.get(K_CR) != -1, conflict(cur, K_CR),
     commit(hpClear(cur, K_CR), variant("CreateConflict", ())),
   }
 
   action StopRead: bool = all {
-    OPS.contains("stop"), not(cur.down), cur.hp.get(K_ST) == -1, cur.ph == H_DECL, not(cur.stopF),
+    OPS.contains("stop"), not(cur.down), quiet(cur), cur.hp.get(K_ST) == -1, cur.ph == H_DECL, not(cur.stopF),
     commit(hpSet(cur, K_ST, cur.hv, 0), variant("StopRead", ())),
   }
   action StopCommit: bool = all {
-    not(cur.down), cur.hp.get(K_ST) != -1, guardOk(cur, K_ST),
-    // stop_workload calls supersede_workload_lane right after its commit; the signal is part of this step (the commit's
-    // effect on the lane is never observed apart from it)
-    commit({ ...laneSupersede(hpClear(cur, K_ST)), stopF: true, stray: cur.stray or cur.ph != H_DECL }, variant("StopCommit", ())),
+    not(cur.down), quiet(cur), cur.hp.get(K_ST) != -1, guardOk(cur, K_ST),
+    // stop_workload calls supersede_workload_lane right after its commit and then enqueues the evaluation; both are part of this
+    // step (a crash between them equals a crash after: the lane and the queue are in memory, boot's resync re-evaluates)
+    commit({ ...laneSupersede(hpClear(cur, K_ST)), stopF: true, due: 1, stray: cur.stray or cur.ph != H_DECL }, variant("StopCommit", ())),
   }
   action StopConflict: bool = all {
-    not(cur.down), cur.hp.get(K_ST) != -1, conflict(cur, K_ST),
+    not(cur.down), quiet(cur), cur.hp.get(K_ST) != -1, conflict(cur, K_ST),
     commit(hpClear(cur, K_ST), variant("StopConflict", ())),
   }
 
   // `workload restart` of a stopped workload (the resume): clears `/stop`, increments `/generation` (not modelled)
   action RestartRead: bool = all {
-    OPS.contains("restart"), not(cur.down), cur.hp.get(K_RS) == -1, cur.ph == H_DECL, cur.stopF,
+    OPS.contains("restart"), not(cur.down), quiet(cur), cur.hp.get(K_RS) == -1, cur.ph == H_DECL, cur.stopF,
     commit(hpSet(cur, K_RS, cur.hv, 0), variant("RestartRead", ())),
   }
   action RestartCommit: bool = all {
-    not(cur.down), cur.hp.get(K_RS) != -1, guardOk(cur, K_RS),
-    // restart_workload supersedes the lane after its commit exactly as stop does; the fresh placement under the new
-    // generation is the next WlPlace
-    // and enqueues the evaluation (after the supersession); it places when no live row of the incarnation remains
-    val after = { ...laneSupersede(hpClear(cur, K_RS)), stopF: false }
-    commit({ ...after, due: if (needsPlace(after)) 1 else 0, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
+    not(cur.down), quiet(cur), cur.hp.get(K_RS) != -1, guardOk(cur, K_RS),
+    // restart_workload supersedes the lane after its commit exactly as stop does and enqueues the evaluation, which places when
+    // no live row of the incarnation remains
+    commit({ ...laneSupersede(hpClear(cur, K_RS)), stopF: false, due: 1, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
   }
   action RestartConflict: bool = all {
-    not(cur.down), cur.hp.get(K_RS) != -1, conflict(cur, K_RS),
+    not(cur.down), quiet(cur), cur.hp.get(K_RS) != -1, conflict(cur, K_RS),
     commit(hpClear(cur, K_RS), variant("RestartConflict", ())),
   }
 
   // delete: head Declared only (Deleting / Deleted answer AlreadyDeleting / AlreadyDeleted at the read; a declared volume
   // without --volumes is 409 volume_requires_flag, nothing written)
   action DeleteRead(vol: bool): bool = all {
-    OPS.contains("delete"), not(cur.down), cur.hp.get(K_DEL) == -1, cur.ph == H_DECL,
+    OPS.contains("delete"), not(cur.down), quiet(cur), cur.hp.get(K_DEL) == -1, cur.ph == H_DECL,
     hasVol(cur.spec) implies vol,
     commit(hpSet(cur, K_DEL, cur.hv, if (vol) 1 else 0), variant("DeleteRead", { vol: vol })),
   }
   action DeleteCommit: bool = all {
-    not(cur.down), cur.hp.get(K_DEL) != -1, guardOk(cur, K_DEL),
+    not(cur.down), quiet(cur), cur.hp.get(K_DEL) != -1, guardOk(cur, K_DEL),
     commit({ ...hpClear(cur, K_DEL), ph: H_DELETING, hv: cur.hv + 1, dreq: cur.hpArg.get(K_DEL) == 1, supDue: true,
       // DD-1 (ADR-0389): the declaration stays through Deleting. Hazard "bodyAtDelete" removes it at this commit.
       body: cur.body and not(OFF.contains("bodyAtDelete")), stopF: cur.stopF and not(OFF.contains("bodyAtDelete")) },
       variant("DeleteCommit", ())),
   }
   action DeleteConflict: bool = all {
-    not(cur.down), cur.hp.get(K_DEL) != -1, conflict(cur, K_DEL),
+    not(cur.down), quiet(cur), cur.hp.get(K_DEL) != -1, conflict(cur, K_DEL),
     commit(hpClear(cur, K_DEL), variant("DeleteConflict", ())),
   }
-  // the handler's supersede_workload_lane call, after its commit: a launch in flight abandons at its next step boundary
-  // (every launch step is one atomic step here, so the abandonment is the same step as the signal)
+  // `wake_after_committed_delete`: supersede the open lane, then enqueue the teardown evaluation
   action DeleteSupersede: bool = all {
-    not(cur.down), cur.supDue,
-    commit({ ...laneSupersede(cur), supDue: false }, variant("DeleteSupersede", ())),
+    not(cur.down), quiet(cur), cur.supDue,
+    commit({ ...laneSupersede(cur), supDue: false, due: 1 }, variant("DeleteSupersede", ())),
   }
 
-  // ---------------------------------------------------------------- placement and launch (phase Declared only)
-  // DD-5: nothing is placed unless the head is Declared; the index is never below the floor (nxt >= floor, I_FRESH_INCARNATION)
-  // the dispatch of StartAllocation begins: the evaluation holds the target until the dispatch ends
-  action WlPlace: bool = all {
-    // an enqueued evaluation (`due`) hydrated the committed state and dispatches whatever the head has become since; otherwise the
-    // placement is decided from the observed state
-    not(cur.down), cur.place == 0, cur.nxt <= NA, cur.due != 0 or needsPlace(cur),
-    // the dispatch reserves its index in the View before it is dispatched (`restart_counts`, persisted first), so the index
-    // is consumed even if a crash drops the dispatch before any row: the next mint skips it
-    commit({ ...cur, place: if (cur.due == 2) 2 else 1, due: 0, nxt: cur.nxt + 1 }, variant("WlPlace", ())),
+  // ---------------------------------------------------------------- WorkloadLifecycle evaluation (DD-5)
+  // The planner's output, each part decided from the state the evaluation hydrated (the state at the action's start).
+  // Declared and stopped: StopAllocation for every Running row. Declared and not stopped: StartAllocation when no live row of the
+  // incarnation exists (an index is left to mint). Deleting (`plan_teardown`): while an allocation is live only StopAllocation for
+  // the Running rows; otherwise ReleaseServiceFrontend (the purge landed, facts or F held), ReleaseServiceVip (the purge landed,
+  // the frontend half gone, the allocator holds it), ReclaimWorkloadVolume (the request had volumes, the pool reports the volume
+  // present), and CompleteWorkloadDeletion alone when no stage remains. Pacing is time and is abstracted (A-PACE): every paced
+  // action the planner plans is emitted.
+  // Hazard "latch": the VIP release is emitted once (the act-once View marker), i.e. not again after a release attempt. The
+  // marker is set exactly by a release attempt that left the VIP held, which is a failed allocator write (`vipFail`, the only
+  // thing that spends `faults` in the hazard instance wd_bugLatch: OPS has only create, delete, relFail; FB = 1; NINC = 1, so no
+  // later create resets it). So there the marker is set iff `faults != FB`. The equivalence holds only in that instance.
+  def emitVip(s: S): bool = s.vip and not(s.facts) and not(s.fr) and (not(OFF.contains("latch")) or s.faults == FB)
+  def stopEmit(s: S): bool = (s.ph == H_DECL and s.stopF) or (s.ph == H_DELETING and not(endSat(s)))
+  def placeEmit(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s)) and s.nxt <= NA
+  def relFrEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and (s.facts or s.fr)
+  def relVipEmit(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and emitVip(s)
+  // Hazard "reclaimNoGuard": no live-allocation gate and no kernel claim.
+  def reclaimEmit(s: S): bool =
+    s.ph == H_DELETING and volApplies(s) and s.vol != V_ABSENT and (endSat(s) or OFF.contains("reclaimNoGuard"))
+  // Hazard "completeEarly": the completion is emitted without waiting for the stages.
+  def completeEmit(s: S): bool =
+    s.ph == H_DELETING and (OFF.contains("completeEarly") or and { endSat(s), purgeSat(s), addrSat(s), volSat(s) })
+  def hasWork(s: S): bool =
+    (stopEmit(s) and runVis(s)) or placeEmit(s) or relFrEmit(s) or relVipEmit(s) or reclaimEmit(s) or completeEmit(s)
+
+  def endRunning(s: S): S =
+    AL.fold(s, (acc, a) =>
+      if (vis(acc, a) and acc.row.get(a) == R_RUN)
+        { ...acc, row: acc.row.set(a, R_END), lp: acc.lp.set(a, LP_NONE), alive: acc.alive.set(a, false) }
+      else acc)
+
+  // One evaluation: hydrate, plan, persist the View (the placement's index is reserved here: `restart_counts`, persisted before the
+  // dispatch, so a crash that drops the dispatch before its row still consumes the index and the next mint skips it,
+  // `next_allocation_attempt`), then dispatch every action in turn. An executor that returns at once is finished by the time the
+  // action ends (a crash between two of them equals a crash before the evaluation: the dropped suffix is re-planned from observed
+  // state); the placement dispatch and the reclaim call return later (`WlPlaceWrite`, the reclaim steps) and hold the target
+  // until they do. `vipFail`: the allocator write of ReleaseServiceVip fails (typed error; the other actions of the evaluation
+  // are still dispatched, `dispatch_with_guest_network` isolates errors per action); the stage stays and the planner re-emits it.
+  action EvaluateWorkload(vipFail: bool): bool = all {
+    not(cur.down), not(busy(cur)), cur.due != 0 or hasWork(cur),
+    vipFail implies and { OPS.contains("relFail"), relVipEmit(cur), cur.faults > 0 },
+    val s1 = if (stopEmit(cur)) endRunning(cur) else cur
+    val s2 = if (relFrEmit(cur)) { ...s1, facts: false, fr: false } else s1
+    val s3 = if (relVipEmit(cur)) (if (vipFail) { ...s2, faults: s2.faults - 1 } else { ...s2, vip: false }) else s2
+    val s4 = if (reclaimEmit(cur)) { ...s3, vol: V_ACTIVE, rph: RP_BEGUN } else s3
+    val s5 = if (completeEmit(cur))
+      { ...s4, ph: H_DELETED, hv: s4.hv + 1, body: false, stopF: false,
+        floor: if (OFF.contains("noFloor")) s4.floor else raisedFloor(s4), supDue: false }
+    else s4
+    val s6 = if (placeEmit(cur)) { ...s5, nxt: s5.nxt + 1, place: 1 } else s5
+    commit({ ...s6, due: 0 }, variant("EvaluateWorkload", { vipFail: vipFail })),
   }
-  // inside that dispatch the Pending row is written. A delete that raised the lane signal meanwhile (place 2) abandons the launch
-  // at its first boundary: the row is Pending and Ended at once, as in supersedeAll
+
+  // The StartAllocation executor returns: inside that dispatch the Pending row is written at the reserved index. A supersession that
+  // raised the lane signal meanwhile (place 2) abandons the launch at its first boundary: the row is Pending and Ended at once, as in
+  // supersedeAll
   action WlPlaceWrite: bool = all {
     not(cur.down), cur.place != 0,
-    // the row lands at the index the dispatch reserved
     commit({ ...cur, row: cur.row.set(cur.nxt - 1, if (cur.place == 2) R_END else R_PEND),
              lp: cur.lp.set(cur.nxt - 1, if (cur.place == 2) LP_NONE else LP_LANE), place: 0 },
            variant("WlPlaceWrite", ())),
   }
+
+  // ---------------------------------------------------------------- launch lane / worker (phase Declared only)
   action LaunchEnsure(a: int): bool = all {
     not(cur.down), cur.row.get(a) == R_PEND, cur.lp.get(a) == LP_LANE, hasVol(cur.spec),
     commit({ ...cur, vol: V_ACTIVE, dirty: if (cur.vol == V_ABSENT) false else cur.dirty, lp: cur.lp.set(a, LP_ENS) },
@@ -341,82 +386,29 @@ module workload_deletion {
     commit(abandon(cur, a), variant("LaunchDeadline", { a: a })),
   }
 
-  // ---------------------------------------------------------------- ending allocations (DD-5, stage EndingAllocations)
-  // StopAllocation for a Running row: when Declared and stopped, or Deleting. A Pending row emits nothing. One executor step
-  // ends the allocation (feature-delta G-8; nothing writes Draining): the VMM is killed and the row becomes Ended; the kernel
-  // claim lingers until Drain (spike B2b, A3).
-  action WlEnd(a: int): bool = all {
-    not(cur.down), not(placing(cur)), vis(cur, a), cur.row.get(a) == R_RUN,
-    (cur.ph == H_DECL and cur.stopF) or cur.ph == H_DELETING,
-    commit({ ...cur, row: cur.row.set(a, R_END), lp: cur.lp.set(a, LP_NONE), alive: cur.alive.set(a, false) },
-      variant("WlEnd", { a: a })),
+  // ---------------------------------------------------------------- service owners
+  // ServiceLifecycle evaluation (target `workload/<id>`, so never beside a WorkloadLifecycle evaluation in flight): it hydrates from
+  // the declaration; with no body it hydrates empty and syncs nothing (always true while the head is Declared or Deleting under DD-1)
+  action EvaluateService: bool = all {
+    not(cur.down), not(busy(cur)), isSvc(cur.spec), cur.body, cur.ph == H_DECL or cur.ph == H_DELETING, cur.backends != runVis(cur),
+    commit({ ...cur, backends: runVis(cur) }, variant("EvaluateService", ())),
+  }
+  // ServiceMapHydrator evaluation (target `service/<id>`): converges the dataplane entry to the backend row: programs it, or purges it.
+  // The purge derives the service id from the listener fact and the VIP: it needs both (G-4)
+  action EvaluateHydrator: bool = all {
+    not(cur.down), cur.facts, cur.vip, cur.backends != cur.prog,
+    commit({ ...cur, prog: cur.backends }, variant("EvaluateHydrator", ())),
   }
 
-  // ---------------------------------------------------------------- service owners (ServiceLifecycle, ServiceMapHydrator)
-  action ServiceSync: bool = all {
-    // ServiceLifecycle hydrates from the declaration: with no body it hydrates empty and syncs nothing (always true while
-    // the head is Declared or Deleting under DD-1)
-    not(cur.down), isSvc(cur.spec), cur.body, cur.ph == H_DECL or cur.ph == H_DELETING, cur.backends != runVis(cur),
-    commit({ ...cur, backends: runVis(cur) }, variant("ServiceSync", ())),
-  }
-  action HydratorProgram: bool = all {
-    not(cur.down), cur.backends, cur.facts, cur.vip, not(cur.prog),
-    commit({ ...cur, prog: true }, variant("HydratorProgram", ())),
-  }
-  // the purge derives the service id from the listener fact and the VIP: it needs both (G-4)
-  action HydratorPurge: bool = all {
-    not(cur.down), cur.prog, not(cur.backends), cur.facts, cur.vip,
-    commit({ ...cur, prog: false }, variant("HydratorPurge", ())),
-  }
-
-  // ---------------------------------------------------------------- address release (DD-6, stage ReleasingAddresses)
-  // ReleaseServiceFrontend (DD-6): one action whose executor removes the workload's listener facts AND releases the frontend
-  // address F, both idempotent in-memory removes, in one step. The planner emits it while either is held, so it also covers the
-  // boot-rebuilt state (F held with no facts: a boot after the VIP release rebuilds F from the body but no facts).
-  action TickRelFrontend: bool = all {
-    relGate(cur), cur.facts or cur.fr,
-    commit({ ...cur, facts: false, fr: false }, variant("TickRelFrontend", ())),
-  }
-  // the VIP is emitted while the allocator reports it held and neither a listener fact nor F is held: the planner emits the frontend
-  // release first, and ReleaseServiceVip only on a tick that sees `fact_for` None for every listener (DD-6 release order,
-  // so a released VIP never strands a fact). The VIP can be held while the facts are gone; facts held implies the VIP held.
-  // Hazard "latch": it is emitted once (the act-once View marker),
-  // i.e. not again after a release attempt. A marker variable is not needed: the marker is set exactly by a release attempt
-  // that left the VIP held, which is a failed allocator write (`TickRelVipFail`, the only action that spends `faults` in the
-  // hazard instance wd_bugLatch: OPS has only create, delete, relFail; FB = 1; NINC = 1, so no later create resets it). So
-  // there the marker is set iff `faults != FB`. The equivalence holds only in that instance.
-  def emitVip(s: S): bool = s.vip and not(s.facts) and not(s.fr) and (not(OFF.contains("latch")) or s.faults == FB)
-  action TickRelVip: bool = all {
-    relGate(cur), emitVip(cur),
-    commit({ ...cur, vip: false }, variant("TickRelVip", ())),
-  }
-  // environment: the allocator write fails (typed error, the stage stays)
-  action TickRelVipFail: bool = all {
-    OPS.contains("relFail"), relGate(cur), emitVip(cur), cur.faults > 0,
-    commit({ ...cur, faults: cur.faults - 1 }, variant("TickRelVipFail", ())),
-  }
-
-  // ---------------------------------------------------------------- volume erase (DD-7, stage ErasingVolume)
-  // the one place a reclaim is emitted: the Deleting branch, request had volumes, a volume present, no in-scope live row.
-  // Hazard "reclaimNoGuard": no live-allocation gate and no kernel claim.
-  def reclaimGate(s: S): bool = and {
-    s.ph == H_DELETING, not(placing(s)), not(s.down), volApplies(s), s.vol != V_ABSENT, endSat(s) or OFF.contains("reclaimNoGuard"),
-  }
-  // The planner tick that begins the reclaim also emits ReleaseServiceFrontend when that release is enabled on the same tick
-  // (its gate open: purge landed, and facts or F held): the erase is gated only on the allocations ending (DD-7), not on
-  // addrSat, so both actions leave in one tick and their executors run together. Modelled as one step that clears facts and F.
-  action ReclaimBegin: bool = all {
-    reclaimGate(cur), cur.rph == RP_IDLE,
-    val relTogether = relGate(cur) and (cur.facts or cur.fr)
-    commit({ ...cur, vol: V_ACTIVE, rph: RP_BEGUN, facts: if (relTogether) false else cur.facts, fr: if (relTogether) false else cur.fr },
-           variant("ReclaimBegin", ())),
-  }
+  // ---------------------------------------------------------------- volume erase: the reclaim call (DD-7, stage ErasingVolume)
+  // `ReclaimWorkloadVolume` is dispatched by `EvaluateWorkload` (it sets `rph` to RP_BEGUN, activating the volume if inactive); the
+  // call then runs claim, zero, release, remove as the pool's steps and returns, and the evaluation holds the target until it does.
   action ReclaimClaim: bool = all {
     not(cur.down), cur.rph == RP_BEGUN,
     if (OFF.contains("reclaimNoGuard")) commit({ ...cur, rph: RP_CLAIMED }, variant("ReclaimClaim", ()))
     else all { cur.claim == 0, commit({ ...cur, claim: RC, rph: RP_CLAIMED }, variant("ReclaimClaim", ())) },
   }
-  // the claim is held by another opener: Err(Held), no zeroing, no removal; the planner retries
+  // the claim is held by another opener: Err(Held), no zeroing, no removal; the call returns and the planner retries
   action ReclaimHeld: bool = all {
     not(cur.down), cur.rph == RP_BEGUN, not(OFF.contains("reclaimNoGuard")), cur.claim != 0,
     commit({ ...cur, rph: RP_IDLE }, variant("ReclaimHeld", ())),
@@ -437,20 +429,10 @@ module workload_deletion {
     commit({ ...cur, vol: V_ABSENT, leaked: cur.leaked or cur.dirty, dirty: false, rph: RP_IDLE },
       variant("ReclaimRemove", ())),
   }
-  // environment: lvremove is killed and leaves the volume present and inactive
+  // environment: lvremove is killed and leaves the volume present and inactive; the call returns an error
   action LvKill: bool = all {
     OPS.contains("lvKill"), not(cur.down), cur.rph == RP_RELEASED, cur.faults > 0,
     commit({ ...cur, vol: V_INACT, rph: RP_IDLE, faults: cur.faults - 1 }, variant("LvKill", ())),
-  }
-
-  // ---------------------------------------------------------------- completion (DD-5, DD-1, DD-4)
-  // every applicable stage satisfied; one transaction removes the declaration and moves the head to Deleted with the floor
-  // raised above every row of the incarnation. Hazard "completeEarly" drops the stage prerequisites.
-  action TickComplete: bool = all {
-    not(cur.down), not(placing(cur)), cur.ph == H_DELETING,
-    OFF.contains("completeEarly") or and { endSat(cur), purgeSat(cur), addrSat(cur), volSat(cur) },
-    commit({ ...cur, ph: H_DELETED, hv: cur.hv + 1, body: false, stopF: false,
-             floor: if (OFF.contains("noFloor")) cur.floor else raisedFloor(cur), supDue: false }, variant("TickComplete", ())),
   }
 
   // ---------------------------------------------------------------- kernel, guest and environment
@@ -463,29 +445,28 @@ module workload_deletion {
     deadHolder(cur),
     commit({ ...cur, claim: 0 }, variant("Drain", ())),
   }
-  // environment: the control plane dies. Handlers, lanes and the reclaim call are lost; the reclaimer's claim closes with its
-  // fd; in-memory facts and F are lost; spawned VMMs keep running (strays) and rows stay as they were until Boot.
+  // environment: the control plane dies. Handlers, lanes, the evaluation in flight and the reclaim call are lost (the queued
+  // evaluation too); the reclaimer's claim closes with its fd; in-memory facts and F are lost; spawned VMMs keep running (strays),
+  // rows stay as they were until Boot, and a reserved allocation index stays reserved (the View is durable)
   action CpCrash: bool = all {
-    OPS.contains("crash"), not(cur.down), cur.faults > 0,
+    OPS.contains("crash"), not(cur.down), quiet(cur), cur.faults > 0,
     commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), place: 0, due: 0, supDue: false, rph: RP_IDLE,
              claim: if (cur.claim == RC) 0 else cur.claim, facts: false, fr: false, faults: cur.faults - 1 },
       variant("CpCrash", ())),
   }
-  // boot reclamation (A4), before the first tick: strays killed (their claims linger), every non-terminal row ends
+  // boot reclamation (A4), before the first evaluation: strays killed (their claims linger), every non-terminal row ends
   // (LaunchLostWithControlPlane / reclaimed). F is rebuilt for every Service body of a Declared or Deleting head; the listener
   // facts only while the allocator still holds the VIP (a Service whose VIP is released is skipped), so after the VIP release a
-  // crash and boot leaves F held with no facts (which is why the frontend release also covers F held with no facts)
-  // The boot is followed by the resync pass, whose first evaluation of a Deleting workload emits ReleaseServiceFrontend at once when
-  // it is enabled (purge landed, facts or F held after the rebuild): Boot runs that evaluation to quiescence for the frontend release.
+  // crash and boot leaves F held with no facts (which is why the one frontend release also covers F held with no facts). The boot's
+  // resync pass then enqueues an evaluation of the workload (every reconciler's managed targets): the next step of a Declared or
+  // Deleting workload is that evaluation.
   action Boot: bool = all {
     cur.down,
-    val booted = { ...cur, down: false, alive: AL.mapBy(a => false),
+    commit({ ...cur, down: false, alive: AL.mapBy(a => false),
              row: AL.mapBy(a => if (cur.row.get(a) == R_UNM) R_UNM else R_END),
              facts: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) and cur.vip,
-             fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) }
-    val rel = relGate(booted) and (booted.facts or booted.fr)
-    // the boot's resync pass evaluates the target: a Declared workload with nothing live is placed at once
-    commit({ ...booted, due: if (needsPlace(booted)) 1 else 0, facts: if (rel) false else booted.facts, fr: if (rel) false else booted.fr }, variant("Boot", ())),
+             fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING),
+             due: if (cur.ph == H_DECL or cur.ph == H_DELETING) 1 else 0 }, variant("Boot", ())),
   }
 
   // ---------------------------------------------------------------- composition
@@ -496,10 +477,10 @@ module workload_deletion {
     any {
       CreateRead(sp), CreateCommit, CreateConflict, StopRead, StopCommit, StopConflict, RestartRead, RestartCommit,
       RestartConflict, DeleteRead(v), DeleteCommit, DeleteConflict, DeleteSupersede,
-      WlPlace, WlPlaceWrite, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), WlEnd(a), LaunchDeadline(a),
-      ServiceSync, HydratorProgram, HydratorPurge, TickRelFrontend, TickRelVip, TickRelVipFail,
-      ReclaimBegin, ReclaimClaim, ReclaimHeld, ReclaimZero, ReclaimRelease, ReclaimRemove,
-      LvKill, TickComplete, GuestWrite, Drain, CpCrash, Boot,
+      EvaluateWorkload(v), WlPlaceWrite, LaunchEnsure(a), VmmSpawn(a), GuestReady(a), LaunchDeadline(a),
+      EvaluateService, EvaluateHydrator,
+      ReclaimClaim, ReclaimHeld, ReclaimZero, ReclaimRelease, ReclaimRemove,
+      LvKill, GuestWrite, Drain, CpCrash, Boot,
     }
   }
 
@@ -541,37 +522,34 @@ module workload_deletion {
     I_REDEPLOY_REFUSED, I_FRESH_INCARNATION, I_NO_STRAY_STOP,
   }
 
+
   // ---------------------------------------------------------------- liveness
   action fSupersede = DeleteSupersede
-  action fPlace = WlPlace
+  action fEval = EvaluateWorkload(false)
   action fPlaceWrite = WlPlaceWrite
-  action fWlEnd = { nondet a = AL.oneOf() WlEnd(a) }
   action fDeadline = { nondet a = AL.oneOf() LaunchDeadline(a) }
   // the worker's create runs to its end (bounded by the VMM create deadline): a superseded launch mid-create finishes
   action fSpawn = { nondet a = AL.oneOf() VmmSpawn(a) }
-  action fTickRelFrontend = TickRelFrontend
-  action fTickRelVip = TickRelVip
-  action fSync = ServiceSync
-  action fProgram = HydratorProgram
-  action fPurge = HydratorPurge
-  action fBegin = ReclaimBegin
+  action fService = EvaluateService
+  action fHydrator = EvaluateHydrator
   action fClaim = ReclaimClaim
   action fHeld = ReclaimHeld
   action fZero = ReclaimZero
   action fRelease = ReclaimRelease
   action fRemove = ReclaimRemove
-  action fComplete = TickComplete
   action fBoot = Boot
-  // Weak fairness only on Overdrive's own actions: the delete handler's supersession, the launch deadline, the worker's create (`VmmSpawn`), the reconcile ticks and their executors
-  // (ending, release, reclaim steps, completion), the worker, the service owners' syncs and boot reclamation. NOT fair: the
-  // guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators (every handler read and commit) and every fault.
+  // Weak fairness only on Overdrive's own actions: the delete handler's supersession, the reconcile evaluations (the clean outcome:
+  // pacing is a bounded wait on our own timer, the resync pass and the self re-enqueue re-run an evaluation that has work) and the
+  // executors they dispatch (placement write, reclaim steps), the launch deadline, the worker's create (`VmmSpawn`), the service
+  // owners' evaluations and boot reclamation. NOT fair: the guest (`GuestReady`, `GuestWrite`), the kernel (`Drain`), operators
+  // (every handler read and commit) and every fault (a failing allocator write, `LvKill`, `CpCrash`).
   temporal FairProgress = and {
-    weakFair(fSupersede, (st, conf_step)), weakFair(fPlace, (st, conf_step)), weakFair(fPlaceWrite, (st, conf_step)), weakFair(fWlEnd, (st, conf_step)), weakFair(fDeadline, (st, conf_step)), weakFair(fSpawn, (st, conf_step)),
-    weakFair(fTickRelFrontend, (st, conf_step)), weakFair(fTickRelVip, (st, conf_step)),
-    weakFair(fSync, (st, conf_step)), weakFair(fProgram, (st, conf_step)), weakFair(fPurge, (st, conf_step)),
-    weakFair(fBegin, (st, conf_step)), weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
+    weakFair(fSupersede, (st, conf_step)), weakFair(fEval, (st, conf_step)), weakFair(fPlaceWrite, (st, conf_step)),
+    weakFair(fDeadline, (st, conf_step)), weakFair(fSpawn, (st, conf_step)),
+    weakFair(fService, (st, conf_step)), weakFair(fHydrator, (st, conf_step)),
+    weakFair(fClaim, (st, conf_step)), weakFair(fHeld, (st, conf_step)),
     weakFair(fZero, (st, conf_step)), weakFair(fRelease, (st, conf_step)), weakFair(fRemove, (st, conf_step)),
-    weakFair(fComplete, (st, conf_step)), weakFair(fBoot, (st, conf_step)),
+    weakFair(fBoot, (st, conf_step)),
   }
   // The one wait on a non-Overdrive actor: a dead VMM's claim lingers until the kernel drains it. The reclaim retries by pacing
   // with no wall bound (DD-7, by design), so the property is: an accepted delete completes, or from some point on the only
@@ -581,49 +559,56 @@ module workload_deletion {
     always((st.ph == H_DELETING).implies(eventually(st.ph == H_DELETED or always(stuckDrain)))))
 
   // ---------------------------------------------------------------- named runs (one per critical scenario)
+  // Every handler commit, and boot, enqueues the workload's evaluation, which the loop admits before the next handler step or
+  // crash (A-ADMIT): each such step is followed by `EvaluateWorkload`.
   // prefix: a Job-with-volume (spec 1) or Service-with-volume (spec 3) Running as allocation 1
   action volRunning(sp: int): bool =
-    init.then(CreateRead(sp)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(LaunchEnsure(1)).then(VmmSpawn(1)).then(GuestReady(1))
+    init.then(CreateRead(sp)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite).then(LaunchEnsure(1))
+      .then(VmmSpawn(1)).then(GuestReady(1))
 
   // a Job with no volume: delete ends the allocation, completion is last and raises the floor; the declaration stays
   // through Deleting
-  run delete_volume_less_job = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(VmmSpawn(1)).then(GuestReady(1))
-    .expect(st.ph == H_DECL and st.row.get(1) == R_RUN and st.claim == 0 and Safety)
+  run delete_volume_less_job = init.then(CreateRead(0)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite)
+    .then(VmmSpawn(1)).then(GuestReady(1))
+    .expect(st.ph == H_DECL and st.row.get(1) == R_RUN and st.claim == 0 and st.nxt == 2 and Safety)
     .then(DeleteRead(false)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and st.body and not(st.dreq) and st.supDue and not(canPlace(st)) and Safety)
     .then(DeleteSupersede)
-    .expect(not(canComplete(st)) and st.row.get(1) == R_RUN)
-    .then(WlEnd(1))
-    .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and canComplete(st) and Safety)
-    .then(TickComplete)
+    .expect(st.due == 1 and not(canComplete(st)) and st.row.get(1) == R_RUN)
+    .then(EvaluateWorkload(false))
+    .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and st.due == 0 and canComplete(st) and Safety)
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and st.nxt == 2 and not(liveVis(st))
             and AL.forall(a => not(vis(st, a))) and Safety)
 
   // a Service with a volume: the ordered stages (end, purge, release, erase), completion last, nothing leaked
-  run delete_service_with_volume = volRunning(3).then(ServiceSync).then(HydratorProgram).then(GuestWrite)
+  run delete_service_with_volume = volRunning(3).then(EvaluateService).then(EvaluateHydrator).then(GuestWrite)
     .expect(st.vip and st.fr and st.facts and st.backends and st.prog and st.dirty and Safety)
     .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
     .expect(st.ph == H_DELETING and st.dreq and st.body and not(canRelFrontend(st)) and not(canReclaim(st)) and Safety)
-    .then(WlEnd(1))
+    .then(EvaluateWorkload(false))
     .expect(st.row.get(1) == R_END and st.claim == 1 and not(canRelFrontend(st)) and canReclaim(st) and not(canComplete(st)))
-    .then(ServiceSync)
+    .then(Drain).then(EvaluateService)
     .expect(not(st.backends) and st.prog and not(canRelFrontend(st)))
-    .then(HydratorPurge)
+    .then(EvaluateHydrator)
     .expect(not(st.prog) and canRelFrontend(st) and Safety)
-    .then(TickRelFrontend).then(TickRelVip)
-    .expect(not(st.vip) and not(st.fr) and not(st.facts) and not(canComplete(st)) and st.vol == V_ACTIVE)
-    .then(Drain)
-    .then(ReclaimBegin).then(ReclaimClaim)
+    // one evaluation: the frontend release and the begun reclaim call leave together
+    .then(EvaluateWorkload(false))
+    .expect(not(st.facts) and not(st.fr) and st.vip and st.rph == RP_BEGUN and st.vol == V_ACTIVE and Safety)
+    .then(ReclaimClaim)
     .expect(st.claim == RC and st.rph == RP_CLAIMED and I_ZERO_ONLY_WITHOUT_LIVE_ALLOC and Safety)
     .then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
-    .expect(st.vol == V_ABSENT and not(st.leaked) and canComplete(st) and st.ph == H_DELETING)
-    .then(TickComplete)
+    .expect(st.vol == V_ABSENT and not(st.leaked) and st.rph == RP_IDLE and st.vip and not(canComplete(st)) and Safety)
+    .then(EvaluateWorkload(false))
+    .expect(not(st.vip) and canComplete(st) and st.ph == H_DELETING)
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and not(st.body) and not(st.leaked) and addrSat(st) and Safety)
 
   // a launch hydrated before the delete commit continues across the commit (it spawns a VMM and its guest writes); the
   // handler's supersession abandons a launch at its boot wait at once (ADR-0334/0355: row Ended, VMM killed); the dead VMM's
   // claim lingers; the erase waits for the drain and zeroes the writes
-  run delete_during_launch_supersedes = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(LaunchEnsure(1))
+  run delete_during_launch_supersedes = init.then(CreateRead(1)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite)
+    .then(LaunchEnsure(1))
     .then(DeleteRead(true)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and st.row.get(1) == R_PEND and not(canPlace(st)) and not(endSat(st)) and not(canReclaim(st))
             and Safety)
@@ -633,125 +618,132 @@ module workload_deletion {
     .expect(st.row.get(1) == R_END and not(st.alive.get(1)) and st.lp.get(1) == LP_NONE and st.claim == 1 and st.dirty
             and canReclaim(st) and deadHolder(st) and not(st.supDue) and Safety)
     .then(Drain)
-    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
+    .then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
     .expect(st.vol == V_ABSENT and not(st.leaked) and Safety)
-    .then(TickComplete)
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and Safety)
 
   // a crash at each stage: with the delete committed and its supersession lost, strays surviving; mid release; mid erase at
-  // each step. Boot reclamation precedes every tick; every stage is re-decided from observed state, nothing persists "done".
-  run crash_at_each_stage_resumes = volRunning(3).then(ServiceSync).then(HydratorProgram).then(GuestWrite)
+  // each step. Boot reclamation precedes every evaluation and its resync evaluation re-decides every stage from observed state,
+  // nothing persists "done".
+  run crash_at_each_stage_resumes = volRunning(3).then(EvaluateService).then(EvaluateHydrator).then(GuestWrite)
     .then(DeleteRead(true)).then(DeleteCommit)
     .then(CpCrash)
     .expect(st.down and st.supDue == false and st.alive.get(1) and st.row.get(1) == R_RUN and not(st.facts) and not(st.fr)
             and st.ph == H_DELETING and st.body and Safety)
     .then(Boot)
     .expect(not(st.down) and st.row.get(1) == R_END and not(st.alive.get(1)) and st.claim == 1 and st.facts and st.fr
-            and st.backends and st.prog and Safety)
-    .then(ServiceSync).then(HydratorPurge).then(TickRelFrontend)
+            and st.backends and st.prog and st.due == 1 and Safety)
+    .then(Drain).then(EvaluateService).then(EvaluateHydrator)
+    .expect(not(st.facts == false) and not(st.prog) and not(st.backends) and Safety)
+    // the resync evaluation of the boot: the frontend is released and the reclaim call begins together
+    .then(EvaluateWorkload(false))
+    .expect(not(st.facts) and not(st.fr) and st.vip and not(st.prog) and st.rph == RP_BEGUN and Safety)
+    // a crash with the frontend released and the reclaim call begun: boot rebuilds F and the facts (the VIP is still held)
     .then(CpCrash).then(Boot)
-    .expect(not(st.facts) and not(st.fr) and st.vip and not(st.prog) and Safety)
-    .then(CpCrash).then(Boot)
-    .expect(not(st.facts) and not(st.fr) and st.vip and Safety)
-    .then(TickRelVip).then(Drain)
-    .then(ReclaimBegin).then(ReclaimClaim)
+    .expect(st.facts and st.fr and st.vip and st.rph == RP_IDLE and st.due == 1 and Safety)
+    .then(EvaluateWorkload(false)).then(ReclaimClaim)
     .then(CpCrash)
     .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and st.dirty and Safety)
-    .then(Boot)
-    .expect(not(st.fr) and not(st.facts) and not(st.vip) and Safety)
-    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero)
+    .then(Boot).then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero)
     .then(CpCrash)
     .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and not(st.dirty) and Safety)
-    .then(Boot).then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease)
+    .then(Boot).then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease)
     .then(CpCrash).then(Boot)
     .expect(st.vol == V_ACTIVE and st.rph == RP_IDLE and not(canComplete(st)) and Safety)
-    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
-    .then(TickComplete)
+    .then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
+    .expect(st.vol == V_ABSENT and st.vip and not(st.fr) and not(st.facts) and Safety)
+    .then(EvaluateWorkload(false))
+    .expect(not(st.vip) and canComplete(st) and Safety)
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and not(st.leaked) and addrSat(st) and Safety)
 
   // submit is refused while Deleting; a create after Deleted is a fresh incarnation: the floor hides every old row and the
   // new allocation is minted above it
-  run redeploy_refused_then_fresh = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(VmmSpawn(1)).then(GuestReady(1))
+  run redeploy_refused_then_fresh = init.then(CreateRead(0)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite)
+    .then(VmmSpawn(1)).then(GuestReady(1))
     .then(DeleteRead(false)).then(DeleteCommit)
     .expect(st.ph == H_DELETING and not(canCreateRead(st, 0)) and not(canCreateRead(st, 1)) and not(st.redeploy) and Safety)
-    .then(DeleteSupersede).then(WlEnd(1)).then(TickComplete)
+    .then(DeleteSupersede).then(EvaluateWorkload(false)).then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and st.floor == 2 and canCreateRead(st, 0) and Safety)
     .then(CreateRead(0)).then(CreateCommit)
     .expect(st.ph == H_DECL and st.creates == 2 and st.floor == 2 and AL.forall(a => not(vis(st, a)))
             and not(st.stopF) and Safety)
-    .then(WlPlace).then(WlPlaceWrite)
+    .then(EvaluateWorkload(false)).then(WlPlaceWrite)
     .expect(st.row.get(2) == R_PEND and vis(st, 2) and not(vis(st, 1)) and st.nxt == 3 and st.cbase == 2
             and not(st.redeploy) and Safety)
 
   // the allocator write fails: the stage stays, the VIP is read from the allocator and retried until it reports free, then the
   // completion is allowed
-  run release_failure_retried_until_free = init.then(CreateRead(2)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite)
-    .then(VmmSpawn(1)).then(GuestReady(1)).then(ServiceSync).then(HydratorProgram)
-    .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1))
-    .then(ServiceSync).then(HydratorPurge).then(TickRelFrontend)
+  run release_failure_retried_until_free = init.then(CreateRead(2)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite)
+    .then(VmmSpawn(1)).then(GuestReady(1)).then(EvaluateService).then(EvaluateHydrator)
+    .then(DeleteRead(false)).then(DeleteCommit).then(DeleteSupersede).then(EvaluateWorkload(false))
+    .then(EvaluateService).then(EvaluateHydrator).then(EvaluateWorkload(false))
     .expect(st.vip and not(st.facts) and not(st.fr) and not(canComplete(st)) and Safety)
-    .then(TickRelVipFail)
+    .then(EvaluateWorkload(true))
     .expect(st.vip and canRelVip(st) and not(canComplete(st)) and st.faults == FB - 1 and Safety)
-    .then(TickRelVipFail)
+    .then(EvaluateWorkload(true))
     .expect(st.vip and canRelVip(st) and not(canComplete(st)) and Safety)
-    .then(TickRelVip)
+    .then(EvaluateWorkload(false))
     .expect(not(st.vip) and canComplete(st) and st.ph == H_DELETING)
-    .then(TickComplete)
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and addrSat(st) and not(st.prog) and not(st.backends) and Safety)
 
   // a stop that read the head Declared commits after the delete: the head `Require` conflicts it, nothing is written
-  run stop_racing_delete_conflicts = init.then(CreateRead(0)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(VmmSpawn(1)).then(GuestReady(1))
+  run stop_racing_delete_conflicts = init.then(CreateRead(0)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite)
+    .then(VmmSpawn(1)).then(GuestReady(1))
     .then(StopRead)
     .expect(st.hp.get(K_ST) == st.hv and not(st.stopF) and Safety)
     .then(DeleteRead(false)).then(DeleteCommit)
     .expect(st.hv != st.hp.get(K_ST) and st.ph == H_DELETING and not(canStopCommit(st)) and Safety)
     .then(StopConflict)
     .expect(st.hp.get(K_ST) == -1 and not(st.stopF) and not(st.stray) and st.ph == H_DELETING and st.body and Safety)
-    .then(DeleteSupersede).then(WlEnd(1)).then(TickComplete)
+    .then(DeleteSupersede).then(EvaluateWorkload(false)).then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and not(st.stopF) and not(st.stray) and not(st.body) and Safety)
 
   // a killed lvremove leaves the volume present and inactive: presence still reports Present, the next reclaim activates it,
   // and the whole device is zeroed again from the start
-  run present_inactive_volume_reclaimed = init.then(CreateRead(1)).then(CreateCommit).then(WlPlace).then(WlPlaceWrite).then(LaunchEnsure(1))
+  run present_inactive_volume_reclaimed = init.then(CreateRead(1)).then(CreateCommit).then(EvaluateWorkload(false)).then(WlPlaceWrite)
+    .then(LaunchEnsure(1))
     .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede)
     .expect(st.row.get(1) == R_PEND and st.lp.get(1) == LP_SUP and st.vol == V_ACTIVE and not(canReclaim(st)) and Safety)
     .then(VmmSpawn(1))
     .expect(st.row.get(1) == R_END and not(st.alive.get(1)) and st.claim == 1 and canReclaim(st) and Safety)
     .then(Drain)
     .expect(st.row.get(1) == R_END and st.vol == V_ACTIVE and st.claim == 0 and canReclaim(st) and Safety)
-    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(LvKill)
+    .then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(LvKill)
     .expect(st.vol == V_INACT and st.rph == RP_IDLE and not(volSat(st)) and canReclaim(st) and not(canComplete(st)) and Safety)
-    .then(ReclaimBegin)
+    .then(EvaluateWorkload(false))
     .expect(st.vol == V_ACTIVE and st.rph == RP_BEGUN and Safety)
     .then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
     .expect(st.vol == V_ABSENT and not(st.leaked) and canComplete(st) and Safety)
-    .then(TickComplete)
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and not(st.leaked) and Safety)
 
-  // the VMM is gone and its row ended, but its claim lingers (in-flight I/O): the reclaim gets Held, zeroes nothing, removes
-  // nothing and waits; after the drain it erases the volume including what the dead VMM wrote
+  // the VMM is gone and its row ended, but its claim lingers (in-flight I/O): the reclaim call gets Held, zeroes nothing, removes
+  // nothing and returns; the planner re-emits it, and after the drain it erases the volume including what the dead VMM wrote
   run volume_held_by_draining_vmm_waits = volRunning(1).then(GuestWrite)
-    .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede).then(WlEnd(1))
+    .then(DeleteRead(true)).then(DeleteCommit).then(DeleteSupersede).then(EvaluateWorkload(false))
     .expect(st.row.get(1) == R_END and st.claim == 1 and not(st.alive.get(1)) and deadHolder(st) and st.dirty
             and canReclaim(st) and Safety)
-    .then(ReclaimBegin).then(ReclaimHeld)
+    .then(EvaluateWorkload(false)).then(ReclaimHeld)
     .expect(st.vol == V_ACTIVE and st.rph == RP_IDLE and st.claim == 1 and st.dirty and not(canComplete(st)) and Safety)
-    .then(ReclaimBegin).then(ReclaimHeld)
+    .then(EvaluateWorkload(false)).then(ReclaimHeld)
     .then(Drain)
     .expect(st.claim == 0 and st.dirty and Safety)
-    .then(ReclaimBegin).then(ReclaimClaim).then(ReclaimZero)
+    .then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero)
     .expect(not(st.dirty) and Safety)
     .then(ReclaimRelease).then(ReclaimRemove)
     .expect(st.vol == V_ABSENT and not(st.leaked) and Safety)
-    .then(TickComplete)
+    .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and Safety)
 
   // run-readable enabled-ness (the planner's emission conditions)
   def canPlace(s: S): bool = s.ph == H_DECL and not(s.stopF) and not(liveVis(s))
   def canComplete(s: S): bool = s.ph == H_DELETING and endSat(s) and purgeSat(s) and addrSat(s) and volSat(s)
-  def canRelFrontend(s: S): bool = relGate(s) and (s.facts or s.fr)
-  def canRelVip(s: S): bool = relGate(s) and emitVip(s)
-  def canReclaim(s: S): bool = reclaimGate(s) and s.rph == RP_IDLE
+  def canRelFrontend(s: S): bool = relFrEmit(s)
+  def canRelVip(s: S): bool = relVipEmit(s)
+  def canReclaim(s: S): bool = reclaimEmit(s) and not(busy(s))
   def canCreateRead(s: S, sp: int): bool = (s.ph == H_NONE or s.ph == H_DELETED) and s.creates < NINC and SPECS.contains(sp)
   def canStopCommit(s: S): bool = s.hp.get(K_ST) != -1 and guardOk(s, K_ST)
 }
