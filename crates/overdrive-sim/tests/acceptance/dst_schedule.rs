@@ -571,9 +571,6 @@ fn class_of(op: &str) -> Option<FaultClass> {
 /// four classes and at least two distinct subsets occur. Oracle: the fault ops of the written
 /// files over 64 seeds. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(
-    expected = "over 64 seeds the cluster scenario must plan every declared gossip class"
-)]
 fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
     let dir = scratch();
     let mut seen = BTreeSet::new();
@@ -612,7 +609,6 @@ fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
 /// holds one. Some seed over 64 plans each class. Oracle: the rows and draws of the written
 /// files. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "over 64 seeds the cluster scenario must plan a gossip-loss row")]
 fn gossip_loss_and_reorder_rows_are_placed_where_deliveries_are_pending() {
     let dir = scratch();
     let (mut losses, mut reorders) = (0, 0);

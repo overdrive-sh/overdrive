@@ -21,6 +21,7 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use crate::FaultClass;
 use crate::invariants::exit_event_observable_outcome::ExitEventScenario;
 use crate::invariants::gateway_application::{GatewayLifecycleScenario, GatewayShutdownScenario};
 use crate::invariants::service_map_hydrator::HydratorScenario;
@@ -488,6 +489,43 @@ impl Trace {
     fn driver(&mut self, label: &str, detail: impl Into<String>) {
         self.push(EventOrigin::Driver, label, detail);
     }
+}
+
+/// One class a scenario's swarm chose, and how many fault rows it plans for it.
+pub(crate) struct SwarmClass {
+    pub(crate) class: FaultClass,
+    pub(crate) rows: usize,
+}
+
+/// Draw a scenario's fault swarm from the `faults` stream (feature-delta § "Planner behaviour",
+/// rules 1 to 3). With no declared class the swarm is empty. Otherwise `k` is uniform in
+/// `1..=n`, the chosen classes are a uniform `k`-subset of `declared` drawn without replacement,
+/// and each chosen class draws a weight uniform in `1..=100` that sets its row count: at least
+/// one, at most `row_cap`, never decreasing as the weight grows. The weight is not stored.
+/// Classes come back in [`FaultClass::ALL`] order.
+pub(crate) fn draw_swarm(
+    faults: &mut impl rand::Rng,
+    declared: &[FaultClass],
+    row_cap: usize,
+) -> Vec<SwarmClass> {
+    if declared.is_empty() {
+        return Vec::new();
+    }
+    let take = faults.gen_range(1..=declared.len());
+    let mut pool = declared.to_vec();
+    let mut chosen = Vec::with_capacity(take);
+    for _ in 0..take {
+        let index = faults.gen_range(0..pool.len());
+        chosen.push(pool.swap_remove(index));
+    }
+    FaultClass::ALL
+        .into_iter()
+        .filter(|class| chosen.contains(class))
+        .map(|class| {
+            let weight = faults.gen_range(1..=100_usize);
+            SwarmClass { class, rows: 1 + (weight - 1) * row_cap / 100 }
+        })
+        .collect()
 }
 
 /// The op name of the row that ends the fault phase.

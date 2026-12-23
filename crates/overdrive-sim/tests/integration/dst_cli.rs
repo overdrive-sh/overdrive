@@ -304,7 +304,6 @@ fn sad_a_replay_combined_with_another_run_selector_is_a_usage_error() {
 /// cluster schedule with a gossip partition whose `heal` row is removed, replayed by the binary.
 /// Oracle: exit status, stderr, `summary.json`. CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "over 32 seeds the cluster scenario must plan a gossip partition")]
 fn sad_a_replay_that_fails_a_scenario_check_exits_one_and_keeps_the_summary_fields_ci_parses() {
     let invariant: Invariant = CLUSTER_SCENARIO.parse().expect("a catalogue scenario");
     let dir = tempfile::tempdir().expect("tempdir");

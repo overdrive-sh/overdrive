@@ -118,7 +118,6 @@ async fn watch(cluster: &SimObservationCluster, at: &str) -> impl FnMut() -> Vec
 /// losing with nothing pending arms nothing for later. CONTRACT_SHAPE: bounded-change (only the
 /// named link's pending deliveries change).
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(expected = "RED scaffold: SimObservationCluster::lose_pending is not implemented")]
 async fn losing_pending_deliveries_withholds_the_oldest_on_the_named_link_until_heal_all() {
     let cluster = cluster(&["node-a", "node-b", "node-c"]);
     let mut seen_on_b = watch(&cluster, "node-b").await;
@@ -196,9 +195,6 @@ async fn applied_on_b(writes: &[&str], before: Option<u32>, after: Option<u32>) 
 /// than the pending count reverses only the oldest `window` deliveries; a window of one changes
 /// nothing, and a reorder with nothing pending arms nothing for later. CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(
-    expected = "RED scaffold: SimObservationCluster::reorder_pending is not implemented"
-)]
 async fn reordering_pending_deliveries_reverses_the_window_on_the_named_link_only() {
     let cluster = cluster(&["node-a", "node-b", "node-c"]);
     let mut on_b = watch(&cluster, "node-b").await;
@@ -238,7 +234,6 @@ async fn reordering_pending_deliveries_reverses_the_window_on_the_named_link_onl
 /// Stalling an idle node changes nothing observable until traffic arrives, and that traffic waits.
 /// CONTRACT_SHAPE: bounded-change.
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(expected = "RED scaffold: SimObservationCluster::stall is not implemented")]
 async fn a_stalled_node_applies_and_emits_nothing_but_keeps_its_local_writes() {
     let cluster = cluster(&["node-a", "node-b", "node-c"]);
     let mut on_a = watch(&cluster, "node-a").await;
@@ -327,7 +322,6 @@ fn gossip_op() -> impl Strategy<Value = GossipOp> {
 /// stalls and time. Recovery: `heal_all` and a drain. Oracle: every peer's rows equal the
 /// last-write-wins merge of all rows ever written. CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "RED scaffold: SimObservationCluster::")]
 fn after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_every_write() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(64));

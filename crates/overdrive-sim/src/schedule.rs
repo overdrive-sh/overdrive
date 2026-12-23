@@ -419,12 +419,24 @@ impl DrawSet for LandingDraws {
     }
 }
 
-/// One row of the cluster timeline: a workload write or the heal row.
+/// One row of the cluster timeline: a workload write, a gossip fault or the heal row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum ClusterRow {
     /// One peer writes an allocation-status row.
     Write(WriteRow),
+    /// A symmetric gossip partition between two peers.
+    #[serde(rename = "fault-gossip-partition")]
+    GossipPartition(GossipPartitionRow),
+    /// Withhold pending deliveries on one directed link.
+    #[serde(rename = "fault-gossip-loss")]
+    GossipLoss(GossipLossRow),
+    /// Reverse the pending deliveries on one directed link.
+    #[serde(rename = "fault-gossip-reorder")]
+    GossipReorder(GossipReorderRow),
+    /// One peer stops applying and emitting gossip.
+    #[serde(rename = "fault-gossip-stall")]
+    GossipStall(GossipStallRow),
     /// The fault phase ends.
     Heal(HealRow),
 }
@@ -433,9 +445,50 @@ impl Row for ClusterRow {
     fn at_ms(&self) -> u64 {
         match self {
             Self::Write(row) => row.at_ms,
+            Self::GossipPartition(row) => row.at_ms,
+            Self::GossipLoss(row) => row.at_ms,
+            Self::GossipReorder(row) => row.at_ms,
+            Self::GossipStall(row) => row.at_ms,
             Self::Heal(row) => row.at_ms,
         }
     }
+}
+
+/// `fault-gossip-partition`: the unordered pair `a`, `b` stops exchanging gossip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GossipPartitionRow {
+    pub at_ms: u64,
+    pub a: String,
+    pub b: String,
+}
+
+/// `fault-gossip-loss`: withhold up to `messages` pending deliveries on `from -> to`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GossipLossRow {
+    pub at_ms: u64,
+    pub from: String,
+    pub to: String,
+    pub messages: std::num::NonZeroU32,
+}
+
+/// `fault-gossip-reorder`: reverse up to `window` pending deliveries on `from -> to`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GossipReorderRow {
+    pub at_ms: u64,
+    pub from: String,
+    pub to: String,
+    pub window: std::num::NonZeroU32,
+}
+
+/// `fault-gossip-stall`: `node` applies and emits no gossip until the heal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GossipStallRow {
+    pub at_ms: u64,
+    pub node: String,
 }
 
 /// `write`: `writer` records an allocation row stamped `(counter, writer)`.

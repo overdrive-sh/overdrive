@@ -108,7 +108,6 @@ fn is_partition_row(row: &toml::Value) -> bool {
 /// scanned until one plans a partition whose unhealed replay fails. `CONTRACT_SHAPE`:
 /// bounded-change.
 #[test]
-#[should_panic(expected = "over 32 seeds the cluster scenario must plan a gossip partition")]
 fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() {
     let dir = scratch();
     let invariant = scenario(CLUSTER_SCENARIO);
@@ -146,7 +145,6 @@ const GOSSIP_STALL_OP: &str = "fault-gossip-stall";
 /// unhealed replay fails. Fault stimulus: the class's own rows. Oracle: the scenario verdict with
 /// and without the heal row. `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "over 64 seeds the cluster scenario must plan gossip-loss")]
 fn the_heal_row_also_clears_withheld_deliveries_and_stalled_nodes() {
     let dir = scratch();
     let invariant = scenario(CLUSTER_SCENARIO);
@@ -190,7 +188,6 @@ fn the_heal_row_also_clears_withheld_deliveries_and_stalled_nodes() {
 /// semantic digest with and without the fault row, over 32 seeds, per class.
 /// `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "over 32 seeds the cluster scenario must plan gossip-loss")]
 fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes() {
     let dir = scratch();
     let invariant = scenario(CLUSTER_SCENARIO);

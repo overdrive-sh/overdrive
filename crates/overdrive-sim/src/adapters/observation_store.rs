@@ -45,7 +45,7 @@
 //! the Phase 1 sim we care about observing *every convergent row*, not
 //! just the latest, so `broadcast` is the correct primitive.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
@@ -1085,50 +1085,47 @@ impl SimObservationCluster {
     /// Withhold up to `messages` of the deliveries pending on the directed link `from -> to`,
     /// oldest first. Withheld deliveries are never delivered by `advance`. Fewer pending: all
     /// of them are withheld. (ADR-0395.)
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
     #[allow(clippy::unused_async)]
     pub async fn lose_pending(&self, from: &NodeId, to: &NodeId, messages: NonZeroU32) {
-        let _ = (from, to, messages);
-        panic!("RED scaffold: SimObservationCluster::lose_pending is not implemented (ADR-0395)")
+        self.assert_known(from);
+        self.assert_known(to);
+        self.router.lose_pending(from, to, messages.get() as usize);
     }
 
     /// Up to `window` of the deliveries pending on `from -> to` become deliverable in reverse
     /// enqueue order. (ADR-0395.)
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
     #[allow(clippy::unused_async)]
     pub async fn reorder_pending(&self, from: &NodeId, to: &NodeId, window: NonZeroU32) {
-        let _ = (from, to, window);
-        panic!("RED scaffold: SimObservationCluster::reorder_pending is not implemented (ADR-0395)")
+        self.assert_known(from);
+        self.assert_known(to);
+        self.router.reorder_pending(from, to, window.get() as usize);
     }
 
     /// While stalled, `node` applies no incoming and emits no outgoing delivery; traffic stays
     /// queued in order. Writes the node accepts locally are kept. (ADR-0395.)
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
     #[allow(clippy::unused_async)]
     pub async fn stall(&self, node: &NodeId) {
-        let _ = node;
-        panic!("RED scaffold: SimObservationCluster::stall is not implemented (ADR-0395)")
+        self.assert_known(node);
+        self.router.stall(node);
     }
 
     /// Undo [`stall`](Self::stall) for `node`. (ADR-0395.)
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
     #[allow(clippy::unused_async)]
     pub async fn unstall(&self, node: &NodeId) {
-        let _ = node;
-        panic!("RED scaffold: SimObservationCluster::unstall is not implemented (ADR-0395)")
+        self.assert_known(node);
+        self.router.unstall(node);
     }
 
     /// Repair every partition, unstall every node, and re-offer every delivery loss withheld,
     /// in original order, with `deliver_at = now + gossip_delay`. (ADR-0395.)
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration`.
     #[allow(clippy::unused_async)]
     pub async fn heal_all(&self) {
-        panic!("RED scaffold: SimObservationCluster::heal_all is not implemented (ADR-0395)")
+        self.router.heal_all();
+    }
+
+    /// Panic when `node_id` is not part of this cluster, as [`peer`](Self::peer) does.
+    fn assert_known(&self, node_id: &NodeId) {
+        assert!(self.peers.contains_key(node_id), "peer {node_id} not part of this cluster");
     }
 }
 
@@ -1368,11 +1365,55 @@ struct RouterState {
     /// Unordered pairs of partitioned nodes. Stored canonicalised so
     /// insertion and lookup are symmetric regardless of argument order.
     partitions: HashSet<PartitionPair>,
+    /// Nodes that apply no incoming and emit no outgoing delivery until unstalled. Their
+    /// traffic stays in its queue, in order.
+    stalled: BTreeSet<NodeId>,
+    /// Deliveries `lose_pending` took out of a link's queue, oldest first, until `heal_all`
+    /// re-offers them.
+    withheld: BTreeMap<(NodeId, NodeId), VecDeque<ObservationDelivery>>,
 }
 
 struct Pending {
     deliver_at: Duration,
     delivery: ObservationDelivery,
+}
+
+impl RouterState {
+    /// Move up to `messages` of the oldest deliveries queued on `from -> to` into the withheld
+    /// set, keeping their order.
+    fn lose_pending(&mut self, from: &NodeId, to: &NodeId, messages: usize) {
+        let key = (from.clone(), to.clone());
+        let Some(queue) = self.queues.get_mut(&key) else { return };
+        let taken = messages.min(queue.len());
+        let lost: Vec<ObservationDelivery> =
+            queue.drain(..taken).map(|pending| pending.delivery).collect();
+        if !lost.is_empty() {
+            self.withheld.entry(key).or_default().extend(lost);
+        }
+    }
+
+    /// Reverse the order of the oldest `window` deliveries queued on `from -> to`. The
+    /// delivery times stay in place, so the queue stays ordered by `deliver_at`.
+    fn reorder_pending(&mut self, from: &NodeId, to: &NodeId, window: usize) {
+        let Some(queue) = self.queues.get_mut(&(from.clone(), to.clone())) else { return };
+        let reversed: Vec<ObservationDelivery> =
+            queue.iter().take(window).rev().map(|pending| pending.delivery.clone()).collect();
+        for (pending, delivery) in queue.iter_mut().zip(reversed) {
+            pending.delivery = delivery;
+        }
+    }
+
+    /// Repair every partition, unstall every node and re-offer every withheld delivery behind
+    /// the traffic already queued on its link, in its original order.
+    fn heal_all(&mut self, gossip_delay: Duration) {
+        let deliver_at = self.now.saturating_add(gossip_delay);
+        self.partitions.clear();
+        self.stalled.clear();
+        for (link, deliveries) in std::mem::take(&mut self.withheld) {
+            let queue = self.queues.entry(link).or_default();
+            queue.extend(deliveries.into_iter().map(|delivery| Pending { deliver_at, delivery }));
+        }
+    }
 }
 
 /// Unordered pair of `NodeId`s. Two `PartitionPair`s are equal iff they
@@ -1397,6 +1438,8 @@ impl GossipRouter {
                 known_peers: Vec::new(),
                 queues: BTreeMap::new(),
                 partitions: HashSet::new(),
+                stalled: BTreeSet::new(),
+                withheld: BTreeMap::new(),
             }),
             gossip_delay,
         }
@@ -1424,6 +1467,26 @@ impl GossipRouter {
         // idempotent and a no-op on an unpartitioned pair is correct
         // behaviour (not a panic).
         self.state.lock().partitions.remove(&PartitionPair::new(a.clone(), b.clone()));
+    }
+
+    fn lose_pending(&self, from: &NodeId, to: &NodeId, messages: usize) {
+        self.state.lock().lose_pending(from, to, messages);
+    }
+
+    fn reorder_pending(&self, from: &NodeId, to: &NodeId, window: usize) {
+        self.state.lock().reorder_pending(from, to, window);
+    }
+
+    fn stall(&self, node: &NodeId) {
+        self.state.lock().stalled.insert(node.clone());
+    }
+
+    fn unstall(&self, node: &NodeId) {
+        self.state.lock().stalled.remove(node);
+    }
+
+    fn heal_all(&self) {
+        self.state.lock().heal_all(self.gossip_delay);
     }
 
     /// Enqueue a row emitted by `source` for delivery to every other
@@ -1461,12 +1524,17 @@ impl GossipRouter {
         let mut s = self.state.lock();
         let now = s.now;
         let partitions = s.partitions.clone();
+        let stalled = s.stalled.clone();
         let mut eligible: Vec<(NodeId, ObservationDelivery)> = Vec::new();
 
         for ((source, recipient), queue) in &mut s.queues {
             // Skip the whole queue if the partition is in place —
             // entries stay in place for delivery after repair.
             if partitions.contains(&PartitionPair::new(source.clone(), recipient.clone())) {
+                continue;
+            }
+            // A stalled node neither emits nor applies: its traffic waits in order.
+            if stalled.contains(source) || stalled.contains(recipient) {
                 continue;
             }
             while let Some(front) = queue.front() {
