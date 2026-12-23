@@ -9,7 +9,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::str::FromStr;
@@ -286,7 +286,7 @@ async fn a_stalled_node_applies_and_emits_nothing_but_keeps_its_local_writes() {
 
 #[derive(Debug, Clone)]
 enum GossipOp {
-    Write { at: usize, alloc: usize },
+    Write { at: usize, alloc: usize, counter: u64 },
     Partition { a: usize, b: usize },
     Repair { a: usize, b: usize },
     Lose { from: usize, to: usize, messages: u32 },
@@ -299,7 +299,11 @@ enum GossipOp {
 fn gossip_op() -> impl Strategy<Value = GossipOp> {
     let peer = 0..3_usize;
     prop_oneof![
-        (peer.clone(), 0..4_usize).prop_map(|(at, alloc)| GossipOp::Write { at, alloc }),
+        (peer.clone(), 0..4_usize, 1..6_u64).prop_map(|(at, alloc, counter)| GossipOp::Write {
+            at,
+            alloc,
+            counter
+        }),
         (peer.clone(), peer.clone()).prop_map(|(a, b)| GossipOp::Partition { a, b }),
         (peer.clone(), peer.clone()).prop_map(|(a, b)| GossipOp::Repair { a, b }),
         (peer.clone(), peer.clone(), 1..4_u32).prop_map(|(from, to, messages)| GossipOp::Lose {
@@ -319,8 +323,9 @@ fn gossip_op() -> impl Strategy<Value = GossipOp> {
 }
 
 /// ADR-0395 observable invariant. Fault: any sequence of writes, partitions, losses, reorders,
-/// stalls and time. Recovery: `heal_all` and a drain. Oracle: every peer's rows equal the
-/// last-write-wins merge of all rows ever written. CONTRACT_SHAPE: bounded-change.
+/// stalls and time, with counters that may repeat across writers (only an equal counter and
+/// writer pair is ambiguous, so none is written twice). Recovery: `heal_all` and a drain. Oracle:
+/// every peer's rows equal the last-write-wins merge of all rows ever written. CONTRACT_SHAPE: bounded-change.
 #[test]
 fn after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_every_write() {
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
@@ -330,15 +335,19 @@ fn after_heal_all_and_a_drain_every_peer_holds_the_last_write_wins_merge_of_ever
         runtime.block_on(async {
             let names = ["node-a", "node-b", "node-c"];
             let cluster = cluster(&names);
-            let mut counter = 0_u64;
+            let mut used: BTreeSet<(u64, usize)> = BTreeSet::new();
             let mut merged: BTreeMap<String, (u64, String)> = BTreeMap::new();
             for op in ops {
                 match op {
-                    GossipOp::Write { at, alloc: which } => {
-                        counter += 1;
+                    // The same counter may come from two different writers; only an equal
+                    // (counter, writer) pair is ambiguous, so a repeated pair is not written.
+                    GossipOp::Write { at, alloc: which, counter } if used.insert((counter, at)) => {
                         let name = format!("alloc-{which}");
                         write(&cluster, names[at], &name, counter).await;
-                        merged.insert(name, (counter, names[at].to_owned()));
+                        let stamp = (counter, names[at].to_owned());
+                        if merged.get(&name).is_none_or(|held| stamp > *held) {
+                            merged.insert(name, stamp);
+                        }
                     }
                     GossipOp::Partition { a, b } if a != b => {
                         cluster.partition(&node(names[a]), &node(names[b])).await;

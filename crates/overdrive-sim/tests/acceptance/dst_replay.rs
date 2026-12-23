@@ -20,7 +20,7 @@ use overdrive_testing::placement;
 use proptest::prelude::*;
 
 use super::dst_support::{
-    CLUSTER_SCENARIO, SPEC_SCENARIOS, only_result, op_of, plan_and_replay, planned_table,
+    CLUSTER_SCENARIO, SPEC_SCENARIOS, at_ms_of, only_result, op_of, plan_and_replay, planned_table,
     replay_table, rows, rows_mut, scenario, scratch, timeline_scenarios,
 };
 
@@ -184,8 +184,11 @@ fn the_heal_row_also_clears_withheld_deliveries_and_stalled_nodes() {
 
 /// Contract: the gossip faults bite. Removing a `gossip-loss` row from a schedule changes what
 /// the cluster scenario observes (its semantic digest), and so does removing a `gossip-reorder`
-/// row; a planner that places loss or reorder rows with nothing pending fails this. Oracle: the
-/// semantic digest with and without the fault row, over 32 seeds, per class.
+/// row; a planner that places loss or reorder rows with nothing pending fails this. The semantic
+/// digest rests on what the peers observed (scenario events carry observed outcomes, never an
+/// echo of the schedule's rows), so a changed digest means the fault acted on a delivery. Oracle:
+/// the semantic digest with and without the fault row, over 32 seeds, per class; the companion
+/// test below proves the oracle does not move when the fault has nothing to act on.
 /// `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes() {
@@ -215,6 +218,53 @@ fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes(
             "gossip-{class} must change the observed trace for at least one seed (the fault must \
              act on a pending delivery)"
         );
+    }
+}
+
+/// Contract: the oracle of the test above has teeth against the vacuous case. A loss row, or a
+/// reorder row, placed before any write is pending on its link acts on nothing, so adding it to a
+/// planned schedule must not change what the cluster scenario observes: the semantic digest with
+/// and without the row is the same. A digest that moves anyway is reporting the schedule's rows
+/// (a plan echo), not what the peers saw. Fault stimulus: one extra row of the class, inserted
+/// ahead of every write. Oracle: the semantic digest with and without it, over 32 seeds, per
+/// class. `CONTRACT_SHAPE`: bounded-change.
+#[test]
+#[should_panic(expected = "with nothing pending on its link changed what the cluster observes")]
+fn a_gossip_fault_with_nothing_pending_does_not_change_what_the_cluster_scenario_observes() {
+    let dir = scratch();
+    let invariant = scenario(CLUSTER_SCENARIO);
+    for (class, class_op, field) in
+        [("loss", GOSSIP_LOSS_OP, "messages"), ("reorder", GOSSIP_REORDER_OP, "window")]
+    {
+        let mut compared = 0;
+        for seed in seeds() {
+            let (path, mut table) = planned_table(dir.path(), seed, invariant);
+            let peers: BTreeSet<String> = rows(&table)
+                .iter()
+                .filter(|row| op_of(row) == "write")
+                .filter_map(|row| row["writer"].as_str().map(str::to_owned))
+                .collect();
+            let [from, to, ..] = peers.iter().collect::<Vec<_>>()[..] else { continue };
+            let baseline = replay_table(&path, &table).invariants[0].semantic_digest;
+
+            let first_at = at_ms_of(&rows(&table)[0]);
+            let mut idle = toml::Table::new();
+            idle.insert("at_ms".to_owned(), toml::Value::Integer(first_at));
+            idle.insert("op".to_owned(), toml::Value::String(class_op.to_owned()));
+            idle.insert("from".to_owned(), toml::Value::String(from.clone()));
+            idle.insert("to".to_owned(), toml::Value::String(to.clone()));
+            idle.insert(field.to_owned(), toml::Value::Integer(2));
+            rows_mut(&mut table).insert(0, toml::Value::Table(idle));
+            let with_idle_fault = replay_table(&path, &table).invariants[0].semantic_digest;
+
+            compared += 1;
+            assert_eq!(
+                baseline, with_idle_fault,
+                "seed {seed}: a gossip-{class} row with nothing pending on its link changed what \
+                 the cluster observes"
+            );
+        }
+        assert!(compared > 0, "over 32 seeds the cluster scenario must plan two writing peers");
     }
 }
 

@@ -603,7 +603,7 @@ fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
 /// row sits at the same offset as a `write` by its `from` peer that precedes it in file order
 /// (only other fault rows of that offset may come between), `from` differs from `to`, `messages`
 /// is at least one, a `window` is at least two (a window of one is never planned), neither
-/// exceeds the writes `from` has made so far, and a reorder has a write pair on its link inside
+/// exceeds the writes `from` has made since the last loss or reorder row on its link, and a reorder has a write pair on its link inside
 /// one gossip delay (two writes by `from` within `draws.gossip_delay_ms` ending at the row's
 /// offset). Rows that cannot be placed under this rule are dropped by the planner, so no plan
 /// holds one. Some seed over 64 plans each class. Oracle: the rows and draws of the written
@@ -635,8 +635,16 @@ fn gossip_loss_and_reorder_rows_are_placed_where_deliveries_are_pending() {
                 placed_after.is_some_and(|other| is_write_by_from(other) && at_ms_of(other) == at),
                 "{seed}: {op} at {at} ms must follow a write by {from} at the same offset"
             );
+            // Pending on the link `from -> to`: the writes by `from` planned since the link's
+            // last loss or reorder row (rule 10).
+            let is_fault_on_link = |other: &toml::Value| {
+                let is_gossip_fault =
+                    matches!(op_of(other), "fault-gossip-loss" | "fault-gossip-reorder");
+                is_gossip_fault && other["from"].as_str() == Some(from) && other["to"] == row["to"]
+            };
+            let since = rows[..index].iter().rposition(is_fault_on_link).map_or(0, |last| last + 1);
             let writes_so_far =
-                rows[..index].iter().filter(|other| is_write_by_from(other)).count();
+                rows[since..index].iter().filter(|other| is_write_by_from(other)).count();
             let bound = i64::try_from(writes_so_far).expect("a small count");
             if op == "fault-gossip-loss" {
                 losses += 1;
@@ -656,6 +664,37 @@ fn gossip_loss_and_reorder_rows_are_placed_where_deliveries_are_pending() {
     }
     assert!(losses > 0, "over 64 seeds the cluster scenario must plan a gossip-loss row");
     assert!(reorders > 0, "over 64 seeds the cluster scenario must plan a gossip-reorder row");
+}
+
+/// Contract: the cluster plan's write stamps are ambiguous only when a (counter, writer) pair
+/// repeats. No plan holds the same pair twice, and the planner does not draw counters globally
+/// distinct: some plan over 64 seeds holds two writes with the same counter from different
+/// writers (last-write-wins breaks that tie by writer, so the tie-break is exercised). Oracle: the
+/// `write` rows of the written files. `CONTRACT_SHAPE`: pure-function.
+#[test]
+#[should_panic(expected = "some cluster plan must hold equal counters from different writers")]
+fn cluster_writes_may_share_a_counter_across_writers_but_never_a_counter_and_writer_pair() {
+    let dir = scratch();
+    let mut shared_across_writers = false;
+    for seed in sixty_four_seeds() {
+        let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
+        let mut stamps = BTreeSet::new();
+        let mut writers_of_counter = std::collections::BTreeMap::<i64, BTreeSet<String>>::new();
+        for row in rows(&table).iter().filter(|row| op_of(row) == "write") {
+            let counter = row["counter"].as_integer().expect("a counter");
+            let writer = row["writer"].as_str().expect("a writer").to_owned();
+            assert!(
+                stamps.insert((counter, writer.clone())),
+                "{seed}: ({counter}, {writer}) is written twice"
+            );
+            writers_of_counter.entry(counter).or_default().insert(writer);
+        }
+        shared_across_writers |= writers_of_counter.values().any(|writers| writers.len() >= 2);
+    }
+    assert!(
+        shared_across_writers,
+        "over 64 seeds some cluster plan must hold equal counters from different writers"
+    );
 }
 
 /// Contract: the workload ops the design pins by name appear in their scenarios' plans: the
