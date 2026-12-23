@@ -33,7 +33,7 @@ State 1: <Initial predicate>
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 486, col 3 to line 505, col 50 of module wd_bugNoFloor>
+State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 472, col 3 to line 490, col 50 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 0,
   hv |-> 0,
@@ -68,7 +68,7 @@ State 2: <wd_bugNoFloor_workload_deletion_CreateRead line 486, col 3 to line 505
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 511, col 3 to line 586, col 49 of module wd_bugNoFloor>
+State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 496, col 3 to line 570, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -103,7 +103,7 @@ State 3: <wd_bugNoFloor_workload_deletion_CreateCommit line 511, col 3 to line 5
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 4: <wd_bugNoFloor_workload_deletion_EvaluateWorkload line 1537, col 3 to line 1638, col 56 of module wd_bugNoFloor>
+State 4: <wd_bugNoFloor_workload_deletion_DeleteRead line 704, col 3 to line 720, col 56 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -113,15 +113,15 @@ State 4: <wd_bugNoFloor_workload_deletion_EvaluateWorkload line 1537, col 3 to l
   stopF |-> FALSE,
   spec |-> 0,
   dreq |-> FALSE,
-  hp |-> <<-1, -1, -1, -1>>,
+  hp |-> <<-1, -1, -1, 1>>,
   hpArg |-> <<0, 0, 0, 0>>,
-  place |-> 1,
-  due |-> 0,
+  place |-> 0,
+  due |-> 1,
   supDue |-> FALSE,
   row |-> <<0, 0, 0>>,
   lp |-> <<0, 0, 0>>,
   alive |-> <<FALSE, FALSE, FALSE>>,
-  nxt |-> 2,
+  nxt |-> 1,
   cbase |-> 1,
   vol |-> 0,
   claim |-> 0,
@@ -138,7 +138,7 @@ State 4: <wd_bugNoFloor_workload_deletion_EvaluateWorkload line 1537, col 3 to l
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 5: <wd_bugNoFloor_workload_deletion_DeleteRead line 718, col 3 to line 735, col 56 of module wd_bugNoFloor>
+State 5: <wd_bugNoFloor_workload_deletion_EvaluateWorkload line 1535, col 3 to line 1636, col 56 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 1,
@@ -173,7 +173,7 @@ State 5: <wd_bugNoFloor_workload_deletion_DeleteRead line 718, col 3 to line 735
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 741, col 3 to line 776, col 49 of module wd_bugNoFloor>
+State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 726, col 3 to line 760, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -208,7 +208,7 @@ State 6: <wd_bugNoFloor_workload_deletion_DeleteCommit line 741, col 3 to line 7
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1453, col 3 to line 1463, col 52 of module wd_bugNoFloor>
+State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1430, col 3 to line 1439, col 52 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -243,7 +243,7 @@ State 7: <wd_bugNoFloor_workload_deletion_DeleteSupersede line 1453, col 3 to li
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 8: <wd_bugNoFloor_workload_deletion_WlPlaceWrite line 887, col 3 to line 912, col 49 of module wd_bugNoFloor>
+State 8: <wd_bugNoFloor_workload_deletion_WlPlaceWrite line 880, col 3 to line 905, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 2,
   hv |-> 2,
@@ -278,7 +278,7 @@ State 8: <wd_bugNoFloor_workload_deletion_WlPlaceWrite line 887, col 3 to line 9
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 9: <wd_bugNoFloor_workload_deletion_EvaluateWorkload line 1537, col 3 to line 1638, col 56 of module wd_bugNoFloor>
+State 9: <wd_bugNoFloor_workload_deletion_EvaluateWorkload line 1535, col 3 to line 1636, col 56 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
@@ -313,7 +313,7 @@ State 9: <wd_bugNoFloor_workload_deletion_EvaluateWorkload line 1537, col 3 to l
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 10: <wd_bugNoFloor_workload_deletion_CreateRead line 486, col 3 to line 505, col 50 of module wd_bugNoFloor>
+State 10: <wd_bugNoFloor_workload_deletion_CreateRead line 472, col 3 to line 490, col 50 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 3,
   hv |-> 3,
@@ -348,7 +348,7 @@ State 10: <wd_bugNoFloor_workload_deletion_CreateRead line 486, col 3 to line 50
   stray |-> FALSE,
   redeploy |-> FALSE ]
 
-State 11: <wd_bugNoFloor_workload_deletion_CreateCommit line 511, col 3 to line 586, col 49 of module wd_bugNoFloor>
+State 11: <wd_bugNoFloor_workload_deletion_CreateCommit line 496, col 3 to line 570, col 49 of module wd_bugNoFloor>
 /\ wd_bugNoFloor_workload_deletion_conf_step = [Init |-> [tag |-> "UNIT"]]
 /\ wd_bugNoFloor_workload_deletion_st = [ ph |-> 1,
   hv |-> 4,

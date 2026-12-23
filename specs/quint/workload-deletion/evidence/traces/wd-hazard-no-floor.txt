@@ -10,10 +10,10 @@ State 2 [CreateRead]
 State 3 [CreateCommit]
   st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 0, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<0, 0, 0, 0>>, place |-> 0, due |-> 1, supDue |-> FALSE, row |-> <<0, 0, 0>>, lp |-> <<0, 0, 0>>, alive |-> <<FALSE, FALSE, FALSE>>, nxt |-> 1, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 4 [EvaluateWorkload]
-  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 0, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<0, 0, 0, 0>>, place |-> 1, due |-> 0, supDue |-> FALSE, row |-> <<0, 0, 0>>, lp |-> <<0, 0, 0>>, alive |-> <<FALSE, FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 4 [DeleteRead]
+  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 0, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<0, 0, 0, 0>>, place |-> 0, due |-> 1, supDue |-> FALSE, row |-> <<0, 0, 0>>, lp |-> <<0, 0, 0>>, alive |-> <<FALSE, FALSE, FALSE>>, nxt |-> 1, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 5 [DeleteRead]
+State 5 [EvaluateWorkload]
   st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 0, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<0, 0, 0, 0>>, place |-> 1, due |-> 0, supDue |-> FALSE, row |-> <<0, 0, 0>>, lp |-> <<0, 0, 0>>, alive |-> <<FALSE, FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
 State 6 [DeleteCommit]

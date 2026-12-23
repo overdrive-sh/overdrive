@@ -1,4 +1,4 @@
-# wd-hazard-reclaim-no-guard: counterexample, 15 state(s) (from the TLC trace)
+# wd-hazard-reclaim-no-guard: counterexample, 16 state(s) (from the TLC trace)
 
 State 1
   conf_step = [Init |-> [tag |-> "UNIT"]]
@@ -16,32 +16,35 @@ State 4 [EvaluateWorkload]
 State 5 [WlPlaceWrite]
   st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 0>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 6 [DeleteRead]
-  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 6 [LaunchEnsure]
+  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 0>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<2, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 7 [DeleteCommit]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<1, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 7 [VmmSpawn]
+  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 0>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 8 [LaunchEnsure]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<2, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 0, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 8 [GuestReady]
+  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> FALSE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 0>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<2, 0>>, lp |-> <<0, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 9 [EvaluateWorkload]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<2, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 0, dirty |-> FALSE, rph |-> 1, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 9 [DeleteRead]
+  st = [ ph |-> 1, hv |-> 1, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> FALSE, hp |-> <<-1, -1, -1, 1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> FALSE, row |-> <<2, 0>>, lp |-> <<0, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 10 [VmmSpawn]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 1, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 10 [DeleteCommit]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<2, 0>>, lp |-> <<0, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 11 [ReclaimClaim]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 2, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 11 [EvaluateWorkload]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 1, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 12 [ReclaimZero]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 3, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 12 [ReclaimClaim]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 2, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 13 [ReclaimRelease]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 4, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 13 [ReclaimZero]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 3, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 14 [GuestWrite]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> TRUE, rph |-> 4, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+State 14 [ReclaimRelease]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> FALSE, rph |-> 4, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
 
-State 15 [ReclaimRemove]
-  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<1, 0>>, lp |-> <<3, 0>>, alive |-> <<TRUE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 1, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> TRUE, stray |-> FALSE, redeploy |-> FALSE ]
+State 15 [GuestWrite]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 1, claim |-> 1, dirty |-> TRUE, rph |-> 4, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> FALSE, stray |-> FALSE, redeploy |-> FALSE ]
+
+State 16 [ReclaimRemove]
+  st = [ ph |-> 2, hv |-> 2, creates |-> 1, floor |-> 1, body |-> TRUE, stopF |-> FALSE, spec |-> 1, dreq |-> TRUE, hp |-> <<-1, -1, -1, -1>>, hpArg |-> <<1, 0, 0, 1>>, place |-> 0, due |-> 0, supDue |-> TRUE, row |-> <<4, 0>>, lp |-> <<0, 0>>, alive |-> <<FALSE, FALSE>>, nxt |-> 2, cbase |-> 1, vol |-> 0, claim |-> 1, dirty |-> FALSE, rph |-> 0, vip |-> FALSE, fr |-> FALSE, facts |-> FALSE, backends |-> FALSE, prog |-> FALSE, down |-> FALSE, faults |-> 0, leaked |-> TRUE, stray |-> FALSE, redeploy |-> FALSE ]
