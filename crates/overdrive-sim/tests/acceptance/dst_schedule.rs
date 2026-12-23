@@ -19,8 +19,8 @@ use proptest::prelude::*;
 use toml::Table;
 
 use super::dst_support::{
-    CLUSTER_SCENARIO, at_ms_of, only_result, op_of, planned_table, replay_table, rows, rows_mut,
-    scenario, scratch, timeline_scenarios, write_table,
+    CLUSTER_SCENARIO, at_ms_of, class_ops, only_result, op_of, planned_table, replay_table, rows,
+    rows_mut, scenario, scratch, timeline_scenarios, write_table,
 };
 
 placement!(host_pure);
@@ -449,58 +449,6 @@ fn writing_to_a_path_that_is_a_directory_is_an_io_error_carrying_the_path() {
 // ---------------------------------------------------------------------------
 // Fault classes and row op names (feature-delta § "Classes", § "Row `op` names")
 // ---------------------------------------------------------------------------
-
-/// The fault ops each class owns (feature-delta § "Row `op` names"). The exhaustive match makes
-/// a class added to `FaultClass` fail to compile here until its ops are pinned.
-const fn class_ops(class: FaultClass) -> &'static [&'static str] {
-    match class {
-        FaultClass::GossipPartition => &["fault-gossip-partition"],
-        FaultClass::GossipLoss => &["fault-gossip-loss"],
-        FaultClass::GossipReorder => &["fault-gossip-reorder"],
-        FaultClass::GossipStall => &["fault-gossip-stall"],
-        FaultClass::ObservationWriteFailure => {
-            &["fault-observation-write-failure", "fault-observation-alloc-lifecycle-write-failure"]
-        }
-        FaultClass::ObservationReadFailure => &[
-            "fault-observation-alloc-status-rows-failure",
-            "fault-observation-service-rows-read-failure",
-            "fault-observation-alloc-status-rows-read-failure",
-        ],
-        FaultClass::ClockWallStepBack => &["fault-wall-clock-step-back"],
-        FaultClass::DriverStopFailure => &["fault-driver-stop-failure"],
-        FaultClass::DriverStartRejection => &["fault-driver-start-rejection"],
-        FaultClass::DriverExit => &["fault-driver-exit"],
-        FaultClass::VmmFault => &[
-            "fault-vmm-create-failure",
-            "fault-vmm-inject-exit",
-            "fault-vmm-exit-process",
-            "fault-vmm-kill",
-        ],
-        FaultClass::JournalFsyncFailure => &["fault-journal-fsync-failure"],
-        FaultClass::ViewStoreFsyncFailure => &["fault-view-store-fsync-failure"],
-        FaultClass::DataplaneUpdateFailure => &["fault-dataplane-update-failure"],
-        FaultClass::VolumeBackingFault => &[
-            "fault-volume-backing-fail-next-command",
-            "fault-volume-backing-hold-claim",
-            "fault-volume-backing-drain",
-            "fault-volume-backing-pause-ensure-after-create",
-            "fault-volume-backing-resume-ensure",
-            "fault-volume-backing-node-reboot",
-        ],
-        FaultClass::VmHostFault => &[
-            "fault-vm-host-kill-scope-failure",
-            "fault-vm-host-discard-artifacts-failure",
-            "fault-vm-host-observe-failure",
-        ],
-        FaultClass::GatewayFault => &[
-            "fault-gateway-connect-hold",
-            "fault-gateway-connect-release",
-            "fault-gateway-connect-failure",
-            "fault-gateway-public-arm-failure",
-            "fault-gateway-upstream-arm-failure",
-        ],
-    }
-}
 
 /// Contract: the vocabulary is closed and every class is used. Each `fault-` op a plan holds is
 /// an op of exactly one class (no op outside the table, none shared), and every class in

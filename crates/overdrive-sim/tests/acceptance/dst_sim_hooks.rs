@@ -1,5 +1,6 @@
 //! Contracts of the sim fault hooks the swarm fires (ADR-0394, ADR-0395): the gossip router's
-//! loss, reorder, stall and heal hooks.
+//! loss, reorder, stall and heal hooks, and the sim-only clearing hooks of the persistent fault
+//! classes.
 //!
 //! Every test drives the hook through the cluster or port API the production owners use and
 //! observes through the adapter's own readers (`alloc_status_snapshot`, the subscription
@@ -10,6 +11,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::doc_markdown)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::str::FromStr;
@@ -18,6 +20,7 @@ use std::time::Duration;
 use futures::{FutureExt, StreamExt};
 use overdrive_core::SpiffeId;
 use overdrive_core::UnixInstant;
+use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::dataplane::ServiceFrontend;
 use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::dataplane::fingerprint::fingerprint;
@@ -27,8 +30,10 @@ use overdrive_core::traits::ProgrammedServiceView;
 use overdrive_core::traits::dataplane::{Backend, Dataplane, DataplaneError};
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationRow, ObservationStore,
-    SubscriptionEvent, TransitionSource,
+    ObservationStoreError, SubscriptionEvent, TransitionSource,
 };
+use overdrive_core::traits::vm_host_state::VmHostState;
+use overdrive_sim::SimVmHostState;
 use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::observation_store::{
     SimObservationCluster, SimObservationStore, check_lww_convergence,
@@ -450,4 +455,107 @@ async fn clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_
     dp.update_service(fe, vec![dataplane_backend(6)])
         .await
         .expect_err("scripting still works after a clear");
+}
+
+/// ADR-0394. Fault: two read failures are queued on `alloc_status_rows` and one read consumes the
+/// first. Oracle: the `ObservationStore` port's read outcomes. After
+/// `clear_alloc_status_rows_failures` the unconsumed second failure is gone: the next read
+/// succeeds and returns the row the store holds, exactly as before any injection; the consumed
+/// failure observed no rows; injecting again afterwards still fails the next read (the hook empties
+/// the queue, it does not disable injection); and clearing with nothing queued changes nothing.
+/// CONTRACT_SHAPE: bounded-change (only the failure queue changes; the rows are untouched).
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(
+    expected = "RED scaffold: SimObservationStore::clear_alloc_status_rows_failures is not implemented"
+)]
+async fn clearing_read_failures_drops_the_unconsumed_ones_and_restores_normal_reads() {
+    let store = SimObservationStore::single_peer(node("node-a"));
+    store
+        .write_alloc_lifecycle(row("alloc-a", "node-a", 1), TransitionSource::Reconciler)
+        .await
+        .expect("a local write is accepted");
+    let unreachable = |peer: &str| ObservationStoreError::Unreachable { peer: peer.to_owned() };
+
+    store.inject_alloc_status_rows_failure(unreachable("first"));
+    store.inject_alloc_status_rows_failure(unreachable("second"));
+    store.alloc_status_rows().await.expect_err("the first queued failure is consumed");
+
+    store.clear_alloc_status_rows_failures();
+
+    let rows = store.alloc_status_rows().await.expect("the unconsumed failure was dropped");
+    assert_eq!(
+        rows.iter().map(|r| r.alloc_id.to_string()).collect::<Vec<_>>(),
+        vec!["alloc-a".to_owned()],
+        "the read after the clear returns the row the store holds"
+    );
+
+    store.clear_alloc_status_rows_failures();
+    store.alloc_status_rows().await.expect("clearing an empty queue changes nothing");
+
+    store.inject_alloc_status_rows_failure(unreachable("third"));
+    store.alloc_status_rows().await.expect_err("injecting still works after a clear");
+}
+
+/// ADR-0394. Fault: a one-shot probe fault is armed and no `probe` consumes it. Oracle: the
+/// `VmHostState` port's `probe` outcome. After `clear_probe_fault` the next `probe` succeeds, as
+/// before the injection; arming again afterwards still fails exactly the next probe (the hook
+/// disarms, it does not disable injection) and the one after succeeds (one-shot); clearing after a
+/// probe consumed the fault changes nothing. CONTRACT_SHAPE: bounded-change (only the armed fault
+/// changes).
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(expected = "RED scaffold: SimVmHostState::clear_probe_fault is not implemented")]
+async fn clearing_a_probe_fault_disarms_the_unconsumed_one_and_restores_a_healthy_probe() {
+    let host = SimVmHostState::new();
+
+    host.inject_probe_fault(io::ErrorKind::PermissionDenied);
+    host.clear_probe_fault();
+    host.probe().await.expect("the cleared fault no longer fails the probe");
+
+    host.inject_probe_fault(io::ErrorKind::PermissionDenied);
+    host.probe().await.expect_err("arming still works after a clear");
+    host.clear_probe_fault();
+    host.probe().await.expect("the fault was consumed once; a clear after it changes nothing");
+}
+
+/// ADR-0394 (ruling 2026-12-08). Fault: two failures are queued for each of `kill_scope`,
+/// `discard_artifacts` and `observe`, and one call of each consumes its first. Oracle: the call
+/// outcomes and the host state seen through `observe` and the sim's `has_scope` and
+/// `artifacts_absent` readers. Each consumed failure changed nothing; after
+/// `clear_scripted_failures` all three queues are empty: the next `kill_scope` removes the scope,
+/// the next `discard_artifacts` removes the run directory, the next `observe` reports the host as
+/// it is; scripting still works afterwards. CONTRACT_SHAPE: bounded-change (only the three queues
+/// change; the host state moves only through the later successful calls).
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(
+    expected = "RED scaffold: SimVmHostState::clear_scripted_failures is not implemented"
+)]
+async fn clearing_scripted_host_failures_empties_all_three_queues_and_restores_normal_calls() {
+    let host = SimVmHostState::new();
+    let vm = alloc("alloc-vm-0");
+    let scope = CgroupPath::for_alloc(&vm);
+    host.set_scope(vm.clone(), BTreeSet::from([4242]));
+    host.set_run_dir(vm.clone());
+
+    for _ in 0..2 {
+        host.script_kill_scope_failure(io::ErrorKind::PermissionDenied);
+        host.script_discard_artifacts_failure(io::ErrorKind::PermissionDenied);
+        host.script_observe_failure(io::ErrorKind::PermissionDenied);
+    }
+    host.kill_scope(&scope).await.expect_err("the first queued kill-scope failure is consumed");
+    host.discard_artifacts(&vm).await.expect_err("the first queued discard failure is consumed");
+    host.observe().await.expect_err("the first queued observe failure is consumed");
+    assert!(host.has_scope(&vm), "a failed kill-scope leaves the scope");
+    assert!(!host.artifacts_absent(&vm), "a failed discard leaves the run directory");
+
+    host.clear_scripted_failures();
+
+    let seen = host.observe().await.expect("the unconsumed observe failure was dropped");
+    assert!(seen.scopes.contains_key(&vm), "observe reports the host as it is");
+    host.kill_scope(&scope).await.expect("the unconsumed kill-scope failure was dropped");
+    host.discard_artifacts(&vm).await.expect("the unconsumed discard failure was dropped");
+    assert!(!host.has_scope(&vm), "the kill-scope after the clear removed the scope");
+    assert!(host.artifacts_absent(&vm), "the discard after the clear removed the run directory");
+
+    host.script_kill_scope_failure(io::ErrorKind::TimedOut);
+    host.kill_scope(&scope).await.expect_err("scripting still works after a clear");
 }

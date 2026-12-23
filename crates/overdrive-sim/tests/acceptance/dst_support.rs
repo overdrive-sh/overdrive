@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use overdrive_sim::{Harness, Invariant, RootSeed, RunReport, ScheduleFile};
+use overdrive_sim::{FaultClass, Harness, Invariant, RootSeed, RunReport, ScheduleFile};
 use toml::Table;
 
 /// The canonical names of the catalogue's scenarios (`Invariant::ALL`).
@@ -89,4 +89,56 @@ pub fn plan_and_replay(seed: u64, invariant: Invariant) -> RunReport {
 pub fn only_result(report: &RunReport) -> &overdrive_sim::InvariantResult {
     assert_eq!(report.invariants.len(), 1, "a replay runs exactly the schedule's scenario");
     &report.invariants[0]
+}
+
+/// The fault ops each class owns (feature-delta § "Row `op` names"). The exhaustive match makes
+/// a class added to `FaultClass` fail to compile here until its ops are pinned.
+pub const fn class_ops(class: FaultClass) -> &'static [&'static str] {
+    match class {
+        FaultClass::GossipPartition => &["fault-gossip-partition"],
+        FaultClass::GossipLoss => &["fault-gossip-loss"],
+        FaultClass::GossipReorder => &["fault-gossip-reorder"],
+        FaultClass::GossipStall => &["fault-gossip-stall"],
+        FaultClass::ObservationWriteFailure => {
+            &["fault-observation-write-failure", "fault-observation-alloc-lifecycle-write-failure"]
+        }
+        FaultClass::ObservationReadFailure => &[
+            "fault-observation-alloc-status-rows-failure",
+            "fault-observation-service-rows-read-failure",
+            "fault-observation-alloc-status-rows-read-failure",
+        ],
+        FaultClass::ClockWallStepBack => &["fault-wall-clock-step-back"],
+        FaultClass::DriverStopFailure => &["fault-driver-stop-failure"],
+        FaultClass::DriverStartRejection => &["fault-driver-start-rejection"],
+        FaultClass::DriverExit => &["fault-driver-exit"],
+        FaultClass::VmmFault => &[
+            "fault-vmm-create-failure",
+            "fault-vmm-inject-exit",
+            "fault-vmm-exit-process",
+            "fault-vmm-kill",
+        ],
+        FaultClass::JournalFsyncFailure => &["fault-journal-fsync-failure"],
+        FaultClass::ViewStoreFsyncFailure => &["fault-view-store-fsync-failure"],
+        FaultClass::DataplaneUpdateFailure => &["fault-dataplane-update-failure"],
+        FaultClass::VolumeBackingFault => &[
+            "fault-volume-backing-fail-next-command",
+            "fault-volume-backing-hold-claim",
+            "fault-volume-backing-drain",
+            "fault-volume-backing-pause-ensure-after-create",
+            "fault-volume-backing-resume-ensure",
+            "fault-volume-backing-node-reboot",
+        ],
+        FaultClass::VmHostFault => &[
+            "fault-vm-host-kill-scope-failure",
+            "fault-vm-host-discard-artifacts-failure",
+            "fault-vm-host-observe-failure",
+        ],
+        FaultClass::GatewayFault => &[
+            "fault-gateway-connect-hold",
+            "fault-gateway-connect-release",
+            "fault-gateway-connect-failure",
+            "fault-gateway-public-arm-failure",
+            "fault-gateway-upstream-arm-failure",
+        ],
+    }
 }

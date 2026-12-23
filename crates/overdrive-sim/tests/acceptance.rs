@@ -110,6 +110,7 @@ mod acceptance {
     mod dst_catalogue;
     mod dst_corpus;
     mod dst_replay;
+    mod dst_scan_faults;
     mod dst_schedule;
     mod dst_sensitivity;
     mod dst_sim_clock;
