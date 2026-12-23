@@ -425,9 +425,6 @@ fn dataplane_backend(last: u8) -> Backend {
 /// scripting). CONTRACT_SHAPE: bounded-change (only the queue changes; the service map is
 /// untouched by the hook).
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(
-    expected = "RED scaffold: SimDataplane::clear_update_service_failures is not implemented"
-)]
 async fn clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_updates() {
     let dp = SimDataplane::new();
     let fe = dataplane_frontend();
@@ -465,9 +462,6 @@ async fn clearing_update_failures_drops_the_unconsumed_ones_and_restores_normal_
 /// the queue, it does not disable injection); and clearing with nothing queued changes nothing.
 /// CONTRACT_SHAPE: bounded-change (only the failure queue changes; the rows are untouched).
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(
-    expected = "RED scaffold: SimObservationStore::clear_alloc_status_rows_failures is not implemented"
-)]
 async fn clearing_read_failures_drops_the_unconsumed_ones_and_restores_normal_reads() {
     let store = SimObservationStore::single_peer(node("node-a"));
     store
@@ -503,7 +497,6 @@ async fn clearing_read_failures_drops_the_unconsumed_ones_and_restores_normal_re
 /// probe consumed the fault changes nothing. CONTRACT_SHAPE: bounded-change (only the armed fault
 /// changes).
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(expected = "RED scaffold: SimVmHostState::clear_probe_fault is not implemented")]
 async fn clearing_a_probe_fault_disarms_the_unconsumed_one_and_restores_a_healthy_probe() {
     let host = SimVmHostState::new();
 
@@ -526,9 +519,6 @@ async fn clearing_a_probe_fault_disarms_the_unconsumed_one_and_restores_a_health
 /// it is; scripting still works afterwards. CONTRACT_SHAPE: bounded-change (only the three queues
 /// change; the host state moves only through the later successful calls).
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(
-    expected = "RED scaffold: SimVmHostState::clear_scripted_failures is not implemented"
-)]
 async fn clearing_scripted_host_failures_empties_all_three_queues_and_restores_normal_calls() {
     let host = SimVmHostState::new();
     let vm = alloc("alloc-vm-0");

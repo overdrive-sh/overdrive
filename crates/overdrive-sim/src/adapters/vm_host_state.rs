@@ -180,28 +180,17 @@ impl SimVmHostState {
 
     /// Clear an armed [`Self::inject_probe_fault`] that no probe consumed, restoring
     /// [`VmHostState::probe`] to its behaviour before the injection.
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
-    #[expect(
-        clippy::unused_self,
-        reason = "RED scaffold until DELIVER implements clear_probe_fault"
-    )]
     pub fn clear_probe_fault(&self) {
-        panic!("RED scaffold: SimVmHostState::clear_probe_fault is not implemented (ADR-0394)")
+        self.inner.lock().probe_fault = None;
     }
 
     /// Empty the kill-scope, discard-artifacts and observe failure queues, restoring the three
     /// calls to their behaviour before the scripting.
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
-    #[expect(
-        clippy::unused_self,
-        reason = "RED scaffold until DELIVER implements clear_scripted_failures"
-    )]
     pub fn clear_scripted_failures(&self) {
-        panic!(
-            "RED scaffold: SimVmHostState::clear_scripted_failures is not implemented (ADR-0394)"
-        )
+        let mut inner = self.inner.lock();
+        inner.kill_scope_failures.clear();
+        inner.discard_artifacts_failures.clear();
+        inner.observe_failures.clear();
     }
 
     /// Test-only: queue a failure for the next [`VmHostState::kill_scope`]

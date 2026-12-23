@@ -203,47 +203,36 @@ fn assert_plans_exactly_the_declared_classes(scan: &Scan) {
 }
 
 #[test]
-#[should_panic(expected = "hydrator-eventually-converges: a swarm picks at least one fault class")]
 fn the_hydrator_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&HYDRATOR);
 }
 
 #[test]
-#[should_panic(expected = "exit-event-observable-outcome: a swarm picks at least one fault class")]
 fn the_exit_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&EXIT);
 }
 
 #[test]
-#[should_panic(expected = "terminal-contention-converges: a swarm picks at least one fault class")]
 fn the_terminal_contention_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&TERMINAL);
 }
 
 #[test]
-#[should_panic(expected = "workload-gc-orphan-converges: a swarm picks at least one fault class")]
 fn the_workload_gc_orphan_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&GC_ORPHAN);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-resubmit-creates-fresh: a swarm picks at least one fault class"
-)]
 fn the_workload_gc_resubmit_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&GC_RESUBMIT);
 }
 
 #[test]
-#[should_panic(
-    expected = "svid-running-set-holds-valid-svid: a swarm picks at least one fault class"
-)]
 fn the_svid_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&SVID);
 }
 
 #[test]
-#[should_panic(expected = "vm-reclamation-converges: a swarm picks at least one fault class")]
 fn the_vm_reclamation_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&VM_RECLAMATION);
 }
@@ -281,43 +270,36 @@ fn assert_every_plan_holds_a_fault_and_passes(scan: &Scan) {
 }
 
 #[test]
-#[should_panic(expected = "hydrator-eventually-converges/0: every plan must hold a fault row")]
 fn every_hydrator_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&HYDRATOR);
 }
 
 #[test]
-#[should_panic(expected = "exit-event-observable-outcome/0: every plan must hold a fault row")]
 fn every_exit_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&EXIT);
 }
 
 #[test]
-#[should_panic(expected = "terminal-contention-converges/0: every plan must hold a fault row")]
 fn every_terminal_contention_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&TERMINAL);
 }
 
 #[test]
-#[should_panic(expected = "workload-gc-orphan-converges/0: every plan must hold a fault row")]
 fn every_workload_gc_orphan_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&GC_ORPHAN);
 }
 
 #[test]
-#[should_panic(expected = "workload-gc-resubmit-creates-fresh/0: every plan must hold a fault row")]
 fn every_workload_gc_resubmit_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&GC_RESUBMIT);
 }
 
 #[test]
-#[should_panic(expected = "svid-running-set-holds-valid-svid/0: every plan must hold a fault row")]
 fn every_svid_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&SVID);
 }
 
 #[test]
-#[should_panic(expected = "vm-reclamation-converges/0: every plan must hold a fault row")]
 fn every_vm_reclamation_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&VM_RECLAMATION);
 }
@@ -384,49 +366,31 @@ fn assert_each_declared_class_changes_what_the_scenario_observes(scan: &Scan) {
 /// update the hydrator emitted (`result=err`), so the digest moves; a fixture write-back could not
 /// fail an update. The hydrator converges after the heal row clears what no update consumed.
 #[test]
-#[should_panic(
-    expected = "hydrator-eventually-converges: some of 64 seeds must plan dataplane-update-failure"
-)]
 fn a_dataplane_update_failure_changes_what_the_hydrator_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&HYDRATOR);
 }
 
 #[test]
-#[should_panic(
-    expected = "exit-event-observable-outcome: some of 64 seeds must plan observation-write-failure"
-)]
 fn each_declared_fault_class_changes_what_the_exit_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&EXIT);
 }
 
 #[test]
-#[should_panic(
-    expected = "terminal-contention-converges: some of 64 seeds must plan driver-stop-failure"
-)]
 fn each_declared_fault_class_changes_what_the_terminal_contention_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&TERMINAL);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-orphan-converges: some of 64 seeds must plan observation-read-failure"
-)]
 fn each_declared_fault_class_changes_what_the_workload_gc_orphan_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&GC_ORPHAN);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-resubmit-creates-fresh: some of 64 seeds must plan observation-read-failure"
-)]
 fn each_declared_fault_class_changes_what_the_workload_gc_resubmit_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&GC_RESUBMIT);
 }
 
 #[test]
-#[should_panic(
-    expected = "svid-running-set-holds-valid-svid: some of 64 seeds must plan observation-write-failure"
-)]
 fn each_declared_fault_class_changes_what_the_svid_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&SVID);
 }
@@ -435,9 +399,6 @@ fn each_declared_fault_class_changes_what_the_svid_scenario_observes() {
 /// `kill_scope` and a failed `discard_artifacts` are each an observed outcome (the sweep retries
 /// until the host is reclaimed), not a silent pass and not a violation of the oracle.
 #[test]
-#[should_panic(
-    expected = "vm-reclamation-converges: some of 64 seeds must plan fault-vm-host-kill-scope-failure"
-)]
 fn a_failed_kill_scope_or_discard_is_observed_by_the_vm_reclamation_scenario() {
     for op in ["fault-vm-host-kill-scope-failure", "fault-vm-host-discard-artifacts-failure"] {
         assert_rows_change_what_the_scenario_observes(VM_RECLAMATION.name, op, &[op]);
@@ -445,7 +406,6 @@ fn a_failed_kill_scope_or_discard_is_observed_by_the_vm_reclamation_scenario() {
 }
 
 #[test]
-#[should_panic(expected = "vm-reclamation-converges: some of 64 seeds must plan vm-host-fault")]
 fn each_declared_fault_class_changes_what_the_vm_reclamation_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&VM_RECLAMATION);
 }
@@ -507,55 +467,36 @@ fn assert_arming_and_clearing_at_one_instant_changes_nothing(scan: &Scan) {
 }
 
 #[test]
-#[should_panic(
-    expected = "hydrator-eventually-converges: some of 32 seeds must plan dataplane-update-failure"
-)]
 fn a_dataplane_update_failure_cleared_at_the_heal_instant_changes_nothing_the_hydrator_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&HYDRATOR);
 }
 
 #[test]
-#[should_panic(
-    expected = "exit-event-observable-outcome: some of 32 seeds must plan observation-write-failure"
-)]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_exit_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&EXIT);
 }
 
 #[test]
-#[should_panic(
-    expected = "terminal-contention-converges: some of 32 seeds must plan driver-stop-failure"
-)]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_terminal_contention_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&TERMINAL);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-orphan-converges: some of 32 seeds must plan observation-read-failure"
-)]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_workload_gc_orphan_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&GC_ORPHAN);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-resubmit-creates-fresh: some of 32 seeds must plan observation-read-failure"
-)]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_workload_gc_resubmit_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&GC_RESUBMIT);
 }
 
 #[test]
-#[should_panic(
-    expected = "svid-running-set-holds-valid-svid: some of 32 seeds must plan observation-write-failure"
-)]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_svid_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&SVID);
 }
 
 #[test]
-#[should_panic(expected = "vm-reclamation-converges: some of 32 seeds must plan vm-host-fault")]
 fn host_faults_cleared_at_the_heal_instant_change_nothing_the_vm_reclamation_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&VM_RECLAMATION);
 }
@@ -601,17 +542,11 @@ fn assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(name: &str) 
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-orphan-converges: some of 64 seeds must plan driver-stop-failure"
-)]
 fn removing_the_heal_row_leaves_the_orphan_unstopped_under_a_stop_failure() {
     assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(GC_ORPHAN.name);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-resubmit-creates-fresh: some of 64 seeds must plan driver-stop-failure"
-)]
 fn removing_the_heal_row_leaves_the_orphan_unstopped_under_a_stop_failure_before_a_resubmit() {
     assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(GC_RESUBMIT.name);
 }
@@ -664,33 +599,21 @@ fn assert_wall_clock_step_back_is_bounded_and_liveness_holds(scan: &Scan) {
 }
 
 #[test]
-#[should_panic(
-    expected = "exit-event-observable-outcome declares clock-wall-step-back; some of 64 seeds must plan it"
-)]
 fn the_exit_scenario_steps_the_wall_clock_back_by_a_bounded_jump_and_stays_live() {
     assert_wall_clock_step_back_is_bounded_and_liveness_holds(&EXIT);
 }
 
 #[test]
-#[should_panic(
-    expected = "terminal-contention-converges declares clock-wall-step-back; some of 64 seeds must plan it"
-)]
 fn the_terminal_contention_scenario_steps_the_wall_clock_back_by_a_bounded_jump_and_stays_live() {
     assert_wall_clock_step_back_is_bounded_and_liveness_holds(&TERMINAL);
 }
 
 #[test]
-#[should_panic(
-    expected = "workload-gc-resubmit-creates-fresh declares clock-wall-step-back; some of 64 seeds must plan it"
-)]
 fn the_workload_gc_resubmit_scenario_steps_the_wall_clock_back_by_a_bounded_jump_and_stays_live() {
     assert_wall_clock_step_back_is_bounded_and_liveness_holds(&GC_RESUBMIT);
 }
 
 #[test]
-#[should_panic(
-    expected = "svid-running-set-holds-valid-svid declares clock-wall-step-back; some of 64 seeds must plan it"
-)]
 fn the_svid_scenario_steps_the_wall_clock_back_by_a_bounded_jump_and_stays_live() {
     assert_wall_clock_step_back_is_bounded_and_liveness_holds(&SVID);
 }

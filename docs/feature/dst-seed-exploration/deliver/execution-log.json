@@ -274,6 +274,20 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-23T18:38:37Z"
+    },
+    {
+      "sid": "03-02",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: the pending markers were proven RED by should_panic in HEAD 102f31ce3; markers removed and implemented in one pass (first run with markers removed: 8 of 45 business-reason failures, 37 already green)",
+      "t": "2026-12-23T20:21:41Z"
+    },
+    {
+      "sid": "03-02",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-23T21:31:52Z"
     }
   ]
 }

@@ -24,6 +24,23 @@
 //!
 //! The observation-write-failure escalation (outcome (b) alone) is reached by the scenario's
 //! fault rows, not by a second fixed phase.
+//!
+//! # Fault classes (ADR-0394, ADR-0395)
+//!
+//! The scenario declares `observation-write-failure`, `observation-read-failure`,
+//! `clock-wall-step-back` and `driver-exit` (ruling 2026-12-09 dropped `driver-start-rejection`).
+//! The owner contract is the invariant above (RCA Solution 4): every `ExitEvent` the observer
+//! consumes produces outcome (a) or (b), whatever the observation store did to its reads and
+//! writes (the observer retries a write a bounded number of times and then escalates with a
+//! `DriverInternalError` lifecycle event). A read failure fails the reconciler's hydration
+//! (ADR-0086 D1: that evaluation ends with no dispatch, the next tick re-evaluates) and the
+//! observer's prior-row reads. A `fault-driver-exit` row schedules one more exit of the first
+//! live workload's allocation, `delay_ms` after the row; the safety floor of that allocation is
+//! the earlier of its two exits. The wall-clock step back is one-off, by at most `MAX_BACK_S`
+//! seconds, the scenario's declared `max_back`: the restart deadline the owners compute reads
+//! the wall clock, so the bound adds the restart backoff and `MAX_BACK_S`. The world reads rows
+//! through the store's snapshot accessor, outside the faulted read. A tick error is an observed
+//! outcome only while a fault of its kind is armed; the `heal` row clears the remaining faults.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -40,34 +57,61 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
+use overdrive_core::traits::clock::Clock as _;
 use overdrive_core::traits::driver::{Driver, ExitKind};
-use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
+use overdrive_core::traits::observation_store::{
+    AllocState, AllocStatusRow, ObservationStoreError,
+};
+use overdrive_reconcilers::workload_lifecycle::RESTART_BACKOFF_DURATION;
 use rand::{Rng as _, RngCore as _};
 use tokio::sync::broadcast;
 
 use serde::{Deserialize, Serialize};
 
-use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
-    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, draw_swarm, run_world,
+    settle,
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack};
-use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
+use crate::{FaultClass, RootSeed};
 
 /// The owner tick period: one reconcile pass per workload per tick.
 const OWNER_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the liveness check may consume: the observer writes the row and broadcasts the
-/// event within a few owner ticks of the exit being released.
-const LIVENESS_BOUND_TICKS: u64 = 10;
+/// event within a few owner ticks of the exit being released, plus the restart backoff and the
+/// largest wall-clock step back an armed fault can delay an owner by.
+const LIVENESS_BOUND_TICKS: u64 =
+    10 + (RESTART_BACKOFF_DURATION.as_secs() * 1_000 + TOTAL_BACK_MS) / OWNER_TICK_MS;
+/// [`OWNER_TICK`] in milliseconds.
+const OWNER_TICK_MS: u64 = 100;
+/// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
+const MAX_BACK_S: u64 = 2;
+/// The fault classes the scenario declares.
+const DECLARED: [FaultClass; 4] = [
+    FaultClass::ObservationWriteFailure,
+    FaultClass::ObservationReadFailure,
+    FaultClass::ClockWallStepBack,
+    FaultClass::DriverExit,
+];
+/// Most fault rows a plan holds per class.
+const FAULT_ROWS_MAX: usize = 2;
+/// The wall clock the owners read lags by at most this much: [`FAULT_ROWS_MAX`] step-back rows of
+/// [`MAX_BACK_S`] each, in milliseconds.
+const TOTAL_BACK_MS: u64 = MAX_BACK_S * 2 * 1_000;
+/// Most failures one queueing fault row arms.
+const MAX_QUEUED_FAILURES: u32 = 2;
 /// Offsets, in whole milliseconds, workloads are submitted within.
 const SUBMIT_WINDOW_MS: u64 = 400;
 /// The drawn exit delay, in whole milliseconds, after submission.
 const EXIT_DELAY_MS: std::ops::RangeInclusive<u64> = 1..=500;
 /// Logical time a submitted workload is allowed to reach Running before `heal`.
 const RUNNING_ALLOWANCE_MS: u64 = 1_000;
+/// The exit code a `fault-driver-exit` row's process dies with.
+const FAULT_EXIT_CODE: i32 = 137;
 /// Workloads a plan holds.
 const WORKLOADS: std::ops::RangeInclusive<usize> = 1..=3;
 
@@ -103,27 +147,30 @@ impl Exit {
     }
 }
 
-/// One row of the scenario's timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum ExitRow {
-    /// Submit a workload whose allocation exits `delay_ms` after submission.
-    WorkloadExit {
-        at_ms: u64,
-        workload: WorkloadId,
-        alloc: AllocationId,
-        exit: Exit,
-        delay_ms: u64,
-    },
-    /// The fault phase ends.
-    Heal { at_ms: u64 },
-}
-
-impl Row for ExitRow {
-    fn at_ms(&self) -> u64 {
-        match self {
-            Self::WorkloadExit { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
-        }
+row_enum! {
+    /// One row of the scenario's timeline.
+    pub(crate) enum ExitRow {
+        /// Submit a workload whose allocation exits `delay_ms` after submission.
+        WorkloadExit {
+            workload: WorkloadId,
+            alloc: AllocationId,
+            exit: Exit,
+            delay_ms: u64,
+        } = "workload-exit",
+        /// Queue `count` failures for the next `write` calls.
+        FaultObservationWriteFailure { count: u32 } = "fault-observation-write-failure",
+        /// Queue `count` failures for the next allocation lifecycle writes.
+        FaultObservationAllocLifecycleWriteFailure { count: u32 } = "fault-observation-alloc-lifecycle-write-failure",
+        /// Queue `count` failures for the next `alloc_status_rows` reads.
+        FaultObservationAllocStatusRowsFailure { count: u32 } = "fault-observation-alloc-status-rows-failure",
+        /// Every `alloc_status_rows` read fails until cleared.
+        FaultObservationAllocStatusRowsReadFailure {} = "fault-observation-alloc-status-rows-read-failure",
+        /// The wall clock steps back by `by_s` whole seconds.
+        FaultWallClockStepBack { by_s: u64 } = "fault-wall-clock-step-back",
+        /// One more exit of the first live allocation, `delay_ms` after the row.
+        FaultDriverExit { delay_ms: u64 } = "fault-driver-exit",
+        /// The fault phase ends.
+        Heal {} = "heal",
     }
 }
 
@@ -172,11 +219,41 @@ fn plan_exit(seed: RootSeed) -> ExitPlan {
         .iter()
         .map(|row| match row {
             ExitRow::WorkloadExit { at_ms, delay_ms, .. } => at_ms + delay_ms,
-            ExitRow::Heal { at_ms } => *at_ms,
+            _ => 0,
         })
         .max()
         .unwrap_or(0);
-    rows.push(ExitRow::Heal { at_ms: last_exit_ms + RUNNING_ALLOWANCE_MS });
+    let heal_at = last_exit_ms + RUNNING_ALLOWANCE_MS;
+    let mut faults = seed.stream(invariant, StreamKind::Faults);
+    for chosen in draw_swarm(&mut faults, &DECLARED, FAULT_ROWS_MAX) {
+        for _ in 0..chosen.rows {
+            let at_ms = faults.gen_range(0..heal_at);
+            let count = faults.gen_range(1..=MAX_QUEUED_FAILURES);
+            rows.push(match chosen.class {
+                FaultClass::ObservationWriteFailure if faults.gen_bool(0.5) => {
+                    ExitRow::FaultObservationWriteFailure { at_ms, count }
+                }
+                FaultClass::ObservationWriteFailure => {
+                    ExitRow::FaultObservationAllocLifecycleWriteFailure { at_ms, count }
+                }
+                FaultClass::ObservationReadFailure if faults.gen_bool(0.5) => {
+                    ExitRow::FaultObservationAllocStatusRowsFailure { at_ms, count }
+                }
+                FaultClass::ObservationReadFailure => {
+                    ExitRow::FaultObservationAllocStatusRowsReadFailure { at_ms }
+                }
+                FaultClass::ClockWallStepBack => ExitRow::FaultWallClockStepBack {
+                    at_ms,
+                    by_s: faults.gen_range(1..=MAX_BACK_S),
+                },
+                FaultClass::DriverExit => {
+                    ExitRow::FaultDriverExit { at_ms, delay_ms: faults.gen_range(EXIT_DELAY_MS) }
+                }
+                other => unreachable!("the scenario does not declare {}", other.as_str()),
+            });
+        }
+    }
+    rows.push(ExitRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
 }
 
@@ -187,8 +264,12 @@ fn violation(cause: String) -> Violation {
 /// One submitted workload and what its consumed exit produced so far.
 struct Tracked {
     alloc_id: AllocationId,
-    submitted_at: Duration,
-    delay: Duration,
+    /// The earliest elapsed time at which the allocation may be terminal: its drawn exit, or an
+    /// earlier exit a `fault-driver-exit` row scheduled.
+    floor: Duration,
+    /// The allocation has an observation row: its Running was confirmed, which is what releases
+    /// the exit event to the observer (the Running gate of RCA Solution 1').
+    placed: bool,
     /// Outcome (a): an observation row with state in `{Failed, Terminated}`.
     obs_terminal: bool,
     /// Outcome (b): a lifecycle event with a terminal `to` or a degraded reason.
@@ -231,6 +312,11 @@ struct ExitWorld {
     rows: BTreeMap<AllocationId, AllocStatusRow>,
     reported: BTreeMap<AllocationId, String>,
     events: broadcast::Receiver<LifecycleEvent>,
+    queued_read_failures: u32,
+    read_failing: bool,
+    write_fault_armed: bool,
+    /// Workloads whose reconcile tick failed on an armed fault.
+    faulted: std::collections::BTreeSet<WorkloadId>,
 }
 
 pub(crate) fn job_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
@@ -283,23 +369,42 @@ impl ExitWorld {
             rows: BTreeMap::new(),
             reported: BTreeMap::new(),
             events,
+            queued_read_failures: 0,
+            read_failing: false,
+            write_fault_armed: false,
+            faulted: std::collections::BTreeSet::new(),
         })
     }
 
+    /// Reload the workloads' allocation rows from the store's snapshot accessor: the world's own
+    /// reads never pass through the faulted `alloc_status_rows` read the owners use.
+    #[allow(clippy::unused_async)]
     async fn refresh(&mut self) -> Result<(), Violation> {
-        let rows = self
+        self.rows = self
             .stack
-            .state
-            .obs
-            .alloc_status_rows()
-            .await
-            .map_err(|error| violation(format!("read alloc rows: {error:?}")))?;
-        self.rows = rows
-            .into_iter()
+            .sim_obs
+            .alloc_status_snapshot()
+            .into_values()
             .filter(|row| self.workloads.contains_key(&row.workload_id))
             .map(|row| (row.alloc_id.clone(), row))
             .collect();
         Ok(())
+    }
+
+    /// Whether an owner tick error is an outcome of an armed fault; a consumed queued read
+    /// failure is counted off.
+    fn explain(&mut self, error: &str) -> Option<&'static str> {
+        if error.contains("Hydrate(") && self.read_failing {
+            return Some("hydrate");
+        }
+        if error.contains("Hydrate(") && self.queued_read_failures > 0 {
+            self.queued_read_failures -= 1;
+            return Some("hydrate");
+        }
+        if error.contains("Shim(") && self.write_fault_armed {
+            return Some("shim");
+        }
+        None
     }
 
     /// One owner tick: one reconcile pass per workload, in id order; then the trace records the
@@ -310,7 +415,11 @@ impl ExitWorld {
         for workload in targets {
             let target = TargetResource::new(&format!("workload/{workload}"))
                 .map_err(|error| violation(format!("target for {workload}: {error:?}")))?;
-            self.stack.tick(&self.reconciler, &target, self.tick).await.map_err(violation)?;
+            if let Err(error) = self.stack.tick(&self.reconciler, &target, self.tick).await {
+                let kind = self.explain(&error).ok_or_else(|| violation(error))?;
+                trace.scenario("tick-error", format!("workload={workload} kind={kind}"));
+                self.faulted.insert(workload);
+            }
         }
         self.tick += 1;
         settle().await;
@@ -347,9 +456,11 @@ impl ExitWorld {
         for (alloc, row) in &self.rows {
             if let Some(tracked) = self.workloads.get_mut(&row.workload_id)
                 && &tracked.alloc_id == alloc
-                && matches!(row.state, AllocState::Failed | AllocState::Terminated)
             {
-                tracked.obs_terminal = true;
+                tracked.placed = true;
+                if matches!(row.state, AllocState::Failed | AllocState::Terminated) {
+                    tracked.obs_terminal = true;
+                }
             }
             let line = describe(row);
             if self.reported.get(alloc) != Some(&line) {
@@ -371,10 +482,44 @@ impl TimelineWorld for ExitWorld {
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
     fn op(row: &ExitRow) -> &'static str {
+        row.op()
+    }
+
+    fn fault_class(row: &ExitRow) -> Option<FaultClass> {
         match row {
-            ExitRow::WorkloadExit { .. } => "workload-exit",
-            ExitRow::Heal { .. } => "heal",
+            ExitRow::FaultObservationWriteFailure { .. }
+            | ExitRow::FaultObservationAllocLifecycleWriteFailure { .. } => {
+                Some(FaultClass::ObservationWriteFailure)
+            }
+            ExitRow::FaultObservationAllocStatusRowsFailure { .. }
+            | ExitRow::FaultObservationAllocStatusRowsReadFailure { .. } => {
+                Some(FaultClass::ObservationReadFailure)
+            }
+            ExitRow::FaultWallClockStepBack { .. } => Some(FaultClass::ClockWallStepBack),
+            ExitRow::FaultDriverExit { .. } => Some(FaultClass::DriverExit),
+            ExitRow::WorkloadExit { .. } | ExitRow::Heal { .. } => None,
         }
+    }
+
+    /// Write failures clear through `clear_write_failures`, read failures through
+    /// `clear_alloc_status_rows_failures` and `script_alloc_status_rows_read_failure(false)`; the
+    /// wall-clock step back and the driver exit have none (a one-off jump, a self-clearing exit).
+    async fn heal(
+        &mut self,
+        remaining: &[FaultClass],
+        _trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        if remaining.contains(&FaultClass::ObservationWriteFailure) {
+            self.stack.sim_obs.clear_write_failures();
+            self.write_fault_armed = false;
+        }
+        if remaining.contains(&FaultClass::ObservationReadFailure) {
+            self.stack.sim_obs.clear_alloc_status_rows_failures();
+            self.stack.sim_obs.script_alloc_status_rows_read_failure(false);
+            self.queued_read_failures = 0;
+            self.read_failing = false;
+        }
+        Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -390,26 +535,70 @@ impl TimelineWorld for ExitWorld {
     }
 
     async fn apply(&mut self, row: &ExitRow, trace: &mut Trace) -> Result<(), Violation> {
-        let ExitRow::WorkloadExit { workload, alloc, exit, delay_ms, .. } = row else {
-            return Ok(());
-        };
-        declare_workload(&*self.stack.state.store, &job_intent(workload)?).await;
-        let delay = Duration::from_millis(*delay_ms);
-        self.stack.sim_driver.inject_exit_after(alloc, delay, exit.kind());
-        self.workloads.insert(
-            workload.clone(),
-            Tracked {
-                alloc_id: alloc.clone(),
-                submitted_at: self.elapsed,
-                delay,
-                obs_terminal: false,
-                lifecycle_terminal_or_degraded: false,
-            },
-        );
-        trace.scenario(
-            "workload-exit",
-            format!("workload={workload} alloc={alloc} exit={} delay_ms={delay_ms}", exit.render()),
-        );
+        let unavailable = || ObservationStoreError::Unreachable { peer: "sim-exit".to_owned() };
+        match row {
+            ExitRow::WorkloadExit { workload, alloc, exit, delay_ms, .. } => {
+                declare_workload(&*self.stack.state.store, &job_intent(workload)?).await;
+                let delay = Duration::from_millis(*delay_ms);
+                self.stack.sim_driver.inject_exit_after(alloc, delay, exit.kind());
+                self.workloads.insert(
+                    workload.clone(),
+                    Tracked {
+                        alloc_id: alloc.clone(),
+                        floor: self.elapsed + delay,
+                        placed: false,
+                        obs_terminal: false,
+                        lifecycle_terminal_or_degraded: false,
+                    },
+                );
+                trace.scenario(
+                    "workload-exit",
+                    format!(
+                        "workload={workload} alloc={alloc} exit={} delay_ms={delay_ms}",
+                        exit.render()
+                    ),
+                );
+            }
+            ExitRow::FaultObservationWriteFailure { count, .. } => {
+                for _ in 0..*count {
+                    self.stack.sim_obs.inject_write_failure(unavailable());
+                }
+                self.write_fault_armed = true;
+            }
+            ExitRow::FaultObservationAllocLifecycleWriteFailure { count, .. } => {
+                for _ in 0..*count {
+                    self.stack.sim_obs.inject_alloc_lifecycle_write_failure(unavailable());
+                }
+                self.write_fault_armed = true;
+            }
+            ExitRow::FaultObservationAllocStatusRowsFailure { count, .. } => {
+                for _ in 0..*count {
+                    self.stack.sim_obs.inject_alloc_status_rows_failure(unavailable());
+                }
+                self.queued_read_failures += count;
+            }
+            ExitRow::FaultObservationAllocStatusRowsReadFailure { .. } => {
+                self.stack.sim_obs.script_alloc_status_rows_read_failure(true);
+                self.read_failing = true;
+            }
+            ExitRow::FaultWallClockStepBack { by_s, .. } => {
+                self.stack.clock.step_wall_clock_back(Duration::from_secs(*by_s));
+                trace.scenario(
+                    "wall-clock",
+                    format!("owner-read unix_ms={}", self.stack.clock.unix_now().as_millis()),
+                );
+            }
+            ExitRow::FaultDriverExit { delay_ms, .. } => {
+                let delay = Duration::from_millis(*delay_ms);
+                let live = self.workloads.values_mut().find(|tracked| !tracked.obs_terminal);
+                if let Some(tracked) = live {
+                    let kind = ExitKind::Crashed { exit_code: Some(FAULT_EXIT_CODE), signal: None };
+                    self.stack.sim_driver.inject_exit_after(&tracked.alloc_id, delay, kind);
+                    tracked.floor = tracked.floor.min(self.elapsed + delay);
+                }
+            }
+            ExitRow::Heal { .. } => {}
+        }
         Ok(())
     }
 
@@ -419,13 +608,10 @@ impl TimelineWorld for ExitWorld {
             let terminal = self.rows.get(&tracked.alloc_id).is_some_and(|row| {
                 matches!(row.state, AllocState::Failed | AllocState::Terminated)
             });
-            if terminal && self.elapsed < tracked.submitted_at + tracked.delay {
+            if terminal && self.elapsed < tracked.floor {
                 return Err(violation(format!(
-                    "alloc {} is terminal after {:?}, before its drawn exit delay of {:?} since \
-                     its submission elapsed",
-                    tracked.alloc_id,
-                    self.elapsed.saturating_sub(tracked.submitted_at),
-                    tracked.delay
+                    "alloc {} is terminal at {:?}, before its earliest scheduled exit at {:?}",
+                    tracked.alloc_id, self.elapsed, tracked.floor
                 )));
             }
         }
@@ -434,6 +620,11 @@ impl TimelineWorld for ExitWorld {
 
     async fn liveness(&mut self) -> Result<(), Violation> {
         for (workload, tracked) in &self.workloads {
+            // An allocation whose start failed on an armed fault was never confirmed Running:
+            // the gate never released its exit, so the observer consumed none.
+            if !tracked.placed && self.faulted.contains(workload) {
+                continue;
+            }
             if !(tracked.obs_terminal || tracked.lifecycle_terminal_or_degraded) {
                 return Err(violation(format!(
                     "alloc {} of workload {workload} consumed an ExitEvent but produced no \
@@ -442,8 +633,15 @@ impl TimelineWorld for ExitWorld {
                      one of (a) AllocStatusRow with state in {{Failed, Terminated}}, (b) \
                      LifecycleEvent with a terminal `to` state or \
                      TransitionReason::DriverInternalError, or (c) structured tracing::error! \
-                     naming the alloc_id; (a) and (b) are checked here.",
-                    tracked.alloc_id, tracked.obs_terminal, tracked.lifecycle_terminal_or_degraded
+                     naming the alloc_id; (a) and (b) are checked here. Rows: [{}]",
+                    tracked.alloc_id,
+                    tracked.obs_terminal,
+                    tracked.lifecycle_terminal_or_degraded,
+                    self.rows
+                        .iter()
+                        .map(|(alloc, row)| format!("{alloc}: {}", describe(row)))
+                        .collect::<Vec<_>>()
+                        .join("; ")
                 )));
             }
         }

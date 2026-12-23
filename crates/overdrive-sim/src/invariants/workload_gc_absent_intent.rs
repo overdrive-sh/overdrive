@@ -8,6 +8,36 @@
 //! subset of the orphaned workloads after the GC has had `GC_SETTLE_MS` to converge. Workload
 //! ids come from the `ids` stream; every owner tick is the world's response to a driver advance.
 //!
+//! # Fault classes (ADR-0394, ADR-0395)
+//!
+//! `workload-gc-orphan-converges` declares `observation-read-failure` and `driver-stop-failure`;
+//! `workload-gc-resubmit-creates-fresh` also declares `driver-start-rejection` and
+//! `clock-wall-step-back` (ruling 2026-12-09 dropped `driver-exit` from both, and the wall-clock
+//! step from the orphan scenario: the GC arm reads no wall clock).
+//!
+//! * a read failure makes the reconciler's `hydrate_actual` read of `alloc_status` fail; the
+//!   runtime ends that evaluation with no dispatch (ADR-0086 D1: "a hydrate error ends that
+//!   evaluation ... the next resync pass re-evaluates the target"), so the GC arm is delayed, not
+//!   lost. The world reads the rows through the store's snapshot accessor, never through the
+//!   faulted read;
+//! * a stop failure fails `Driver::stop`; the action shim's `StopAllocation` arm returns the
+//!   driver error before it writes the terminal row (ADR-0023 section 2), so the orphan stays
+//!   unstopped and is stopped on the first tick after the `heal` row clears the failure
+//!   (`script_stop_failure(None)`). An orphan whose stop had not landed when its intent came back
+//!   is not garbage collected (intent present again): the oracle then requires the workload to
+//!   run, not a fresh allocation;
+//! * a start rejection rejects the next `Driver::start`; the lifecycle reconciler restarts after
+//!   `RESTART_BACKOFF_DURATION`, so the resubmit scenario's bound adds that backoff and the
+//!   largest wall-clock step back, which delays the restart deadline (`now_unix` is read by the
+//!   restart deadline) by at most `MAX_BACK_S`;
+//! * the wall-clock step back is one-off; `MAX_BACK_S` is the scenario's declared `max_back`, below
+//!   the SVID near-expiry threshold and below every wall-clock duration the liveness bound
+//!   depends on (the restart backoff plus itself).
+//!
+//! An owner tick error is an observed outcome when a fault of its kind is armed (`Hydrate` under a
+//! read failure, `Shim` under a stop failure or start rejection); with none armed it is a
+//! violation.
+//!
 //! Safety, after every row and heal tick:
 //!
 //! * `gc.no_fresh_alloc` — a workload whose intent is absent acquires no allocation beyond the
@@ -35,26 +65,30 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
+use overdrive_core::traits::clock::Clock as _;
+use overdrive_core::traits::observation_store::ObservationStoreError;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 use overdrive_core::transition_reason::StoppedBy;
+use overdrive_reconcilers::workload_lifecycle::RESTART_BACKOFF_DURATION;
 use rand::Rng as _;
 
-use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::harness::{
-    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, draw_swarm, run_world,
+    settle,
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, OwnerStack};
-use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
+use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
+use crate::{FaultClass, RootSeed};
 
 /// The owner tick period: one reconcile pass per workload per tick.
 const OWNER_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the GC-only scenario's liveness check may consume (architecture.md § 7).
 const GC_LIVENESS_TICKS: u64 = 3;
 /// Heal ticks the resubmit scenario's liveness check may consume (architecture.md § 7).
-const RESUBMIT_LIVENESS_TICKS: u64 = 5;
+const RESUBMIT_LIVENESS_TICKS: u64 = 5 + RESTART_ALLOWANCE_TICKS;
 /// Offsets, in whole milliseconds, workloads are submitted within.
 const SUBMIT_WINDOW_MS: u64 = 400;
 /// Logical time a submitted workload is given to reach Running before its intent is deleted.
@@ -67,6 +101,33 @@ const GC_SETTLE_MS: u64 = 400;
 const RESUBMIT_JITTER_MS: u64 = 300;
 /// Workloads a plan holds.
 const WORKLOADS: std::ops::RangeInclusive<usize> = 1..=3;
+/// The reason a scripted start rejection carries.
+const START_REJECTION_REASON: &str = "sim-start-rejection";
+/// Most fault rows a plan holds per class.
+const FAULT_ROWS_MAX: usize = 2;
+/// The wall clock the owners read lags by at most this much: [`FAULT_ROWS_MAX`] step-back rows of
+/// [`MAX_BACK_S`] each, in milliseconds.
+const TOTAL_BACK_MS: u64 = MAX_BACK_S * 2 * 1_000;
+/// Most queued read failures one fault row arms.
+const MAX_QUEUED_READ_FAILURES: u32 = 2;
+/// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
+const MAX_BACK_S: u64 = 2;
+/// The orphan scenario's declared classes.
+const ORPHAN_CLASSES: [FaultClass; 2] =
+    [FaultClass::ObservationReadFailure, FaultClass::DriverStopFailure];
+/// The resubmit scenario's declared classes.
+const RESUBMIT_CLASSES: [FaultClass; 4] = [
+    FaultClass::ObservationReadFailure,
+    FaultClass::ClockWallStepBack,
+    FaultClass::DriverStopFailure,
+    FaultClass::DriverStartRejection,
+];
+/// Heal ticks a restart after a rejected start needs beyond the GC scenario's own: the restart
+/// backoff and the largest wall-clock step back, in owner ticks.
+const RESTART_ALLOWANCE_TICKS: u64 =
+    (RESTART_BACKOFF_DURATION.as_secs() * 1_000 + TOTAL_BACK_MS) / OWNER_TICK_MS;
+/// [`OWNER_TICK`] in milliseconds.
+const OWNER_TICK_MS: u64 = 100;
 
 row_enum! {
     /// One row of `workload-gc-orphan-converges`.
@@ -75,6 +136,12 @@ row_enum! {
         Submit { workload: WorkloadId } = "submit",
         /// Delete the workload's intent.
         Orphan { workload: WorkloadId } = "orphan",
+        /// Queue `count` failures for the next `alloc_status_rows` reads.
+        FaultObservationAllocStatusRowsFailure { count: u32 } = "fault-observation-alloc-status-rows-failure",
+        /// Every `alloc_status_rows` read fails until cleared.
+        FaultObservationAllocStatusRowsReadFailure {} = "fault-observation-alloc-status-rows-read-failure",
+        /// `Driver::stop` fails until cleared.
+        FaultDriverStopFailure {} = "fault-driver-stop-failure",
         /// The fault phase ends.
         Heal {} = "heal",
     }
@@ -89,19 +156,58 @@ row_enum! {
         Orphan { workload: WorkloadId } = "orphan",
         /// Put the workload's intent again.
         Resubmit { workload: WorkloadId } = "resubmit",
+        /// Queue `count` failures for the next `alloc_status_rows` reads.
+        FaultObservationAllocStatusRowsFailure { count: u32 } = "fault-observation-alloc-status-rows-failure",
+        /// Every `alloc_status_rows` read fails until cleared.
+        FaultObservationAllocStatusRowsReadFailure {} = "fault-observation-alloc-status-rows-read-failure",
+        /// `Driver::stop` fails until cleared.
+        FaultDriverStopFailure {} = "fault-driver-stop-failure",
+        /// The next `Driver::start` is rejected.
+        FaultDriverStartRejection {} = "fault-driver-start-rejection",
+        /// The wall clock steps back by `by_s` whole seconds.
+        FaultWallClockStepBack { by_s: u64 } = "fault-wall-clock-step-back",
         /// The fault phase ends.
         Heal {} = "heal",
     }
 }
 
+/// A fault row's effect on the world.
+pub(crate) enum GcFault {
+    /// Queue this many `alloc_status_rows` read failures.
+    ReadFailures(u32),
+    /// Fail every `alloc_status_rows` read.
+    ReadFailing,
+    /// Fail `Driver::stop`.
+    StopFailing,
+    /// Reject the next `Driver::start`.
+    StartRejection,
+    /// Step the wall clock back by whole seconds.
+    WallStepBack(u64),
+}
+
 /// A scenario's row enum: it applies each of its rows to the world by calling the world's shared
 /// helpers.
-pub(crate) trait GcRows: Row + Send + Sync + Sized + 'static {
+pub(crate) trait GcRows: crate::schedule::Row + Send + Sync + Sized + 'static {
     /// Heal ticks the scenario's liveness check may consume (architecture.md § 7).
     const LIVENESS_TICKS: u64;
+    /// The classes the scenario declares.
+    const CLASSES: &'static [FaultClass];
 
     fn op(&self) -> &'static str;
 
+    /// The workload a resubmit row puts back.
+    fn resubmit_of(&self) -> Option<&WorkloadId>;
+
+    /// The fault the row injects, if it is a fault row.
+    fn fault(&self) -> Option<GcFault>;
+
+    /// The class of a fault row.
+    fn class(&self) -> Option<FaultClass>;
+
+    /// A fault row of `class` at `at_ms`, parameters drawn from `faults`.
+    fn planned_fault(at_ms: u64, class: FaultClass, faults: &mut rand_chacha::ChaCha8Rng) -> Self;
+
+    /// Apply the row to the world.
     fn apply(
         &self,
         world: &mut GcWorld<Self>,
@@ -109,38 +215,118 @@ pub(crate) trait GcRows: Row + Send + Sync + Sized + 'static {
     ) -> impl Future<Output = Result<(), Violation>> + Send;
 }
 
-impl GcRows for GcOrphanRow {
-    const LIVENESS_TICKS: u64 = GC_LIVENESS_TICKS;
+macro_rules! gc_row_impl {
+    ($row:ident, $ticks:expr, $classes:expr, $resub:expr, $extra_planned:expr, { $($extra_fault:tt)* }) => {
+        impl GcRows for $row {
+            const LIVENESS_TICKS: u64 = $ticks;
+            const CLASSES: &'static [FaultClass] = &$classes;
 
-    fn op(&self) -> &'static str {
-        Self::op(self)
-    }
+            fn op(&self) -> &'static str {
+                Self::op(self)
+            }
 
-    async fn apply(&self, world: &mut GcWorld<Self>, trace: &mut Trace) -> Result<(), Violation> {
-        match self {
-            Self::Heal { .. } => Ok(()),
-            Self::Submit { workload, .. } => world.submit(workload, trace).await,
-            Self::Orphan { workload, .. } => world.orphan(workload, trace).await,
+            fn resubmit_of(&self) -> Option<&WorkloadId> {
+                let select: fn(&Self) -> Option<&WorkloadId> = $resub;
+                select(self)
+            }
+
+            fn fault(&self) -> Option<GcFault> {
+                match self {
+                    Self::FaultObservationAllocStatusRowsFailure { count, .. } => {
+                        Some(GcFault::ReadFailures(*count))
+                    }
+                    Self::FaultObservationAllocStatusRowsReadFailure { .. } => {
+                        Some(GcFault::ReadFailing)
+                    }
+                    Self::FaultDriverStopFailure { .. } => Some(GcFault::StopFailing),
+                    $($extra_fault)*
+                    _ => None,
+                }
+            }
+
+            fn class(&self) -> Option<FaultClass> {
+                match self.fault()? {
+                    GcFault::ReadFailures(_) | GcFault::ReadFailing => {
+                        Some(FaultClass::ObservationReadFailure)
+                    }
+                    GcFault::StopFailing => Some(FaultClass::DriverStopFailure),
+                    GcFault::StartRejection => Some(FaultClass::DriverStartRejection),
+                    GcFault::WallStepBack(_) => Some(FaultClass::ClockWallStepBack),
+                }
+            }
+
+            fn planned_fault(
+                at_ms: u64,
+                class: FaultClass,
+                faults: &mut rand_chacha::ChaCha8Rng,
+            ) -> Self {
+                match class {
+                    FaultClass::ObservationReadFailure => {
+                        if faults.gen_bool(0.5) {
+                            Self::FaultObservationAllocStatusRowsFailure {
+                                at_ms,
+                                count: faults.gen_range(1..=MAX_QUEUED_READ_FAILURES),
+                            }
+                        } else {
+                            Self::FaultObservationAllocStatusRowsReadFailure { at_ms }
+                        }
+                    }
+                    FaultClass::DriverStopFailure => Self::FaultDriverStopFailure { at_ms },
+                    other => {
+                        let extra: fn(u64, FaultClass, &mut rand_chacha::ChaCha8Rng) -> Option<Self> =
+                            $extra_planned;
+                        extra(at_ms, other, faults).unwrap_or_else(|| {
+                            unreachable!("the scenario does not declare {}", other.as_str())
+                        })
+                    }
+                }
+            }
+
+            async fn apply(
+                &self,
+                world: &mut GcWorld<Self>,
+                trace: &mut Trace,
+            ) -> Result<(), Violation> {
+                if let Some(fault) = self.fault() {
+                    world.inject(&fault, trace);
+                    return Ok(());
+                }
+                if let Some(workload) = self.resubmit_of() {
+                    return world.resubmit(workload, trace).await;
+                }
+                match self {
+                    Self::Submit { workload, .. } => world.submit(workload, trace).await,
+                    Self::Orphan { workload, .. } => world.orphan(workload, trace).await,
+                    _ => Ok(()),
+                }
+            }
         }
-    }
+    };
 }
 
-impl GcRows for GcResubmitRow {
-    const LIVENESS_TICKS: u64 = RESUBMIT_LIVENESS_TICKS;
+gc_row_impl!(GcOrphanRow, GC_LIVENESS_TICKS, ORPHAN_CLASSES, |_row| None, |_, _, _| None, {});
 
-    fn op(&self) -> &'static str {
-        Self::op(self)
+gc_row_impl!(
+    GcResubmitRow,
+    RESUBMIT_LIVENESS_TICKS,
+    RESUBMIT_CLASSES,
+    |row| match row {
+        GcResubmitRow::Resubmit { workload, .. } => Some(workload),
+        _ => None,
+    },
+    |at_ms, class, faults| match class {
+        FaultClass::DriverStartRejection => Some(GcResubmitRow::FaultDriverStartRejection { at_ms }),
+        FaultClass::ClockWallStepBack => Some(GcResubmitRow::FaultWallClockStepBack {
+            at_ms,
+            by_s: faults.gen_range(1..=MAX_BACK_S),
+        }),
+        _ => None,
+    },
+    {
+        Self::FaultDriverStartRejection { .. } => Some(GcFault::StartRejection),
+        Self::FaultWallClockStepBack { by_s, .. } => Some(GcFault::WallStepBack(*by_s)),
     }
-
-    async fn apply(&self, world: &mut GcWorld<Self>, trace: &mut Trace) -> Result<(), Violation> {
-        match self {
-            Self::Heal { .. } => Ok(()),
-            Self::Submit { workload, .. } => world.submit(workload, trace).await,
-            Self::Orphan { workload, .. } => world.orphan(workload, trace).await,
-            Self::Resubmit { workload, .. } => world.resubmit(workload, trace).await,
-        }
-    }
-}
+);
 
 /// A planned run: the schedule file of scenario row type `R`.
 pub(crate) type GcPlan<R> = TimelineFile<RunDraws, R>;
@@ -208,6 +394,20 @@ fn draft(seed: RootSeed, invariant: Invariant, resubmits: bool) -> Draft {
     Draft { draws, workloads, heal_at }
 }
 
+/// The scenario's fault rows: the swarm over its declared classes, offsets inside the fault phase
+/// and parameters from the `faults` stream.
+fn plan_faults<R: GcRows>(seed: RootSeed, invariant: Invariant, heal_at: u64) -> Vec<R> {
+    let mut faults = seed.stream(invariant, StreamKind::Faults);
+    let mut rows = Vec::new();
+    for chosen in draw_swarm(&mut faults, R::CLASSES, FAULT_ROWS_MAX) {
+        for _ in 0..chosen.rows {
+            let at_ms = faults.gen_range(0..heal_at);
+            rows.push(R::planned_fault(at_ms, chosen.class, &mut faults));
+        }
+    }
+    rows
+}
+
 /// Plan `workload-gc-orphan-converges`.
 fn plan_gc_orphan(seed: RootSeed) -> GcPlan<GcOrphanRow> {
     let invariant = Invariant::WorkloadGcOrphanConverges;
@@ -219,6 +419,7 @@ fn plan_gc_orphan(seed: RootSeed) -> GcPlan<GcOrphanRow> {
             rows.push(GcOrphanRow::Orphan { at_ms, workload: id });
         }
     }
+    rows.extend(plan_faults::<GcOrphanRow>(seed, invariant, heal_at));
     rows.push(GcOrphanRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
 }
@@ -237,6 +438,7 @@ fn plan_gc_resubmit(seed: RootSeed) -> GcPlan<GcResubmitRow> {
             rows.push(GcResubmitRow::Resubmit { at_ms, workload: id });
         }
     }
+    rows.extend(plan_faults::<GcResubmitRow>(seed, invariant, heal_at));
     rows.push(GcResubmitRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
 }
@@ -247,8 +449,9 @@ enum Intent {
     Present,
     /// The intent was deleted; `held` are the allocations the workload held at that moment.
     Absent { held: BTreeSet<AllocationId> },
-    /// The intent was put again after being deleted.
-    Resubmitted { held: BTreeSet<AllocationId> },
+    /// The intent was put again after being deleted. `collected` is whether every allocation the
+    /// workload held had been stopped by then: only then is a fresh allocation owed.
+    Resubmitted { held: BTreeSet<AllocationId>, collected: bool },
 }
 
 /// The world of both GC scenarios, driven by the scenario's row enum `R`.
@@ -266,6 +469,13 @@ pub(crate) struct GcWorld<R> {
     stamped: BTreeSet<AllocationId>,
     /// Fresh allocations the trace recorded for resubmitted workloads.
     fresh: BTreeSet<AllocationId>,
+    /// Scripted read failures the owners have not yet consumed, and the sticky read failure.
+    queued_read_failures: u32,
+    read_failing: bool,
+    stop_failing: bool,
+    start_rejection_armed: bool,
+    /// Workloads whose reconcile tick failed on an armed fault.
+    faulted: BTreeSet<WorkloadId>,
     rows_of_scenario: PhantomData<fn(&R)>,
 }
 
@@ -296,6 +506,13 @@ fn violation(cause: String) -> Violation {
 
 const fn stamped_by_gc(row: &AllocStatusRow) -> bool {
     matches!(row.terminal, Some(TerminalCondition::Stopped { by: StoppedBy::SystemGc }))
+}
+
+/// Whether the row is the terminal outcome of a rejected `Driver::start`: the action shim finalizes
+/// a Job allocation whose start the driver refused as `Failed` (no restart), reason
+/// `DriverInternalError` carrying the refusal.
+fn start_rejected(row: &AllocStatusRow) -> bool {
+    row.state == AllocState::Failed && row.detail.as_deref() == Some(START_REJECTION_REASON)
 }
 
 fn terminal_text(row: &AllocStatusRow) -> String {
@@ -332,25 +549,77 @@ impl<R: GcRows> GcWorld<R> {
             reported: BTreeMap::new(),
             stamped: BTreeSet::new(),
             fresh: BTreeSet::new(),
+            queued_read_failures: 0,
+            read_failing: false,
+            stop_failing: false,
+            start_rejection_armed: false,
+            faulted: BTreeSet::new(),
             rows_of_scenario: PhantomData,
         })
     }
 
-    /// Reload the workloads' allocation rows from the observation port.
+    /// Reload the workloads' allocation rows from the store's snapshot accessor: the world's own
+    /// reads never pass through the faulted `alloc_status_rows` read the owners use.
+    #[allow(clippy::unused_async)]
     async fn refresh(&mut self) -> Result<(), Violation> {
-        let rows = self
+        self.rows = self
             .stack
-            .state
-            .obs
-            .alloc_status_rows()
-            .await
-            .map_err(|error| violation(format!("read alloc rows: {error:?}")))?;
-        self.rows = rows
-            .into_iter()
+            .sim_obs
+            .alloc_status_snapshot()
+            .into_values()
             .filter(|row| self.workloads.contains_key(&row.workload_id))
             .map(|row| (row.alloc_id.clone(), row))
             .collect();
         Ok(())
+    }
+
+    /// Apply a fault row to the owners' driven ports.
+    fn inject(&mut self, fault: &GcFault, trace: &mut Trace) {
+        match fault {
+            GcFault::ReadFailures(count) => {
+                for _ in 0..*count {
+                    self.stack.sim_obs.inject_alloc_status_rows_failure(
+                        ObservationStoreError::Unreachable { peer: "sim-gc".to_owned() },
+                    );
+                }
+                self.queued_read_failures += count;
+            }
+            GcFault::ReadFailing => {
+                self.stack.sim_obs.script_alloc_status_rows_read_failure(true);
+                self.read_failing = true;
+            }
+            GcFault::StopFailing => {
+                self.stack.sim_driver.script_stop_failure(Some("sim-stop-failure"));
+                self.stop_failing = true;
+            }
+            GcFault::StartRejection => {
+                self.stack.sim_driver.script_next_start_rejection(Some(START_REJECTION_REASON));
+                self.start_rejection_armed = true;
+            }
+            GcFault::WallStepBack(by_s) => {
+                self.stack.clock.step_wall_clock_back(Duration::from_secs(*by_s));
+                trace.scenario(
+                    "wall-clock",
+                    format!("owner-read unix_ms={}", self.stack.clock.unix_now().as_millis()),
+                );
+            }
+        }
+    }
+
+    /// Whether an owner tick error is an outcome of an armed fault; `None` when no armed fault
+    /// explains it. A consumed queued read failure is counted off.
+    fn explain(&mut self, error: &str) -> Option<&'static str> {
+        if error.contains("Hydrate(") && self.read_failing {
+            return Some("hydrate");
+        }
+        if error.contains("Hydrate(") && self.queued_read_failures > 0 {
+            self.queued_read_failures -= 1;
+            return Some("hydrate");
+        }
+        if error.contains("Shim(") && (self.stop_failing || self.start_rejection_armed) {
+            return Some("shim");
+        }
+        None
     }
 
     fn rows_of<'a>(
@@ -372,7 +641,11 @@ impl<R: GcRows> GcWorld<R> {
         for workload in targets {
             let target = TargetResource::new(&format!("workload/{workload}"))
                 .map_err(|error| violation(format!("target for {workload}: {error:?}")))?;
-            self.stack.tick(&self.reconciler, &target, self.tick).await.map_err(violation)?;
+            if let Err(error) = self.stack.tick(&self.reconciler, &target, self.tick).await {
+                let kind = self.explain(&error).ok_or_else(|| violation(error))?;
+                trace.scenario("tick-error", format!("workload={workload} kind={kind}"));
+                self.faulted.insert(workload);
+            }
         }
         self.tick += 1;
         settle().await;
@@ -398,7 +671,7 @@ impl<R: GcRows> GcWorld<R> {
             }
         }
         for (workload, intent) in &self.workloads {
-            let Intent::Resubmitted { held } = intent else { continue };
+            let Intent::Resubmitted { held, .. } = intent else { continue };
             for row in self.rows.values().filter(|row| &row.workload_id == workload) {
                 let is_fresh = !held.contains(&row.alloc_id) && row.state == AllocState::Running;
                 if is_fresh && self.fresh.insert(row.alloc_id.clone()) {
@@ -471,15 +744,21 @@ impl<R: GcRows> GcWorld<R> {
         trace: &mut Trace,
     ) -> Result<(), Violation> {
         self.put_intent(workload).await?;
+        self.refresh().await?;
         let held = match self.workloads.remove(workload) {
-            Some(Intent::Absent { held } | Intent::Resubmitted { held }) => held,
+            Some(Intent::Absent { held } | Intent::Resubmitted { held, .. }) => held,
             Some(Intent::Present) | None => BTreeSet::new(),
         };
+        let collected = held.iter().all(|alloc| {
+            self.rows
+                .get(alloc)
+                .is_none_or(|row| matches!(row.state, AllocState::Terminated | AllocState::Failed))
+        });
         trace.scenario(
             "resubmit",
             format!("workload={workload} intent=present prior={}", id_list(&held)),
         );
-        self.workloads.insert(workload.clone(), Intent::Resubmitted { held });
+        self.workloads.insert(workload.clone(), Intent::Resubmitted { held, collected });
         Ok(())
     }
 }
@@ -493,6 +772,40 @@ impl<R: GcRows> TimelineWorld for GcWorld<R> {
 
     fn op(row: &R) -> &'static str {
         row.op()
+    }
+
+    fn fault_class(row: &R) -> Option<FaultClass> {
+        row.class()
+    }
+
+    /// Each remaining class clears through its form: `script_alloc_status_rows_read_failure(false)`
+    /// with `clear_alloc_status_rows_failures`, `script_stop_failure(None)` and
+    /// `script_next_start_rejection(None)`; the wall-clock step back has none.
+    async fn heal(
+        &mut self,
+        remaining: &[FaultClass],
+        _trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        for class in remaining {
+            match class {
+                FaultClass::ObservationReadFailure => {
+                    self.stack.sim_obs.clear_alloc_status_rows_failures();
+                    self.stack.sim_obs.script_alloc_status_rows_read_failure(false);
+                    self.queued_read_failures = 0;
+                    self.read_failing = false;
+                }
+                FaultClass::DriverStopFailure => {
+                    self.stack.sim_driver.script_stop_failure(None);
+                    self.stop_failing = false;
+                }
+                FaultClass::DriverStartRejection => {
+                    self.stack.sim_driver.script_next_start_rejection(None);
+                    self.start_rejection_armed = false;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -544,18 +857,21 @@ impl<R: GcRows> TimelineWorld for GcWorld<R> {
             let mut rows = self.rows_of(workload).peekable();
             match intent {
                 Intent::Present => {
-                    if !rows.any(|row| row.state == AllocState::Running) {
+                    if !rows.any(|row| row.state == AllocState::Running || start_rejected(row)) {
                         return Err(violation(format!(
                             "workload `{workload}` never reached Running"
                         )));
                     }
                 }
                 Intent::Absent { .. } => {
-                    let converged = rows.peek().is_some()
-                        && rows.all(|row| {
-                            matches!(row.state, AllocState::Terminated | AllocState::Failed)
-                                && stamped_by_gc(row)
-                        });
+                    // A workload no tick could hydrate was never placed: nothing to collect.
+                    let never_placed = rows.peek().is_none() && self.faulted.contains(workload);
+                    let converged = never_placed
+                        || (rows.peek().is_some()
+                            && rows.all(|row| {
+                                matches!(row.state, AllocState::Terminated | AllocState::Failed)
+                                    && (stamped_by_gc(row) || start_rejected(row))
+                            }));
                     if !converged {
                         return Err(violation(format!(
                             "gc.converges / gc.terminal_claim: not every alloc of workload \
@@ -565,9 +881,13 @@ impl<R: GcRows> TimelineWorld for GcWorld<R> {
                         )));
                     }
                 }
-                Intent::Resubmitted { held } => {
+                Intent::Resubmitted { held, collected } => {
+                    // A Job allocation whose start the driver refused is finalized Failed and a
+                    // resubmit does not revive it: that terminal outcome is the owner's answer.
                     let placed = rows.any(|row| {
-                        !held.contains(&row.alloc_id) && row.state == AllocState::Running
+                        start_rejected(row)
+                            || (row.state == AllocState::Running
+                                && (!collected || !held.contains(&row.alloc_id)))
                     });
                     if !placed {
                         return Err(violation(format!(

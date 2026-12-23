@@ -456,7 +456,6 @@ fn writing_to_a_path_that_is_a_directory_is_an_io_error_carrying_the_path() {
 /// Seeds are scanned, all scenarios per seed, only until every class has been drawn. Oracle: the
 /// ops of the written files against the class table. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "a class that no scenario declares is dead vocabulary")]
 fn every_fault_class_is_declared_by_some_scenario_and_every_fault_op_belongs_to_one_class() {
     let dir = scratch();
     let mut drawn = BTreeSet::new();
@@ -690,7 +689,6 @@ const EXIT_SCENARIO: &str = "exit-event-observable-outcome";
 /// event itself is not on the public report, so the digest difference is the reachable witness.
 /// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
 #[test]
-#[should_panic(expected = "must plan a write-failure row for exit-event-observable-outcome")]
 fn write_failure_fault_rows_drive_the_exit_scenario_to_its_escalation_outcome() {
     let dir = scratch();
     let invariant = scenario(EXIT_SCENARIO);

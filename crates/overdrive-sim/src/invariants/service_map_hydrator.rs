@@ -9,6 +9,19 @@
 //! records each update and the dataplane's observed result, each service's convergence tick, and
 //! the quiescent steady state.
 //!
+//! # Fault class `dataplane-update-failure` (ADR-0394, ADR-0395)
+//!
+//! `fault-dataplane-update-failure` queues `count` failures on the `SimDataplane`; each
+//! `update_service` call consumes one and returns it as `Err` without changing the map, which
+//! the trace records as `result=err`. The owner contract is the hydrator's own
+//! (`ServiceMapHydrator` docs, ADR-0035 retry-memory shape): a service whose update did not land
+//! stays unprogrammed, its `View` carries the retry inputs (`attempts`, `last_failure_seen_at`),
+//! and the update is re-emitted once `backoff_for_attempt` (one owner tick) has elapsed. So the
+//! oracle below holds under the fault: safety is unchanged (a failed update programs nothing) and
+//! liveness holds once the `heal` row has cleared the unconsumed failures and the retries land.
+//! The scenario's world applies the owner's updates to `SimDataplane` through the production
+//! action-shim dispatch, not to a fixture the scenario writes back.
+//!
 //! Safety, after every row and owner tick: the dataplane programs only the remote survivors of a
 //! desired service and no service outside `desired`; a converged service is never updated again
 //! (the idempotent steady state, ADR-0393). Liveness, from the `heal` row: every service holds
@@ -34,7 +47,7 @@ use overdrive_core::dataplane::fingerprint::fingerprint;
 use overdrive_core::id::{ServiceId, ServiceVip, SpiffeId};
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::clock::Clock;
-use overdrive_core::traits::dataplane::Backend;
+use overdrive_core::traits::dataplane::{Backend, DataplaneError};
 use overdrive_core::traits::programmed_service_view::ProgrammedServiceView;
 use overdrive_core::wall_clock::UnixInstant;
 use overdrive_reconcilers::{
@@ -52,16 +65,17 @@ use overdrive_control_plane::veth_provisioner::WORKLOAD_SUBNET_BASE as MESH_SUBN
 
 use serde::{Deserialize, Serialize};
 
-use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::dataplane::SimDataplane;
 use crate::harness::{
-    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, draw_swarm, run_world,
+    settle,
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::HOST;
-use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
+use crate::{FaultClass, RootSeed};
 
 /// The owner tick period: one hydrator reconcile pass per tick.
 const OWNER_TICK: Duration = Duration::from_secs(1);
@@ -75,6 +89,13 @@ const SERVICES: std::ops::RangeInclusive<usize> = 1..=4;
 const BACKENDS_PER_CLASS: std::ops::RangeInclusive<usize> = 1..=3;
 /// The listener port every service names.
 const PORT: u16 = 8080;
+/// The fault classes the scenario declares: its world holds the `SimDataplane` the class's hook
+/// scripts, and the hydrator's retry is the reaction the property constrains.
+const DECLARED: [FaultClass; 1] = [FaultClass::DataplaneUpdateFailure];
+/// Most fault rows a plan holds for the class.
+const FAULT_ROWS_MAX: usize = 3;
+/// Most update failures one fault row queues.
+const MAX_QUEUED_FAILURES: u32 = 2;
 
 /// The three canonical service shapes (convergence-model.md § 10.2). The mixed shape is the
 /// load-bearing one: the face the faithless full-set echo made structurally undetectable
@@ -138,21 +159,15 @@ mod service_id_decimal {
     }
 }
 
-/// One row of the scenario's timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum HydratorRow {
-    /// The service joins `desired`.
-    Service { at_ms: u64, service: ServiceDraw },
-    /// The fault phase ends.
-    Heal { at_ms: u64 },
-}
-
-impl Row for HydratorRow {
-    fn at_ms(&self) -> u64 {
-        match self {
-            Self::Service { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
-        }
+row_enum! {
+    /// One row of the scenario's timeline.
+    pub(crate) enum HydratorRow {
+        /// The service joins `desired`.
+        Service { service: ServiceDraw } = "service",
+        /// Queue `count` failures for the dataplane's next `update_service` calls.
+        FaultDataplaneUpdateFailure { count: u32 } = "fault-dataplane-update-failure",
+        /// The fault phase ends.
+        Heal {} = "heal",
     }
 }
 
@@ -223,6 +238,15 @@ fn plan_hydrator(seed: RootSeed) -> HydratorPlan {
             at_ms,
             service: ServiceDraw { service_id, vip, shape, mesh, remote },
         });
+    }
+    let mut faults = seed.stream(invariant, StreamKind::Faults);
+    for chosen in draw_swarm(&mut faults, &DECLARED, FAULT_ROWS_MAX) {
+        for _ in 0..chosen.rows {
+            rows.push(HydratorRow::FaultDataplaneUpdateFailure {
+                at_ms: schedule.gen_range(0..JOIN_WINDOW_MS),
+                count: faults.gen_range(1..=MAX_QUEUED_FAILURES),
+            });
+        }
     }
     rows.push(HydratorRow::Heal { at_ms: JOIN_WINDOW_MS });
     TimelineFile::planned(invariant, seed, draws, rows)
@@ -445,10 +469,29 @@ impl TimelineWorld for HydratorWorld {
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
     fn op(row: &HydratorRow) -> &'static str {
+        row.op()
+    }
+
+    fn fault_class(row: &HydratorRow) -> Option<FaultClass> {
         match row {
-            HydratorRow::Service { .. } => "service",
-            HydratorRow::Heal { .. } => "heal",
+            HydratorRow::FaultDataplaneUpdateFailure { .. } => {
+                Some(FaultClass::DataplaneUpdateFailure)
+            }
+            HydratorRow::Service { .. } | HydratorRow::Heal { .. } => None,
         }
+    }
+
+    /// `dataplane-update-failure` clears through `clear_update_service_failures`: an unconsumed
+    /// scripted failure is dropped, so the next update lands as before the scripting.
+    async fn heal(
+        &mut self,
+        remaining: &[FaultClass],
+        _trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        if remaining.contains(&FaultClass::DataplaneUpdateFailure) {
+            self.dataplane.clear_update_service_failures();
+        }
+        Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -463,6 +506,12 @@ impl TimelineWorld for HydratorWorld {
     }
 
     async fn apply(&mut self, row: &HydratorRow, trace: &mut Trace) -> Result<(), Violation> {
+        if let HydratorRow::FaultDataplaneUpdateFailure { count, .. } = row {
+            for _ in 0..*count {
+                self.dataplane.script_update_service_failure(DataplaneError::Busy);
+            }
+            return Ok(());
+        }
         if let HydratorRow::Service { service, .. } = row {
             let desired = desired_of(service)?;
             trace.scenario(

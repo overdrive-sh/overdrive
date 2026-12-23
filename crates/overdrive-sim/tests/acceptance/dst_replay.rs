@@ -277,7 +277,6 @@ fn a_gossip_fault_with_nothing_pending_does_not_change_what_the_cluster_scenario
 /// the four scenarios that declare the class (ruling 2026-12-09 dropped it from the workload-GC
 /// orphan scenario and the per-step retry scenario). `CONTRACT_SHAPE`: bounded-change.
 #[test]
-#[should_panic(expected = "declares clock-wall-step-back; some seed must plan it")]
 fn liveness_holds_after_a_wall_clock_step_back() {
     let dir = scratch();
     let declaring = [

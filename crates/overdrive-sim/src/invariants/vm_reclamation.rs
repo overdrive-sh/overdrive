@@ -31,6 +31,20 @@
 //! live-unsupervised allocation. A sweep plans and applies every reclamation in one pass, so one
 //! sweep reclaims what the last row seeded and a second observes the zero-action steady state;
 //! `LIVENESS_BOUND_TICKS` leaves two more sweeps of headroom.
+//!
+//! # Fault class `vm-host-fault` (ADR-0394, ADR-0395)
+//!
+//! The rows `fault-vm-host-kill-scope-failure`, `fault-vm-host-discard-artifacts-failure` and
+//! `fault-vm-host-observe-failure` queue `count` failures on the matching [`SimVmHostState`] call.
+//! The sweep observes every apply result and every observe result instead of discarding them.
+//! The owner contract (`overdrive_reconcilers::plan_reclamation`, a pure level-triggered plan
+//! over the observed host, and the `VmHostState` port docs: a failing `kill_scope`,
+//! `discard_artifacts` or `observe` changes nothing on the host) promises that a failed
+//! reclamation is retried by a later sweep until the host is reclaimed, and that no sweep ever
+//! names a supervised, non-terminal VM, whatever failed. An error is a violation only when no
+//! scripted failure of its call is outstanding. The `heal` row empties the three queues
+//! (`clear_scripted_failures`); the liveness bound then covers the sweep that reclaims what the
+//! failures left and the sweep that observes the zero-action steady state.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -45,16 +59,17 @@ use rand::{Rng as _, RngCore as _};
 
 use serde::{Deserialize, Serialize};
 
-use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::vm_host_state::SimVmHostState;
 use crate::harness::{
-    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, draw_swarm, run_world,
+    settle,
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::HOST;
-use crate::schedule::{Row, RunDraws, TimelineFile};
+use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
+use crate::{FaultClass, RootSeed};
 
 /// The owner tick period: one reclamation sweep.
 const SWEEP: Duration = VM_RECLAMATION_SWEEP_INTERVAL;
@@ -66,6 +81,13 @@ const FAULT_PHASE_MS: u64 = 120_000;
 const ALLOCATIONS: std::ops::RangeInclusive<usize> = 1..=6;
 /// Pids a supervised VM's scope holds.
 const PIDS: std::ops::RangeInclusive<usize> = 1..=3;
+/// The fault classes the scenario declares: its world applies the reclamation plan through the
+/// host port the class's hooks script.
+const DECLARED: [FaultClass; 1] = [FaultClass::VmHostFault];
+/// Most fault rows a plan holds for the class.
+const FAULT_ROWS_MAX: usize = 4;
+/// Most failures one fault row queues.
+const MAX_QUEUED_FAILURES: u32 = 2;
 
 /// What a `vm-alloc` row leaves on the host and in the reconciler's facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,27 +110,24 @@ impl Category {
     }
 }
 
-/// One row of the scenario's timeline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
-pub(crate) enum VmRow {
-    /// A VM allocation appears on the host.
-    VmAlloc {
-        at_ms: u64,
-        alloc: AllocationId,
-        workload: WorkloadId,
-        category: Category,
-        pids: BTreeSet<u32>,
-    },
-    /// The fault phase ends.
-    Heal { at_ms: u64 },
-}
-
-impl Row for VmRow {
-    fn at_ms(&self) -> u64 {
-        match self {
-            Self::VmAlloc { at_ms, .. } | Self::Heal { at_ms } => *at_ms,
-        }
+row_enum! {
+    /// One row of the scenario's timeline.
+    pub(crate) enum VmRow {
+        /// A VM allocation appears on the host.
+        VmAlloc {
+            alloc: AllocationId,
+            workload: WorkloadId,
+            category: Category,
+            pids: BTreeSet<u32>,
+        } = "vm-alloc",
+        /// Queue `count` failures for `kill_scope`.
+        FaultVmHostKillScopeFailure { count: u32 } = "fault-vm-host-kill-scope-failure",
+        /// Queue `count` failures for `discard_artifacts`.
+        FaultVmHostDiscardArtifactsFailure { count: u32 } = "fault-vm-host-discard-artifacts-failure",
+        /// Queue `count` failures for `observe`.
+        FaultVmHostObserveFailure { count: u32 } = "fault-vm-host-observe-failure",
+        /// The fault phase ends.
+        Heal {} = "heal",
     }
 }
 
@@ -169,6 +188,45 @@ fn plan_vm(seed: RootSeed) -> VmPlan {
             }
         })
         .collect();
+    let first_alloc_ms = rows.iter().map(crate::schedule::Row::at_ms).min().unwrap_or(0);
+    let mut faults = seed.stream(invariant, StreamKind::Faults);
+    for chosen in draw_swarm(&mut faults, &DECLARED, FAULT_ROWS_MAX) {
+        match chosen.class {
+            FaultClass::VmHostFault => {
+                for _ in 0..chosen.rows {
+                    let at_ms = schedule.gen_range(first_alloc_ms..FAULT_PHASE_MS);
+                    let count = faults.gen_range(1..=MAX_QUEUED_FAILURES);
+                    rows.push(match faults.gen_range(0..3) {
+                        0 => VmRow::FaultVmHostKillScopeFailure { at_ms, count },
+                        1 => VmRow::FaultVmHostDiscardArtifactsFailure { at_ms, count },
+                        _ => VmRow::FaultVmHostObserveFailure { at_ms, count },
+                    });
+                }
+            }
+            FaultClass::GossipPartition
+            | FaultClass::GossipLoss
+            | FaultClass::GossipReorder
+            | FaultClass::GossipStall
+            | FaultClass::ObservationWriteFailure
+            | FaultClass::ObservationReadFailure
+            | FaultClass::ClockWallStepBack
+            | FaultClass::DriverStopFailure
+            | FaultClass::DriverStartRejection
+            | FaultClass::DriverExit
+            | FaultClass::VmmFault
+            | FaultClass::JournalFsyncFailure
+            | FaultClass::ViewStoreFsyncFailure
+            | FaultClass::DataplaneUpdateFailure
+            | FaultClass::VolumeBackingFault
+            | FaultClass::GatewayFault => {
+                unreachable!(
+                    "{} does not declare {}",
+                    "vm-reclamation-converges",
+                    chosen.class.as_str()
+                )
+            }
+        }
+    }
     rows.push(VmRow::Heal { at_ms: FAULT_PHASE_MS });
     TimelineFile::planned(invariant, seed, draws, rows)
 }
@@ -191,6 +249,25 @@ struct VmWorld {
     categories: BTreeMap<AllocationId, Category>,
     sweeps: u64,
     last_sweep_actions: Option<usize>,
+    /// Scripted failures not yet observed, per call: an error with none outstanding is a defect.
+    outstanding: Outstanding,
+}
+
+/// Failures scripted on the host and not yet seen by a call.
+#[derive(Default)]
+struct Outstanding {
+    kill_scope: u32,
+    discard_artifacts: u32,
+    observe: u32,
+}
+
+/// Consume one outstanding scripted failure; `false` when none was scripted.
+const fn consume(outstanding: &mut u32) -> bool {
+    if *outstanding == 0 {
+        return false;
+    }
+    *outstanding -= 1;
+    true
 }
 
 impl VmWorld {
@@ -204,6 +281,7 @@ impl VmWorld {
             categories: BTreeMap::new(),
             sweeps: 0,
             last_sweep_actions: None,
+            outstanding: Outstanding::default(),
         }
     }
 
@@ -219,11 +297,20 @@ impl VmWorld {
     /// One sweep: observe the host, plan, apply each action and record the observed results.
     async fn sweep(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         settle().await;
-        let host = self
-            .host
-            .observe()
-            .await
-            .map_err(|error| violation(format!("observe failed: {error}")))?;
+        let host = match self.host.observe().await {
+            Ok(host) => host,
+            Err(error) if consume(&mut self.outstanding.observe) => {
+                let ordinal = self.sweeps;
+                self.sweeps += 1;
+                self.last_sweep_actions = None;
+                trace.scenario("sweep", format!("n={ordinal} observe=err({})", error.kind()));
+                settle().await;
+                return Ok(());
+            }
+            Err(error) => {
+                return Err(violation(format!("observe failed with no fault armed: {error}")));
+            }
+        };
         let actual = VmReclamationState {
             allocations: BTreeMap::new(),
             host,
@@ -256,7 +343,9 @@ impl VmWorld {
                     result_text(&discarded)
                 ),
             );
-            if killed.is_err() || discarded.is_err() {
+            let unexplained = (killed.is_err() && !consume(&mut self.outstanding.kill_scope))
+                || (discarded.is_err() && !consume(&mut self.outstanding.discard_artifacts));
+            if unexplained {
                 return Err(violation(format!(
                     "sweep {ordinal}: reclaiming {alloc_id} failed with no fault armed: \
                      kill-scope={killed:?} discard-artifacts={discarded:?}"
@@ -277,10 +366,30 @@ impl TimelineWorld for VmWorld {
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
     fn op(row: &VmRow) -> &'static str {
+        row.op()
+    }
+
+    fn fault_class(row: &VmRow) -> Option<FaultClass> {
         match row {
-            VmRow::VmAlloc { .. } => "vm-alloc",
-            VmRow::Heal { .. } => "heal",
+            VmRow::FaultVmHostKillScopeFailure { .. }
+            | VmRow::FaultVmHostDiscardArtifactsFailure { .. }
+            | VmRow::FaultVmHostObserveFailure { .. } => Some(FaultClass::VmHostFault),
+            VmRow::VmAlloc { .. } | VmRow::Heal { .. } => None,
         }
+    }
+
+    /// `vm-host-fault` clears through `clear_scripted_failures`: the three queues empty and the
+    /// sweep calls behave as before the scripting.
+    async fn heal(
+        &mut self,
+        remaining: &[FaultClass],
+        _trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        if remaining.contains(&FaultClass::VmHostFault) {
+            self.host.clear_scripted_failures();
+            self.outstanding = Outstanding::default();
+        }
+        Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -295,8 +404,33 @@ impl TimelineWorld for VmWorld {
     }
 
     async fn apply(&mut self, row: &VmRow, trace: &mut Trace) -> Result<(), Violation> {
-        let VmRow::VmAlloc { alloc, workload, category, pids, .. } = row else {
-            return Ok(());
+        let (alloc, workload, category, pids) = match row {
+            VmRow::VmAlloc { alloc, workload, category, pids, .. } => {
+                (alloc, workload, category, pids)
+            }
+            VmRow::FaultVmHostKillScopeFailure { count, .. } => {
+                for _ in 0..*count {
+                    self.host.script_kill_scope_failure(std::io::ErrorKind::PermissionDenied);
+                }
+                self.outstanding.kill_scope += count;
+                return Ok(());
+            }
+            VmRow::FaultVmHostDiscardArtifactsFailure { count, .. } => {
+                for _ in 0..*count {
+                    self.host
+                        .script_discard_artifacts_failure(std::io::ErrorKind::PermissionDenied);
+                }
+                self.outstanding.discard_artifacts += count;
+                return Ok(());
+            }
+            VmRow::FaultVmHostObserveFailure { count, .. } => {
+                for _ in 0..*count {
+                    self.host.script_observe_failure(std::io::ErrorKind::PermissionDenied);
+                }
+                self.outstanding.observe += count;
+                return Ok(());
+            }
+            VmRow::Heal { .. } => return Ok(()),
         };
         match category {
             Category::Terminal => {
