@@ -494,7 +494,7 @@ check_neighbour after-refused-delete
 cap D1-snapshot-before snapshot_body
 cap D2-delete-detach odt 60 workload delete --volumes --detach retire-volume
 D2_RC="$(cat "$RUN_DIR/D2-delete-detach.exit")"
-# Nothing between the acceptance and the stop: the delete has not had time to finish.
+# Nothing between the acceptance and the stop. This does not guarantee the delete is unfinished: the erase can complete during serve's shutdown drain (attempt 4 did).
 stop_serve D3-serve-1-stop
 SERVE_UP=0
 D3_EXITED="$(cat "$RUN_DIR/D3-serve-1-stop.exited" 2>/dev/null || true)"
