@@ -2875,7 +2875,6 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     main = "wd_conf",
     seed = "1"
 )]
-#[should_panic(expected = "State invariant failed")]
 fn quint_wd_randomized() -> impl Driver {
     WdDriver::for_run("randomized")
 }
