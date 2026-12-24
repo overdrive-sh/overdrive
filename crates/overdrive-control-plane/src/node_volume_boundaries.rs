@@ -372,11 +372,11 @@ mod loop_shutdown {
     use tokio::task::JoinHandle;
     use tokio_util::sync::CancellationToken;
 
+    use crate::AppState;
     use crate::api::SubmitWorkloadRequest;
     use crate::convergence_scheduler::ConvergenceScheduler;
     use crate::handlers::submit_workload;
     use crate::reconciler_runtime::ReconcilerRuntime;
-    use crate::{AppState, spawn_convergence_loop};
 
     const CADENCE: Duration = Duration::from_millis(100);
     const POLLS: u32 = 1_000;
@@ -465,12 +465,15 @@ mod loop_shutdown {
         }
 
         fn spawn_loop(&self) -> JoinHandle<()> {
-            spawn_convergence_loop(ConvergenceScheduler::new(
-                self.state.clone(),
-                Arc::clone(&self.clock) as Arc<dyn Clock>,
-                CADENCE,
-                self.shutdown.clone(),
-            ))
+            tokio::spawn(
+                ConvergenceScheduler::new(
+                    self.state.clone(),
+                    Arc::clone(&self.clock) as Arc<dyn Clock>,
+                    CADENCE,
+                    self.shutdown.clone(),
+                )
+                .run(),
+            )
         }
 
         /// The operator declares a Service through the real handler; it enqueues the workload's

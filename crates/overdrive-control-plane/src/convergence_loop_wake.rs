@@ -47,9 +47,9 @@ use overdrive_store_local::LocalIntentStore;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::layer::SubscriberExt as _;
 
+use crate::AppState;
 use crate::convergence_scheduler::ConvergenceScheduler;
 use crate::reconciler_runtime::ReconcilerRuntime;
-use crate::{AppState, spawn_convergence_loop};
 
 use overdrive_testing::placement;
 
@@ -114,12 +114,15 @@ async fn parked_loop() -> Loop {
         false,
     );
     let shutdown = CancellationToken::new();
-    let _task = spawn_convergence_loop(ConvergenceScheduler::new(
-        state.clone(),
-        Arc::clone(&clock) as Arc<dyn Clock>,
-        CADENCE,
-        shutdown.clone(),
-    ));
+    let _task = tokio::spawn(
+        ConvergenceScheduler::new(
+            state.clone(),
+            Arc::clone(&clock) as Arc<dyn Clock>,
+            CADENCE,
+            shutdown.clone(),
+        )
+        .run(),
+    );
     settle().await;
     Loop { state, clock, shutdown, _tmp: tmp }
 }

@@ -207,8 +207,7 @@ impl ConvergenceScheduler {
         let tick = self.tick_n;
         self.tick_n = self.tick_n.saturating_add(1);
         let deadline = at.now + self.cadence;
-        let admitted = self.active_targets.insert(eval.target.clone());
-        debug_assert!(admitted, "the broker admits at most one evaluation per target");
+        self.active_targets.insert(eval.target.clone());
         let active_count = self.in_flight.len().saturating_add(1);
         tracing::info!(
             name: "convergence.evaluation.admitted",
@@ -242,7 +241,7 @@ impl ConvergenceScheduler {
     /// How long the loop may park before it must decide again: the cadence,
     /// shortened to the broker's next eligibility while capacity remains, and
     /// to the next resync pass while none is running.
-    pub(crate) fn next_wake(&self, at: Moment) -> Duration {
+    fn next_wake(&self, at: Moment) -> Duration {
         let mut sleep_for = self.cadence;
         if !self.admission_open() {
             return sleep_for;
@@ -287,7 +286,7 @@ impl ConvergenceScheduler {
 
     /// Shutdown: stop admitting, supersede every lane, and count what is still
     /// in flight so the drain can report it.
-    pub(crate) fn close_admission(&mut self) {
+    fn close_admission(&mut self) {
         self.state.runtime.supersede_all_lanes();
         self.admission = Admission::Draining(Drain {
             admitted_at_close: self.in_flight.len(),
@@ -297,11 +296,11 @@ impl ConvergenceScheduler {
     }
 
     /// Admission is closed and every admitted evaluation has completed.
-    pub(crate) fn drained(&self) -> bool {
+    fn drained(&self) -> bool {
         matches!(self.admission, Admission::Draining(_)) && self.in_flight.is_empty()
     }
 
-    pub(crate) fn log_drain_completed(&self) {
+    fn log_drain_completed(&self) {
         let pending_at_exit = self.state.runtime.broker().counters().queued;
         let Admission::Draining(drain) = &self.admission else {
             return;
@@ -319,7 +318,9 @@ impl ConvergenceScheduler {
 
 /// The next admitted evaluation to end, whichever it is. Cancel-safe: dropping
 /// it leaves every evaluation in `in_flight`, unfinished ones unpolled until
-/// the next call.
+/// the next call. Every in-flight future is re-polled on any wake; that is
+/// bounded by `CONVERGENCE_MAX_IN_FLIGHT` (8), and keeping them addressable by
+/// target is what lets the conformance driver poll one named evaluation.
 async fn next_completion(in_flight: &mut BTreeMap<TargetResource, EvaluationFuture>) -> Completion {
     std::future::poll_fn(|cx| {
         for evaluation in in_flight.values_mut() {

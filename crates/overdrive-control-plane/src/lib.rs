@@ -1044,7 +1044,7 @@ impl ConvergenceStage {
     fn start(self) -> Self {
         match self {
             Self::Unstarted(scheduler) => {
-                Self::Running(spawn_convergence_loop((*scheduler).into_inner()))
+                Self::Running(tokio::spawn((*scheduler).into_inner().run()))
             }
             running @ Self::Running(_) => running,
         }
@@ -5388,20 +5388,6 @@ async fn boot_server(
         read_ports,
     })
 }
-
-// ---------------------------------------------------------------------------
-// [convergence-loop-region-start] — the broker-driven convergence loop. The
-// scheduling state and decisions live in `convergence_scheduler`; this is the
-// one place a scheduler becomes a running task.
-// ---------------------------------------------------------------------------
-
-/// Run the convergence scheduler as the production task (see
-/// [`ConvergenceScheduler::run`]).
-fn spawn_convergence_loop(scheduler: ConvergenceScheduler) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(scheduler.run())
-}
-
-// [convergence-loop-region-end]
 
 // ---------------------------------------------------------------------------
 // [interest-router-region-start] — ADR-0084 §5, Piece B: the declarative
