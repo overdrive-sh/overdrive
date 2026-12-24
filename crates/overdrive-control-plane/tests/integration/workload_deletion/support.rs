@@ -585,6 +585,15 @@ pub struct NodeOptions {
     pub gateway_octet: Option<u8>,
 }
 
+/// What one observation of a deleting workload shows.
+#[derive(Debug, Clone, Copy)]
+pub struct DeletionObservation {
+    /// The head is `Deleted` (read after describe).
+    pub head: bool,
+    /// Describe reads the workload deleted.
+    pub describe: bool,
+}
+
 impl Node {
     /// Boot over `dir`'s data and operator-config directories with a fresh
     /// `SimDataplane`.
@@ -1207,27 +1216,41 @@ impl Node {
         Some(envelope.into_latest().expect("the head envelope projects to its latest payload"))
     }
 
-    /// Whether `id` reads deleted through describe at this observation, asserting that
-    /// describe is never ahead of the head.
+    /// Whether `id`'s head is `Deleted` and whether describe reads it deleted, at one
+    /// observation, asserting that the two agree.
     ///
-    /// Describe is read first and the head second: completion can land between the two reads,
-    /// so a describe that reads deleted must find the head already `Deleted` (a head only
-    /// moves forward), while the converse is a harmless race and is not asserted. A
-    /// persistent disagreement is caught by the caller's wait for the workload to read deleted.
+    /// The head is read before and after describe. A head only moves forward, so a head
+    /// that is `Deleted` at the first read must still be `Deleted` when describe is read
+    /// (describe must read deleted), and a describe that reads deleted must find the head
+    /// `Deleted` at the second read. Neither assertion can fail from completion landing
+    /// between the reads. The returned `head` is the second read: every state a deleted
+    /// head implies holds from then on.
     ///
     /// # Panics
     ///
-    /// When describe reads deleted while the head is not `Deleted`.
-    pub async fn describe_reads_deleted_not_ahead_of_head(&self, id: &str, context: &str) -> bool {
-        let reads_deleted = self.lifecycle_state(id).await.as_deref() == Some("deleted");
-        let head_deleted = self.head(id).await.is_some_and(|head| {
-            matches!(head.phase, overdrive_core::aggregate::lineage::LifecyclePhase::Deleted { .. })
-        });
+    /// When the head is `Deleted` but describe does not read deleted, or describe reads
+    /// deleted while the head is not `Deleted`.
+    pub async fn observe_deletion(&self, id: &str, context: &str) -> DeletionObservation {
+        let head_deleted = || async {
+            self.head(id).await.is_some_and(|head| {
+                matches!(
+                    head.phase,
+                    overdrive_core::aggregate::lineage::LifecyclePhase::Deleted { .. }
+                )
+            })
+        };
+        let head_first = head_deleted().await;
+        let describe = self.lifecycle_state(id).await.as_deref() == Some("deleted");
+        let head = head_deleted().await;
         assert!(
-            head_deleted || !reads_deleted,
+            describe || !head_first,
+            "the head of {id} is Deleted but describe does not read it deleted ({context})"
+        );
+        assert!(
+            head || !describe,
             "describe reads {id} deleted while its head is not Deleted ({context})"
         );
-        reads_deleted
+        DeletionObservation { head, describe }
     }
 
     /// The decoded revision rows of `id` as `(key hash hex, revision)`, in

@@ -166,7 +166,7 @@ async fn tick_until_deleted_honestly(node: &Node, id: &str, context: &str) {
 /// workload that reads deleted holds no volume and no allocation. Answers whether
 /// the workload read deleted at this observation.
 async fn check_volume_honest_state(node: &Node, id: &str, context: &str) -> bool {
-    let reads_deleted = node.describe_reads_deleted_not_ahead_of_head(id, context).await;
+    let reads_deleted = node.observe_deletion(id, context).await.head;
     if pool(node).reclaim_calls(id) > 0 {
         assert!(
             nothing_live(node, id).await,

@@ -35,7 +35,7 @@
 //! `GuestNetworkProvisioner` whose `provision` and `teardown` the driver holds
 //! and returns at `Launch` and `Release` — the step boundaries the model has
 //! inside one dispatch, so the dispatch's own order is what is compared.
-//! Neither `spawn_convergence_loop` nor `spawn_interest_router` runs: every
+//! Neither `ConvergenceScheduler::run` nor `spawn_interest_router` runs: every
 //! tick is a driver step.
 //!
 //! **What survives a `serve` crash.** One node: one `SimVmm` (its processes

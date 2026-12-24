@@ -30,10 +30,10 @@
 //! | `EvaluateWorkload(vipFail)` | `admit_ready`, then the `WorkloadLifecycle` evaluation of the workload's target is polled to its end, or to the point where it holds the target for a dispatch that returns later: the placement before its `Pending` row write (`GatedObs`), the reclaim call after `Begun` (`SimVolumeBacking::step_reclaim`). The injected clock first passes the teardown pacing's longest wait (A-PACE). `vipFail` arms `ScriptedStore::fail_deletes`, the failing allocator write at the intent-store port |
 //! | `WlPlaceWrite` | the parked row write is released and the placing evaluation polled until the row reads `Pending` and the launch is held before its first effect (the driver's stand-in for the lane's wait); when a delete, stop or restart raised the lane's supersession during the dispatch, the held launch is let go and the evaluation polled until it returns |
 //! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the placing evaluation polled while the `VmDriver`'s `start` is released past its first effect / its parked `Vmm::create` is released and the VMM's claim taken / the guest's READY through `SimBeaconIo`, until the dispatch returns and the evaluation completes |
-//! | `LaunchDeadline(a)` | a launch at the guest-boot wait (VMM spawned, no supersession) reaches `VM_BOOT_DEADLINE`: the injected clock advances while the placing evaluation is polled, until the launch fails, its row reads `Terminated` or `Failed` and the evaluation returns; not enabled while the create is still held |
+//! | `LaunchDeadline(a)` | a launch at the guest-boot wait (VMM spawned, no supersession) reaches `VM_BOOT_DEADLINE`: the injected clock advances (the only step that passes injected time while an evaluation is polled) while the placing evaluation is polled, until the launch fails, its row reads `Terminated` or `Failed` and the evaluation returns; not enabled while the create is still held |
 //! | `EvaluateService` / `EvaluateHydrator` | `admit_ready`, then the `ServiceLifecycle` evaluation of `workload/<id>` / the `ServiceMapHydrator` evaluation of `service/<id>` polled to its end |
-//! | `ReclaimClaim` .. `ReclaimRemove`, `LvKill` | the reclaim call the evaluation dispatched through the pool: each step checks its guard in production first (a guard production does not show is `not enabled`, never a silent pass). The Sim's step gate (`SimVolumeBacking::step_reclaim`, user-approved test support, 2026-12-07) parks the one `reclaim` call after each phase; each reclaim step releases exactly one phase (`release_reclaim_phase`) and polls the evaluation holding the target until the park after the next phase (`ReclaimClaim` → `Claimed`, `ReclaimZero` → `Zeroed`, `ReclaimRelease` → `Released`), then checks the claim the spec names; `ReclaimHeld` releases from `Begun` and the call ends `Err(Held)`; `ReclaimRemove` releases from `Released` and polls until the report reads absent; `LvKill` arms `SimVolumeBacking::fail_next_command` and releases from `Released`, so the removal fails and the volume is left present and inactive. `ReclaimHeld`, `ReclaimRemove` and `LvKill` end the call, so the evaluation returns |
-//! | `GuestWrite` | no owner port (a guest fact, model-only variable `dirty`); the handler checks the action guard against the claim arbiter and fails `not enabled: GuestWrite` when the claim is not held, so the step is never a silent pass |
+//! | `ReclaimClaim` .. `ReclaimRemove`, `LvKill` | the reclaim call the evaluation dispatched through the pool: each step checks its guard in production first (a guard production does not show is `not enabled`, never a silent pass). The Sim's step gate (`SimVolumeBacking::step_reclaim`, test support) parks the one `reclaim` call after each phase; each reclaim step releases exactly one phase (`release_reclaim_phase`) and polls the evaluation holding the target until the park after the next phase (`ReclaimClaim` → `Claimed`, `ReclaimZero` → `Zeroed`, `ReclaimRelease` → `Released`), then checks the claim the spec names; `ReclaimHeld` releases from `Begun` and the call ends `Err(Held)`; `ReclaimRemove` releases from `Released` and polls until the report reads absent; `LvKill` arms `SimVolumeBacking::fail_next_command` and releases from `Released`, so the removal fails and the volume is left present and inactive. `ReclaimHeld`, `ReclaimRemove` and `LvKill` end the call, so the evaluation returns |
+//! | `GuestWrite` | no owner call: a guest's write reaches the volume through the VMM's block device, a path no Overdrive port carries, and the only variable it moves (`dirty`) is model-only. The handler checks the action guard against the claim arbiter and fails `not enabled: GuestWrite` when the claim is not held; the projection compared after the step shows that no compared variable moved |
 //! | `Drain` | `SimVolumeBacking::drain` |
 //! | `CpCrash` / `Boot` | `ServerHandle::kill_for_test` (its VMMs survive as strays; the scheduler and every admitted evaluation are dropped with the process) / a new `serve` process over the same node, whose boot step reclaims them, then the new scheduler's boot resync pass |
 //!
@@ -48,14 +48,25 @@
 //! step that ends the dispatch polls it to completion and hands it to `record_completion`. The
 //! scheduler reports each admission as its own `convergence.evaluation.admitted` event; the
 //! driver reads the `(reconciler, target)` pair from it (`AdmissionLog`), because the futures
-//! are keyed by target and several reconcilers share `workload/<id>`. When the broker admits
-//! another reconciler's evaluation of the target ahead of the named one (oldest first), the
-//! driver runs it to its end as the production loop does and admits again; the step fails when
-//! that evaluation moved a compared variable or holds the target for a dispatch, because the
-//! spec has no step for it. When nothing of the target is queued, the spec's level-triggered
-//! enabledness is the resync pass: the injected clock passes the pass period and the scheduler
-//! starts its pass (`start_pass_if_due`). A named evaluation that is still not admitted fails the
-//! step: the spec's `canEvaluate` / `canServiceEval` are what disable it.
+//! are keyed by target and several reconcilers share `workload/<id>`.
+//!
+//! When the broker admits another reconciler's evaluation of the named one's target ahead of
+//! it (oldest entry first), the driver runs it to its end as the production loop does and admits
+//! again; the step fails when that evaluation moved a compared variable or holds the target for
+//! a dispatch, because the spec has no step for it. When nothing of the target is queued, the
+//! spec's level-triggered enabledness is the resync pass: the injected clock passes the pace and
+//! the scheduler starts its pass (`start_pass_if_due`), and not while a workload evaluation holds
+//! the target (the clock must not cross a modelled deadline). A named evaluation that is still not
+//! admitted fails the step: the spec's `canEvaluate` / `canServiceEval` are what disable it.
+//! The spec's queue variables (`due`, `sq`, `sOld`) are not read: the order in which production
+//! admits the entries is not yet compared with the spec's (red-classification, "Open: admission
+//! order").
+//!
+//! Injected time passes only where the spec action implies it: before an `EvaluateWorkload`
+//! (the teardown pacing, `PACE`), in the resync-pass fallback above, and in `LaunchDeadline`.
+//! Polling an evaluation to a step's point pumps the runtime in real time and never ticks the
+//! injected clock, so a launch at its boot wait cannot reach `VM_BOOT_DEADLINE` outside a
+//! `LaunchDeadline` step.
 //!
 //! Projection (feature delta § "Formal protocol model", the variable-to-accessor table). Every
 //! non-model-only variable is read through its pinned accessor, from the instances the
@@ -76,20 +87,14 @@
 //! | `prog` | `ProgrammedServiceView::programmed_fingerprint`; `SimDataplane` is the named arbiter (`programmed_service_view_equivalence.rs`) |
 //!
 //! `alive`, `dirty`, `leaked`, `stray`, `redeploy`, `cbase`, `creates`, `lp`, `hp`, `hpArg`, `hv`,
-//! `supDue`, `nxt`, `down`, `faults`, `place`, `due`, `rph` and `conf_step` are model-only and not
-//! projected. While `serve` is down its in-memory `F` and listener facts do not exist, so the two
+//! `supDue`, `nxt`, `down`, `faults`, `place`, `due`, `sq`, `sOld`, `rph` and `conf_step` are
+//! model-only and not projected. While `serve` is down its in-memory `F` and listener facts do not exist, so the two
 //! variables project absent (the spec's `CpCrash`).
-//!
-//! Residual dependency (DELIVER): the VIP, listener-fact and `F` reads are the `AppState`
-//! instances the hydration bundle is built from today; `HydrationContext`'s `FrontendAddrView`
-//! and `VolumeFacts` fields do not exist until DELIVER, which must pass the same `AppState`
-//! `frontend_addr_allocator` and the pool composed from `BootAdapters.volume_pool`, never a
-//! second instance.
 //!
 //! The spec splits each `Reclaim*` call into steps; the production `reclaim` is one call with no
 //! gate between its phases. `SimVolumeBacking`'s step gate (test support only; no port method and
 //! no production type carries it) parks the call after each phase, so each spec step advances
-//! exactly one phase and is compared with the spec (feature delta, gap G-6). The zero pass itself
+//! exactly one phase and is compared with the spec. The zero pass itself
 //! stays model-only: no port shows a block read back (Tier 3 does).
 //!
 //! Lane: `integration-tests` (it spawns the `quint` CLI through quint-connect).
@@ -226,7 +231,7 @@ const TICK: Duration = Duration::from_millis(100);
 /// deadline has passed and the planner emits every paced action it plans (A-PACE).
 const PACE: Duration = Duration::from_secs(61);
 /// Real 1 ms pauses the driver lets the runtime's own tasks run for, between polls of an
-/// evaluation, before the injected clock passes one tick (waits on a timer of the node's clock).
+/// evaluation, before the injected clock passes one tick in a `LaunchDeadline` step.
 const PUMPS_PER_TICK: usize = 5;
 /// How long a step may take to settle (real time; owners read `SimClock`).
 const SETTLE_BOUND: Duration = Duration::from_secs(10);
@@ -1118,27 +1123,25 @@ impl WdDriver {
 
     // ----- the accessors the projection reads --------------------------------------------
 
-    /// The intent store while up; a fresh handle over the node's file while `serve` is down (the
-    /// held handles are released when the process is killed, so the reopen cannot collide).
-    fn read_intent<T>(
-        &self,
-        _action: &'static str,
-        read: impl FnOnce(Arc<dyn IntentStore>) -> T,
-    ) -> Res<T> {
+    /// Reads through the intent handle the driver holds for the process's current state: the
+    /// running process's store while up, the fresh read handle `crash_process` opens over the
+    /// node's file while `serve` is down (the dead process released its handles, so the reopen
+    /// cannot collide).
+    fn read_intent<T>(&self, read: impl FnOnce(Arc<dyn IntentStore>) -> T) -> T {
         let store = Arc::clone(self.intent.lock().store());
-        Ok(read(store))
+        read(store)
     }
 
-    fn get_key(&self, action: &'static str, key: &[u8]) -> Res<Option<Bytes>> {
+    fn get_key(&self, key: &[u8]) -> Res<Option<Bytes>> {
         let key = key.to_vec();
-        self.read_intent(action, |store| self.rt.block_on(async move { store.get(&key).await }))?
+        self.read_intent(|store| self.rt.block_on(async move { store.get(&key).await }))
             .map_err(|error| production(format!("intent get: {error}")))
     }
 
     /// The head, read through `IntentStore::get(IntentKey::for_workload_head)`.
-    fn head(&self, action: &'static str) -> Res<Option<WorkloadHead>> {
+    fn head(&self) -> Res<Option<WorkloadHead>> {
         let key = IntentKey::for_workload_head(&workload_id());
-        let Some(bytes) = self.get_key(action, key.as_bytes())? else { return Ok(None) };
+        let Some(bytes) = self.get_key(key.as_bytes())? else { return Ok(None) };
         let envelope = rkyv::from_bytes::<WorkloadHeadEnvelope, rkyv::rancor::Error>(&bytes)
             .map_err(|error| production(format!("the head does not decode: {error}")))?;
         let head = envelope
@@ -1147,7 +1150,7 @@ impl WdDriver {
         Ok(Some(head))
     }
 
-    fn rows(&self, _action: &'static str) -> Res<Vec<AllocStatusRow>> {
+    fn rows(&self) -> Res<Vec<AllocStatusRow>> {
         let obs = Arc::clone(&*self.obs.lock());
         self.rt
             .block_on(async move { obs.alloc_status_rows().await })
@@ -1156,7 +1159,7 @@ impl WdDriver {
 
     fn state_of(&self, a: i64) -> Option<AllocState> {
         let alloc = self.alloc_id(a)?;
-        self.rows("rows").ok()?.into_iter().find(|row| row.alloc_id == alloc).map(|row| row.state)
+        self.rows().ok()?.into_iter().find(|row| row.alloc_id == alloc).map(|row| row.state)
     }
 
     fn alloc_id(&self, a: i64) -> Option<AllocationId> {
@@ -1193,9 +1196,9 @@ impl WdDriver {
     }
 
     /// One revision of the workload's lineage, through `IntentStore::get`.
-    fn revision(&self, action: &'static str, hash: &ContentHash) -> Res<WorkloadRevision> {
+    fn revision(&self, hash: &ContentHash) -> Res<WorkloadRevision> {
         let key = IntentKey::for_workload_revision(&workload_id(), hash);
-        let bytes = self.get_key(action, key.as_bytes())?.ok_or_else(|| {
+        let bytes = self.get_key(key.as_bytes())?.ok_or_else(|| {
             production(format!("the head names revision {hash}, which is absent"))
         })?;
         rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&bytes)
@@ -1206,11 +1209,11 @@ impl WdDriver {
 
     /// The `spec_digest` of the declared revision the head names (the VIP's key), from the
     /// revision the head names or, for a deletion, the Declared revision it names.
-    fn declared_digest(&self, action: &'static str, head: &WorkloadHead) -> Res<ContentHash> {
-        let intent = match self.revision(action, &head.revision)?.body {
+    fn declared_digest(&self, head: &WorkloadHead) -> Res<ContentHash> {
+        let intent = match self.revision(&head.revision)?.body {
             WorkloadRevisionBody::Declared { intent } => intent,
             WorkloadRevisionBody::DeletionRequested { declared, .. } => {
-                match self.revision(action, &declared)?.body {
+                match self.revision(&declared)?.body {
                     WorkloadRevisionBody::Declared { intent } => intent,
                     WorkloadRevisionBody::DeletionRequested { .. } => {
                         return Err(production("a deletion revision names a deletion revision"));
@@ -1296,7 +1299,7 @@ impl WdDriver {
         let (vip, facts, backends, prog) = match head {
             None => (false, self.facts_through_port()?, false, false),
             Some(head) => {
-                let digest = self.declared_digest("project", head)?;
+                let digest = self.declared_digest(head)?;
                 match self.assigned_vip("project", &digest)? {
                     None => (false, self.facts_through_port()?, false, false),
                     Some(vip) => (
@@ -1312,9 +1315,9 @@ impl WdDriver {
     }
 
     /// The allocation ids production minted that the model has not labelled yet.
-    fn fresh_allocs(&self, action: &'static str) -> Res<Vec<AllocationId>> {
+    fn fresh_allocs(&self) -> Res<Vec<AllocationId>> {
         Ok(self
-            .rows(action)?
+            .rows()?
             .into_iter()
             .map(|row| row.alloc_id)
             .filter(|id| !self.alloc_of.contains_key(id))
@@ -1618,7 +1621,7 @@ impl WdDriver {
     fn create_read(&mut self, sp: i64) -> Res {
         let root = self.node("CreateRead")?.root().display().to_string();
         let body = declaration(sp, &root);
-        let head = self.head("CreateRead")?;
+        let head = self.head()?;
         self.pre_create = Some(self.addresses(head.as_ref())?);
         self.spec = sp;
         self.read_op("CreateRead", K_CR, move |client, base| {
@@ -1701,7 +1704,7 @@ impl WdDriver {
         // mid-create stays `Pending` until `VmmSpawn`, so the step ends when no other allocation
         // is left `Pending`. A placement still before its row write (`place`) stays parked.
         let Some(target) = self.started_workload_evaluation() else { return Ok(()) };
-        let launching = self.rows(action)?.iter().any(|row| row.state == AllocState::Pending);
+        let launching = self.rows()?.iter().any(|row| row.state == AllocState::Pending);
         if !launching || self.place.is_parked() {
             return Ok(());
         }
@@ -1710,7 +1713,7 @@ impl WdDriver {
             &target,
             "an in-flight launch before its create ends or is mid-create (no other allocation is left Pending)",
             |driver, done| {
-                driver.rows(action).is_ok_and(|rows| {
+                driver.rows().is_ok_and(|rows| {
                     let mid_create = driver.superseded.lock();
                     let mid_create_pending = |row: &AllocStatusRow| {
                         row.state == AllocState::Pending
@@ -1767,11 +1770,11 @@ impl WdDriver {
             "WlPlaceWrite",
             &target,
             "the dispatch writes the allocation's row",
-            |driver, _| driver.fresh_allocs("WlPlaceWrite").is_ok_and(|fresh| !fresh.is_empty()),
+            |driver, _| driver.fresh_allocs().is_ok_and(|fresh| !fresh.is_empty()),
         );
         self.place.set(false);
         written?;
-        let mut fresh = self.fresh_allocs("WlPlaceWrite")?;
+        let mut fresh = self.fresh_allocs()?;
         if fresh.len() != 1 {
             return Err(StepError::NoPreImage(format!(
                 "placement minted {} allocations in one step",
@@ -1895,7 +1898,7 @@ impl WdDriver {
                 format!("{a}'s launch is not at its guest-boot wait"),
             ));
         }
-        self.drive_workload_evaluation(
+        self.drive_through_deadline(
             "LaunchDeadline",
             "the launch's deadline ends its row",
             |driver, done| done && driver.row_is(a, &[AllocState::Terminated, AllocState::Failed]),
@@ -2046,12 +2049,26 @@ impl WdDriver {
     }
 
     /// Polls the evaluation of `target` until `cond(driver, returned)` holds, letting the runtime's
-    /// own tasks run between polls and the injected clock pass while nothing moves.
+    /// own tasks run between polls. The injected clock does not move: the step's spec action
+    /// passes no time (see `drive_through_deadline` for the one that does).
     fn drive(
         &self,
         action: &'static str,
         target: &str,
         what: &str,
+        cond: impl FnMut(&Self, bool) -> bool,
+    ) -> Res {
+        self.drive_clocked(action, target, what, false, cond)
+    }
+
+    /// [`Self::drive`] with the injected clock passing one tick per `PUMPS_PER_TICK` pumps: only
+    /// the step whose spec action is the passing of time (`LaunchDeadline`) uses it.
+    fn drive_clocked(
+        &self,
+        action: &'static str,
+        target: &str,
+        what: &str,
+        time_passes: bool,
         mut cond: impl FnMut(&Self, bool) -> bool,
     ) -> Res {
         let deadline = std::time::Instant::now() + DRIVE_BOUND;
@@ -2067,10 +2084,24 @@ impl WdDriver {
             }
             self.pump();
             idle += 1;
-            if idle.is_multiple_of(PUMPS_PER_TICK) {
+            if time_passes && idle.is_multiple_of(PUMPS_PER_TICK) {
                 self.node(action)?.clock.tick(TICK);
             }
         }
+    }
+
+    /// `LaunchDeadline`: the workload evaluation holding the target, polled while the injected
+    /// clock passes until `cond` holds.
+    fn drive_through_deadline(
+        &self,
+        action: &'static str,
+        what: &str,
+        cond: impl FnMut(&Self, bool) -> bool,
+    ) -> Res {
+        let target = self.started_workload_evaluation().ok_or_else(|| {
+            not_enabled(action, "no workload evaluation is holding the target for a dispatch")
+        })?;
+        self.drive_clocked(action, &target, what, true, cond)
     }
 
     /// [`Self::drive`] on the `WorkloadLifecycle` evaluation holding the target.
@@ -2086,19 +2117,31 @@ impl WdDriver {
         self.drive(action, &target, what, cond)
     }
 
+    /// The target of the evaluation `reconciler` names: `workload/<id>` is shared by the
+    /// workload, service and svid lifecycle reconcilers (A-SERIAL); the hydrator's is
+    /// `service/<id>`.
+    fn target_of(reconciler: &str) -> String {
+        if reconciler == SERVICE_MAP_HYDRATOR {
+            format!("service/{WORKLOAD}")
+        } else {
+            format!("workload/{WORKLOAD}")
+        }
+    }
+
     /// The evaluation `reconciler` names: the one already admitted, else the one `admit_ready`
     /// admits now. The broker admits one evaluation per target, oldest first, and `workload/<id>`
     /// is shared by the workload, service and svid lifecycle reconcilers (A-SERIAL), so the
     /// evaluation admitted first may not be the named one. The production loop runs an admitted
     /// evaluation to its end before the next of its target is admitted, so the driver does the
-    /// same, and admits again. The model has no step for that evaluation, so the step fails when
-    /// the evaluation moved any compared variable (or holds the target for a dispatch, which the
-    /// spec's `busy` would have shown): the named action is then not reachable in production
-    /// from the state the spec is in. When no evaluation of the target is queued at all, the
-    /// spec's level-triggered enabledness is the resync pass: the clock passes the pass period
-    /// and the scheduler's pass queues the target again (once per step).
+    /// same, and admits again. The step fails when that evaluation moved any compared variable
+    /// (or holds the target for a dispatch, which the spec's `busy` would have shown): the named
+    /// action is then not reachable in production from the state the spec is in. When no
+    /// evaluation of the named reconciler's target is queued at all, the clock passes the pass
+    /// period and the scheduler's pass queues the target again (once per step), unless a
+    /// workload evaluation holds the target for a dispatch: the pace would then cross a modelled
+    /// deadline.
     fn evaluation_of(&self, action: &'static str, reconciler: &'static str) -> Res<String> {
-        let shared = format!("workload/{WORKLOAD}");
+        let shared = Self::target_of(reconciler);
         let mut passed = false;
         for _ in 0..IN_THE_WAY_BOUND {
             if let Some(target) = self.admitted_target(reconciler) {
@@ -2109,11 +2152,14 @@ impl WdDriver {
                 return Ok(target);
             }
             let Some(holder) = self.admitted.lock().get(&shared).cloned() else {
-                // Nothing of the target is admitted and no named evaluation is queued: the
-                // level-triggered backstop of every reconciler is the resync pass, which the
-                // scheduler starts when its period has passed on the injected clock.
                 if passed {
                     break;
+                }
+                if self.started_workload_evaluation().is_some() {
+                    return Err(not_enabled(
+                        action,
+                        "no entry is queued and a workload evaluation holds the target for a dispatch: the resync pass's clock would cross a modelled deadline",
+                    ));
                 }
                 passed = true;
                 self.node(action)?.clock.tick(PACE);
@@ -2156,8 +2202,8 @@ impl WdDriver {
     /// The declared Service's VIP while the allocator holds it. A held VIP is remembered as a
     /// lookup key only (see `fact_vip`); no projected value comes from the memory.
     fn held_vip(&self) -> Option<ServiceVip> {
-        let head = self.head("vip").ok().flatten()?;
-        let digest = self.declared_digest("vip", &head).ok()?;
+        let head = self.head().ok().flatten()?;
+        let digest = self.declared_digest(&head).ok()?;
         let vip = self.assigned_vip("vip", &digest).ok().flatten();
         if let Some(vip) = vip {
             *self.last_vip.lock() = Some(vip);
@@ -2406,10 +2452,12 @@ impl WdDriver {
         }
     }
 
-    /// `GuestWrite` has no owner port (the dirty bit is a guest fact, model-only), so the step
-    /// moves nothing in production. It is intentionally not a silent pass: the action's guard
-    /// (a VMM holds the kernel claim on a present volume) is checked against the claim
-    /// arbiter, and a claim that is not held fails the step as `not enabled: GuestWrite`.
+    /// `GuestWrite` calls no production owner: a guest's write reaches the volume through the
+    /// VMM's block device, a path no Overdrive port carries, and the only spec variable it moves
+    /// (`dirty`) is model-only. The step is not a silent pass: the action's guard (a VMM holds
+    /// the kernel claim on a present volume) is checked against the claim arbiter and a claim
+    /// that is not held fails the step as `not enabled: GuestWrite`, and the projection the
+    /// runner compares after the step shows that no compared variable moved in production.
     fn guest_write(&self) -> Res {
         match self.claim("GuestWrite")? {
             Ok(ClaimState::Held) => Ok(()),
@@ -2635,7 +2683,7 @@ impl State<WdDriver> for WdState {
         // stopped, never a message another run shares.
         let projected = (|| -> Res<Self> {
             // The head first: every other variable is read only once the head is readable.
-            let head = driver.head("project")?;
+            let head = driver.head()?;
             let (ph, floor) = match &head {
                 None => (H_NONE, 1),
                 Some(head) => {
@@ -2767,7 +2815,7 @@ fn quint_wd_delete_volume_less_job() -> impl Driver {
 }
 
 /// Named run `delete_service_with_volume`. Invariants: I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE,
-/// I_NO_LEAK, I_ZERO_ONLY_WITHOUT_LIVE_ALLOC (via `Safety`).
+/// I_NO_LEAK, I_ZERO_ONLY_WITHOUT_LIVE_ALLOC (via `Safety`). I_NO_LEAK and I_ZERO_ONLY_WITHOUT_LIVE_ALLOC rest on the model-only `dirty` / `leaked` and hold on the spec side only.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2780,7 +2828,7 @@ fn quint_wd_delete_service_with_volume() -> impl Driver {
 }
 
 /// Named run `delete_during_launch_supersedes`. Invariants: I_ZERO_ONLY_WITHOUT_LIVE_ALLOC, I_NO_LEAK
-/// (via `Safety`).
+/// (via `Safety`; both rest on the model-only `dirty` / `leaked` and hold on the spec side only).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2793,9 +2841,8 @@ fn quint_wd_delete_during_launch_supersedes() -> impl Driver {
 }
 
 /// Named run `crash_at_each_stage_resumes`. Invariants: I_COMPLETE_LAST, I_ADDRESSES_FREE_AT_COMPLETE,
-/// I_NO_LEAK, L_DELETE_COMPLETES' resume obligation (via `Safety`).
-/// `Boot` carries the frontend release: when the gate holds after the rebuild, the step ticks the
-/// owner until the listener facts and `F` are gone.
+/// I_NO_LEAK, L_DELETE_COMPLETES' resume obligation (via `Safety`). I_NO_LEAK rests on the
+/// model-only `leaked` and holds on the spec side only.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2845,6 +2892,7 @@ fn quint_wd_stop_racing_delete_conflicts() -> impl Driver {
 }
 
 /// Named run `present_inactive_volume_reclaimed`. Invariants: I_NO_LEAK, I_COMPLETE_LAST.
+/// I_NO_LEAK rests on the model-only `leaked` and holds on the spec side only.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2857,6 +2905,7 @@ fn quint_wd_present_inactive_volume_reclaimed() -> impl Driver {
 }
 
 /// Named run `volume_held_by_draining_vmm_waits`. Invariants: I_NO_LEAK, I_ZERO_ONLY_WITHOUT_LIVE_ALLOC.
+/// I_NO_LEAK and I_ZERO_ONLY_WITHOUT_LIVE_ALLOC rest on the model-only `dirty` / `leaked` and hold on the spec side only.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",
@@ -2868,7 +2917,8 @@ fn quint_wd_volume_held_by_draining_vmm_waits() -> impl Driver {
     WdDriver::for_run("volume_held_by_draining_vmm_waits")
 }
 
-/// Randomized `wd_conf` traces (seed printed on failure). Invariants: every one of `Safety`.
+/// Randomized `wd_conf` traces (seed printed on failure). Invariants: every one of `Safety`; the ones resting on model-only variables (`dirty`, `leaked`)
+/// hold on the spec side only.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(
     spec = "../../specs/quint/workload-deletion/workload_deletion.qnt",

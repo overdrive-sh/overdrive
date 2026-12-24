@@ -81,12 +81,12 @@ async fn check_honest_state(
     vip: Option<std::net::Ipv4Addr>,
     context: &str,
 ) {
-    let reads_deleted = node.describe_reads_deleted_not_ahead_of_head(ID, context).await;
-    if reads_deleted {
+    let observed = node.observe_deletion(ID, context).await;
+    if observed.head {
         let held = held(node, entries, vip).await;
         assert!(
             !held.any(),
-            "the workload reads deleted (and its id is deployable) while something is still held: {held:?} ({context})"
+            "the head is Deleted (the id is deployable) while something is still held: {held:?} ({context})"
         );
     }
 }

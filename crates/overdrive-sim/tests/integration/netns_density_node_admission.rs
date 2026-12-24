@@ -87,7 +87,7 @@
 //!   ports above, and `SimSharedGuestNetworkOwner` behind the ledger. On
 //!   request the ledger parks exactly one `provision` call, after the pool
 //!   lease was taken. That produces the in-flight interleaving that
-//!   `spawn_convergence_loop` reaches by running up to
+//!   `ConvergenceScheduler::run` reaches by running up to
 //!   `CONVERGENCE_MAX_IN_FLIGHT = 8` evaluations on distinct targets at once.
 //!   The decorator controls ordering only. It never authors a row, a lease, a
 //!   gate transition, or a decision.
@@ -99,7 +99,7 @@
 //!   placement always changes the view (it reserves the allocation id), so
 //!   the park holds evaluation A between its placement and its dispatch.
 //!   Evaluation B of another workload then runs whole on the same free slot.
-//!   Production reaches the same interleaving: `spawn_convergence_loop` runs
+//!   Production reaches the same interleaving: `ConvergenceScheduler::run` runs
 //!   up to eight evaluations on distinct targets at once, and each
 //!   write-through is a real fsync await. Like the ledger, the decorator
 //!   controls ordering only; every write it parks is delegated unchanged.

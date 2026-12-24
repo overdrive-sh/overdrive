@@ -2,7 +2,7 @@
 //!
 //! Traceability: obligation S-48 (`NoLostWake`, `CadenceNeverStarved`,
 //! `DrainOrderDeterministicAcrossSeeds`). No Quint model by design decision S6;
-//! this scenario is the evidence. The production `spawn_convergence_loop` runs
+//! this scenario is the evidence. The production `ConvergenceScheduler::run` runs
 //! over a `SimClock` that never auto-advances, so any admission observed
 //! without a clock advance was caused by the submit's wake. Observations:
 //! `EvaluationBroker::counters()` (`queued`, `dispatched`, `cancelled`) and the

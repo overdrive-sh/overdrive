@@ -5,7 +5,7 @@
 //! `Service` and `Schedule` variants. When `submit_workload` accepted a
 //! Service intent and enqueued a lifecycle eval, the convergence loop
 //! called `hydrate_desired` → `read_job`, which panicked on the Service
-//! variant — killing the entire `spawn_convergence_loop` task.
+//! variant — killing the entire `ConvergenceScheduler::run` task.
 //!
 //! The fix returns `Ok(None)` for non-Job variants. This test pins that
 //! the convergence tick completes without panic for a Service workload.

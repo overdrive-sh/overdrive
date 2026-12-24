@@ -291,54 +291,6 @@ Tests added on user approval; each passes on HEAD. For each regression test the 
 
 Interleavings are fixed schedules at the intent-store port (`AllocatorFaultStore`): the stop race uses a parked guarded commit plus a held store answer; the cancelled submit uses a parked guarded commit, a dropped request and `abandoned_commit_count`. Test support added: `hold_next_guarded_reply`, `abandoned_commit_count`, `VolumePoolFixture::fail_reports`.
 
-## Re-record after address release and pacing (06-02)
-
-No production code changed. Three Quint drivers and one property were re-recorded.
-
-| Test | Action | Reason |
-|---|---|---|
-| quint_wd_delete_service_with_volume | marker retargeted to "State invariant failed" | the old stop (step 17 `TickEvict` never settled) was a driver gap, fixed below. The remaining divergence is the compared `fr`: the spec's `TickEvict` leaves `F` held, `ReleaseServiceFrontend` releases the listener facts and `F` in one action. Activator: a spec change (see below) |
-| quint_wd_crash_at_each_stage_resumes | marker retargeted from step 15 `ServiceSync` to "State invariant failed" | same driver fix moved it past `ServiceSync`; it now diverges at the first `TickEvict` on `fr` |
-| quint_wd_release_failure_retried_until_free | marker retargeted from step 15 `TickEvict` unsettled to "State invariant failed" | after the driver fixes the only divergence is `fr` after `TickEvict` |
-| convergence_property managed_targets_containment::service_map_hydrator_manages_services_with_an_intent_or_a_backend_row | statement updated to the 05-01 pin | a backend row is managed only while a listener fact is held; the orphan row (no fact, no intent) is now asserted not managed, a row with a held fact and an intent is managed |
-
-Driver gaps fixed (test support only). (1) The planner emits `ReclaimWorkloadVolume` as soon as the allocation ended, before `ReclaimBegin`. The pool gate parked the call, and a parked dispatch holds the workload's evaluation, so the release of the facts and `F` (a later tick) was never admitted: `TickEvict` did not settle. A closed reclaim gate now answers `Held` at once with the pool untouched; the paced retry brings the call back when `ReclaimBegin` opens the gate. (2) `ReleaseServiceVip` ran on the tick after the frontend release, ahead of `TickRelVip`. A `vip_release` gate at the intent-store port refuses (`Busy`, uncounted) a delete of an allocator entry until `TickRelVip` or `TickRelVipFail` ticks.
-
-Spec gap, reported not edited. With both fixes the three runs diverge only on `fr` after `TickEvict`: model `fr: true`, production `fr: false`. `ReleaseServiceFrontend` is one action for the facts and `F` (feature-delta DD-6 pin), and `F` is a concrete in-memory allocator with no driven-port seam to hold it, so a step cannot show facts gone with `F` held on the normal path. The spec's `TickEvict`/`TickRelF` split exists for the post-boot-rebuild state (`F` held, no facts), not the normal one. The runs pass once the spec offers one action that evicts the facts and releases `F` together (keeping `TickRelF` alone for the rebuilt state).
-
-## Retarget after the single frontend-release step (06-02, 2026-12-20)
-
-The spec replaced `TickEvict` and `TickRelF` with one `TickRelFrontend` (`ReleaseServiceFrontend` removes the listener facts and releases `F` together, whichever is held) and `emitVip` also requires `F` released. The driver has one `TickRelFrontend` handler: it is enabled while a listener fact or `F` is held and ticks until both are gone; `TickRelVip` and `TickRelVipFail` also require `F` released. A step whose spec guard holds while production has already released both (an event-woken evaluation ran between the steps) reports `State invariant failed`, the divergence it is.
-
-| Test | Before | Now |
-|---|---|---|
-| quint_wd_delete_service_with_volume | pending, `fr` after `TickEvict` | marker removed, passes end to end |
-| quint_wd_release_failure_retried_until_free | pending, `fr` after `TickEvict` | marker removed, passes end to end |
-| quint_wd_crash_at_each_stage_resumes | pending, `fr` after `TickEvict` | pending, retargeted to "State invariant failed" at the `ReclaimBegin` after a `Boot`: the spec rebuilds `F` at boot and `reclaimGate` does not require `addrSat`, so `ReclaimBegin` is enabled with `F` held; production's tick emits `ReleaseServiceFrontend` together with the reclaim (and an event-woken evaluation after a boot can release it before the next step), so the compared `fr` is false where the spec has true. The frontend release has no step gate at a driven port. Not a production defect; the spec orders two actions production batches into one tick. Open decision: a gate on that executor (test seam in production) or a spec change |
-
-Seven of ten `quint_wd` tests pass end to end; three consecutive full runs: 10 of 10 (the pending one by its marker).
-
-## Combined reclaim and frontend-release tick (06-02, 2026-12-21)
-
-The spec's `ReclaimBegin` also clears the listener facts and `F` in the same step when the frontend release is enabled on that tick (`relGate` and facts or `F`), matching the planner emitting `ReleaseServiceFrontend` and `ReclaimWorkloadVolume` together. The driver's `ReclaimBegin` computes that condition from production before ticking (head Deleting, nothing programmed, no backend row, a fact or `F` held) and ends only when the reclaim is parked after `Begun` and, when enabled, both are gone; when not enabled the facts and `F` are left as they were and the projection compares them. The `StepError::Diverged` mapping on `TickRelFrontend` is deleted (its only reader was the old marker).
-
-| Test | Before | Now |
-|---|---|---|
-| quint_wd_crash_at_each_stage_resumes | pending, `State invariant failed` at the `ReclaimBegin` after a `Boot` | passes through `ReclaimBegin`; the open divergence moved to `TickRelFrontend` after a `Boot` (step 23 or 41): `NotEnabled`, neither a fact nor `F` held, because the post-boot evaluation has already released both. Racy (failed in 3 of 4 runs, passed once), so no `should_panic` can pin it; `#[ignore]` with the reason. Variable: `facts`/`fr` after `Boot`. Class: the spec's `Boot` leaves the release for a later tick, production's post-boot evaluation performs it unprompted, and `F` is a concrete in-memory allocator with no driven-port seam to hold it. Not a production defect. Open decision: a step gate on the `ReleaseServiceFrontend` executor, or a spec change letting `Boot` carry the release |
-| quint_wd_randomized, quint_wd_present_inactive_volume_reclaimed, quint_wd_delete_during_launch_supersedes | pending, phase-07 reasons | unchanged: each still fails with its recorded `DeleteSupersede` unsettled text |
-
-Three consecutive runs: 9 of 9 each (the ignored one skipped). `workload_deletion` subset: 74 of 74.
-
-## The Boot step runs the boot evaluation to the frontend release (06-02, 2026-12-21)
-
-The spec's `Boot` rebuilds `F` (and the listener facts when the VIP is held) and, when `relGate` holds and facts or `F` are held, releases both in the same step; `crash_at_each_stage_resumes` no longer has a `TickRelFrontend` after those boots. The driver's `Boot` handler brings the process up, then, when production's equivalent holds after the rebuild (head Deleting, nothing programmed, no backend row, a fact or `F` held), ticks the owner (no wall-clock sleeps) until the facts and `F` are both gone; otherwise it leaves them and the projection compares them (the first, launch-lost `Boot`: purge not landed, gate closed). The `#[ignore]` on `quint_wd_crash_at_each_stage_resumes` is removed.
-
-| Test | Before | Now |
-|---|---|---|
-| quint_wd_crash_at_each_stage_resumes | `#[ignore]` (racy `TickRelFrontend` after `Boot`) | passes, no marker |
-
-Five consecutive runs of `quint_wd`: 10 of 10 each, no ignored test. `workload_deletion` subset, one run: 74 of 75; the failure is `deletion_invariants::a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot` (seed=211001 crash_point=1 dataplane_refusals=1 allocator_fault=true: "describe and the head disagree about whether the workload is deleted"). That integration test is production-path and does not compile the driver changed here; it passed three of three isolated reruns, so it is a load-dependent flake in the full subset, not caused by this change. Not diagnosed further.
-
 ## DD-9 CLI text and the teardown schedule (06-02)
 
 | Test | Class |
@@ -347,141 +299,30 @@ Five consecutive runs of `quint_wd`: 10 of 10 each, no ignored test. `workload_d
 | `overdrive-cli` integration `workload_delete_stream_end` (clean end without `deleted` is `StillDeleting`, `deleted` is `Deleted`, a mid-stream connection failure is `CliError::Transport`) | GUARD, host-pure |
 | `overdrive-reconcilers` `teardown_backoff_properties` (first entry 1 s and 0 maps to it, the six-entry schedule, monotone non-decreasing, capped at 60 s for any attempts) | GUARD |
 
-## The crash-at-every-stage honesty check reads describe before the head (06-02, 2026-12-21)
+## The crash-at-every-stage honesty check
 
-The flake recorded under "The Boot step runs the boot evaluation to the frontend release" (`a_serve_crash_at_every_stage_of_a_service_delete_is_finished_on_the_next_boot`, seed=211001 crash_point=1 dataplane_refusals=1 allocator_fault=true: "describe and the head disagree about whether the workload is deleted") is the same two-read race already corrected in `erase_volumes.rs`. `check_honest_state` read the head first and describe second and asserted equality; the delete completes between the two reads, so a head read as not-yet-Deleted followed by a describe that reads deleted failed an assertion that holds at every instant only in one direction. Under the full subset's load the window widened. It was a test race, not a production defect.
+`check_honest_state` (`deletion_invariants.rs`) and `check_volume_honest_state` (`erase_volumes.rs`) share `Node::observe_deletion` (`support.rs`). It reads the head, then describe, then the head again. A head only moves forward, so a head already `Deleted` at the first read must read deleted through describe, and a describe that reads deleted must find the head `Deleted` at the second read; neither assertion can fail because the delete completes between the reads. `check_honest_state` then requires that nothing is held (no live allocation, allocator entry, `F` or dataplane entry) whenever the head reads `Deleted`.
 
-The check now reads describe first and the head second and asserts only that describe never reads deleted ahead of the head (a head only moves forward); the converse is a harmless race. The two copies share one helper, `Node::describe_reads_deleted_not_ahead_of_head` in `support.rs`, used by `check_honest_state` and `check_volume_honest_state`. A persistent disagreement still fails: if describe never reads deleted the liveness loop's "did not finish the delete" (or `tick_until_deleted_honestly`) fails, and describe ahead of the head fails at once. No other honest-state helper in `workload_deletion/` reads both describe and the head.
+## Conformance driver — current status
 
-Results on metal: the failing test alone 1 of 1; `workload_deletion` subset three consecutive runs, 75 of 75 each.
+`boot_server` builds `ConvergenceScheduler` and does not start it; the driver takes it from `ServerHandle.convergence` (`Unstarted`) and calls the methods the production task calls (`moment`, `start_pass_if_due`, `admit_ready`, `record_completion`). Nothing admits on its own. `Boot` runs the scheduler's boot pass and admits nothing; each `Evaluate*` step admits through `admit_ready` and polls only the named reconciler's future in `in_flight`. The placing evaluation stays in `in_flight` through the launch and the reclaim evaluation through the reclaim call, and the step that ends the dispatch completes it. `CpCrash` drops the scheduler and its futures with the process. The driver adds no production surface and no spec change.
 
-## The driver drives a supersession that spares a launch past ensure, and the launch deadline (07-01, 2026-12-21)
-
-Against spec commit `5b1c3f6d6` (`DeleteSupersede` abandons only `LP_LANE`; new action `LaunchDeadline`).
-
-Driver changes: `DeleteSupersede` waits only for launches that have not begun their effect (no `Pending` row outside the launches `LaunchEnsure` / `VmmSpawn` took past ensure) and lets a launch still held before its first effect go, so production reads the raised signal at its first boundary. Every launch now holds before its first effect (a volume-less launch too), and `VmmSpawn` of a volume-less launch releases that hold. `LaunchDeadline(a)` releases a create the driver still holds (no kernel claim is taken for it), then advances the injected clock until the row ends: production's only launch deadline is the guest-boot wait `VM_BOOT_DEADLINE` (30 s, `vm_driver.rs` boot race), read from the node clock.
-
-Launch-deadline row mapping (production): the boot race's `Deadline` arm returns `StartRejected(BootDeadlineExceeded)`; `cleanup_after_start_failure` kills the VMM and the shim writes a `Failed` row; the projection maps `Failed` and `Terminated` to the model's row 4 (`R_END`). Exercised by `randomized` step 252 (a volume-less `VmmSpawn` then `LaunchDeadline`): the comparison held (row 4 ended, no claim). The kernel claim of a volume launch is the driver's `hold_claim` (taken at `VmmSpawn`), so it lingers until `Drain` as the spec says. Production has no deadline on `Vmm::create` itself: a `LaunchDeadline` from `LP_ENS` (create not yet released) is the create completing and then the boot deadline elapsing, with no VMM in the model.
-
-| Test | Outcome | Reason |
-|---|---|---|
-| quint_wd_delete_during_launch_supersedes | `#[should_panic(expected = "State invariant failed")]` (weak RED) | after `VmmSpawn`, `GuestWrite`, `DeleteSupersede` production's row is ended (row 4); the spec keeps it `Pending` (row 1) until `GuestReady`. Spec question below |
-| quint_wd_present_inactive_volume_reclaimed | `#[should_panic(expected = "State invariant failed")]` (weak RED) | after `DeleteSupersede` (row 1, volume active, matches), `VmmSpawn` makes production's row ended (row 4, claim held); the spec keeps it `Pending` until `GuestReady`. Same question |
-| quint_wd_randomized (seed 1) | `#[should_panic]`, `[run randomized] step 285 TickComplete: ... the head reads Deleted within 600 ticks` | earlier than 07-01: step 146 now passes. Step 285 is a later trace: Create, Stop, CpCrash, Boot, DeleteRead, RestartRead, RestartCommit, DeleteCommit (the handler's return held), TickComplete. Diverging variable `ph`: model 3 (Deleted), production 2 (Deleting) after 600 injected ticks; no allocation, no address held, keys `workloads/wd-w` (body, `/current`, `/generation`, `/kind`, revisions), no `/stop`. Not traced to a cause: the model allows `TickComplete` with `supDue` still true (no `DeleteSupersede`) and after a `Restart`; production never completes in 60 s of injected time even though the 30 s resync pass is due. Candidates: the held post-commit return leaves the reconciler unwoken and the pass does not evaluate this target; or the restart's `/generation` write changes the Deleting evaluation |
-
-Spec question (back to the modeler): in production a launch past ensure is not left to run until `GuestReady`. ADR-0334 lets only `ensure` and `Vmm::create` run to their end. The guest-boot wait that follows `Vmm::create` observes the signal (observation point 6, `vm_driver.rs` boot race, `() = supersession.superseded()`), so a launch whose create finishes after the delete's signal, or whose boot wait is running when the signal is raised, tears the VMM down and the shim writes a `Terminated` row (`LaunchSuperseded`, ADR-0355). The model's `LP_ENS`/`LP_BOOT` launch that stays `Pending` until `GuestReady` is not what production does; after the signal the row ends at the end of the create (VMM killed, claim lingering until `Drain`), and `GuestReady` is not enabled. The spec's `LaunchDeadline` is reachable in production only for a signal-free boot wait.
-
-Three consecutive runs of `quint_wd` on metal: 10 of 10 each (the three markers above pass as expected failures). `workload_deletion` subset, one run: 75 of 75.
-
-## The driver drives the superseded boot wait (07-01, 2026-12-21)
-
-Against spec commit `7042b08b3` (`DeleteSupersede` ends an `LP_BOOT` launch itself; `LP_ENS` becomes `LP_SUP`, which `VmmSpawn` finishes and abandons at the boot wait; `LaunchDeadline` only from `LP_BOOT`). `lp` is model-only and not projected, so no projection change.
-
-Driver changes: `DeleteSupersede` records the launches past their ensure with no VMM yet as mid-create (`superseded`, the spec's `LP_SUP`) and waits until no other allocation is `Pending` (the boot-wait launches end at once: production's boot wait reads the lane signal, row `Terminated`, VMM killed, claim lingers until `Drain`). `VmmSpawn` of a mid-create launch releases the create and waits for the row to end instead of for a VMM; the claim is then taken as for any spawn. `LaunchDeadline` is not enabled while the create is held (only the guest-boot wait has the 30 s bound).
-
-Two defects found on the way, both beyond the supersession itself:
-
-| Where | Defect | Class | Fix |
-|---|---|---|---|
-| `LvKill` (step 15 of `present_inactive_volume_reclaimed`, never reached before) | the release un-parks the reclaim before its removal runs, so `reclaim_parked().is_none()` held with the removal still to come; the driver's `presence` read then consumed the armed command failure | driver | settle on the claim reading `NotFound` (the killed removal's device-less volume) before any `presence` read |
-| second `ReclaimBegin` after `LvKill` (step 15 of the trace) | the model's `ReclaimBegin` activates the volume (`vol` 1); `SimVolumeBacking::reclaim` parked at `Begun` before activating, so the compared `vol` was 2 | test support (sim adapter) | the sim activates a present inactive volume before the `Begun` park; the `sim_volume_backing_contract` stepped-reclaim tests (active volume) pass unchanged |
-
-| Test | Before | Now |
-|---|---|---|
-| quint_wd_delete_during_launch_supersedes | `should_panic` (weak RED) | marker removed, passes end to end |
-| quint_wd_present_inactive_volume_reclaimed | `should_panic` (weak RED) | marker removed, passes end to end |
-| quint_wd_randomized (seed 1) | `should_panic`, step 285 `TickComplete` | unchanged (see below) |
-
-### Placement gate (RCA `root-cause-analysis-workload-deletion-stuck-after-restart.md`): no clean seam
-
-Not changed. The driver's gates sit on effects (the `Pending` row write, the backend write, the dataplane update, the reclaim, completion), by design never inside hydration. The convergence loop takes a target at admission (`active_targets.insert` before `run_convergence_tick`), and the driver has no injected port at that point: the loop is woken by `submitted()` and admits the evaluation in real time. Every driver-reachable point (observation reads, intent reads, the row write) is after the target is taken, so a hold there parks the target exactly as the row-write gate does. Moving the hold to hydration start would need a conditional "would place" test in the gate (head `Declared`, not stopped, no live row) that duplicates the planner and blocks other reconcilers of the target on a wrong guess. Releasing `place` at `TickComplete` lands a `Pending` row the model lacks.
-
-Proposal for the user (spec, not driver): the modeler splits placement into two actions (dispatch begun, row written) and disables `TickComplete` while a dispatch is in flight and not superseded. Cost: one state variable and the checks that range over it. Until then `quint_wd_randomized` stays a `should_panic` on step 285 (diverging variable `ph`: model 3, production 2 after 600 injected ticks; class: spec/driver abstraction mismatch, not a production defect).
-
-Three consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one passes as an expected failure). `workload_deletion` subset, one run: 75 of 75.
-
-## The driver drives placement dispatch and row write as separate steps (07-04, 2026-12-21)
-
-Against spec commit `6feaf05cf` (`WlPlace` is the dispatch begun, model-only `place` 0 to 1; new `WlPlaceWrite` writes the row, `place` back to 0, and lands the row `R_END`/`LP_NONE` at once when `place == 2`; `DeleteSupersede` moves `place` 1 to 2; `CpCrash` resets it; while `place != 0` the release stages, `WlEnd`, `ReclaimBegin` and `TickComplete` are disabled). `place` is model-only and not projected, so no projection change.
-
-Driver changes: the `Pending` row write gate (`GatedObs`, `gates.place`) now parks the placement evaluation inside its `StartAllocation` dispatch. `WlPlace` advances injected ticks (gate closed) until an effect is parked at the gate; the evaluation holds the target for that time, as production does. The create's commit already wakes the loop, so the dispatch can be parked before the `WlPlace` step: the step then has nothing to wait for. `WlPlaceWrite` (new arm, no catch-all) opens the gate, waits until the row reads `Pending`, and closes it; when `DeleteSupersede` ran while the dispatch was parked, it also lets the held launch go and waits until the row ends. A crash resets the superseded flag and drops the parked write with its process (the parked-effect count is a drop guard).
-
-| Test | Before | Now |
-|---|---|---|
-| the nine named `quint_wd_*` drivers | pass | pass (5/5) |
-| quint_wd_randomized (seed 1) | `should_panic`, step 285 `TickComplete` | `should_panic`, step 32 `LaunchEnsure` (marker retained, re-pinned; see below) |
-
-`quint_wd_randomized` now passes step 285 (the stuck-after-restart divergence is gone: the dispatch holds the target in both model and production). It stops earlier, at a different trace: Init, CpCrash, Boot, CreateRead(sp 1), CreateCommit, `WlPlace`, `StopRead`, `StopCommit`, `RestartRead`, `WlPlaceWrite`, `LaunchEnsure(1)`. The model keeps the launch on its lane after `StopCommit` (`lp` LANE, `LaunchEnsure` enabled); production's launch never activates the volume. Diverging variable: `row`/`lp` (the model's launch continues, production's launch has abandoned at its first boundary). Class: spec abstraction gap, not a driver or production defect. Evidence: `stop_workload` (`handlers.rs:1683`) and `restart_workload` (`handlers.rs:1785`) call `supersede_workload_lane` after their commit, exactly as the delete handler does, and the stop here committed while a lane was open (the parked dispatch); the spec's `StopCommit` and `RestartCommit` write no supersession (only `DeleteSupersede` does). This did not show before because a stop committed with a launch held was never reached by seed 1 ahead of step 285. No driver change is honest here: letting the held launch survive the signal would shape production.
-
-Spec question (back to the modeler): model the lane supersession that `stop` and `restart` raise after their commit (a `StopSupersede`/`RestartSupersede` step, or a shared `supDue`-style step), including its effect on an in-flight dispatch (`place` 1 to 2) and on launches before their ensure and at their boot wait. Until then `quint_wd_randomized` stays a `should_panic` on step 32, so 07-04's no-marker criterion is not met for this one driver.
-
-Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75.
-
-## Stop and restart supersede the launch lane in the driver (07-04, 2026-12-22)
-
-Against spec commit `6997719d4` (new `laneSupersede`; `StopCommit` and `RestartCommit` apply it in their own step: `LP_LANE` abandons, `LP_ENS` becomes `LP_SUP`, `LP_BOOT` ends, an in-flight placement dispatch goes `place` 1 to 2).
-
-Driver changes: the supersession handling `DeleteSupersede` did inline is now one method, `supersede_lane` (superseded flag for a parked placement dispatch, release of launches held before their first effect, mid-create record for launches past ensure, wait for boot-wait rows to end). `DeleteSupersede` calls it after its reply; `StopCommit` / `RestartCommit` call it through `lane_commit` after the commit's reply (production's handlers raise the signal before answering). `WlPlaceWrite` already releases a held launch on the shared `place_superseded` flag, so it now covers stop and restart too.
-
-| Test | Before | Now |
-|---|---|---|
-| the nine named `quint_wd_*` drivers | pass | pass (5/5) |
-| quint_wd_randomized (seed 1) | `should_panic`, step 32 `LaunchEnsure` | `should_panic(expected = "State invariant failed")`, `TickComplete` of the last trace (marker retained, re-pinned) |
-
-Step 32 passes. Seed 1 now diverges in trace 13: Init, CreateRead(sp 0), CreateCommit, CpCrash, Boot, DeleteRead(vol false), StopRead, WlPlace, DeleteCommit, DeleteSupersede, StopConflict, WlPlaceWrite, (CpCrash, Boot) x4, TickComplete. Variable `floor`: model 2, production 3. The only mint in that trace is `alloc-wd-w-1` (diagnostic print, since removed); the model mints index 0. Cause: the create's commit wakes the loop while the first process is up, so a placement evaluation reaches its dispatch (parked at the row-write gate) and its `restart_counts` reservation is persisted before the `CpCrash`; the crash drops the dispatch without a row, and `next_allocation_attempt` (`workload_lifecycle.rs`) then skips the reserved index 0. Class: spec abstraction gap (model has no durable id reservation that outlives a dropped dispatch; the model's `place` begins only at `WlPlace`), not a driver defect and not a production defect (the reservation is deliberate: ids are never reused).
-
-Seeds 2, 3, 4 (attribute seed edited locally, not committed; `QUINT_SEED` does not override the pinned `seed = "1"`) all fail, each at a different step:
-
-| Seed | Step | Trace tail | Divergence | Class |
-|---|---|---|---|---|
-| 2 | 50 `TickRelFrontend` | Create(sp 3), DeleteRead(vol), DeleteCommit, TickRelFrontend | does not settle within 600 ticks | spec/driver abstraction: `place` is 0 so the model allows the release stage, but production's create commit already woke the loop and its placement dispatch holds the target (parked at the row-write gate) |
-| 3 | 136 `TickRelFrontend` | Create(sp 2), Stop, Restart, Delete(vol), DeleteCommit, TickRelFrontend | same | same |
-| 4 | 386 `TickComplete` | Create(sp 0), DeleteRead, DeleteCommit, TickComplete | head never reads Deleted within 600 ticks | same |
-
-Proposal for the user (spec): the model lets a delete's tick actions run with no placement dispatch begun (`place == 0`, head Declared at the create's commit), a state production cannot hold open, since the create's commit wakes the loop at once and its dispatch holds the target. Either the model begins the dispatch at `CreateCommit` / `RestartCommit` (placement is then not optional) or the driver would have to stop the loop from admitting the evaluation, which has no injected seam (see the placement-gate note above). The reserved-id gap (seed 1) needs the model to carry the reservation too.
-
-Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75.
-
-## The driver drives eager placement and the reserved index (07-04, 2026-12-22)
-
-Against spec commit `0127e46eb` (`WlPlace` reserves its index by advancing `nxt`; `WlPlaceWrite` writes at `nxt - 1`; completion's floor is `raised_above` the rows only; model-only `due` set by the create's and restart's commit and by `Boot`; `due` or `place` disables `WlEnd`, the release stages, `ReclaimBegin` and `TickComplete`; `WlPlace` may follow a delete or stop commit).
-
-Driver changes: (1) `WlPlaceWrite` takes the model index from the allocation id's production index plus one (it was the count of allocations seen), so an index a dropped dispatch reserved without a row is skipped as production skips it; (2) `boot_process` keeps the `place` gate closed while the boot runs (`set_all(true)` had opened it), so the boot resync's placement dispatch parks at its row write like the create commit's wake does. `WlPlace` already waits for a parked dispatch, so it covers a dispatch begun by the commit's wake or the boot pass, including after a delete commit. `place`, `due`, `nxt` stay unprojected.
-
-| Test | Before | Now |
-|---|---|---|
-| the nine named `quint_wd_*` drivers | pass | pass (5/5) |
-| quint_wd_randomized (seed 1) | `should_panic`, `TickComplete` floor | `should_panic`, step 11 `WlPlaceWrite` (marker retained) |
-
-Seed 1 trace: Init, CreateRead, CreateCommit, StopRead, CpCrash, Boot, DeleteRead, CpCrash, Boot, WlPlace, StopRead, WlPlaceWrite. Diverging variable `row`: model row at index 1, production at index 3 (model numbering). Production's eager evaluation reserves an index at the create commit (process 1), at each boot (processes 2 and 3) and parks at the row write; each `CpCrash` drops the dispatch with its reservation. The spec sets `due` at those points but reserves only at `WlPlace` and a crash drops `due` with nothing consumed, so the model mints one index where production skipped three. Class: spec abstraction gap, not a driver or production defect (the reservation is deliberate; the dispatch begins when the evaluation is admitted, not when the spec steps `WlPlace`). Boot-sets-`due` itself matches production: the boot pass admits the evaluation for a Declared unstopped workload with nothing live, and it dispatches at once.
-
-Spec question (modeler): an evaluation pending in `due` has already reserved its index in production. Either `CreateCommit`, `RestartCommit` and `Boot` advance `nxt` when they set `due` (and `WlPlace` stops advancing it; `WlPlaceWrite` writes at `nxt - 1`), or `CpCrash` advances `nxt` when `due != 0`.
-
-Seeds 2 to 4 (attribute seed edited locally, not committed), marker removed for the run:
-
-| Seed | Step | Divergence | Class |
-|---|---|---|---|
-| 2 | last trace, `WlPlaceWrite` after Create(sp 3), DeleteRead, DeleteCommit, DeleteSupersede, WlPlace | `fr` and `facts`: model held, production released | driver seam gap: the delete's queued evaluation runs the moment the dispatch returns and `ReleaseServiceFrontend` has no gate, so it lands inside the `WlPlaceWrite` settle; the model gives `TickRelFrontend` its own step |
-| 3 | `WlPlaceWrite` after CreateCommit, (CpCrash, Boot) x2, WlPlace | `row` index | same reserved-index gap as seed 1 |
-| 4 | `WlPlaceWrite` after RestartCommit, CpCrash, Boot, StopRead, WlPlace | `row` index | same reserved-index gap as seed 1 |
-
-Seed 2 needs a hold on the frontend release effect at a driven port (the executor's call into the address owner); that seam does not exist, so it is a proposal, not a driver change made here.
-
-Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75. 07-04's no-marker criterion is still not met for `quint_wd_randomized`.
-
-## Conformance driver — current status (spec `41ec9d6be`, scheduler owner `db2455912`)
-
-`boot_server` builds `ConvergenceScheduler` and does not start it; the driver takes it from `ServerHandle.convergence` (`Unstarted`) and calls the methods the production task calls (`moment`, `start_pass_if_due`, `admit_ready`, `record_completion`). Nothing admits on its own. `Boot` runs the scheduler's boot pass and admits nothing; each `Evaluate*` step admits through `admit_ready` and polls only the named target's future in `in_flight`. The placing evaluation stays in `in_flight` through the launch and the reclaim evaluation through the reclaim call, and the step that ends the dispatch completes it. `CpCrash` drops the scheduler and its futures with the process. The driver adds no production surface and no spec change.
-
-Scheduling rules in the driver, both read from production: (1) when the broker admits another reconciler's evaluation of `workload/<id>` ahead of the named one (oldest first, `eval_broker.rs:140-146`), the driver runs it to its end as the loop does and admits again, and fails the step if that evaluation moved a compared variable or holds the target for a dispatch, because the spec has no step for it; (2) when nothing of the target is queued, the clock passes the pass period and the scheduler starts its resync pass, the level-triggered backstop the spec's `hasWork` enabledness stands for. A boot that reclaims a Running VMM queues workload-lifecycle first (`action_shim/reclamation.rs:381-397`); the spec's `Boot` models that order (README, assumptions A-ROUTE, A-HANDLER, A-BOOT).
+Scheduling rules in the driver, both read from production: (1) when the broker admits another reconciler's evaluation of the named reconciler's target ahead of the named one (oldest first), the driver runs it to its end as the loop does and admits again, and fails the step if that evaluation moved a compared variable or holds the target for a dispatch; (2) when nothing of the target is queued, the clock passes the pass period and the scheduler starts its resync pass, the level-triggered backstop the spec's `hasWork` enabledness stands for, except while a workload evaluation holds the target (the pace would cross a modelled deadline). Injected time passes only before an `EvaluateWorkload` (the teardown pacing), in that pass fallback, and in `LaunchDeadline`; polling an evaluation to a step's point never ticks the clock.
 
 Waits: an operator request parked at its guarded commit, and a committed delete's held return, are awaited on the intent-store wrapper's own notification (`ScriptedStore::take_park`). The remaining real-time waits are the runtime's own spawned tasks reaching a point with no owner event to await (the boot's VMM kills, the beacon accept and read, the handler's response, the placement and create gates the driver's wrappers hold).
 
 | Test | Result |
 |---|---|
-| the nine named runs (`delete_volume_less_job`, `delete_service_with_volume`, `delete_during_launch_supersedes`, `crash_at_each_stage_resumes`, `redeploy_refused_then_fresh`, `release_failure_retried_until_free`, `stop_racing_delete_conflicts`, `present_inactive_volume_reclaimed`, `volume_held_by_draining_vmm_waits`) | pass, no marker (9 of 9 in each of four consecutive runs) |
-| `quint_wd_randomized` (seed 1, 100 traces) | the body passes, so its `#[should_panic(expected = "State invariant failed")]` test fails with "did not panic as expected"; 07-04 removes the marker |
+| the nine named runs (`delete_volume_less_job`, `delete_service_with_volume`, `delete_during_launch_supersedes`, `crash_at_each_stage_resumes`, `redeploy_refused_then_fresh`, `release_failure_retried_until_free`, `stop_racing_delete_conflicts`, `present_inactive_volume_reclaimed`, `volume_held_by_draining_vmm_waits`) | pass, no marker |
+| `quint_wd_randomized` (seed 1, 100 traces) | passes, no marker |
 
-Seeds 1 to 8 and `0xdeadbeef` (100 traces each, marker absent): all pass.
+Seeds 1 to 8 and `0xdeadbeef` (100 traces each): all pass.
 
-No driver or scheduler gap, spec mismatch or production defect against the accepted design is open.
+### Open: admission order is not compared with the spec's queue
+
+The spec's `due`, `sq`, `sOld` and `wlNext` / `svcNext` say which of workload-lifecycle and service-lifecycle the broker admits next on `workload/<id>`. The driver does not yet compare production's order with them: an evaluation admitted ahead of the named one is run to its end and the step passes when no compared variable moved, so a no-op evaluation ahead passes whatever the spec says, and the pass fallback can re-create an entry the spec has consumed. A check that reads the spec's queue (the spec state of the step before, through `State::from_spec`) and fails on any ahead-admission the spec does not allow, run against production on metal, fails nine of ten drivers at their first `EvaluateWorkload` after a row write. Every divergence is service-lifecycle admitted ahead of workload-lifecycle, with the spec showing `sq` false. Two causes, both in the spec's model of the queue, neither a production defect:
+
+1. The interest router submits service-lifecycle for every accepted `alloc_status` write of any workload kind: `route_observation_row` (`lib.rs:5485-5523`) filters by kind only for `ProbeResult`, and service-lifecycle's `interests` is unconditional (`service_lifecycle.rs:517-519`). The spec's `routeRows` queues the service entry for Service workloads only, so for a Job (`delete_volume_less_job`, `redeploy_refused_then_fresh`, and the Job and volume-Job runs) the entry is older than the workload entry in production and absent from the spec. The evaluation is a no-op for a Job.
+2. An evaluation that emits an action re-submits itself under the same key (`run_convergence_tick`, `reconciler_runtime.rs:1642-1646` and `1757-1763`). A service-lifecycle evaluation that writes or withdraws the backend row emits an action, so its entry is pending again after it, while the spec's `EvaluateService` clears `sq` unconditionally. `delete_service_with_volume` step 24 and `release_failure_retried_until_free` step 17 (spec `due` false) show it.
+
+The tightened driver and the 25 divergences it reported are kept for the re-run once the spec models both submitters; until then A-SERIAL's order, A-ROUTE, A-HANDLER and A-BOOT are discharged by the spec's own named runs and the Tier-1 sims the README cites, not by the driver.

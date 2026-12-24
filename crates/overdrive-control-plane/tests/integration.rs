@@ -178,7 +178,7 @@ mod integration {
     /// ADR-0077 § D7 Layer 3 (T2) — the cross-restart LWW regression test.
     /// Drops and reopens a REAL `LocalObservationStore` on one redb path,
     /// then drives `action_shim::dispatch` at `tick = 0` (the literal
-    /// initialiser in `spawn_convergence_loop`) and asserts the write WINS
+    /// initialiser in `ConvergenceScheduler::new`) and asserts the write WINS
     /// the LWW merge. An in-memory fixture cannot express the substrate
     /// behaviour this pins — "the tick resets while the rows do not."
     mod lww_counter_survives_restart;

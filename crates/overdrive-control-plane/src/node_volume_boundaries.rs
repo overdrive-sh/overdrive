@@ -17,7 +17,7 @@
 //! active-target exclusivity.
 //!
 //! The second half of this module drives the production convergence loop itself
-//! (`spawn_convergence_loop`, crate-private) over sim driven ports and a `SimDriver` start held
+//! (`ConvergenceScheduler::run`, crate-private) over sim driven ports and a `SimDriver` start held
 //! by `park_next_start`: the loop's shutdown arm raises every lane (boundary 4a (h)).
 //!
 //! Evidence tier: in-memory acceptance (layer 2). Pending: the production spec parser refuses

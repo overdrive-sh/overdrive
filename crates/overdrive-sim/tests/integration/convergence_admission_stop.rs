@@ -1,6 +1,6 @@
 //! Admission bound of the production convergence loop under pending Stop effects.
 //!
-//! The loop (`spawn_convergence_loop`) runs at most `CONVERGENCE_MAX_IN_FLIGHT`
+//! The loop (`ConvergenceScheduler::run`) runs at most `CONVERGENCE_MAX_IN_FLIGHT`
 //! (8) evaluations at once, and closing admission at shutdown drains the
 //! in-flight evaluations to completion without admitting another.
 //!

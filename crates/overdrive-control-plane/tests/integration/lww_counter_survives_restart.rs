@@ -6,7 +6,7 @@
 //! # The defect
 //!
 //! Observation rows are fsync-durable across restarts; the convergence
-//! tick is not — `spawn_convergence_loop` declares `tick_n = 0` on every
+//! tick is not — `ConvergenceScheduler::new` declares `tick_n = 0` on every
 //! process start. The deleted `timestamp_for` derived a row's LWW counter
 //! from the tick alone, so after a restart every write for a SURVIVING
 //! allocation stamped a counter BELOW the durable row's, `dominates`
@@ -57,7 +57,7 @@ use crate::integration::vm_dispatch::{VmDispatchFixture, VmDispatchPorts};
 const PRIOR_COUNTER: u64 = 269;
 
 /// The tick the post-restart dispatch runs at. `0` is not a contrivance —
-/// it is the literal initialiser in `spawn_convergence_loop`, so this is
+/// it is the literal initialiser in `ConvergenceScheduler::new`, so this is
 /// the FIRST convergence tick of the new process.
 const POST_RESTART_TICK: u64 = 0;
 

@@ -4327,7 +4327,7 @@ async fn boot_server(
     // microvm-driver-cloud-hypervisor step 02-03 (ADR-0083 §D7, brief.md
     // §105a.7, GH #42) — the `vm-reclamation` reconciler. Registration is
     // INERT (probes the ViewStore + bulk-loads the field-less
-    // `VmReclamationView` map; drives no tick) — `spawn_convergence_loop`,
+    // `VmReclamationView` map; drives no tick) — `ConvergenceScheduler::run`,
     // spawned strictly AFTER the boot passes below, is the only production
     // driver of ticks, so no tick can interleave with the boot-epoch
     // `vm_reclamation_boot::converge` drive regardless of registration
