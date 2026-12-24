@@ -36,7 +36,8 @@
  *                             claim and starts the VMM, `GuestReady` writes `Running`); the lane supersession (delete, stop or
  *                             restart) abandons a launch that has not begun its effect or is at its boot wait.
  *   service owners            `EvaluateService` (ServiceLifecycle, backend row; its target is the workload's, so it never runs
- *                             beside a WorkloadLifecycle evaluation in flight), `EvaluateHydrator` (ServiceMapHydrator, its own
+ *                             beside a WorkloadLifecycle evaluation in flight, and it is admitted in the broker's order against the
+ *                             workload's queued entry: `due`, `sq`, `sOld`), `EvaluateHydrator` (ServiceMapHydrator, its own
  *                             target: dataplane entry; needs the listener fact and the VIP, which is why the purge precedes the
  *                             release, G-4).
  *   address owners (DD-6)     VIP (durable allocator), `F` and listener facts (in-memory: lost by a control-plane crash,
@@ -124,7 +125,9 @@ module workload_deletion {
     hp: int -> int,       // a handler's pending commit: the head version it read, -1 when none
     hpArg: int -> int,    // the handler's request: submit's spec, delete's --volumes (1/0)
     place: int,           // the WorkloadLifecycle evaluation in flight in its StartAllocation dispatch before the Pending row is written (the index is reserved): 0 none, 1 in flight, 2 in flight and superseded. From the row write on, the evaluation stays in flight while the launch's row is Pending (`launching`, derived from `row`)
-    due: int,             // a WorkloadLifecycle evaluation of the target is enqueued and not yet admitted (a handler's wake, or boot's resync pass): 0 none, 1 queued
+    due: int,             // the broker holds a pending (workload-lifecycle, workload/<id>) entry: 0 none, 1 queued (a handler's wake, or boot's resync pass)
+    sq: bool,             // the broker holds a pending (service-lifecycle, workload/<id>) entry (the router, the resync pass or the workload evaluation's EnqueueEvaluation submitted it)
+    sOld: bool,           // both entries are pending and the service entry was first submitted before the workload entry: the broker admits the older first (`drain_pending`). Implies sq and due == 1
     supDue: bool,         // the delete handler committed and has not yet superseded the lane
     row: int -> int, lp: int -> int, alive: int -> bool,
     nxt: int,             // the next index to mint
@@ -143,7 +146,7 @@ module workload_deletion {
   val cur: S = st
 
   action commit(n: S, t: ConfStep): bool = all {
-    st' = n,
+    st' = routeRows(cur, n),
     conf_step' = if (REC) t else conf_step,
   }
 
@@ -151,7 +154,7 @@ module workload_deletion {
     st' = {
       // model index = production index + 1: production indices are 0-based, the driver projects alloc_floor + 1
       ph: H_NONE, hv: 0, creates: 0, floor: 1, body: false, stopF: false, spec: 0, dreq: false,
-      hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), place: 0, due: 0, supDue: false,
+      hp: KS.mapBy(k => -1), hpArg: KS.mapBy(k => 0), place: 0, due: 0, sq: false, sOld: false, supDue: false,
       row: AL.mapBy(a => R_UNM), lp: AL.mapBy(a => LP_NONE), alive: AL.mapBy(a => false),
       nxt: 1, cbase: 0, vol: V_ABSENT, claim: 0, dirty: false, rph: RP_IDLE,
       vip: false, fr: false, facts: false, backends: false, prog: false,
@@ -175,6 +178,23 @@ module workload_deletion {
   def conflict(s: S, k: int): bool = not(OFF.contains("unguarded")) and s.hv != s.hp.get(k)
   def hpSet(s: S, k: int, v: int, arg: int): S = { ...s, hp: s.hp.set(k, v), hpArg: s.hpArg.set(k, arg) }
   def hpClear(s: S, k: int): S = { ...s, hp: s.hp.set(k, -1) }
+
+  // The broker's pending entries of the shared target `workload/<id>` (README, Execution model, "Admission order"). The broker keys an
+  // entry by (reconciler, target); a submit at a pending key keeps its slot, a submit at a fresh key takes the next slot, and the
+  // loop admits the oldest eligible key whose target is free (`eval_broker.rs:105-165`). So of the two reconcilers whose entries
+  // this spec distinguishes, the one whose entry was first submitted goes first. `due` is the workload-lifecycle entry, `sq` the
+  // service-lifecycle entry, `sOld` that the service entry is the older of two pending entries (svid-lifecycle's entry is a third
+  // key on the same target; it changes nothing the spec models and is not modelled).
+  def subWl(s: S): S = if (s.due == 1) s else { ...s, due: 1, sOld: s.sq }
+  def subSvc(s: S): S = if (s.sq) s else { ...s, sq: true, sOld: false }
+  // The interest router submits service-lifecycle (and the others) for the target on every accepted allocation-row write
+  // (`route_observation_row`, `lib.rs:5493-5540`; the table is built in registered order, so service-lifecycle precedes
+  // workload-lifecycle). It runs after the write, so the entry it creates is newer than any entry already pending.
+  def routeRows(c: S, n: S): S = if (n.row != c.row and isSvc(n.spec)) subSvc(n) else n
+  // the workload-lifecycle evaluation the broker would admit next of the pair: its entry is queued and not younger than the service
+  // entry, or it is not queued but the planner has work (the self re-enqueue and the resync pass queue it after anything pending)
+  def wlNext(s: S): bool = if (s.due == 1) (not(s.sq) or not(s.sOld)) else (hasWork(s) and not(s.sq))
+  def svcNext(s: S): bool = s.sq and (s.due == 0 or s.sOld)
 
   // DD-5: the stages, each decided from observed state (the single decider of "what is left")
   def endSat(s: S): bool = not(liveVis(s))
@@ -228,16 +248,15 @@ module workload_deletion {
   }
   action CreateCommit: bool = all {
     not(cur.down), cur.hp.get(K_CR) != -1, cur.creates < NINC, guardOk(cur, K_CR),
-    commit({ ...hpClear(cur, K_CR), ph: H_DECL, hv: cur.hv + 1, creates: cur.creates + 1, cbase: cur.nxt, body: true,
+    commit(subWl({ ...hpClear(cur, K_CR), ph: H_DECL, hv: cur.hv + 1, creates: cur.creates + 1, cbase: cur.nxt, body: true,
              // the handler enqueues a WorkloadLifecycle evaluation right after the commit (`enqueue_workload_lifecycle_eval`)
-             due: 1,
              stopF: false, spec: cur.hpArg.get(K_CR), dreq: false,
              // DD-6: the submit handler acquires the Service's VIP and F before the guarded create and upserts the listener
              // facts after it; the commit takes them as held (a Job holds none). Before a create the head is none or Deleted,
              // where the VIP, F and facts are all free: init for none, I_ADDRESSES_FREE_AT_COMPLETE for Deleted. So this
              // assignment overwrites nothing.
              vip: isSvc(cur.hpArg.get(K_CR)), fr: isSvc(cur.hpArg.get(K_CR)), facts: isSvc(cur.hpArg.get(K_CR)),
-             redeploy: cur.redeploy or cur.ph == H_DELETING }, variant("CreateCommit", ())),
+             redeploy: cur.redeploy or cur.ph == H_DELETING }), variant("CreateCommit", ())),
   }
   action CreateConflict: bool = all {
     not(cur.down), cur.hp.get(K_CR) != -1, conflict(cur, K_CR),
@@ -252,7 +271,7 @@ module workload_deletion {
     not(cur.down), cur.hp.get(K_ST) != -1, guardOk(cur, K_ST),
     // stop_workload calls supersede_workload_lane right after its commit and then enqueues the evaluation; both are part of this
     // step (a crash between them equals a crash after: the lane and the queue are in memory, boot's resync re-evaluates)
-    commit({ ...laneSupersede(hpClear(cur, K_ST)), stopF: true, due: 1, stray: cur.stray or cur.ph != H_DECL }, variant("StopCommit", ())),
+    commit(subWl({ ...laneSupersede(hpClear(cur, K_ST)), stopF: true, stray: cur.stray or cur.ph != H_DECL }), variant("StopCommit", ())),
   }
   action StopConflict: bool = all {
     not(cur.down), cur.hp.get(K_ST) != -1, conflict(cur, K_ST),
@@ -268,7 +287,7 @@ module workload_deletion {
     not(cur.down), cur.hp.get(K_RS) != -1, guardOk(cur, K_RS),
     // restart_workload supersedes the lane after its commit exactly as stop does and enqueues the evaluation, which places when
     // no live row of the incarnation remains
-    commit({ ...laneSupersede(hpClear(cur, K_RS)), stopF: false, due: 1, stray: cur.stray or cur.ph != H_DECL }, variant("RestartCommit", ())),
+    commit(subWl({ ...laneSupersede(hpClear(cur, K_RS)), stopF: false, stray: cur.stray or cur.ph != H_DECL }), variant("RestartCommit", ())),
   }
   action RestartConflict: bool = all {
     not(cur.down), cur.hp.get(K_RS) != -1, conflict(cur, K_RS),
@@ -296,7 +315,7 @@ module workload_deletion {
   // `wake_after_committed_delete`: supersede the open lane, then enqueue the teardown evaluation
   action DeleteSupersede: bool = all {
     not(cur.down), cur.supDue,
-    commit({ ...laneSupersede(cur), supDue: false, due: 1 }, variant("DeleteSupersede", ())),
+    commit(subWl({ ...laneSupersede(cur), supDue: false }), variant("DeleteSupersede", ())),
   }
 
   // ---------------------------------------------------------------- WorkloadLifecycle evaluation (DD-5)
@@ -340,7 +359,7 @@ module workload_deletion {
   // the reclaim steps) and hold the target until they do. `vipFail`: the allocator write of ReleaseServiceVip fails (typed error; the other actions of the evaluation
   // are still dispatched, `dispatch_with_guest_network` isolates errors per action); the stage stays and the planner re-emits it.
   action EvaluateWorkload(vipFail: bool): bool = all {
-    not(cur.down), not(busy(cur)), cur.due != 0 or hasWork(cur),
+    not(cur.down), not(busy(cur)), wlNext(cur),
     vipFail implies and { OPS.contains("relFail"), relVipEmit(cur), cur.faults > 0 },
     val s1 = if (stopEmit(cur)) endRunning(cur) else cur
     val s2 = if (relFrEmit(cur)) { ...s1, facts: false, fr: false } else s1
@@ -351,7 +370,10 @@ module workload_deletion {
         floor: if (OFF.contains("noFloor")) s4.floor else raisedFloor(s4), supDue: false }
     else s4
     val s6 = if (placeEmit(cur)) { ...s5, nxt: s5.nxt + 1, place: 1 } else s5
-    commit({ ...s6, due: 0 }, variant("EvaluateWorkload", { vipFail: vipFail })),
+    // the entry is admitted (removed from the broker). The service entry a StopAllocation hands off (`EnqueueEvaluation`,
+    // ADR-0101) and the one the router queues for the Ended rows are the same entry: `commit` queues it on any row change. The
+    // workload's own self re-enqueue comes after its dispatch ends, so it is younger than that entry (`wlNext`)
+    commit({ ...s6, due: 0, sOld: false }, variant("EvaluateWorkload", { vipFail: vipFail })),
   }
 
   // The StartAllocation dispatch writes the launch's Pending row at the reserved index and then awaits `driver.start` (the evaluation
@@ -400,9 +422,12 @@ module workload_deletion {
   // ---------------------------------------------------------------- service owners
   // ServiceLifecycle evaluation (target `workload/<id>`, so never beside a WorkloadLifecycle evaluation in flight): it hydrates from
   // the declaration; with no body it hydrates empty and syncs nothing (always true while the head is Declared or Deleting under DD-1)
+  // One evaluation admits the service entry (removing it) and, hydrating from the declaration, writes the backend row for the
+  // running allocations; with no declaration (or an ended head) it hydrates empty and syncs nothing
   action EvaluateService: bool = all {
-    not(cur.down), not(busy(cur)), isSvc(cur.spec), cur.body, cur.ph == H_DECL or cur.ph == H_DELETING, cur.backends != runVis(cur),
-    commit({ ...cur, backends: runVis(cur) }, variant("EvaluateService", ())),
+    not(cur.down), not(busy(cur)), svcNext(cur),
+    val syncs = isSvc(cur.spec) and cur.body and (cur.ph == H_DECL or cur.ph == H_DELETING)
+    commit({ ...cur, sq: false, sOld: false, backends: if (syncs) runVis(cur) else cur.backends }, variant("EvaluateService", ())),
   }
   // ServiceMapHydrator evaluation (target `service/<id>`): converges the dataplane entry to the backend row: programs it, or purges it.
   // The purge derives the service id from the listener fact and the VIP: it needs both (G-4)
@@ -461,7 +486,7 @@ module workload_deletion {
   // rows stay as they were until Boot, and a reserved allocation index stays reserved (the View is durable)
   action CpCrash: bool = all {
     OPS.contains("crash"), not(cur.down), cur.faults > 0,
-    commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), place: 0, due: 0, supDue: false, rph: RP_IDLE,
+    commit({ ...cur, down: true, lp: AL.mapBy(a => LP_NONE), hp: KS.mapBy(k => -1), place: 0, due: 0, sq: false, sOld: false, supDue: false, rph: RP_IDLE,
              claim: if (cur.claim == RC) 0 else cur.claim, facts: false, fr: false, faults: cur.faults - 1 },
       variant("CpCrash", ())),
   }
@@ -477,8 +502,16 @@ module workload_deletion {
              row: AL.mapBy(a => if (cur.row.get(a) == R_UNM) R_UNM else R_END),
              facts: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) and cur.vip,
              fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING),
-             due: if (cur.ph == H_DECL or cur.ph == H_DELETING) 1 else 0 }, variant("Boot", ())),
+             due: if (cur.ph == H_DECL or cur.ph == H_DELETING) 1 else 0,
+             sq: bootSvc(cur), sOld: bootSvc(cur) and (cur.ph == H_DECL or cur.ph == H_DELETING) }, variant("Boot", ())),
   }
+
+  // boot's queue for the shared target (`reconciler_runtime.rs:1510-1522` and `lib.rs:5609-5650`): the resync pass and the router's
+  // list both walk the reconcilers in registered (name) order, so service-lifecycle is submitted before workload-lifecycle. The pass
+  // submits service-lifecycle for a Service workload that has an allocation row or an assigned VIP (`managed_targets`,
+  // `service_lifecycle.rs:521-545`); the router for a workload with a row
+  def bootSvc(s: S): bool = isSvc(s.spec) and (AL.exists(a => s.row.get(a) != R_UNM) or
+    (s.body and s.vip and (s.ph == H_DECL or s.ph == H_DELETING)))
 
   // ---------------------------------------------------------------- composition
   action step = {
@@ -657,17 +690,20 @@ module workload_deletion {
     .expect(not(st.facts) and not(st.fr) and st.vip and not(st.prog) and st.rph == RP_BEGUN and Safety)
     // a crash with the frontend released and the reclaim call begun: boot rebuilds F and the facts (the VIP is still held)
     .then(CpCrash).then(Boot)
-    .expect(st.facts and st.fr and st.vip and st.rph == RP_IDLE and st.due == 1 and Safety)
+    .expect(st.facts and st.fr and st.vip and st.rph == RP_IDLE and st.due == 1 and st.sq and st.sOld and Safety)
+    // every boot queues service-lifecycle's evaluation of the target ahead of the workload's (registered order), so it is admitted
+    // first; it has nothing to change here (the backend row and the entry are already gone)
+    .then(EvaluateService)
     .then(EvaluateWorkload(false)).then(ReclaimClaim)
     .then(CpCrash)
     .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and st.dirty and Safety)
-    .then(Boot).then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero)
+    .then(Boot).then(EvaluateService).then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero)
     .then(CpCrash)
     .expect(st.claim == 0 and st.rph == RP_IDLE and st.vol == V_ACTIVE and not(st.dirty) and Safety)
-    .then(Boot).then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease)
+    .then(Boot).then(EvaluateService).then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease)
     .then(CpCrash).then(Boot)
     .expect(st.vol == V_ACTIVE and st.rph == RP_IDLE and not(canComplete(st)) and Safety)
-    .then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
+    .then(EvaluateService).then(EvaluateWorkload(false)).then(ReclaimClaim).then(ReclaimZero).then(ReclaimRelease).then(ReclaimRemove)
     .expect(st.vol == V_ABSENT and st.vip and not(st.fr) and not(st.facts) and Safety)
     .then(EvaluateWorkload(false))
     .expect(not(st.vip) and canComplete(st) and Safety)
@@ -763,11 +799,10 @@ module workload_deletion {
   def canRelVip(s: S): bool = relVipEmit(s)
   def canReclaim(s: S): bool = reclaimEmit(s) and not(busy(s))
   def canCreateRead(s: S, sp: int): bool = (s.ph == H_NONE or s.ph == H_DELETED) and s.creates < NINC and SPECS.contains(sp)
-  def canServiceEval(s: S): bool =
-    not(s.down) and not(busy(s)) and isSvc(s.spec) and s.body and (s.ph == H_DECL or s.ph == H_DELETING) and s.backends != runVis(s)
+  def canServiceEval(s: S): bool = not(s.down) and not(busy(s)) and svcNext(s)
   def canStopCommit(s: S): bool = s.hp.get(K_ST) != -1 and guardOk(s, K_ST)
   // the evaluation of the workload's target is admissible: the target is free and the loop has something queued or the planner has work
-  def canEvaluate(s: S): bool = not(s.down) and not(busy(s)) and (s.due != 0 or hasWork(s))
+  def canEvaluate(s: S): bool = not(s.down) and not(busy(s)) and wlNext(s)
   def canDeleteRead(s: S): bool = not(s.down) and s.hp.get(K_DEL) == -1 and s.ph == H_DECL
   def canCrash(s: S): bool = not(s.down) and s.faults > 0
 }
