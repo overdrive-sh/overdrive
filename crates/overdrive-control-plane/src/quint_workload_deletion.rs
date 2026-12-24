@@ -27,12 +27,12 @@
 //! | `StopRead` / `StopCommit` / `StopConflict`, `RestartRead` / `RestartCommit` / `RestartConflict` | the same, through `POST .../stop` and `POST .../restart`; `StopCommit` and `RestartCommit` also take the handler's lane supersession, which it raises before answering (the same driver-side handling as `DeleteSupersede`) |
 //! | `DeleteRead(vol)` / `DeleteConflict` | the same, through `DELETE /v1/workloads/:id?volumes=<bool>` |
 //! | `DeleteCommit` / `DeleteSupersede` | **one** `DELETE` call. `DeleteCommit` releases the request's guarded commit; the intent-store wrapper then holds the *return* of the committed transaction (a post-commit park, at the same driven port), so the head has left `Declared` while the handler has not yet reached its lane supersession. `DeleteSupersede` releases that return: the handler supersedes the lane and answers `accepted`; the placing evaluation, polled on, ends a launch before its ensure or at the guest-boot wait at once, and a launch mid-create stays `Pending` until `VmmSpawn` |
-//! | `EvaluateWorkload(vipFail)` | `admit_ready` (admission order checked against the spec's queue, below), then the `WorkloadLifecycle` evaluation of the workload's target is polled to its end, or to the point where it holds the target for a dispatch that returns later: the placement before its `Pending` row write (`GatedObs`), the reclaim call after `Begun` (`SimVolumeBacking::step_reclaim`). The injected clock first passes the teardown pacing's longest wait (A-PACE). `vipFail` arms `ScriptedStore::fail_deletes`, the failing allocator write at the intent-store port |
+//! | `EvaluateWorkload(vipFail)` | `admit_ready` (admission order checked, below), then the `WorkloadLifecycle` evaluation of the workload's target is polled to its end, or to the point where it holds the target for a dispatch that returns later: the placement before its `Pending` row write (`GatedObs`), the reclaim call after `Begun` (`SimVolumeBacking::step_reclaim`). The injected clock first passes the teardown pacing's longest wait (A-PACE). `vipFail` arms `ScriptedStore::fail_deletes`, the failing allocator write at the intent-store port |
 //! | `WlPlaceWrite` | the parked row write is released and the placing evaluation polled until the row reads `Pending` and the launch is held before its first effect (the driver's stand-in for the lane's wait); when a delete, stop or restart raised the lane's supersession during the dispatch, the held launch is let go and the evaluation polled until it returns |
 //! | `LaunchEnsure(a)` / `VmmSpawn(a)` / `GuestReady(a)` | the placing evaluation polled while the `VmDriver`'s `start` is released past its first effect / its parked `Vmm::create` is released and the VMM's claim taken / the guest's READY through `SimBeaconIo`, until the dispatch returns and the evaluation completes |
 //! | `LaunchDeadline(a)` | a launch at the guest-boot wait (VMM spawned, no supersession) reaches `VM_BOOT_DEADLINE`: the injected clock advances (the only step that passes injected time while an evaluation is polled) while the placing evaluation is polled, until the launch fails, its row reads `Terminated` or `Failed` and the evaluation returns; not enabled while the create is still held |
 //! | `ResyncPass` | the injected clock passes the pace and the scheduler starts its resync pass (`start_pass_if_due`), driven to its end: it queues the entries and admits none; not enabled while a workload evaluation holds the target |
-//! | `EvaluateService` / `EvaluateHydrator` | `admit_ready` (admission order checked against the spec's queue, below), then the `ServiceLifecycle` evaluation of `workload/<id>` / the `ServiceMapHydrator` evaluation of `service/<id>` polled to its end |
+//! | `EvaluateService` / `EvaluateHydrator` | `admit_ready` (admission order checked, below), then the `ServiceLifecycle` evaluation of `workload/<id>` / the `ServiceMapHydrator` evaluation of `service/<id>` polled to its end |
 //! | `ReclaimClaim` .. `ReclaimRemove`, `LvKill` | the reclaim call the evaluation dispatched through the pool: each step checks its guard in production first (a guard production does not show is `not enabled`, never a silent pass). The Sim's step gate (`SimVolumeBacking::step_reclaim`, test support) parks the one `reclaim` call after each phase; each reclaim step releases exactly one phase (`release_reclaim_phase`) and polls the evaluation holding the target until the park after the next phase (`ReclaimClaim` → `Claimed`, `ReclaimZero` → `Zeroed`, `ReclaimRelease` → `Released`), then checks the claim the spec names; `ReclaimHeld` releases from `Begun` and the call ends `Err(Held)`; `ReclaimRemove` releases from `Released` and polls until the report reads absent; `LvKill` arms `SimVolumeBacking::fail_next_command` and releases from `Released`, so the removal fails and the volume is left present and inactive. `ReclaimHeld`, `ReclaimRemove` and `LvKill` end the call, so the evaluation returns |
 //! | `GuestWrite` | no owner call: a guest's write reaches the volume through the VMM's block device, a path no Overdrive port carries, and the only variable it moves (`dirty`) is model-only. The handler checks the action guard against the claim arbiter and fails `not enabled: GuestWrite` when the claim is not held; the projection compared after the step shows that no compared variable moved |
 //! | `Drain` | `SimVolumeBacking::drain` |
@@ -51,20 +51,24 @@
 //! driver reads the `(reconciler, target)` pair from it (`AdmissionLog`), because the futures
 //! are keyed by target and several reconcilers share `workload/<id>`.
 //!
-//! Admission order is checked against the spec. The spec's broker-queue variables (`due`,
-//! `sq`, `sOld`) are read from the spec state of the step before (`from_spec` stores them in
-//! `SPEC_QUEUE`; quint-connect hands the driver no other view of the spec), and `wlNext` /
-//! `svcNext` say which of the two modelled reconcilers the broker admits next. An
-//! evaluation step fails when the broker admits an evaluation ahead of the named one that the
-//! spec does not put ahead of it: the only evaluation allowed to run ahead is
-//! `svid-lifecycle`, which the spec does not model (A-SERIAL); it is run to its end as the
-//! production loop does and must move no compared variable. The named evaluation must be
-//! queued (the spec enables every evaluation only with its entry queued); the router's
-//! submission is awaited within the settle bound, and no resync pass stands in for it: the
-//! pass is the spec's own `ResyncPass` step, which the driver maps to the scheduler's
-//! `start_pass_if_due` after the injected clock passes the pace, and not while a workload
-//! evaluation holds the target for a dispatch (the clock must not cross a modelled deadline).
-//! A named evaluation that is still not admitted fails the step.
+//! Admission order is checked as follows. An evaluation step names the reconciler whose
+//! evaluation the spec runs; the driver fails the step when the broker admits an evaluation
+//! of that target ahead of the named one, unless it is `svid-lifecycle`'s (the spec does not
+//! model it, A-SERIAL: it is run to its end as the production loop does, and must move no
+//! compared variable and hold no dispatch). The driver does not read the spec's queue
+//! (`due`, `sq`, `sOld`, `wlNext`, `svcNext`): that the named evaluation is the one the spec
+//! enables is the spec's side of the step, and "the named evaluation is admitted first" is
+//! the same choice the spec's `wlNext` / `svcNext` makes. What the check sees is limited:
+//! an entry production queues that the spec does not is seen only when a later `Evaluate*`
+//! step finds that entry admitted ahead of the named one; a trace that ends, or crashes
+//! (a crash drops the queue), before such a step never sees it; and an `svid-lifecycle`
+//! evaluation is bounded only by the projection comparison after it. The named evaluation
+//! must be queued (the spec enables every evaluation only with its entry queued); the
+//! router's submission is awaited within the settle bound, and no resync pass stands in for
+//! it: the pass is the spec's own `ResyncPass` step, which the driver maps to the
+//! scheduler's `start_pass_if_due` after the injected clock passes the pace, and not while a
+//! workload evaluation holds the target for a dispatch (the clock must not cross a modelled
+//! deadline). A named evaluation that is still not admitted fails the step.
 //! The named runs and the randomized run therefore discharge A-SERIAL's order, A-ROUTE,
 //! A-HANDLER and A-BOOT at every `EvaluateWorkload`, `EvaluateService` and `EvaluateHydrator`
 //! step they contain.
@@ -95,8 +99,7 @@
 //!
 //! `alive`, `dirty`, `leaked`, `stray`, `redeploy`, `cbase`, `creates`, `lp`, `hp`, `hpArg`, `hv`,
 //! `supDue`, `nxt`, `down`, `faults`, `place`, `due`, `sq`, `sOld`, `rph` and `conf_step` are
-//! model-only and not projected (`due`, `sq` and `sOld` are read for the admission-order check,
-//! above). While `serve` is down its in-memory `F` and listener facts do not exist, so the two
+//! model-only and not projected. While `serve` is down its in-memory `F` and listener facts do not exist, so the two
 //! variables project absent (the spec's `CpCrash`).
 //!
 //! The spec splits each `Reclaim*` call into steps; the production `reclaim` is one call with no
@@ -2142,22 +2145,19 @@ impl WdDriver {
         }
     }
 
-    /// The evaluation `reconciler` names, admitted in the order the spec gives.
+    /// The evaluation `reconciler` names, admitted first.
     ///
-    /// The broker admits one evaluation per target, oldest entry first. The spec's `wlNext` /
-    /// `svcNext` (from `due`, `sq`, `sOld`, read from the spec state of the step before) say
-    /// which of the two modelled reconcilers is next, so an evaluation of the named one's
-    /// target admitted ahead of it fails the step, unless it is `svid-lifecycle`'s, which the
-    /// spec does not model: that one is run to its end as the production loop does, and must
-    /// move no compared variable and hold no dispatch.
+    /// The broker admits one evaluation per target, oldest entry first. An evaluation of the
+    /// named one's target admitted ahead of it fails the step, unless it is
+    /// `svid-lifecycle`'s, which the spec does not model: that one is run to its end as the
+    /// production loop does, and must move no compared variable and hold no dispatch. The
+    /// check sees an entry the spec lacks only when this step finds it ahead of the named
+    /// one (module doc).
     ///
     /// Every evaluation the spec enables has its entry queued, so production must have queued
     /// it: the interest router's submission is awaited within the settle bound, and a resync
     /// pass never stands in for it (the pass is the spec's `ResyncPass` step).
     fn evaluation_of(&self, action: &'static str, reconciler: &'static str) -> Res<String> {
-        let spec = SPEC_QUEUE.with(std::cell::Cell::get).ok_or_else(|| {
-            production("the spec's state before this step is unknown (no step has run)")
-        })?;
         let target = Self::target_of(reconciler);
         for _ in 0..PUMPS_BEFORE_ADMISSION {
             self.pump();
@@ -2184,8 +2184,7 @@ impl WdDriver {
                 return Err(not_enabled(
                     action,
                     format!(
-                        "the spec has the {reconciler} entry of {target} queued (due={}, sq={}, sOld={}), production queued none within the settle bound",
-                        spec.workload_pending, spec.service_pending, spec.service_older
+                        "the spec enables the {reconciler} evaluation of {target}, so its entry is queued; production queued none within the settle bound"
                     ),
                 ));
             };
@@ -2193,8 +2192,7 @@ impl WdDriver {
                 return Err(not_enabled(
                     action,
                     format!(
-                        "the broker admitted the {holder} evaluation of {target} ahead of the {reconciler} evaluation; the spec's queue (due={}, sq={}, sOld={}) does not put it ahead",
-                        spec.workload_pending, spec.service_pending, spec.service_older
+                        "the broker admitted the {holder} evaluation of {target} ahead of the {reconciler} evaluation the spec names; production queued an entry the spec does not have"
                     ),
                 ));
             }
@@ -2522,7 +2520,6 @@ impl WdDriver {
     }
 
     fn init(&mut self) -> Res {
-        SPEC_QUEUE.with(|queue| queue.set(None));
         self.crash_process()?;
         self.alloc_of.clear();
         self.past_ensure.lock().clear();
@@ -2569,7 +2566,6 @@ impl Driver for WdDriver {
         let trail = Arc::clone(&self.trail);
         if n == 1 {
             trail.lock().clear();
-            SPEC_QUEUE.with(|queue| queue.set(None));
         }
         trail.lock().push(format!("{n}:{}", step.action_taken));
         switch!(step {
@@ -2617,39 +2613,6 @@ impl Driver for WdDriver {
 }
 
 // ----- the compared state ------------------------------------------------------------
-
-/// The spec's broker-queue variables for the shared target `workload/<id>`, as of the end of the
-/// step before the one being replayed (`due`, `sq`, `sOld`). They are model-only and never
-/// projected; the admission-order check reads them.
-#[derive(Debug, Clone, Copy)]
-struct SpecQueue {
-    /// `due == 1`: the spec has a `workload-lifecycle` entry pending.
-    workload_pending: bool,
-    /// `sq`: the spec has a `service-lifecycle` entry pending.
-    service_pending: bool,
-    /// `sOld`: both are pending and the service entry is the older.
-    service_older: bool,
-}
-
-impl SpecQueue {
-    fn from_value(state: &Value) -> std::result::Result<Self, ItfError> {
-        let vars = Qualified::of(state, MAIN, MODULE)?;
-        let st = vars.var("st")?;
-        Ok(Self {
-            workload_pending: quint_itf::int(quint_itf::field(st, "due")?)? == 1,
-            service_pending: quint_itf::boolean(quint_itf::field(st, "sq")?)?,
-            service_older: quint_itf::boolean(quint_itf::field(st, "sOld")?)?,
-        })
-    }
-}
-
-thread_local! {
-    /// The spec state after the last replayed step. quint-connect passes a driver's `step` only
-    /// the action and its picks; the spec's state reaches the driver through `State::from_spec`,
-    /// which the runner calls after each step on the thread that replays the trace. The next
-    /// step's pre-state is therefore the value stored here; `Init` clears it.
-    static SPEC_QUEUE: std::cell::Cell<Option<SpecQueue>> = const { std::cell::Cell::new(None) };
-}
 
 /// The compared `wd_conf` variables, each read through its pinned accessor.
 #[derive(Debug, PartialEq, Eq)]
@@ -2758,10 +2721,6 @@ impl WdState {
 
 impl State<WdDriver> for WdState {
     fn from_spec(value: Value) -> Result<Self> {
-        SPEC_QUEUE.with(|queue| -> std::result::Result<(), ItfError> {
-            queue.set(Some(SpecQueue::from_value(&value)?));
-            Ok(())
-        })?;
         Ok(Self::from_value(&value)?)
     }
 

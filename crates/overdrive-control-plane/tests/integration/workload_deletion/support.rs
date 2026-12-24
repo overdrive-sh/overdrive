@@ -590,8 +590,6 @@ pub struct NodeOptions {
 pub struct DeletionObservation {
     /// The head is `Deleted` (read after describe).
     pub head: bool,
-    /// Describe reads the workload deleted.
-    pub describe: bool,
 }
 
 impl Node {
@@ -1250,7 +1248,7 @@ impl Node {
             head || !describe,
             "describe reads {id} deleted while its head is not Deleted ({context})"
         );
-        DeletionObservation { head, describe }
+        DeletionObservation { head }
     }
 
     /// The decoded revision rows of `id` as `(key hash hex, revision)`, in
