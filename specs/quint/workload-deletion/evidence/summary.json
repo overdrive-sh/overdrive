@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "workload-deletion",
-  "run_id": "2325641-1798119714.676",
-  "started": "2026-12-24T13:41:54.675770112Z",
-  "finished": "2026-12-24T13:51:23.098238976Z",
+  "run_id": "3530383-1798147054.238",
+  "started": "2026-12-24T21:17:34.237506048Z",
+  "finished": "2026-12-24T21:25:09.058962688Z",
   "jobs": 64,
   "tools": {
     "quint": "0.32.0",
@@ -12,13 +12,13 @@
     "kernel": "7.0.0-48-generic"
   },
   "git": {
-    "head": "334877747045146f49e5df00b8b9c5f0ccc7211e",
+    "head": "06ac73d699f5fa726abe633cbf2a9ca40b0927e1",
     "dirty": true
   },
   "inputs": {
     "checks.toml": "e7a15d7ff0e15f6f13dbf54a687cdaa366a5a7a863701cb89a1e02588347cddc",
-    "hazard/deletion_hazards.qnt": "e27549fa095009f68d95ff19e43cd4ff29e41bca89cd1a210504aa732630b918",
-    "workload_deletion.qnt": "2b0886a3fecec133bccec821b5fd4106677f30f8853fa5549e4e070b7faecfff"
+    "hazard/deletion_hazards.qnt": "df230b378cf6ceffec16fdbcba84586cb65352c846916f7720554a1adccc094c",
+    "workload_deletion.qnt": "1265f5d3cff480610d3cf4b15291436d770975dc875132f2972d1e81e8ca1cee"
   },
   "checks": [
     {
@@ -33,16 +33,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 567.954,
+      "seconds": 454.311,
       "retry_seconds": 0.0,
-      "wall_seconds": 567.955,
+      "wall_seconds": 454.311,
       "timeout_secs": 1800,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "06aaa50730e2c106ba88c38bdb12bb0e9c7f4a938f2b1be92d3c2f1793401bc1",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "7575defa3dc15c2e186471053cdfb3b77a467134244db5a5de124161507c97cc",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-live-delete-completes",
@@ -56,16 +56,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 55.283,
+      "seconds": 113.237,
       "retry_seconds": 0.0,
-      "wall_seconds": 55.283,
+      "wall_seconds": 113.237,
       "timeout_secs": 1200,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "ddca66c41e25d8627f37ba5eea4b9391245795882342b3bd01176e1a8dd79fe0",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "b70460d27254e86c3ebfc0b720e9d1f6d3b33a1a2a5274e4d2056cb11a19781b",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-hazard-unguarded",
@@ -79,16 +79,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 26.225,
+      "seconds": 30.674,
       "retry_seconds": 0.0,
-      "wall_seconds": 26.226,
+      "wall_seconds": 30.675,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/wd-hazard-unguarded.tlc.txt",
       "condensed": "traces/wd-hazard-unguarded.txt",
       "failure_log": null,
-      "input_key": "75216225d47aef854b525bf1b32347c5ea2f0835dd26ef4d60a378b870df08a3",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "71509309d52eb63d66ef65efa828155d8d748d4968b84c67dc14dd869b985c96",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-hazard-no-floor",
@@ -102,16 +102,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 25.435,
+      "seconds": 30.672,
       "retry_seconds": 0.0,
-      "wall_seconds": 25.435,
+      "wall_seconds": 30.673,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/wd-hazard-no-floor.tlc.txt",
       "condensed": "traces/wd-hazard-no-floor.txt",
       "failure_log": null,
-      "input_key": "16c2669dbec702bbbd5ffba17b26007f58e92d905a47e0781fb6ddce14c37b4b",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "342ed852532cd7ef8bed405596a4f16858e66b4ea81539edfd3df301523a9948",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-hazard-complete-early",
@@ -125,16 +125,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 25.971,
+      "seconds": 29.135,
       "retry_seconds": 0.0,
-      "wall_seconds": 25.972,
+      "wall_seconds": 29.135,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/wd-hazard-complete-early.tlc.txt",
       "condensed": "traces/wd-hazard-complete-early.txt",
       "failure_log": null,
-      "input_key": "c273f2efc2a75367e17ffd2b792fb958c715258e4dde23b89ff6870dd9cecbc5",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "81f7b31b4f2024702f4c4b59a455f60dbd56b0261607499afd33d69b28dc24e1",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-hazard-latch",
@@ -148,16 +148,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 26.727,
+      "seconds": 30.173,
       "retry_seconds": 0.0,
-      "wall_seconds": 26.728,
+      "wall_seconds": 30.173,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/wd-hazard-latch.tlc.txt",
       "condensed": "traces/wd-hazard-latch.txt",
       "failure_log": null,
-      "input_key": "2813e637a5779e3d07365b15d65364c3996c48486c243c45a889d6fa024d4f1b",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "38a5a256c1647f181d635b8180c744625d1a5afe78a4a23b5299f8751d88b535",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-hazard-reclaim-no-guard",
@@ -171,16 +171,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 26.224,
+      "seconds": 30.172,
       "retry_seconds": 0.0,
-      "wall_seconds": 26.224,
+      "wall_seconds": 30.172,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/wd-hazard-reclaim-no-guard.tlc.txt",
       "condensed": "traces/wd-hazard-reclaim-no-guard.txt",
       "failure_log": null,
-      "input_key": "c1b6143acca99c5e842638df1b02d1f9a473ae00dce72a1f088cf2db4d283eb7",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "3e71e4d4b219cf9c1ca26ee70fe60fd2704ab83dd263f2663f4939094fcf55f6",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-hazard-body-at-delete",
@@ -194,16 +194,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 27.513,
+      "seconds": 30.675,
       "retry_seconds": 0.0,
-      "wall_seconds": 27.514,
+      "wall_seconds": 30.676,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/wd-hazard-body-at-delete.tlc.txt",
       "condensed": "traces/wd-hazard-body-at-delete.txt",
       "failure_log": null,
-      "input_key": "aa5faa34be733c0eddf1135208107ad35f0c5ed81c474e8c30a26b9830a5cca7",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "8611eff2c751021f49526386b59809b689a0cda1fd5d56b0a53937b5ee19df7c",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-delete-volume-less-job",
@@ -217,16 +217,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.928,
+      "seconds": 4.92,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.928,
+      "wall_seconds": 4.92,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "0ff22aa2988d3d4d497a0b9bf6ea778afd4c3bb04c587901bc62e64b6e411abf",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "5efbbdc7e3b7aff25c41d905cbf3e3e9867fcae86862f6f4ed96ba986e5712af",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-delete-service-with-volume",
@@ -240,16 +240,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.423,
+      "seconds": 5.205,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.423,
+      "wall_seconds": 5.205,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "a42030c0173966cc2315128ddb2bf4d63285dddc1a2483459c505e7c5d6dbb79",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "9fcd7fb5d3fcf1d46131764b1c48946601d5bd89900a96dfddec80949085c251",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-delete-during-launch-supersedes",
@@ -263,16 +263,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.927,
+      "seconds": 4.668,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.927,
+      "wall_seconds": 4.669,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "515c0e8d818d8248ac472c2c24009e80b02121016bfcb88cfc9846b914d144b5",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "4be302ae15fe01d01142166d030149557d7b3271aa0cf6d3438a4b6b9f4fdc4a",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-crash-at-each-stage-resumes",
@@ -286,16 +286,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.925,
+      "seconds": 5.207,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.925,
+      "wall_seconds": 5.208,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "289b591b441e2af628364b89d964e98c03a34d0d19ced733bbf9f7b48d869622",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "64471dde3bd55e8076c3c8c49fce322aca66215073bb5dceaa5fdf2bfa8be071",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-redeploy-refused-then-fresh",
@@ -309,16 +309,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.677,
+      "seconds": 4.918,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.677,
+      "wall_seconds": 4.918,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "2fe84731e885b6566818c7b09b309668d66c5b38bbe703df906845ac28d67ce8",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "02a06fbeff75bc03cd54a41ecc19f2e2c1fa9400e3e159eea95f4c2e9527e1d1",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-release-failure-retried-until-free",
@@ -332,16 +332,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.674,
+      "seconds": 5.206,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.674,
+      "wall_seconds": 5.206,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "7f108b7beeedfb2749a9aa23460c10edd30ab63da25f03060f72452798d549d3",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "cc2cd1e35e978f9b3040930ee298cf5feeb1f22c308c544cd4204d4a943a99ca",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-stop-racing-delete-conflicts",
@@ -355,16 +355,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.425,
+      "seconds": 5.707,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.425,
+      "wall_seconds": 5.707,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "6df261b7b38cb82be9b8a1ab2624943afa178ae9a43ab2c19c5d088d701cdbd9",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "b32165d3465c86904aac6ed8659eee9f61eadd21cd0ba64b54d71cf9b565f7d3",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-present-inactive-volume-reclaimed",
@@ -378,16 +378,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.675,
+      "seconds": 5.206,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.675,
+      "wall_seconds": 5.206,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e3bc762802f7e4c9aa4a4b7020a8329cc652775bd329a27a0533c5c8dfc2959b",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "76ea1edcf6b501c2b13c1a3c44d0149ea6bd2ec7918ff3348a389e0ac2369a95",
+      "run_id": "3530383-1798147054.238"
     },
     {
       "name": "wd-run-volume-held-by-draining-vmm-waits",
@@ -401,16 +401,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.675,
+      "seconds": 5.458,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.675,
+      "wall_seconds": 5.458,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "37ac275ced6a97432ca7d67d7adfbcc44eb30013876788347e246ddca5823d9e",
-      "run_id": "2325641-1798119714.676"
+      "input_key": "6f2452db2b4b7bf074d0e52024fd1d1fda12db972899b9e2b2e610bd1d971588",
+      "run_id": "3530383-1798147054.238"
     }
   ]
 }

@@ -9,32 +9,32 @@
 //                          transaction: ServiceLifecycle hydrates empty and the backend row is never purged.
 // DD-3, DD-8 and DD-9 have no protocol rule.
 module wd_bugUnguarded {
-  import workload_deletion(OFF = Set("unguarded"), REC = false,
+  import workload_deletion(OFF = Set("unguarded"), REC = false, ORD = true,
     OPS = Set("create", "stop", "restart", "delete"), SPECS = Set(0), NA = 2, NINC = 2, FB = 0).*
     from "../workload_deletion"
 }
 module wd_bugNoFloor {
-  import workload_deletion(OFF = Set("noFloor"), REC = false,
+  import workload_deletion(OFF = Set("noFloor"), REC = false, ORD = true,
     OPS = Set("create", "delete"), SPECS = Set(0), NA = 3, NINC = 2, FB = 0).*
     from "../workload_deletion"
 }
 module wd_bugCompleteEarly {
-  import workload_deletion(OFF = Set("completeEarly"), REC = false,
+  import workload_deletion(OFF = Set("completeEarly"), REC = false, ORD = true,
     OPS = Set("create", "delete"), SPECS = Set(3), NA = 2, NINC = 1, FB = 0).*
     from "../workload_deletion"
 }
 module wd_bugLatch {
-  import workload_deletion(OFF = Set("latch"), REC = false,
+  import workload_deletion(OFF = Set("latch"), REC = false, ORD = true,
     OPS = Set("create", "delete", "relFail"), SPECS = Set(2), NA = 2, NINC = 1, FB = 1).*
     from "../workload_deletion"
 }
 module wd_bugReclaimNoGuard {
-  import workload_deletion(OFF = Set("reclaimNoGuard"), REC = false,
+  import workload_deletion(OFF = Set("reclaimNoGuard"), REC = false, ORD = true,
     OPS = Set("create", "delete"), SPECS = Set(1), NA = 2, NINC = 1, FB = 0).*
     from "../workload_deletion"
 }
 module wd_bugBodyAtDelete {
-  import workload_deletion(OFF = Set("bodyAtDelete"), REC = false,
+  import workload_deletion(OFF = Set("bodyAtDelete"), REC = false, ORD = true,
     OPS = Set("create", "delete"), SPECS = Set(2), NA = 2, NINC = 1, FB = 0).*
     from "../workload_deletion"
 }
