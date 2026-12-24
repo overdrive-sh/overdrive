@@ -636,9 +636,7 @@ fn assert_a_fault_with_no_workload_to_act_on_changes_nothing(scan: &Scan, class:
     assert!(compared > 0, "{name}: some of 32 seeds must plan {}", class.as_str());
 }
 
-/// Pending: the trace records the scenario's own step back, not an owner outcome
 #[test]
-#[should_panic(expected = "fault with no workload to act on changed what the scenario observes")]
 fn a_wall_clock_step_back_with_no_workload_changes_nothing_the_exit_scenario_observes() {
     assert_a_fault_with_no_workload_to_act_on_changes_nothing(&EXIT, FaultClass::ClockWallStepBack);
 }
@@ -648,9 +646,7 @@ fn a_driver_exit_with_no_workload_changes_nothing_the_exit_scenario_observes() {
     assert_a_fault_with_no_workload_to_act_on_changes_nothing(&EXIT, FaultClass::DriverExit);
 }
 
-/// Pending: the trace records the scenario's own step back, not an owner outcome
 #[test]
-#[should_panic(expected = "fault with no workload to act on changed what the scenario observes")]
 fn a_wall_clock_step_back_with_no_workload_changes_nothing_the_workload_gc_resubmit_scenario_observes()
  {
     assert_a_fault_with_no_workload_to_act_on_changes_nothing(
@@ -659,9 +655,7 @@ fn a_wall_clock_step_back_with_no_workload_changes_nothing_the_workload_gc_resub
     );
 }
 
-/// Pending: the trace records the scenario's own step back, not an owner outcome
 #[test]
-#[should_panic(expected = "fault with no workload to act on changed what the scenario observes")]
 fn a_wall_clock_step_back_with_no_allocation_changes_nothing_the_svid_scenario_observes() {
     assert_a_fault_with_no_workload_to_act_on_changes_nothing(&SVID, FaultClass::ClockWallStepBack);
 }
@@ -711,9 +705,7 @@ fn assert_a_class_row_after_the_race_changes_nothing(scan: &Scan, class: FaultCl
     assert!(compared > 0, "{name}: some of 32 seeds must plan {}", class.as_str());
 }
 
-/// Pending: the trace records the scenario's own step back, not an owner outcome
 #[test]
-#[should_panic(expected = "after the race, changed what the scenario observes")]
 fn a_wall_clock_step_back_after_the_race_changes_nothing_the_terminal_contention_scenario_observes()
 {
     assert_a_class_row_after_the_race_changes_nothing(&TERMINAL, FaultClass::ClockWallStepBack);
@@ -877,9 +869,7 @@ fn a_workload_whose_ticks_all_faulted_is_placed_and_observed_after_heal() {
     }
 }
 
-/// Pending: the exit liveness check waives a workload whose every tick faulted before placement.
 #[test]
-#[should_panic(expected = "must fail liveness, not be waived")]
 fn a_workload_that_never_got_placed_fails_the_exit_liveness_check() {
     let dir = scratch();
     for seed in spread(16) {

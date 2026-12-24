@@ -42,10 +42,12 @@
 //!   rows, the held set and the audit rows through accessors outside the faulted read.
 //! * The wall-clock step back is one-off, by at most `MAX_BACK_S` whole seconds: the declared
 //!   `max_back`, below the SVID near-expiry threshold (`NEAR_EXPIRY_THRESHOLD_SECS`, half the
-//!   workload SVID TTL: the one wall-clock duration liveness depends on besides the issue
-//!   backoff) and the logical clock drives liveness. The wall clock the owners read lags by the
-//!   step, so the backoff deadline (`last_failure_seen_at + backoff`) is reached up to
-//!   `MAX_BACK_S` later; the bound adds it.
+//!   workload SVID TTL) and no larger than the issue backoff (`RETRY_BACKOFF_MS`, one second; a
+//!   step back is a whole number of seconds, so one second is the smallest it can be). The
+//!   logical clock drives liveness. The wall clock the owners read lags by the step, so the
+//!   backoff deadline (`last_failure_seen_at + backoff`) is reached up to `MAX_BACK_S` later; the
+//!   bound adds it. The trace records the validity end an issue decided from the wall clock it
+//!   read (`not_after_ms`), never the step itself.
 //!
 //! The owner contract (`SvidLifecycle`, ADR-0067 D9) promises that every Running alloc
 //! eventually holds a valid SVID and no Terminated one does, whatever delayed an issue; the
@@ -63,6 +65,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use overdrive_control_plane::reconciler_runtime::ConvergenceError;
 use overdrive_core::CertSerial;
 use overdrive_core::SpiffeId;
 use overdrive_core::ca::issued_certificate_row::IssuedFor;
@@ -70,7 +73,6 @@ use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::ca::SvidMaterial;
-use overdrive_core::traits::clock::Clock as _;
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationStoreError, TransitionSource,
 };
@@ -85,7 +87,9 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::exit_event_observable_outcome::job_intent;
-use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
+use crate::invariants::owner_stack::{
+    HOST, OwnerStack, host_node, is_audit_write_failure, is_observation_read_failure,
+};
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
@@ -100,7 +104,7 @@ const OWNER_TICK_MS: u64 = 100;
 /// The issue retry backoff the reconciler waits after a failed issue, in milliseconds.
 const RETRY_BACKOFF_MS: u64 = 1_000;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
-const MAX_BACK_S: u64 = 2;
+const MAX_BACK_S: u64 = 1;
 /// The fault classes the scenario declares.
 const DECLARED: [FaultClass; 3] = [
     FaultClass::ObservationWriteFailure,
@@ -111,7 +115,7 @@ const DECLARED: [FaultClass; 3] = [
 const FAULT_ROWS_MAX: usize = 2;
 /// The wall clock the owners read lags by at most this much: [`FAULT_ROWS_MAX`] step-back rows of
 /// [`MAX_BACK_S`] each, in milliseconds.
-const TOTAL_BACK_MS: u64 = MAX_BACK_S * 2 * 1_000;
+const TOTAL_BACK_MS: u64 = MAX_BACK_S * FAULT_ROWS_MAX as u64 * 1_000;
 /// Most failures one queueing fault row arms.
 const MAX_QUEUED_FAILURES: u32 = 2;
 /// Offsets, in whole milliseconds, allocations reach Running within.
@@ -314,8 +318,9 @@ struct SvidWorld {
     unwritten: std::collections::VecDeque<(AllocationId, WorkloadId, Written)>,
     /// A write failure is armed (queued, not yet cleared).
     write_fault_armed: bool,
-    /// A read failure is armed (queued or sticky, not yet cleared).
-    read_fault_armed: bool,
+    /// Scripted read failures the owners have not yet consumed, and the sticky read failure.
+    queued_read_failures: u32,
+    read_failing: bool,
 }
 
 impl SvidWorld {
@@ -346,7 +351,8 @@ impl SvidWorld {
             reported_audit: BTreeMap::new(),
             unwritten: std::collections::VecDeque::new(),
             write_fault_armed: false,
-            read_fault_armed: false,
+            queued_read_failures: 0,
+            read_failing: false,
         })
     }
 
@@ -403,9 +409,16 @@ impl SvidWorld {
         for workload in workloads {
             let target = TargetResource::new(&format!("workload/{workload}"))
                 .map_err(|error| violation(format!("target for {workload}: {error:?}")))?;
-            if let Err(error) = self.stack.tick(&self.reconciler, &target, self.tick).await {
-                let kind = self.explain(&error).ok_or_else(|| violation(error))?;
-                trace.scenario("tick-error", format!("workload={workload} kind={kind}"));
+            match self.stack.tick(&self.reconciler, &target, self.tick).await {
+                // The hydration read `alloc_status_rows` and it succeeded: no queued read failure
+                // is left.
+                Ok(()) => self.queued_read_failures = 0,
+                Err(error) => {
+                    let kind = self
+                        .explain(&error)
+                        .ok_or_else(|| violation(format!("tick of {workload}: {error:?}")))?;
+                    trace.scenario("tick-error", format!("workload={workload} kind={kind}"));
+                }
             }
         }
         self.tick += 1;
@@ -429,7 +442,12 @@ impl SvidWorld {
         for alloc in now.difference(&self.reported_held) {
             let spiffe = &held[alloc].spiffe_id;
             let serial = audit.get(alloc).map_or("none", String::as_str);
-            trace.scenario("issue-svid", format!("alloc={alloc} spiffe={spiffe} serial={serial}"));
+            // The validity end the executor decided from the wall clock it read at issue.
+            let not_after = held[alloc].not_after.as_unix_duration().as_millis();
+            trace.scenario(
+                "issue-svid",
+                format!("alloc={alloc} spiffe={spiffe} serial={serial} not_after_ms={not_after}"),
+            );
         }
         for alloc in self.reported_held.difference(&now) {
             trace.scenario("drop-svid", format!("alloc={alloc}"));
@@ -441,12 +459,21 @@ impl SvidWorld {
         Ok(())
     }
 
-    /// Whether an owner tick error is an outcome of an armed fault.
-    fn explain(&self, error: &str) -> Option<&'static str> {
-        if error.contains("Hydrate(") && self.read_fault_armed {
-            return Some("hydrate");
+    /// Whether an owner tick error is the outcome of the armed fault of its kind: the failed
+    /// observation read of the hydration (a queued failure first, as the store consumes them,
+    /// then the sticky one) or the refused `issued_certificates` audit write of the `IssueSvid`
+    /// executor. A consumed queued read failure is counted off.
+    const fn explain(&mut self, error: &ConvergenceError) -> Option<&'static str> {
+        if is_observation_read_failure(error) {
+            if self.queued_read_failures > 0 {
+                self.queued_read_failures -= 1;
+                return Some("hydrate");
+            }
+            if self.read_failing {
+                return Some("hydrate");
+            }
         }
-        if error.contains("Shim(") && self.write_fault_armed {
+        if is_audit_write_failure(error) && self.write_fault_armed {
             return Some("shim");
         }
         None
@@ -572,7 +599,8 @@ impl TimelineWorld for SvidWorld {
         if remaining.contains(&FaultClass::ObservationReadFailure) {
             self.stack.sim_obs.clear_alloc_status_rows_failures();
             self.stack.sim_obs.script_alloc_status_rows_read_failure(false);
-            self.read_fault_armed = false;
+            self.queued_read_failures = 0;
+            self.read_failing = false;
         }
         Ok(())
     }
@@ -619,20 +647,16 @@ impl TimelineWorld for SvidWorld {
                 for _ in 0..*count {
                     self.stack.sim_obs.inject_alloc_status_rows_failure(unavailable());
                 }
-                self.read_fault_armed = true;
+                self.queued_read_failures += count;
                 Ok(())
             }
             SvidRow::FaultObservationAllocStatusRowsReadFailure { .. } => {
                 self.stack.sim_obs.script_alloc_status_rows_read_failure(true);
-                self.read_fault_armed = true;
+                self.read_failing = true;
                 Ok(())
             }
             SvidRow::FaultWallClockStepBack { by_s, .. } => {
                 self.stack.clock.step_wall_clock_back(Duration::from_secs(*by_s));
-                trace.scenario(
-                    "wall-clock",
-                    format!("owner-read unix_ms={}", self.stack.clock.unix_now().as_millis()),
-                );
                 Ok(())
             }
             SvidRow::Heal { .. } => Ok(()),

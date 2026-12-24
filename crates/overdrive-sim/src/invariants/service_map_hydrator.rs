@@ -242,8 +242,9 @@ fn plan_hydrator(seed: RootSeed) -> HydratorPlan {
     let mut faults = seed.stream(invariant, StreamKind::Faults);
     for chosen in draw_swarm(&mut faults, &DECLARED, FAULT_ROWS_MAX) {
         for _ in 0..chosen.rows {
+            let at_ms = faults.gen_range(0..JOIN_WINDOW_MS);
             rows.push(HydratorRow::FaultDataplaneUpdateFailure {
-                at_ms: schedule.gen_range(0..JOIN_WINDOW_MS),
+                at_ms,
                 count: faults.gen_range(1..=MAX_QUEUED_FAILURES),
             });
         }

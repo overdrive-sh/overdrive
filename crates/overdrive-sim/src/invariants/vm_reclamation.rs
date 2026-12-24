@@ -21,7 +21,8 @@
 //! `SupervisionSet` is built from the rows, as `overdrive-core`'s own `plan_reclamation` suite
 //! does. One owner tick is one sweep, every `VM_RECLAMATION_SWEEP_INTERVAL`: observe, plan,
 //! apply each action exactly as `execute_reclaim_allocation` / `execute_discard_stranded_artifacts`
-//! touch the host half (`kill_scope` then `discard_artifacts`), observing each result. The row
+//! touch the host half (`kill_scope`, then `discard_artifacts` only when the kill succeeded), observing
+//! each result. The row
 //! write and broker evaluations the executors also perform are outside `VmHostObservation`'s
 //! universe and are Tier-3-covered (`vm_reclamation_tier3.rs`).
 //!
@@ -194,7 +195,7 @@ fn plan_vm(seed: RootSeed) -> VmPlan {
         match chosen.class {
             FaultClass::VmHostFault => {
                 for _ in 0..chosen.rows {
-                    let at_ms = schedule.gen_range(first_alloc_ms..FAULT_PHASE_MS);
+                    let at_ms = faults.gen_range(first_alloc_ms..FAULT_PHASE_MS);
                     let count = faults.gen_range(1..=MAX_QUEUED_FAILURES);
                     rows.push(match faults.gen_range(0..3) {
                         0 => VmRow::FaultVmHostKillScopeFailure { at_ms, count },
@@ -333,18 +334,24 @@ impl VmWorld {
                      an action names {alloc_id}: {actions:?}"
                 )));
             }
+            // Both production executors discard artifacts only after the scope was killed: a
+            // failed kill ends the reclaim before the discard (`action_shim/reclamation.rs`).
             let killed = self.host.kill_scope(&CgroupPath::for_alloc(alloc_id)).await;
-            let discarded = self.host.discard_artifacts(alloc_id).await;
+            let discarded = match &killed {
+                Ok(()) => Some(self.host.discard_artifacts(alloc_id).await),
+                Err(_) => None,
+            };
+            let discard_text = discarded.as_ref().map_or_else(|| "skipped".to_owned(), result_text);
             trace.scenario(
                 label,
                 format!(
-                    "alloc={alloc_id} kill-scope={} discard-artifacts={}",
+                    "alloc={alloc_id} kill-scope={} discard-artifacts={discard_text}",
                     result_text(&killed),
-                    result_text(&discarded)
                 ),
             );
             let unexplained = (killed.is_err() && !consume(&mut self.outstanding.kill_scope))
-                || (discarded.is_err() && !consume(&mut self.outstanding.discard_artifacts));
+                || (discarded.as_ref().is_some_and(std::io::Result::is_err)
+                    && !consume(&mut self.outstanding.discard_artifacts));
             if unexplained {
                 return Err(violation(format!(
                     "sweep {ordinal}: reclaiming {alloc_id} failed with no fault armed: \

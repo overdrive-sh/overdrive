@@ -11,17 +11,23 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use overdrive_control_plane::action_shim::ShimError;
+use overdrive_control_plane::action_shim::issue_svid::IssueSvidDispatchError;
+use overdrive_control_plane::ca_issuance::CaIssuanceError;
 use overdrive_control_plane::identity_mgr::IdentityMgr;
 use overdrive_control_plane::reconciler_runtime::{
-    ReconcilerRuntime, run_convergence_tick_with_guest_network_provisioner_for_test,
+    ConvergenceError, ReconcilerRuntime,
+    run_convergence_tick_with_guest_network_provisioner_for_test,
 };
 use overdrive_control_plane::{AppState, noop_heartbeat};
 use overdrive_core::id::NodeId;
-use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
+use overdrive_core::reconcilers::{HydrateError, ReconcilerName, TargetResource};
 use overdrive_core::traits::clock::Clock as _;
-use overdrive_core::traits::driver::{Driver, DriverType};
+use overdrive_core::traits::driver::{Driver, DriverError, DriverType};
 use overdrive_core::traits::intent_store::IntentStore;
-use overdrive_core::traits::observation_store::ObservationStore;
+use overdrive_core::traits::observation_store::{
+    AllocStatusRow, ObservationStore, ObservationStoreError,
+};
 use overdrive_reconcilers::AnyReconciler;
 use overdrive_store_local::LocalIntentStore;
 
@@ -143,13 +149,15 @@ impl OwnerStack {
         Ok(Self { clock, sim_obs, sim_driver, vm, state })
     }
 
-    /// Run one convergence tick of `reconciler` against `target`, as the owner's tick `tick`.
+    /// Run one convergence tick of `reconciler` against `target`, as the owner's tick `tick`. The
+    /// typed [`ConvergenceError`] is returned unflattened, so a world can match the variant the
+    /// fault it armed produces.
     pub async fn tick(
         &self,
         reconciler: &ReconcilerName,
         target: &TargetResource,
         tick: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), ConvergenceError> {
         let now = self.clock.now();
         run_convergence_tick_with_guest_network_provisioner_for_test(
             &self.state,
@@ -161,6 +169,58 @@ impl OwnerStack {
             self.vm.owner.as_ref(),
         )
         .await
-        .map_err(|error| format!("tick {tick} of {reconciler} on {target}: {error:?}"))
     }
+}
+
+/// Whether `error` is what an armed `alloc_status_rows` read fault produces: the reconciler's
+/// hydration ended on a failed observation read (ADR-0086 D1).
+pub const fn is_observation_read_failure(error: &ConvergenceError) -> bool {
+    matches!(error, ConvergenceError::Hydrate(HydrateError::ObservationRead(_)))
+}
+
+/// Whether `error` is what an armed observation write fault produces at the action shim: the
+/// observation store refused the shim's write as unreachable.
+pub const fn is_observation_write_failure(error: &ConvergenceError) -> bool {
+    matches!(
+        error,
+        ConvergenceError::Shim(ShimError::Observation(ObservationStoreError::Unreachable { .. }))
+    )
+}
+
+/// Whether `error` is what an armed `issued_certificates` audit write fault produces at the
+/// `IssueSvid` executor: the audit row (or the failure occurrence record) was refused as
+/// unreachable, so nothing is held.
+pub const fn is_audit_write_failure(error: &ConvergenceError) -> bool {
+    matches!(
+        error,
+        ConvergenceError::Shim(ShimError::IssueSvid(
+            IssueSvidDispatchError::Issuance {
+                source: CaIssuanceError::Audit {
+                    source: ObservationStoreError::Unreachable { .. }
+                },
+            } | IssueSvidDispatchError::IssuanceUnrecorded {
+                record: ObservationStoreError::Unreachable { .. },
+                ..
+            }
+        ))
+    )
+}
+
+/// Whether `error` is what a scripted stop failure (`reason`) produces at the action shim: the
+/// driver's stop failed with the scripted I/O error.
+pub fn is_stop_failure(error: &ConvergenceError, reason: &str) -> bool {
+    matches!(
+        error,
+        ConvergenceError::Shim(ShimError::Driver(DriverError::Io(io))) if io.to_string() == reason
+    )
+}
+
+/// The wall-clock instant, in whole milliseconds, an owner stamped on a row when the allocation
+/// reached Running (`started_at`): a value the owner decided from the wall clock it read at that
+/// moment, so a wall clock that lagged then shows in it. `none` before any Running observation.
+pub fn started_at_text(row: &AllocStatusRow) -> String {
+    row.started_at.map_or_else(
+        || "none".to_owned(),
+        |started| started.as_unix_duration().as_millis().to_string(),
+    )
 }

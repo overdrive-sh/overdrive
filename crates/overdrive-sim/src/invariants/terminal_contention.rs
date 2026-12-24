@@ -35,12 +35,16 @@
 //!   (`script_stop_failure(None)`): the race then runs as before, so the evidence below is the
 //!   same.
 //! * A `fault-driver-exit` row sets the delay of the driver's exit, `delay_ms` instead of
-//!   `emit_delay_ns`, for the dispatch that follows it. The race is independent of when the exit
+//!   `emit_delay_ns`, for the dispatch that follows it, so it is planned only before the race (a
+//!   row after it has no dispatch left to read it). The race is independent of when the exit
 //!   fires (the proposal is parked until it is accepted); the trace records the logical time at
-//!   which the race resolved.
+//!   which the race resolved, not the delay the row set.
 //! * The wall-clock step back is one-off, by at most `MAX_BACK_S` seconds (the declared
-//!   `max_back`, below the SVID near-expiry threshold and below every wall-clock duration the
-//!   evidence depends on: none). The trace records the wall clock the owners read after the step.
+//!   `max_back`: a step back is a whole number of seconds, so one second is the smallest it can
+//!   be, and no wall-clock duration the evidence depends on exists). No owner in the race reads
+//!   the wall clock after it starts: the Running row the race begins from carries the wall-clock
+//!   instant it was stamped (`started`), the owners preserve it into the terminal row, and the
+//!   trace records that preserved instant, never the step.
 //!
 //! Safety, after every row and heal tick: at most two stop proposals reach the store, a rejected
 //! proposal appends no occurrence, and only accepted writes broadcast. Liveness, from the
@@ -79,7 +83,7 @@ use overdrive_core::public_ingress::{
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
-    AllocationSpec, Driver, DriverPayload, DriverType, ExitKind, Resources, VmPayload,
+    AllocationSpec, Driver, DriverError, DriverPayload, DriverType, ExitKind, Resources, VmPayload,
 };
 use overdrive_core::traits::observation_store::WorkloadSvidIssueStatusRowV1;
 use overdrive_core::traits::observation_store::{
@@ -104,7 +108,7 @@ use crate::harness::{
     settle,
 };
 use crate::invariants::Invariant;
-use crate::invariants::owner_stack::{HOST, OwnerStack, host_node};
+use crate::invariants::owner_stack::{HOST, OwnerStack, host_node, started_at_text};
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
@@ -114,10 +118,12 @@ const OWNER_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the liveness check may consume (see the module docs): the exit fires within
 /// [`EXIT_DELAY_MS`] of the dispatch, which a heal-time re-dispatch makes a heal-phase wait.
 const LIVENESS_BOUND_TICKS: u64 = 2 + EXIT_DELAY_MS.end().div_ceil(100);
+/// The reason the scripted stop failure carries.
+const STOP_FAILURE_REASON: &str = "sim-stop-failure";
 /// The delay, in whole milliseconds, a `fault-driver-exit` row gives the driver's exit.
 const EXIT_DELAY_MS: std::ops::RangeInclusive<u64> = 1..=200;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
-const MAX_BACK_S: u64 = 2;
+const MAX_BACK_S: u64 = 1;
 /// The fault classes the scenario declares.
 const DECLARED: [FaultClass; 3] =
     [FaultClass::ClockWallStepBack, FaultClass::DriverStopFailure, FaultClass::DriverExit];
@@ -591,25 +597,37 @@ fn plan_terminal(seed: RootSeed) -> TerminalPlan {
     };
     let at_ms = schedule.gen_range(0..RACE_WINDOW_MS);
     let heal_at = at_ms + u64::try_from(OWNER_TICK.as_millis()).unwrap_or(u64::MAX);
-    let mut rows = vec![TerminalRow::StopRace { at_ms, race }];
+    // A `fault-driver-exit` row sets the exit delay of the dispatch that follows it, so it is
+    // planned only before the race: after it, no dispatch is left to read it. It precedes the
+    // race row in the file, so a row at the race's own offset still runs first.
+    let mut exits = Vec::new();
+    let mut others = Vec::new();
     let mut faults = seed.stream(invariant, StreamKind::Faults);
     for chosen in draw_swarm(&mut faults, &DECLARED, FAULT_ROWS_MAX) {
         for _ in 0..chosen.rows {
-            let at_ms = faults.gen_range(0..heal_at);
-            rows.push(match chosen.class {
-                FaultClass::ClockWallStepBack => TerminalRow::FaultWallClockStepBack {
-                    at_ms,
-                    by_s: faults.gen_range(1..=MAX_BACK_S),
-                },
-                FaultClass::DriverStopFailure => TerminalRow::FaultDriverStopFailure { at_ms },
-                FaultClass::DriverExit => TerminalRow::FaultDriverExit {
-                    at_ms,
+            match chosen.class {
+                FaultClass::ClockWallStepBack => {
+                    others.push(TerminalRow::FaultWallClockStepBack {
+                        at_ms: faults.gen_range(0..heal_at),
+                        by_s: faults.gen_range(1..=MAX_BACK_S),
+                    });
+                }
+                FaultClass::DriverStopFailure => {
+                    others.push(TerminalRow::FaultDriverStopFailure {
+                        at_ms: faults.gen_range(0..heal_at),
+                    });
+                }
+                FaultClass::DriverExit => exits.push(TerminalRow::FaultDriverExit {
+                    at_ms: faults.gen_range(0..=at_ms),
                     delay_ms: faults.gen_range(EXIT_DELAY_MS),
-                },
+                }),
                 other => unreachable!("the scenario does not declare {}", other.as_str()),
-            });
+            }
         }
     }
+    let mut rows = exits;
+    rows.push(TerminalRow::StopRace { at_ms, race });
+    rows.extend(others);
     rows.push(TerminalRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
 }
@@ -768,7 +786,8 @@ impl TerminalWorld {
         }));
         settle().await;
         if self.first_stop_entered.try_recv().is_ok() {
-            let delay = self.exit_delay.take().unwrap_or_else(|| Duration::from_nanos(race.emit_delay_ns));
+            let delay =
+                self.exit_delay.take().unwrap_or_else(|| Duration::from_nanos(race.emit_delay_ns));
             self.stack.sim_driver.inject_exit_after(
                 &race.alloc,
                 delay,
@@ -779,10 +798,7 @@ impl TerminalWorld {
                 "stop-race",
                 format!(
                     "workload={} alloc={} base_counter={} emit_delay_ns={}",
-                    race.workload,
-                    race.alloc,
-                    race.base_counter,
-                    delay.as_nanos()
+                    race.workload, race.alloc, race.base_counter, race.emit_delay_ns
                 ),
             );
             return Ok(());
@@ -794,7 +810,9 @@ impl TerminalWorld {
             ));
         };
         match dispatch.await {
-            Ok(Err(ShimError::Driver(_))) if self.stop_failing => {
+            Ok(Err(ShimError::Driver(DriverError::Io(io))))
+                if self.stop_failing && io.to_string() == STOP_FAILURE_REASON =>
+            {
                 self.phase = Phase::Refused;
                 trace.scenario("stop-refused", format!("alloc={} by=driver", race.alloc));
                 Ok(())
@@ -857,8 +875,10 @@ impl TerminalWorld {
         trace.scenario(
             "terminal-claim",
             format!(
-                "alloc={} claim={claim} occurrence={}",
-                current.alloc_id, current.updated_at.counter
+                "alloc={} claim={claim} occurrence={} started={}",
+                current.alloc_id,
+                current.updated_at.counter,
+                started_at_text(&current)
             ),
         );
         trace.scenario(
@@ -957,14 +977,10 @@ impl TimelineWorld for TerminalWorld {
             TerminalRow::StopRace { .. } => self.start_race(trace).await,
             TerminalRow::FaultWallClockStepBack { by_s, .. } => {
                 self.stack.clock.step_wall_clock_back(Duration::from_secs(*by_s));
-                trace.scenario(
-                    "wall-clock",
-                    format!("owner-read unix_ms={}", self.stack.clock.unix_now().as_millis()),
-                );
                 Ok(())
             }
             TerminalRow::FaultDriverStopFailure { .. } => {
-                self.stack.sim_driver.script_stop_failure(Some("sim-stop-failure"));
+                self.stack.sim_driver.script_stop_failure(Some(STOP_FAILURE_REASON));
                 self.stop_failing = true;
                 Ok(())
             }
