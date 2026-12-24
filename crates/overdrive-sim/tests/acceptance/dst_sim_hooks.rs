@@ -13,8 +13,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
+use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
@@ -24,20 +26,28 @@ use overdrive_core::cgroup::CgroupPath;
 use overdrive_core::dataplane::ServiceFrontend;
 use overdrive_core::dataplane::backend_key::Proto;
 use overdrive_core::dataplane::fingerprint::fingerprint;
+use overdrive_core::guest_transport::{GUEST_CID_BASE, GuestCid};
 use overdrive_core::id::ServiceVip;
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::traits::ProgrammedServiceView;
 use overdrive_core::traits::dataplane::{Backend, Dataplane, DataplaneError};
+use overdrive_core::traits::driver::ConfinementControl;
 use overdrive_core::traits::observation_store::{
     AllocState, AllocStatusRow, LogicalTimestamp, ObservationRow, ObservationStore,
     ObservationStoreError, SubscriptionEvent, TransitionSource,
 };
 use overdrive_core::traits::vm_host_state::VmHostState;
-use overdrive_sim::SimVmHostState;
+use overdrive_core::traits::vmm::Vmm;
+use overdrive_core::vm::config::{
+    Gid, HostArch, KernelCmdline, KernelImage, MemoryPlan, RootfsPlan, VmConfig, VmConfinement,
+    VmRunDir, VmmIdentity,
+};
+use overdrive_sim::adapters::clock::SimClock;
 use overdrive_sim::adapters::dataplane::SimDataplane;
 use overdrive_sim::adapters::observation_store::{
     SimObservationCluster, SimObservationStore, check_lww_convergence,
 };
+use overdrive_sim::{SimVmHostState, SimVmm};
 use overdrive_testing::placement;
 use proptest::prelude::*;
 
@@ -548,4 +558,102 @@ async fn clearing_scripted_host_failures_empties_all_three_queues_and_restores_n
 
     host.script_kill_scope_failure(io::ErrorKind::TimedOut);
     host.kill_scope(&scope).await.expect_err("scripting still works after a clear");
+}
+
+/// A launch config whose rootfs master is a real file under `root` (the sim clones it).
+fn vm_config(root: &Path, name: &str) -> VmConfig {
+    let alloc = alloc(name);
+    let master = root.join(format!("{alloc}-master.img"));
+    std::fs::write(&master, [0_u8; 512]).expect("write the rootfs master");
+    let kernel = KernelImage::validate(root.join("vmlinux"), HostArch::X86_64, b"\x7fELF")
+        .expect("an ELF header validates");
+    VmConfig {
+        nested_virtualization: false,
+        volume: None,
+        alloc: alloc.clone(),
+        kernel,
+        rootfs: RootfsPlan::for_alloc(master, 512, &alloc, root, &root.join("clone-index")),
+        cmdline: KernelCmdline::platform_default(HostArch::X86_64),
+        memory: MemoryPlan::derive(128 * 1024 * 1024),
+        vcpus: NonZeroU8::new(1).expect("nonzero"),
+        run_dir: VmRunDir::for_alloc(root, &alloc),
+        confinement: VmConfinement::confined(
+            VmmIdentity { uid: 1000, gid: Gid::new(994), supplementary: vec![] },
+            1024,
+        ),
+        cgroup_scope: CgroupPath::for_alloc(&alloc),
+    }
+}
+
+/// One `inject_*` form of the create-fault slot.
+type CreateFaultForm = fn(&SimVmm);
+
+/// Whether the `launch`th `create` succeeds; each launch is its own allocation and CID.
+async fn create_succeeds(vmm: &SimVmm, root: &Path, launch: &mut u32) -> bool {
+    let cid = GuestCid::new(GUEST_CID_BASE + *launch).expect("an in-range guest CID");
+    let config = vm_config(root, &format!("alloc-create-{launch}"));
+    *launch += 1;
+    vmm.create(&config, cid).await.is_ok()
+}
+
+/// ADR-0394 (clearing hooks, `SimVmm::clear_create_failure`). Fault: the create-fault slot is armed
+/// by each `inject_*` form in turn: the one-shot `inject_create_failure`, the persistent
+/// `inject_persistent_create_failure` and the persistent
+/// `inject_persistent_confinement_unavailable`. Oracle: `Vmm::create` outcomes through the port.
+/// An armed form refuses (the persistent forms refuse again); after `clear_create_failure` the next
+/// `create`, and the one after, succeed whichever form armed the slot; clearing an empty slot
+/// changes nothing; arming still works afterwards (the hook empties the slot, it does not disable
+/// injection): the one-shot refuses exactly the next `create` and the one after succeeds.
+/// CONTRACT_SHAPE: bounded-change (only the create-fault slot changes; each successful create adds
+/// only its own process).
+#[tokio::test(flavor = "current_thread")]
+#[should_panic(expected = "RED scaffold: SimVmm::clear_create_failure is not implemented")]
+async fn clearing_a_create_failure_empties_the_slot_whichever_form_armed_it() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let vmm = SimVmm::new(Arc::new(SimClock::new()));
+    let mut launch = 0_u32;
+
+    vmm.clear_create_failure();
+    assert!(
+        create_succeeds(&vmm, root.path(), &mut launch).await,
+        "clearing an empty slot changes nothing: the next create succeeds"
+    );
+
+    let forms: [(&str, CreateFaultForm); 3] = [
+        ("one-shot create failure", SimVmm::inject_create_failure),
+        ("persistent create failure", |vmm| vmm.inject_persistent_create_failure("sim: disk full")),
+        ("persistent confinement refusal", |vmm| {
+            vmm.inject_persistent_confinement_unavailable(
+                ConfinementControl::Landlock,
+                "no landlock",
+            );
+        }),
+    ];
+    for (form, arm) in forms {
+        arm(&vmm);
+        assert!(
+            !create_succeeds(&vmm, root.path(), &mut launch).await,
+            "{form}: an armed slot refuses the next create"
+        );
+        arm(&vmm);
+        vmm.clear_create_failure();
+        assert!(
+            create_succeeds(&vmm, root.path(), &mut launch).await,
+            "{form}: after the clear the next create succeeds"
+        );
+        assert!(
+            create_succeeds(&vmm, root.path(), &mut launch).await,
+            "{form}: after the clear the create after that succeeds too (no persistent refusal)"
+        );
+    }
+
+    vmm.inject_create_failure();
+    assert!(
+        !create_succeeds(&vmm, root.path(), &mut launch).await,
+        "arming still works after a clear: the one-shot refuses the next create"
+    );
+    assert!(
+        create_succeeds(&vmm, root.path(), &mut launch).await,
+        "and the create after the one-shot succeeds"
+    );
 }

@@ -109,6 +109,7 @@ mod acceptance {
     // `docs/feature/dst-seed-exploration/distill/test-scenarios.md`.
     mod dst_catalogue;
     mod dst_corpus;
+    mod dst_gateway_fault;
     mod dst_replay;
     mod dst_scan_faults;
     mod dst_schedule;
@@ -118,6 +119,7 @@ mod acceptance {
     mod dst_support;
     mod dst_twin;
     mod dst_view_store_fault;
+    mod dst_volume_fault;
     mod dst_workflow_terminal;
     mod workflow_fault_support;
 

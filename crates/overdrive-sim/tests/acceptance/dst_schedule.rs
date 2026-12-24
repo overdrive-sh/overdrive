@@ -963,6 +963,7 @@ const VMM_KILL_OP: &str = "fault-vmm-kill";
 const BACKING_DRAIN_OP: &str = "fault-volume-backing-drain";
 const BACKING_PAUSE_OP: &str = "fault-volume-backing-pause-ensure-after-create";
 const BACKING_RESUME_OP: &str = "fault-volume-backing-resume-ensure";
+const CREATE_FAILURE_OP: &str = "fault-vmm-create-failure";
 
 /// Contract (#42, #43): the connect-probe hold and the owner lifecycle are rows of the gateway
 /// scenarios, reaching the production owner through the plan. Every plan ends with `heal`. Every
@@ -1161,12 +1162,16 @@ fn the_no_drain_scenario_plans_launch_kill_successor_and_a_seeded_drain() {
     let mut changed = 0_u32;
     for seed in spread_seeds(64) {
         let (path, table) = planned_table(dir.path(), seed, invariant);
+        // The one-shot create failure of the `vmm-fault` class (step 03-04) may sit anywhere in the
+        // sequence; the structural rows keep their order and offsets around it.
+        let structural: Vec<&toml::Value> =
+            rows(&table).iter().filter(|row| op_of(row) != CREATE_FAILURE_OP).collect();
         assert_eq!(
-            ops_of(&table),
+            structural.iter().map(|row| op_of(row)).collect::<Vec<_>>(),
             [LAUNCH_OP, VMM_KILL_OP, LAUNCH_OP, BACKING_DRAIN_OP, HEAL_OP],
             "{seed}: first launch, kill, successor launch, drain, heal"
         );
-        let at: Vec<i64> = rows(&table).iter().map(at_ms_of).collect();
+        let at: Vec<i64> = structural.iter().map(|row| at_ms_of(row)).collect();
         let successor_gap = at[2] - at[1];
         assert!(
             (0..=5000).contains(&successor_gap),
