@@ -207,7 +207,11 @@ impl ConvergenceScheduler {
         let tick = self.tick_n;
         self.tick_n = self.tick_n.saturating_add(1);
         let deadline = at.now + self.cadence;
-        self.active_targets.insert(eval.target.clone());
+        let claimed = self.active_targets.insert(eval.target.clone());
+        debug_assert!(
+            claimed,
+            "the broker admits at most one evaluation per target: drain_pending excludes active targets"
+        );
         let active_count = self.in_flight.len().saturating_add(1);
         tracing::info!(
             name: "convergence.evaluation.admitted",
@@ -319,8 +323,9 @@ impl ConvergenceScheduler {
 /// The next admitted evaluation to end, whichever it is. Cancel-safe: dropping
 /// it leaves every evaluation in `in_flight`, unfinished ones unpolled until
 /// the next call. Every in-flight future is re-polled on any wake; that is
-/// bounded by `CONVERGENCE_MAX_IN_FLIGHT` (8), and keeping them addressable by
-/// target is what lets the conformance driver poll one named evaluation.
+/// bounded by `CONVERGENCE_MAX_IN_FLIGHT` (8). The map holds one evaluation per
+/// target and iterates in `TargetResource` order, so poll and completion order
+/// are deterministic and seed-stable.
 async fn next_completion(in_flight: &mut BTreeMap<TargetResource, EvaluationFuture>) -> Completion {
     std::future::poll_fn(|cx| {
         for evaluation in in_flight.values_mut() {
