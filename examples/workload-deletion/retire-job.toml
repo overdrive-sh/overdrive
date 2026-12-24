@@ -1,0 +1,15 @@
+# A volume-less VM Job that stays Running until it is deleted. It uses the
+# guest program the service-kind VM bundle already installs, so it needs no
+# preparation of its own beyond examples/node-local-volume/prepare.sh.
+[job]
+id = "retire-job"
+
+[vm]
+command = "/opt/overdrive/examples/svm/e08-server"
+args = []
+kernel = "/srv/vm/overdrive-testing/svm-e08/kernel"
+rootfs = "/srv/vm/overdrive-testing/svm-e08/rootfs.ext4"
+
+[resources]
+cpu = "500m"
+memory = "128MiB"
