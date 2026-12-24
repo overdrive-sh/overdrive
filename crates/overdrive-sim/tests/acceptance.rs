@@ -117,6 +117,7 @@ mod acceptance {
     mod dst_sim_hooks;
     mod dst_support;
     mod dst_twin;
+    mod dst_view_store_fault;
     mod dst_workflow_terminal;
     mod workflow_fault_support;
 
