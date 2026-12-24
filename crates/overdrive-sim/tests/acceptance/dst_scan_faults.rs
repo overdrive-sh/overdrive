@@ -733,34 +733,32 @@ fn workload_of(row: &Value) -> Option<&str> {
     row.get("workload").and_then(Value::as_str)
 }
 
-/// Contract: a workload whose allocation's start was rejected is eventually Running under a new
-/// allocation id. The lifecycle reconciler restarts a failed allocation after
-/// `RESTART_BACKOFF_DURATION`, so a rejected-start row alone does not satisfy liveness for a
-/// workload whose intent is present (never orphaned) or present again (resubmitted).
+/// Contract: a workload whose allocation's start was rejected is Running under a fresh
+/// allocation before the run passes. The rejected start leaves a `Failed` row, and the liveness
+/// check for a present or resubmitted workload accepts only a `Running` row, so the row alone
+/// does not satisfy it.
+///
+/// The owner restarts a launch that never ran at once: with no row having run, the reconciler has
+/// no basis row and so no backoff deadline (`workload_lifecycle.rs`: `Restart::backoff_deadline`
+/// returns `None` through `self.basis?`; RB-13 "no row ran → a fresh placement carrying 0 and no
+/// seen-at", `restart_outcome`). The `RESTART_BACKOFF_DURATION` wait applies only to an
+/// allocation that ran.
 ///
 /// Fault stimulus: one `fault-driver-start-rejection` row, armed just before the start it must
 /// reject: at the first instant for a present workload, at the resubmit instant for a resubmitted
-/// one. The plan is cut to that one workload and its heal row follows its last row by
-/// `HEAL_AFTER_LAST_ROW_MS`, so the run ends at the first heal tick at which the scenario's
-/// liveness check passes. Oracle: the verdict passes, and the heal ticks consumed (`tick` of the
-/// result: the run ends at the first tick liveness holds) are at least those the restart needs: a
-/// fresh allocation cannot be Running before the failure plus the restart backoff, and the failure
-/// is not observed before the last row's instant, so no fewer than
-/// `(RESTART_BACKOFF_MS - HEAL_AFTER_LAST_ROW_MS) / OWNER_TICK_MS` heal ticks can precede it. A
-/// check satisfied by the rejected row ends the run on the first tick. `CONTRACT_SHAPE`:
-/// bounded-change (the same owner and world as the fault-free scenario; one fault row).
+/// one. The plan is cut to that one workload, with no heal row (the rejection is one-shot, so
+/// nothing is left to clear), and its last row is the submit or resubmit, so the placement tick
+/// is the first heal tick. The report exposes no allocation ids, so the contract is observed by
+/// contrast with the same plan minus the rejection row. Oracle: both runs pass; the rejected run
+/// passes at a later heal tick than the baseline (the first tick's `Failed` row did not satisfy
+/// liveness) and at exactly the next one (the restart is the next owner tick, not a second
+/// later: a `Running` fresh allocation is what ended it); and the rejected start changed what the
+/// scenario observed (its trace digest differs). `CONTRACT_SHAPE`: bounded-change (the same owner
+/// and world as the fault-free scenario; one fault row).
 fn assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(
     seeds: impl Iterator<Item = u64>,
     resubmitted: bool,
 ) -> u32 {
-    /// The restart backoff the owner waits after a failed allocation, in milliseconds.
-    const RESTART_BACKOFF_MS: i64 = 1_000;
-    /// The heal row's offset after the last row of the cut plan, in milliseconds.
-    const HEAL_AFTER_LAST_ROW_MS: i64 = 200;
-    /// The owner tick period, in milliseconds.
-    const OWNER_TICK_MS: i64 = 100;
-    let min_ticks = u64::try_from((RESTART_BACKOFF_MS - HEAL_AFTER_LAST_ROW_MS) / OWNER_TICK_MS)
-        .expect("positive");
     let dir = scratch();
     let name = GC_RESUBMIT.name;
     let mut compared = 0_u32;
@@ -778,9 +776,10 @@ fn assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(
                 .iter()
                 .any(|row| op_of(row) == op && workload_of(row) == Some(first.as_str()))
         };
-        if has(&table, "resubmit") != resubmitted {
+        if resubmitted && !has(&table, "resubmit") {
             continue;
         }
+        // A present workload is the first one cut to its submit row alone.
         rows_mut(&mut table).retain(|row| match op_of(row) {
             "submit" => workload_of(row) == Some(first.as_str()),
             "orphan" | "resubmit" => resubmitted && workload_of(row) == Some(first.as_str()),
@@ -791,10 +790,19 @@ fn assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(
         } else {
             0
         };
-        let last_at = rows(&table).iter().map(at_ms_of).max().expect("a submit row");
-        rows_mut(&mut table).insert(0, bare_row("fault-driver-start-rejection", arm_at));
-        rows_mut(&mut table).push(bare_row("heal", last_at.max(arm_at) + HEAL_AFTER_LAST_ROW_MS));
 
+        let baseline = replay_table(&path, &table);
+        let baseline = only_result(&baseline);
+        assert_eq!(
+            baseline.status,
+            InvariantStatus::Pass,
+            "{name}/{seed}: the fault-free cut plan is live: {:?}",
+            baseline.cause
+        );
+        let baseline_tick = baseline.tick;
+        let baseline_digest = baseline.semantic_digest;
+
+        rows_mut(&mut table).insert(0, bare_row("fault-driver-start-rejection", arm_at));
         let report = replay_table(&path, &table);
         let result = only_result(&report);
         assert_eq!(
@@ -804,30 +812,34 @@ fn assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(
             result.cause
         );
         assert!(
-            result.tick >= min_ticks,
-            "{name}/{seed}: a workload whose start was rejected must be Running under a fresh \
-             allocation before the run ends: a rejected-start row alone does not satisfy \
-             liveness (the run ended after {} heal ticks, the restart needs at least {min_ticks})",
+            result.tick > baseline_tick,
+            "{name}/{seed}: a rejected-start row alone does not satisfy liveness: the run passed \
+             at heal tick {} like the fault-free run ({baseline_tick})",
             result.tick
+        );
+        assert_eq!(
+            result.tick,
+            baseline_tick + 1,
+            "{name}/{seed}: a launch that never ran restarts on the next owner tick with no \
+             backoff, and the run passes once that fresh allocation is Running"
+        );
+        assert_ne!(
+            result.semantic_digest, baseline_digest,
+            "{name}/{seed}: the rejected start must change what the scenario observes"
         );
         compared += 1;
     }
     compared
 }
 
-/// Pending: the scenario's liveness check accepts the rejected-start row of a present workload as
-/// its outcome, so the run ends on the first heal tick, before the restart.
 #[test]
-#[should_panic(expected = "a rejected-start row alone does not satisfy liveness")]
 fn a_rejected_start_of_a_present_workload_ends_the_run_only_after_its_fresh_allocation_runs() {
     let compared =
         assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(spread(16), false);
-    assert!(compared >= 4, "at least 4 of 16 seeds must keep the first workload present");
+    assert_eq!(compared, 16, "every seed cuts to a present first workload");
 }
 
-/// Pending: the same, for a workload resubmitted after its garbage collection.
 #[test]
-#[should_panic(expected = "a rejected-start row alone does not satisfy liveness")]
 fn a_rejected_start_of_a_resubmitted_workload_ends_the_run_only_after_its_fresh_allocation_runs() {
     let compared =
         assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(spread(32), true);
