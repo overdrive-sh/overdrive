@@ -51,8 +51,9 @@
  * Environment actions (finite budget `faults`, an explicit assumption): `CpCrash` (control plane dies: every in-flight
  * handler, lane, evaluation and reclaim call is lost, the reclaimer's claim closes with its fd, in-memory facts and `F` are lost,
  * spawned VMMs keep running as strays), `LvKill` (a killed `lvremove`), the failing allocator write (the `vipFail` outcome of an
- * evaluation that releases the VIP). `Boot` is boot reclamation (A4): atomic, before any evaluation; it ends with the resync pass
- * enqueuing the workload's evaluation (`due`). `Drain` (a dead VMM's in-flight I/O drains) and `GuestWrite` (a dead or live VMM
+ * evaluation that releases the VIP). `Boot` is boot reclamation (A4): atomic, before any evaluation; it queues the target's evaluations in the
+ * order production does: a Running row's reclamation submits workload-lifecycle before service-lifecycle; otherwise the router's
+ * List and the resync pass submit service-lifecycle first (README, "Admission order of evaluations that share a target"). `Drain` (a dead VMM's in-flight I/O drains) and `GuestWrite` (a dead or live VMM
  * writes through its claim) are the kernel/guest and get no fairness.
  *
  * Instances: wd_ok (exhaustive safety), wd_conf (named runs, REC = true), wd_live (liveness), hazards under hazard/.
@@ -150,6 +151,12 @@ module workload_deletion {
     conf_step' = if (REC) t else conf_step,
   }
 
+  // a step that does not go through the interest router (boot's own submissions are explicit)
+  action commitRaw(n: S, t: ConfStep): bool = all {
+    st' = n,
+    conf_step' = if (REC) t else conf_step,
+  }
+
   action init = all {
     st' = {
       // model index = production index + 1: production indices are 0-based, the driver projects alloc_floor + 1
@@ -187,10 +194,12 @@ module workload_deletion {
   // key on the same target; it changes nothing the spec models and is not modelled).
   def subWl(s: S): S = if (s.due == 1) s else { ...s, due: 1, sOld: s.sq }
   def subSvc(s: S): S = if (s.sq) s else { ...s, sq: true, sOld: false }
-  // The interest router submits service-lifecycle (and the others) for the target on every accepted allocation-row write
-  // (`route_observation_row`, `lib.rs:5493-5540`; the table is built in registered order, so service-lifecycle precedes
-  // workload-lifecycle). It runs after the write, so the entry it creates is newer than any entry already pending.
-  def routeRows(c: S, n: S): S = if (n.row != c.row and isSvc(n.spec)) subSvc(n) else n
+  // The interest router submits one entry per interested reconciler for the target on every accepted allocation-row write
+  // (`route_observation_row`, `lib.rs:5493-5540`): service-lifecycle, svid-lifecycle (not modelled) and workload-lifecycle,
+  // in the interest table's order, which is the registered (name) order, so service-lifecycle precedes workload-lifecycle.
+  // workload-lifecycle declares the same `AllocStatus` interest (`workload_lifecycle.rs:214`). It runs after the write, so
+  // an entry it creates is newer than any entry already pending; an entry already pending keeps its slot.
+  def routeRows(c: S, n: S): S = if (n.row != c.row) subWl(if (isSvc(n.spec)) subSvc(n) else n) else n
   // the workload-lifecycle evaluation the broker would admit next of the pair: its entry is queued and not younger than the service
   // entry, or it is not queued but the planner has work (the self re-enqueue and the resync pass queue it after anything pending)
   def wlNext(s: S): bool = if (s.due == 1) (not(s.sq) or not(s.sOld)) else (hasWork(s) and not(s.sq))
@@ -498,19 +507,34 @@ module workload_deletion {
   // Deleting workload is that evaluation.
   action Boot: bool = all {
     cur.down,
-    commit({ ...cur, down: false, alive: AL.mapBy(a => false),
+    commitRaw({ ...cur, down: false, alive: AL.mapBy(a => false),
              row: AL.mapBy(a => if (cur.row.get(a) == R_UNM) R_UNM else R_END),
              facts: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING) and cur.vip,
              fr: cur.body and isSvc(cur.spec) and (cur.ph == H_DECL or cur.ph == H_DELETING),
-             due: if (cur.ph == H_DECL or cur.ph == H_DELETING) 1 else 0,
-             sq: bootSvc(cur), sOld: bootSvc(cur) and (cur.ph == H_DECL or cur.ph == H_DELETING) }, variant("Boot", ())),
+             due: if (rowsAtBoot(cur) or cur.ph == H_DECL or cur.ph == H_DELETING) 1 else 0,
+             sq: bootSvc(cur), sOld: bootSvc(cur) and not(reclaimedAtBoot(cur)) }, variant("Boot", ())),
   }
 
-  // boot's queue for the shared target (`reconciler_runtime.rs:1510-1522` and `lib.rs:5609-5650`): the resync pass and the router's
-  // list both walk the reconcilers in registered (name) order, so service-lifecycle is submitted before workload-lifecycle. The pass
-  // submits service-lifecycle for a Service workload that has an allocation row or an assigned VIP (`managed_targets`,
-  // `service_lifecycle.rs:521-545`); the router for a workload with a row
-  def bootSvc(s: S): bool = isSvc(s.spec) and (AL.exists(a => s.row.get(a) != R_UNM) or
+  // boot's queue for the shared target. In `boot_server` the order is: boot reclamation (`vm_reclamation_boot::converge`,
+  // `lib.rs:4816`), then the interest router's spawn (`lib.rs:5160`), whose task LISTs the allocation rows, then the scheduler
+  // (built unstarted at `lib.rs:5114`, started by the entry point after `boot_server` returns), whose first resync pass
+  // submits every reconciler's managed targets (`reconciler_runtime.rs:1510-1522`).
+  //  1. Reclamation first, and only for a row that is still non-terminal at boot, i.e. a Running row whose VMM survives
+  //     (`close_lost_launches` ends every Pending row first, submitting nothing, `vm_reclamation_boot.rs:85,240-256`; a
+  //     terminal row's stranded artifacts are discarded with no row write and no submission, `vm_reclamation.rs:164-173`;
+  //     `plan_reclamation` emits `ReclaimAllocation` for a non-terminal row, `:175-181`). For each such row the executor
+  //     submits workload-lifecycle, then service-lifecycle, then svid-lifecycle, unconditionally
+  //     (`action_shim/reclamation.rs:381-397`; the same order is asserted at `:603-693`). So the workload entry is the older.
+  //  2. The router's List submits, per row of any workload (whatever its head), service-lifecycle, svid-lifecycle,
+  //     workload-lifecycle in that order (`list_and_route` `lib.rs:5545`, `route_observation_row`, interest table in name
+  //     order); the pass submits, in name order, service-lifecycle for a Service workload that has an allocation row or an
+  //     assigned VIP (`service_lifecycle.rs:521-545`) and workload-lifecycle for a workload with a canonical intent or a row
+  //     (`workload_lifecycle.rs:218`). An entry already pending keeps its slot, so these two add nothing to a workload that
+  //     reclamation queued, and for a workload reclamation did not touch, the service entry is first submitted before the
+  //     workload entry whichever of the two runs first (both walk the name order).
+  def reclaimedAtBoot(s: S): bool = AL.exists(a => s.row.get(a) == R_RUN)
+  def rowsAtBoot(s: S): bool = AL.exists(a => s.row.get(a) != R_UNM)
+  def bootSvc(s: S): bool = isSvc(s.spec) and (rowsAtBoot(s) or
     (s.body and s.vip and (s.ph == H_DECL or s.ph == H_DELETING)))
 
   // ---------------------------------------------------------------- composition
@@ -621,7 +645,7 @@ module workload_deletion {
     .then(DeleteSupersede)
     .expect(st.due == 1 and not(canComplete(st)) and st.row.get(1) == R_RUN)
     .then(EvaluateWorkload(false))
-    .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and st.due == 0 and canComplete(st) and Safety)
+    .expect(st.row.get(1) == R_END and st.body and st.ph == H_DELETING and st.due == 1 and canComplete(st) and Safety)
     .then(EvaluateWorkload(false))
     .expect(st.ph == H_DELETED and not(st.body) and st.floor == 2 and st.nxt == 2 and not(liveVis(st))
             and AL.forall(a => not(vis(st, a))) and Safety)
@@ -674,25 +698,42 @@ module workload_deletion {
   // a crash at each stage: with the delete committed and its supersession lost, strays surviving; mid release; mid erase at
   // each step. Boot reclamation precedes every evaluation and its resync evaluation re-decides every stage from observed state,
   // nothing persists "done".
-  run crash_at_each_stage_resumes = volRunning(3).then(EvaluateService).then(EvaluateHydrator).then(GuestWrite)
+  // the first half of the crash run, as its own action so the run's chain stays shallow: the Service with a volume Running, the
+  // delete committed, a crash, the first boot (which reclaims the surviving VMM) and the evaluations it admits in production order
+  action crashFirstBoot: bool = volRunning(3).then(EvaluateService).then(EvaluateHydrator).then(GuestWrite)
     .then(DeleteRead(true)).then(DeleteCommit)
     .then(CpCrash)
     .expect(st.down and st.supDue == false and st.alive.get(1) and st.row.get(1) == R_RUN and not(st.facts) and not(st.fr)
             and st.ph == H_DELETING and st.body and Safety)
     .then(Boot)
-    // boot's resync evaluation is queued and not yet admitted: a crash may come first
+    // boot reclamation ended the Running row of the surviving VMM and submitted workload-lifecycle, then service-lifecycle
+    // (`reclamation.rs:381-397`): the workload entry is the older, so it is admitted first. Nothing is admitted yet: a crash
+    // may come first
     .expect(not(st.down) and st.row.get(1) == R_END and not(st.alive.get(1)) and st.claim == 1 and st.facts and st.fr
-            and st.backends and st.prog and st.due == 1 and canCrash(st) and Safety)
-    .then(Drain).then(EvaluateService).then(EvaluateHydrator)
-    .expect(not(st.facts == false) and not(st.prog) and not(st.backends) and Safety)
-    // the resync evaluation of the boot: the frontend is released and the reclaim call begins together
+            and st.backends and st.prog and st.due == 1 and st.sq and not(st.sOld) and canCrash(st)
+            and canEvaluate(st) and not(canServiceEval(st)) and Safety)
+    // the first evaluation of the boot is the workload's. The purge has not landed (the backend row and the entry stand), so
+    // the planner emits only `ReclaimWorkloadVolume` (no frontend release, `workload_lifecycle.rs:2371`); the call holds the target
+    .then(EvaluateWorkload(false))
+    .expect(st.facts and st.fr and st.vip and st.backends and st.prog and st.rph == RP_BEGUN and st.vol == V_ACTIVE and st.claim == 1
+            and busy(st) and not(canServiceEval(st)) and Safety)
+    // the dead VMM's claim is still draining: the pool answers `Held` and the call returns; the workload's self re-enqueue
+    // is younger than the service entry
+    .then(ReclaimHeld)
+    .expect(st.rph == RP_IDLE and st.sq and not(canEvaluate(st)) and canServiceEval(st) and Safety)
+    .then(EvaluateService).then(EvaluateHydrator).then(Drain)
+    .expect(not(st.facts == false) and not(st.prog) and not(st.backends) and st.claim == 0 and Safety)
+    // the next workload evaluation: the purge landed, so the frontend is released and the reclaim call begins together
     .then(EvaluateWorkload(false))
     .expect(not(st.facts) and not(st.fr) and st.vip and not(st.prog) and st.rph == RP_BEGUN and Safety)
+
+  run crash_at_each_stage_resumes = crashFirstBoot
     // a crash with the frontend released and the reclaim call begun: boot rebuilds F and the facts (the VIP is still held)
     .then(CpCrash).then(Boot)
     .expect(st.facts and st.fr and st.vip and st.rph == RP_IDLE and st.due == 1 and st.sq and st.sOld and Safety)
-    // every boot queues service-lifecycle's evaluation of the target ahead of the workload's (registered order), so it is admitted
-    // first; it has nothing to change here (the backend row and the entry are already gone)
+    // this boot reclaims nothing (no Running row remains), so the router's List and the resync pass queue service-lifecycle's
+    // evaluation of the target ahead of the workload's (registered order) and it is admitted first; it has nothing to change here
+    // (the backend row and the entry are already gone)
     .then(EvaluateService)
     .then(EvaluateWorkload(false)).then(ReclaimClaim)
     .then(CpCrash)
