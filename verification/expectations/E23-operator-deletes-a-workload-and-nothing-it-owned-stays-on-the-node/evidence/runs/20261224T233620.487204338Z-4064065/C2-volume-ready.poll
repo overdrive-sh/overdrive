@@ -1,0 +1,4 @@
+2026-12-24T23:36:52.061429157Z rc=0 state=Pending alloc=alloc-retire-volume-0 head=Service 'retire-volume' (kind: Service)
+2026-12-24T23:36:53.156373245Z rc=0 state=Pending alloc=alloc-retire-volume-0 head=Service 'retire-volume' (kind: Service)
+2026-12-24T23:36:54.267119995Z rc=0 state=Running alloc=alloc-retire-volume-0 head=Service 'retire-volume' (kind: Service)
+2026-12-24T23:36:55.381619384Z rc=0 state=Running alloc=alloc-retire-volume-0 head=Service 'retire-volume' (kind: Service)

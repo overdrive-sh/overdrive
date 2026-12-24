@@ -1,0 +1,15 @@
+   Compiling overdrive-dataplane v0.0.0 (/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/crates/overdrive-dataplane)
+   Compiling ring v0.17.14
+   Compiling rustls v0.23.39
+   Compiling rustls-webpki v0.103.13
+   Compiling rcgen v0.14.8
+   Compiling overdrive-host v0.0.0 (/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/crates/overdrive-host)
+   Compiling tokio-rustls v0.26.4
+   Compiling overdrive-gateway v0.0.0 (/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/crates/overdrive-gateway)
+   Compiling axum-server v0.7.3
+   Compiling hyper-rustls v0.27.9
+   Compiling reqwest v0.12.28
+   Compiling overdrive-worker v0.0.0 (/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/crates/overdrive-worker)
+   Compiling overdrive-control-plane v0.0.0 (/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/crates/overdrive-control-plane)
+   Compiling overdrive-cli v0.0.0 (/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/crates/overdrive-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.96s

@@ -1,0 +1,15 @@
+Job 'retire-job' (kind: Job)
+Spec digest: bc3495cfdb61f1101e7cc2161ca6e163af819c7e2f6b93635eb19f8690a77912
+Verdict: In progress (no terminal yet)
+
+Attempt  State        Exit   Started              Duration  
+1        Running      —      (c=31,w=local)       —         
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-retire-job-1: 100.95.0.4
+Issued certificates:
+  serial:        6e60220e8143be023163ce873e553871
+    spiffe_id:     spiffe://overdrive.local/workload/retire-job
+    issuer_serial: ef8639f32f537d8aae58b38593f39463
+    not_after:     1798158447.600841828

@@ -1,0 +1,26 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running `target/debug/xtask bpf-build`
+/home/administrator/.cargo/bin/bpf-linker
+xtask: running rustup run nightly-2026-08-05 cargo build (overdrive-bpf, bpfel-unknown-none)
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.26s
+/usr/sbin/bpftool
+In file included from /home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/crates/overdrive-bpf/src/tcp_correlation_candidate.bpf.c:3:
+/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/vmlinux.h:42487:2: warning: declaration does not declare anything [-Wmissing-declarations]
+ 42487 |         struct aes_enckey;
+       |         ^~~~~~~~~~~~~~~~~
+/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/vmlinux.h:58201:3: warning: declaration does not declare anything [-Wmissing-declarations]
+ 58201 |                 struct ns_tree;
+       |                 ^~~~~~~~~~~~~~
+/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/vmlinux.h:80683:2: warning: declaration does not declare anything [-Wmissing-declarations]
+ 80683 |         struct __filename_head;
+       |         ^~~~~~~~~~~~~~~~~~~~~~
+/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/vmlinux.h:121567:2: warning: declaration does not declare anything [-Wmissing-declarations]
+ 121567 |         union pipe_index;
+        |         ^~~~~~~~~~~~~~~~
+/home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/vmlinux.h:135124:4: warning: declaration does not declare anything [-Wmissing-declarations]
+ 135124 |                         struct freelist_counters;
+        |                         ^~~~~~~~~~~~~~~~~~~~~~~~
+5 warnings generated.
+xtask: bpf-build wrote /home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/overdrive_bpf.o
+xtask: bpf-build wrote /home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/overdrive_guest_bpf.o
+xtask: bpf-build wrote /home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/bpf/overdrive_guest_tcp_correlation_candidate_bpf.o

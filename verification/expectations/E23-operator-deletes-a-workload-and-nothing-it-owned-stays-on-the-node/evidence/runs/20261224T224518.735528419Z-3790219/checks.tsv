@@ -1,0 +1,3 @@
+X.1	OBSERVED	2026-12-24T22:46:15.247261678Z	after cleanup the pool holds exactly the logical volumes it held before the run
+X.2	OBSERVED	2026-12-24T22:46:15.303222228Z	no VMM process remains after cleanup
+X.3	OBSERVED	2026-12-24T22:46:15.320860993Z	no alloc-*.scope remains under /sys/fs/cgroup/overdrive.slice/workloads.slice after cleanup

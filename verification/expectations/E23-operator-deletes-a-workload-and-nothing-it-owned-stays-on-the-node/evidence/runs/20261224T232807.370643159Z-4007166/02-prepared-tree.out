@@ -1,0 +1,13 @@
+total 31728
+drwx--x--x 6 root          root      173 Dec 24 23:28 .
+drwxr-xr-x 4 administrator root      150 Dec 24 23:28 ..
+-rw-r----- 1 root          root       17 Dec 24 23:28 .svm-e08-owned
+drwx------ 2 root          root        6 Dec 24 23:28 config
+drwx------ 2 root          root       31 Dec 24 23:28 credentials
+drwx--x--x 2 root          root        6 Dec 24 23:28 data
+-rwxr-xr-x 1 root          root   496248 Dec 24 23:28 e08-client
+-rwxr-xr-x 1 root          root   516736 Dec 24 23:28 e08-server
+-rw-r--r-- 1 root          root 17369480 Dec 24 23:28 kernel
+drwxr-xr-x 2 root          root        6 Dec 24 23:28 mnt
+-rw------- 1 root          root 67108864 Dec 24 23:28 rootfs.ext4
+-rwxr-xr-x 1 root          root   508536 Dec 24 23:28 volume-notes

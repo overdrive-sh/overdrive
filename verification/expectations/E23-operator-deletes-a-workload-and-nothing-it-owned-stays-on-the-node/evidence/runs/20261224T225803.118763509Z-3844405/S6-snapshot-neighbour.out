@@ -1,0 +1,11 @@
+== vmm processes
+== alloc scopes under /sys/fs/cgroup/overdrive.slice/workloads.slice
+== lvs overdrive
+  ovd-b360d226078cd1bdec4c03f2945a0930 1073741824 active -wi-a-----
+== /run/overdrive (top level)
+vm
+== nft tables
+table ip overdrive-mtls
+== named netns
+== bpf pins in /sys/fs/bpf/overdrive
+SERVICE_MAP

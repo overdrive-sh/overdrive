@@ -1,0 +1,5 @@
+depmod: WARNING: could not open modules.order at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-48-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-48-generic: No such file or directory
+depmod: WARNING: could not open modules.builtin.modinfo at /srv/vm/overdrive-testing/svm-e08/mnt/lib/modules/7.0.0-48-generic: No such file or directory
+prepared SVM E08 runtime materialization at /srv/vm/overdrive-testing/svm-e08
+prepared node-local volume example materialization at /srv/vm/overdrive-testing/svm-e08

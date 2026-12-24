@@ -1,0 +1,72 @@
+Service 'service-vm-e08' (kind: Service)
+Spec digest: 6310a96d4897a03d8b689aa9ec55a0d31c9b995228c9033e4e20c1211685c02f
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-service-vm-e08-0   Failed       0          (c=144,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-service-vm-e08-0" provided in landlock-rules does not exist
+alloc-service-vm-e08-1   Failed       0          (c=149,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-service-vm-e08-1" provided in landlock-rules does not exist
+alloc-service-vm-e08-2   Failed       0          (c=154,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-service-vm-e08-2" provided in landlock-rules does not exist
+alloc-service-vm-e08-3   Failed       0          (c=159,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-service-vm-e08-3" provided in landlock-rules does not exist
+alloc-service-vm-e08-4   Failed       0          (c=164,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-service-vm-e08-4" provided in landlock-rules does not exist
+alloc-service-vm-e08-5   Failed       0          (c=171,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-service-vm-e08-5" provided in landlock-rules does not exist
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-service-vm-e08-0: 100.95.0.10
+  alloc-service-vm-e08-1: 100.95.0.11
+  alloc-service-vm-e08-2: 100.95.0.12
+  alloc-service-vm-e08-3: 100.95.0.13
+  alloc-service-vm-e08-4: 100.95.0.14
+  alloc-service-vm-e08-5: 100.95.0.15
+VIP:           10.96.0.3
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

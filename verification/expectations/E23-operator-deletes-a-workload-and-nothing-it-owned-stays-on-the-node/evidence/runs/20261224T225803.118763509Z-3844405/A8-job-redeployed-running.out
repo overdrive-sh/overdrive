@@ -1,0 +1,17 @@
+Job 'retire-job' (kind: Job)
+Spec digest: bc3495cfdb61f1101e7cc2161ca6e163af819c7e2f6b93635eb19f8690a77912
+Verdict: Failed (backoff exhausted)
+
+Attempt  State        Exit   Started              Duration  
+1        Failed       1      (c=107,w=local)      —         
+
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-retire-job-1" provided in landlock-rules does not exist
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-retire-job-1: 100.95.0.9

@@ -1,0 +1,16 @@
+Service 'retire-volume' (kind: Service)
+Spec digest: aa4de4743902c2270685cb1cc49a24ac330776c0dc6f82de244238a468814da8
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-retire-volume-0    Pending      0          —                   
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-retire-volume-0: 100.95.0.7
+VIP:           10.96.0.4
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

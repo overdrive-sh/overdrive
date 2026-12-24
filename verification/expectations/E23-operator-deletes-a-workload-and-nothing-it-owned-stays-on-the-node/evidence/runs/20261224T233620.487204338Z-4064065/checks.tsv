@@ -1,0 +1,30 @@
+SETUP.1	OBSERVED	2026-12-24T23:36:37.022593827Z	the neighbour volume-notes is Running with its readiness probe passing
+SETUP.2	OBSERVED	2026-12-24T23:36:37.253456190Z	the neighbour's VIP 10.96.0.2 has a SERVICE_MAP entry before any delete (control for the purge checks)
+A.1	OBSERVED	2026-12-24T23:36:39.813795965Z	retire-job (a volume-less Job) is Running before the delete
+A.2	OBSERVED	2026-12-24T23:36:40.272234209Z	the streaming delete printed the accepted line and ended with "Deleted workload 'retire-job'.", exit 0
+A.3	OBSERVED	2026-12-24T23:36:40.367627440Z	describe afterwards answers exactly one 'Deleted  retire-job was deleted at <time>' line
+A.4	OBSERVED	2026-12-24T23:36:40.636897244Z	retire-job's allocation scope existed before (1) and is gone after (0); VMM processes 2 -> 1
+N.after-job-delete	OBSERVED	2026-12-24T23:36:40.877067086Z	neighbour after after-job-delete: alloc=alloc-volume-notes-0 (was alloc-volume-notes-0) state=Running, SERVICE_MAP lines carrying 10.96.0.2=1, volume row 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824' (was 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824')
+A.5	OBSERVED	2026-12-24T23:36:43.257959859Z	redeploying the same spec after the delete: deploy exit 0, Running, 1 attempt row (before the delete: '1        Running      —      (c=18,w=local)       —         '; now: '1        Running      —      (c=31,w=local)       —         '), no restarts line
+A.6	OBSERVED	2026-12-24T23:36:43.541003605Z	deleting the never-declared id 'retire-jbo' exits non-zero (2), names it and lists the declared workloads
+B.1	OBSERVED	2026-12-24T23:36:47.065689784Z	service-vm-e08 (a volume-less Service) is Running with its readiness probe passing
+B.2	OBSERVED	2026-12-24T23:36:47.325145900Z	control: the Service's VIP 10.96.0.3 (neighbour has 10.96.0.2) has 2 SERVICE_MAP key line(s) and 2 REVERSE_NAT_MAP line(s) before the delete
+B.3	OBSERVED	2026-12-24T23:36:47.656472343Z	the streaming delete of the Service ended with "Deleted workload 'service-vm-e08'.", exit 0
+B.4	OBSERVED	2026-12-24T23:36:47.748758817Z	describe afterwards answers one 'Deleted  service-vm-e08 was deleted at <time>' line
+B.5	OBSERVED	2026-12-24T23:36:48.020520666Z	after the delete SERVICE_MAP holds 0 key line(s) (0 anywhere) and REVERSE_NAT_MAP 0 line(s) for 10.96.0.3 (before: 2 / 2)
+B.6	OBSERVED	2026-12-24T23:36:48.158364479Z	no alloc-service-vm-e08-* scope remains (0); VMM processes 2 -> 1
+N.after-service-delete	OBSERVED	2026-12-24T23:36:48.400755725Z	neighbour after after-service-delete: alloc=alloc-volume-notes-0 (was alloc-volume-notes-0) state=Running, SERVICE_MAP lines carrying 10.96.0.2=1, volume row 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824' (was 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824')
+B.7	OBSERVED	2026-12-24T23:36:51.924939111Z	a different Service deployed afterwards (retire-successor) is given VIP 10.96.0.3; the deleted Service's was 10.96.0.3 (the allocator hands out the first free address, so a leaked VIP would give the next one)
+C.0	OBSERVED	2026-12-24T23:36:55.406095896Z	retire-volume (a Service with a 1GiB volume) is Running with its readiness probe passing
+C.1	OBSERVED	2026-12-24T23:36:55.583948939Z	retire-volume has its own logical volume ovd-815ba01f40df25dd5a5c8e940c10f165 next to the neighbour's ovd-b360d226078cd1bdec4c03f2945a0930
+C.2	OBSERVED	2026-12-24T23:36:55.637068321Z	deleting retire-volume without --volumes exits non-zero (2) with the text 'workload retire-volume declares a volume; pass --volumes to delete it'
+C.3	OBSERVED	2026-12-24T23:36:55.824156853Z	the refusal changed nothing: retire-volume is still Running on alloc-retire-volume-0, no Deleting line, its volume row is 'ovd-815ba01f40df25dd5a5c8e940c10f165 1073741824'
+N.after-refused-delete	OBSERVED	2026-12-24T23:36:56.058616188Z	neighbour after after-refused-delete: alloc=alloc-volume-notes-0 (was alloc-volume-notes-0) state=Running, SERVICE_MAP lines carrying 10.96.0.2=1, volume row 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824' (was 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824')
+D.1	OBSERVED	2026-12-24T23:36:57.574658405Z	delete --volumes --detach was accepted (exit 0, 'Accepted the deletion ... and the erasure of its volumes.') and serve was then stopped by SIGTERM (exited 2026-12-24T23:36:57.399764839Z)
+D.2	OBSERVED	2026-12-24T23:36:59.367132308Z	after serve restarted, with no further delete verb, describe reached 'Deleted  retire-volume was deleted at <time>'; first post-restart poll (every poll is in D6-wait-deleted-after-restart.poll): 2026-12-24T23:36:59.334821635Z rc=0 state=- alloc=- head=Deleted  retire-volume was deleted at 1798155418.972074183
+D.3	OBSERVED	2026-12-24T23:36:59.699777083Z	retire-volume's logical volume ovd-815ba01f40df25dd5a5c8e940c10f165 is gone from the pool; the neighbour's ovd-b360d226078cd1bdec4c03f2945a0930 is still there with the same size
+N.after-serve-restart	OBSERVED	2026-12-24T23:37:02.130219692Z	the neighbour is Running and ready again after the restart with VIP 10.96.0.2 (was 10.96.0.2) and a SERVICE_MAP entry; its volume ovd-b360d226078cd1bdec4c03f2945a0930 was checked in D.3
+E.1	OBSERVED	2026-12-24T23:37:03.003461565Z	streaming delete --volumes of the running volume-notes (no restart): exit 0, ended Deleted, its volume ovd-b360d226078cd1bdec4c03f2945a0930 is gone, describe says deleted; stream lines are in E1-delete-neighbour-volumes-stream.out
+X.1	OBSERVED	2026-12-24T23:37:06.523600383Z	after cleanup the pool holds exactly the logical volumes it held before the run
+X.2	OBSERVED	2026-12-24T23:37:06.606918771Z	no VMM process remains after cleanup
+X.3	OBSERVED	2026-12-24T23:37:06.624163162Z	no alloc-*.scope remains under /sys/fs/cgroup/overdrive.slice/workloads.slice after cleanup

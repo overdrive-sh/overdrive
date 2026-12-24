@@ -1,0 +1,4 @@
+2026-12-24T23:36:43.721528409Z rc=0 state=Pending alloc=alloc-service-vm-e08-0 head=Service 'service-vm-e08' (kind: Service)
+2026-12-24T23:36:44.813454441Z rc=0 state=Pending alloc=alloc-service-vm-e08-0 head=Service 'service-vm-e08' (kind: Service)
+2026-12-24T23:36:45.922634678Z rc=0 state=Running alloc=alloc-service-vm-e08-0 head=Service 'service-vm-e08' (kind: Service)
+2026-12-24T23:36:47.041835630Z rc=0 state=Running alloc=alloc-service-vm-e08-0 head=Service 'service-vm-e08' (kind: Service)

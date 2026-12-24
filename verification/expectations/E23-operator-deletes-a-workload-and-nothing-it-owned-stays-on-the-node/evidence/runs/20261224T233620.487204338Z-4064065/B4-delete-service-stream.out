@@ -1,0 +1,4 @@
+Deleting workload 'service-vm-e08'.
+Remaining  ending_allocations, purging_service, releasing_addresses
+Remaining  purging_service, releasing_addresses
+Deleted workload 'service-vm-e08'.

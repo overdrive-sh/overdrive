@@ -1,0 +1,3 @@
+2026-12-24T23:36:37.579810513Z rc=0 state=Pending alloc=attempt-1 head=Job 'retire-job' (kind: Job)
+2026-12-24T23:36:38.681505575Z rc=0 state=Pending alloc=attempt-1 head=Job 'retire-job' (kind: Job)
+2026-12-24T23:36:39.792534040Z rc=0 state=Running alloc=attempt-1 head=Job 'retire-job' (kind: Job)

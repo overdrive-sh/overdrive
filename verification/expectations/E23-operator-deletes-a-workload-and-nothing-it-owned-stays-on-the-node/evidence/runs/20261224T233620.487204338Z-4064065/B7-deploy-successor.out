@@ -1,0 +1,7 @@
+Accepted.
+Workload ID:   retire-successor
+Intent key:    workloads/retire-successor
+Spec digest:   e5cfa0a563bb8e696fe70770d70202a5d27d180b0e3de7caaac6cc1d4a8c0f19
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe retire-successor

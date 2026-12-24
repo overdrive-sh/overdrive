@@ -1,0 +1,9 @@
+30: cgroup_array  name cgroup_map  flags 0x0
+	key 4B  value 4B  max_entries 1  memlock 320B
+31: ringbuf  name written_sysctls  flags 0x0
+	key 0B  value 0B  max_entries 262144  memlock 275784B
+33: array  name .rodata.str1.1  flags 0x80
+	key 4B  value 5B  max_entries 1  memlock 320B
+	frozen
+56: hash_of_maps  name cgroup_hash  flags 0x0
+	key 8B  value 4B  max_entries 2048  memlock 165248B

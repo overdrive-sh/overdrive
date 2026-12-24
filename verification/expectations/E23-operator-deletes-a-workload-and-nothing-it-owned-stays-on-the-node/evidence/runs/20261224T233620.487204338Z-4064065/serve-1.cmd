@@ -1,0 +1,1 @@
+setsid keyctl session - env OVERDRIVE_CONFIG_DIR=/srv/vm/overdrive-testing/svm-e08/config CREDENTIALS_DIRECTORY=/srv/vm/overdrive-testing/svm-e08/credentials /home/administrator/overdrive-worktrees/9a1477a363bb54e77ee290d450c995f98edfb7cdaf3415167f84dc11f6384707/target/debug/overdrive serve --bind 127.0.0.1:7644 --data-dir /srv/vm/overdrive-testing/svm-e08/data

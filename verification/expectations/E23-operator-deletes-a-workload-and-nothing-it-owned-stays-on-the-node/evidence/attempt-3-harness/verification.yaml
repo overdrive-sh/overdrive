@@ -1,0 +1,16 @@
+expectation_id: "E23"
+date_utc: "2026-12-24T23:28:06Z"
+overdrive_sha: "96f9dab1552b4a30fee1e01db16efcfbf9d28a48"
+working_tree_dirty: true
+dst_seed: 1
+harness_sha: "96f9dab1552b4a30fee1e01db16efcfbf9d28a48"
+harness_invocation: "verification/harness/run-expectation.sh E23"
+runner_invoked: true
+execution_status: "failed"
+execution_substrate: "native-metal"
+executed_in_lima: false
+runner_exit_code: "1"
+anchors: ["US-WD-1b — delete a volume-less Job and watch it go (`docs/feature/workload-deletion/feature-delta.md` § User stories; UAT "A running Job is deleted and reported deleted", "An unknown id is refused without changing anything", "Other workloads are untouched")","US-WD-2 — the id is reusable after a delete as a first deploy (`docs/feature/workload-deletion/feature-delta.md` § US-WD-2)","US-WD-3 — `--volumes` erases the volume, and a delete without it is refused for a workload that declares one (`docs/feature/workload-deletion/feature-delta.md` § US-WD-3; DD-7, DD-9 `volume_requires_flag`)","US-WD-4 and US-WD-5 — a deleted Service's dataplane entries go and its VIP returns to the pool (`docs/feature/workload-deletion/feature-delta.md` § US-WD-4, § US-WD-5; DD-6)","US-WD-6 — a `serve` restart mid-delete does not strand the delete (`docs/feature/workload-deletion/feature-delta.md` § US-WD-6; D11)","K1 and K2 (`docs/feature/workload-deletion/feature-delta.md` § Outcome KPIs), and Definition of Done item 3 with user ruling 2 of 2026-12-07: the real-kernel evidence for the dataplane purge is this finalize capture, not a Tier-3 `bpftool` test"]
+anchor_status: "present"
+# NOTE: 'satisfied' is a HUMAN/auditor verdict written into README.md after
+# adversarial review of the captured evidence below — never auto-stamped here.

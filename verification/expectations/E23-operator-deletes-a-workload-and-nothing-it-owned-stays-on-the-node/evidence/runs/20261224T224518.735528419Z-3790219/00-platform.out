@@ -1,0 +1,11 @@
+kernel=7.0.0-48-generic
+arch=x86_64
+virt=none
+boot_id=229cbb56-843e-4581-a4ea-0d8a61b14846
+sha=96f9dab1552b4a30fee1e01db16efcfbf9d28a48
+ M .serena/project.yml
+ M docs/feature/workload-deletion/deliver/.develop-progress.json
+?? verification/expectations/E23-operator-deletes-a-workload-and-nothing-it-owned-stays-on-the-node/evidence/
+uid=0
+TARGET  SOURCE         FSTYPE OPTIONS
+/srv/vm /dev/nvme0n1p2 xfs    rw,noatime,inode64,logbufs=8,logbsize=32k,noquota

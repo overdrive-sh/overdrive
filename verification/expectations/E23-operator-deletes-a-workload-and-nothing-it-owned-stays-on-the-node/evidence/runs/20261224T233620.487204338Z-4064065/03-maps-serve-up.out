@@ -1,0 +1,25 @@
+30: cgroup_array  name cgroup_map  flags 0x0
+	key 4B  value 4B  max_entries 1  memlock 320B
+31: ringbuf  name written_sysctls  flags 0x0
+	key 0B  value 0B  max_entries 262144  memlock 275784B
+33: array  name .rodata.str1.1  flags 0x80
+	key 4B  value 5B  max_entries 1  memlock 320B
+	frozen
+56: hash_of_maps  name cgroup_hash  flags 0x0
+	key 8B  value 4B  max_entries 2048  memlock 165248B
+161: array  flags 0x0
+	key 4B  value 4B  max_entries 16383  memlock 131376B
+162: hash_of_maps  name SERVICE_MAP  flags 0x0
+	key 8B  value 4B  max_entries 4096  memlock 329088B
+166: hash  name REVERSE_NAT_MAP  flags 0x0
+	key 8B  value 8B  max_entries 1048576  memlock 83891584B
+167: hash  name BACKEND_MAP  flags 0x0
+	key 4B  value 12B  max_entries 65536  memlock 5773184B
+168: hash  name GATEWAY_CONNECT  flags 0x0
+	key 8B  value 8B  max_entries 128  memlock 15744B
+169: percpu_array  name DROP_COUNTER  flags 0x0
+	key 4B  value 8B  max_entries 6  memlock 3432B
+170: lru_hash  name PKTS  flags 0x0
+	key 4B  value 8B  max_entries 1024  memlock 82816B
+171: hash  name GATEWAY_SELECTI  flags 0x0
+	key 8B  value 8B  max_entries 128  memlock 15744B

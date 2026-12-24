@@ -1,0 +1,2 @@
+2026-12-24T23:32:49.644590674Z rc=0 state=Terminated alloc=alloc-retire-successor-0 head=Deleting  retire-successor is being deleted (requested at 1798155169.498747462; volumes: erase)
+2026-12-24T23:32:50.757735615Z rc=0 state=- alloc=- head=Deleted  retire-successor was deleted at 1798155169.620412972

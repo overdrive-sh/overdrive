@@ -1,0 +1,13 @@
+== vmm processes
+4009937 cloud-hypervisor --cpus boot=1 --memory size=134217728 --kernel /run/overdrive/vm/alloc-volume-notes-0/kernel --cmdline console=ttyS0 panic=1 root=/dev/vda rw overdrive.transport=vsock2,addr=100.95.0.2,dns=100.95.0.1,launch=079ef3336f0262d62251f76fe9c16e72,beacon=1234,stream=1240,control=1243 --disk path=/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-volume-notes-0.img,image_type=raw path=/dev/mapper/overdrive-ovd--b360d226078cd1bdec4c03f2945a0930,image_type=raw,direct=on,serial=ovd-volume --serial file=/run/overdrive/vm/alloc-volume-notes-0/console.log --console off --vsock cid=16777218,backend=vhost-kernel --api-socket /run/overdrive/vm/alloc-volume-notes-0/api --guest-reset-action exit-vmm --seccomp true --landlock --landlock-rules path=/run/overdrive/vm/alloc-volume-notes-0,access=rw
+== alloc scopes under /sys/fs/cgroup/overdrive.slice/workloads.slice
+alloc-volume-notes-0.scope
+== lvs overdrive
+  ovd-b360d226078cd1bdec4c03f2945a0930 1073741824 active -wi-ao----
+== /run/overdrive (top level)
+vm
+== nft tables
+table ip overdrive-mtls
+== named netns
+== bpf pins in /sys/fs/bpf/overdrive
+SERVICE_MAP

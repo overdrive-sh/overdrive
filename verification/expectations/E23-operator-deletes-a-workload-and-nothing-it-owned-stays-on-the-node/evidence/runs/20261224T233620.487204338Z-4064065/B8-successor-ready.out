@@ -1,0 +1,23 @@
+Service 'retire-successor' (kind: Service)
+Spec digest: e5cfa0a563bb8e696fe70770d70202a5d27d180b0e3de7caaac6cc1d4a8c0f19
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-retire-successor-0 Running      0          (c=91,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-retire-successor-0: 100.95.0.6
+VIP:           10.96.0.3
+Listeners:
+  18080/tcp
+  18081/tcp
+Issued certificates:
+  serial:        42da67c1fe6edb2e1882b3f8d08d1297
+    spiffe_id:     spiffe://overdrive.local/workload/retire-successor
+    issuer_serial: ba2d93e00749eaeafacc9924d9ea9a21
+    not_after:     1798158948.439954102
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pass last_observed_at=1798155410764
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1798155411774

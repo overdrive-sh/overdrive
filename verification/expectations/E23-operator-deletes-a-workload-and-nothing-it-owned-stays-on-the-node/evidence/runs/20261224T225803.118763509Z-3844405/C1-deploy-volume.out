@@ -1,0 +1,7 @@
+Accepted.
+Workload ID:   retire-volume
+Intent key:    workloads/retire-volume
+Spec digest:   aa4de4743902c2270685cb1cc49a24ac330776c0dc6f82de244238a468814da8
+Outcome:       created
+Endpoint:      https://127.0.0.1:7644/
+Next: overdrive workload describe retire-volume

@@ -1,0 +1,72 @@
+Service 'volume-notes' (kind: Service)
+Spec digest: e3f57e07435bc46a16ae35f82bfe058234c56cec286c530b2debda6f539aa81c
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-volume-notes-0     Failed       0          (c=3,w=local)       
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-volume-notes-0" provided in landlock-rules does not exist
+alloc-volume-notes-1     Failed       0          (c=7,w=local)       
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-volume-notes-1" provided in landlock-rules does not exist
+alloc-volume-notes-2     Failed       0          (c=12,w=local)      
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-volume-notes-2" provided in landlock-rules does not exist
+alloc-volume-notes-3     Failed       0          (c=17,w=local)      
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-volume-notes-3" provided in landlock-rules does not exist
+alloc-volume-notes-4     Failed       0          (c=22,w=local)      
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-volume-notes-4" provided in landlock-rules does not exist
+alloc-volume-notes-5     Failed       0          (c=29,w=local)      
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-volume-notes-5" provided in landlock-rules does not exist
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-volume-notes-0: 100.95.0.2
+  alloc-volume-notes-1: 100.95.0.3
+  alloc-volume-notes-2: 100.95.0.4
+  alloc-volume-notes-3: 100.95.0.5
+  alloc-volume-notes-4: 100.95.0.6
+  alloc-volume-notes-5: 100.95.0.7
+VIP:           10.96.0.2
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18080 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

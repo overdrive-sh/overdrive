@@ -1,0 +1,15 @@
+== vmm processes
+4014192 cloud-hypervisor --cpus boot=1 --memory size=134217728 --kernel /run/overdrive/vm/alloc-retire-successor-1/kernel --cmdline console=ttyS0 panic=1 root=/dev/vda rw overdrive.transport=vsock2,addr=100.95.0.2,dns=100.95.0.1,launch=a1fb70972a5a08bf277e3f491f037160,beacon=1234,stream=1240,control=1243 --disk path=/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-retire-successor-1.img,image_type=raw --serial file=/run/overdrive/vm/alloc-retire-successor-1/console.log --console off --vsock cid=16777218,backend=vhost-kernel --api-socket /run/overdrive/vm/alloc-retire-successor-1/api --guest-reset-action exit-vmm --seccomp true --landlock --landlock-rules path=/run/overdrive/vm/alloc-retire-successor-1,access=rw
+4014207 cloud-hypervisor --cpus boot=1 --memory size=134217728 --kernel /run/overdrive/vm/alloc-volume-notes-1/kernel --cmdline console=ttyS0 panic=1 root=/dev/vda rw overdrive.transport=vsock2,addr=100.95.0.3,dns=100.95.0.1,launch=665311b979c8ef52ff388d339659822d,beacon=1234,stream=1240,control=1243 --disk path=/srv/vm/overdrive-testing/svm-e08/data/vm/clone-staging/.overdrive-vm-rootfs-alloc-volume-notes-1.img,image_type=raw path=/dev/mapper/overdrive-ovd--b360d226078cd1bdec4c03f2945a0930,image_type=raw,direct=on,serial=ovd-volume --serial file=/run/overdrive/vm/alloc-volume-notes-1/console.log --console off --vsock cid=16777219,backend=vhost-kernel --api-socket /run/overdrive/vm/alloc-volume-notes-1/api --guest-reset-action exit-vmm --seccomp true --landlock --landlock-rules path=/run/overdrive/vm/alloc-volume-notes-1,access=rw
+== alloc scopes under /sys/fs/cgroup/overdrive.slice/workloads.slice
+alloc-retire-successor-1.scope
+alloc-volume-notes-1.scope
+== lvs overdrive
+  ovd-b360d226078cd1bdec4c03f2945a0930 1073741824 active -wi-ao----
+== /run/overdrive (top level)
+vm
+== nft tables
+table ip overdrive-mtls
+== named netns
+== bpf pins in /sys/fs/bpf/overdrive
+SERVICE_MAP

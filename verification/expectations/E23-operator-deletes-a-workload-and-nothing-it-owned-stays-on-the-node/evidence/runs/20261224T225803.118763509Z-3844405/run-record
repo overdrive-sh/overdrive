@@ -1,0 +1,35 @@
+run_id=20261224T225803.118763509Z-3844405 phase=start timestamp=2026-12-24T22:58:03.130278785Z
+2026-12-24T23:02:25.359097004Z CHECK SETUP.1 NOT_OBSERVED the neighbour volume-notes is Running with its readiness probe passing
+2026-12-24T23:02:25.580164840Z CHECK SETUP.2 NOT_OBSERVED the neighbour's VIP 10.96.0.2 has a SERVICE_MAP entry before any delete (control for the purge checks)
+2026-12-24T23:05:25.595726553Z CHECK A.1 NOT_OBSERVED retire-job (a volume-less Job) is Running before the delete
+2026-12-24T23:05:25.932178750Z CHECK A.2 OBSERVED the streaming delete printed the accepted line and ended with "Deleted workload 'retire-job'.", exit 0
+2026-12-24T23:05:25.977297641Z CHECK A.3 OBSERVED describe afterwards answers exactly one 'Deleted  retire-job was deleted at <time>' line
+2026-12-24T23:05:26.159451151Z CHECK A.4 NOT_OBSERVED retire-job's allocation scope existed before (0) and is gone after (0); VMM processes 0 -> 0
+2026-12-24T23:05:26.382654134Z CHECK N.after-job-delete NOT_OBSERVED neighbour after after-job-delete: alloc=alloc-volume-notes-0 (was alloc-volume-notes-0) state=Failed, SERVICE_MAP lines carrying 10.96.0.2=0, volume row 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824' (was 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824')
+2026-12-24T23:08:26.050978745Z CHECK A.5 NOT_OBSERVED redeploying the same spec after the delete: deploy exit 0, Running, 1 attempt row (before the delete: '1        Failed       1      (c=68,w=local)       —         '; now: '1        Failed       1      (c=107,w=local)      —         '), no restarts line
+2026-12-24T23:08:26.247355633Z CHECK A.6 OBSERVED deleting the never-declared id 'retire-jbo' exits non-zero (2), names it and lists the declared workloads
+2026-12-24T23:12:26.254570728Z CHECK B.1 NOT_OBSERVED service-vm-e08 (a volume-less Service) is Running with its readiness probe passing
+2026-12-24T23:12:26.494438497Z CHECK B.2 NOT_OBSERVED control: the Service's VIP 10.96.0.3 (neighbour has 10.96.0.2) has 0 SERVICE_MAP key line(s) and 0 REVERSE_NAT_MAP line(s) before the delete
+2026-12-24T23:12:26.709863499Z CHECK B.3 OBSERVED the streaming delete of the Service ended with "Deleted workload 'service-vm-e08'.", exit 0
+2026-12-24T23:12:26.802857481Z CHECK B.4 OBSERVED describe afterwards answers one 'Deleted  service-vm-e08 was deleted at <time>' line
+2026-12-24T23:12:27.074908836Z CHECK B.5 NOT_OBSERVED after the delete SERVICE_MAP holds 0 key line(s) (0 anywhere) and REVERSE_NAT_MAP 0 line(s) for 10.96.0.3 (before: 0 / 0)
+2026-12-24T23:12:27.195624869Z CHECK B.6 NOT_OBSERVED no alloc-service-vm-e08-* scope remains (0); VMM processes 0 -> 0
+2026-12-24T23:12:27.416968652Z CHECK N.after-service-delete NOT_OBSERVED neighbour after after-service-delete: alloc=alloc-volume-notes-0 (was alloc-volume-notes-0) state=Failed, SERVICE_MAP lines carrying 10.96.0.2=0, volume row 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824' (was 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824')
+2026-12-24T23:16:27.190241113Z CHECK B.7 NOT_OBSERVED a different Service deployed afterwards (retire-successor) is given VIP 10.96.0.3; the deleted Service's was 10.96.0.3 (the allocator hands out the first free address, so a leaked VIP would give the next one)
+2026-12-24T23:20:27.151712463Z CHECK C.0 NOT_OBSERVED retire-volume (a Service with a 1GiB volume) is Running with its readiness probe passing
+2026-12-24T23:20:27.341512741Z CHECK C.1 OBSERVED retire-volume has its own logical volume ovd-815ba01f40df25dd5a5c8e940c10f165 next to the neighbour's ovd-b360d226078cd1bdec4c03f2945a0930
+2026-12-24T23:20:27.391186136Z CHECK C.2 OBSERVED deleting retire-volume without --volumes exits non-zero (2) with the text 'workload retire-volume declares a volume; pass --volumes to delete it'
+2026-12-24T23:20:27.534066571Z CHECK C.3 NOT_OBSERVED the refusal changed nothing: retire-volume is still Running on alloc-retire-volume-0, no Deleting line, its volume row is 'ovd-815ba01f40df25dd5a5c8e940c10f165 1073741824'
+2026-12-24T23:20:27.782368045Z CHECK N.after-refused-delete NOT_OBSERVED neighbour after after-refused-delete: alloc=alloc-volume-notes-0 (was alloc-volume-notes-0) state=Failed, SERVICE_MAP lines carrying 10.96.0.2=0, volume row 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824' (was 'ovd-b360d226078cd1bdec4c03f2945a0930 1073741824')
+2026-12-24T23:20:28.861510258Z CHECK D.1 OBSERVED delete --volumes --detach was accepted (exit 0, 'Accepted the deletion ... and the erasure of its volumes.') and serve was then stopped by SIGTERM (exited 2026-12-24T23:20:28.680423664Z)
+2026-12-24T23:20:30.647405538Z CHECK D.2 OBSERVED after serve restarted, with no further delete verb, describe reached 'Deleted  retire-volume was deleted at <time>'; first post-restart answer was: Deleted  retire-volume was deleted at 1798154430.149765788|
+2026-12-24T23:20:30.961813200Z CHECK D.3 OBSERVED retire-volume's logical volume ovd-815ba01f40df25dd5a5c8e940c10f165 is gone from the pool; the neighbour's ovd-b360d226078cd1bdec4c03f2945a0930 is still there with the same size
+2026-12-24T23:24:30.490090806Z CHECK N.after-serve-restart NOT_OBSERVED the neighbour is Running and ready again after the restart with VIP 10.96.0.2 (was 10.96.0.2) and a SERVICE_MAP entry; its volume ovd-b360d226078cd1bdec4c03f2945a0930 was checked in D.3
+2026-12-24T23:24:31.304283814Z CHECK E.1 OBSERVED streaming delete --volumes of the running volume-notes (no restart): exit 0, ended Deleted, its volume ovd-b360d226078cd1bdec4c03f2945a0930 is gone, describe says deleted; stream lines are in E1-delete-neighbour-volumes-stream.out
+2026-12-24T23:24:31.310459334Z capture steps done; cleanup follows
+2026-12-24T23:24:31.317324229Z cleanup begins
+2026-12-24T23:24:33.669650473Z CHECK X.1 OBSERVED after cleanup the pool holds exactly the logical volumes it held before the run
+2026-12-24T23:24:33.738146418Z CHECK X.2 OBSERVED no VMM process remains after cleanup
+2026-12-24T23:24:33.756706794Z CHECK X.3 OBSERVED no alloc-*.scope remains under /sys/fs/cgroup/overdrive.slice/workloads.slice after cleanup
+2026-12-24T23:24:33.763856946Z cleanup ends; failed_checks=16
+run_id=20261224T225803.118763509Z-3844405 phase=end failed_checks=16 timestamp=2026-12-24T23:24:33.769621109Z

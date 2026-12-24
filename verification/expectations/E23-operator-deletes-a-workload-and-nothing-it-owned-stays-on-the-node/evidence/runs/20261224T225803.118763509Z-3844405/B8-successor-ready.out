@@ -1,0 +1,72 @@
+Service 'retire-successor' (kind: Service)
+Spec digest: e5cfa0a563bb8e696fe70770d70202a5d27d180b0e3de7caaac6cc1d4a8c0f19
+Replicas (desired/running): 1/0
+Alloc                    State        Restarts   Since               
+alloc-retire-successor-0 Failed       0          (c=244,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-retire-successor-0" provided in landlock-rules does not exist
+alloc-retire-successor-1 Failed       0          (c=247,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-retire-successor-1" provided in landlock-rules does not exist
+alloc-retire-successor-2 Failed       0          (c=252,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-retire-successor-2" provided in landlock-rules does not exist
+alloc-retire-successor-3 Failed       0          (c=257,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-retire-successor-3" provided in landlock-rules does not exist
+alloc-retire-successor-4 Failed       0          (c=262,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-retire-successor-4" provided in landlock-rules does not exist
+alloc-retire-successor-5 Failed       0          (c=269,w=local)     
+    reason: VM hypervisor exited without a guest exit report (exit Some(1), signal None)
+    error:
+      Error: Cloud Hypervisor exited with the following chain of errors:
+        0: Error parsing config
+        1: Error validating configuration
+        2: Path "/run/overdrive/vm/alloc-retire-successor-5" provided in landlock-rules does not exist
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-retire-successor-0: 100.95.0.16
+  alloc-retire-successor-1: 100.95.0.17
+  alloc-retire-successor-2: 100.95.0.18
+  alloc-retire-successor-3: 100.95.0.19
+  alloc-retire-successor-4: 100.95.0.20
+  alloc-retire-successor-5: 100.95.0.21
+VIP:           10.96.0.3
+Listeners:
+  18080/tcp
+  18081/tcp
+Probes:
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—
+  startup probe[0] tcp 0.0.0.0:18081 last=pending last_observed_at=—
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pending last_observed_at=—

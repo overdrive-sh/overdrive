@@ -1,0 +1,10 @@
+Job 'retire-job' (kind: Job)
+Spec digest: bc3495cfdb61f1101e7cc2161ca6e163af819c7e2f6b93635eb19f8690a77912
+Verdict: Failed (backoff exhausted)
+
+Attempt  State        Exit   Started              Duration  
+1        Pending      —      —                    —         
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-retire-job-0: 100.95.0.3

@@ -1,0 +1,23 @@
+Service 'retire-volume' (kind: Service)
+Spec digest: aa4de4743902c2270685cb1cc49a24ac330776c0dc6f82de244238a468814da8
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-retire-volume-0    Running      0          (c=114,w=local)     
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-retire-volume-0: 100.95.0.7
+VIP:           10.96.0.4
+Volume  1GiB (guest disk: virtio serial ovd-volume)
+Listeners:
+  18080/tcp
+Issued certificates:
+  serial:        64388224419da7ce5a3de2aeb4e6a210
+    spiffe_id:     spiffe://overdrive.local/workload/retire-volume
+    issuer_serial: ba2d93e00749eaeafacc9924d9ea9a21
+    not_after:     1798158951.965447765
+Probes:
+  startup probe[0] tcp 0.0.0.0:18080 last=pass last_observed_at=1798155414422
+  readiness probe[0] http GET http://0.0.0.0:18080/ready last=pass last_observed_at=1798155414425

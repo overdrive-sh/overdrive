@@ -1,0 +1,6 @@
+2026-12-24T22:46:14.787987916Z serve did not start
+2026-12-24T22:46:14.796529051Z cleanup begins
+2026-12-24T22:46:15.252663336Z CHECK X.1 OBSERVED after cleanup the pool holds exactly the logical volumes it held before the run
+2026-12-24T22:46:15.309500881Z CHECK X.2 OBSERVED no VMM process remains after cleanup
+2026-12-24T22:46:15.326870737Z CHECK X.3 OBSERVED no alloc-*.scope remains under /sys/fs/cgroup/overdrive.slice/workloads.slice after cleanup
+2026-12-24T22:46:15.333500710Z cleanup ends; failed_checks=0

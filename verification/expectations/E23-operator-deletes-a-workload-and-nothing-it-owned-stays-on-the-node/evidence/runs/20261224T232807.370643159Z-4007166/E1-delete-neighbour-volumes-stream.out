@@ -1,0 +1,4 @@
+Deleting workload 'volume-notes' and erasing its volumes.
+Remaining  ending_allocations, purging_service, releasing_addresses, erasing_volume
+Remaining  purging_service, releasing_addresses, erasing_volume
+Deleted workload 'volume-notes'.

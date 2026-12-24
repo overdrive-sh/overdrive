@@ -1,0 +1,4 @@
+ M .serena/project.yml
+ M docs/feature/workload-deletion/deliver/.develop-progress.json
+ M verification/expectations/E23-operator-deletes-a-workload-and-nothing-it-owned-stays-on-the-node/runner.sh
+?? verification/expectations/E23-operator-deletes-a-workload-and-nothing-it-owned-stays-on-the-node/evidence/

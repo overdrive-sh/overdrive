@@ -77,6 +77,11 @@ odt() { # odt SECONDS ARGS...
 
 alloc_ids() { awk '/^Alloc[[:space:]]+State[[:space:]]+/ { t = 1; next } t && $1 ~ /^alloc-/ { print $1 }'; }
 alloc_id() { alloc_ids | head -n 1; }
+# The allocation that is Running now: after a restart the table lists the earlier, Terminated
+# allocation first (attempt 3: reading the first row made a relaunched neighbour look not Running).
+alloc_running_id() {
+  awk '/^Alloc[[:space:]]+State[[:space:]]+/ { t = 1; next } t && $1 ~ /^alloc-/ && $2 == "Running" { print $1; exit }'
+}
 alloc_state() {
   awk '/^Alloc[[:space:]]+State[[:space:]]+/ { t = 1; next } t && $1 ~ /^alloc-/ { print $2; exit }'
 }
@@ -99,6 +104,9 @@ poll_describe() {
   while :; do
     out="$(odt 20 workload describe "$id" 2>&1)"; rc=$?
     cur="$(alloc_id <<<"$out")"; state="$(alloc_state <<<"$out")"
+    if [[ "$mode" != deleted && -n "$(alloc_running_id <<<"$out")" ]]; then
+      cur="$(alloc_running_id <<<"$out")"; state="Running"
+    fi
     if [[ -z "$state" ]]; then state="$(job_state <<<"$out")"; [[ -z "$state" ]] || cur="attempt-$(job_rows <<<"$out")"; fi
     printf '%s rc=%s state=%s alloc=%s head=%s\n' "$(ts)" "$rc" "${state:--}" "${cur:--}" \
       "$(head -n 1 <<<"$out" | cut -c1-110)" >>"$RUN_DIR/$n.poll"
@@ -107,7 +115,7 @@ poll_describe() {
     case "$mode" in
       running) [[ "$rc" -eq 0 && "$state" == "Running" && -n "$cur" && "$cur" != "$prev" ]] && ok=0 ;;
       ready) [[ "$rc" -eq 0 && "$state" == "Running" && -n "$cur" && "$cur" != "$prev" ]] \
-        && grep -Eqi 'readiness.*http.*18080.*last=pass' <<<"$out" && ok=0 ;;
+        && grep -Ei 'readiness.*http.*18080' <<<"$out" | tail -n 1 | grep -Eqi 'last=pass' && ok=0 ;;
       deleted) [[ "$rc" -eq 0 ]] && grep -Eq '^Deleted +.* was deleted at ' <<<"$out" && ok=0 ;;
     esac
     [[ "$ok" -eq 0 || "$SECONDS" -ge "$deadline" ]] && break
@@ -191,6 +199,7 @@ PREPARED=0
 BYS_LV=""; RV_LV=""
 BASE_NFT=""; BASE_NETNS=""; BASE_PINS=""; BASE_LVS=""; BASE_XDP=""
 BASELINE=0
+RUN_DIR_BASE_EXISTS=0; RUN_DIR_BASE_MODE=""; RUN_DIR_VM_BASE_EXISTS=0
 
 final_cleanup() {
   [[ "$CLEANED" -eq 0 ]] || return 0
@@ -240,6 +249,15 @@ final_cleanup() {
     grep -qx "$t" <<<"$BASE_XDP" && continue
     cap "98-cleanup-xdp-$t" bash -c 'for m in xdpgeneric xdpdrv xdp; do ip link set dev "$0" "$m" off 2>/dev/null; done; echo done' "$t" || true
   done < <(xdp_ifaces)
+  # Leave /run/overdrive as the run found it.
+  if [[ "$RUN_DIR_VM_BASE_EXISTS" -eq 0 && -d /run/overdrive/vm ]]; then
+    cap 98-cleanup-run-dir-vm rmdir /run/overdrive/vm || true
+  fi
+  if [[ "$RUN_DIR_BASE_EXISTS" -eq 1 ]]; then
+    cap 98-cleanup-run-dir-mode chmod "$RUN_DIR_BASE_MODE" /run/overdrive || true
+  elif [[ -d /run/overdrive ]]; then
+    cap 98-cleanup-run-dir rmdir /run/overdrive || true
+  fi
   cap 99-final-sweep snapshot_body || true
   cap 99-final-xdp-links bash -c 'ip -details link show | grep -E "xdp" || echo "(no xdp attachment on any link)"' || true
   cap 99-final-maps map_show || true
@@ -284,8 +302,11 @@ lvs --noheadings "$POOL_VG" >/dev/null 2>&1 || { echo "E23: no volume pool (volu
 [[ -z "$(serve_pid)" ]] || { echo "E23: an overdrive process is already running on this host" >&2; exit 2; }
 [[ "$(vmm_count)" -eq 0 ]] || { echo "E23: a VMM process is already running on this host" >&2; exit 2; }
 
-cap 00-platform bash -c 'echo "kernel=$(uname -r)"; echo "arch=$(uname -m)"; echo "virt=$(systemd-detect-virt)"; echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"; echo "sha=$(git -C "$0" rev-parse HEAD)"; git -C "$0" status --short | head -20; echo "uid=$(id -u)"; findmnt /srv/vm' "$REPO_ROOT"
+cap 00-platform bash -c 'echo "umask=$(umask)"; echo "kernel=$(uname -r)"; echo "arch=$(uname -m)"; echo "virt=$(systemd-detect-virt)"; echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"; echo "sha=$(git -C "$0" rev-parse HEAD)"; git -C "$0" status --short | head -20; echo "uid=$(id -u)"; findmnt /srv/vm' "$REPO_ROOT"
 cap 00-baseline-snapshot snapshot_body
+cap 00-baseline-run-dir-modes bash -c 'stat -c "%a %U:%G %n" /run/overdrive /run/overdrive/vm /run/netns 2>&1'
+[[ -d /run/overdrive ]] && { RUN_DIR_BASE_EXISTS=1; RUN_DIR_BASE_MODE="$(stat -c %a /run/overdrive)"; }
+[[ -d /run/overdrive/vm ]] && RUN_DIR_VM_BASE_EXISTS=1
 cap 00-baseline-maps map_show
 BASE_NFT="$(nft list tables 2>/dev/null | sed 's/^table //')"
 BASE_NETNS="$(ip netns list 2>/dev/null | awk '{ print $1 }')"
@@ -306,6 +327,13 @@ PREPARED=1
 cap 02-prepare bash "$VOLUME_EXAMPLE" prepare || { log "prepare failed"; exit 1; }
 cap 02-prepared-tree ls -la "$OUTPUT_ROOT"
 
+# Serve runs on the appliance under systemd's default UMask=0022, so the run directories it
+# creates are traversable by the confined VMM identity. The metal run's own umask is
+# restrictive and the host may already carry /run/overdrive at 0750 (left by a wrapper
+# run); the VMM, which runs as an unprivileged uid, then cannot reach its run dir and
+# Cloud Hypervisor refuses the launch (attempt 2). Give serve the appliance's environment.
+umask 022
+cap 02b-run-dir-appliance-modes bash -c 'install -d -m 0755 /run/overdrive /run/overdrive/vm && stat -c "%a %U:%G %n" /run/overdrive /run/overdrive/vm; echo "umask=$(umask)"'
 start_serve || { log "serve did not start"; exit 1; }
 SERVE_UP=1
 cap 03-snapshot-serve-up snapshot_body
@@ -481,9 +509,9 @@ cap D5-snapshot-serve-2-up snapshot_body
 # No delete verb is run from here on: the poll only reads.
 poll_describe D6-wait-deleted-after-restart retire-volume deleted 360
 D6_RC=$?
-D6_FIRST="$(head -n 3 "$RUN_DIR/D6-wait-deleted-after-restart.first.out" 2>/dev/null | tr '\n' '|')"
-printf 'first post-restart answer: %s\n' "$D6_FIRST" >"$RUN_DIR/D6-first-answer.note"
-expect D.2 "$D6_RC" "after serve restarted, with no further delete verb, describe reached 'Deleted  retire-volume was deleted at <time>'; first post-restart answer was: $D6_FIRST"
+D6_FIRST="$(head -n 1 "$RUN_DIR/D6-wait-deleted-after-restart.poll" 2>/dev/null | cut -c1-200)"
+printf 'first post-restart poll: %s\n' "$D6_FIRST" >"$RUN_DIR/D6-first-answer.note"
+expect D.2 "$D6_RC" "after serve restarted, with no further delete verb, describe reached 'Deleted  retire-volume was deleted at <time>'; first post-restart poll (every poll is in D6-wait-deleted-after-restart.poll): $D6_FIRST"
 cap D7-lvs-after lv_table
 cap D7-snapshot-after snapshot_body
 ! lv_names | grep -qx "$RV_LV" && lv_names | grep -qx "$BYS_LV" \
@@ -494,7 +522,7 @@ cap D8-serve-1-log-tail tail -n 40 "$RUN_DIR/serve-1.log"
 cap D8-serve-2-log-head head -n 60 "$RUN_DIR/serve-2.log"
 
 # the neighbour is relaunched by the restarted serve; its volume and VIP are still its own
-poll_describe D9-neighbour-ready-after-restart volume-notes ready 240
+poll_describe D9-neighbour-ready-after-restart volume-notes ready 240 "$NEIGH_ALLOC"
 D9_RC=$?
 cap D10-service-map-after-restart dump_service_map
 NEIGH_VIP2="$(vip_of <"$RUN_DIR/D9-neighbour-ready-after-restart.out")"

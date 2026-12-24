@@ -1,0 +1,3 @@
+Accepted the deletion of workload 'retire-volume' and the erasure of its volumes.
+Endpoint: https://127.0.0.1:7644/
+Next: overdrive workload describe retire-volume

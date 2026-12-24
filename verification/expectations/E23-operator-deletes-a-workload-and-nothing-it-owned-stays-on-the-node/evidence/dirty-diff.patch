@@ -1,0 +1,244 @@
+diff --git a/.serena/project.yml b/.serena/project.yml
+index 89e41034a..62ffa456c 100644
+--- a/.serena/project.yml
++++ b/.serena/project.yml
+@@ -44,12 +44,13 @@ ignored_paths:
+ # Added on 2025-04-18
+ read_only: false
+ 
+-# list of tool names to exclude.
++# list of tool names (and tool markers) to exclude.
+ # This extends the existing exclusions (e.g. from the global configuration)
+ # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
+ excluded_tools: []
+ 
+-# list of tools to include that would otherwise be disabled (particularly optional tools that are disabled by default).
++# list of tools (and tool markers) to include that would otherwise be disabled (particularly optional tools
++# that are disabled by default).
+ # This extends the existing inclusions (e.g. from the global configuration).
+ # Find the list of tools here: https://oraios.github.io/serena/01-about/035_tools.html
+ included_optional_tools: []
+@@ -77,8 +78,14 @@ base_modes:
+ # See https://oraios.github.io/serena/02-usage/050_configuration.html#modes
+ default_modes:
+ 
+-# initial prompt for the project. It will always be given to the LLM upon activating the project
+-# (contrary to the memories, which are loaded on demand).
++# initial prompt for the project, which will be provided to the LLM as part of the initial instructions
++# or upon activating the project.
++# The prompt can embed project memories using the `{{ embed_memory("memory_name") }}` syntax.
++# Example:
++#   initial_prompt: |
++#     You are working on GitHub project myorg/myrepo.
++#     {{ embed_memory("project_overview") }}
++#     {{ embed_memory("project_guidelines") }}
+ initial_prompt: ""
+ 
+ # time budget (seconds) per tool call for the retrieval of additional symbol information
+@@ -141,21 +148,22 @@ ls_workspace_folders:
+ - .
+ 
+ # list of language servers to start when using the LSP backend; choose from:
+-#   ada                    al                     angular                ansible                bash
+-#   bsl                    clojure                cpp                    cpp_ccls               crystal
+-#   csharp                 csharp_omnisharp       cue                    dart                   deno
+-#   elixir                 elm                    erlang                 fortran                fsharp
+-#   gdscript               gleam                  go                     groovy                 haskell
+-#   haxe                   hlsl                   html                   java                   json
+-#   julia                  julia_fatou            kotlin                 latex                  lean4
+-#   lua                    luau                   markdown               matlab                 msl
+-#   nextflow               nix                    ocaml                  pascal                 perl
+-#   php                    php_phpactor           php_phpantom           powershell             python
+-#   python_basedpyright    python_jedi            python_pyrefly         python_ty              qml
+-#   r                      rego                   ruby                   ruby_solargraph        rust
+-#   scala                  scss                   solidity               svelte                 swift
+-#   systemverilog          terraform              toml                   typescript             typescript_vts
+-#   vue                    wolfram                yaml                   zig
++#   ada                    al                     angular                ansible                astro
++#   bash                   bsl                    clojure                cpp                    cpp_ccls
++#   crystal                csharp                 csharp_omnisharp       cue                    dart
++#   deno                   elixir                 elm                    erlang                 fortran
++#   fsharp                 gdscript               gleam                  go                     groovy
++#   haskell                haxe                   hlsl                   html                   java
++#   json                   julia                  julia_fatou            kotlin                 latex
++#   lean4                  lua                    lua_emmylua            luau                   markdown
++#   matlab                 msl                    nextflow               nix                    ocaml
++#   pascal                 perl                   php                    php_devsense           php_phpactor
++#   php_phpantom           powershell             python                 python_basedpyright    python_jedi
++#   python_pyrefly         python_ty              qml                    r                      rego
++#   ruby                   ruby_solargraph        rust                   scala                  scss
++#   solidity               svelte                 swift                  systemverilog          terraform
++#   toml                   typescript             typescript_tsgo        typescript_vts         vue
++#   vbnet                  wolfram                yaml                   zig
+ #   (This list may be outdated; generated with scripts/print_language_list.py;
+ #   For the current list, see values of the LanguageServerId enum here:
+ #   https://github.com/oraios/serena/blob/main/src/solidlsp/ls_config.py)
+@@ -164,6 +172,7 @@ ls_workspace_folders:
+ #   - For C, use cpp
+ #   - For JavaScript, use typescript
+ #   - For Angular projects, use angular (subsumes typescript+html; requires `npm install` in the project root)
++#   - For Astro projects, use astro (subsumes typescript/javascript for .astro projects; requires npm)
+ #   - For Svelte projects, use svelte (subsumes typescript/javascript for .svelte projects; requires npm)
+ #   - For Deno projects, use deno (serves the same .ts/.js files as typescript; requires the deno CLI on PATH)
+ #   - For SCSS / Sass / plain CSS, use scss (some-sass-language-server handles all three)
+@@ -186,6 +195,7 @@ language_servers:
+ included_apis: []
+ 
+ # list of APIs (facades or facade methods, e.g. "lsp" or "lsp.find_symbol") to exclude from the REPL.
++# Add "marker:editing" to exclude all editing functions.
+ # This extends the existing exclusions (e.g. from the global configuration).
+ excluded_apis: []
+ 
+@@ -193,3 +203,16 @@ excluded_apis: []
+ # Valid values: tools, REPL (see the global configuration for details); leave empty to use the global setting.
+ # Note: the interface is fixed at startup. If a project is activated post-init, its setting is not applied.
+ agent_interface:
++
++# strategy for synchronizing file-system changes made outside Serena with language servers.
++# Possible values:
++#  * unset: use the global setting or, if that is also unset, the recommended strategy (currently "full").
++#  * full: walk all project source files before symbolic operations and notify language servers of changes.
++#  * none: do not scan for file changes made outside Serena. Only use this for a checkout whose files
++#      are never changed or changed only through Serena; otherwise language-server results may become stale
++#      after editor, agent, git, shell or build operations.
++ls_file_system_sync_strategy:
++
++# number of minutes a language server can be idle before it is stopped to free memory.
++# Leave empty to inherit the global setting or set to 0 to disable idle shutdown for this project.
++ls_idle_shutdown_minutes:
+diff --git a/docs/feature/workload-deletion/deliver/.develop-progress.json b/docs/feature/workload-deletion/deliver/.develop-progress.json
+index 97ff1d9af..e725633fa 100644
+--- a/docs/feature/workload-deletion/deliver/.develop-progress.json
++++ b/docs/feature/workload-deletion/deliver/.develop-progress.json
+@@ -1,7 +1,7 @@
+ {
+   "project_id": "",
+   "total_steps": 33,
+-  "completed_steps": 31,
++  "completed_steps": 32,
+   "completed_step_ids": [
+     "01-01",
+     "01-02",
+@@ -33,11 +33,11 @@
+     "06-02",
+     "07-01",
+     "07-02",
+-    "07-03"
++    "07-03",
++    "07-04"
+   ],
+   "pending_step_ids": [
+-    "02-01",
+-    "07-04"
++    "02-01"
+   ],
+   "all_steps_done": false,
+   "phases_completed": {}
+diff --git a/verification/expectations/E23-operator-deletes-a-workload-and-nothing-it-owned-stays-on-the-node/runner.sh b/verification/expectations/E23-operator-deletes-a-workload-and-nothing-it-owned-stays-on-the-node/runner.sh
+index d02885672..845a07a5b 100755
+--- a/verification/expectations/E23-operator-deletes-a-workload-and-nothing-it-owned-stays-on-the-node/runner.sh
++++ b/verification/expectations/E23-operator-deletes-a-workload-and-nothing-it-owned-stays-on-the-node/runner.sh
+@@ -77,6 +77,11 @@ odt() { # odt SECONDS ARGS...
+ 
+ alloc_ids() { awk '/^Alloc[[:space:]]+State[[:space:]]+/ { t = 1; next } t && $1 ~ /^alloc-/ { print $1 }'; }
+ alloc_id() { alloc_ids | head -n 1; }
++# The allocation that is Running now: after a restart the table lists the earlier, Terminated
++# allocation first (attempt 3: reading the first row made a relaunched neighbour look not Running).
++alloc_running_id() {
++  awk '/^Alloc[[:space:]]+State[[:space:]]+/ { t = 1; next } t && $1 ~ /^alloc-/ && $2 == "Running" { print $1; exit }'
++}
+ alloc_state() {
+   awk '/^Alloc[[:space:]]+State[[:space:]]+/ { t = 1; next } t && $1 ~ /^alloc-/ { print $2; exit }'
+ }
+@@ -99,6 +104,9 @@ poll_describe() {
+   while :; do
+     out="$(odt 20 workload describe "$id" 2>&1)"; rc=$?
+     cur="$(alloc_id <<<"$out")"; state="$(alloc_state <<<"$out")"
++    if [[ "$mode" != deleted && -n "$(alloc_running_id <<<"$out")" ]]; then
++      cur="$(alloc_running_id <<<"$out")"; state="Running"
++    fi
+     if [[ -z "$state" ]]; then state="$(job_state <<<"$out")"; [[ -z "$state" ]] || cur="attempt-$(job_rows <<<"$out")"; fi
+     printf '%s rc=%s state=%s alloc=%s head=%s\n' "$(ts)" "$rc" "${state:--}" "${cur:--}" \
+       "$(head -n 1 <<<"$out" | cut -c1-110)" >>"$RUN_DIR/$n.poll"
+@@ -107,7 +115,7 @@ poll_describe() {
+     case "$mode" in
+       running) [[ "$rc" -eq 0 && "$state" == "Running" && -n "$cur" && "$cur" != "$prev" ]] && ok=0 ;;
+       ready) [[ "$rc" -eq 0 && "$state" == "Running" && -n "$cur" && "$cur" != "$prev" ]] \
+-        && grep -Eqi 'readiness.*http.*18080.*last=pass' <<<"$out" && ok=0 ;;
++        && grep -Ei 'readiness.*http.*18080' <<<"$out" | tail -n 1 | grep -Eqi 'last=pass' && ok=0 ;;
+       deleted) [[ "$rc" -eq 0 ]] && grep -Eq '^Deleted +.* was deleted at ' <<<"$out" && ok=0 ;;
+     esac
+     [[ "$ok" -eq 0 || "$SECONDS" -ge "$deadline" ]] && break
+@@ -191,6 +199,7 @@ PREPARED=0
+ BYS_LV=""; RV_LV=""
+ BASE_NFT=""; BASE_NETNS=""; BASE_PINS=""; BASE_LVS=""; BASE_XDP=""
+ BASELINE=0
++RUN_DIR_BASE_EXISTS=0; RUN_DIR_BASE_MODE=""; RUN_DIR_VM_BASE_EXISTS=0
+ 
+ final_cleanup() {
+   [[ "$CLEANED" -eq 0 ]] || return 0
+@@ -240,6 +249,15 @@ final_cleanup() {
+     grep -qx "$t" <<<"$BASE_XDP" && continue
+     cap "98-cleanup-xdp-$t" bash -c 'for m in xdpgeneric xdpdrv xdp; do ip link set dev "$0" "$m" off 2>/dev/null; done; echo done' "$t" || true
+   done < <(xdp_ifaces)
++  # Leave /run/overdrive as the run found it.
++  if [[ "$RUN_DIR_VM_BASE_EXISTS" -eq 0 && -d /run/overdrive/vm ]]; then
++    cap 98-cleanup-run-dir-vm rmdir /run/overdrive/vm || true
++  fi
++  if [[ "$RUN_DIR_BASE_EXISTS" -eq 1 ]]; then
++    cap 98-cleanup-run-dir-mode chmod "$RUN_DIR_BASE_MODE" /run/overdrive || true
++  elif [[ -d /run/overdrive ]]; then
++    cap 98-cleanup-run-dir rmdir /run/overdrive || true
++  fi
+   cap 99-final-sweep snapshot_body || true
+   cap 99-final-xdp-links bash -c 'ip -details link show | grep -E "xdp" || echo "(no xdp attachment on any link)"' || true
+   cap 99-final-maps map_show || true
+@@ -284,8 +302,11 @@ lvs --noheadings "$POOL_VG" >/dev/null 2>&1 || { echo "E23: no volume pool (volu
+ [[ -z "$(serve_pid)" ]] || { echo "E23: an overdrive process is already running on this host" >&2; exit 2; }
+ [[ "$(vmm_count)" -eq 0 ]] || { echo "E23: a VMM process is already running on this host" >&2; exit 2; }
+ 
+-cap 00-platform bash -c 'echo "kernel=$(uname -r)"; echo "arch=$(uname -m)"; echo "virt=$(systemd-detect-virt)"; echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"; echo "sha=$(git -C "$0" rev-parse HEAD)"; git -C "$0" status --short | head -20; echo "uid=$(id -u)"; findmnt /srv/vm' "$REPO_ROOT"
++cap 00-platform bash -c 'echo "umask=$(umask)"; echo "kernel=$(uname -r)"; echo "arch=$(uname -m)"; echo "virt=$(systemd-detect-virt)"; echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"; echo "sha=$(git -C "$0" rev-parse HEAD)"; git -C "$0" status --short | head -20; echo "uid=$(id -u)"; findmnt /srv/vm' "$REPO_ROOT"
+ cap 00-baseline-snapshot snapshot_body
++cap 00-baseline-run-dir-modes bash -c 'stat -c "%a %U:%G %n" /run/overdrive /run/overdrive/vm /run/netns 2>&1'
++[[ -d /run/overdrive ]] && { RUN_DIR_BASE_EXISTS=1; RUN_DIR_BASE_MODE="$(stat -c %a /run/overdrive)"; }
++[[ -d /run/overdrive/vm ]] && RUN_DIR_VM_BASE_EXISTS=1
+ cap 00-baseline-maps map_show
+ BASE_NFT="$(nft list tables 2>/dev/null | sed 's/^table //')"
+ BASE_NETNS="$(ip netns list 2>/dev/null | awk '{ print $1 }')"
+@@ -306,6 +327,13 @@ PREPARED=1
+ cap 02-prepare bash "$VOLUME_EXAMPLE" prepare || { log "prepare failed"; exit 1; }
+ cap 02-prepared-tree ls -la "$OUTPUT_ROOT"
+ 
++# Serve runs on the appliance under systemd's default UMask=0022, so the run directories it
++# creates are traversable by the confined VMM identity. The metal run's own umask is
++# restrictive and the host may already carry /run/overdrive at 0750 (left by a wrapper
++# run); the VMM, which runs as an unprivileged uid, then cannot reach its run dir and
++# Cloud Hypervisor refuses the launch (attempt 2). Give serve the appliance's environment.
++umask 022
++cap 02b-run-dir-appliance-modes bash -c 'install -d -m 0755 /run/overdrive /run/overdrive/vm && stat -c "%a %U:%G %n" /run/overdrive /run/overdrive/vm; echo "umask=$(umask)"'
+ start_serve || { log "serve did not start"; exit 1; }
+ SERVE_UP=1
+ cap 03-snapshot-serve-up snapshot_body
+@@ -481,9 +509,9 @@ cap D5-snapshot-serve-2-up snapshot_body
+ # No delete verb is run from here on: the poll only reads.
+ poll_describe D6-wait-deleted-after-restart retire-volume deleted 360
+ D6_RC=$?
+-D6_FIRST="$(head -n 3 "$RUN_DIR/D6-wait-deleted-after-restart.first.out" 2>/dev/null | tr '\n' '|')"
+-printf 'first post-restart answer: %s\n' "$D6_FIRST" >"$RUN_DIR/D6-first-answer.note"
+-expect D.2 "$D6_RC" "after serve restarted, with no further delete verb, describe reached 'Deleted  retire-volume was deleted at <time>'; first post-restart answer was: $D6_FIRST"
++D6_FIRST="$(head -n 1 "$RUN_DIR/D6-wait-deleted-after-restart.poll" 2>/dev/null | cut -c1-200)"
++printf 'first post-restart poll: %s\n' "$D6_FIRST" >"$RUN_DIR/D6-first-answer.note"
++expect D.2 "$D6_RC" "after serve restarted, with no further delete verb, describe reached 'Deleted  retire-volume was deleted at <time>'; first post-restart poll (every poll is in D6-wait-deleted-after-restart.poll): $D6_FIRST"
+ cap D7-lvs-after lv_table
+ cap D7-snapshot-after snapshot_body
+ ! lv_names | grep -qx "$RV_LV" && lv_names | grep -qx "$BYS_LV" \
+@@ -494,7 +522,7 @@ cap D8-serve-1-log-tail tail -n 40 "$RUN_DIR/serve-1.log"
+ cap D8-serve-2-log-head head -n 60 "$RUN_DIR/serve-2.log"
+ 
+ # the neighbour is relaunched by the restarted serve; its volume and VIP are still its own
+-poll_describe D9-neighbour-ready-after-restart volume-notes ready 240
++poll_describe D9-neighbour-ready-after-restart volume-notes ready 240 "$NEIGH_ALLOC"
+ D9_RC=$?
+ cap D10-service-map-after-restart dump_service_map
+ NEIGH_VIP2="$(vip_of <"$RUN_DIR/D9-neighbour-ready-after-restart.out")"
