@@ -23,7 +23,11 @@
 //!   echo of the schedule's fault rows. The digest comparison of a fault with its absence is
 //!   vacuous if a scenario event echoes the plan; this control is the guard against that.
 //!
-//! The wall-clock step back has no clearing form and is judged by the verdict and its bound.
+//! The wall-clock step back and the driver exit have no clearing form (a one-off jump, a
+//! self-clearing exit), so the arm-and-clear control does not apply to them. Their echo guard is a
+//! world with no owner to act on the fault (no workload, or the race already over), where the
+//! digest must not move; their bite and bound are judged beside it. A test marked pending states
+//! the semantic text of the assertion it fails on today.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -314,16 +318,27 @@ fn isolate(table: &mut Table, keep: impl Fn(&Value) -> bool) {
 }
 
 /// Contract: a fault row, when it acts, changes what the scenario observes: with only the fault
-/// rows of `ops` kept, the run passes, and for some seed its semantic digest differs from the
-/// replay of the same plan with those rows removed. The semantic digest rests on owner outcomes
-/// (rows written, actions emitted, driven-port results), so a changed digest means the fault
-/// reached an owner; the control below proves the digest does not move when a fault cannot act.
+/// rows of `ops` kept, the run passes, and the semantic digest differs from the replay of the same
+/// plan with those rows removed. The semantic digest rests on owner outcomes (rows written,
+/// actions emitted, driven-port results), so a changed digest means the fault reached an owner;
+/// the controls below prove the digest does not move when a fault cannot act.
+///
+/// Every seed that plans the rows is replayed (no early exit on the first seed that differs), and
+/// the verdict must pass on each. Whether a planned row has something to act on (a workload live
+/// when it lands, an operation pending at its instant) is not observable through the public
+/// surface, so the bite is a fraction: at least `min_percent` of the seeds that plan the rows must
+/// move the digest. The floor is stated per class by [`min_bite_percent`], with the reason.
 /// Oracle: verdict and semantic digest with and without the rows, over 64 seeds.
 /// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
-fn assert_rows_change_what_the_scenario_observes(name: &str, label: &str, ops: &[&str]) {
+fn assert_rows_change_what_the_scenario_observes(
+    name: &str,
+    label: &str,
+    ops: &[&str],
+    min_percent: u32,
+) {
     let dir = scratch();
     let mut planned = 0_u32;
-    let mut bit = false;
+    let mut bit = 0_u32;
     for seed in spread(64) {
         let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
         if !rows(&table).iter().any(|row| ops.contains(&op_of(row))) {
@@ -341,24 +356,65 @@ fn assert_rows_change_what_the_scenario_observes(name: &str, label: &str, ops: &
         );
         let with_fault = faulted.semantic_digest;
         rows_mut(&mut table).retain(|row| !ops.contains(&op_of(row)));
-        bit |= with_fault != digest_of(&path, &table);
-        if bit {
-            break;
+        if with_fault != digest_of(&path, &table) {
+            bit += 1;
         }
     }
     assert!(planned > 0, "{name}: some of 64 seeds must plan {label}");
     assert!(
-        bit,
-        "{name}: {label} must change what the scenario observes for some seed (the fault must \
-         reach an owner; {planned} planned seeds, none differed from their fault-free replay)"
+        bit * 100 >= planned * min_percent,
+        "{name}: {label} must change what the scenario observes for at least {min_percent}% of \
+         the seeds that plan it (the fault must reach an owner); {bit} of {planned} planned seeds \
+         differed from their fault-free replay"
     );
+}
+
+/// The floor of [`assert_rows_change_what_the_scenario_observes`] for a class of a scenario, in
+/// percent of the seeds that plan it.
+///
+/// A planned row has something to act on only when its instant finds the owner mid-operation (a
+/// workload live and unexited, an update emitted, a stop dispatched), which the public surface
+/// does not show, so each floor is calibrated from the digest-moving share measured over the 64
+/// seeds and set near 60% of it, rounded down: low enough that a legitimate change to when an
+/// owner acts does not trip it, high enough that a class acting on one seed in 64 cannot pass.
+/// Measured share (seeds that differ of seeds that plan the class), then the floor:
+///
+/// * `dataplane-update-failure` (#24) 39/64: 35;
+/// * `observation-write-failure` 20/45 in #26 (a write only fails the observer's row write when
+///   the exit lands after it is armed), 45/46 in #36: 25;
+/// * `observation-read-failure` 39/39 to 46/46 in every scenario: 60;
+/// * `driver-stop-failure` 52/52 in #28, 35/43 in #29, 38/47 in #27: 50;
+/// * `driver-start-rejection` 44/44: 60;
+/// * `vm-host-fault` 57/64 (#39, as a class); `fault-vm-host-kill-scope-failure` 34/44: 45;
+///   `fault-vm-host-discard-artifacts-failure` 30/37: 50;
+/// * `driver-exit` 36/42 in #27: 50; 6/41 in #26, where the extra exit only moves the digest when
+///   it precedes the first live workload's drawn exit: 8;
+/// * `clock-wall-step-back`: the trace today records the schedule's own step back, so its measured
+///   share (100%) is the echo and calibrates nothing. The owners' reaction to a lagged wall clock
+///   (a restart deadline, a failure timestamp) shows in a digest without times only when it
+///   reorders events, so the floor is one seed, and the no-owner controls guard the echo.
+fn min_bite_percent(scenario: &str, class: FaultClass) -> u32 {
+    match class {
+        FaultClass::DataplaneUpdateFailure => 35,
+        FaultClass::ObservationWriteFailure => 25,
+        FaultClass::ObservationReadFailure | FaultClass::DriverStartRejection => 60,
+        FaultClass::DriverExit if scenario == EXIT.name => 8,
+        FaultClass::DriverStopFailure | FaultClass::VmHostFault | FaultClass::DriverExit => 50,
+        FaultClass::ClockWallStepBack => 1,
+        _ => unreachable!("{} is not a class of the scan scenarios", class.as_str()),
+    }
 }
 
 fn assert_each_declared_class_changes_what_the_scenario_observes(scan: &Scan) {
     for class in clearable(scan).into_iter().chain(
         scan.declared.iter().copied().filter(|class| matches!(class, FaultClass::DriverExit)),
     ) {
-        assert_rows_change_what_the_scenario_observes(scan.name, class.as_str(), class_ops(class));
+        assert_rows_change_what_the_scenario_observes(
+            scan.name,
+            class.as_str(),
+            class_ops(class),
+            min_bite_percent(scan.name, class),
+        );
     }
 }
 
@@ -401,13 +457,49 @@ fn each_declared_fault_class_changes_what_the_svid_scenario_observes() {
 #[test]
 fn a_failed_kill_scope_or_discard_is_observed_by_the_vm_reclamation_scenario() {
     for op in ["fault-vm-host-kill-scope-failure", "fault-vm-host-discard-artifacts-failure"] {
-        assert_rows_change_what_the_scenario_observes(VM_RECLAMATION.name, op, &[op]);
+        let floor = if op.contains("kill-scope") { 45 } else { 50 };
+        assert_rows_change_what_the_scenario_observes(VM_RECLAMATION.name, op, &[op], floor);
     }
 }
 
 #[test]
 fn each_declared_fault_class_changes_what_the_vm_reclamation_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&VM_RECLAMATION);
+}
+
+/// Contract: a wall-clock step back acts on an owner. The step has no clearing form (a one-off
+/// jump the owners' later reads keep), so the digest of the plan with its step rows must differ
+/// from the plan without them for the seeds that plan one, and the run must pass. The trace must
+/// record what an owner decided from the lagged wall clock (a restart deadline, a failure
+/// timestamp), never the schedule's own step: the controls in the next section hold the digest
+/// still where no owner can read the wall clock.
+fn assert_wall_step_changes_what_the_scenario_observes(scan: &Scan) {
+    assert_rows_change_what_the_scenario_observes(
+        scan.name,
+        FaultClass::ClockWallStepBack.as_str(),
+        class_ops(FaultClass::ClockWallStepBack),
+        min_bite_percent(scan.name, FaultClass::ClockWallStepBack),
+    );
+}
+
+#[test]
+fn a_wall_clock_step_back_changes_what_the_exit_scenario_observes() {
+    assert_wall_step_changes_what_the_scenario_observes(&EXIT);
+}
+
+#[test]
+fn a_wall_clock_step_back_changes_what_the_terminal_contention_scenario_observes() {
+    assert_wall_step_changes_what_the_scenario_observes(&TERMINAL);
+}
+
+#[test]
+fn a_wall_clock_step_back_changes_what_the_workload_gc_resubmit_scenario_observes() {
+    assert_wall_step_changes_what_the_scenario_observes(&GC_RESUBMIT);
+}
+
+#[test]
+fn a_wall_clock_step_back_changes_what_the_svid_scenario_observes() {
+    assert_wall_step_changes_what_the_scenario_observes(&SVID);
 }
 
 // ---------------------------------------------------------------------------
@@ -499,6 +591,309 @@ fn faults_cleared_at_the_heal_instant_change_nothing_the_svid_scenario_observes(
 #[test]
 fn host_faults_cleared_at_the_heal_instant_change_nothing_the_vm_reclamation_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&VM_RECLAMATION);
+}
+
+// ---------------------------------------------------------------------------
+// Faults with no clearing form: nothing for an owner to act on, nothing observed
+// ---------------------------------------------------------------------------
+
+fn is_heal(row: &Value) -> bool {
+    op_of(row) == "heal"
+}
+
+/// Contract: the wall-clock step back and the driver exit cannot be cleared (a one-off jump, a
+/// self-clearing exit), so the arm-and-clear control above does not apply to them: a step back
+/// placed at the heal instant is read by every owner decision after it, and an armed exit still
+/// fires. The control that guards them against a trace echoing the schedule is the world with no
+/// owner to act on the fault: with every workload row removed, a plan holding the class's rows
+/// must replay to the same semantic digest as the plan holding only its heal row. A digest that
+/// moves means the trace records the schedule's fault row, not an outcome an owner decided from
+/// the lagged clock or the scheduled exit. Oracle: the semantic digest of the two plans over 32
+/// seeds. `CONTRACT_SHAPE`: bounded-change (only the fault rows differ, and no owner exists to
+/// read them).
+fn assert_a_fault_with_no_workload_to_act_on_changes_nothing(scan: &Scan, class: FaultClass) {
+    let dir = scratch();
+    let name = scan.name;
+    let mut compared = 0_u32;
+    for seed in spread(32) {
+        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
+        if !rows(&table).iter().any(|row| is_class_row(row, class)) {
+            continue;
+        }
+        rows_mut(&mut table).retain(|row| is_class_row(row, class) || is_heal(row));
+        let armed = digest_of(&path, &table);
+        rows_mut(&mut table).retain(is_heal);
+        let quiet = digest_of(&path, &table);
+        compared += 1;
+        assert_eq!(
+            armed,
+            quiet,
+            "{name}/{seed}: a {} fault with no workload to act on changed what the scenario \
+             observes: the trace must record an owner's outcome, never the schedule's fault row",
+            class.as_str()
+        );
+    }
+    assert!(compared > 0, "{name}: some of 32 seeds must plan {}", class.as_str());
+}
+
+/// Pending: the trace records the scenario's own step back, not an owner outcome
+#[test]
+#[should_panic(expected = "fault with no workload to act on changed what the scenario observes")]
+fn a_wall_clock_step_back_with_no_workload_changes_nothing_the_exit_scenario_observes() {
+    assert_a_fault_with_no_workload_to_act_on_changes_nothing(&EXIT, FaultClass::ClockWallStepBack);
+}
+
+#[test]
+fn a_driver_exit_with_no_workload_changes_nothing_the_exit_scenario_observes() {
+    assert_a_fault_with_no_workload_to_act_on_changes_nothing(&EXIT, FaultClass::DriverExit);
+}
+
+/// Pending: the trace records the scenario's own step back, not an owner outcome
+#[test]
+#[should_panic(expected = "fault with no workload to act on changed what the scenario observes")]
+fn a_wall_clock_step_back_with_no_workload_changes_nothing_the_workload_gc_resubmit_scenario_observes()
+ {
+    assert_a_fault_with_no_workload_to_act_on_changes_nothing(
+        &GC_RESUBMIT,
+        FaultClass::ClockWallStepBack,
+    );
+}
+
+/// Pending: the trace records the scenario's own step back, not an owner outcome
+#[test]
+#[should_panic(expected = "fault with no workload to act on changed what the scenario observes")]
+fn a_wall_clock_step_back_with_no_allocation_changes_nothing_the_svid_scenario_observes() {
+    assert_a_fault_with_no_workload_to_act_on_changes_nothing(&SVID, FaultClass::ClockWallStepBack);
+}
+
+/// Contract: the terminal contention scenario cannot lose its one race (its world is built from
+/// the `stop-race` row), so its control for the classes with no clearing form is a row placed at
+/// the heal instant, after the race has been dispatched and resolved: with only the race kept, a
+/// copy of a planned row of the class placed at the heal offset changes nothing. The exit row
+/// arms "the next dispatch" and the step back lags reads of a clock no owner reads after the
+/// race; a digest that moves records the schedule's row, not an owner outcome. Oracle: the
+/// semantic digest of the race-only plan and of the same plan with the extra row, over 32 seeds.
+/// `CONTRACT_SHAPE`: bounded-change (the extra row is the only difference).
+fn assert_a_class_row_after_the_race_changes_nothing(scan: &Scan, class: FaultClass) {
+    let dir = scratch();
+    let name = scan.name;
+    let mut compared = 0_u32;
+    for seed in spread(32) {
+        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
+        let Some(template) = rows(&table).iter().rfind(|row| is_class_row(row, class)).cloned()
+        else {
+            continue;
+        };
+        rows_mut(&mut table).retain(|row| !is_fault(row));
+        let baseline = digest_of(&path, &table);
+
+        let heal_index =
+            rows(&table).iter().position(is_heal).expect("every plan ends with a heal row");
+        let heal_at = at_ms_of(&rows(&table)[heal_index]);
+        let mut extra = template;
+        extra
+            .as_table_mut()
+            .expect("a row is a table")
+            .insert("at_ms".to_owned(), Value::Integer(heal_at));
+        rows_mut(&mut table).insert(heal_index, extra);
+        let with_extra = digest_of(&path, &table);
+
+        compared += 1;
+        assert_eq!(
+            baseline,
+            with_extra,
+            "{name}/{seed}: a {} row placed at the heal instant, after the race, changed what \
+             the scenario observes: the trace must record an owner outcome, never the schedule's \
+             fault row",
+            class.as_str()
+        );
+    }
+    assert!(compared > 0, "{name}: some of 32 seeds must plan {}", class.as_str());
+}
+
+/// Pending: the trace records the scenario's own step back, not an owner outcome
+#[test]
+#[should_panic(expected = "after the race, changed what the scenario observes")]
+fn a_wall_clock_step_back_after_the_race_changes_nothing_the_terminal_contention_scenario_observes()
+{
+    assert_a_class_row_after_the_race_changes_nothing(&TERMINAL, FaultClass::ClockWallStepBack);
+}
+
+#[test]
+fn a_driver_exit_after_the_race_changes_nothing_the_terminal_contention_scenario_observes() {
+    assert_a_class_row_after_the_race_changes_nothing(&TERMINAL, FaultClass::DriverExit);
+}
+
+// ---------------------------------------------------------------------------
+// The owners recover from a rejected or faulted start: the liveness check does not waive it
+// ---------------------------------------------------------------------------
+
+/// A fault row of `op` at `at_ms`, a field-free row.
+fn bare_row(op: &str, at_ms: i64) -> Value {
+    let mut row = Table::new();
+    row.insert("op".to_owned(), Value::String(op.to_owned()));
+    row.insert("at_ms".to_owned(), Value::Integer(at_ms));
+    Value::Table(row)
+}
+
+/// The workload a row names, when it has one.
+fn workload_of(row: &Value) -> Option<&str> {
+    row.get("workload").and_then(Value::as_str)
+}
+
+/// Contract: a workload whose allocation's start was rejected is eventually Running under a new
+/// allocation id. The lifecycle reconciler restarts a failed allocation after
+/// `RESTART_BACKOFF_DURATION`, so a rejected-start row alone does not satisfy liveness for a
+/// workload whose intent is present (never orphaned) or present again (resubmitted).
+///
+/// Fault stimulus: one `fault-driver-start-rejection` row, armed just before the start it must
+/// reject: at the first instant for a present workload, at the resubmit instant for a resubmitted
+/// one. The plan is cut to that one workload and its heal row follows its last row by
+/// `HEAL_AFTER_LAST_ROW_MS`, so the run ends at the first heal tick at which the scenario's
+/// liveness check passes. Oracle: the verdict passes, and the heal ticks consumed (`tick` of the
+/// result: the run ends at the first tick liveness holds) are at least those the restart needs: a
+/// fresh allocation cannot be Running before the failure plus the restart backoff, and the failure
+/// is not observed before the last row's instant, so no fewer than
+/// `(RESTART_BACKOFF_MS - HEAL_AFTER_LAST_ROW_MS) / OWNER_TICK_MS` heal ticks can precede it. A
+/// check satisfied by the rejected row ends the run on the first tick. `CONTRACT_SHAPE`:
+/// bounded-change (the same owner and world as the fault-free scenario; one fault row).
+fn assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(
+    seeds: impl Iterator<Item = u64>,
+    resubmitted: bool,
+) -> u32 {
+    /// The restart backoff the owner waits after a failed allocation, in milliseconds.
+    const RESTART_BACKOFF_MS: i64 = 1_000;
+    /// The heal row's offset after the last row of the cut plan, in milliseconds.
+    const HEAL_AFTER_LAST_ROW_MS: i64 = 200;
+    /// The owner tick period, in milliseconds.
+    const OWNER_TICK_MS: i64 = 100;
+    let min_ticks = u64::try_from((RESTART_BACKOFF_MS - HEAL_AFTER_LAST_ROW_MS) / OWNER_TICK_MS)
+        .expect("positive");
+    let dir = scratch();
+    let name = GC_RESUBMIT.name;
+    let mut compared = 0_u32;
+    for seed in seeds {
+        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
+        let first = rows(&table)
+            .iter()
+            .filter(|row| op_of(row) == "submit")
+            .min_by_key(|row| at_ms_of(row))
+            .and_then(workload_of)
+            .expect("every plan submits a workload")
+            .to_owned();
+        let has = |table: &Table, op: &str| {
+            rows(table)
+                .iter()
+                .any(|row| op_of(row) == op && workload_of(row) == Some(first.as_str()))
+        };
+        if has(&table, "resubmit") != resubmitted {
+            continue;
+        }
+        rows_mut(&mut table).retain(|row| match op_of(row) {
+            "submit" => workload_of(row) == Some(first.as_str()),
+            "orphan" | "resubmit" => resubmitted && workload_of(row) == Some(first.as_str()),
+            _ => false,
+        });
+        let arm_at = if resubmitted {
+            rows(&table).iter().find(|row| op_of(row) == "resubmit").map_or(0, at_ms_of)
+        } else {
+            0
+        };
+        let last_at = rows(&table).iter().map(at_ms_of).max().expect("a submit row");
+        rows_mut(&mut table).insert(0, bare_row("fault-driver-start-rejection", arm_at));
+        rows_mut(&mut table).push(bare_row("heal", last_at.max(arm_at) + HEAL_AFTER_LAST_ROW_MS));
+
+        let report = replay_table(&path, &table);
+        let result = only_result(&report);
+        assert_eq!(
+            result.status,
+            InvariantStatus::Pass,
+            "{name}/{seed}: a rejected start is recovered by the owner: {:?}",
+            result.cause
+        );
+        assert!(
+            result.tick >= min_ticks,
+            "{name}/{seed}: a workload whose start was rejected must be Running under a fresh \
+             allocation before the run ends: a rejected-start row alone does not satisfy \
+             liveness (the run ended after {} heal ticks, the restart needs at least {min_ticks})",
+            result.tick
+        );
+        compared += 1;
+    }
+    compared
+}
+
+/// Pending: the scenario's liveness check accepts the rejected-start row of a present workload as
+/// its outcome, so the run ends on the first heal tick, before the restart.
+#[test]
+#[should_panic(expected = "a rejected-start row alone does not satisfy liveness")]
+fn a_rejected_start_of_a_present_workload_ends_the_run_only_after_its_fresh_allocation_runs() {
+    let compared =
+        assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(spread(16), false);
+    assert!(compared >= 4, "at least 4 of 16 seeds must keep the first workload present");
+}
+
+/// Pending: the same, for a workload resubmitted after its garbage collection.
+#[test]
+#[should_panic(expected = "a rejected-start row alone does not satisfy liveness")]
+fn a_rejected_start_of_a_resubmitted_workload_ends_the_run_only_after_its_fresh_allocation_runs() {
+    let compared =
+        assert_a_rejected_start_ends_the_run_only_after_a_fresh_allocation_runs(spread(32), true);
+    assert!(compared >= 8, "at least 8 of 32 seeds must resubmit the first workload");
+}
+
+/// Contract: a workload whose reconcile ticks all faulted before it was placed is still placed
+/// and observed once the fault clears: the liveness check does not waive it. Fault stimulus: a
+/// sticky `alloc_status` read failure from the first instant, with every other fault row removed,
+/// so every owner tick of every workload fails until the heal row. Oracle: with the heal row the
+/// run passes (each workload is placed after the heal and its consumed exit has an outcome); the
+/// same plan without the heal row fails liveness, because workloads that were never placed are not
+/// a vacuous pass. Over 16 seeds. `CONTRACT_SHAPE`: bounded-change.
+fn exit_plan_with_a_read_fault_from_the_start(
+    dir: &std::path::Path,
+    seed: u64,
+) -> (std::path::PathBuf, Table) {
+    let (path, mut table) = planned_table(dir, seed, scenario(EXIT.name));
+    rows_mut(&mut table).retain(|row| !is_fault(row));
+    rows_mut(&mut table).insert(0, bare_row("fault-observation-alloc-status-rows-read-failure", 0));
+    (path, table)
+}
+
+#[test]
+fn a_workload_whose_ticks_all_faulted_is_placed_and_observed_after_heal() {
+    let dir = scratch();
+    for seed in spread(16) {
+        let (path, table) = exit_plan_with_a_read_fault_from_the_start(dir.path(), seed);
+        let report = replay_table(&path, &table);
+        let result = only_result(&report);
+        assert_eq!(
+            result.status,
+            InvariantStatus::Pass,
+            "{}/{seed}: workloads unplaced until the heal must be placed and observed after it: \
+             {:?}",
+            EXIT.name,
+            result.cause
+        );
+    }
+}
+
+/// Pending: the exit liveness check waives a workload whose every tick faulted before placement.
+#[test]
+#[should_panic(expected = "must fail liveness, not be waived")]
+fn a_workload_that_never_got_placed_fails_the_exit_liveness_check() {
+    let dir = scratch();
+    for seed in spread(16) {
+        let (path, mut table) = exit_plan_with_a_read_fault_from_the_start(dir.path(), seed);
+        rows_mut(&mut table).retain(|row| !is_heal(row));
+        let report = replay_table(&path, &table);
+        assert_eq!(
+            only_result(&report).status,
+            InvariantStatus::Fail,
+            "{}/{seed}: a workload whose every tick faulted and which was never placed must fail \
+             liveness, not be waived",
+            EXIT.name
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
