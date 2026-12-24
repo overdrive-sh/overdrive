@@ -468,3 +468,20 @@ Seeds 2 to 4 (attribute seed edited locally, not committed), marker removed for 
 Seed 2 needs a hold on the frontend release effect at a driven port (the executor's call into the address owner); that seam does not exist, so it is a proposal, not a driver change made here.
 
 Five consecutive runs of `quint_wd` on metal: 10 of 10 each (the randomized one as an expected failure). `workload_deletion` subset, one run: 75 of 75. 07-04's no-marker criterion is still not met for `quint_wd_randomized`.
+
+## Conformance driver — current status (spec `41ec9d6be`, scheduler owner `db2455912`)
+
+`boot_server` builds `ConvergenceScheduler` and does not start it; the driver takes it from `ServerHandle.convergence` (`Unstarted`) and calls the methods the production task calls (`moment`, `start_pass_if_due`, `admit_ready`, `record_completion`). Nothing admits on its own. `Boot` runs the scheduler's boot pass and admits nothing; each `Evaluate*` step admits through `admit_ready` and polls only the named target's future in `in_flight`. The placing evaluation stays in `in_flight` through the launch and the reclaim evaluation through the reclaim call, and the step that ends the dispatch completes it. `CpCrash` drops the scheduler and its futures with the process. The driver adds no production surface and no spec change.
+
+Scheduling rules in the driver, both read from production: (1) when the broker admits another reconciler's evaluation of `workload/<id>` ahead of the named one (oldest first, `eval_broker.rs:140-146`), the driver runs it to its end as the loop does and admits again, and fails the step if that evaluation moved a compared variable or holds the target for a dispatch, because the spec has no step for it; (2) when nothing of the target is queued, the clock passes the pass period and the scheduler starts its resync pass, the level-triggered backstop the spec's `hasWork` enabledness stands for. A boot that reclaims a Running VMM queues workload-lifecycle first (`action_shim/reclamation.rs:381-397`); the spec's `Boot` models that order (README, assumptions A-ROUTE, A-HANDLER, A-BOOT).
+
+Waits: an operator request parked at its guarded commit, and a committed delete's held return, are awaited on the intent-store wrapper's own notification (`ScriptedStore::take_park`). The remaining real-time waits are the runtime's own spawned tasks reaching a point with no owner event to await (the boot's VMM kills, the beacon accept and read, the handler's response, the placement and create gates the driver's wrappers hold).
+
+| Test | Result |
+|---|---|
+| the nine named runs (`delete_volume_less_job`, `delete_service_with_volume`, `delete_during_launch_supersedes`, `crash_at_each_stage_resumes`, `redeploy_refused_then_fresh`, `release_failure_retried_until_free`, `stop_racing_delete_conflicts`, `present_inactive_volume_reclaimed`, `volume_held_by_draining_vmm_waits`) | pass, no marker (9 of 9 in each of four consecutive runs) |
+| `quint_wd_randomized` (seed 1, 100 traces) | the body passes, so its `#[should_panic(expected = "State invariant failed")]` test fails with "did not panic as expected"; 07-04 removes the marker |
+
+Seeds 1 to 8 and `0xdeadbeef` (100 traces each, marker absent): all pass.
+
+No driver or scheduler gap, spec mismatch or production defect against the accepted design is open.
