@@ -25,12 +25,12 @@ use rand::{Rng as _, RngCore as _};
 
 use serde::{Deserialize, Serialize};
 
-use crate::RootSeed;
 use crate::adapters::view_store::SimViewStore;
 use crate::harness::{Execution, TimelineScenario, TimelineWorld, Trace, Violation, run_world};
 use crate::invariants::Invariant;
 use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
+use crate::{FaultClass, RootSeed};
 
 const HOST: &str = "host-0";
 /// One heal-phase tick.
@@ -289,6 +289,27 @@ impl TimelineWorld for ViewWorld {
         }
     }
 
+    fn fault_class(row: &ViewRow) -> Option<FaultClass> {
+        match row {
+            ViewRow::FaultViewStoreFsyncFailure { .. } => Some(FaultClass::ViewStoreFsyncFailure),
+            ViewRow::ViewWrite { .. } | ViewRow::Heal { .. } => None,
+        }
+    }
+
+    /// `view-store-fsync-failure` clears through `clear_fsync_failure`: later writes succeed, and
+    /// the first heal tick re-applies the writes that failed.
+    async fn heal(
+        &mut self,
+        remaining: &[FaultClass],
+        _trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        if remaining.contains(&FaultClass::ViewStoreFsyncFailure) {
+            self.store.clear_fsync_failure();
+            self.armed = false;
+        }
+        Ok(())
+    }
+
     async fn advance(&mut self, _delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
         if self.armed || self.last_failed.is_empty() {
             return Ok(());
@@ -307,18 +328,13 @@ impl TimelineWorld for ViewWorld {
                     // before the store fails again.
                     self.store.clear_fsync_failure();
                     self.armed = false;
-                    trace.scenario("fault", "view store fsync cleared");
                     self.reapply_failed(trace).await?;
                 }
                 self.store.inject_fsync_failure();
                 self.armed = true;
-                trace.scenario("fault", "view store fsync armed");
             }
-            ViewRow::Heal { .. } => {
-                self.store.clear_fsync_failure();
-                self.armed = false;
-                trace.scenario("fault", "view store fsync cleared");
-            }
+            // The fault phase ends; the driver already cleared the faults through `heal`.
+            ViewRow::Heal { .. } => {}
         }
         self.read(trace).await
     }

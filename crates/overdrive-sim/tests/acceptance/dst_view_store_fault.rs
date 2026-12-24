@@ -195,7 +195,6 @@ fn the_fsync_failure_changes_what_the_view_store_scenario_observes() {
 /// two plans over 32 seeds. `CONTRACT_SHAPE`: bounded-change (only the fault rows differ, and no
 /// write exists for them to fail).
 #[test]
-#[should_panic(expected = "the trace must record a store outcome, never the schedule's fault row")]
 fn a_fsync_failure_with_no_write_to_fail_changes_nothing_the_view_store_scenario_observes() {
     let dir = scratch();
     let mut compared = 0_u32;
