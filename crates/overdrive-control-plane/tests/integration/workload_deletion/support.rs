@@ -1259,7 +1259,7 @@ impl Node {
 /// # Panics
 ///
 /// With [`DELETE_NOT_ACCEPTED`] naming `test` (the test's own function name, so a
-/// pending test's `#[should_panic(expected = ...)]` is its own string and a test
+/// pending test's pending-marker `expected` string is its own string and a test
 /// that fails for another reason does not match) when the reply is not an
 /// accepted delete.
 pub fn assert_delete_accepted(reply: &Reply, test: &str) {

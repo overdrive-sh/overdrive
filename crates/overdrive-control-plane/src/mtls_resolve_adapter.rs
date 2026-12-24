@@ -1830,7 +1830,8 @@ mod tests {
 
         /// PBT (criterion 5/6) over the pure `by_addr` classification (arm 3,
         /// the mutation-gate target): a single backend at an arbitrary V4 addr
-        /// OUTSIDE the `10.98.0.0/16` frontend subnet classifies by its
+        /// OUTSIDE the `10.98.0.0/16` frontend subnet and the configured VIP
+        /// range classifies by its
         /// `healthy` bit — `healthy` ⇒ `Mesh { addr, None }`; `!healthy` ⇒
         /// `MeshUnreachable` — and a DIFFERENT addr (also outside the subnet)
         /// always ⇒ `NonMesh`. The property holds over the `by_addr` address
@@ -1862,6 +1863,12 @@ mod tests {
             // Force the miss addr to differ from the hit (flip the high octet).
             let miss = v4(a ^ 0xFF, b, c, d, miss_port);
             prop_assume!(miss != hit);
+            // Also exclude the configured VIP range (arm 2, D24a): on TCP an
+            // unmatched address inside it fails closed (`MeshUnreachable`), not
+            // `NonMesh`. `adapter_listing_rows` configures `VipRange::default()`.
+            let vip_ranges = VipRange::default();
+            prop_assume!(!vip_ranges.contains(*hit.ip()));
+            prop_assume!(!vip_ranges.contains(*miss.ip()));
 
             let rt = tokio::runtime::Builder::new_current_thread()
                 .build()
