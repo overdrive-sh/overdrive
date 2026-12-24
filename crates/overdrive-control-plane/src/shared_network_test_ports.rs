@@ -1113,6 +1113,7 @@ pub mod composed {
                 GuestNetworkExecWiring::new(self.clock.clone()),
             )
             .await
+            .map(ServerHandle::start_convergence)
         }
 
         /// The node's configuration: configuration only (NO-OVERRIDE-SEAMS),

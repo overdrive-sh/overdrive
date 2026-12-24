@@ -59,6 +59,7 @@ pub mod ca_boot;
 pub mod ca_issuance;
 pub mod cgroup_manager;
 pub mod cgroup_preflight;
+mod convergence_scheduler;
 // Service backend dataplane configuration —
 // `[dataplane]` config section parser per architecture.md § 5.1.
 // Section presence + the two required interface bindings; refusal
@@ -231,7 +232,6 @@ use axum::Router;
 use axum::routing::{delete, get, post};
 use axum_server::Handle as AxumHandle;
 use axum_server::tls_rustls::RustlsConfig;
-use futures::stream::{FuturesUnordered, StreamExt};
 use overdrive_core::guest_network::SharedGuestNetworkComponent;
 use overdrive_core::id::NodeId;
 use overdrive_core::traits::ca::Ca;
@@ -242,8 +242,9 @@ use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_dataplane::allocators::{PersistentServiceVipAllocator, VipRange};
 use tokio_util::sync::CancellationToken;
 
+use crate::convergence_scheduler::ConvergenceScheduler;
 use crate::identity_mgr::IdentityMgr;
-use crate::reconciler_runtime::{DEFAULT_TICK_CADENCE, run_convergence_tick};
+use crate::reconciler_runtime::DEFAULT_TICK_CADENCE;
 
 use overdrive_core::eval_broker::{Evaluation, EvaluationBroker, EvaluationEligibility};
 use overdrive_core::guest_network::GuestNetworkExecWiring;
@@ -1030,6 +1031,34 @@ impl ServerConfig {
     }
 }
 
+/// Where the convergence loop is: built and held by the booted node, or
+/// running as a task.
+enum ConvergenceStage {
+    /// Behind a mutex only so the handle stays `Sync`: the scheduler's
+    /// evaluation futures are `Send` but not `Sync`.
+    Unstarted(Box<parking_lot::Mutex<ConvergenceScheduler>>),
+    Running(tokio::task::JoinHandle<()>),
+}
+
+impl ConvergenceStage {
+    fn start(self) -> Self {
+        match self {
+            Self::Unstarted(scheduler) => {
+                Self::Running(spawn_convergence_loop((*scheduler).into_inner()))
+            }
+            running @ Self::Running(_) => running,
+        }
+    }
+
+    /// The loop's task, when it is running.
+    fn into_task(self) -> Option<tokio::task::JoinHandle<()>> {
+        match self {
+            Self::Running(task) => Some(task),
+            Self::Unstarted(_) => None,
+        }
+    }
+}
+
 /// Handle to a running control-plane server.
 ///
 /// Drop does NOT stop the server; call [`ServerHandle::shutdown`] to
@@ -1048,11 +1077,12 @@ pub struct ServerHandle {
     /// connection ends by the drain deadline (see
     /// [`ShutdownAbortingAcceptor`]).
     handshake_abort: CancellationToken,
-    /// `JoinHandle` for the convergence-tick spawn loop that drains
-    /// the `EvaluationBroker` and dispatches actions through the
-    /// action shim. See [`run_server_with_obs_and_driver`] for the
-    /// spawn site. Per `fix-convergence-loop-not-spawned` Step 01-02.
-    convergence_task: tokio::task::JoinHandle<()>,
+    /// The convergence-tick loop that drains the `EvaluationBroker` and
+    /// dispatches actions through the action shim: built by `boot_server`,
+    /// spawned by each entry point right after it returns. See
+    /// [`run_server_with_obs_and_driver`]. Per
+    /// `fix-convergence-loop-not-spawned` Step 01-02.
+    convergence: ConvergenceStage,
     /// One `JoinHandle` PER REGISTRY ENTRY for the `worker::exit_observer`
     /// task — each consumes `ExitEvent`s from its OWN driver's watcher and
     /// writes `AllocStatusRow`s to the `ObservationStore`. Per
@@ -3090,7 +3120,7 @@ impl ServerHandle {
             server_task,
             connections: _,
             handshake_abort,
-            convergence_task,
+            convergence,
             exit_observer_tasks,
             emit_drain_task,
             interest_router_task,
@@ -3130,7 +3160,10 @@ impl ServerHandle {
         handshake_abort.cancel();
         inner.shutdown();
         server_task.abort();
-        convergence_task.abort();
+        let convergence_task = convergence.into_task();
+        if let Some(task) = &convergence_task {
+            task.abort();
+        }
         emit_drain_task.abort();
         interest_router_task.abort();
         for task in &exit_observer_tasks {
@@ -3138,7 +3171,9 @@ impl ServerHandle {
         }
 
         let _ = server_task.await;
-        let _ = convergence_task.await;
+        if let Some(task) = convergence_task {
+            let _ = task.await;
+        }
         let _ = emit_drain_task.await;
         let _ = interest_router_task.await;
         for task in exit_observer_tasks {
@@ -3152,6 +3187,13 @@ impl ServerHandle {
         mtls_resolve_owner.shutdown().await;
         release_killed_worker_without_host_authority(mtls_worker_owner).await;
         AbruptServerResidue { gateway: gateway_report }
+    }
+
+    /// Spawn the convergence loop `boot_server` built. Every entry point that
+    /// calls `boot_server` calls this right after it returns.
+    fn start_convergence(mut self) -> Self {
+        self.convergence = self.convergence.start();
+        self
     }
 
     /// Whether the interest-router task (ADR-0084 §5, Piece B) is live — the
@@ -3240,7 +3282,9 @@ impl ServerHandle {
         //    `action_shim::dispatch`.
         tracing::debug!(name: "serve.shutdown.stage_begin", stage = "convergence");
         self.convergence_shutdown.cancel();
-        let _ = self.convergence_task.await;
+        if let Some(task) = self.convergence.into_task() {
+            let _ = task.await;
+        }
         tracing::debug!(name: "serve.shutdown.stage_complete", stage = "convergence");
 
         // 1b. Cancel the workflow emit-drain loop and await its
@@ -3358,8 +3402,6 @@ async fn shutdown_failed_boot_network_owners(
 }
 
 struct FailedBootTasks {
-    convergence_shutdown: CancellationToken,
-    convergence_task: tokio::task::JoinHandle<()>,
     emit_drain_shutdown: CancellationToken,
     emit_drain_task: tokio::task::JoinHandle<()>,
     interest_router_shutdown: CancellationToken,
@@ -3375,8 +3417,6 @@ struct FailedBootTasks {
 
 impl FailedBootTasks {
     async fn shutdown(self) {
-        self.convergence_shutdown.cancel();
-        let _ = self.convergence_task.await;
         self.emit_drain_shutdown.cancel();
         let _ = self.emit_drain_task.await;
         self.interest_router_shutdown.cancel();
@@ -3591,7 +3631,8 @@ pub async fn run_server(
         GuestNetworkSource::Composed { io: guest_flow_io, dial: owner_dial },
         guest_network_exec,
     )
-    .await?;
+    .await?
+    .start_convergence();
     handle.beacon_port = beacon_port;
     Ok(handle)
 }
@@ -4055,6 +4096,7 @@ pub async fn run_server_with_obs_and_drivers(
         guest_network_exec,
     )
     .await
+    .map(ServerHandle::start_convergence)
 }
 
 /// Wraps the TLS acceptor so a handshake never outlives the start of
@@ -5052,7 +5094,7 @@ async fn boot_server(
         })
         .collect();
 
-    // Spawn the convergence-tick loop per `fix-convergence-loop-not-
+    // Build the convergence-tick loop per `fix-convergence-loop-not-
     // spawned` Step 01-02 (RCA Option B2 broker-driven §18 wiring).
     // Each iteration admits eligible evaluations up to the bounded owner
     // capacity and drives them concurrently. Cancellation closes admission,
@@ -5065,12 +5107,16 @@ async fn boot_server(
     // See `docs/feature/fix-convergence-loop-not-spawned/bugfix-rca.md`
     // for the full root-cause chain.
     let convergence_shutdown = CancellationToken::new();
-    let convergence_task = spawn_convergence_loop(
-        state.clone(),
-        clock.clone(),
-        config.tick_cadence,
-        convergence_shutdown.clone(),
-    );
+    // The scheduler is built here and started by the entry point that called
+    // `boot_server`, once this returns: nothing below awaits loop progress, so
+    // submissions made before then queue in the broker.
+    let convergence =
+        ConvergenceStage::Unstarted(Box::new(parking_lot::Mutex::new(ConvergenceScheduler::new(
+            state.clone(),
+            clock.clone(),
+            config.tick_cadence,
+            convergence_shutdown.clone(),
+        ))));
 
     // Spawn the interest-router (ADR-0084 §5, Piece B) — the declarative
     // event-interest fan-out. Build the interest table ONCE at registration
@@ -5096,8 +5142,6 @@ async fn boot_server(
                 "subscribe_all_events for interest router",
                 source,
             );
-            convergence_shutdown.cancel();
-            let _ = convergence_task.await;
             exit_observer_shutdown.cancel();
             for task in exit_observer_tasks {
                 let _ = task.await;
@@ -5189,8 +5233,6 @@ async fn boot_server(
         ($error:expr) => {{
             let error = $error;
             FailedBootTasks {
-                convergence_shutdown,
-                convergence_task,
                 emit_drain_shutdown,
                 emit_drain_task,
                 interest_router_shutdown,
@@ -5325,7 +5367,7 @@ async fn boot_server(
         server_task,
         connections,
         handshake_abort,
-        convergence_task,
+        convergence,
         exit_observer_tasks,
         emit_drain_task,
         interest_router_task,
@@ -5348,192 +5390,15 @@ async fn boot_server(
 }
 
 // ---------------------------------------------------------------------------
-// [convergence-loop-region-start] — the broker-driven convergence loop and its
-// boot-anchored resync pass.
+// [convergence-loop-region-start] — the broker-driven convergence loop. The
+// scheduling state and decisions live in `convergence_scheduler`; this is the
+// one place a scheduler becomes a running task.
 // ---------------------------------------------------------------------------
 
-/// Period of the resync pass (D-2): every registered reconciler re-evaluates
-/// all of its managed targets once per period, whatever woke them before.
-const RESYNC_PASS_PERIOD: Duration = Duration::from_secs(30);
-
-/// Spawn the broker-driven convergence-tick loop.
-///
-/// Per `fix-convergence-loop-not-spawned` Step 01-02 (RCA Option B2 §18
-/// wiring), each iteration admits eligible evaluations from the
-/// `EvaluationBroker` up to the fixed owner capacity and drives them as
-/// concurrently-owned `run_convergence_tick` futures. Cancellation closes
-/// admission and the owner drains every admitted evaluation before exit.
-///
-/// The loop also runs the resync pass: one pass at boot, then one every
-/// [`RESYNC_PASS_PERIOD`] anchored at `previous + period` on the injected
-/// clock (re-armed at most once per period, no drift). A pass submits every
-/// registered reconciler's managed targets through the broker; it is the
-/// level-triggered backstop for every reconciler.
-///
-/// Without this spawn, `submit_workload` and `stop_workload` would only
-/// write to the `IntentStore` — the broker would never be drained, no
-/// allocations would ever be scheduled, and
-/// `cluster_status.broker.dispatched` would permanently read 0. See
-/// `docs/feature/fix-convergence-loop-not-spawned/bugfix-rca.md` for the
-/// full root-cause chain.
-///
-/// The cadence sleep goes through the injected `Clock`: production
-/// (`SystemClock`) parks on a real timer; DST (`SimClock`) parks until
-/// the harness calls `sim_clock.tick(cadence)` to advance logical time
-/// past the deadline. Either way the loop suspends between ticks
-/// rather than busy-polling.
-///
-const CONVERGENCE_MAX_IN_FLIGHT: usize = 8;
-
-fn duration_millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
-
-#[allow(clippy::too_many_lines)]
-fn spawn_convergence_loop(
-    state: AppState,
-    clock: Arc<dyn overdrive_core::traits::clock::Clock>,
-    cadence: Duration,
-    shutdown: CancellationToken,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        // The boot pass runs on the first iteration; the next is anchored at
-        // `previous + period` on the boot grid.
-        let mut next_pass_at = overdrive_core::UnixInstant::from_clock(&*clock);
-        let mut pass: Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> =
-            None;
-
-        let mut tick_n: u64 = 0;
-        let mut admission_closed = false;
-        let mut admitted_at_close = 0usize;
-        let mut completed_during_drain = 0usize;
-        let mut drain_started = None;
-        let mut active_targets = BTreeSet::new();
-        let mut active = FuturesUnordered::new();
-
-        loop {
-            let now = clock.now();
-            let now_unix = overdrive_core::UnixInstant::from_clock(&*clock);
-
-            let capacity = CONVERGENCE_MAX_IN_FLIGHT.saturating_sub(active.len());
-            let mut sleep_for = cadence;
-            if !admission_closed && pass.is_none() && next_pass_at <= now_unix {
-                // The pass is polled by the `select!` below beside the admitted
-                // evaluations: it takes the same read locks a tick holds across its
-                // hydration, so awaiting it inline would stop the loop polling the
-                // tick that holds them.
-                let state_for_pass = state.clone();
-                pass = Some(Box::pin(async move {
-                    reconciler_runtime::run_resync_pass(&state_for_pass).await;
-                }));
-                // Anchored to the prior pass (`+= period`), so the schedule never
-                // drifts and starts at most one pass per loop iteration.
-                next_pass_at = next_pass_at + RESYNC_PASS_PERIOD;
-            }
-            if !admission_closed && capacity > 0 {
-                let pending = {
-                    let mut broker = state.runtime.broker();
-                    broker.drain_pending(capacity, &active_targets, now, now_unix)
-                };
-
-                for (eval, queued_for) in pending {
-                    let tick = tick_n;
-                    tick_n = tick_n.saturating_add(1);
-                    let deadline = now + cadence;
-                    active_targets.insert(eval.target.clone());
-                    let active_count = active.len().saturating_add(1);
-                    tracing::info!(
-                        name: "convergence.evaluation.admitted",
-                        reconciler = %eval.reconciler,
-                        target = %eval.target.as_str(),
-                        tick,
-                        queue_ms = duration_millis(queued_for),
-                        active = active_count,
-                        capacity = CONVERGENCE_MAX_IN_FLIGHT,
-                    );
-                    let state_for_eval = state.clone();
-                    let eval_for_result = eval.clone();
-                    active.push(async move {
-                        let started = state_for_eval.clock.now();
-                        let result = run_convergence_tick(
-                            &state_for_eval,
-                            &eval_for_result.reconciler,
-                            &eval_for_result.target,
-                            now,
-                            tick,
-                            deadline,
-                        )
-                        .await;
-                        (eval_for_result, tick, started, result)
-                    });
-                }
-
-                if active.len() < CONVERGENCE_MAX_IN_FLIGHT
-                    && let Some(next_eligible_at) =
-                        state.runtime.broker().next_eligible_at(&active_targets)
-                {
-                    let until_eligible = next_eligible_at
-                        .as_unix_duration()
-                        .saturating_sub(now_unix.as_unix_duration());
-                    sleep_for = cadence.min(until_eligible);
-                }
-            }
-            if !admission_closed && pass.is_none() {
-                let until_pass =
-                    next_pass_at.as_unix_duration().saturating_sub(now_unix.as_unix_duration());
-                sleep_for = sleep_for.min(until_pass);
-            }
-
-            if admission_closed && active.is_empty() {
-                let pending_at_exit = state.runtime.broker().counters().queued;
-                let elapsed_ms = drain_started.map_or(0, |started: Instant| {
-                    duration_millis(clock.now().saturating_duration_since(started))
-                });
-                tracing::info!(
-                    name: "convergence.drain.completed",
-                    elapsed_ms,
-                    admitted_at_close,
-                    completed_during_drain,
-                    pending_at_exit,
-                );
-                break;
-            }
-
-            tokio::select! {
-                biased;
-                () = shutdown.cancelled(), if !admission_closed => {
-                    admission_closed = true;
-                    state.runtime.supersede_all_lanes();
-                    admitted_at_close = active.len();
-                    completed_during_drain = 0;
-                    drain_started = Some(clock.now());
-                }
-                Some((eval, tick, started, result)) = active.next(), if !active.is_empty() => {
-                    active_targets.remove(&eval.target);
-                    let elapsed_ms = duration_millis(clock.now().saturating_duration_since(started));
-                    let outcome = if result.is_ok() { "ok" } else { "error" };
-                    if admission_closed {
-                        completed_during_drain = completed_during_drain.saturating_add(1);
-                    }
-                    let error = result.as_ref().err();
-                    tracing::info!(
-                        name: "convergence.evaluation.completed",
-                        reconciler = %eval.reconciler,
-                        target = %eval.target.as_str(),
-                        tick,
-                        elapsed_ms,
-                        outcome,
-                        error = tracing::field::debug(&error),
-                    );
-                }
-                Some(()) = futures::future::OptionFuture::from(pass.as_mut()), if pass.is_some() => {
-                    pass = None;
-                }
-                () = state.runtime.submitted(), if !admission_closed => {}
-                () = clock.sleep(sleep_for), if !admission_closed => {}
-            }
-        }
-    })
+/// Run the convergence scheduler as the production task (see
+/// [`ConvergenceScheduler::run`]).
+fn spawn_convergence_loop(scheduler: ConvergenceScheduler) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(scheduler.run())
 }
 
 // [convergence-loop-region-end]
