@@ -1,6 +1,6 @@
 ---
 title: CLI reference
-description: Every overdrive command, flag, and exit code — serve, deploy, and the job, node, workload, and cluster inspection verbs.
+description: Every overdrive command, flag, and exit code — serve, deploy, and the job, node, workload, and cluster verbs, including workload delete.
 ---
 
 `overdrive` is the single binary for both running the control plane and
@@ -189,17 +189,20 @@ overdrive job stop <ID>      # stop the workload with this id
 ```
 
 `stop` declares that the named workload should no longer run. The control plane
-records the intent and its allocations wind down. To read back what is running,
+records the intent and its allocations wind down. The declaration, the Service's
+addresses and any volume stay. To remove them, use
+[`workload delete`](#overdrive-workload-delete). To read back what is running,
 use [`workload describe <ID>`](#overdrive-workload) — `job list` parses but does
 nothing (see [Commands that parse but do nothing](#commands-that-parse-but-do-nothing)).
 
 ## `overdrive workload`
 
-Workload lifecycle — restart and inspect.
+Workload lifecycle: restart, delete, and inspect.
 
 ```bash
-overdrive workload restart <ID>    # replace the workload's backend with a fresh one
-overdrive workload describe <ID>   # spec digest + live allocation rows
+overdrive workload restart <ID>                       # replace the workload's backend with a fresh one
+overdrive workload delete <ID> [--volumes] [--detach] # remove the workload and what it owned
+overdrive workload describe <ID>                      # spec digest + live allocation rows
 ```
 
 `restart` replaces a declared workload's running backend instance with a fresh
@@ -219,6 +222,111 @@ output also lists its current certificate — serial, SPIFFE identity, issuer
 serial, and expiry — drawn from the issuance audit trail. These are the facts of
 issuance only. The certificate bytes and the private key never appear. The
 section is omitted for allocations with no issued certificate.
+
+### `overdrive workload delete`
+
+`delete` withdraws a workload's declaration and removes what the node held for it.
+[Delete a workload](/docs/how-to/delete-a-workload) walks through worked runs.
+
+| Argument / flag | Meaning |
+| --- | --- |
+| `<ID>` | The workload id. |
+| `--volumes` | Also erase the workload's node-local volume. Without it, a workload that declares a volume is refused. For a workload with no volume, the flag changes nothing. |
+| `--detach` | Return once the control plane accepts the delete, instead of streaming progress until the workload is deleted. |
+
+A delete ends the workload's allocations, removes a Service's backends and
+dataplane entries, releases its virtual IP and mesh frontend address, erases the
+volume when you pass `--volumes`, and then removes the declaration. The
+[stages](#delete-stages) run in that order. A `serve` restart at any point does not
+strand the delete. The control plane resumes it from what it observes on the node.
+
+By default the command streams one line group per change and ends when the
+workload is deleted:
+
+```text
+Deleting workload 'volume-notes' and erasing its volumes.
+Remaining  ending_allocations, purging_service, releasing_addresses, erasing_volume
+Remaining  purging_service, releasing_addresses, erasing_volume
+Deleted workload 'volume-notes'.
+```
+
+Without `--volumes` the first line reads `Deleting workload '<ID>'.`. When Routes
+name the workload as their upstream Service, a line follows the first, `Routes still declared (not
+withdrawn): <route ids>`. A delete never withdraws a Route.
+
+With `--detach` the command prints one of these and exits `0`:
+
+| Outcome | Output |
+| --- | --- |
+| Accepted | `Accepted the deletion of workload '<ID>'.` or, with `--volumes`, `Accepted the deletion of workload '<ID>' and the erasure of its volumes.` |
+| Already deleting | `Workload '<ID>' is already being deleted.` |
+| Already deleted | `Workload '<ID>' was already deleted.` |
+
+Each is followed by `Endpoint: <endpoint>` and `Next: overdrive workload describe <ID>`.
+
+A repeat delete is accepted. It never errors on a different `--volumes` value, and
+the first accepted request decides whether the volume is erased.
+
+The streaming form sets no time limit of its own. The control plane ends the
+stream when its own streaming limit passes, and a volume erase can outlast that
+limit. If the stream ends before the workload is deleted, the command prints
+the following text and exits `0`. The delete continues on the control plane.
+
+```text
+Workload '<ID>' is still being deleted. The delete continues on the control plane.
+Next: overdrive workload describe <ID>
+```
+
+A transport failure in the middle of the stream exits non-zero. It does not cancel the
+delete, and neither does closing the stream.
+
+#### Delete stages
+
+`Remaining` lists the stages still to finish, in this order. `none` means only the
+final removal of the declaration is left.
+
+| Stage | Finished when |
+| --- | --- |
+| `ending_allocations` | No allocation of the workload is pending, running or draining. |
+| `purging_service` | The Service's backend row and its dataplane entries are gone. Only Services have this stage. |
+| `releasing_addresses` | The Service's virtual IP and mesh frontend address are free. |
+| `erasing_volume` | The volume is zeroed and removed. Only a delete with `--volumes` of a workload that declares a volume has this stage. |
+
+A failed address release or volume erase is retried with a growing wait of 1, 2, 5,
+10, 30 and then 60 seconds between attempts. There is no attempt limit. Two hops
+can add up to one 30-second [resync period](/docs/concepts/reconcilers): the
+move from `purging_service` to `releasing_addresses`, and an erase that waits for
+a claim on the volume to clear.
+
+#### Refusals
+
+Each refusal exits `2` and changes nothing.
+
+| Case | Error |
+| --- | --- |
+| The id was never declared | `404 not_found`. The message names the id and lists the declared workloads. |
+| The workload declares a volume and you omitted `--volumes` | `409 volume_requires_flag`. The message names `--volumes`. |
+
+While a workload is being deleted, `deploy` of the same id, `job stop`, `workload
+restart` and `tunnel` are refused with `409 workload_deleting`. The message reads
+`workload <ID> is being deleted (remaining: <stages>)`, and `erasing_volume` among
+the stages means the volume is still being erased. After the delete completes,
+`deploy` of the id is a first deploy.
+
+#### What `describe` shows
+
+`describe` reads the workload's lifecycle first.
+
+| Lifecycle | Output |
+| --- | --- |
+| Declared | The usual body. |
+| Deleting | Two lines ahead of the usual body, `Deleting  <ID> is being deleted (requested at <time>; volumes: erase\|keep)` and `Remaining  <stages>`. |
+| Deleted | One line and nothing else: `Deleted  <ID> was deleted at <time>`. |
+
+Times are printed as `<seconds>.<nanoseconds>` since the Unix epoch.
+`describe` answers a deleted workload with that line and exits `0`. It reports `not_found` only for an id that was never declared.
+
+For limits that apply to deletion, see [Delete a workload](/docs/how-to/delete-a-workload#limits).
 
 ## `overdrive node`
 

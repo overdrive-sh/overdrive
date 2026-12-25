@@ -1,0 +1,189 @@
+---
+title: Delete a workload
+description: Delete a Job, a Service, and a workload with a node-local volume with overdrive workload delete, watch the teardown, survive a serve restart mid-delete, and redeploy the same id.
+---
+
+This guide deletes workloads you deployed. `overdrive workload delete` ends a workload's allocations, removes a Service's dataplane entries, frees its addresses, erases its volume when you ask, and removes its declaration. It differs from `overdrive job stop`, which ends the allocations and keeps everything else. The [CLI reference](/docs/reference/cli#overdrive-workload-delete) lists every flag and refusal.
+
+<Callout title="Prerequisites">
+	A running `overdrive serve` and a trust triple in `~/.overdrive/config`, as in
+	[deploy a workload](/docs/how-to/deploy-a-workload). To follow the volume
+	steps, a node with a provisioned volume pool, as in [keep data in a VM
+	volume](/docs/how-to/keep-data-in-a-vm-volume). The specs below are in the
+	repository. `retire-job.toml`, `retire-volume.toml` and `retire-successor.toml`
+	are in `examples/workload-deletion/`, the Service `service-vm-e08` is in
+	`examples/service-kind-vm-workloads/`, and `volume-notes` is in
+	`examples/node-local-volume/`. Their kernel and rootfs paths name artifacts you
+	supply.
+</Callout>
+
+## Delete a Job
+
+To see the verb on the simplest case, deploy a Job that declares no volume. `retire-job.toml` runs a guest program that never exits.
+
+```bash
+overdrive deploy retire-job.toml
+```
+
+To delete it and follow the teardown, run:
+
+```bash
+overdrive workload delete retire-job
+```
+
+The command streams each change and returns when the workload is gone:
+
+```text
+Deleting workload 'retire-job'.
+Remaining  ending_allocations
+Remaining  none
+Deleted workload 'retire-job'.
+```
+
+`Remaining` names the stages still to finish. A Job has one, `ending_allocations`. `none` means only the removal of the declaration is left. The command exits `0`.
+
+To confirm, describe the workload:
+
+```bash
+overdrive workload describe retire-job
+```
+
+A deleted workload answers with one line and nothing else:
+
+```text
+Deleted  retire-job was deleted at 1798155400.145822436
+```
+
+The time is seconds and nanoseconds since the Unix epoch. On the node, the allocation's cgroup scope and its VMM process (the Cloud Hypervisor process that runs the guest) are gone.
+
+## Delete a Service
+
+A Service has more to remove. Deploy a Service, then delete it the same way:
+
+```bash
+overdrive workload delete service-vm-e08
+```
+
+```text
+Deleting workload 'service-vm-e08'.
+Remaining  ending_allocations, purging_service, releasing_addresses
+Remaining  purging_service, releasing_addresses
+Deleted workload 'service-vm-e08'.
+```
+
+After `ending_allocations`, the control plane removes the Service's backends and its entries in the dataplane maps (`purging_service`). Then it frees the Service's virtual IP and its mesh frontend address (`releasing_addresses`). We checked this once on a bare-metal x86_64 server. Before the delete, a Service with two listeners had two keys in `SERVICE_MAP`, beside the one key of a neighbouring Service, and `BACKEND_MAP` held three elements. After it, each map held only the neighbour's entries, and the deleted Service's virtual IP appeared in neither `SERVICE_MAP` nor `REVERSE_NAT_MAP`. The next Service we deployed received the freed address. We did not dump the inner Maglev maps.
+
+If a Route names the Service as its upstream, a line follows the first, `Routes still declared (not withdrawn): <route ids>`. The delete leaves the Route in place. See [Limits](#limits).
+
+## Delete a workload that has a volume
+
+A workload that declares a `[vm.volume]` is refused unless you say what to do with the volume. Two workloads that each declare a volume show both outcomes. The first run is the refusal:
+
+```bash
+overdrive workload delete retire-volume
+```
+
+```text
+control plane returned HTTP 409: volume_requires_flag (workload retire-volume declares a volume; pass --volumes to delete it)
+```
+
+The command exits `2` and changes nothing. The second run deletes `volume-notes` (from `examples/node-local-volume/`) and erases its volume with `--volumes`:
+
+```bash
+overdrive workload delete --volumes volume-notes
+```
+
+The stream gains the `erasing_volume` stage:
+
+```text
+Deleting workload 'volume-notes' and erasing its volumes.
+Remaining  ending_allocations, purging_service, releasing_addresses, erasing_volume
+Remaining  purging_service, releasing_addresses, erasing_volume
+Deleted workload 'volume-notes'.
+```
+
+The erase takes the exclusive claim on the volume, writes zeros across the whole device, releases the claim, and removes the logical volume. Zeroing means a volume that later receives the same space does not hold the old data. The run behind the output above checked that the logical volume was gone and did not read the freed extents. On the node, `sudo lvs overdrive` no longer lists the workload's logical volume. Another workload's volume stays.
+
+The erase writes the whole volume, so its duration grows with the volume's size. We have not measured it.
+
+`--volumes` on a workload with no volume does nothing. Without the flag, nothing erases a volume.
+
+## Delete without waiting
+
+To return as soon as the control plane accepts the delete, add `--detach`:
+
+```bash
+overdrive workload delete --volumes --detach retire-volume
+```
+
+```text
+Accepted the deletion of workload 'retire-volume' and the erasure of its volumes.
+Endpoint: https://127.0.0.1:7644/
+Next: overdrive workload describe retire-volume
+```
+
+Describe the workload to follow it. While the delete runs, `describe` prints two lines ahead of the usual body, `Deleting  <id> is being deleted (requested at <time>; volumes: erase)` and `Remaining  <stages>`. When it finishes, `describe` prints the single `Deleted` line.
+
+Repeating a delete is safe. A repeat during the delete prints `Workload 'retire-volume' is already being deleted.` and a repeat afterwards prints `Workload 'retire-volume' was already deleted.`, both with `--detach`. Both exit `0`.
+
+The streaming command can also return before the workload is deleted. The control plane ends the stream at its own limit, and an erase can outlast it. The command then prints the following text and exits `0`:
+
+```text
+Workload 'retire-volume' is still being deleted. The delete continues on the control plane.
+Next: overdrive workload describe retire-volume
+```
+
+Closing the stream, or pressing Ctrl-C, never cancels a delete.
+
+## Restart serve in the middle of a delete
+
+A delete finishes without you running it again. To check this, accept a delete with `--detach`, stop `overdrive serve` with SIGTERM right away, and start it again. Then poll `describe`:
+
+```bash
+overdrive workload describe retire-volume
+```
+
+```text
+Deleted  retire-volume was deleted at 1798155418.972074183
+```
+
+We ran this twice on a bare-metal x86_64 server. The `Deleted` block above is from the second run. In each run the delete was accepted, `serve` was stopped right away with SIGTERM, and a new `serve` started. No delete command ran after the restart. We did not test a crash.
+
+In the first run the workload's volume was still present while `serve` was down, and the new `serve` finished the erase. The first `describe` after the restart returned `404 not_found (workloads/retire-volume)` 85 ms after the deletion completed. The next `describe`, 1.1 seconds later, answered `Deleted`.
+
+In the second run the erase finished during the first `serve`'s shutdown, and the new `serve` only wrote the final state. The first `describe` after the restart already answered `Deleted`, so the race did not occur.
+
+The `404` came from `describe` reading the head and the declaration as two reads. The final transaction removes the declaration and marks the workload `Deleted` at once, so a `describe` between the two reads saw neither. A single-snapshot read now fixes this, and a regression test covers it. Both runs used a binary built before that fix, and we have not repeated the restart on a build that includes it.
+
+## Check an id that was never declared
+
+A delete of an id the control plane does not know exits `2` and names the declared workloads:
+
+```text
+control plane returned HTTP 404: not_found (retire-jbo: no such workload; declared workloads: volume-notes)
+```
+
+## Deploy the same id again
+
+While a delete runs, the control plane holds the id. `deploy`, `job stop`, `workload restart` and `tunnel` on it are refused with `409 workload_deleting`. The message reads `workload <id> is being deleted (remaining: <stages>)`. Wait for `Deleted`, then deploy.
+
+After the delete, the same spec is a first deploy. In our run, redeploying `retire-job` produced one running attempt, no `restarts:` line, and none of the earlier attempt's rows.
+
+## Limits
+
+- A stuck delete cannot be cancelled or forced. A hung block device, an unreleased claim on the volume, or a persistent LVM failure leaves the workload in `Deleting` at `erasing_volume`. The control plane keeps retrying, with a wait that grows from 1 to 60 seconds between attempts and never gives up. On a node with no volume pool, a delete of a workload that declares a volume stays in `Deleting` the same way. Issue [#398: cancel or force a workload delete that cannot complete](https://github.com/overdrive-sh/overdrive/issues/398) tracks lifting this.
+- A deleted Service's public Route can send traffic to another Service. The Route stays declared, and the gateway keeps the address it resolved. The allocator hands a freed virtual IP to the next Service at once, and the gateway checks the identity of the backend its BPF program selected, not the Service the Route names. If a new Service receives the deleted Service's address on the same port, the Route's hostname reaches the new Service. Issue [#423: pin the Route's upstream Service identity](https://github.com/overdrive-sh/overdrive/issues/423) tracks closing this. Withdraw the Route yourself before you delete its Service.
+- No CLI verb withdraws a Route. Withdraw one with `DELETE /v1/routes/{id}`. Issue [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355) tracks the verb.
+- A workload with a volume cannot be deleted without `--volumes`, and volumes cannot be listed or deleted on their own. Issue [#396: volumes as a first-class object](https://github.com/overdrive-sh/overdrive/issues/396) tracks this. A workload declares one volume, and the delete erases that one. Issue [#364: several named volumes per VM workload](https://github.com/overdrive-sh/overdrive/issues/364) tracks several.
+- Allocation rows of a deleted workload stay in the observation store. A redeployed id does not read them. Issues [#320: ServiceLifecycle view and terminal allocation rows are never pruned](https://github.com/overdrive-sh/overdrive/issues/320) and [#337: watermark-based row pruning](https://github.com/overdrive-sh/overdrive/issues/337) track reclaiming them.
+- A delete removes every exposure of a Service at once. Withdrawing one public raw-TCP exposure while the Service runs is not possible. Issue [#380: withdraw a public raw-TCP exposure without stopping its Service](https://github.com/overdrive-sh/overdrive/issues/380) tracks it.
+- Any client that reaches the operator endpoint can delete any workload, and the deletion record carries no actor. Nothing reads that record back to an operator. Issues [#81: operator certificates](https://github.com/overdrive-sh/overdrive/issues/81) and [#269: multi-tenancy primitives](https://github.com/overdrive-sh/overdrive/issues/269) track identity and scoping, and issue [#265: durable, queryable operational events](https://github.com/overdrive-sh/overdrive/issues/265) tracks a way to read the record.
+- An erase holds one of the control plane's eight convergence slots for as long as it takes, and blocks every other evaluation of the same workload until it returns. A zeroing pass over a large volume therefore occupies a slot for its whole duration. Issue [#260: bound the serial allocation-dispatch path](https://github.com/overdrive-sh/overdrive/issues/260) tracks bounding it.
+- Each workload id keeps at most 12 revisions of history, and you cannot change that number. Issue [#180: rollout revision tracking, including a retention setting](https://github.com/overdrive-sh/overdrive/issues/180) tracks a setting.
+- The mesh frontend address is assigned in memory on the submitting node, and its release is node-local. Issue [#388: cluster-consistent frontend addresses](https://github.com/overdrive-sh/overdrive/issues/388) tracks this.
+
+## Where to go next
+
+- [Node-local volumes](/docs/concepts/node-local-volumes) explains what the volume is and what the erase protects.
+- [Keep data in a VM volume](/docs/how-to/keep-data-in-a-vm-volume) provisions the pool that the volume steps above need.
+- [The CLI reference](/docs/reference/cli#overdrive-workload-delete) lists the flags, stages and refusals.

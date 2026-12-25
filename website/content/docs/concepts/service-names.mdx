@@ -152,8 +152,8 @@ connections they set up:
 - **A fixed address per service.** A name resolves to one address held for the
   life of the service, and the platform connects that address to a running copy
   per call. The address is reserved through outages. It is released when the
-  service is deleted, and because Overdrive has no service deletion, a deployed
-  service keeps its address for as long as the node runs.
+  service is deleted with `overdrive workload delete`. A stopped service keeps its
+  address.
 - **IPv4 answers only.** Mesh names resolve to IPv4 addresses. There are no IPv6
   mesh answers.
 - **No virtual-IP load balancer.** The name resolves to a stable address that the

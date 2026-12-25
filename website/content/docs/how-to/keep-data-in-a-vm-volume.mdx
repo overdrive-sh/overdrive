@@ -146,6 +146,16 @@ If `serve` refuses to start with `health.startup.refused` and reason `volume_bac
 
 The repository's `examples/node-local-volume/` has a runnable version of this guide, `run-example.sh run restart-survives`, and a spec with an oversized volume, `volume-oversized.toml`, that shows the refusal.
 
+## Delete the volume
+
+A stop keeps the volume, and so does a restart. To remove the volume, delete the workload and pass `--volumes`:
+
+```bash
+overdrive workload delete --volumes volume-notes
+```
+
+The delete ends the allocation, then zeroes the whole device, releases the claim and removes the logical volume. Without `--volumes`, the delete of a workload that declares a volume is refused, so no volume is left behind unseen. [Delete a workload](/docs/how-to/delete-a-workload) shows the output and the refusal.
+
 ## Limits
 
-A workload declares one volume ([#364](https://github.com/overdrive-sh/overdrive/issues/364)), its size is fixed at creation ([#365](https://github.com/overdrive-sh/overdrive/issues/365)), and nothing deletes a volume ([#211](https://github.com/overdrive-sh/overdrive/issues/211)). See [node-local volumes](/docs/concepts/node-local-volumes#limits) for the full list.
+A workload declares one volume ([#364](https://github.com/overdrive-sh/overdrive/issues/364)), its size is fixed at creation ([#365](https://github.com/overdrive-sh/overdrive/issues/365)), and a volume is deleted only with its workload, by `overdrive workload delete --volumes`. Issue [#396: volumes as a first-class object](https://github.com/overdrive-sh/overdrive/issues/396) tracks listing and deleting volumes on their own. See [node-local volumes](/docs/concepts/node-local-volumes#limits) for the full list.

@@ -1,0 +1,119 @@
+---
+title: "Deleting a workload and everything it owned"
+description: "job stop ends a workload's allocations and keeps the rest. We built workload delete to remove the declaration, the dataplane entries, the addresses and, on request, the volume. Here is what we chose, what we rejected, and what one real run shows."
+date: 2026-12-24
+author: The Overdrive team
+summary: Why a delete is a staged teardown driven by the existing workload reconciler and not a new one, why the volume erase needs a flag, how we model-checked the protocol with Quint and rewrote the model around the runtime's units of work, and the race a real-kernel run found in describe.
+---
+
+Overdrive could start a workload and stop it, but it could not remove one. `overdrive job stop` ends a workload's allocations and keeps everything else: the declaration, a Service's virtual IP and mesh address, its entries in the kernel maps, and any volume. The only cleanup left was deleting the node's data directory. That removes every other workload too, and it leaves each node-local volume's logical volume behind.
+
+We built `overdrive workload delete <id>`. It returns the node to a state where nothing the workload owned remains, and it leaves every other workload untouched. This post covers what that takes, the decisions we made along the way, and what one run on real hardware does and does not show.
+
+## What a delete has to account for
+
+A deployed Service owns more than its VM. The control plane holds its declaration and a spec revision. The allocator holds a virtual IP (VIP) for the Service and a mesh frontend address for its `.svc.overdrive.local` name. A `service_backends` row records its healthy backends. The kernel holds entries in `SERVICE_MAP`, `BACKEND_MAP` and `REVERSE_NAT_MAP`, the eBPF maps that steer traffic. A workload with a `[vm.volume]` also owns a logical volume in the node's volume pool.
+
+A delete must remove all of it, in an order that never leaves an owner pointing at something already freed. It must also survive a `serve` restart at any step, because an Overdrive node has no operator shell to finish a half-done delete by hand.
+
+## The workload record becomes a lifecycle
+
+Before this work, a workload was a declaration under `workloads/<id>`. A delete has no place to live in that shape. We replaced it with a **head** under `workloads/<id>/current` and immutable **revision** rows. The head moves through three phases, `Declared`, `Deleting` and `Deleted`.
+
+We rejected two simpler designs. The first removes the declaration when the delete is accepted. Every reader of the declaration then needs a fallback for a withdrawn spec. The VIP release is the worst case, because the allocator keys the VIP by the spec's digest, and the digest is gone with the declaration. The second keeps a bare `deleting` marker with no history. That cannot answer `describe` after the delete, and it drops the spec history we wanted to retain.
+
+We chose a third. The declaration stays through `Deleting`, and the final transaction removes it and moves the head to `Deleted`. Every existing reader keeps working during the teardown, and the id stays held, so a redeploy of the same id is refused until the teardown completes. The head persists as a tombstone, so a deleted id reads as deleted indefinitely. History rows are bounded at 12 per id.
+
+## Transitions are conditional transactions
+
+A delete races with a stop, a restart and a deploy of the same id. We made each lifecycle transition one transaction guarded by a precondition on the head: if the head changed since the handler read it, the whole batch aborts. We rejected an in-process per-workload mutex. It stops protecting anything once the store that holds declarations (the intent store) is replicated. A check followed by a separate write is a time-of-check bug in any case.
+
+## Teardown belongs to the reconciler that already owns the allocations
+
+A **reconciler** compares what is declared with what is observed and returns the actions that close the gap. The control plane re-runs each reconciler for each target, here a workload id, whenever something changes and at least every 30 seconds in a periodic pass. [Every reconciler gets re-evaluated every 30 seconds](/blog/every-reconciler-gets-re-evaluated-every-30-seconds) describes that pass. `WorkloadLifecycle` is the reconciler that already starts and stops allocations. We gave it a `Deleting` branch with four stages:
+
+| Stage | Done when |
+| --- | --- |
+| `ending_allocations` | no allocation is pending, running or draining |
+| `purging_service` | the backend row and dataplane entries are gone |
+| `releasing_addresses` | the VIP and the mesh frontend address are free |
+| `erasing_volume` | the volume is zeroed and removed (only with `--volumes`) |
+
+Each tick re-decides every stage from observed state. Nothing records that a stage finished. A crash at any point therefore needs no special recovery. The next evaluation observes what remains and emits the actions for it.
+
+The alternative was a separate `workload-deletion` reconciler. It lost on a mechanical fact. The runtime tracks one cancellation handle for each target, and a target is a workload id. A second reconciler on `workload/<id>` would replace the handle `WorkloadLifecycle` holds and break the cancellation of an in-flight launch. A delete at any moment, including mid-launch, depends on that cancellation.
+
+## Address release is decided from the allocator
+
+The old VIP release lived behind an act-once marker in the reconciler's memory. A marker that says "released" is the wrong thing to trust. If the release fails after the marker is set, the reconciler never tries again. The delete decides from the allocator itself. While the allocator reports the VIP or the frontend address held, the reconciler emits the release.
+
+Retries are paced, and the schedule is a policy and not stored state. The wait grows 1, 2, 5, 10, 30 and then 60 seconds, with no attempt limit. The first retry is fast because a held claim or a brief probe is the likely cause. The cap is a minute so that a persistently failing volume removal reruns the whole-device zero pass at most once a minute and not every second.
+
+## A volume is erased only when you ask
+
+We considered erasing the volume automatically. We rejected it, because a stray `delete` should not destroy data. We also rejected deleting the workload and leaving its volume behind. Nothing can list or delete a volume on its own, so a leftover volume would sit detached and invisible. So `overdrive workload delete` on a workload that declares a volume is refused unless you pass `--volumes`, the same convention as `docker compose down -v`. The refusal names the flag. It stands until [volumes become first-class objects](https://github.com/overdrive-sh/overdrive/issues/396) that you can list and delete.
+
+The erase takes the kernel's exclusive claim on the device, zeroes the whole device, releases the claim and removes the logical volume. We keep no persistent marker that says a volume is being erased. Such a marker would guard against a surviving writer attaching a half-erased volume. That state cannot arise, because the delete plans an erase only when the workload has no pending or running allocation, and the exclusive claim is held across the zero pass. On boot, `serve` also reclaims leftover allocations before it evaluates any workload.
+
+We also rejected a volume status row with its own reconciler. The pool's own report is the only truth about a volume, and a row would be a second copy.
+
+## A deleted workload is a 200, not a 404
+
+After a delete, `overdrive workload describe` answers `Deleted  <id> was deleted at <time>` and exits `0`. A `404` is reserved for an id that was never declared. A script that polls `describe` after a delete can tell "finished" from "I mistyped the id".
+
+## Model-checking the protocol, then rewriting the model
+
+A delete is a concurrent, crash-sensitive protocol. Several reconcilers evaluate the same workload target. A handler can commit a stop in the middle of a launch. `serve` can crash after any stage. Reading the design does not enumerate those interleavings, so we modelled it in Quint, a language and toolset for executable models. You describe states, actions and properties, and the checker searches for a behavior that breaks a property.
+
+The model has invariants such as "Deleted means no live allocation and the declaration is gone", one liveness property ("an accepted delete eventually reaches Deleted") and a weakened variant for six of the design decisions. Each variant must produce a counterexample, which shows the rule it removes is doing work.
+
+Our first model split production's steps into fine-grained actions: placement, frontend release and index reservation as separate steps.
+
+We replayed it against the real code with a conformance driver, a test that drives the production owner through each step of a model trace and compares state after every step. The traces diverged. Seven times we adjusted the model to fix the randomized traces, each generated from a different seed, that had just diverged. None of those traces exposed a defect in production. The cause was the model. Production reserves an allocation index at every evaluation and runs a target's whole planner output in one evaluation, so the model's boundaries were in the wrong places.
+
+We rewrote the actions around the owner's units of work. One evaluation hydrates, plans and applies the planner's whole output in one step. Each executor completion is its own action, and each environment event is its own action. We now require every model of a reconciler to follow that rule.
+
+The rewrite exposed the next problem. The driver steps the model's actions, but the real convergence loop also decides which evaluation runs next, and the driver was racing it. The loop's admission logic lived as local variables inside a spawned task, so nothing could step it. We extracted it into a `ConvergenceScheduler` that owns admission, completion bookkeeping and the resync schedule. The loop became a thin select over it. The driver now calls the production scheduler's admission, so the check covers the real code.
+
+With the scheduler steppable, order turned out to be part of the protocol. `WorkloadLifecycle` and `ServiceLifecycle` share the target `workload/<id>`, and the control plane admits the oldest pending evaluation of a target first. Which of the two runs next is decided by who submitted first. The periodic pass and the router that wakes reconcilers on observation changes queue the service evaluation first, and handler commits queue the workload evaluation first. We added every submitter of that queue to the model, and the driver checks the production admission order against it.
+
+The model covers one node, one workload id and a bounded number of allocations. It assumes kernel and VMM behavior (the VMM is the Cloud Hypervisor process that runs the VM), and each assumption has a test or measurement behind it. It does not replace the seeded simulation tests that run the full composition.
+
+## What one run on real hardware shows
+
+We ran the built binary on a physical x86_64 server with KVM, started `serve` with a volume pool, and drove the verbs. The run deployed a Job, a Service with two listeners, a workload with a volume and a neighbouring Service with its own volume.
+
+- **A Job deleted by the verb alone.** The stream ended `Deleted workload 'retire-job'.`, `describe` answered the single `Deleted` line, and its cgroup scope and VMM process were gone. Redeploying the spec produced one running attempt, with none of the old rows.
+- **A Service leaves no dataplane entry.** Its VIP appeared in `SERVICE_MAP` and `REVERSE_NAT_MAP` before the delete and in neither after it. `BACKEND_MAP` fell from three elements to one. The next Service received the freed address.
+- **The refusal and the flag.** A delete of the volume workload without `--volumes` exited `2` with `volume_requires_flag`. With the flag, its logical volume left the pool and the neighbour's stayed.
+- **A restart in the middle.** We accepted a detached delete with `--volumes`, stopped `serve` with SIGTERM right away and started it again. With no further command, `serve` finished the delete. In that run the erase had completed during the old `serve`'s shutdown, and the first `describe` after the restart answered `Deleted`.
+- **The neighbour was untouched by the deletes of other workloads.** `volume-notes`, a Service with its own volume, kept its allocation, its map entry and its volume through the Job delete, the Service delete and the refused delete. Its volume stayed through the other workload's volume delete. After the restart, `serve` relaunched it as `alloc-volume-notes-1` with the same virtual IP. The run then deleted it with `--volumes` and the pool was empty.
+
+An earlier attempt of the restart case found a bug our tests had missed. The volume was still present while `serve` was down, and the new `serve` finished the erase. The first `describe` after the restart returned `404 not_found` 85 ms after the delete completed, and the next one, 1.1 seconds later, answered `Deleted`. `describe` read the head, then the declaration, as two reads.
+
+The completion moves the head to `Deleted` and removes the declaration in one transaction. A `describe` that straddled it saw a head that was not `Deleted` and no declaration, and answered `404` for a workload that had existed.
+
+The fix is one read: the handler scans the head, the declaration and the deletion revision in a single read transaction and decides entirely from that snapshot. A head that is not `Deleted` with no declaration in the same snapshot is an internal error and never a `404`. A regression test overtakes `describe` with the completion. The later run did not hit the race, and we do not read that as evidence it is gone. Neither run used a build with the fix, so the fix rests on the regression test and not on a re-capture.
+
+## What this does not prove
+
+The whole journey ran to completion once, on one machine. An earlier attempt on the same build hit the `describe` race above. We checked these claims only on the surfaces we read:
+
+- We dumped the top-level maps and not the inner Maglev maps.
+- We checked that the logical volume was gone and did not read the freed extents. A separate integration test of the volume pool covers the zeroing.
+- We tested a clean SIGTERM and not a crash. A seeded simulation covers a crash at every stage.
+- We did not look at the per-allocation rootfs clone and run directories, the nftables rules or the leg listeners.
+- We measured no time. The erase writes the whole volume, so its duration grows with the volume's size. Two hops can also wait up to one 30-second period of that pass, the move from `purging_service` to `releasing_addresses` and an erase that waits for a claim.
+- After the restart the node logged one reverse-NAT conflict between two workloads. From the logs we infer that the restarted guest-address pool reassigned an address by launch order and that the reconciler retried about a second later. The cause is not the delete, and we did not dump the map afterward.
+
+The delete has limits you should know about:
+
+- An erase holds one of the control plane's eight convergence slots until it ends, and blocks other evaluations of the same workload meanwhile. Issue [#260: bound the serial allocation-dispatch path](https://github.com/overdrive-sh/overdrive/issues/260) tracks bounding it.
+- A stuck delete cannot be cancelled or forced. A hung block device or a persistent LVM failure leaves the workload `Deleting` at `erasing_volume`. Issue [#398: cancel or force a workload delete that cannot complete](https://github.com/overdrive-sh/overdrive/issues/398) tracks it.
+- A deleted Service's Route stays declared, and a recycled VIP can send its traffic to another Service. The gateway keeps the address it resolved and does not pin the Service identity of its upstream. Issue [#423: pin the Route's upstream Service identity](https://github.com/overdrive-sh/overdrive/issues/423) tracks it. We built the delete without fixing this, because the fix belongs in the gateway's connector and not in the teardown order.
+- No CLI verb withdraws a Route. Issue [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355) tracks the verb.
+- Observation rows of a deleted workload are not reclaimed. Issues [#320: ServiceLifecycle view and terminal allocation rows are never pruned](https://github.com/overdrive-sh/overdrive/issues/320) and [#337: watermark-based row pruning](https://github.com/overdrive-sh/overdrive/issues/337) track reclaiming them.
+- Any client that reaches the operator endpoint can delete any workload. Issues [#81: operator certificates](https://github.com/overdrive-sh/overdrive/issues/81) and [#269: multi-tenancy primitives](https://github.com/overdrive-sh/overdrive/issues/269) track identity and scoping.
+- The deletion record carries no actor, and nothing reads it back to an operator. Issue [#265: durable, queryable operational events](https://github.com/overdrive-sh/overdrive/issues/265) tracks a way to read it.
+
+[Delete a workload](/docs/how-to/delete-a-workload) walks through each case with the command output, and the [CLI reference](/docs/reference/cli#overdrive-workload-delete) lists every flag and refusal. For the periodic pass that backs the teardown's retries, see the post linked above.

@@ -105,13 +105,16 @@ The gateway then opens a mutual-TLS connection to the backend using its own SVID
 the SPIFFE identity certificate the node issues. That SVID sits in a dedicated
 slot, separate from the workload SVIDs the
 [identity model](/docs/concepts/identity) describes. The gateway verifies that the
-peer presents the workload identity of the backend the BPF selection chose. A
+peer presents the workload identity of the backend the BPF selection chose. It
+checks the backend the program selected, not the Service the Route names. A
 replacement allocation of the same workload presents that identity and passes.
 A different workload answering at the same address does not, and the request gets
 `502`.
 
 A Service that stops keeps its backend in the kernel map. A request to it gets
-`502` and never reaches a different peer.
+`502` and never reaches a different peer. A deleted Service is the exception.
+Its virtual IP can go to a new Service, and a Route that still names the deleted
+Service then reaches the new one. Issue [#423: pin the Route's upstream Service identity](https://github.com/overdrive-sh/overdrive/issues/423) tracks closing this.
 
 ### The data path
 
@@ -158,6 +161,15 @@ most 1,152. Resident memory grows about 173 KiB per exchange on a base of
 - One Route per node. Issue
   [#352: several Routes and hostnames on one listener](https://github.com/overdrive-sh/overdrive/issues/352) tracks
   lifting this.
+- A deleted Service's Route stays declared, and it can reach another Service. The
+  gateway keeps the address it resolved for the Route and verifies the identity of
+  the backend it selects, not the Service the Route names. The allocator hands a
+  freed address to the next Service at once. Issue
+  [#423: pin the Route's upstream Service identity](https://github.com/overdrive-sh/overdrive/issues/423)
+  tracks closing this.
+- No CLI verb withdraws a Route. Issue
+  [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355)
+  tracks the verb.
 - Certificates come from files. Issue
   [#57: an embedded ACME client](https://github.com/overdrive-sh/overdrive/issues/57) tracks
   automated issuance.
