@@ -13,8 +13,8 @@ A published hostname only ever reaches the Service its Route names. Retiring or 
 - The public response for the refusal per ruling Q1 (recommended: status-only 502).
 
 ## OUT of scope
-- The operator-visible event (slice 02, gated on Q2).
-- Re-resolving the gateway frontend when a VIP changes (proposed L1, Q3).
+- The operator-visible event (slice 02).
+- Re-resolving the gateway frontend when a VIP changes (L1, #425).
 - Any change to the Route, the VIP allocator, the delete flow or `GET /v1/gateway/status`.
 - Route withdrawal verb (#355); authorization (#81, #269).
 

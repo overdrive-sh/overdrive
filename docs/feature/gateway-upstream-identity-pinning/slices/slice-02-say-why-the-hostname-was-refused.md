@@ -1,4 +1,4 @@
-# Slice 02 — Say why the hostname was refused (proposed, gated on user ruling Q2)
+# Slice 02 — Say why the hostname was refused
 
 **Story:** US-GUIP-2 | **Job:** J-OPS-009 | **Feature:** `docs/feature/gateway-upstream-identity-pinning/feature-delta.md`
 
@@ -25,7 +25,7 @@ Disproves: "one bounded log event is enough for an operator to tell an identity 
 - A `NoBackend` request returns 503 and produces no identity-refusal event.
 
 ## Dependencies
-Slice 01. If Q2 is ruled (b) leave the debug event, this slice and US-GUIP-2 are dropped.
+Slice 01.
 
 ## Effort and reference class
 ~1 day. Reference class: the existing `gateway.upstream.*` events in `connector.rs` and `exchange.rs`.

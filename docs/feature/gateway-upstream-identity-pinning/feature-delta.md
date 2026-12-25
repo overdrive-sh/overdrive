@@ -69,7 +69,7 @@ Not part of the premise, checked and set aside: `SpiffeId::for_workload` is a pu
 
 ## Wave: DISCUSS / [REF] Scope assessment: PASS
 
-2 stories (US-GUIP-1 core, US-GUIP-2 proposed pending ruling Q2), 2 to 3 bounded contexts (gateway connector and exchange; the gateway-client mTLS adapter in the dataplane crate if DESIGN puts the comparison there; no change to the allocator, the delete flow or the Route), estimated 2 to 3 days. No oversized signal met. No split needed.
+2 stories (US-GUIP-1 core, US-GUIP-2 approved by ruling Q2), 2 to 3 bounded contexts (gateway connector and exchange; the gateway-client mTLS adapter in the dataplane crate if DESIGN puts the comparison there; no change to the allocator, the delete flow or the Route), estimated 2 to 3 days. No oversized signal met. No split needed.
 
 ## Wave: DISCUSS / [REF] User stories
 
@@ -147,7 +147,7 @@ Scenario: Other Routes are unaffected by a refused Route
 
 **Technical notes:** the exposure window is from B's backend being programmed under A's old `(VIP, port)` until a Route-set change makes the gateway re-evaluate. The candidate mechanism (D9) compares two identities that are already available at connect time; the Route's Service id determines the expected SPIFFE identity (`SpiffeId::for_workload`). Real-kernel evidence is the EDD capture on native metal, driven through `overdrive serve` (tests never spawn the binary; the in-process lanes drive `run_server`). The existing gateway end-to-end boundary `tests/conformance/tests/public_ingress_gateway_end_to_end.rs` and EDD expectation E15 are the closest models. **Dependencies:** none (all prerequisites delivered). **KPIs:** K1, K2.
 
-### US-GUIP-2: Ana can tell why a hostname is being refused (proposed, pending ruling Q2)
+### US-GUIP-2: Ana can tell why a hostname is being refused
 
 **Job:** J-OPS-009
 
@@ -196,7 +196,7 @@ Scenario: The event never carries request content
 - [ ] The event volume for one refused Route is bounded regardless of public request rate; the refusal itself is applied to every request.
 - [ ] The event contains no request header, path, query or body byte.
 
-**Technical notes:** ADR-0227 keeps reachability out of the gateway status (`GET /v1/gateway/status` has no upstream-failure cause and there is no per-Route status). That boundary is kept, not reopened: this story adds a log event only. There is no `overdrive gateway status` verb or renderer today. The unauthenticated public client is the actor that controls event volume, hence the bound. **Dependencies:** US-GUIP-1. **KPIs:** K3. **Gated on:** Q2.
+**Technical notes:** ADR-0227 keeps reachability out of the gateway status (`GET /v1/gateway/status` has no upstream-failure cause and there is no per-Route status). That boundary is kept, not reopened: this story adds a log event only. There is no `overdrive gateway status` verb or renderer today. The unauthenticated public client is the actor that controls event volume, hence the bound. **Dependencies:** US-GUIP-1. **KPIs:** K3. **Approved by:** Q2 = (a).
 
 ## Wave: DISCUSS / [REF] Slice map and story map
 
@@ -209,7 +209,7 @@ Story map (one persona, one goal: a published hostname only ever reaches its Ser
 | # | Slice | Outcome | Story | Learning hypothesis (disproves X if it fails) |
 |---|---|---|---|---|
 | 01 | `slices/slice-01-refuse-a-backend-that-is-not-the-routes-service.md` (walking skeleton, ~2 days) | A deleted or changed Service's hostname never reaches another workload | US-GUIP-1 | An identity comparison at the point the request is dialled closes the class without any new teardown ordering, watcher or allocator change |
-| 02 | `slices/slice-02-say-why-the-hostname-was-refused.md` (~1 day, proposed, gated on Q2) | Ana sees, at default verbosity, which workload answered a refused hostname, with bounded volume | US-GUIP-2 | One bounded event is enough for an operator to tell an identity refusal from a dead backend |
+| 02 | `slices/slice-02-say-why-the-hostname-was-refused.md` (~1 day) | Ana sees, at default verbosity, which workload answered a refused hostname, with bounded volume | US-GUIP-2 | One bounded event is enough for an operator to tell an identity refusal from a dead backend |
 
 **Priority rationale.** 01 first: it is the security outcome, demonstrable alone through the real reproduction, and satisfies #423's acceptance. 02 second: it adds operator diagnosis on top of a refusal that already exists; it is independently shippable, and without it the system is safe but opaque. Value x urgency / effort: 01 (5 x 5 / 3), 02 (3 x 2 / 1). Riskiest assumption (D5: pinning to workload id does not over-refuse a legitimate redeploy) is exercised by 01's scenarios 4 and 5, so it is validated first.
 
@@ -231,7 +231,7 @@ Brownfield evaluation (Decision 2, "Depends"): the gateway, `serve`, `deploy`, `
 ## Wave: DISCUSS / [REF] Out of scope
 
 - Withdrawing a Route from the CLI, or on delete (#355; R3 stays).
-- Re-resolving the gateway's frontend when a Service's VIP changes (see Scope limitations, proposed L1).
+- Re-resolving the gateway's frontend when a Service's VIP changes (L1, [#425](https://github.com/overdrive-sh/overdrive/issues/425)).
 - Quarantining or delaying reuse of freed VIPs; changing the allocator; a gateway watcher of workload heads (D7).
 - East-west (mesh) intended-peer pinning for workload-to-workload traffic: tracked as #178 per `jobs.yaml` (not re-verified here); the gateway upstream leg is the only surface this feature covers.
 - Surfacing upstream reachability or per-Route state in `GET /v1/gateway/status` or a new CLI verb (ADR-0227).
@@ -249,7 +249,16 @@ Objective: retiring or changing a published Service never sends its public traff
 
 Guardrails (must not degrade): per-request gateway latency and per-request store reads (no new store read); `NoBackend` stays 503; every other upstream failure keeps its current status; existing exact-peer tests and E15 stay green. North star: K1. Hypothesis: we believe comparing the selected backend's identity with the Route's Service at the point of dial will let Ana retire a published Service without withdrawing its Routes first; we will know this is true when K1 holds in both reproductions and K2 shows no false refusal.
 
-## Wave: DISCUSS / [REF] Open questions for the user
+## Wave: DISCUSS / [REF] User rulings
+
+Ruled by the user on 2026-12-25, each taking the recommendation below:
+
+- **Q1 = (a):** a refused mismatched backend answers the public client `502 Bad Gateway`, status-only. 503 keeps meaning only that the dataplane selected no backend.
+- **Q2 = (a):** the refusal records one default-visible event naming the Route, the expected Service and the selected workload, with volume bounded against a public client. US-GUIP-2 and slice 02 are in scope. The gateway status is unchanged (ADR-0227).
+- **Q3 = (a):** re-resolving the frontend after a VIP change is out of scope, tracked as L1 in [#425](https://github.com/overdrive-sh/overdrive/issues/425).
+
+The questions as put to the user:
+
 
 **Q1. What does the public client see when the gateway refuses a mismatched backend?**
 - *Context:* the gateway answers 503 for `NoBackend` and 502 for every other upstream failure, including a wrong-valid peer today (`exchange.rs:245-257`; ADR-0242 says the split is decided by one observable receipt). Responses are status-only.
@@ -281,11 +290,11 @@ DESIGN surfaces any material choice below to the user; these are not decided her
 - **DQ6. Event bound mechanism** for US-GUIP-2 (per Route per interval, count-and-sample, or another), if Q2 = (a).
 - **DQ7. Test shapes.** A seeded `overdrive-sim` invariant for the ordering independence (D3) and a real-kernel exercise of the reproduction; whether the conformance test under `tests/conformance` or a crate lane owns each. Quint is not obviously needed (no new concurrent protocol); DESIGN records `Not applicable` with evidence or models it.
 
-## Wave: DISCUSS / [REF] Scope limitations and proposed issues (not created; for your approval)
+## Wave: DISCUSS / [REF] Scope limitations and tracking issues
 
 | # | Limitation | Where pinned | Tracking |
 |---|---|---|---|
-| L1 | After a Service is redeployed with a new VIP, the gateway keeps dialling the old address and the hostname stays refused (or 503) until the Route set changes; the pin makes this safe, not live. | Q3, US-GUIP-1 technical notes | **Proposed new issue**, awaiting your ruling on Q3: "Gateway: re-resolve a Route's Service frontend when the Service's VIP changes, without racing the VIP release". Searches found no existing issue. |
+| L1 | After a Service is redeployed with a new VIP, the gateway keeps dialling the old address and the hostname stays refused (or 503) until the Route set changes; the pin makes this safe, not live. | Q3, US-GUIP-1 technical notes | [#425](https://github.com/overdrive-sh/overdrive/issues/425), created on the Q3 ruling. |
 | L2 | A dangling Route is withdrawn only by `DELETE /v1/routes/:id`; no CLI verb. | workload-deletion R3 | #355 (existing, open; cited from the workload-deletion record, not re-fetched) |
 | L3 | The gateway refusal is not visible in `GET /v1/gateway/status` or a per-Route status. | Q2, ADR-0227 | None: a property of the chosen mechanism (the status excludes reachability by decision), not something withheld from the feature |
 | L4 | East-west intended-peer pinning for workload-to-workload mTLS. | J-SEC-003 text, `jobs.yaml` | #178 per `jobs.yaml` (**not verified with `gh` in this run**); out of scope |
@@ -319,7 +328,7 @@ Downstream obligations (not limitations): at finalize, the "Known gap" row at `d
 | Outcome KPIs | PASS (K1, K2) | PASS (K3) |
 | `job_id` (J-OPS-009) and Elevator Pitch | PASS | PASS |
 
-**DoR status: PASSED for US-GUIP-1. US-GUIP-2 is DoR-complete but gated on the Q2 ruling (not a DoR defect).** Q1 pins an observable response and should be ruled before DESIGN starts; Q3 does not block DESIGN. The per-wave peer review was not run (no review agent dispatched in this run); the consolidated review fires at the end of DISTILL.
+**DoR status: PASSED for US-GUIP-1 and US-GUIP-2.** Q1-Q3 are ruled (see User rulings). The per-wave peer review was not run (no review agent dispatched in this run); the consolidated review fires at the end of DISTILL.
 
 ## Wave: DISCUSS / [REF] Wave decisions summary
 
