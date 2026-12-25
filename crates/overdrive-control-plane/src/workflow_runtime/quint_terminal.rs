@@ -560,9 +560,6 @@ fn workflow_terminal_happy_path_publishes_after_durable_terminal() -> impl Drive
     test = "failed_terminal_append_then_restart_keeps_the_terminal",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "workflow terminal state diverged on `row`: the model has \"none\", the engine has \"Failed\" (model state TerminalState { journal: \"none\", row: \"none\", live: true }"
-)]
 fn workflow_terminal_failed_terminal_append_then_restart_keeps_the_terminal() -> impl Driver {
     TerminalDriver::fresh()
 }
@@ -573,9 +570,6 @@ fn workflow_terminal_failed_terminal_append_then_restart_keeps_the_terminal() ->
     main = "wt_conf",
     test = "failed_terminal_append_retried_after_heal_publishes_the_same_status",
     max_samples = 1
-)]
-#[should_panic(
-    expected = "workflow terminal state diverged on `row`: the model has \"none\", the engine has \"Failed\" (model state TerminalState { journal: \"none\", row: \"none\", live: true }"
 )]
 fn workflow_terminal_failed_terminal_append_retried_after_heal_publishes_the_same_status()
 -> impl Driver {
@@ -588,9 +582,6 @@ fn workflow_terminal_failed_terminal_append_retried_after_heal_publishes_the_sam
     main = "wt_conf",
     test = "failed_terminal_append_that_committed_is_idempotent_on_retry",
     max_samples = 1
-)]
-#[should_panic(
-    expected = "workflow terminal state diverged on `row`: the model has \"none\", the engine has \"Failed\" (model state TerminalState { journal: \"Failed\", row: \"none\", live: true }"
 )]
 fn workflow_terminal_failed_terminal_append_that_committed_is_idempotent_on_retry() -> impl Driver {
     TerminalDriver::fresh()
@@ -649,9 +640,6 @@ fn workflow_terminal_terminal_in_journal_is_never_redriven() -> impl Driver {
     seed = "0x2a",
     max_samples = 1,
     max_steps = 12
-)]
-#[should_panic(
-    expected = "workflow terminal state diverged on `row`: the model has \"none\", the engine has \"Completed\" (model state TerminalState { journal: \"none\", row: \"none\", live: true }, engine state TerminalState { journal: \"none\", row: \"Completed\", live: false })"
 )]
 fn workflow_terminal_wt_conf_randomized() -> impl Driver {
     TerminalDriver::fresh()

@@ -538,7 +538,6 @@ async fn a_deterministic_re_drive_reload_failure_ends_the_instance_failed_and_is
 /// released. Fault stimulus: the `Terminal` append returns `Unusable`. Oracle: row, journal,
 /// attempts, live set, captured events.
 #[tokio::test]
-#[should_panic(expected = "no row may be published when the Terminal append is unusable")]
 async fn an_unusable_terminal_append_ends_the_retry_with_the_error_event_and_publishes_nothing() {
     let (journal, clock, probes) = world();
     let capture = capture_engine_errors(&clock);

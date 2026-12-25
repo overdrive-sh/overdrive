@@ -533,23 +533,31 @@ impl WorkflowEngine {
                 &workflow_id,
             )
             .await;
-            // Durable terminal record (slice-01 terminal surface,
-            // ADR-0064 §2 / §3): append the FULL `WorkflowStatus` via the
-            // sanctioned journal path — not a lossy label — so a resumed
-            // run reads back the exact terminal (including a `Failed`'s
-            // structured `TerminalError`) and the start-time short-circuit can
-            // re-publish the terminal observation row losslessly without
-            // re-running the body. A real failure to append is surfaced via
-            // tracing.
+            // Durable terminal record (ADR-0064 §2 / §3, ADR-0403): append the FULL
+            // `WorkflowStatus` through the in-place retry with length confirmation
+            // (ADR-0404, ADR-0407). The instance stays live while the store fails
+            // retryably. A deterministic failure ends the retry with the error event and
+            // publishes nothing: the row is written only from a durable `Terminal`.
             let terminal =
                 LoadedEntry::Command(JournalCommand::Terminal { status: status.clone() });
-            if let Err(err) = journal.append(&workflow_id, &terminal).await {
+            if let Err(err) = append_confirmed(
+                journal.as_ref(),
+                &workflow_id,
+                &terminal,
+                &entries,
+                retry.clock.as_ref(),
+                retry.entropy.as_ref(),
+                Some(reporter.as_ref()),
+            )
+            .await
+            {
                 tracing::error!(
                     target: "overdrive::workflow_engine",
                     workflow_id = %workflow_id,
                     err = %err,
-                    "failed to append workflow Terminal journal entry",
+                    "failed to append workflow Terminal journal entry; no terminal row published",
                 );
+                return;
             }
             // Terminal-status OBSERVATION row (slice-01 AC5, ADR-0064 §2):
             // write the terminal through the sanctioned `ObservationStore`
@@ -1606,7 +1614,21 @@ where
                 err @ (crate::journal::JournalStoreError::Encode(_)
                 | crate::journal::JournalStoreError::Decode(_)
                 | crate::journal::JournalStoreError::Unusable { .. }),
-            ) => return Err(err),
+            ) => {
+                // The retry ends here: report the failure that ended it.
+                if let Some(reporter) = reporter {
+                    let now = clock.now();
+                    let first = *first_failure_at.get_or_insert(now);
+                    reporter.report_failure(
+                        operation,
+                        failures.saturating_add(1),
+                        now.saturating_duration_since(first),
+                        now,
+                        &err,
+                    );
+                }
+                return Err(err);
+            }
         }
     }
 }

@@ -264,7 +264,6 @@ async fn a_failed_retry_record_append_that_landed_is_success_on_retry_with_exact
 /// second time. Fault stimulus: the first `Terminal` append fails after it landed. Oracle: row
 /// right after the failure, then stored terminals, append and load attempts, the row.
 #[tokio::test]
-#[should_panic(expected = "the row must wait for the retry to confirm the landed Terminal")]
 async fn a_failed_terminal_append_that_landed_is_confirmed_by_reload_and_never_appended_twice() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| {
@@ -309,7 +308,6 @@ async fn a_failed_terminal_append_that_landed_is_confirmed_by_reload_and_never_a
 /// stimulus: the first `Terminal` append fails after it landed, then the next two loads fail.
 /// Oracle: stored terminals, append attempts, the row, the live set.
 #[tokio::test]
-#[should_panic(expected = "the instance must stay live while the confirming reload fails")]
 async fn the_reload_that_confirms_a_landed_terminal_is_itself_retried() {
     let (journal, clock, probes) = world();
     let loads_to_fail = Arc::new(AtomicUsize::new(0));

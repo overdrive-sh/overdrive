@@ -84,7 +84,6 @@ async fn a_healthy_run_publishes_the_row_from_the_one_durable_terminal() {
 /// re-attempting the append. Fault stimulus: every `Terminal` append fails (retryable). Oracle:
 /// live set, row read, stored journal, body entry count, append attempts.
 #[tokio::test]
-#[should_panic(expected = "the instance must stay live while its Terminal append fails")]
 async fn a_failed_terminal_append_keeps_the_instance_live_and_publishes_no_row() {
     let (journal, clock, probes) = world();
     let down = Arc::new(AtomicBool::new(true));
@@ -112,7 +111,6 @@ async fn a_failed_terminal_append_keeps_the_instance_live_and_publishes_no_row()
 /// only then publishes it; the claim is then released. Fault stimulus: the failure of the test
 /// above, then cleared. Oracle: row, stored journal, live set, sampled at every clock step.
 #[tokio::test]
-#[should_panic(expected = "no row may exist before the Terminal is durable")]
 async fn a_failed_terminal_append_retried_after_the_heal_publishes_the_status_it_decided() {
     let (journal, clock, probes) = world();
     let down = Arc::new(AtomicBool::new(true));
@@ -147,9 +145,6 @@ async fn a_failed_terminal_append_retried_after_the_heal_publishes_the_status_it
 /// exactly one `Terminal`, and the row equals it. Fault stimulus: the decided `Terminal` append
 /// fails, the disk heals, nothing else is called. Oracle: live set, stored journal, row.
 #[tokio::test]
-#[should_panic(
-    expected = "the healed instance must hold exactly one Terminal without a further start"
-)]
 async fn a_healed_instance_finishes_on_its_own_without_a_further_start() {
     let (journal, clock, probes) = world();
     let down = Arc::new(AtomicBool::new(true));
@@ -180,7 +175,6 @@ async fn a_healed_instance_finishes_on_its_own_without_a_further_start() {
 /// the `Terminal` append fails; the process dies; the external fact changes; the disk heals; the
 /// next process starts the instance. Oracle: rows read from both processes, stored journal.
 #[tokio::test]
-#[should_panic(expected = "a reported terminal changed across the restart")]
 async fn a_failed_terminal_append_then_a_restart_never_changes_the_reported_terminal() {
     let (journal, clock, probes) = world();
     let down = Arc::new(AtomicBool::new(true));
