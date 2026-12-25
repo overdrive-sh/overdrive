@@ -1830,6 +1830,35 @@ will read. If the commit you are landing is otherwise unrelated, add
 `.nwave/des-config.json` to it anyway — it is the one file exempt from
 the "focused subset" discipline above.
 
+## Land every step on `main` — commit, rebase, push
+
+Other features land on `main` concurrently, so a step's work is not held
+back on the workspace branch. After every step:
+
+1. Commit the step's work together with its DES log and progress files
+   (`execution-log.json`, roadmap status, wave artifacts). A step whose
+   log is left uncommitted has no audit record on `main`.
+2. Rebase onto the current trunk and push it:
+
+   ```bash
+   git fetch origin && git rebase origin/main && git push --no-verify origin HEAD:main
+   ```
+
+3. If the rebase conflicts, resolve the conflicts, then re-run the tests
+   the conflicting files affect on metal (`cargo xtask metal run --
+   cargo nextest run …`) before pushing. A resolved conflict is unverified
+   code until those tests pass.
+
+`--no-verify` skips the pre-push suite because the step already ran its
+own gates (`testing.md` § "DELIVER test cadence"). It does not skip the
+re-run after a conflict resolution: that run is the gate for the merged
+result.
+
+**Symptoms during review:** a step committed but not pushed; DES log or
+progress files left out of the step commit; a conflict resolved and
+pushed with no test run on metal; a merge commit on `main` instead of a
+rebase.
+
 ## Commit message hygiene
 
 **A commit message describes the change, not the session that produced
