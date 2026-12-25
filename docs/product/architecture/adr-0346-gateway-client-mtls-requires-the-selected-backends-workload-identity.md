@@ -46,6 +46,21 @@ leg-C authenticating only) is unchanged.
   part of its trust decision. Allocation attribution of a connect, if wanted, comes
   from the dataplane, not the peer certificate.
 
+## Amendment (proposed 2026-12-25, pending user approval)
+
+Proposed by [ADR-0408](adr-0408-a-gateway-request-reaches-only-the-workload-its-routes-service-names.md).
+The contract above, implemented as written, requires the peer to equal the identity of the
+backend the dataplane **selected**. That check does not consult the Route: after a
+Service is deleted and its VIP is reused, or after a Service receives a new VIP while
+the gateway still holds the old frontend, the selected backend is another workload and
+the check passes (GH #423). Under the amendment the expected identity is the workload
+identity of the Service the **Route names**; the connector first requires the selected
+backend's identity to equal it
+([ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md)),
+and the handshake requires the peer to equal it. A replacement allocation of the named
+workload still passes. The original wording stays above as the history of the
+implemented contract.
+
 ## Links
 
 - [feature-delta](../../feature/workload-spiffe-identity/feature-delta.md)

@@ -2212,7 +2212,7 @@ allocation of that workload. No new container; the shipped components are:
 | `SvidLifecycle` | `overdrive-reconcilers` | Issues one SVID per allocation, each naming the workload identity; the held set and `ever_issued` stay keyed by `AllocationId` |
 | `IssuedCertificateRow` V2 (`issued_for: IssuedFor`) | `overdrive-core` | Audit row records who the certificate was issued for (`Allocation(AllocationId)` or `Gateway`); envelope gains `V2` appended after `V1` |
 | `ca_issuance::issue_and_audit` | `overdrive-control-plane` | Takes `issued_for` and writes it onto the row; `alloc status` lists the certificates whose `issued_for` is that allocation |
-| Gateway client mTLS check | `overdrive-gateway` / `overdrive-dataplane` | The expected identity is the selected backend's workload identity: any allocation of that workload passes, another workload fails closed |
+| Gateway client mTLS check | `overdrive-gateway` / `overdrive-dataplane` | The expected identity is the selected backend's workload identity: any allocation of that workload passes, another workload fails closed. **PROPOSED amendment (ADR-0408/0409, pending user approval, `gateway-upstream-identity-pinning`):** the expected identity becomes the workload identity of the Service the Route names; the connector refuses a selected backend of any other workload before the handshake (502) |
 | `Backend.workload_identity` + applied association | `overdrive-dataplane` (`Dataplane`, `GatewayConnectDataplane`) | `BackendId` association follows the workload most recently programmed at its endpoint; a same-workload replacement keeps the id; `BackendIdentityConflict` is removed |
 
 Decisions: [ADR-0344](adr-0344-a-workload-svid-names-the-workload-not-the-allocation.md),
@@ -11390,7 +11390,11 @@ via table 100, is TPROXY-diverted to leg-C, which terminates mTLS, arms kTLS
 and relays to the guest over the owner-opened vsock flow
 (ADR-0145/0173/0186/0190). The gateway-client mTLS requires the peer's single
 SPIFFE SAN to equal the identity the dataplane resolved from the receipt's
-`BackendId`. Unavailability is a typed outcome at the gateway's consuming port
+`BackendId`. *(PROPOSED, ADR-0408/0409/0410, pending user approval: that identity
+must also equal the workload identity of the Route's Service, checked before the
+handshake; a mismatch is a typed 502 with one bounded `warn` event. Interface
+contract: [gateway-upstream-identity-pinning feature delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md).
+C4 is unchanged: no container or component is added.)* Unavailability is a typed outcome at the gateway's consuming port
 (503 `NoBackend` for no outer entry or no usable backend; the arm ignores
 `BACKEND_MAP.healthy` (ruling P-9 / R-2), so the roughly one-second readiness window is 502, as
 are connect, identity and mTLS failures), with no wait (ADR-0242). XDP wire ingress is unchanged; there is no userspace backend

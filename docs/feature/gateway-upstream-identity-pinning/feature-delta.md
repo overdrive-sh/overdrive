@@ -339,3 +339,216 @@ Downstream obligations (not limitations): at finalize, the "Known gap" row at `d
 - Upstream changes: none (no DISCOVER/DIVERGE). Source corrections are to the issue's framing, not a prior wave.
 - Risks: no validated job (J-OPS-009 minted from the issue and code); over-refusal of a legitimate same-id redeploy (D5, scenarios 4 and 5); a safe-but-down hostname after a digest change (Q3, L1); log amplification by a public client (Q2); the check's per-request cost (DQ5).
 - Tier-2 expansions triggered (not rendered, per instruction): **`alternatives-considered`** (cross-context complexity: the behaviour spans the gateway, the dataplane identity path and the allocator, and the issue carries three rejected alternatives plus DQ1-DQ2); **`gherkin-scenarios`** (AC ambiguity: the refusal status is shared by US-GUIP-1 and US-GUIP-2 and readers could disagree until Q1 is ruled). Not triggered: multi-stakeholder (2 personas), compliance (no regulatory term), WS strategy D.
+
+---
+
+# DESIGN
+
+> Status: DESIGN authored 2026-12-25 by Morgan (nw-solution-architect), PROPOSE mode, lean tier, application/components scope. **Every decision below is PROPOSED; none is accepted** until the user approves it (`design.md` § "Surface material design decisions"). ADR-0408, 0409 and 0410 are `Proposed`; the ADR-0346 amendment and the `brief.md` edits are marked proposed. Not run: any shell command (no shell in this run), the independent four-reviewer round, the DESIGN peer review.
+
+## Wave: DESIGN / [REF] Reading checklist and premise re-grounding
+
+- Read in full: `connector.rs`, `exchange.rs` 180-330, `frontend.rs` 1-100, `ports.rs` 70-410, `gateway_client.rs` (`HostGatewayClientMtls`), `application.rs` snapshot (2010-2051), ADR-0346, ADR-0242, brief 2205-2222 and 11385-11397, the `OUT-PIG-GATEWAY-EXACT-PEER` registry row, `selection_receipt.qnt` header. Not re-read (cited from DISCUSS): allocator release (`service_vip.rs`), `handlers.rs` delete body beyond `routes_naming` (`handlers.rs:1478-1532`, which I read: it only lists Routes, "Nothing is withdrawn").
+- **Re-grounded, gateway half, by reading the production call chain:** `exchange.rs:242-243` dials `self.lease.snapshot().frontend()`; `connector.rs:55-65` resolves the selected backend's identity and passes **that** to `authenticate`; `check_selected_peer` (`gateway_client.rs:54-66`) compares the peer SAN with it only. The Route's Service (`Route::service_listener().service()`, `public_ingress.rs:443`) is never consulted on this path. Every call site is the production composition; no `*_override` is involved. The allocator half (VIP reuse after delete, a Service redeployed under a new digest taking a new VIP) is DISCUSS's trace and ADR-0049's documented behaviour; **I did not execute it.** A premise probe is requested (S-1 below).
+- Source corrections to DISCUSS: (1) `GatewayClientMtls::authenticate` already takes the **expected** identity (`expected_peer`), so the issue's Direction needs no signature change on that port; only the value passed changes. (2) `connect` and `GatewayUpstreamConnectError` are `pub(crate)` to `overdrive-gateway`; no cross-crate Rust surface changes. (3) The request path connects upstream **per request** (`one_request` calls `connector.connect` each time), so there is no cached upstream whose identity could go stale.
+
+## Wave: DESIGN / [REF] Decisions (DDD)
+
+All PROPOSED. DQ = the DISCUSS question each answers.
+
+| ID | Decision | DQ | ADR |
+|---|---|---|---|
+| DDD-1 | The identity a request may reach is `SpiffeId::for_workload(Route.service_listener().service())`: a pure function of the Route, no store read. It replaces "the selected backend's identity" as the expected identity. | DQ2, DQ4 | 0408 (amends 0346) |
+| DDD-2 | Granularity is the workload id. The SVID names only the workload (ADR-0344), so a spec digest, incarnation or allocation cannot be proven by the peer; pinning any of them would also break D5 (restart, same-id redeploy). | DQ1 | 0408 |
+| DDD-3 | The comparison runs in the connector after receipt validation and selected-identity resolution and before the client mTLS handshake. A mismatch ends the connect with a typed error; cleanup closes the socket. No handshake or request octet reaches the selected workload (its listener sees a TCP connection that closes: the selection needs `connect(2)`). | DQ2 | 0409 |
+| DDD-4 | `GatewayClientMtls::authenticate` keeps its signature; its `expected_peer` becomes the Route's Service identity (equal to the selected identity once DDD-3 passed). The handshake check remains the cryptographic backstop for the peer that actually answers. `HostGatewayClientMtls` and the sim adapters are unchanged. | DQ2 | 0409 |
+| DDD-5 | The expected identity is derived once per Route generation, carried with the generation's snapshot, and read from the **same** snapshot value as the frontend, so a frontend is never paired with another Route's identity. It is a parameter of `connect`; the connector holds no Route knowledge. | DQ2 | 0409 |
+| DDD-6 | A new connector error variant, `UpstreamNotRouteService { expected, selected }`, is the only error for this refusal; the exchange maps it to an empty 502 (Q1) and does not flatten it. `NoBackend` stays 503; every other failure keeps its status. | DQ3 | 0409 |
+| DDD-7 | ADR-0346 is **amended in place** (it is implemented, so amendment history is appropriate), not superseded: its separate-trust-domain, gateway-SVID and no-fallback clauses stand. `brief.md` rows are marked proposed. The `OUT-PIG-GATEWAY-EXACT-PEER` registry row is **not** edited until DDD-1 is approved (it says "receipt-selected SpiffeId"); this is a finalize obligation. | DQ4 | 0346, 0408 |
+| DDD-8 | The refusal event: name `gateway.upstream.identity_refused`, level `warn` (the CLI default filter is `info`, `overdrive-cli/src/main.rs:29`), bounded to one per Route generation per 60 s on the injected clock, the first at once, later ones carrying the count suppressed since the last. | DQ6 | 0410 |
+| DDD-9 | Test shapes: connector-level acceptance with the existing doubles; one extension of the existing seeded gateway scenario for ordering independence; the reproduction through `run_server` in the existing gateway conformance boundary; one EDD capture on native metal. No new lane, no Quint. | DQ7 | none |
+| DDD-10 | Rejected alternatives recorded in the ADRs: #423's three (watcher, status gate, VIP quarantine), pinning digest, incarnation or allocation, re-resolving per request, authenticate-only (the issue's Direction taken literally), reusing the peer-mismatch error, 503 for a mismatch, an edge-triggered event. | - | 0408-0410 |
+
+## Wave: DESIGN / [REF] Architecture style and C4
+
+Style unchanged: modular monolith, ports-and-adapters. The gateway crate (`overdrive-gateway`) owns the connector; the dataplane crate adapts `GatewayClientMtls`. The change adds a comparison inside an existing component and a parameter to an existing crate-private call. **C4 Context and Container diagrams are unchanged**: the canonical diagrams at `c4-diagrams.md#public-ingress-gateway-canonical-c4` already show the gateway, the dataplane receipt, the mTLS leg and the allocator; no container, component or relationship is added, so no diagram is edited. Enforcement: the existing `dst-lint` scan keeps `overdrive-gateway` free of host I/O; the comparison is pure.
+
+## Wave: DESIGN / [REF] Component decomposition
+
+| Component | Path | Change |
+|---|---|---|
+| Upstream connector | `crates/overdrive-gateway/src/connector.rs` | EXTEND: `connect` takes the expected identity; compare after `selected_backend_identity`, before `authenticate`; one new error variant; pass the Route's identity to `authenticate` |
+| Request exchange | `crates/overdrive-gateway/src/runtime/exchange.rs` | EXTEND: read frontend and expected identity from one snapshot; map the new variant to 502 and record the bounded event instead of the debug `connect_failed` event |
+| Application snapshot / generation | `crates/overdrive-gateway/src/application.rs` | EXTEND: derive the expected identity once per generation from the Route and carry it with the snapshot (internal shape is the crafter's); hold the event interval state per generation |
+| Gateway-client mTLS port docs | `crates/overdrive-gateway/src/ports.rs` | EXTEND (doc only): `expected_peer` is the Route's Service identity |
+| `HostGatewayClientMtls` | `crates/overdrive-dataplane/src/mtls/gateway_client.rs` | UNCHANGED (doc comment may follow ADR-0408) |
+| Frontend resolver, Route, allocator, delete flow, status | unchanged (D6) | UNCHANGED |
+
+## Wave: DESIGN / [REF] Driving ports
+
+Unchanged from DISCUSS: `overdrive serve` (gateway flags), `overdrive deploy`, `overdrive workload delete|restart`, the public HTTPS listener, `GET /v1/gateway/status` (asserted unchanged), and the `serve` log output (the event). The pure-read ports the gate reads (`ServiceFrontendResolve`, `GatewayConnectDataplane::selected_backend_identity`) gain no write method.
+
+## Wave: DESIGN / [REF] Driven ports and adapters
+
+| Port | Adapter | Change |
+|---|---|---|
+| `GatewayConnectDataplane` (`selected_backend_identity`) | `HostGatewayConnectDataplane`, sim | none |
+| `GatewayClientMtls` (`authenticate`) | `HostGatewayClientMtls`, `ScriptedMtls` double, sim | none (signature); value passed changes |
+| `Clock` (injected into connector and exchange services) | `SystemClock` / `SimClock` | read for the event interval; no new port |
+
+No new port. The event is emitted through `tracing`, as every gateway event is.
+
+## Wave: DESIGN / [REF] Reuse Analysis
+
+| Existing component | Overlap | Decision | Contract shape · universe · assertion mechanism |
+|---|---|---|---|
+| `GatewayUpstreamConnector::connect` | prepare-then-dial, receipt, identity, mTLS, cleanup | EXTEND | bounded-change: registers one intent and one ledger slot, both released on every return; universe = that intent, that slot, the connected socket. Asserted by the existing `assert_fail_closed_residue_is_empty` shape (no intent, no receipt, ledger empty, one cleanup, no byte upstream) |
+| `check_selected_peer` / `authenticate` | peer SAN equality | REUSE unchanged | pure comparison inside a bounded-change call; the expected value changes, not the mechanism |
+| `SpiffeId::for_workload` | derives workload identity from `WorkloadId` | REUSE | pure-function (return-only) |
+| `GatewayUpstreamConnectError` | closed error enum | EXTEND (one variant) | pure data |
+| `exchange.rs` status mapping and `connect_failed` debug event | maps errors to 503/502 | EXTEND | the exchange's effects are write-to-client and `tracing`; the mapping is a pure match |
+| Interval limiter for the event | none in the gateway (grep: no rate limiter) | CREATE NEW (internal, crate-private) | bounded-change: one atomic timestamp and one counter per generation; universe = that pair. Justification: no existing alternative bounds a log by rate; the public client controls refusal count (ruling Q2). Asserted under `SimClock` with a 5,000-request burst |
+| Quint / conformance driver for `selection_receipt.qnt` | models open, take, read_identity, cleanup | REUSE unchanged | the new comparison follows `read_identity`, adds no state and no ordering |
+
+## Wave: DESIGN / [REF] Technology choices
+
+None new. `tracing` (MIT), `thiserror` (MIT/Apache-2.0), `std::sync::atomic`, the existing injected `Clock`. All already in the workspace.
+
+## Wave: DESIGN / [REF] Interface contracts
+
+Everything here is the contract the crafter builds to. Anything not named is internal. No new `pub` or cross-crate item exists.
+
+### C-1. `GatewayUpstreamConnector::connect` (`pub(crate)`)
+
+Parameters, in order: the frontend (`ServiceFrontend`, unchanged), the expected upstream identity (`&SpiffeId`, new), the deadline (`Instant`, unchanged). Returns the authenticated upstream (`GatewayUpstream`) or `GatewayUpstreamConnectError`, unchanged return type.
+
+- **Precondition.** The expected identity is the workload identity of the Service the Route that produced the frontend names (DDD-1, DDD-5). The caller never derives it from the dataplane. It is total: a Route always has a Service.
+- **Sequence and outcomes** (the order is the contract):
+  1. admission, ledger reservation, `open_upstream`, dial, receipt: unchanged outcomes (`Capacity`, `CleanupLedgerFull`, `Prepare`, `ConnectTimeout`, `Connect`, `Receipt`, `ReceiptMismatch`).
+  2. receipt `NoBackend` -> `NoBackend`. No identity is resolved, no comparison runs.
+  3. receipt `Selected` -> resolve the selected backend's identity; failure -> `SelectedIdentity` (unchanged; no comparison).
+  4. **selected identity not equal to expected -> `UpstreamNotRouteService { expected, selected }`**. No handshake begins; no octet is written; cleanup runs exactly as for any failure after the receipt.
+  5. equal -> `authenticate(connected, expected, deadline)`; its errors map to `Mtls(..)` unchanged.
+- **Postcondition on `Ok`.** The peer certificate's sole SPIFFE URI SAN equals the expected identity, and the selected identity equalled it. Equality is exact `SpiffeId` equality: no prefix, no case folding beyond what `SpiffeId` already canonicalises.
+- **Edge cases.** Selected identity from a different trust-domain or path shape: unequal, refused. Selected equals expected but the peer presents another workload: `Mtls(PeerSpiffeMismatch { expected, actual })`, unchanged variant, no identity-refused event. Cancellation (the future dropped) at any await: the existing cleanup guard releases intent and slot; the comparison holds no resource. Idempotent: no state is kept between calls.
+- **Observable invariant.** No request octet is ever written to an upstream whose authenticated peer is not the expected identity; and when the dataplane selects another workload, not even a handshake octet is.
+
+### C-2. `GatewayUpstreamConnectError::UpstreamNotRouteService` (`pub(crate)` enum, new variant)
+
+Fields: `expected: SpiffeId`, `selected: SpiffeId`. Distinct from `Mtls(PeerSpiffeMismatch)`. `Display` states that the selected backend is not the Route's Service (identities may appear: they are not secret). Mapped by the exchange to an empty `502 Bad Gateway`; it is never converted to `Internal` or to a string.
+
+### C-3. `GatewayClientMtls::authenticate` (`ports.rs`; signature unchanged)
+
+`expected_peer` is documented as the Route's Service workload identity (already verified equal to the selected identity by the connector). `PeerSpiffeMismatch { expected, actual }` therefore reports the Route's identity. The dataplane adapter and `ScriptedMtls` need no change.
+
+### C-4. The exchange's use of C-1
+
+`one_request` reads the frontend and the expected identity from one snapshot value (`self.lease.snapshot()` once), passes both to `connect`, and on `UpstreamNotRouteService` answers an empty 502 with the same lingering-reject path as other 502s. It does not log the debug `gateway.upstream.connect_failed` for this variant.
+
+### C-5. The refusal event (observable contract)
+
+| Property | Value |
+|---|---|
+| Name / target | `gateway.upstream.identity_refused` / `overdrive::gateway_connector` |
+| Level | `WARN` |
+| Fields | `route_id` (the Route's `RouteId`, Display), `expected_service` (the Route's `WorkloadId`), `selected_identity` (the selected `SpiffeId`, Display), `suppressed_since_last` (u64, refusals of this Route generation not recorded since the previous event, 0 on the first) |
+| Never carries | any request header, method, path, query, authority beyond the Route's own id, or body octet; the client address |
+| Bound | the first refusal of a Route generation records at once; a further event records only when at least 60 s of the injected clock have passed since the previous event of that generation, otherwise the refusal increments the counter. The refusal is applied to every request regardless. A new Route generation starts a new bound. |
+| Not recorded for | `NoBackend`, `SelectedIdentity`, `Mtls(..)`, `Connect`, `Receipt*`, admission or ledger errors |
+
+### C-6. Public response
+
+Unchanged shape: status-only `502 Bad Gateway`, empty body, existing lingering-reject behaviour. No identity appears in the response. `GET /v1/gateway/status` is unchanged and gains no field.
+
+## Wave: DESIGN / [REF] Lifecycle Gate Ownership
+
+### State-ownership matrix
+
+| Signal or state | Owning component | Promise it makes | Inputs that may gate it | States it must not gate |
+|---|---|---|---|---|
+| Route promotion (generation, frontend resolved) | `GatewayApplicationOwner` | the Route and frontend were coherent when promoted | Route set, certified key, identity, `ServiceFrontendResolve` | request delivery of a Service's current backend |
+| Gateway status | `GatewayStatusReads` (ADR-0227) | redacted gateway/Route admission facts, no reachability | owner state | any upstream failure cause |
+| Selection receipt `NoBackend` / `Selected` | dataplane hook, read by the connector | the hook's verdict for one intent | the service map | identity |
+| Selected backend identity | dataplane association (ADR-0347) | the workload most recently programmed at that endpoint | `update_service` commits | Route admission, workload lifecycle |
+| Upstream peer authentication | `GatewayClientMtls` | the peer chained to the bundle with one SPIFFE SAN equal to the expected identity | peer certificate | NoBackend, Route status |
+| Workload lifecycle phase (`Declared`, `Deleting`, `Deleted`) | `WorkloadLifecycle` reconciler | the workload's own teardown progress | intent, observation | the gateway's request delivery |
+| Service VIP assignment | `ServiceVipAllocator` (ADR-0049) | a digest has a VIP, freed VIPs are reused | spec digest | which workload may answer a Route |
+
+### Gate G-1 — Route's Service identity gate
+
+- **Existing evidence:** ADR-0346 (peer equals selected), ADR-0242 (503 only for `NoBackend`), ADR-0344/0347 (identity names the workload; association follows the programmed workload). Production path: `run_server` -> `GatewayApplicationOwner` (builds the connector, `application.rs:277`) -> accept loop -> `serve_connection` -> `one_request` -> `connector.connect` (`exchange.rs:243`) -> `authenticate` -> `HostGatewayClientMtls`. The gate writes no state; it changes only what `connect` returns.
+- **Owner:** `GatewayUpstreamConnector::connect`, the narrowest owner of "which upstream may carry this request"; the expected value is owned by the Route generation.
+- **Promise:** a request is delivered only to an upstream whose identity, as selected by the dataplane and as authenticated on the wire, is the workload identity of the Route's Service.
+- **Affected state:** the result of one `connect` (delivery of one request).
+- **Failure projection:**
+  - selected is another workload: `UpstreamNotRouteService` -> 502, one bounded event;
+  - selected identity unavailable or malformed: `SelectedIdentity` -> 502, no event (unchanged);
+  - handshake timeout, bad chain, no or malformed SAN, peer differs: `Mtls(..)` -> 502 (unchanged);
+  - `NoBackend`: 503 (unchanged), gate not reached;
+  - cancelled or disconnected client: the future is dropped; the guard releases intent and slot;
+  - duplicate: not applicable, no state.
+- **Explicitly unaffected:** Route promotion and status, gateway status, workload lifecycle and its teardown order, the allocator and VIP reuse, `NoBackend` 503, every other Route's delivery, the public TLS leg and the gateway SVID lifecycle.
+- **Ordering:** after receipt validation and identity resolution; before the handshake. It consumes no timeout budget of its own (a comparison of two values already in hand); the existing request and connect deadlines bound everything.
+- **Counterexamples (why not broader or earlier).** (a) Gating at Route evaluation or on the workload head: a Service redeployed with a changed digest has a `Declared` head and a new VIP while the gateway still dials the old VIP now held by another workload; the head says nothing about who answers the old frontend. (b) Gating on the allocation or spec digest: `workload restart` produces a new allocation of the same workload, the same Route must still be served (D5). (c) Gating only at the handshake: the stranger receives the gateway's ClientHello first and the operator event would depend on the stranger's certificate.
+- **Evidence lane:** pure/unit (connector with the existing doubles), seeded `overdrive-sim` (ordering independence), integration through `run_server` (reproduction), native-metal EDD capture (real kernel selection on a recycled VIP).
+
+### Required boundary scenarios (executable obligations)
+
+| # | Scenario | Oracle | Lane |
+|---|---|---|---|
+| B1 | Gate available: selected equals the Route's Service (first deploy, `workload restart`, same-id redeploy) | request served; the mTLS double sees `expected_peer` equal to the Route's identity; byte-for-byte the pre-feature path | unit + conformance |
+| B2 | Gate unavailable: selected identity missing (`BackendIdentityMissing`) | `SelectedIdentity`, 502, no event, no handshake, residue empty | unit |
+| B3 | Unrelated states: `NoBackend` still 503 with no event; another Route still serves; gateway status bytes equal before and after; the Route, allocator and delete flow untouched | status codes; receiving workload's counter for the other Route; status JSON equality | unit + conformance |
+| B4 | Late success: a request whose receipt predates a re-association is compared on the identity read afterwards and authenticated against the real peer; a refused Route that later has its own Service answering again (same-id redeploy on the old VIP) is served on the next request with no cached verdict | connector doubles with scripted re-association; conformance redeploy | unit + conformance |
+| B5 | Disconnect/reconnect: a Route re-evaluation mid-flight swaps the snapshot; an in-flight `connect` keeps its own frontend/identity pair; a `connect` dropped mid-handshake or at the comparison leaves no intent, receipt or ledger slot | extends S-PIG-134 shape | unit + seeded sim |
+| B6 | Feature disabled: gateway not enabled (`ServerConfig.gateway = None`) activates nothing; and with no mismatch the event is never recorded | boot test, event absent | integration |
+
+Seeded `overdrive-sim` invariant (DQ7, D3): across every seeded ordering of {delete A, VIP release, deploy B on A's VIP and port, redeploy A with a new digest, Route re-evaluate}, **safety:** the receiving-workload counter of any workload other than the Route's Service never increments for that Route's hostname; **liveness:** a request after the Service answers on its own current frontend is served. Seed printed on failure. Extend the existing gateway scenario in `crates/overdrive-sim/src/invariants/gateway_application.rs`; no new harness.
+
+## Wave: DESIGN / [REF] Formal protocol model
+
+**Not applicable.** The gate is a stateless per-request equality over two values read at connect time; it creates no state shared between owners and establishes no ordering (teardown ordering is explicitly irrelevant, D3), and the 60-second event bound is a log limiter, not a protocol. The existing `specs/quint/public-ingress-gateway/selection_receipt.qnt` models `open, take, read_identity, cleanup`; the new comparison follows `read_identity`, adds no variable and no action, so the model and its conformance driver are unchanged. **No quint-modeler dispatch needed.**
+
+## Wave: DESIGN / [REF] Kernel claims
+
+None new. The design relies on connect-time selection by the gateway's own `cgroup/connect4` program, cited by ADR-0242 as `kernel/bpf/cgroup.c:1664-1665 @ v7.0` and unchanged here. The refusal runs entirely in userspace after the receipt.
+
+## Wave: DESIGN / [REF] Security view (appliance threat model)
+
+Attacker: an unauthenticated public client; failure: Overdrive's own stale frontend. What the client controls: request rate and the Host/path (the Route match is unchanged). Reachable consequences: (a) another workload answering a hostname (closed by G-1); (b) log flooding (closed by the 60 s bound); (c) connection churn toward the other workload's address: each refused request still opens one TCP connection to the selected backend. That is bounded by the existing connect admission budget and ledger, and is strictly less than today, when the other workload receives the whole request. Secrets: the event carries SPIFFE ids and a Route id only. Cleanup: the existing guard closes the socket and completes the ledger record. Foreign software on the node and root compromise are out of scope (CLAUDE.md).
+
+## Wave: DESIGN / [REF] Cost budgets
+
+- **Hot path per request:** one `SpiffeId` equality on a path that already does a `connect(2)`, a BPF hook, a receipt read and an mTLS handshake. Zero extra store reads, zero extra syscalls, zero extra round trips, zero per-request allocation (the expected identity is derived once per Route generation and borrowed). Satisfies the DISCUSS guardrail.
+- **Refusal path:** cheaper than today's 502 (no handshake); at most one relaxed atomic compare-and-update per refused request; the event at most once per 60 s per Route generation.
+- **Validation budget:** approximately 3 new connector acceptance tests (the existing `host_pure` doubles), 1 extension of the seeded gateway scenario, 1 conformance scenario set in the existing gateway end-to-end boundary (recycled VIP, new VIP, restart, same-id redeploy), 1 EDD capture on native metal. No new lane, feature, xtask command, Quint check or benchmark. No competing-mechanism choice here was made on performance grounds, so no benchmark spike is requested.
+
+## Wave: DESIGN / [REF] Validation items
+
+| # | Item | Class | Status |
+|---|---|---|---|
+| V-1 | Reproduction: deploy A + Route, delete A, deploy B on A's freed VIP and port, request A's hostname: B answers on an unfixed gateway (the premise; DISTILL's first RED) | premise check; its falsification makes the feature moot, it does not reshape a contract | **Spike request S-1** (run before approval) |
+| V-2 | A connection closed by the gateway before any handshake leaves no residue at the selected workload's leg-C listener and does not count against its per-allocation flow quota | not contract-shaping (changes no signature; a failure would be a defect in existing close handling) | Tier 3 test in DELIVER; no `Open` blocker |
+| V-3 | `selected_backend_identity` returns the recycled workload's identity on a recycled endpoint | not contract-shaping: discharged by ADR-0347 and the `selection_receipt.qnt` re-association runs; if it were stale, the handshake backstop still refuses | covered by B4 |
+
+**Spike request S-1.** Hypothesis: on the unfixed gateway, with the gateway enabled, the sequence deploy `pay-api` (TCP 8443) + Route `pay.example.test`, `workload delete pay-api`, deploy `docs-site` (TCP 8443) returns `docs-site`'s response for `pay.example.test`. Prediction: `docs-site` is allocated `pay-api`'s old VIP; the request returns 200 with `docs-site` content; the gateway logs no error; `docs-site` records the request. Falsification: a 502/503, or a different VIP for `docs-site`, or the Route being refused at resolution. Also run the second variant: redeploy `pay-api` with a changed spec while `docs-site` holds the old VIP, expecting `docs-site` content (or 503 if its backend is gone). Run through `run_server`/`serve` on the metal host (ordinary `metal run` of a throwaway probe under `spike-scratch/`, `spike.md`); record `uname -r` (7.0 required) and paste output.
+
+## Wave: DESIGN / [REF] Scope limitations and tracking
+
+| # | Limitation | Pinned where | Tracking |
+|---|---|---|---|
+| L1 | A Service whose VIP changed stays refused/503 until the Route set changes | ADR-0408 consequences | #425 (existing, created on the Q3 ruling) |
+| L5 (proposed, judged **not** a limitation) | The 60 s event interval and the one-Route cap are constants without a knob | ADR-0410 | none proposed: a property of the mechanism, not something the feature withholds. Surfaced for your confirmation (proposal P5) |
+
+No issue is created by this run. L2-L4 from DISCUSS are unchanged.
+
+## Wave: DESIGN / [REF] Open questions for DISTILL
+
+1. Where the seeded invariant's dataplane double learns a recycled identity: extend the existing gateway sim rig or add a minimal `SimGatewayConnectDataplane` re-association script (rig owner decides; no new production surface).
+2. Whether the recycled-VIP and new-VIP scenarios are one `tests/conformance` fixture with two arms (preferred: one composition) and which guest group places it (`cgroup-default`; native-launcher is not allowed for product tests).
+3. Registry and docs: `OUT-PIG-GATEWAY-EXACT-PEER`, the workload-deletion known-gap row (`workload-deletion/feature-delta.md:603`) and `website/content/docs/how-to/delete-a-workload.mdx` move at finalize, after approval.
+4. The conformance oracle for "no octet reaches the other workload" is the other workload's inbound byte counter, not the gateway's own record.
+
+## Wave: DESIGN / [REF] Handoff
+
+To DISTILL (acceptance-designer): interface contract C-1..C-6, gate G-1 and scenarios B1-B6, the seeded invariant, S-1 result. To platform-architect: no external integration is added; no contract-test annotation. Architecture enforcement: no new module boundary; `dst-lint` already scans `overdrive-gateway`. DESIGN peer review and the four-reviewer round (adversarial, subtractive, security, performance) have **not** run; the orchestrator dispatches them after the user rules on the proposals.
