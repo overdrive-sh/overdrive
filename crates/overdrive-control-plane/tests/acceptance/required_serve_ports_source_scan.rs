@@ -191,10 +191,11 @@ const ADAPTER_TYPES: [&str; 33] = [
 /// that nothing in `src/lib.rs` outside [`HOST_CONSTRUCTION_EXEMPT_FN`] may
 /// contain. An empty method matches the bare identifier: a unit struct is
 /// constructed without a path call (`Arc::new(OsEntropy)`).
-const BOOT_CONSTRUCTIONS: [(&str, &str); 37] = [
+const BOOT_CONSTRUCTIONS: [(&str, &str); 38] = [
     ("LocalIntentStore", "open"),
     ("RedbViewStore", "open"),
-    ("RedbJournalStore", "new"),
+    ("RedbJournalStore", "open"),
+    ("RedbJournalStore", "open_with"),
     ("Database", "create"),
     ("RcgenCa", "new"),
     ("RcgenCaFactory", "new"),
