@@ -28,8 +28,9 @@
 //! Two more rows extend the lifecycle scenario: `hand-address-to-other-workload`
 //! programs the Service's frontend, through the Sim dataplane's own `update_service`, with a
 //! backend of another workload (`docs-site`) at the endpoint the gateway froze when it promoted
-//! the Route, and the Sim peer now presents that workload's identity; `return-address-to-route-service` programs the Route's own Service there again. The planner does not draw them;
-//! a schedule file that names them is replayed. The oracle is the other workload's inbound side:
+//! the Route, and the Sim peer now presents that workload's identity; `return-address-to-route-service` programs the Route's own Service there again. The planner draws a hand-over
+//! window (the return follows the hand-over) for a share of the seeds; a schedule file that
+//! names them is replayed too. The oracle is the other workload's inbound side:
 //! while it holds the address, no upstream leg may be armed toward it (an armed leg is a
 //! completed handshake with it, after which the request octets flow), whichever order the
 //! Route generations, the address changes and the requests came in.
@@ -552,6 +553,8 @@ fn place_connection_faults<O>(
 enum LifecycleOwn {
     Withdraw,
     Restart,
+    HandAddress,
+    ReturnAddress,
 }
 
 /// The rows only a shutdown plan holds.
@@ -651,6 +654,22 @@ impl Draft {
     }
 }
 
+/// Hand the Service's address to another workload and give it back later: a window of rows
+/// after the first apply, drawn for a share of the seeds. The return always follows the hand-over,
+/// so the Route's own Service holds its address again before the closing shutdown.
+fn insert_address_window(
+    body: &mut Vec<Token<LifecycleOwn>>,
+    faults: &mut rand_chacha::ChaCha8Rng,
+) {
+    if !faults.gen_bool(0.5) {
+        return;
+    }
+    let hand = faults.gen_range(1..=body.len());
+    body.insert(hand, Token::Own(LifecycleOwn::HandAddress));
+    let back = faults.gen_range(hand + 1..=body.len());
+    body.insert(back, Token::Own(LifecycleOwn::ReturnAddress));
+}
+
 /// Plan `gateway-application-generation-lifecycle-is-safe`: a pure function of the seed
 /// (ADR-0392). Offsets and the runtime seed come from `schedule`; counts, spans and graces from
 /// `workload`; the Route's id and paths from `ids`; where the hold windows fall from `faults`.
@@ -685,6 +704,7 @@ fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
         false,
         (&mut draft.schedule, &mut draft.faults),
     );
+    insert_address_window(&mut body, &mut draft.faults);
 
     let grace_ms = draft.workload.gen_range(SHUTDOWN_GRACE_MS);
     let (route_id, hostname) = (draft.route_id.clone(), draft.hostname.clone());
@@ -693,6 +713,14 @@ fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
     let mut retained_until_ms = 0_u64;
     for token in body {
         let quiet = match token {
+            Token::Own(LifecycleOwn::HandAddress) => {
+                rows.push(GatewayLifecycleRow::HandAddressToOtherWorkload { at_ms });
+                0
+            }
+            Token::Own(LifecycleOwn::ReturnAddress) => {
+                rows.push(GatewayLifecycleRow::ReturnAddressToRouteService { at_ms });
+                0
+            }
             Token::Apply { path } => {
                 rows.push(GatewayLifecycleRow::ApplyRoute {
                     at_ms,
@@ -862,6 +890,8 @@ impl Ledger {
         self.supersede_unpromoted();
         let next = u32::try_from(self.ordinals.len() + 1).unwrap_or(u32::MAX);
         let ordinal = *self.ordinals.entry(generation).or_insert(next);
+        // Applying the same Route again is the same generation, promotable once more.
+        self.never_promotable.remove(&ordinal);
         self.paths.insert(ordinal, path.to_owned());
         self.latest = Some(ordinal);
         ordinal
@@ -1879,9 +1909,11 @@ impl<R: GatewayRows> GatewayWorld<R> {
         let first = self.ports.relay.leg_transcripts().len();
         // The scripts a connection that meets an armed failure never reaches are not queued: the
         // relay would play them for a later connection.
-        let owed = match (self.armed.next_on_path(), self.other_workload_since_legs) {
-            // Another workload holds the address: the gate refuses it, a 502 with no leg.
-            (None, Some(_)) => Answer::BadGateway,
+        let held_by_other = self.other_workload_since_legs.is_some();
+        let owed = match (self.armed.next_on_path(), held_by_other) {
+            // Another workload holds the address: the gate refuses it, a 502 with no leg. The
+            // refusal precedes the upstream arm, so an armed upstream-arm failure stays armed.
+            (None | Some(PathFault::UpstreamArm), true) => Answer::BadGateway,
             (fault, _) => Answer::owed(fault),
         };
         if owed != Answer::Refused {
@@ -1918,7 +1950,11 @@ impl<R: GatewayRows> GatewayWorld<R> {
                 owed.label()
             )));
         }
-        if let Some(fault) = self.armed.next_on_path() {
+        let acted = self
+            .armed
+            .next_on_path()
+            .filter(|fault| !(held_by_other && *fault == PathFault::UpstreamArm));
+        if let Some(fault) = acted {
             self.armed.acted(fault);
         }
         if answer == Answer::Refused {

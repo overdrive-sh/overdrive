@@ -54,11 +54,13 @@ const UPSTREAM_ARM_OP: &str = "fault-gateway-upstream-arm-failure";
 const RETAIN_OP: &str = "retain-connection";
 
 /// The workload ops of each scenario's own row enum (feature-delta § "Gateway scenarios").
-const LIFECYCLE_WORKLOAD: [&str; 6] = [
+const LIFECYCLE_WORKLOAD: [&str; 8] = [
     "apply-route",
     "withdraw-route",
     "retain-connection",
     "restart-owner",
+    "hand-address-to-other-workload",
+    "return-address-to-route-service",
     "begin-shutdown",
     "heal",
 ];

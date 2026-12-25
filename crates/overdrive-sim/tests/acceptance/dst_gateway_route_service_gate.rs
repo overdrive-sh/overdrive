@@ -141,7 +141,6 @@ fn with_ordering(table: &mut toml::Table, seed: u64) {
 /// other workload is the legs the relay mints, which stay at the count they had when it took the
 /// address).
 #[test]
-#[should_panic(expected = "armed toward a workload other than the Route's Service")]
 fn no_seeded_ordering_reaches_a_workload_other_than_the_routes_service() {
     let dir = scratch();
     let invariant = scenario(LIFECYCLE);

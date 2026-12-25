@@ -3807,7 +3807,6 @@ async fn request_with_a_stranger_behind_the_address(world: &World, request: &[u8
 /// legs, the registered intents and receipts, the gateway status row.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(expected = "the recycled address answers a status-only 502")]
 async fn a_recycled_service_address_answers_a_status_only_502_and_reaches_no_other_workload() {
     let world = World::start(RECYCLED_ADDRESS, Spec::default()).await;
     world.dataplane.hand_the_address_to("docs-site");

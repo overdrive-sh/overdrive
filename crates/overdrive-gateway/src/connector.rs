@@ -48,13 +48,12 @@ impl GatewayUpstreamConnector {
     }
 
     /// `expected` is the workload identity of the Route's Service, supplied by
-    /// the exchange (the contract compares it with the selected backend's
-    /// identity after the receipt and before the handshake). SCAFFOLD: the
-    /// comparison is not wired yet, so the argument is not read.
+    /// the exchange. The selected backend's identity must equal it exactly;
+    /// otherwise the connect is refused before any handshake begins.
     pub(crate) async fn connect(
         &self,
         frontend: ServiceFrontend,
-        _expected: &SpiffeId,
+        expected: &SpiffeId,
         deadline: Instant,
     ) -> Result<GatewayUpstream, GatewayUpstreamConnectError> {
         let selected = self.dial(frontend, deadline).await?;
@@ -63,6 +62,12 @@ impl GatewayUpstreamConnector {
             .selected_backend_identity(selected.backend_id)
             .map_err(GatewayUpstreamConnectError::SelectedIdentity)?;
         emit_selected_receipt(&selected.intent, selected.backend_id, &peer);
+        if peer != *expected {
+            return Err(GatewayUpstreamConnectError::UpstreamNotRouteService {
+                expected: expected.clone(),
+                selected: peer,
+            });
+        }
         let std_stream =
             selected.stream.into_std().map_err(|_| GatewayUpstreamConnectError::Connect)?;
         let connected: OwnedFd = std_stream.into();
@@ -273,8 +278,7 @@ pub(crate) enum GatewayUpstreamConnectError {
     #[error("selected backend identity failed: {0}")]
     SelectedIdentity(GatewayConnectDataplaneError),
     /// The dataplane selected a backend whose workload is not the Route's
-    /// Service. SCAFFOLD: constructed by the pre-handshake comparison.
-    #[expect(dead_code, reason = "constructed by the comparison, which is not wired yet")]
+    /// Service; refused before any handshake.
     #[error(
         "the selected backend is not the Route's Service: expected {expected}, selected {selected}"
     )]
@@ -766,7 +770,6 @@ mod acceptance {
     /// live receipt, the ledger slot, the connected socket and the handshake
     /// attempts.
     #[tokio::test]
-    #[should_panic(expected = "the selected backend belongs to another workload")]
     async fn a_selected_backend_of_another_workload_is_refused_before_any_handshake() {
         let fx = fixture(ReceiptMode::Selected).await;
         recycle_the_address_to_a_stranger(&fx);
@@ -835,7 +838,6 @@ mod acceptance {
     ///
     /// CONTRACT_SHAPE: bounded-change.
     #[tokio::test]
-    #[should_panic(expected = "the selected backend belongs to another workload")]
     async fn a_refusal_caches_nothing_and_the_next_connect_is_decided_afresh() {
         let fx = fixture(ReceiptMode::Selected).await;
         recycle_the_address_to_a_stranger(&fx);

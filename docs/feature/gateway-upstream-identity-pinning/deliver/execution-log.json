@@ -1,5 +1,48 @@
 {
-  "schema_version": "5.0",
+  "schema_version": "3.0",
   "feature_id": "gateway-upstream-identity-pinning",
-  "events": []
+  "events": [
+    {
+      "sid": "01-01",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: markers removed but pre-change RED run not observed; step halted on acceptance-designer test gap (dst_gateway_fault LIFECYCLE_WORKLOAD list)",
+      "t": "2026-12-25T21:42:34Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "GREEN",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: dst_gateway_fault::the_gateway_scenarios_plan_exactly_their_declared_class red until acceptance-designer extends LIFECYCLE_WORKLOAD with the two address ops",
+      "t": "2026-12-25T21:42:34Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: not committed; GREEN not reached, awaiting acceptance-designer test edit",
+      "t": "2026-12-25T21:42:35Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-25T21:48:30Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-25T21:58:05Z"
+    },
+    {
+      "sid": "01-01",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-25T21:58:05Z"
+    }
+  ]
 }
