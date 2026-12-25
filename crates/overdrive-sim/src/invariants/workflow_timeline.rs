@@ -1641,6 +1641,8 @@ struct Reported {
     terminal_durable: bool,
     /// The `Terminal` is durable but its row write failed to publish it.
     unpublished: bool,
+    /// The trace recorded a failing `Terminal` append whose entry is absent from the journal.
+    landing_absent: bool,
 }
 
 impl Instance {
@@ -1659,6 +1661,20 @@ impl Instance {
             lost_emits: 0,
             reported: Reported::default(),
         }
+    }
+
+    /// The instance's body ended: the journal holds everything an uninterrupted run records
+    /// before its `Terminal`, so the engine's next journal write is that `Terminal`.
+    fn body_ended(&self, run: &[LoadedEntry]) -> bool {
+        let shape = &self.spec.shape;
+        if let Some(redrives) = shape.expected_redrives() {
+            let redrives = redrives as usize;
+            return count_kind(run, "RetryAttempted") == redrives
+                && self.attempts.load(Ordering::SeqCst) == redrives + 1;
+        }
+        shape.expected_kinds().is_some_and(|expected| {
+            expected.split_last().is_some_and(|(_terminal, before)| kinds(run) == before)
+        })
     }
 
     /// `delivered` datagrams per port, less the ones a dead engine's unrecorded steps re-fired.
@@ -2114,6 +2130,15 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
         for (id, instance) in &mut self.instances {
             let run = self.seen.run(id);
             if !has_terminal(run) {
+                // The body ended, so its `Terminal` append is failing under the armed journal,
+                // and the journal read around the fault holds no such entry.
+                if self.armed.journal
+                    && !instance.reported.landing_absent
+                    && instance.body_ended(run)
+                {
+                    instance.reported.landing_absent = true;
+                    trace.scenario("journal-landed", format!("instance={id} kind=Terminal no"));
+                }
                 continue;
             }
             if !instance.reported.terminal_durable {
@@ -2161,7 +2186,7 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             .map(|(id, _)| id.clone())
             .collect();
         for id in &stalled {
-            self.issue_start(id, trace).await?;
+            self.issue_start(id, false, trace).await?;
         }
         Ok(!stalled.is_empty())
     }
@@ -2169,11 +2194,31 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
     /// `WorkflowEngine::start` for the instance. While the journal fault is armed the engine's
     /// journal load fails and `start` returns the error to its caller; the owner re-issues it
     /// after the heal.
-    async fn issue_start(&mut self, id: &str, trace: &mut Trace) -> Result<(), Violation> {
+    async fn issue_start(
+        &mut self,
+        id: &str,
+        racing_duplicate: bool,
+        trace: &mut Trace,
+    ) -> Result<(), Violation> {
         let Some(instance) = self.instances.get_mut(id) else {
             unreachable!("a start is issued for a started instance")
         };
-        match self.live.start(instance, Arc::clone(&instance.attempts)).await {
+        // A first start is raced by a second `start` of the same instance on the paused runtime
+        // (DST-6): the engine claims the instance before it loads the journal, so the second
+        // finds the claim and is a no-op. A re-issued start is single: on an instance whose
+        // `Terminal` is already durable a second one would publish its row a second time.
+        let (first, second) = futures::future::join(
+            self.live.start(instance, Arc::clone(&instance.attempts)),
+            async {
+                if racing_duplicate {
+                    self.live.start(instance, Arc::clone(&instance.attempts)).await
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .await;
+        match first.and(second) {
             Ok(()) => {
                 instance.deferred = false;
                 Ok(())
@@ -2209,7 +2254,7 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             })?;
         }
         self.instances.insert(instance.id.clone(), started);
-        self.issue_start(&instance.id, trace).await
+        self.issue_start(&instance.id, true, trace).await
     }
 
     /// Write the signal row. The write is the scenario's stimulus, not the owner's: it must not
@@ -2282,7 +2327,12 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             if self.seen.emitted(id) > recorded_emits + instance.lost_emits {
                 instance.lost_emits += 1;
             }
-            if instance.spec.shape.is_retrying() {
+            // A drive is lost only when it is provably unrecorded: more drives began than the
+            // journal's `RetryAttempted` entries and the drives already counted lost explain.
+            let recorded_drives = count_kind(run, "RetryAttempted") + instance.lost_drives;
+            if instance.spec.shape.is_retrying()
+                && instance.attempts.load(Ordering::SeqCst) > recorded_drives
+            {
                 instance.lost_drives += 1;
             }
             instance.disturbed = true;
@@ -2298,7 +2348,7 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             .cloned()
             .collect();
         for id in unfinished {
-            self.issue_start(&id, trace).await?;
+            self.issue_start(&id, false, trace).await?;
         }
         Ok(())
     }
