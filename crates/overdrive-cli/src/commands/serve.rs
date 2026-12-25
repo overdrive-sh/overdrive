@@ -226,8 +226,8 @@ pub async fn run(args: ServeArgs, nofile_soft: u64) -> Result<ServeHandle, CliEr
 /// [`CliError::NodeConfiguration`] when the node configuration file is
 /// unreadable or refused; [`CliError::ProbeRefused`] when the cgroupfs probe
 /// fails;
-/// [`CliError::Transport`] for every error of step 2 or 3 (a `ViewStoreBoot`
-/// error emits `health.startup.refused` first).
+/// [`CliError::Transport`] for every error of step 2 or 3 (a `ViewStoreBoot` or
+/// `JournalBoot` error emits `health.startup.refused` first).
 pub async fn run_with_adapters<F>(
     args: ServeArgs,
     cgroup_fs: Arc<dyn CgroupFs>,
@@ -281,6 +281,14 @@ where
                 event = "health.startup.refused",
                 cause = %e,
                 "ViewStore boot failed; refusing to start"
+            );
+        }
+        if matches!(e, ControlPlaneError::JournalBoot(_)) {
+            tracing::error!(
+                target: "overdrive::health",
+                event = "health.startup.refused",
+                cause = %e,
+                "workflow journal boot failed; refusing to start"
             );
         }
         CliError::Transport {

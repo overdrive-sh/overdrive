@@ -3291,11 +3291,14 @@ impl ServerHandle {
         }
         tracing::debug!(name: "serve.shutdown.stage_complete", stage = "convergence");
 
-        // 1a. Ask the workflow engine to stop. The convergence loop, the only
-        //     producer of `StartWorkflow`, has ended, so no task can start
-        //     after the signal. The request is synchronous and joins nothing: an
-        //     instance waiting in a journal retry ends at its next sleep
-        //     boundary, and the next boot re-drives it from the journal.
+        // 1a. Ask the workflow engine to stop. The convergence loop has
+        //     ended, but an Action a running body emitted still re-enters the
+        //     shim until the emit-drain loop is cancelled in 1b, so a
+        //     `StartWorkflow` can still start an instance after the signal.
+        //     The request is synchronous and joins nothing: an instance
+        //     waiting in a journal retry, including one started after the
+        //     signal, ends at its next retry wait, and the next boot
+        //     re-drives it from the journal.
         tracing::debug!(name: "serve.shutdown.stage_begin", stage = "workflow_engine");
         self.workflow_engine_for_shutdown.request_shutdown();
         tracing::debug!(name: "serve.shutdown.stage_complete", stage = "workflow_engine");
@@ -3426,6 +3429,22 @@ struct FailedBootTasks {
     shared_network_supervisor: Option<SharedNetworkSupervisorHandle>,
     dns_owner: Option<DnsServeTaskOwner>,
     guest_flow_owner: Option<Arc<guest_network::HostSharedGuestNetworkOwner>>,
+}
+
+/// The boot refusal for a failed workflow-journal probe: the classified store error the
+/// failing stage carries, so the retryable/deterministic distinction survives to the caller.
+fn journal_probe_refusal(err: journal::ProbeError) -> error::ControlPlaneError {
+    use journal::{JournalStoreError, ProbeError};
+    let source = match err {
+        ProbeError::WriteFailed { source }
+        | ProbeError::CommitFailed { source }
+        | ProbeError::ReadFailed { source }
+        | ProbeError::CleanupFailed { source } => source,
+        ProbeError::RoundTripMismatch { .. } => JournalStoreError::Unusable {
+            message: "the journal probe read back bytes other than it wrote".to_string(),
+        },
+    };
+    error::ControlPlaneError::JournalBoot(source)
 }
 
 impl FailedBootTasks {
@@ -4458,6 +4477,17 @@ async fn boot_server(
     // engine is now reachable in the production binary, replacing the
     // 01-05/01-06 `dispatch(... None)` placeholder.
     let journal: Arc<dyn journal::JournalStore> = Arc::clone(&stores.journal);
+    // Earned Trust (ADR-0066 §4): wire, then probe, then use. A journal that cannot
+    // write, read back and delete its sentinel refuses startup before the engine exists.
+    journal.probe().await.map_err(|probe_err| {
+        tracing::error!(
+            target: "overdrive::health",
+            data_dir = %config.data_dir.display(),
+            cause = %probe_err,
+            "workflow journal probe failed; control-plane will not start"
+        );
+        journal_probe_refusal(probe_err)
+    })?;
     let workflow_engine = Arc::new(workflow_runtime::WorkflowEngine::new(
         journal,
         clock.clone(),

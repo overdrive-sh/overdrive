@@ -361,7 +361,6 @@ async fn the_reload_that_confirms_a_landed_terminal_is_itself_retried() {
 /// their retry wait. Oracle: stored entries by kind, the row, the body's own record of any `ctx`
 /// error.
 #[tokio::test]
-#[should_panic(expected = "every entry must be durable exactly once")]
 async fn concurrent_ctx_op_appends_that_fail_are_each_durable_exactly_once() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| match (call.kind, call.nth_of_kind) {

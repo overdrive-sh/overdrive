@@ -589,7 +589,6 @@ fn assert_the_ending_failure_is_logged_inside_the_minute(events: &[Captured], ki
 /// retry. Fault stimulus: the step's first `RunResult` append fails retryably, every later one is
 /// unusable. Oracle: captured events, row, journal, live set.
 #[tokio::test]
-#[should_panic(expected = "the failure that ends the retry must be logged as its own error event")]
 async fn a_deterministic_step_append_failure_after_a_retryable_one_still_emits_the_ending_event() {
     let (journal, clock, probes) = world();
     let capture = capture_engine_errors(&clock);
@@ -619,7 +618,6 @@ async fn a_deterministic_step_append_failure_after_a_retryable_one_still_emits_t
 /// `Terminal` append fails retryably, the next is unusable. Oracle: captured events, row, journal,
 /// live set.
 #[tokio::test]
-#[should_panic(expected = "the failure that ends the retry must be logged as its own error event")]
 async fn an_unusable_terminal_append_after_a_retryable_one_still_emits_the_ending_event() {
     let (journal, clock, probes) = world();
     let capture = capture_engine_errors(&clock);

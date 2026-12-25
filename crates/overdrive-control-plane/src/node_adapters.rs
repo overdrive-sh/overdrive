@@ -209,7 +209,15 @@ impl StoreAdapters {
             )?);
         let journal_path = config.data_dir.join("workflow-journal.redb");
         let journal: Arc<dyn JournalStore> =
-            Arc::new(crate::journal::RedbJournalStore::open(journal_path)?);
+            Arc::new(crate::journal::RedbJournalStore::open(&journal_path).map_err(|e| {
+                tracing::error!(
+                    target: "overdrive::health",
+                    journal_path = %journal_path.display(),
+                    cause = %e,
+                    "workflow journal open failed"
+                );
+                e
+            })?);
         Ok(Self { intent, views, journal })
     }
 }

@@ -45,8 +45,10 @@
 
 use std::fs::OpenOptions;
 use std::io;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use parking_lot::Mutex;
@@ -121,7 +123,9 @@ pub struct RedbJournalStore {
 
 impl RedbJournalStore {
     /// Create-or-open the journal at `path`: [`open_with`](Self::open_with) over redb's
-    /// `FileBackend` for the path.
+    /// `FileBackend` for the path. Only the first open creates the file (mode `0600`); a lazy
+    /// reopen after a failure never does, so a file that has vanished is a retryable `Io`
+    /// (`NotFound`) and never a silently empty journal.
     ///
     /// # Errors
     ///
@@ -129,12 +133,15 @@ impl RedbJournalStore {
     /// cure; [`JournalStoreError::Unusable`] when the file is not a usable redb file.
     pub fn open(path: impl Into<PathBuf>) -> JsResult<Self> {
         let path = path.into();
+        let opened_before = AtomicBool::new(false);
         Self::open_with(move || {
+            let reopen = opened_before.swap(true, Ordering::SeqCst);
             let file = OpenOptions::new()
                 .read(true)
                 .write(true)
-                .create(true)
+                .create(!reopen)
                 .truncate(false)
+                .mode(0o600)
                 .open(&path)?;
             FileBackend::new(file).map_err(io::Error::other)
         })
@@ -171,7 +178,7 @@ impl RedbJournalStore {
 
     /// Decode CBOR bytes back into a [`LoadedEntry`].
     fn decode(bytes: &[u8]) -> JsResult<LoadedEntry> {
-        ciborium::from_reader(bytes).map_err(|e| JournalStoreError::Decode(e.to_string()))
+        ciborium::from_reader(bytes).map_err(|e| JournalStoreError::Decode(decode_failure_kind(&e)))
     }
 
     /// The next step index for `workflow_id`. Append position is 1:1 with
@@ -257,6 +264,20 @@ fn append_blocking(db: &Database, workflow_id: &WorkflowId, bytes: &[u8]) -> JsR
     }
     write.commit().map_err(map_commit_error)?;
     Ok(())
+}
+
+/// The class and offset of a CBOR decode failure, never the decoder's message: a semantic error
+/// message can echo a fragment of the persisted payload into the logs.
+fn decode_failure_kind<E>(err: &ciborium::de::Error<E>) -> String {
+    match err {
+        ciborium::de::Error::Io(_) => "read failure".to_string(),
+        ciborium::de::Error::Syntax(offset) => format!("syntax error at offset {offset}"),
+        ciborium::de::Error::Semantic(Some(offset), _) => {
+            format!("semantic error at offset {offset}")
+        }
+        ciborium::de::Error::Semantic(None, _) => "semantic error".to_string(),
+        _ => "decode error".to_string(),
+    }
 }
 
 /// Read and decode the stored entries for `workflow_id` in ascending step

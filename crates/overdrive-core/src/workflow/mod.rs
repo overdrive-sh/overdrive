@@ -713,7 +713,7 @@ impl std::fmt::Display for AwaitOp {
 /// `emit_action`) now return `Result<_, TerminalError>`: an infra
 /// `WorkflowCtxError` raised inside a ctx op is **projected** to
 /// [`TerminalError::explicit`] at the ctx-op boundary (via
-/// `infra_terminal`) so a workflow body composes the ops with a
+/// `project`) so a workflow body composes the ops with a
 /// clean `?` against its own `Result<Output, TerminalError>` return. This type
 /// therefore survives only as:
 ///
@@ -1736,7 +1736,7 @@ impl WorkflowCtx {
     /// failure occurs inside the journal cursor (non-deterministic replay,
     /// journal-record failure, deserialise failure) — projected to kind
     /// [`Explicit`](TerminalErrorKind::Explicit) at the ctx-op boundary via
-    /// `infra_terminal` (ADR-0065 §4 Model Z); a CBOR
+    /// `project` (ADR-0065 §4 Model Z); a CBOR
     /// serialise/deserialise failure on the step's own value is likewise
     /// projected. A `StepError::Retryable` TRANSIENT step is NOT an error the
     /// body observes — it PARKS the body and is surfaced by the engine as
@@ -1853,7 +1853,7 @@ impl WorkflowCtx {
     /// when an engine-internal infra failure occurs inside the journal cursor
     /// (a non-deterministic replay at this cursor, or the live-path durable
     /// record of the armed deadline failing) — projected at the ctx-op boundary
-    /// via `infra_terminal` (ADR-0065 §4 Model Z). It no longer returns
+    /// via `project` (ADR-0065 §4 Model Z). It no longer returns
     /// a `WorkflowCtxError`.
     pub async fn sleep(&self, duration: Duration) -> Result<(), TerminalError> {
         if let Some(deadline_unix) = self.project(self.journal.replay_sleep().await).await? {
@@ -1906,7 +1906,7 @@ impl WorkflowCtx {
     /// when an engine-internal infra failure occurs inside the journal cursor
     /// (the signal-surface read failing, a non-deterministic replay, or a
     /// durable record failing) — projected at the ctx-op boundary via
-    /// `infra_terminal` (ADR-0065 §4 Model Z). It no longer returns a
+    /// `project` (ADR-0065 §4 Model Z). It no longer returns a
     /// `WorkflowCtxError`.
     pub async fn wait_for_signal(
         &self,
@@ -1960,7 +1960,7 @@ impl WorkflowCtx {
     /// when an engine-internal infra failure occurs inside the journal cursor
     /// (the Action channel send failing — channel closed / full — a
     /// non-deterministic replay, or the durable record failing) — projected at
-    /// the ctx-op boundary via `infra_terminal` (ADR-0065 §4 Model Z).
+    /// the ctx-op boundary via `project` (ADR-0065 §4 Model Z).
     /// It no longer returns a `WorkflowCtxError`.
     pub async fn emit_action(&self, action: Action) -> Result<(), TerminalError> {
         if self.project(self.journal.replay_emit().await).await? {
