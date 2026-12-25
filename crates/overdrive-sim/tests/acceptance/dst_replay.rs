@@ -12,9 +12,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use overdrive_sim::{
-    GatewayEffect, Harness, InvariantStatus, RootSeed, ScheduleFile, SpecTrace, VolumeEffect,
+    ClaimRead, GatewayEffect, Harness, InvariantStatus, LaunchClaim, RootSeed, ScheduleFile,
+    SpecTrace, StartOutcome, VolumeEffect, VolumeStep,
 };
 use overdrive_testing::placement;
 use proptest::prelude::*;
@@ -449,4 +451,160 @@ proptest! {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// What the recorded steps are made of (ADR-0401: observed effects, pinned accessor reads)
+// ---------------------------------------------------------------------------
+
+/// The volume steps of a fresh plan, or `None` for a plan an off-spec row disqualifies. A plan
+/// with no off-spec row and no spec trace is a planner defect.
+fn volume_steps_of(dir: &Path, seed: u64, name: &str) -> Option<Vec<VolumeStep>> {
+    let (path, table) = planned_table(dir, seed, scenario(name));
+    let off_spec = rows(&table).iter().any(is_off_spec_row);
+    match only_result(&replay_table(&path, &table)).spec_trace.clone() {
+        None => {
+            assert!(off_spec, "{name}/{seed}: a fresh on-spec plan lost its spec trace");
+            None
+        }
+        Some(SpecTrace::NodeVolume(steps)) => Some(steps),
+        Some(other) => panic!("{name}/{seed}: wrong trace {other:?}"),
+    }
+}
+
+/// Contract: the gateway's status read lists the draining generations ascending
+/// (`ApplicationStatusRead`), at every step of every fresh plan. Oracle: the status read of each
+/// recorded step, for any seed. `CONTRACT_SHAPE`: pure-function (the plan is a function of the seed).
+#[test]
+#[should_panic(expected = "a fresh gateway plan must yield a gateway spec trace")]
+fn the_gateway_status_read_lists_draining_generations_ascending_at_every_step() {
+    let dir = scratch();
+    let mut draining_seen = 0_usize;
+    for index in 0..64_u64 {
+        let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+        let (path, table) = planned_table(dir.path(), seed, scenario(SPEC_SCENARIOS[0]));
+        let report = replay_table(&path, &table);
+        let Some(SpecTrace::GatewayApplication(steps)) = &only_result(&report).spec_trace else {
+            panic!("seed {seed}: a fresh gateway plan must yield a gateway spec trace");
+        };
+        for (position, step) in steps.iter().enumerate() {
+            assert!(
+                step.status.draining.windows(2).all(|pair| pair[0] < pair[1]),
+                "seed {seed} step {position}: draining {:?} is not ascending",
+                step.status.draining
+            );
+            draining_seen += step.status.draining.len();
+        }
+    }
+    assert!(draining_seen > 0, "some of 64 seeds must read a draining generation");
+}
+
+/// Contract: an effect is an observation at the owner or its driven ports, never the schedule
+/// row's intent. A launch aborted by a control-plane restart or a node reboot never returns from
+/// `start`; a launch returns once; every effect of an allocation follows the observation of its
+/// own launch, and a VMM's ready or kill follows its accepted create. Fault stimulus: the
+/// planned restarts and reboots. Oracle: the effect order of the recorded steps, over 64 seeds
+/// per volume scenario. `CONTRACT_SHAPE`: pure-function.
+#[test]
+#[should_panic(expected = "a fresh on-spec plan lost its spec trace")]
+fn the_volume_effects_follow_what_each_launch_actually_did() {
+    let dir = scratch();
+    let mut restarts_seen = 0_usize;
+    for name in &SPEC_SCENARIOS[1..] {
+        for index in 0..64_u64 {
+            let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+            let Some(steps) = volume_steps_of(dir.path(), seed, name) else { continue };
+            let mut begun: BTreeSet<u32> = BTreeSet::new();
+            let mut running: BTreeSet<u32> = BTreeSet::new();
+            let mut accepted: BTreeSet<u32> = BTreeSet::new();
+            for effect in steps.iter().flat_map(|step| &step.effects) {
+                match effect {
+                    VolumeEffect::LaunchBegun { alloc } => {
+                        begun.insert(*alloc);
+                        running.insert(*alloc);
+                    }
+                    VolumeEffect::ControlPlaneRestarted | VolumeEffect::NodeRebooted => {
+                        restarts_seen += 1;
+                        running.clear();
+                    }
+                    VolumeEffect::StartReturned { alloc, .. } => assert!(
+                        running.remove(alloc),
+                        "{name}/{seed}: start returned for allocation {alloc}, whose launch was \
+                         aborted by a restart, never began, or had already returned"
+                    ),
+                    VolumeEffect::VmmCreateAccepted { alloc } => {
+                        assert!(begun.contains(alloc), "{name}/{seed}: create before launch");
+                        accepted.insert(*alloc);
+                    }
+                    VolumeEffect::GuestReady { alloc } | VolumeEffect::VmmKilled { alloc } => {
+                        assert!(
+                            accepted.contains(alloc),
+                            "{name}/{seed}: allocation {alloc} ready or killed with no accepted create"
+                        );
+                    }
+                    VolumeEffect::EnsureCreated { alloc }
+                    | VolumeEffect::EnsureActivated { alloc }
+                    | VolumeEffect::ClaimObserved { alloc, .. }
+                    | VolumeEffect::VmmCreateRefused { alloc } => {
+                        assert!(begun.contains(alloc), "{name}/{seed}: effect before launch");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(restarts_seen > 0, "some on-spec plan must restart the control plane or the node");
+}
+
+/// Contract: the claim a step ends with is read through `VolumeBacking::claim_state`, not derived
+/// from the launch's bookkeeping, so it agrees with the facts the launch itself observed at the
+/// recording double: after a launch saw the claim held (or `start` returned `HeldVolume`) it is
+/// `Held` unless a drain or a node reboot follows in the step; after a launch saw it `Free` it is
+/// `Free` unless a VMM create or a node reboot follows; after a spawn it is `Held`; after a drain
+/// it is `Free`. Oracle: the step's last claim-fixing effect against the step's claim read, over
+/// 64 seeds per volume scenario, with both a held and a free expectation exercised.
+/// `CONTRACT_SHAPE`: pure-function.
+#[test]
+#[should_panic(expected = "a fresh on-spec plan lost its spec trace")]
+fn the_step_claim_read_agrees_with_what_the_launch_observed_of_the_claim() {
+    let dir = scratch();
+    let (mut held_checked, mut free_checked) = (0_usize, 0_usize);
+    for name in &SPEC_SCENARIOS[1..] {
+        for index in 0..64_u64 {
+            let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+            let Some(steps) = volume_steps_of(dir.path(), seed, name) else { continue };
+            for (position, step) in steps.iter().enumerate() {
+                let mut expected: Option<ClaimRead> = None;
+                for effect in &step.effects {
+                    expected = match effect {
+                        VolumeEffect::ClaimObserved {
+                            claim: LaunchClaim::HeldLive | LaunchClaim::HeldDead,
+                            ..
+                        }
+                        | VolumeEffect::StartReturned {
+                            outcome: StartOutcome::HeldVolume, ..
+                        }
+                        | VolumeEffect::VmmCreateAccepted { .. } => Some(ClaimRead::Held),
+                        VolumeEffect::ClaimObserved { claim: LaunchClaim::Free, .. }
+                        | VolumeEffect::ClaimDrained => Some(ClaimRead::Free),
+                        VolumeEffect::NodeRebooted => None,
+                        _ => expected,
+                    };
+                }
+                match expected {
+                    Some(ClaimRead::Held) => held_checked += 1,
+                    Some(ClaimRead::Free) => free_checked += 1,
+                    _ => {}
+                }
+                if let Some(expected) = expected {
+                    assert_eq!(
+                        step.claim, expected,
+                        "{name}/{seed} step {position}: the claim read disagrees with the launch's \
+                         own observation"
+                    );
+                }
+            }
+        }
+    }
+    assert!(held_checked > 0 && free_checked > 0, "both a held and a free claim must be observed");
 }
