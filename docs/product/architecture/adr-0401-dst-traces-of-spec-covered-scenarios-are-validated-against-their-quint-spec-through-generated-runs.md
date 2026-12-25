@@ -20,7 +20,8 @@ The trace of each spec-covered scenario is validated against the spec by one rou
 - Only projected variables are validated; model-only variables are unconstrained. For `node_volume` the projection is the volume's active state and the claim, read through `VolumeBacking::claim_state`. The allocation state is not compared: no accessor of the DST volume world reports it correctly, and the quint-connect driver, which composes the reconciler and the rows, keeps the full projection. The spec still advances it from the action sequence, so every action's guard is checked.
 - A trace is validated only if every row of its schedule has a spec action. A row that deliberately violates a spec guard (the single-writer attack) or a fault with no action in the spec's alphabet is a distinct row `op`; a schedule holding one is checked by the scenario's own invariants only. The attack stays in the catalogue.
 - A scenario's planner respects the spec's guards and the spec instance's bounds. A guard that does not hold at apply time drops the trace from validation; it is never reported as a rejection.
-- The spec has no boot-failure action, so the volume scenarios signal guest readiness within every simulated second and the boot deadline never fires in a validated run. The spec is unchanged.
+- A guest that sends no READY within the boot deadline is recorded as a start outcome of its own and maps to the spec's `BootDeadline` action, so such a run is validated, not dropped. The generated module instantiates the spec with its boot-deadline parameter enabled. The spec is unchanged.
+- The gateway scenario records the status rows the owner publishes, in order; the `dst` binary derives the spec's stage, probe-result, withdraw and retire actions and their numbering from consecutive rows. A lagged subscription, or more stages than the spec instance allows, leaves the trace unvalidated.
 - Runs are generated in chunks, because evaluation is superlinear in the number of runs per module.
 - A rejected trace is an ordinary DST failure (ADR-0402). No new spec is written by this feature.
 
@@ -32,7 +33,8 @@ The trace of each spec-covered scenario is validated against the spec by one rou
 - **Compose the reconciler and observation rows into the volume scenarios to project every variable.** Rejected: it makes three scenarios far larger and duplicates the quint-connect driver's composition.
 - **Project the allocation state from `Driver::live_allocations()` and exit events anyway.** Rejected: read from source, they cannot report the spec's states; a projection built from the scenario's bookkeeping would compare the model with itself.
 - **Map the single-writer attack to a stutter or drop it.** Rejected: the attack is the scenario's purpose; its trace is simply not validated.
-- **Add a boot-failure action to the spec.** Rejected: no new spec work in this feature.
+- **Keep the boot deadline out of validated runs (scenarios always play READY, any other outcome drops the trace).** Rejected: a boot-deadline start is a reachable owner outcome the spec already models, and dropping it leaves that path unvalidated.
+- **Record gateway probe release and failure as effects numbered by the world.** Rejected: production delivers no result for a superseded gate and the fault hook is the schedule's intent, so a world-numbered effect is not an owner observation; the published status rows are.
 - **Extend the quint-connect drivers to replay DST traces.** Rejected: quint-connect replays spec-generated traces against a driver; owner-side traces would need a second driver per spec.
 - **Run the owner trace through the spec's invariants only.** Rejected: an invariants-only run accepted a mutated trace; state equality is what catches it.
 
