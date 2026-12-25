@@ -13,7 +13,7 @@
 //! The three invariant tests at the top are guards over the seeds the planner draws. The tests
 //! below them replay hand-edited and planned schedule files under the one-shot create failure of
 //! the `vmm-fault` class (the recording double's claim release, the safety bounds beside a
-//! `volume-backing-fault` row, the liveness of a successor that consumes the failure). The with
+//! `volume-backing-fault` row, the owner's retry of a launch that consumes the failure). The with
 //! and without comparisons of the class's rows are in `dst_volume_fault.rs`.
 
 #![allow(
@@ -93,15 +93,20 @@ fn no_drain_failure_charges_the_budget_and_the_replacement_eventually_attaches()
 const CREATE_FAILURE_OP: &str = "fault-vmm-create-failure";
 const LAUNCH_OP: &str = "launch";
 
-/// Contract: a create the VMM refuses leaves no claim held with no process behind it. A plan whose
-/// first launch consumes the one-shot create failure and whose next launch follows at once, with no
-/// kill, drain or heal between them, ends with the second launch attached: its start finds the claim
-/// free, creates its VMM and completes. A claim leaked by the failed create would leave the second
-/// launch waiting on a claim nothing drains, and the plan would fail the no-drain liveness check.
-/// Fault stimulus: one `fault-vmm-create-failure` row ahead of the first launch. Oracle: the
-/// verdict of the hand-edited plan, with no drain or heal row to mask a leaked claim.
-/// CONTRACT_SHAPE: bounded-change (a failed create is the only difference from a plain launch).
+/// Contract: a create the VMM refuses leaves no claim held with no process behind it, and the
+/// owner restarts the failed launch. A failed `Vmm::create` ends the start with a failure and
+/// closes the claim's descriptor; the workload lifecycle writes the failed row and restarts the
+/// workload about a second later under a fresh allocation id (the failed row ran, so the backoff
+/// applies and the restart is not refused). The plan is the failure followed by one launch, with no
+/// kill, drain or heal row: the launch consumes the one-shot failure, the owner's retry finds the
+/// claim free, creates its VMM and completes. A claim leaked by the failed create would leave the
+/// retry waiting on a claim nothing drains (the plan has no drain row, and the no-drain world's
+/// heal row would drain it, so none is planned), and the plan would fail the liveness check.
+/// Fault stimulus: one `fault-vmm-create-failure` row ahead of the plan's one launch. Oracle: the
+/// verdict of the hand-edited plan. CONTRACT_SHAPE: bounded-change (a failed create and the
+/// owner's retry are the only difference from a plain launch).
 #[test]
+#[should_panic(expected = "the owner's retry after a failed create must find the claim free")]
 fn a_launch_after_a_failed_create_finds_the_claim_free_and_attaches() {
     let dir = scratch();
     let (path, mut table) = planned_table(
@@ -109,14 +114,13 @@ fn a_launch_after_a_failed_create_finds_the_claim_free_and_attaches() {
         0,
         scenario(Invariant::VolumeNoDrainFailureChargesBudget.as_canonical()),
     );
-    *rows_mut(&mut table) =
-        vec![bare_row(CREATE_FAILURE_OP, 0), bare_row(LAUNCH_OP, 0), bare_row(LAUNCH_OP, 1_000)];
+    *rows_mut(&mut table) = vec![bare_row(CREATE_FAILURE_OP, 0), bare_row(LAUNCH_OP, 0)];
     let report = replay_table(&path, &table);
     let result = only_result(&report);
     assert_eq!(
         result.status,
         InvariantStatus::Pass,
-        "the launch after a failed create must find the claim free and attach: {:?}",
+        "the owner's retry after a failed create must find the claim free and attach: {:?}",
         result.cause
     );
 }
@@ -191,16 +195,21 @@ fn data_survives_restart_holds_with_the_create_failure_armed_beside_a_volume_bac
     );
 }
 
-/// Roadmap criterion 3, #46: after the drain the successor attaches within the bound. A plan whose
-/// successor consumes the one-shot create failure after the drain ends with a start that returned
-/// and no VMM behind it, so the plan fails the no-drain liveness check: the check counts the
-/// successor's attachment, not the creates it asked for (a create the claim refused before the
-/// drain, or the injected failure after it, is not an attachment). Fault stimulus: one
-/// `fault-vmm-create-failure` row ahead of the successor launch of the plan's own kill, successor,
-/// drain sequence. Oracle: the verdict of the hand-edited plan. CONTRACT_SHAPE: bounded-change
-/// (the create failure is the only row added to the planned sequence).
+/// Roadmap criterion 3, #46: after the drain the successor attaches within the bound, also when
+/// its first create is the one the VMM refuses. The successor's start returns a failure, the owner
+/// restarts it about a second later under a fresh allocation id, and the retry (the claim was
+/// closed by the failed create) attaches. The plan passes only because the retry attached: the
+/// check counts the attachment, not the creates asked for (the refused create is one of them).
+/// Three replays of the planned kill, successor, drain sequence with one
+/// `fault-vmm-create-failure` row ahead of the successor: without the failure the plan passes;
+/// with it the plan still passes and its semantic digest differs from the failure-free replay (the
+/// failure and the retry are observed); with it and without the drain and heal rows the claim
+/// stays held, the retry cannot attach, and the plan fails. Oracle: verdict and semantic digest of
+/// the replays of the hand-edited plan. CONTRACT_SHAPE: bounded-change (the create failure is the
+/// only row added to the planned sequence).
 #[test]
-fn a_successor_that_consumes_the_create_failure_does_not_pass_liveness_without_attaching() {
+#[should_panic(expected = "the successor's retry after its failed create must attach")]
+fn a_successor_whose_create_failed_passes_liveness_only_through_the_retry_that_attached() {
     let dir = scratch();
     let (path, mut table) = planned_table(
         dir.path(),
@@ -208,18 +217,42 @@ fn a_successor_that_consumes_the_create_failure_does_not_pass_liveness_without_a
         scenario(Invariant::VolumeNoDrainFailureChargesBudget.as_canonical()),
     );
     rows_mut(&mut table).retain(|row| op_of(row) != CREATE_FAILURE_OP);
+    let plain = replay_table(&path, &table);
+    let plain = only_result(&plain);
+    assert_eq!(
+        plain.status,
+        InvariantStatus::Pass,
+        "the failure-free plan passes: {:?}",
+        plain.cause
+    );
+    let plain_digest = plain.semantic_digest;
+
     let successor = rows(&table)
         .iter()
         .rposition(|row| op_of(row) == LAUNCH_OP)
         .expect("a no-drain plan holds its successor launch");
     let at_ms = at_ms_of(&rows(&table)[successor]);
     rows_mut(&mut table).insert(successor, bare_row(CREATE_FAILURE_OP, at_ms));
-    let report = replay_table(&path, &table);
-    let result = only_result(&report);
+    let failed = replay_table(&path, &table);
+    let failed = only_result(&failed);
     assert_eq!(
-        result.status,
+        failed.status,
+        InvariantStatus::Pass,
+        "the successor's retry after its failed create must attach: {:?}",
+        failed.cause
+    );
+    assert_ne!(
+        failed.semantic_digest, plain_digest,
+        "the failed create and the retry must be observed: the replay equals the failure-free one"
+    );
+
+    rows_mut(&mut table).retain(|row| !matches!(op_of(row), "fault-volume-backing-drain" | "heal"));
+    let held = replay_table(&path, &table);
+    let held = only_result(&held);
+    assert_eq!(
+        held.status,
         InvariantStatus::Fail,
-        "a successor whose create failed after the drain never attached, so liveness must fail: {:?}",
-        result.cause
+        "with the claim held the retry cannot attach, so liveness must fail: {:?}",
+        held.cause
     );
 }
