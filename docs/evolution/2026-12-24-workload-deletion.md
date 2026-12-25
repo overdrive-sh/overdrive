@@ -61,7 +61,7 @@ Beyond the roadmap steps, DELIVER also produced:
 
 **Describe race (F-1), found by the real-kernel capture.** During the E23 native-metal capture, `describe` could read the head and the body in two reads; a delete completing between them made describe answer 404 for a workload whose delete had just completed, where the contract is 200 with the Deleted lifecycle. It was fixed with a single-snapshot read of head and body (aa3aab2c9, "describe answers from one read of the head and body"). Regression test: `a_describe_overtaken_by_the_completion_of_the_delete_reads_a_consistent_lifecycle_not_unknown` in `crates/overdrive-control-plane/tests/integration/workload_deletion/delete_at_any_moment.rs`. The finding validates the decision to take real-kernel evidence in an EDD capture: no in-process test had produced that interleaving.
 
-**Transient reverse-NAT conflict after a `serve` restart (F-2).** The capture also showed a transient reverse-NAT conflict after a restart. It is pre-existing and not caused by deletion. An issue proposal is pending with the user; no issue exists yet, so this record cites none.
+**Transient reverse-NAT conflict after a `serve` restart (F-2).** The capture also showed a transient reverse-NAT conflict after a restart. It is pre-existing and not caused by deletion. Tracked in [#424](https://github.com/overdrive-sh/overdrive/issues/424).
 
 **A flaky proptest.** `classification_is_total_over_arbitrary_backends` drew backend addresses from a generator that could land in the VIP range, so it failed intermittently. The generator now excludes the VIP range (36b5161cf). Per the project rule, a flaky proptest is a generator bug, not a rerun.
 

@@ -220,7 +220,7 @@ Files are append-only per command: `NAME.{cmd,start,out,exit,end}`; polls are `N
 - **F-2 (outside the claim; pre-existing, not caused by deletion).** A transient reverse-NAT conflict after the restart: `serve-2.log` (line 73) warns `reverse-NAT key 100.95.0.2:18080/tcp already maps to 10.96.0.2, refusing 10.96.0.3`.
   The restarted serve's in-memory guest-address pool reassigned `100.95.0.2` by launch order (`retire-successor` first) while the hydrator programmed the neighbour's previous allocation's backend from its surviving
   `service_backends` row; R-59 refused the successor's update and the hydrator retried about 1 s later (inferred from the logs; no post-restart `REVERSE_NAT_MAP` dump was taken). Readiness probes dial guest
-  addresses, not the VIP, so "ready" does not show the recycled VIP was usable after the restart. No check depends on it.
+  addresses, not the VIP, so "ready" does not show the recycled VIP was usable after the restart. No check depends on it. Tracked in #424.
 - The restart's timing relative to the delete differs between attempts 3 and 4 (above); neither is a repeat of the other.
 - Attempt 4's `serve` logs hold no `ERROR` line; the four WARN lines are the Aya `HASH_OF_MAPS` notice (`serve-1.log` line 2 and `serve-2.log` line 2), `skipping service-map desired projection` for the Deleting `retire-volume` after the restart (`serve-2.log` line 37), and F-2 (line 73).
 - A Job's `describe` has no allocation ids and shows `Started` as a logical timestamp (`c=18,w=local`), so "fresh incarnation" is observed as one new attempt row. The Job runs `e08-server`, which never exits:
