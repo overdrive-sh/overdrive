@@ -601,9 +601,6 @@ fn workflow_terminal_failed_terminal_append_that_committed_is_idempotent_on_retr
     test = "step_append_failure_parks_the_body_and_retries_in_place",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "workflow terminal state diverged on `row`: the model has \"none\", the engine has \"Failed\" (model state TerminalState { journal: \"none\", row: \"none\", live: true }"
-)]
 fn workflow_terminal_step_append_failure_parks_the_body_and_retries_in_place() -> impl Driver {
     TerminalDriver::fresh()
 }

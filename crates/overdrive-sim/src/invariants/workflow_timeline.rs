@@ -477,7 +477,7 @@ impl WorkflowRows for JournalWriteOrderingRow {
         trace: &mut Trace,
     ) -> Result<(), Violation> {
         match self {
-            Self::CtxRun { id, port, .. } => world.ctx_run(id, *port, trace).await,
+            Self::CtxRun { id, port, .. } => world.ctx_run(id, *port),
             Self::FaultJournalFsyncFailure { .. } => {
                 world.arm_fsync_failure(trace);
                 Ok(())
@@ -1173,11 +1173,18 @@ struct Instance {
 
 /// One raw-context step runner the journal write ordering scenario drives.
 struct RawContext {
-    ctx: WorkflowCtx,
+    ctx: Arc<WorkflowCtx>,
     port: u16,
     calls: usize,
     successes: usize,
+    /// The step in flight: a journal append failing retryably parks the step inside the ctx op
+    /// (ADR-0404), so the world never awaits it; it collects the step once it has finished.
+    step: Option<tokio::task::JoinHandle<StepOutcome>>,
 }
+
+/// What a raw context's `provision-write` step resolves to: the effect's own outcome, or the
+/// terminal error a deterministic journal failure ends the step with.
+type StepOutcome = Result<Result<usize, String>, TerminalError>;
 
 fn node() -> Result<NodeId, Violation> {
     NodeId::new("local").map_err(|error| violation(format!("node id: {error:?}")))
@@ -1441,7 +1448,6 @@ pub(crate) struct WorkflowWorld<R> {
     entropy_seed: u64,
     instances: BTreeMap<String, Instance>,
     contexts: BTreeMap<String, RawContext>,
-    retry_pending: Vec<String>,
     armed: bool,
     signal_arrived: bool,
     // Observed at the last settle.
@@ -1471,7 +1477,6 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             entropy_seed,
             instances: BTreeMap::new(),
             contexts: BTreeMap::new(),
-            retry_pending: Vec::new(),
             armed: false,
             signal_arrived: false,
             seen: Observed::default(),
@@ -1617,7 +1622,7 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
         Ok(())
     }
 
-    async fn ctx_run(&mut self, id: &str, port: u16, trace: &mut Trace) -> Result<(), Violation> {
+    fn ctx_run(&mut self, id: &str, port: u16) -> Result<(), Violation> {
         if !self.contexts.contains_key(id) {
             let journal_id = workflow_id(id)?;
             let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new(
@@ -1636,47 +1641,70 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
                 Arc::new(SimEntropy::new(self.entropy_seed)),
                 cursor,
             );
-            self.contexts.insert(id.to_owned(), RawContext { ctx, port, calls: 0, successes: 0 });
+            self.contexts.insert(
+                id.to_owned(),
+                RawContext { ctx: Arc::new(ctx), port, calls: 0, successes: 0, step: None },
+            );
         }
-        self.run_step(id, trace).await
+        self.start_step(id)
     }
 
-    /// One `provision-write` step; a record failure is observed, never swallowed.
-    async fn run_step(&mut self, id: &str, trace: &mut Trace) -> Result<(), Violation> {
-        let armed = self.armed;
+    /// Start one `provision-write` step as a task. A journal failing retryably parks the step
+    /// inside the ctx op until the fault heals and the injected clock reaches its retry wait, so
+    /// the world never awaits it: [`collect_steps`](Self::collect_steps) reads it once finished.
+    fn start_step(&mut self, id: &str) -> Result<(), Violation> {
         let Some(raw) = self.contexts.get_mut(id) else {
             return Err(violation(format!("step of unknown context {id}")));
         };
+        if raw.step.is_some() {
+            return Err(violation(format!("{id}: a step started while the previous is in flight")));
+        }
         raw.calls += 1;
-        let transport = Arc::clone(raw.ctx.transport());
+        let ctx = Arc::clone(&raw.ctx);
         let target = socket(raw.port);
-        let outcome = raw
-            .ctx
-            .run("provision-write", async move {
+        raw.step = Some(tokio::spawn(async move {
+            let transport = Arc::clone(ctx.transport());
+            ctx.run("provision-write", async move {
                 let payload = bytes::Bytes::from_static(STEP_PAYLOAD);
                 Ok(transport
                     .send_datagram(target, payload)
                     .await
                     .map_err(|error| error.to_string()))
             })
-            .await;
-        match outcome {
-            Ok(Ok(_)) if armed => {
-                return Err(violation(format!(
-                    "live record of {id} succeeded under an armed fsync failure"
-                )));
+            .await
+        }));
+        Ok(())
+    }
+
+    /// Record the steps that finished since the last settle; a step that has not finished is
+    /// parked on its journal and stays so. A record failure is observed, never swallowed.
+    fn collect_steps(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let armed = self.armed;
+        for (id, raw) in &mut self.contexts {
+            if !raw.step.as_ref().is_some_and(tokio::task::JoinHandle::is_finished) {
+                continue;
             }
-            Ok(Ok(bytes_sent)) => {
-                raw.successes += 1;
-                trace.scenario("ctx-run", format!("instance={id} recorded bytes={bytes_sent}"));
-            }
-            Ok(Err(effect)) => return Err(violation(format!("effect of {id} failed: {effect}"))),
-            Err(_) if armed => {
-                trace.scenario("ctx-run", format!("instance={id} record-failed"));
-                self.retry_pending.push(id.to_owned());
-            }
-            Err(error) => {
-                return Err(violation(format!("record of {id} failed unarmed: {error:?}")));
+            let Some(handle) = raw.step.take() else { continue };
+            let joined = handle
+                .now_or_never()
+                .unwrap_or_else(|| unreachable!("a finished task joins without waiting"));
+            let outcome = joined.map_err(|error| violation(format!("step of {id}: {error}")))?;
+            match outcome {
+                Ok(Ok(_)) if armed => {
+                    return Err(violation(format!(
+                        "live record of {id} succeeded under an armed fsync failure"
+                    )));
+                }
+                Ok(Ok(bytes_sent)) => {
+                    raw.successes += 1;
+                    trace.scenario("ctx-run", format!("instance={id} recorded bytes={bytes_sent}"));
+                }
+                Ok(Err(effect)) => {
+                    return Err(violation(format!("effect of {id} failed: {effect}")));
+                }
+                Err(error) => {
+                    return Err(violation(format!("record of {id} failed: {error:?}")));
+                }
             }
         }
         Ok(())
@@ -1756,12 +1784,7 @@ impl<R: WorkflowRows> TimelineWorld for WorkflowWorld<R> {
             settle().await;
             trace.advance(step);
             left = left.saturating_sub(step);
-            if !self.armed {
-                for id in std::mem::take(&mut self.retry_pending) {
-                    self.run_step(&id, trace).await?;
-                }
-                settle().await;
-            }
+            self.collect_steps(trace)?;
             self.observe(trace).await?;
         }
         Ok(())
@@ -1770,6 +1793,7 @@ impl<R: WorkflowRows> TimelineWorld for WorkflowWorld<R> {
     async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
         row.apply(self, trace).await?;
         settle().await;
+        self.collect_steps(trace)?;
         self.observe(trace).await
     }
 
@@ -1806,9 +1830,9 @@ impl<R: WorkflowRows> TimelineWorld for WorkflowWorld<R> {
             }
         }
         for (id, raw) in &self.contexts {
-            if raw.successes != 1 || !self.retry_pending.is_empty() {
+            if raw.successes != 1 || raw.step.is_some() {
                 return Err(violation(format!(
-                    "{id}: {} steps recorded, a step is still failing",
+                    "{id}: {} steps recorded, a step is still parked on its journal",
                     raw.successes
                 )));
             }

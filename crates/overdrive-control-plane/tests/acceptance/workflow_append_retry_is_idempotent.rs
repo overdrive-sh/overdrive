@@ -68,7 +68,6 @@ async fn a_failed_step_append_that_landed_is_success_on_retry_with_exactly_one_e
 /// appended once on retry: exactly one step record, two append calls. Fault stimulus: the first
 /// `RunResult` append fails without landing. Oracle: stored entries, append attempts, the row.
 #[tokio::test]
-#[should_panic(expected = "the retry of an unlanded step append must complete the run")]
 async fn a_failed_step_append_that_did_not_land_is_appended_once_on_retry() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| {

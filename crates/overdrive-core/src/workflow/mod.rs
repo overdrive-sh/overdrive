@@ -1091,6 +1091,24 @@ impl From<TerminalError> for WorkflowDriveError {
 /// command with no matching `SignalSeen` notification), which re-blocks via
 /// `Ok(None)` — the variant matched, so it is not a Layer-1 violation.
 ///
+/// ## Journal-failure contract (ADR-0404)
+///
+/// Every `record_*` method appends durably before it returns. A RETRYABLE
+/// store failure (the store reports an I/O error: a repeat of the same call
+/// can succeed once the disk heals) is NEVER surfaced to the body: the
+/// implementation retries the same append in place, parked inside the ctx op,
+/// with no attempt limit, the claim on the instance held. The wait starts at
+/// 1 s, doubles per consecutive failure of that one append up to 60 s, and is
+/// drawn uniformly from the upper half-window using entropy private to the
+/// retry (never the stream the body sees), sleeping on the injected `Clock`.
+/// The cursor does not advance until the append lands, so the body cannot run
+/// ahead of an unjournaled effect.
+///
+/// **Post:** only a DETERMINISTIC failure (an encode or decode failure, or a
+/// store reporting itself unusable) returns
+/// [`WorkflowCtxError::JournalRecord`]; the engine ends the instance
+/// `Failed { Explicit }`.
+///
 /// **Layer 3 (content/digest comparison) is OUT of scope for this contract**
 /// — deferred to <https://github.com/overdrive-sh/overdrive/issues/214>. The
 /// `result_digest` / `value_digest` / `action_digest` are recorded (for K4

@@ -189,7 +189,6 @@ async fn fail_the_first_step_record_then_heal(
 /// store, inbox, journal read around the fault. `CONTRACT_SHAPE`: bounded-change (the instance's
 /// journal, row and claim). RED-real.
 #[tokio::test]
-#[should_panic(expected = "the instance must stay live while its step append is retried")]
 async fn a_failed_step_record_is_retried_in_place_and_the_body_does_not_advance() {
     let mut run = started_run(SimJournalStore::new()).await;
 

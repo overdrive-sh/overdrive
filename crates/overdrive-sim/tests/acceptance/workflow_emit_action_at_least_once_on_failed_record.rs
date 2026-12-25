@@ -120,7 +120,6 @@ async fn drive(engine: &WorkflowEngine, clock: &Arc<SimClock>) {
 }
 
 #[tokio::test]
-#[should_panic(expected = "must stay live while its ActionEmitted record is retried")]
 async fn a_send_whose_action_emitted_record_fails_re_emits_on_resume() {
     let correlation = CorrelationKey::derive(
         "wf-emit-at-least-once-0001",

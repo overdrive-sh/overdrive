@@ -61,6 +61,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -189,6 +190,13 @@ pub struct WorkflowEngine {
     clock: Arc<dyn Clock>,
     transport: Arc<dyn Transport>,
     entropy: Arc<dyn Entropy>,
+    /// The retry-private entropy stream (ADR-0404): the jitter of every journal
+    /// retry wait draws from it, never from `entropy`, so a fault-dependent retry
+    /// count cannot change the randomness the body sees through `ctx`.
+    retry_entropy: Arc<dyn Entropy>,
+    /// Cancelled by [`request_shutdown`](Self::request_shutdown); every drive's
+    /// journal retries observe a clone of it.
+    shutdown: CancellationToken,
     /// The observation store the engine writes the terminal-result row to
     /// on `run` terminal (ADR-0064 §2). The sanctioned shim
     /// `ObservationStore::write` path — NOT a direct bypass of the
@@ -275,11 +283,16 @@ impl WorkflowEngine {
         // the task across the journal-fsync window); the consumer drains
         // promptly into the action_shim.
         let (action_emit, action_emit_rx) = mpsc::unbounded_channel();
+        // One draw at construction seeds the retry-private stream; it happens before
+        // any body can draw, so it never depends on how many retries a run needs.
+        let retry_entropy: Arc<dyn Entropy> = Arc::new(RetryEntropy::seeded(entropy.u64()));
         Self {
             journal,
             clock,
             transport,
             entropy,
+            retry_entropy,
+            shutdown: CancellationToken::new(),
             obs,
             action_emit,
             registry: Arc::new(registry),
@@ -453,6 +466,8 @@ impl WorkflowEngine {
         let clock = Arc::clone(&self.clock);
         let transport = Arc::clone(&self.transport);
         let entropy = Arc::clone(&self.entropy);
+        let retry_entropy = Arc::clone(&self.retry_entropy);
+        let shutdown = self.shutdown.clone();
         let action_emit = self.action_emit.clone();
         let correlation = correlation.clone();
         let workflow_id = workflow_id.clone();
@@ -501,6 +516,8 @@ impl WorkflowEngine {
                 &clock,
                 &transport,
                 &entropy,
+                &retry_entropy,
+                &shutdown,
                 &action_emit,
                 &workflow_id,
             )
@@ -688,6 +705,8 @@ async fn drive_to_terminal(
     clock: &Arc<dyn Clock>,
     transport: &Arc<dyn Transport>,
     entropy: &Arc<dyn Entropy>,
+    retry_entropy: &Arc<dyn Entropy>,
+    shutdown: &CancellationToken,
     action_emit: &ActionEmitSender,
     workflow_id: &WorkflowId,
 ) -> WorkflowStatus {
@@ -696,12 +715,16 @@ async fn drive_to_terminal(
         // (1) Load + partition into a fresh cursor for this drive.
         let drive_buffer = match seed.take() {
             Some(buffer) => buffer,
-            None => match journal.load_journal(workflow_id).await {
+            None => match retry_in_place(clock.as_ref(), retry_entropy.as_ref(), || {
+                journal.load_journal(workflow_id)
+            })
+            .await
+            {
                 Ok(buffer) => buffer,
                 Err(err) => {
-                    // A reload failure on re-drive is surfaced and ends the
-                    // instance as a Failed terminal (the engine must not spin
-                    // re-driving against an unreadable journal).
+                    // A retryable reload failure was already retried in place; what
+                    // reaches here is deterministic (the journal is unreadable) and
+                    // ends the instance as a Failed terminal.
                     tracing::error!(
                         target: "overdrive::workflow_engine",
                         workflow_id = %workflow_id,
@@ -725,12 +748,10 @@ async fn drive_to_terminal(
             drive_buffer,
             action_emit.clone(),
             Arc::clone(obs),
-            // RED scaffold: the engine fills the env per drive (a retry-private entropy stream
-            // and the engine-owned token `request_shutdown` cancels) in DELIVER.
             JournalRetryEnv {
                 clock: Arc::clone(clock),
-                entropy: Arc::clone(entropy),
-                shutdown: CancellationToken::new(),
+                entropy: Arc::clone(retry_entropy),
+                shutdown: shutdown.clone(),
             },
         ));
         let ctx =
@@ -832,11 +853,15 @@ async fn drive_to_terminal(
                     attempt_digest,
                     started_at_unix,
                 });
-                if let Err(err) = journal.append(workflow_id, &entry).await {
-                    // A failure to durably record the attempt ends the instance
-                    // (the engine must not re-drive against an unjournaled
-                    // attempt — the count would be wrong on resume). Surface and
-                    // converge to Failed.
+                if let Err(err) = retry_in_place(clock.as_ref(), retry_entropy.as_ref(), || {
+                    journal.append(workflow_id, &entry)
+                })
+                .await
+                {
+                    // A retryable failure was retried in place; what reaches here is
+                    // deterministic. The engine must not re-drive against an
+                    // unjournaled attempt (the count would be wrong on resume), so
+                    // it converges to Failed.
                     tracing::error!(
                         target: "overdrive::workflow_engine",
                         workflow_id = %workflow_id,
@@ -1178,7 +1203,7 @@ fn partition_loaded_run(
 /// `Started`).
 ///
 /// A run that does NOT begin with `Started` (the DST replay-equivalence
-/// harness's 3-arg [`JournalCursorHandle::new`] constructs runs of bare
+/// harness's [`JournalCursorHandle::new`] constructs runs of bare
 /// `RunResult` / `SleepArmed` commands) starts at command-index 0 —
 /// backward-compatible with every pre-CA-4 cursor consumer.
 fn initial_command_cursor(commands: &[JournalCommand]) -> usize {
@@ -1199,9 +1224,7 @@ fn initial_command_cursor(commands: &[JournalCommand]) -> usize {
 /// two-positional-entry signal walk is gone — a `SignalSeen` is resolved by
 /// key, off the walk (D2 / CA-5).
 pub struct JournalCursorHandle {
-    /// The retrying cursor's injected inputs (ADR-0404). RED scaffold: unused until
-    /// the cursor retries a retryable append in place.
-    #[allow(dead_code)]
+    /// The retrying cursor's injected inputs (ADR-0404).
     retry: JournalRetryEnv,
     journal: Arc<dyn JournalStore>,
     workflow_id: WorkflowId,
@@ -1249,7 +1272,7 @@ pub struct JournalCursorHandle {
     /// direct `IntentStore` write (ADR-0064 §4; `development.md` Workflow
     /// contract rule 6).
     ///
-    /// `None` for the 3-arg [`new`](Self::new) handle used by the DST
+    /// `None` for the [`new`](Self::new) handle used by the DST
     /// replay-equivalence harness (which drives `ctx.run` / `ctx.sleep`
     /// only, never `ctx.emit_action`); the engine wires it via
     /// [`new_with_channels`](Self::new_with_channels).
@@ -1260,10 +1283,76 @@ pub struct JournalCursorHandle {
     /// delivery lands in step 03-02; this slice records the
     /// `SignalAwaited` / `SignalSeen` entries and reads the row surface.
     ///
-    /// `None` for the 3-arg [`new`](Self::new) handle (the DST harness
+    /// `None` for the [`new`](Self::new) handle (the DST harness
     /// drives no `ctx.wait_for_signal`); the engine wires it via
     /// [`new_with_channels`](Self::new_with_channels).
     obs: Option<Arc<dyn ObservationStore>>,
+}
+
+/// The first wait of a retried journal operation (ADR-0404).
+const RETRY_INITIAL_WAIT: Duration = Duration::from_secs(1);
+/// The cap of the doubling retry wait (ADR-0404).
+const RETRY_MAX_WAIT: Duration = Duration::from_secs(60);
+
+/// The retry-private entropy stream: splitmix64 over an atomic counter, seeded once by
+/// the engine from its injected entropy. Reproducible per seed; independent of the
+/// stream handed to workflow bodies.
+struct RetryEntropy {
+    state: AtomicU64,
+}
+
+impl RetryEntropy {
+    const fn seeded(seed: u64) -> Self {
+        Self { state: AtomicU64::new(seed) }
+    }
+}
+
+impl Entropy for RetryEntropy {
+    fn u64(&self) -> u64 {
+        let mut z = self.state.fetch_add(0x9E37_79B9_7F4A_7C15, AtomicOrdering::Relaxed);
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn fill(&self, buf: &mut [u8]) {
+        for chunk in buf.chunks_mut(8) {
+            let bytes = self.u64().to_le_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        }
+    }
+}
+
+/// A retry wait drawn uniformly from `[window / 2, window]`.
+fn jittered_wait(window: Duration, entropy: &dyn Entropy) -> Duration {
+    let half = window / 2;
+    let span = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX);
+    half + Duration::from_nanos(entropy.u64() % span.saturating_add(1))
+}
+
+/// Run `attempt` until it does not fail retryably (ADR-0404): the wait starts at 1 s,
+/// doubles per consecutive failure of this one operation up to 60 s, and is jittered
+/// within its window from the retry-private entropy stream, on the injected clock.
+/// There is no attempt limit. A deterministic failure is returned at once.
+async fn retry_in_place<T, Fut>(
+    clock: &dyn Clock,
+    entropy: &dyn Entropy,
+    mut attempt: impl FnMut() -> Fut,
+) -> Result<T, crate::journal::JournalStoreError>
+where
+    Fut: std::future::Future<Output = Result<T, crate::journal::JournalStoreError>>,
+{
+    let mut window = RETRY_INITIAL_WAIT;
+    loop {
+        match attempt().await {
+            Err(crate::journal::JournalStoreError::Io(_)) => {
+                clock.sleep(jittered_wait(window, entropy)).await;
+                window = (window * 2).min(RETRY_MAX_WAIT);
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 /// The inputs a retrying journal cursor takes from its caller (ADR-0404, feature-delta
@@ -1340,6 +1429,17 @@ impl JournalCursorHandle {
         }
     }
 
+    /// Append `entry`, retrying a retryable store failure in place (ADR-0404). The body
+    /// stays parked inside the ctx op for as long as the store fails retryably; only a
+    /// deterministic failure surfaces, as [`WorkflowCtxError::JournalRecord`].
+    async fn append_in_place(&self, entry: &LoadedEntry) -> Result<(), WorkflowCtxError> {
+        retry_in_place(self.retry.clock.as_ref(), self.retry.entropy.as_ref(), || {
+            self.journal.append(&self.workflow_id, entry)
+        })
+        .await
+        .map_err(|err| WorkflowCtxError::JournalRecord { message: err.to_string() })
+    }
+
     /// Durably append a live-path await-point `entry` and advance the held
     /// cursor — the append + fsync + advance tail every `record_*` live
     /// path shares (ADR-0066 §4 fsync-then-suspend). On a durable-append
@@ -1353,10 +1453,7 @@ impl JournalCursorHandle {
         cursor: &mut usize,
         entry: &LoadedEntry,
     ) -> Result<(), WorkflowCtxError> {
-        self.journal
-            .append(&self.workflow_id, entry)
-            .await
-            .map_err(|err| WorkflowCtxError::JournalRecord { message: err.to_string() })?;
+        self.append_in_place(entry).await?;
         // mutants: skip — `+= 1` -> `*= 1` is an equivalent mutant here.
         // `append_then_advance` is ONLY ever called from a live `record_*`
         // path, which the ctx reaches solely after a `replay_*` returned the
@@ -1649,7 +1746,7 @@ impl JournalCursor for JournalCursorHandle {
         // the engine's blocking poll, not a workflow await-point. A missing
         // row is `Ok(None)` (still blocked); a present row is its value. A
         // surface READ failure is surfaced as `Signal` (distinct from
-        // "absent"). A handle with no obs wired (the 3-arg DST-harness
+        // "absent"). A handle with no obs wired (the DST-harness
         // `new`) has no signal surface, so resolves to the empty value
         // (present, no payload) — degenerate always-live behaviour, never
         // reached by a signal-blocking workflow under the engine.
@@ -1687,10 +1784,7 @@ impl JournalCursor for JournalCursorHandle {
             value_digest,
             value: value.clone(),
         });
-        self.journal
-            .append(&self.workflow_id, &seen)
-            .await
-            .map_err(|err| WorkflowCtxError::JournalRecord { message: err.to_string() })?;
+        self.append_in_place(&seen).await?;
         Ok(())
     }
 
@@ -1773,7 +1867,7 @@ impl JournalCursor for JournalCursorHandle {
         // record-before-send loses the mutation SILENTLY on a crash between
         // the record and the send (strictly worse for a cluster mutation).
         //
-        // A handle with no channel wired (the 3-arg DST-harness `new`) drops
+        // A handle with no channel wired (the DST-harness `new`) drops
         // the emit — degenerate always-live behaviour, never reached by an
         // emitting workflow under the engine.
         if let Some(sender) = &self.action_emit {
