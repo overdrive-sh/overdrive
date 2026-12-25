@@ -112,7 +112,6 @@ fn is_probe_failure(row: &Value) -> bool {
 /// classes through the pinned op table. `CONTRACT_SHAPE`: pure-function (the plan is a function of
 /// the seed).
 #[test]
-#[should_panic(expected = "every plan must hold a gateway-fault row")]
 fn the_gateway_scenarios_plan_exactly_their_declared_class() {
     let dir = scratch();
     for (name, workload) in
@@ -156,7 +155,6 @@ fn the_gateway_scenarios_plan_exactly_their_declared_class() {
 /// arm failure, and a release row is planned only while a hold is open. Oracle: the ops of the
 /// written files. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "some of 128 seeds must plan fault-gateway-connect-failure")]
 fn every_form_of_the_gateway_fault_class_is_planned_by_the_gateway_scenarios() {
     let dir = scratch();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -190,7 +188,6 @@ fn every_form_of_the_gateway_fault_class_is_planned_by_the_gateway_scenarios() {
 /// Fault stimulus: the swarm. Oracle: the `operation` of every connect-failure row over 128 seeds
 /// per scenario. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "some of 128 seeds must plan a probe failure for the lifecycle scenario")]
 fn only_the_lifecycle_scenario_draws_a_probe_failure_and_only_the_shutdown_scenario_a_cleanup_failure()
  {
     let dir = scratch();
@@ -235,7 +232,6 @@ fn only_the_lifecycle_scenario_draws_a_probe_failure_and_only_the_shutdown_scena
 /// verdict, tick and cause. `CONTRACT_SHAPE`: bounded-change (the same owner and world as the
 /// fault-free scenario; only fault rows are added).
 #[test]
-#[should_panic(expected = "some of 32 seeds must plan a one-shot gateway failure")]
 fn every_gateway_plan_holds_its_oracle_under_the_declared_faults() {
     let dir = scratch();
     for name in [LIFECYCLE, SHUTDOWN] {
@@ -270,7 +266,6 @@ fn every_gateway_plan_holds_its_oracle_under_the_declared_faults() {
 /// that hold both a hold and a connect failure; at least 3 such plans exist. `CONTRACT_SHAPE`:
 /// bounded-change (only the connect-failure rows differ between the two replays).
 #[test]
-#[should_panic(expected = "some 3 of 256 seeds must plan a connect failure beside a hold window")]
 fn a_failed_candidate_is_never_promoted_and_a_stale_completion_never_promotes() {
     let dir = scratch();
     let (mut compared, mut changed) = (0_u32, 0_u32);
@@ -312,9 +307,6 @@ fn a_failed_candidate_is_never_promoted_and_a_stale_completion_never_promotes() 
 /// one; at least 3 such plans exist and at least one report moves. `CONTRACT_SHAPE`: bounded-change
 /// (only the cleanup-failure rows differ between the two replays).
 #[test]
-#[should_panic(
-    expected = "some 3 of 256 seeds must plan a cleanup failure for the shutdown scenario"
-)]
 fn a_shutdown_under_a_cleanup_failure_returns_a_report_that_is_not_clean_and_still_converges() {
     let dir = scratch();
     let (mut compared, mut moved) = (0_u32, 0_u32);
@@ -360,7 +352,6 @@ const MIN_BITE_PERCENT: u32 = 60;
 /// per scenario, at least 8 plans in all. `CONTRACT_SHAPE`: bounded-change (only the one-shot rows
 /// differ between the two replays).
 #[test]
-#[should_panic(expected = "some 8 plans of 128 seeds must hold a one-shot gateway failure")]
 fn the_one_shot_gateway_failures_change_what_the_scenarios_observe() {
     let dir = scratch();
     let (mut planned, mut bit) = (0_u32, 0_u32);
@@ -408,7 +399,6 @@ fn the_one_shot_gateway_failures_change_what_the_scenarios_observe() {
 /// seeds per scenario; at least one exists. `CONTRACT_SHAPE`: bounded-change (only the arm-failure
 /// rows differ, and no connection exists for them to fail).
 #[test]
-#[should_panic(expected = "some of 128 seeds must plan an arm failure")]
 fn an_arm_failure_with_no_connection_to_arm_changes_nothing_the_gateway_scenarios_observe() {
     let dir = scratch();
     let mut compared = 0_u32;

@@ -283,15 +283,10 @@ impl SimVmm {
     }
 
     /// Empty the create-fault slot, whichever `inject_*` form armed it, restoring
-    /// [`Vmm::create`] to its behaviour before the injection.
-    ///
-    /// SCAFFOLD: true — DISTILL for `dst-seed-exploration` (ADR-0394).
-    #[expect(
-        clippy::unused_self,
-        reason = "RED scaffold until DELIVER implements clear_create_failure"
-    )]
+    /// [`Vmm::create`] to its behaviour before the injection. Clearing an empty slot changes
+    /// nothing, and arming still works afterwards.
     pub fn clear_create_failure(&self) {
-        panic!("RED scaffold: SimVmm::clear_create_failure is not implemented (ADR-0394)")
+        *self.create_fault.lock() = None;
     }
 
     /// Arm a PERSISTENT [`Vmm::create`] refusal that fails CLOSED because the

@@ -607,7 +607,6 @@ async fn create_succeeds(vmm: &SimVmm, root: &Path, launch: &mut u32) -> bool {
 /// CONTRACT_SHAPE: bounded-change (only the create-fault slot changes; each successful create adds
 /// only its own process).
 #[tokio::test(flavor = "current_thread")]
-#[should_panic(expected = "RED scaffold: SimVmm::clear_create_failure is not implemented")]
 async fn clearing_a_create_failure_empties_the_slot_whichever_form_armed_it() {
     let root = tempfile::tempdir().expect("tempdir");
     let vmm = SimVmm::new(Arc::new(SimClock::new()));

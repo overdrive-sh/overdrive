@@ -91,7 +91,8 @@ use overdrive_gateway::application::{
     GatewayStatusReads, UnboundGatewayBuilder,
 };
 use overdrive_gateway::ports::{
-    GatewayConnectCleanup, GatewayConnectDataplane, GatewayIdentityActionTarget,
+    GatewayConnectCleanup, GatewayConnectDataplane, GatewayConnectDataplaneError,
+    GatewayIdentityActionTarget, KtlsArmError,
 };
 use overdrive_gateway::runtime::GatewayLimits;
 use overdrive_gateway::{GatewayConfig, ManualCertifiedKeyConfig};
@@ -100,24 +101,26 @@ use overdrive_store_local::LocalIntentStore;
 use rand::{Rng as _, RngCore as _};
 use tempfile::TempDir;
 
-use crate::RootSeed;
 use crate::adapters::ca::SimCa;
 use crate::adapters::clock::SimClock;
 use crate::adapters::dataplane::SimDataplane;
 use crate::adapters::entropy::SimEntropy;
 use crate::adapters::gateway::{
-    LegScript, PublicLegScript, SimConnectHold, SimGatewayClientMtls, SimGatewayConnectDataplane,
-    SimGatewayIdentityActionTarget, SimGatewayIdentityLifecycleControl, SimGatewayRelay,
+    ConnectOperation, LegRole, LegScript, PublicLegScript, SimConnectHold, SimGatewayClientMtls,
+    SimGatewayConnectDataplane, SimGatewayIdentityActionTarget, SimGatewayIdentityLifecycleControl,
+    SimGatewayRelay,
 };
 use crate::adapters::kek::SimKek;
 use crate::adapters::observation_store::SimObservationStore;
 use crate::adapters::read_ports::SimServiceVipView;
 use crate::harness::{
-    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+    Execution, TickPacer, TimelineScenario, TimelineWorld, Trace, Violation, draw_swarm, run_world,
+    settle,
 };
 use crate::invariants::Invariant;
 use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
+use crate::{FaultClass, RootSeed};
 
 const HOST: &str = "gateway-node";
 /// The domain a plan's drawn public hostname sits under.
@@ -128,6 +131,9 @@ const SLOTS: u64 = 62_500;
 const PUBLIC_PORT: u16 = 443;
 /// The retained connection's first response, the marker the world polls for.
 const RESPONSE_MARKER: &[u8] = b"HTTP/1.1 200";
+/// The gateway's answer to a request whose upstream connect failed, the marker the world polls for
+/// when a failure is armed on the connection's path.
+const BAD_GATEWAY_MARKER: &[u8] = b"HTTP/1.1 502";
 /// Bounded polls of the first response of a retained connection; each is one settle.
 const SERVED_POLLS: u32 = 64;
 /// The owner tick period: the world's response to a driver advance, once per elapsed period.
@@ -211,6 +217,15 @@ row_enum! {
         FaultGatewayConnectHold {} = "fault-gateway-connect-hold",
         /// Release the hold.
         FaultGatewayConnectRelease {} = "fault-gateway-connect-release",
+        /// Fail the next call of the connect dataplane's `operation` with `error` (FIFO per
+        /// operation). `operation` is a `ConnectOperation` variant name and `error` a
+        /// `GatewayConnectDataplaneError` variant name from the closed sets the planner draws.
+        FaultGatewayConnectFailure { operation: String, error: String } =
+            "fault-gateway-connect-failure",
+        /// The next public connection's kernel TLS arm is refused.
+        FaultGatewayPublicArmFailure {} = "fault-gateway-public-arm-failure",
+        /// The next upstream connection's kernel TLS arm is refused.
+        FaultGatewayUpstreamArmFailure {} = "fault-gateway-upstream-arm-failure",
         /// The fault phase ends; any hold still open is released.
         Heal {} = "heal",
     }
@@ -231,6 +246,15 @@ row_enum! {
         FaultGatewayConnectHold {} = "fault-gateway-connect-hold",
         /// Release the hold.
         FaultGatewayConnectRelease {} = "fault-gateway-connect-release",
+        /// Fail the next call of the connect dataplane's `operation` with `error` (FIFO per
+        /// operation). `operation` is a `ConnectOperation` variant name and `error` a
+        /// `GatewayConnectDataplaneError` variant name from the closed sets the planner draws.
+        FaultGatewayConnectFailure { operation: String, error: String } =
+            "fault-gateway-connect-failure",
+        /// The next public connection's kernel TLS arm is refused.
+        FaultGatewayPublicArmFailure {} = "fault-gateway-public-arm-failure",
+        /// The next upstream connection's kernel TLS arm is refused.
+        FaultGatewayUpstreamArmFailure {} = "fault-gateway-upstream-arm-failure",
         /// The fault phase ends; any hold still open is released.
         Heal {} = "heal",
     }
@@ -280,7 +304,18 @@ impl GatewayRows for GatewayLifecycleRow {
             Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms, trace).await,
             Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
             Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
-            Self::Heal { .. } => world.heal(trace).await,
+            Self::FaultGatewayConnectFailure { operation, error, .. } => {
+                world.fail_connect(operation, error)
+            }
+            Self::FaultGatewayPublicArmFailure { .. } => {
+                world.fail_public_arm();
+                Ok(())
+            }
+            Self::FaultGatewayUpstreamArmFailure { .. } => {
+                world.fail_upstream_arm();
+                Ok(())
+            }
+            Self::Heal { .. } => world.end_fault_phase(trace).await,
         }
     }
 }
@@ -312,7 +347,18 @@ impl GatewayRows for GatewayShutdownRow {
             Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms, trace).await,
             Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
             Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
-            Self::Heal { .. } => world.heal(trace).await,
+            Self::FaultGatewayConnectFailure { operation, error, .. } => {
+                world.fail_connect(operation, error)
+            }
+            Self::FaultGatewayPublicArmFailure { .. } => {
+                world.fail_public_arm();
+                Ok(())
+            }
+            Self::FaultGatewayUpstreamArmFailure { .. } => {
+                world.fail_upstream_arm();
+                Ok(())
+            }
+            Self::Heal { .. } => world.end_fault_phase(trace).await,
         }
     }
 }
@@ -326,7 +372,153 @@ enum Token<O> {
     Retain { span_ms: u64 },
     Hold,
     Release,
+    ConnectFailure { operation: ConnectOperation, error: &'static str },
+    PublicArm,
+    UpstreamArm,
     Own(O),
+}
+
+/// Fault rows a gateway plan draws at most (feature-delta § "Planner behaviour" rule 3).
+const FAULT_ROWS_MAX: usize = 4;
+/// The classes the gateway scenarios declare.
+const DECLARED: [FaultClass; 1] = [FaultClass::GatewayFault];
+/// Connect-hold windows a lifecycle plan opens at most.
+const LIFECYCLE_HOLD_WINDOWS_MAX: usize = 2;
+/// Connect-hold windows a shutdown plan opens at most.
+const SHUTDOWN_HOLD_WINDOWS_MAX: usize = 1;
+/// The operations a retained connection's dial reaches, each of which turns the connection into a
+/// bad gateway (or, for the arm forms, a refusal).
+const PATH_OPERATIONS: [ConnectOperation; 3] = [
+    ConnectOperation::OpenUpstream,
+    ConnectOperation::TakeReceipt,
+    ConnectOperation::SelectedBackendIdentity,
+];
+/// The operations only the shutdown's final sweep reads (`GatewayHandle::shutdown`): a failure
+/// there is a report that is not clean.
+const SWEEP_OPERATIONS: [ConnectOperation; 3] = [
+    ConnectOperation::CleanupAllGatewayIntents,
+    ConnectOperation::LiveIntentCount,
+    ConnectOperation::LiveReceipts,
+];
+/// The closed set of errors a `fault-gateway-connect-failure` row names (variant names of
+/// `GatewayConnectDataplaneError`).
+const CONNECT_ERRORS: [&str; 2] = ["Unavailable", "Kernel"];
+
+/// A form one fault-row slot of a gateway plan takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// A connect-hold window, closed by a release row or left for the `heal` row.
+    Hold,
+    /// A connect dataplane probe failure, placed before the first apply (the probe fires once
+    /// per boot, at the first candidate's gate).
+    Probe,
+    /// A failure on an operation a retained connection's dial reaches, placed before a retained
+    /// connection.
+    Path,
+    PublicArm,
+    UpstreamArm,
+    /// A failure of one of the final sweep's reads, placed before the shutdown.
+    Sweep,
+}
+
+/// What a plan's swarm drew, before the rows are placed.
+#[derive(Default)]
+struct Drawn {
+    holds: usize,
+    probe: bool,
+    path: Vec<(ConnectOperation, &'static str)>,
+    public_arms: usize,
+    upstream_arms: usize,
+    sweep: Vec<(ConnectOperation, &'static str)>,
+}
+
+impl Drawn {
+    const fn is_empty(&self) -> bool {
+        self.holds == 0
+            && !self.probe
+            && self.path.is_empty()
+            && self.public_arms == 0
+            && self.upstream_arms == 0
+            && self.sweep.is_empty()
+    }
+}
+
+/// Draw the plan's fault slots from the `faults` stream (feature-delta § "Planner behaviour"
+/// rules 1 to 3): the one declared class is always chosen and plans `1..=FAULT_ROWS_MAX` slots,
+/// each taking one of `forms`. A slot that cannot be placed (a hold beyond `hold_max`, a second
+/// probe failure, a retained-connection form with no retained connection, a sweep operation
+/// already drawn) is dropped; a plan whose slots were all dropped opens one hold window, so every
+/// plan holds a fault row.
+fn draw_forms(
+    faults: &mut rand_chacha::ChaCha8Rng,
+    forms: &[Form],
+    hold_max: usize,
+    has_retain: bool,
+) -> Drawn {
+    let mut drawn = Drawn::default();
+    for chosen in draw_swarm(faults, &DECLARED, FAULT_ROWS_MAX) {
+        for _ in 0..chosen.rows {
+            let form = forms[faults.gen_range(0..forms.len())];
+            let error = CONNECT_ERRORS[faults.gen_range(0..CONNECT_ERRORS.len())];
+            match form {
+                Form::Hold if drawn.holds < hold_max => drawn.holds += 1,
+                Form::Probe if !drawn.probe => drawn.probe = true,
+                Form::Path if has_retain => {
+                    let operation = PATH_OPERATIONS[faults.gen_range(0..PATH_OPERATIONS.len())];
+                    drawn.path.push((operation, error));
+                }
+                Form::PublicArm if has_retain => drawn.public_arms += 1,
+                Form::UpstreamArm if has_retain => drawn.upstream_arms += 1,
+                Form::Sweep => {
+                    let operation = SWEEP_OPERATIONS[faults.gen_range(0..SWEEP_OPERATIONS.len())];
+                    if drawn.sweep.iter().all(|(taken, _)| *taken != operation) {
+                        drawn.sweep.push((operation, error));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if drawn.is_empty() {
+        drawn.holds = 1;
+    }
+    drawn
+}
+
+/// Insert `token` immediately before the `nth` retained connection of `body`.
+fn insert_before_retain<O>(body: &mut Vec<Token<O>>, nth: usize, token: Token<O>) {
+    let at = body
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| matches!(token, Token::Retain { .. }))
+        .nth(nth)
+        .map_or(0, |(index, _)| index);
+    body.insert(at, token);
+}
+
+/// Place the drawn probe, retained-connection and arm failures into `body`.
+fn place_connection_faults<O>(
+    body: &mut Vec<Token<O>>,
+    drawn: &Drawn,
+    faults: &mut rand_chacha::ChaCha8Rng,
+) {
+    if drawn.probe {
+        let error = CONNECT_ERRORS[faults.gen_range(0..CONNECT_ERRORS.len())];
+        body.insert(0, Token::ConnectFailure { operation: ConnectOperation::Probe, error });
+    }
+    let retained = body.iter().filter(|token| matches!(token, Token::Retain { .. })).count();
+    let mut before_a_retain = |body: &mut Vec<Token<O>>, token: Token<O>| {
+        insert_before_retain(body, faults.gen_range(0..retained.max(1)), token);
+    };
+    for (operation, error) in &drawn.path {
+        before_a_retain(body, Token::ConnectFailure { operation: *operation, error });
+    }
+    for _ in 0..drawn.public_arms {
+        before_a_retain(body, Token::PublicArm);
+    }
+    for _ in 0..drawn.upstream_arms {
+        before_a_retain(body, Token::UpstreamArm);
+    }
 }
 
 /// The rows only a lifecycle plan holds.
@@ -450,9 +642,22 @@ fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
     if draft.workload.gen_bool(0.4) {
         body.push(Token::Own(LifecycleOwn::Withdraw));
     }
-    let windows = draft.faults.gen_range(0..=2);
+    let has_retain = body.iter().any(|token| matches!(token, Token::Retain { .. }));
+    let drawn = draw_forms(
+        &mut draft.faults,
+        &[Form::Hold, Form::Probe, Form::Path, Form::PublicArm, Form::UpstreamArm],
+        LIFECYCLE_HOLD_WINDOWS_MAX,
+        has_retain,
+    );
+    place_connection_faults(&mut body, &drawn, &mut draft.faults);
     let limit = body.len();
-    insert_hold_windows(&mut body, windows, limit, false, (&mut draft.schedule, &mut draft.faults));
+    insert_hold_windows(
+        &mut body,
+        drawn.holds,
+        limit,
+        false,
+        (&mut draft.schedule, &mut draft.faults),
+    );
 
     let grace_ms = draft.workload.gen_range(SHUTDOWN_GRACE_MS);
     let (route_id, hostname) = (draft.route_id.clone(), draft.hostname.clone());
@@ -483,6 +688,22 @@ fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
                 rows.push(GatewayLifecycleRow::FaultGatewayConnectRelease { at_ms });
                 0
             }
+            Token::ConnectFailure { operation, error } => {
+                rows.push(GatewayLifecycleRow::FaultGatewayConnectFailure {
+                    at_ms,
+                    operation: format!("{operation:?}"),
+                    error: error.to_owned(),
+                });
+                0
+            }
+            Token::PublicArm => {
+                rows.push(GatewayLifecycleRow::FaultGatewayPublicArmFailure { at_ms });
+                0
+            }
+            Token::UpstreamArm => {
+                rows.push(GatewayLifecycleRow::FaultGatewayUpstreamArmFailure { at_ms });
+                0
+            }
             Token::Own(LifecycleOwn::Withdraw) => {
                 rows.push(GatewayLifecycleRow::WithdrawRoute { at_ms });
                 0
@@ -510,9 +731,32 @@ fn plan_shutdown(seed: RootSeed) -> GatewayPlan<GatewayShutdownRow> {
     body.push(Token::Own(ShutdownOwn::Shutdown {
         grace_ms: draft.workload.gen_range(SHUTDOWN_GRACE_MS),
     }));
-    let windows = draft.faults.gen_range(0..=1);
+    let has_retain = body.iter().any(|token| matches!(token, Token::Retain { .. }));
+    let drawn = draw_forms(
+        &mut draft.faults,
+        &[Form::Hold, Form::Path, Form::PublicArm, Form::UpstreamArm, Form::Sweep],
+        SHUTDOWN_HOLD_WINDOWS_MAX,
+        has_retain,
+    );
+    place_connection_faults(&mut body, &drawn, &mut draft.faults);
+    // The shutdown is the last token of the body; a hold window opens before it.
     let limit = body.len() - 1;
-    insert_hold_windows(&mut body, windows, limit, true, (&mut draft.schedule, &mut draft.faults));
+    insert_hold_windows(
+        &mut body,
+        drawn.holds,
+        limit,
+        true,
+        (&mut draft.schedule, &mut draft.faults),
+    );
+    // A sweep failure sits right before the shutdown, so no row reads the failing counts between
+    // the arm and the sweep that consumes it.
+    let shutdown_at = body
+        .iter()
+        .position(|token| matches!(token, Token::Own(ShutdownOwn::Shutdown { .. })))
+        .unwrap_or_else(|| unreachable!("the plan placed its shutdown token"));
+    for (operation, error) in drawn.sweep.iter().rev() {
+        body.insert(shutdown_at, Token::ConnectFailure { operation: *operation, error });
+    }
 
     let (route_id, hostname) = (draft.route_id.clone(), draft.hostname.clone());
     let mut rows = Vec::new();
@@ -530,6 +774,15 @@ fn plan_shutdown(seed: RootSeed) -> GatewayPlan<GatewayShutdownRow> {
             }
             Token::Hold => GatewayShutdownRow::FaultGatewayConnectHold { at_ms },
             Token::Release => GatewayShutdownRow::FaultGatewayConnectRelease { at_ms },
+            Token::ConnectFailure { operation, error } => {
+                GatewayShutdownRow::FaultGatewayConnectFailure {
+                    at_ms,
+                    operation: format!("{operation:?}"),
+                    error: error.to_owned(),
+                }
+            }
+            Token::PublicArm => GatewayShutdownRow::FaultGatewayPublicArmFailure { at_ms },
+            Token::UpstreamArm => GatewayShutdownRow::FaultGatewayUpstreamArmFailure { at_ms },
             Token::Own(ShutdownOwn::Shutdown { grace_ms }) => {
                 GatewayShutdownRow::BeginShutdown { at_ms, grace_ms }
             }
@@ -660,6 +913,14 @@ fn check_sighting(sighting: &Sighting, facts: &Facts<'_>) -> Result<(), String> 
     if let Some(draining) = sighting.draining.iter().find(|g| !ledger.ever_current.contains(g)) {
         return Err(format!("g{draining} is Draining but was never Current"));
     }
+    if sighting.unavailable.is_some()
+        && let Some(current) = sighting.current
+    {
+        return Err(format!(
+            "the application reports itself unavailable while g{current} is Current: a gate \
+             that failed removes only its staged candidate"
+        ));
+    }
     if !facts.shutdown_in_progress
         && let Some(lost) = facts.open_retained.iter().find(|generation| {
             sighting.staged != Some(**generation)
@@ -764,6 +1025,28 @@ fn check_shutdown_report(
     Ok(())
 }
 
+/// The shutdown's report when a read of the final sweep was armed to fail
+/// (`GatewayHandle::shutdown` sweeps the connect path and reports what it could not read as
+/// `residual_connect`): the report must say so, and every other part of the closing contract
+/// holds as in [`check_shutdown_report`]. With no sweep failure armed the report is held to
+/// [`check_shutdown_report`] unchanged.
+fn check_shutdown_report_under(
+    facts: &ShutdownFacts,
+    drain_deadline_ns: u64,
+    open_retained_close_ns: &[u64],
+    sweep_armed: bool,
+) -> Result<(), String> {
+    if !sweep_armed {
+        return check_shutdown_report(facts, drain_deadline_ns, open_retained_close_ns);
+    }
+    if !facts.residual_connect {
+        return Err("a failed read of the final sweep was not reported as residual connect state"
+            .to_owned());
+    }
+    let failures = ShutdownFacts { residual_connect: false, ..facts.clone() };
+    check_shutdown_report(&failures, drain_deadline_ns, open_retained_close_ns)
+}
+
 fn render_ordinal(ordinal: Option<u32>) -> String {
     ordinal.map_or_else(|| "-".to_owned(), |ordinal| format!("g{ordinal}"))
 }
@@ -844,6 +1127,33 @@ struct Ports {
     identity: Arc<SimGatewayIdentityActionTarget>,
     backend_identity: SpiffeId,
     entropy_seed: u64,
+}
+
+/// The connect operation named by a `fault-gateway-connect-failure` row: the variant name of
+/// `ConnectOperation`, which the feature-delta leaves unspelled.
+fn parse_operation(name: &str) -> Option<ConnectOperation> {
+    [
+        ConnectOperation::Probe,
+        ConnectOperation::OpenUpstream,
+        ConnectOperation::TakeReceipt,
+        ConnectOperation::Cleanup,
+        ConnectOperation::CleanupAllGatewayIntents,
+        ConnectOperation::SelectedBackendIdentity,
+        ConnectOperation::LiveIntentCount,
+        ConnectOperation::LiveReceipts,
+    ]
+    .into_iter()
+    .find(|operation| format!("{operation:?}") == name)
+}
+
+/// The error named by a `fault-gateway-connect-failure` row: a payload-free variant name of
+/// `GatewayConnectDataplaneError`.
+fn parse_connect_error(name: &str) -> Option<GatewayConnectDataplaneError> {
+    match name {
+        "Unavailable" => Some(GatewayConnectDataplaneError::Unavailable),
+        "Kernel" => Some(GatewayConnectDataplaneError::Kernel),
+        _ => None,
+    }
 }
 
 fn node_id() -> Result<NodeId, String> {
@@ -1096,6 +1406,112 @@ async fn persist_api_service(
     )]))))
 }
 
+/// An armed failure on the path of a retained connection, in the order the connection meets them
+/// (`serve_connection` accepts the public leg, then the connector opens the upstream, takes its
+/// receipt, resolves the selected identity and arms the upstream leg).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PathFault {
+    PublicArm,
+    OpenUpstream,
+    TakeReceipt,
+    SelectedIdentity,
+    UpstreamArm,
+}
+
+/// The failures the world armed on its ports and has not seen act.
+#[derive(Debug, Default)]
+struct Armed {
+    open_upstream: u32,
+    take_receipt: u32,
+    selected_identity: u32,
+    public_arm: bool,
+    upstream_arm: bool,
+    /// Armed reads of the final sweep, by operation.
+    sweep: BTreeMap<ConnectOperation, u32>,
+}
+
+impl Armed {
+    fn connect(&mut self, operation: ConnectOperation) {
+        match operation {
+            ConnectOperation::OpenUpstream => self.open_upstream += 1,
+            ConnectOperation::TakeReceipt => self.take_receipt += 1,
+            ConnectOperation::SelectedBackendIdentity => self.selected_identity += 1,
+            ConnectOperation::CleanupAllGatewayIntents
+            | ConnectOperation::LiveIntentCount
+            | ConnectOperation::LiveReceipts => *self.sweep.entry(operation).or_default() += 1,
+            // The probe fires at a boot's first gate, and the per-intent cleanup fires at the end
+            // of a dial; neither is read back by the world.
+            ConnectOperation::Probe | ConnectOperation::Cleanup => {}
+        }
+    }
+
+    /// The failure the next retained connection meets first.
+    const fn next_on_path(&self) -> Option<PathFault> {
+        if self.public_arm {
+            Some(PathFault::PublicArm)
+        } else if self.open_upstream > 0 {
+            Some(PathFault::OpenUpstream)
+        } else if self.take_receipt > 0 {
+            Some(PathFault::TakeReceipt)
+        } else if self.selected_identity > 0 {
+            Some(PathFault::SelectedIdentity)
+        } else if self.upstream_arm {
+            Some(PathFault::UpstreamArm)
+        } else {
+            None
+        }
+    }
+
+    const fn acted(&mut self, fault: PathFault) {
+        match fault {
+            PathFault::PublicArm => self.public_arm = false,
+            PathFault::OpenUpstream => self.open_upstream -= 1,
+            PathFault::TakeReceipt => self.take_receipt -= 1,
+            PathFault::SelectedIdentity => self.selected_identity -= 1,
+            PathFault::UpstreamArm => self.upstream_arm = false,
+        }
+    }
+
+    fn sweep_pending(&self) -> bool {
+        self.sweep.values().any(|count| *count > 0)
+    }
+
+    /// A shutdown's final sweep read every operation once.
+    fn swept(&mut self) {
+        for count in self.sweep.values_mut() {
+            *count = count.saturating_sub(1);
+        }
+    }
+}
+
+/// What a retained connection's first request was answered with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Served,
+    BadGateway,
+    /// The public handshake was refused: no leg was admitted.
+    Refused,
+}
+
+impl Answer {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Served => "served",
+            Self::BadGateway => "bad-gateway",
+            Self::Refused => "refused",
+        }
+    }
+
+    /// What a connection that meets `fault` first is answered with.
+    const fn owed(fault: Option<PathFault>) -> Self {
+        match fault {
+            None => Self::Served,
+            Some(PathFault::PublicArm) => Self::Refused,
+            Some(_) => Self::BadGateway,
+        }
+    }
+}
+
 /// One retained connection: the client end, the generation it pins and when its idle span ends.
 struct Retained {
     client: TcpStream,
@@ -1117,6 +1533,8 @@ struct InFlight {
     purpose: Purpose,
     drain_deadline_ns: u64,
     open_close_ns: Vec<u64>,
+    /// A read of the final sweep was armed to fail when the shutdown began.
+    sweep_armed: bool,
 }
 
 pub(crate) struct GatewayWorld<R> {
@@ -1136,6 +1554,8 @@ pub(crate) struct GatewayWorld<R> {
     route_id: Option<String>,
     /// The final shutdown's report, once it finished.
     report: Option<ShutdownFacts>,
+    /// Failures armed on the ports and not yet seen to act.
+    armed: Armed,
 }
 
 fn violation(cause: String) -> Violation {
@@ -1224,6 +1644,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
             ledger: Ledger::default(),
             route_id: None,
             report: None,
+            armed: Armed::default(),
         })
     }
 
@@ -1389,50 +1810,99 @@ impl<R: GatewayRows> GatewayWorld<R> {
         let path = self.ledger.paths.get(&current).cloned().unwrap_or_default();
         let span = Duration::from_millis(span_ms);
         let first = self.ports.relay.leg_transcripts().len();
-        self.ports.relay.script_public_connection(PublicLegScript {
-            sni: PublicHostname::new(&self.ports.hostname)
-                .map_err(|error| violation(format!("SNI: {error}")))?,
-            inbound: LegScript::new()
-                .octets(
-                    format!(
-                        "GET {path}/retained HTTP/1.1\r\nHost: {}\r\n\r\n",
-                        self.ports.hostname
+        // The scripts a connection that meets an armed failure never reaches are not queued: the
+        // relay would play them for a later connection.
+        let owed = Answer::owed(self.armed.next_on_path());
+        if owed != Answer::Refused {
+            self.ports.relay.script_public_connection(PublicLegScript {
+                sni: PublicHostname::new(&self.ports.hostname)
+                    .map_err(|error| violation(format!("SNI: {error}")))?,
+                inbound: LegScript::new()
+                    .octets(
+                        format!(
+                            "GET {path}/retained HTTP/1.1\r\nHost: {}\r\n\r\n",
+                            self.ports.hostname
+                        )
+                        .into_bytes(),
                     )
-                    .into_bytes(),
-                )
-                .quiet(span)
-                .close_notify(),
-        });
-        self.ports.relay.script_upstream_leg(
-            LegScript::new().octets(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none".to_vec()),
-        );
+                    .quiet(span)
+                    .close_notify(),
+            });
+        }
+        if owed == Answer::Served {
+            self.ports.relay.script_upstream_leg(
+                LegScript::new()
+                    .octets(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none".to_vec()),
+            );
+        }
         let client = TcpStream::connect(SocketAddrV4::new(self.ports.addresses.bind, PUBLIC_PORT))
             .map_err(|error| {
                 violation(format!("connect to the public listener: {}", error.kind()))
             })?;
-        let mut served = false;
+        let answer = self.first_answer(first).await?;
+        if answer != owed {
+            return Err(violation(format!(
+                "the retained connection was {} where {} was owed",
+                answer.label(),
+                owed.label()
+            )));
+        }
+        if let Some(fault) = self.armed.next_on_path() {
+            self.armed.acted(fault);
+        }
+        if answer == Answer::Refused {
+            drop(client);
+            trace.scenario("connection", "refused at the handshake");
+        } else {
+            self.retained.push(Retained {
+                client,
+                generation: current,
+                close_at_ns: self.now_ns.saturating_add(nanos(span)),
+                closed: false,
+            });
+            let detail = if answer == Answer::Served {
+                format!("retained on g{current} span_ms={span_ms}")
+            } else {
+                format!("{} on g{current} span_ms={span_ms}", answer.label())
+            };
+            trace.scenario("connection", detail);
+        }
+        self.observe("retain-connection", trace).await
+    }
+
+    /// What the first request of the connection the relay minted after `first` legs was answered
+    /// with: the status line the public leg was written, or a refusal when no public leg was
+    /// admitted by the time the bounded poll ends.
+    async fn first_answer(&self, first: usize) -> Result<Answer, Violation> {
+        let contains = |written: &[u8], marker: &[u8]| {
+            written.windows(marker.len()).any(|window| window == marker)
+        };
+        let mut minted = false;
         for _ in 0..SERVED_POLLS {
             settle().await;
-            served = self.ports.relay.leg_transcripts().iter().skip(first).any(|leg| {
-                leg.written.windows(RESPONSE_MARKER.len()).any(|window| window == RESPONSE_MARKER)
-            });
-            if served {
-                break;
+            for leg in self
+                .ports
+                .relay
+                .leg_transcripts()
+                .iter()
+                .skip(first)
+                .filter(|leg| leg.role == LegRole::Public)
+            {
+                minted = true;
+                if contains(&leg.written, RESPONSE_MARKER) {
+                    return Ok(Answer::Served);
+                }
+                if contains(&leg.written, BAD_GATEWAY_MARKER) {
+                    return Ok(Answer::BadGateway);
+                }
             }
         }
-        if !served {
+        if minted {
             return Err(violation(
-                "the retained connection never served its first response".to_owned(),
+                "the retained connection never answered its first request".to_owned(),
             ));
         }
-        self.retained.push(Retained {
-            client,
-            generation: current,
-            close_at_ns: self.now_ns.saturating_add(nanos(span)),
-            closed: false,
-        });
-        trace.scenario("connection", format!("retained on g{current} span_ms={span_ms}"));
-        self.observe("retain-connection", trace).await
+        Ok(Answer::Refused)
     }
 
     /// Begin a shutdown of the running owner; the world finishes it at the owner tick that finds
@@ -1453,6 +1923,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
                 .filter(|r| !r.closed)
                 .map(|r| r.close_at_ns)
                 .collect(),
+            sweep_armed: self.armed.sweep_pending(),
         });
         Ok(())
     }
@@ -1476,8 +1947,16 @@ impl<R: GatewayRows> GatewayWorld<R> {
         let report =
             flight.task.await.map_err(|error| violation(format!("shutdown task: {error}")))?;
         let facts = ShutdownFacts::of(&report);
-        check_shutdown_report(&facts, flight.drain_deadline_ns, &flight.open_close_ns)
-            .map_err(violation)?;
+        check_shutdown_report_under(
+            &facts,
+            flight.drain_deadline_ns,
+            &flight.open_close_ns,
+            flight.sweep_armed,
+        )
+        .map_err(violation)?;
+        if flight.sweep_armed {
+            self.armed.swept();
+        }
         for retained in &mut self.retained {
             retained.closed = true;
         }
@@ -1534,6 +2013,19 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
 
     fn op(row: &R) -> &'static str {
         row.op()
+    }
+
+    fn fault_class(row: &R) -> Option<FaultClass> {
+        row.op().starts_with("fault-").then_some(FaultClass::GatewayFault)
+    }
+
+    /// `gateway-fault` clears through `SimConnectHold::release`; its other forms are one-shots
+    /// that clear when they act.
+    async fn heal(&mut self, remaining: &[FaultClass], trace: &mut Trace) -> Result<(), Violation> {
+        if remaining.contains(&FaultClass::GatewayFault) {
+            self.release_hold(trace);
+        }
+        Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -1635,9 +2127,31 @@ impl<R: GatewayRows> GatewayWorld<R> {
         self.observe("fault-gateway-connect-release", trace).await
     }
 
-    /// The `heal` row: any hold still open is released.
-    async fn heal(&mut self, trace: &mut Trace) -> Result<(), Violation> {
-        self.release_hold(trace);
+    /// The `fault-gateway-connect-failure` row: the next call of `operation` fails with `error`.
+    fn fail_connect(&mut self, operation: &str, error: &str) -> Result<(), Violation> {
+        let operation = parse_operation(operation)
+            .ok_or_else(|| violation(format!("unknown connect operation `{operation}`")))?;
+        let error = parse_connect_error(error)
+            .ok_or_else(|| violation(format!("unknown connect error `{error}`")))?;
+        self.ports.connect.fail_next(operation, error);
+        self.armed.connect(operation);
+        Ok(())
+    }
+
+    /// The `fault-gateway-public-arm-failure` row.
+    fn fail_public_arm(&mut self) {
+        self.ports.relay.fail_next_public_arm(KtlsArmError::KernelConnection);
+        self.armed.public_arm = true;
+    }
+
+    /// The `fault-gateway-upstream-arm-failure` row.
+    fn fail_upstream_arm(&mut self) {
+        self.ports.relay.fail_next_upstream_arm(KtlsArmError::KernelConnection);
+        self.armed.upstream_arm = true;
+    }
+
+    /// The `heal` row: the fault phase ends, and the status is read.
+    async fn end_fault_phase(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         self.observe("heal", trace).await
     }
 }

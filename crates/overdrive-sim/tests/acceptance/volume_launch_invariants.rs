@@ -146,7 +146,6 @@ fn replay_create_failure_plans(name: &str, seeds: u64, also: Option<fn(&str) -> 
 /// the plans of 128 seeds per scenario that hold one; at least 4 per scenario.
 /// CONTRACT_SHAPE: bounded-change (only the create-failure rows differ between the two replays).
 #[test]
-#[should_panic(expected = "some 4 of 128 seeds must plan fault-vmm-create-failure")]
 fn the_recording_vmm_releases_its_claim_when_create_fails_so_no_false_violation_is_reported() {
     for name in [
         Invariant::VolumeNoDrainFailureChargesBudget,
@@ -167,9 +166,6 @@ fn the_recording_vmm_releases_its_claim_when_create_fails_so_no_false_violation_
 /// the single-writer verdict over the plans of 128 seeds that hold a create failure and a
 /// `fault-volume-backing-` row; at least 2 exist. CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(
-    expected = "some 2 of 128 seeds must plan fault-vmm-create-failure beside a backing fault"
-)]
 fn single_writer_holds_with_the_create_failure_armed_beside_a_volume_backing_fault() {
     let replayed = replay_create_failure_plans(
         Invariant::VolumeSingleWriter.as_canonical(),
@@ -188,9 +184,6 @@ fn single_writer_holds_with_the_create_failure_armed_beside_a_volume_backing_fau
 /// seeds that hold a create failure and a `fault-volume-backing-` row; at least 2 exist.
 /// CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(
-    expected = "some 2 of 128 seeds must plan fault-vmm-create-failure beside a backing fault"
-)]
 fn data_survives_restart_holds_with_the_create_failure_armed_beside_a_volume_backing_fault() {
     let replayed = replay_create_failure_plans(
         Invariant::VolumeDataSurvivesRestart.as_canonical(),
@@ -209,7 +202,6 @@ fn data_survives_restart_holds_with_the_create_failure_armed_beside_a_volume_bac
 /// drain, and after the drain it attaches. Oracle: the no-drain verdict over the plans of 128
 /// seeds that hold a create failure; at least 4 exist. CONTRACT_SHAPE: bounded-change.
 #[test]
-#[should_panic(expected = "some 4 of 128 seeds must plan fault-vmm-create-failure")]
 fn no_claim_held_start_failure_is_charged_inside_the_bound_with_the_create_failure_armed() {
     let replayed = replay_create_failure_plans(
         Invariant::VolumeNoDrainFailureChargesBudget.as_canonical(),

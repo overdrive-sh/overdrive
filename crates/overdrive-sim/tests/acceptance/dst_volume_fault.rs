@@ -81,7 +81,6 @@ fn is_class(row: &Value, class: FaultClass) -> bool {
 /// Oracle: the ops of the written files over 64 seeds, mapped to classes through the pinned op
 /// table. `CONTRACT_SHAPE`: pure-function (the plan is a function of the seed).
 #[test]
-#[should_panic(expected = "every plan must hold a vmm-fault or volume-backing-fault row")]
 fn the_volume_scenarios_plan_exactly_their_declared_classes() {
     let dir = scratch();
     for (name, workload, subsets) in [
@@ -143,7 +142,6 @@ fn the_volume_scenarios_plan_exactly_their_declared_classes() {
 /// follows is a plan whose fault cannot act: the planner places each create failure before a
 /// launch). Oracle: the ops of the written files in `at_ms` order. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "some of 64 seeds must plan fault-vmm-create-failure")]
 fn each_volume_scenario_plans_the_one_shot_create_failure_before_a_launch() {
     let dir = scratch();
     for name in [SINGLE_WRITER, DATA_SURVIVES, NO_DRAIN] {
@@ -170,7 +168,6 @@ fn each_volume_scenario_plans_the_one_shot_create_failure_before_a_launch() {
 /// scenario verdict, tick and cause. `CONTRACT_SHAPE`: bounded-change (the same owner and world as
 /// the fault-free scenario; only fault rows are added).
 #[test]
-#[should_panic(expected = "some of 32 seeds must plan fault-vmm-create-failure")]
 fn every_volume_plan_holds_its_oracle_under_the_vmm_and_volume_faults() {
     let dir = scratch();
     for name in [SINGLE_WRITER, DATA_SURVIVES, NO_DRAIN] {
@@ -247,7 +244,6 @@ fn bite_of(name: &str, under_test: fn(&Value) -> bool) -> (u32, u32) {
 /// digest with and without the row, over 64 seeds per scenario; at least 4 plans per scenario.
 /// `CONTRACT_SHAPE`: bounded-change (only the create-failure rows differ between the two replays).
 #[test]
-#[should_panic(expected = "some 4 of 64 seeds must plan fault-vmm-create-failure")]
 fn the_create_failure_changes_what_the_volume_scenarios_observe() {
     for name in [SINGLE_WRITER, DATA_SURVIVES, NO_DRAIN] {
         let (planned, bit) = bite_of(name, |row| op_of(row) == CREATE_FAILURE_OP);
@@ -304,7 +300,6 @@ fn each_declared_class_changes_what_the_mixed_volume_scenarios_observe() {
 /// over the arm plans of 64 seeds per mixed scenario; at least 4 exist. `CONTRACT_SHAPE`:
 /// bounded-change (only the arm rows differ, and no launch exists to consume them).
 #[test]
-#[should_panic(expected = "must record an owner outcome, never the schedule's fault row")]
 fn an_arm_with_no_launch_to_consume_it_changes_nothing_the_volume_scenarios_observe() {
     let arms = [CREATE_FAILURE_OP, FAIL_NEXT_OP, PAUSE_OP, RESUME_OP];
     let dir = scratch();
