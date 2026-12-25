@@ -538,7 +538,9 @@ impl State<TerminalDriver> for TerminalState {
 // they carry `#[should_panic]` naming that divergence until DELIVER removes the markers. The runs
 // today's engine already satisfies (happy path, crash between append and row write, a `Terminal` in
 // the journal is never re-driven) are plain guards.
-// `#[quint_run]` replays randomized traces (seed printed on failure).
+// `#[quint_run]` replays randomized traces (seed printed on failure); the pinned trace diverges for
+// its own reason: the engine publishes `Completed` and releases the claim while the model holds the
+// claim with no journal `Terminal` and no row.
 
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
@@ -648,7 +650,9 @@ fn workflow_terminal_terminal_in_journal_is_never_redriven() -> impl Driver {
     max_samples = 1,
     max_steps = 12
 )]
-#[should_panic(expected = "workflow terminal state diverged on `row`: the model has")]
+#[should_panic(
+    expected = "workflow terminal state diverged on `row`: the model has \"none\", the engine has \"Completed\" (model state TerminalState { journal: \"none\", row: \"none\", live: true }, engine state TerminalState { journal: \"none\", row: \"Completed\", live: false })"
+)]
 fn workflow_terminal_wt_conf_randomized() -> impl Driver {
     TerminalDriver::fresh()
 }
