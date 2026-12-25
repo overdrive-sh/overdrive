@@ -612,9 +612,6 @@ fn workflow_terminal_step_append_failure_parks_the_body_and_retries_in_place() -
     test = "duplicate_start_while_the_claim_is_held_is_a_noop",
     max_samples = 1
 )]
-#[should_panic(
-    expected = "load_journal failed: I/O: injected fsync failure (conformance journal load)"
-)]
 fn workflow_terminal_duplicate_start_while_the_claim_is_held_is_a_noop() -> impl Driver {
     TerminalDriver::fresh()
 }

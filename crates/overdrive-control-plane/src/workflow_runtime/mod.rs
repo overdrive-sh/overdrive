@@ -358,6 +358,40 @@ impl WorkflowEngine {
             WorkflowEngineError::UnknownWorkflow { name: spec.name.as_str().to_string() }
         })?;
 
+        // CONCURRENT-START GUARD (ADR-0064 §5). Claim this instance ATOMICALLY,
+        // BEFORE any journal-mutating work or the spawn. `try_claim` returns
+        // `None` iff a task is ALREADY driving this instance's journal — and
+        // because `ClaimSet` exposes no separate `contains` / `insert`, the
+        // check-and-claim is a single atomic step with no TOCTOU window for two
+        // concurrent starts to slip through. A second drive built from a
+        // different snapshot of the same journal would interleave its `append`s
+        // with the live drive's, producing a command sequence the positional
+        // check-then-record cursor cannot replay deterministically on the next
+        // boot. The reconciler's `has_live_task` gate normally suppresses the
+        // re-emit, but it is ADVISORY — derived from a `hydrate_actual`
+        // snapshot of this very set — so a `ctx.emit_action` `StartWorkflow`
+        // (or a re-emit racing the snapshot) can still reach `start` for a live
+        // instance and bypass it.
+        //
+        // Claiming BEFORE the `Started` append below also closes the duplicate
+        // command-index-0 "trap" for two racing FIRST starts (both would
+        // otherwise load an empty run and each append a `Started`).
+        //
+        // The returned `ClaimGuard` (`teardown`) releases the claim on `Drop`.
+        // Held HERE so each fallible `?` that follows (the journal load, the
+        // `Started` append) releases the claim on its error path, and the terminal
+        // republish below holds it until it ends; on the success path the guard
+        // is moved into the spawned task and drops AFTER the terminal write
+        // (the load-bearing terminal-then-remove ordering). On a failed claim
+        // the instance is already live and this `start` is a no-op.
+        let Some(teardown) = self.live_instances.try_claim(correlation.clone()) else {
+            return Ok(());
+        };
+
+        // The journal is loaded only AFTER the claim is held (ADR-0405): a load taken
+        // before it could be stale by the time the claim succeeds, and a stale load
+        // would append a second `Terminal`. A load error returns here and the guard
+        // releases the claim on drop.
         let mut replay_buffer = self.journal.load_journal(workflow_id).await?;
 
         // TERMINAL SHORT-CIRCUIT (fix-workflow-terminal-redrive, RCA Option
@@ -398,35 +432,6 @@ impl WorkflowEngine {
             }
             return Ok(());
         }
-
-        // CONCURRENT-START GUARD (ADR-0064 §5). Claim this instance ATOMICALLY,
-        // BEFORE any journal-mutating work or the spawn. `try_claim` returns
-        // `None` iff a task is ALREADY driving this instance's journal — and
-        // because `ClaimSet` exposes no separate `contains` / `insert`, the
-        // check-and-claim is a single atomic step with no TOCTOU window for two
-        // concurrent starts to slip through. A second drive built from a
-        // different snapshot of the same journal would interleave its `append`s
-        // with the live drive's, producing a command sequence the positional
-        // check-then-record cursor cannot replay deterministically on the next
-        // boot. The reconciler's `has_live_task` gate normally suppresses the
-        // re-emit, but it is ADVISORY — derived from a `hydrate_actual`
-        // snapshot of this very set — so a `ctx.emit_action` `StartWorkflow`
-        // (or a re-emit racing the snapshot) can still reach `start` for a live
-        // instance and bypass it.
-        //
-        // Claiming BEFORE the `Started` append below also closes the duplicate
-        // command-index-0 "trap" for two racing FIRST starts (both would
-        // otherwise load an empty run and each append a `Started`).
-        //
-        // The returned `ClaimGuard` (`teardown`) releases the claim on `Drop`.
-        // Held HERE so the one fallible `?` that follows (the `Started` append)
-        // releases the claim on its error path; on the success path the guard
-        // is moved into the spawned task and drops AFTER the terminal write
-        // (the load-bearing terminal-then-remove ordering). On a failed claim
-        // the instance is already live and this `start` is a no-op.
-        let Some(teardown) = self.live_instances.try_claim(correlation.clone()) else {
-            return Ok(());
-        };
 
         // CA-4 — write `Started` at command-index 0 on FIRST start; idempotent
         // on resume (ADR-0066 §2 / ADR-0064 §5). The instance has already

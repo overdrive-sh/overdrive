@@ -38,7 +38,6 @@ placement!(host_pure);
 /// begins. Fault stimulus: the first load is held after it read. Oracle: live set while the load
 /// is in flight, then the row after the release.
 #[tokio::test]
-#[should_panic(expected = "the instance must be claimed before its journal load begins")]
 async fn start_claims_the_instance_before_it_loads_the_journal() {
     let (journal, clock, probes) = world();
     let release = Arc::new(Notify::new());
@@ -65,7 +64,6 @@ async fn start_claims_the_instance_before_it_loads_the_journal() {
 /// Fault stimulus: the first load is held after it read the (then empty) journal; the second
 /// `start` runs while it is held; the first is then released. Oracle: stored journal, rows.
 #[tokio::test]
-#[should_panic(expected = "a stale load must not produce a second Terminal entry")]
 async fn a_second_start_during_a_stale_load_cannot_append_a_second_terminal() {
     let (journal, clock, probes) = world();
     let release = Arc::new(Notify::new());
@@ -106,7 +104,6 @@ async fn a_second_start_during_a_stale_load_cannot_append_a_second_terminal() {
 /// releases the claim when it ends. Fault stimulus: the second process's load is held after it
 /// read. Oracle: live set while the load is in flight, then row, stored journal, body count.
 #[tokio::test]
-#[should_panic(expected = "the instance must be claimed while a journaled Terminal is loaded")]
 async fn a_republish_holds_the_claim_while_its_journal_loads_and_releases_it_when_it_ends() {
     let (journal, clock, probes) = world();
     let first = boot_decider(&journal, &clock, &probes);
