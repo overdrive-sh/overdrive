@@ -120,6 +120,7 @@ mod acceptance {
     mod dst_twin;
     mod dst_view_store_fault;
     mod dst_volume_fault;
+    mod dst_workflow_faults;
     mod dst_workflow_terminal;
     mod workflow_fault_support;
 
