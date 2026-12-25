@@ -220,14 +220,14 @@ macro_rules! mixed_rows {
                 trace: &mut Trace,
             ) -> Result<(), Violation> {
                 match self {
-                    Self::Launch { .. } | Self::AttackConcurrentLaunch { .. } => world.begin(trace),
+                    Self::Launch { .. } | Self::AttackConcurrentLaunch { .. } => world.begin(),
                     Self::RestartControlPlane { .. } => world.control_plane_restart(trace).await,
                     Self::FaultVmmKill { slot, .. } => {
                         world.kill_vmm(*slot, trace);
                         Ok(())
                     }
                     Self::FaultVolumeBackingDrain { .. } => {
-                        world.drain(trace);
+                        world.drain(trace).await;
                         Ok(())
                     }
                     Self::FaultVolumeBackingNodeReboot { .. } => world.node_reboot(trace).await,
@@ -331,13 +331,13 @@ impl VolumeRows for VolumeNoDrainRow {
         trace: &mut Trace,
     ) -> Result<(), Violation> {
         match self {
-            Self::Launch { .. } => world.begin(trace),
+            Self::Launch { .. } => world.begin(),
             Self::FaultVmmKill { slot, .. } => {
                 world.kill_vmm(*slot, trace);
                 Ok(())
             }
             Self::FaultVolumeBackingDrain { .. } => {
-                world.drain(trace);
+                world.drain(trace).await;
                 Ok(())
             }
             Self::FaultVmmCreateFailure { .. } => {
@@ -357,8 +357,9 @@ pub(crate) type VolumePlan<R> = TimelineFile<RunDraws, R>;
 const DECLARED: [FaultClass; 2] = [FaultClass::VmmFault, FaultClass::VolumeBackingFault];
 /// Fault units a class plans at most (feature-delta § "Planner behaviour" rule 3).
 const FAULT_ROWS_MAX: usize = 6;
-/// The create failures a no-drain plan arms at most.
-const NO_DRAIN_CREATE_FAILURES_MAX: usize = 2;
+/// The create failures a no-drain plan arms at most: the successor launch has one inject slot, so
+/// a second failure before it would overwrite the first.
+const NO_DRAIN_CREATE_FAILURES_MAX: usize = 1;
 
 /// What a row group does, before its offsets are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -543,8 +544,8 @@ fn plan_mixed<R: MixedRows>(seed: RootSeed, kind: Kind) -> VolumePlan<R> {
 }
 
 /// Plan the no-drain scenario: the first launch, the kill of its VMM, the successor, and the drain
-/// at a seeded offset inside the bound. The `vmm-fault` class, when the swarm chooses it, arms
-/// create failures before the successor.
+/// at a seeded offset inside the bound. The `vmm-fault` class, when the swarm chooses it, arms the
+/// create failure before the first launch.
 fn plan_no_drain(seed: RootSeed) -> VolumePlan<VolumeNoDrainRow> {
     let invariant = Kind::NoDrain.invariant();
     let mut schedule = seed.stream(invariant, StreamKind::Schedule);
@@ -567,14 +568,16 @@ fn plan_no_drain(seed: RootSeed) -> VolumePlan<VolumeNoDrainRow> {
             continue;
         }
         for _ in 0..chosen.rows {
-            // Before the successor: a create failure of the first launch leaves no VMM to kill and
-            // no claim for the successor to wait on, which removes the property under test.
-            let successor = rows
+            // Before the first launch: the successor attaches after the drain, so the one-shot
+            // failure it would consume leaves it with no VMM, which the liveness check refuses.
+            // The failed first launch leaves nothing for the kill to end, and the successor then
+            // finds the claim free and attaches.
+            let first = rows
                 .iter()
-                .rposition(|row| matches!(row, VolumeNoDrainRow::Launch { .. }))
-                .unwrap_or_else(|| unreachable!("a no-drain plan holds its successor launch"));
-            let at_ms = Row::at_ms(&rows[successor]);
-            rows.insert(successor, VolumeNoDrainRow::FaultVmmCreateFailure { at_ms });
+                .position(|row| matches!(row, VolumeNoDrainRow::Launch { .. }))
+                .unwrap_or_else(|| unreachable!("a no-drain plan holds its first launch"));
+            let at_ms = Row::at_ms(&rows[first]);
+            rows.insert(first, VolumeNoDrainRow::FaultVmmCreateFailure { at_ms });
         }
     }
     rows.push(VolumeNoDrainRow::Heal { at_ms: drain_at + HEAL_AFTER_MS });
@@ -650,6 +653,16 @@ fn check_no_drain_safety(
         return Err("the replacement must wait for the claim, not create a second VMM".to_owned());
     }
     Ok(())
+}
+
+/// After the drain the successor attaches: the VMM accepted its create. A create the claim
+/// refused, or the injected failure, leaves no VMM behind, however many creates it asked for.
+const fn check_successor_attached(accepted: bool) -> Result<(), &'static str> {
+    if accepted {
+        Ok(())
+    } else {
+        Err("a successor whose create failed after the drain never attached")
+    }
 }
 
 /// Once the claim drained, the replacement attached and its start completed.
@@ -1014,7 +1027,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
     /// Spawn `VmDriver::start` of the next allocation, declaring the workload's volume. The task
     /// takes the workload's launch lane first, so it starts only once every earlier launch of the
     /// workload has returned or been ended.
-    fn begin(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+    fn begin(&mut self) -> Result<(), Violation> {
         let index = self.next;
         self.next += 1;
         let token = self.token().map_err(violation)?;
@@ -1030,7 +1043,6 @@ impl<R: VolumeRows> VolumeWorld<R> {
             self.successor = Some(index);
             self.successor_met_dead_claim = self.dead_claim;
         }
-        trace.scenario("launch-begun", format!("alloc={index}"));
         Ok(())
     }
 
@@ -1038,9 +1050,11 @@ impl<R: VolumeRows> VolumeWorld<R> {
     /// the driver is rebuilt over the same node (the same VMM processes, the same pool) and probes
     /// the pool again.
     async fn control_plane_restart(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let mut ended = 0_usize;
         for launch in &mut self.pending {
             if let Some(start) = launch.start.take() {
                 start.abort();
+                ended += 1;
             }
         }
         self.pending.clear();
@@ -1051,7 +1065,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
             Self::build_driver(&self.root, &self.recorder, &self.io, &self.clock, &self.pool)
                 .await
                 .map_err(violation)?;
-        trace.scenario("control-plane-restarted", "");
+        trace.scenario("control-plane-restarted", format!("launches-ended={ended}"));
         Ok(())
     }
 
@@ -1176,6 +1190,17 @@ impl<R: VolumeRows> VolumeWorld<R> {
         self.peak_alive = self.peak_alive.max(self.vmm.live_pids().len());
     }
 
+    /// Whether the VMM accepted the successor's create.
+    fn successor_attached(&self) -> bool {
+        self.successor.is_some_and(|index| {
+            self.recorder
+                .events
+                .lock()
+                .iter()
+                .any(|seen| matches!(seen, Seen::Accepted { alloc } if *alloc == index))
+        })
+    }
+
     fn successor_finished(&self) -> bool {
         self.successor.is_some_and(|index| {
             self.pending.iter().any(|launch| launch.index == index && launch.outcome.is_some())
@@ -1198,14 +1223,18 @@ impl<R: VolumeRows> VolumeWorld<R> {
     }
 
     /// Drain the dead holder's claim: a live process's `O_EXCL` open cannot be released, so the
-    /// drain has no effect while a VMM is alive.
-    fn drain(&mut self, trace: &mut Trace) {
-        if self.vmm.live_pids().is_empty() {
-            self.pool.drain(&self.workload);
-            self.dead_claim = false;
-            trace.scenario("claim-drained", "");
-        } else {
-            trace.scenario("claim-drain-skipped", "a VMM is alive");
+    /// drain has no effect while a VMM is alive. The trace records what the drain released.
+    async fn drain(&mut self, trace: &mut Trace) {
+        let live = self.vmm.live_pids().len();
+        if live > 0 {
+            trace.scenario("claim-drain-skipped", format!("live-vmms={live}"));
+            return;
+        }
+        let held = matches!(self.pool.claim_state(&self.workload).await, Ok(ClaimState::Held));
+        self.pool.drain(&self.workload);
+        self.dead_claim = false;
+        if held {
+            trace.scenario("claim-drained", "claim=held->free");
         }
     }
 
@@ -1227,10 +1256,11 @@ impl<R: VolumeRows> VolumeWorld<R> {
 
     /// The `fault-volume-backing-node-reboot` row.
     async fn node_reboot(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let ended = self.vmm.live_pids().len();
         self.kill_all();
         self.pool.node_reboot();
         self.dead_claim = false;
-        trace.scenario("node-rebooted", "");
+        trace.scenario("node-rebooted", format!("vmms-ended={ended}"));
         // A reboot takes the control plane with it.
         self.control_plane_restart(trace).await
     }
@@ -1276,16 +1306,19 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
     }
 
     /// `vmm-fault` clears through `SimVmm::clear_create_failure`; `volume-backing-fault` clears
-    /// through `resume_ensure` and `drain`. The end of the fault phase also drains the claim of a
-    /// dead holder, whichever classes remain (a killed VMM leaves its claim until a drain).
+    /// through `resume_ensure` and `drain`. The no-drain scenario's successor waits on the dead
+    /// holder's claim, so its heal drains too, whichever classes remain.
     async fn heal(&mut self, remaining: &[FaultClass], trace: &mut Trace) -> Result<(), Violation> {
         if remaining.contains(&FaultClass::VmmFault) {
             self.vmm.clear_create_failure();
         }
-        if remaining.contains(&FaultClass::VolumeBackingFault) {
+        let backing = remaining.contains(&FaultClass::VolumeBackingFault);
+        if backing {
             self.pool.resume_ensure(&self.workload);
         }
-        self.drain(trace);
+        if backing || self.kind == Kind::NoDrain {
+            self.drain(trace).await;
+        }
         Ok(())
     }
 
@@ -1326,8 +1359,12 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
     async fn liveness(&mut self) -> Result<(), Violation> {
         match self.kind {
             Kind::SingleWriter | Kind::DataSurvives => Ok(()),
-            Kind::NoDrain => check_no_drain_liveness(&self.observed(), self.successor_finished())
-                .map_err(violation),
+            Kind::NoDrain => {
+                check_no_drain_liveness(&self.observed(), self.successor_finished())
+                    .map_err(violation)?;
+                check_successor_attached(self.successor_attached())
+                    .map_err(|cause| violation(cause.to_owned()))
+            }
         }
     }
 

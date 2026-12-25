@@ -300,8 +300,8 @@ impl GatewayRows for GatewayLifecycleRow {
             Self::RetainConnection { retain_span_ms, .. } => {
                 world.retain_connection(*retain_span_ms, trace).await
             }
-            Self::RestartOwner { .. } => world.restart_owner(trace).await,
-            Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms, trace).await,
+            Self::RestartOwner { .. } => world.restart_owner().await,
+            Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms).await,
             Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
             Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
             Self::FaultGatewayConnectFailure { operation, error, .. } => {
@@ -344,7 +344,7 @@ impl GatewayRows for GatewayShutdownRow {
             Self::RetainConnection { retain_span_ms, .. } => {
                 world.retain_connection(*retain_span_ms, trace).await
             }
-            Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms, trace).await,
+            Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms).await,
             Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
             Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
             Self::FaultGatewayConnectFailure { operation, error, .. } => {
@@ -2099,17 +2099,15 @@ impl<R: GatewayRows> GatewayWorld<R> {
     }
 
     /// The `restart-owner` row: begin the shutdown the successor is composed after.
-    async fn restart_owner(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+    async fn restart_owner(&mut self) -> Result<(), Violation> {
         self.begin_shutdown(RESTART_GRACE, Purpose::Restart)?;
-        trace.scenario("restart-owner", "shutdown begun");
         Self::settle_hops().await;
         Ok(())
     }
 
     /// The `begin-shutdown` row: begin the final shutdown.
-    async fn final_shutdown(&mut self, grace_ms: u64, trace: &mut Trace) -> Result<(), Violation> {
+    async fn final_shutdown(&mut self, grace_ms: u64) -> Result<(), Violation> {
         self.begin_shutdown(Duration::from_millis(grace_ms), Purpose::Final)?;
-        trace.scenario("begin-shutdown", format!("grace_ms={grace_ms}"));
         Self::settle_hops().await;
         Ok(())
     }

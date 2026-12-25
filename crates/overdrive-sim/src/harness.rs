@@ -543,8 +543,16 @@ pub(crate) trait TimelineWorld: Send {
     const HOST: &'static str;
     /// One heal-phase tick: the scenario's owner tick period.
     const HEAL_TICK: Duration;
-    /// Heal ticks the liveness check may consume.
+    /// Heal ticks the liveness check may consume with no fault row in the plan.
     const LIVENESS_BOUND_TICKS: u64;
+
+    /// Heal ticks the liveness check may consume for a plan holding `rows`. A world whose
+    /// recovery waits on a fault's own delay (a restart backoff, a wall-clock step back) adds that
+    /// delay only for the fault rows the plan holds, so a plan without them keeps the fault-free
+    /// bound.
+    fn liveness_bound_ticks(_rows: &[Self::Row]) -> u64 {
+        Self::LIVENESS_BOUND_TICKS
+    }
 
     /// The row's op name: `heal` for the row that ends the fault phase, `fault-…` for a fault.
     fn op(row: &Self::Row) -> &'static str;
@@ -686,7 +694,8 @@ async fn run_timeline<W: TimelineWorld>(
 
     let tick_ns = u64::try_from(W::HEAL_TICK.as_nanos()).unwrap_or(u64::MAX);
     let mut last = Violation { host: W::HOST.to_owned(), cause: "no heal tick ran".to_owned() };
-    for tick in 1..=W::LIVENESS_BOUND_TICKS {
+    let bound = W::liveness_bound_ticks(rows);
+    for tick in 1..=bound {
         let stop = |violation| Stopped { tick, violation };
         let tick_start_ns = trace.now_ns;
         advance_clocks(world, W::HEAL_TICK, trace).await.map_err(stop)?;
@@ -698,7 +707,7 @@ async fn run_timeline<W: TimelineWorld>(
             Err(violation) => last = violation,
         }
     }
-    Err(Stopped { tick: W::LIVENESS_BOUND_TICKS, violation: last })
+    Err(Stopped { tick: bound, violation: last })
 }
 
 /// The classes whose fault rows remain when the `heal` row runs, in `FaultClass::ALL` order: a

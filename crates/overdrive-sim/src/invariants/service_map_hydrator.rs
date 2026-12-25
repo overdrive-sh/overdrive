@@ -111,16 +111,6 @@ pub(crate) enum Shape {
     MixedMeshRemote,
 }
 
-impl Shape {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::RemoteOnly => "remote-only",
-            Self::AllMesh => "all-mesh",
-            Self::MixedMeshRemote => "mixed-mesh-remote",
-        }
-    }
-}
-
 /// One service a `service` row joins to `desired`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -506,7 +496,7 @@ impl TimelineWorld for HydratorWorld {
         Ok(())
     }
 
-    async fn apply(&mut self, row: &HydratorRow, trace: &mut Trace) -> Result<(), Violation> {
+    async fn apply(&mut self, row: &HydratorRow, _trace: &mut Trace) -> Result<(), Violation> {
         if let HydratorRow::FaultDataplaneUpdateFailure { count, .. } = row {
             for _ in 0..*count {
                 self.dataplane.script_update_service_failure(DataplaneError::Busy);
@@ -515,17 +505,6 @@ impl TimelineWorld for HydratorWorld {
         }
         if let HydratorRow::Service { service, .. } = row {
             let desired = desired_of(service)?;
-            trace.scenario(
-                "service",
-                format!(
-                    "service={} vip={} shape={} mesh={} remote={}",
-                    service.service_id,
-                    service.vip,
-                    service.shape.as_str(),
-                    service.mesh.len(),
-                    service.remote.len()
-                ),
-            );
             self.desired.insert(service.service_id, desired);
             self.quiescent = false;
         }

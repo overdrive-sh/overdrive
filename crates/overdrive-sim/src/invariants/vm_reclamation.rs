@@ -410,7 +410,7 @@ impl TimelineWorld for VmWorld {
         Ok(())
     }
 
-    async fn apply(&mut self, row: &VmRow, trace: &mut Trace) -> Result<(), Violation> {
+    async fn apply(&mut self, row: &VmRow, _trace: &mut Trace) -> Result<(), Violation> {
         let (alloc, workload, category, pids) = match row {
             VmRow::VmAlloc { alloc, workload, category, pids, .. } => {
                 (alloc, workload, category, pids)
@@ -463,14 +463,6 @@ impl TimelineWorld for VmWorld {
         }
         self.categories.insert(alloc.clone(), *category);
         self.last_sweep_actions = None;
-        trace.scenario(
-            "vm-alloc",
-            format!(
-                "alloc={alloc} workload={workload} category={} pids=[{}]",
-                category.as_str(),
-                pids.iter().map(ToString::to_string).collect::<Vec<_>>().join(",")
-            ),
-        );
         Ok(())
     }
 

@@ -96,9 +96,10 @@ use crate::{FaultClass, RootSeed};
 
 /// The owner tick period: one `svid-lifecycle` pass per workload per tick.
 const OWNER_TICK: Duration = Duration::from_millis(100);
-/// Heal ticks the liveness check may consume (see the module docs): eight owner ticks of
-/// convergence, then the issue backoff and the largest wall-clock step back the owners can wait out.
-const LIVENESS_BOUND_TICKS: u64 = 8 + (RETRY_BACKOFF_MS + TOTAL_BACK_MS) / OWNER_TICK_MS;
+/// Heal ticks the liveness check may consume with no fault row in the plan (see the module
+/// docs): eight owner ticks of convergence. A write-failure row adds the issue backoff and a
+/// step-back row its `by_s` (see [`SvidWorld::liveness_bound_ticks`]).
+const LIVENESS_BOUND_TICKS: u64 = 8;
 /// [`OWNER_TICK`] in milliseconds.
 const OWNER_TICK_MS: u64 = 100;
 /// The issue retry backoff the reconciler waits after a failed issue, in milliseconds.
@@ -113,9 +114,6 @@ const DECLARED: [FaultClass; 3] = [
 ];
 /// Most fault rows a plan holds per class.
 const FAULT_ROWS_MAX: usize = 2;
-/// The wall clock the owners read lags by at most this much: [`FAULT_ROWS_MAX`] step-back rows of
-/// [`MAX_BACK_S`] each, in milliseconds.
-const TOTAL_BACK_MS: u64 = MAX_BACK_S * FAULT_ROWS_MAX as u64 * 1_000;
 /// Most failures one queueing fault row arms.
 const MAX_QUEUED_FAILURES: u32 = 2;
 /// Offsets, in whole milliseconds, allocations reach Running within.
@@ -485,7 +483,7 @@ impl SvidWorld {
             match self.write_alloc_state(&alloc, &workload, state).await {
                 Ok(()) => {
                     self.unwritten.pop_front();
-                    self.record_written(&alloc, &workload, state, trace);
+                    self.record_written(&alloc, &workload, state);
                 }
                 Err(error) if self.write_fault_armed => {
                     trace.scenario(
@@ -504,13 +502,7 @@ impl SvidWorld {
         Ok(())
     }
 
-    fn record_written(
-        &mut self,
-        alloc: &AllocationId,
-        workload: &WorkloadId,
-        state: Written,
-        trace: &mut Trace,
-    ) {
+    fn record_written(&mut self, alloc: &AllocationId, workload: &WorkloadId, state: Written) {
         self.workload_of.insert(alloc.clone(), workload.clone());
         match state {
             Written::Running => {
@@ -521,10 +513,6 @@ impl SvidWorld {
                 self.running.remove(alloc);
             }
         }
-        trace.scenario(
-            "alloc-state",
-            format!("alloc={alloc} workload={workload} state={}", state.as_str()),
-        );
     }
 
     async fn write_alloc_state(
@@ -564,6 +552,27 @@ impl TimelineWorld for SvidWorld {
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+
+    /// A failed issue is retried after the issue backoff, and a step back delays the backoff
+    /// deadline by its `by_s`. A plan with neither keeps the fault-free bound.
+    fn liveness_bound_ticks(rows: &[SvidRow]) -> u64 {
+        let failed_issue = rows.iter().any(|row| {
+            matches!(
+                row,
+                SvidRow::FaultObservationWriteFailure { .. }
+                    | SvidRow::FaultObservationAllocLifecycleWriteFailure { .. }
+            )
+        });
+        let backoff_ms = if failed_issue { RETRY_BACKOFF_MS } else { 0 };
+        let stepped_back_ms: u64 = rows
+            .iter()
+            .map(|row| match row {
+                SvidRow::FaultWallClockStepBack { by_s, .. } => by_s * 1_000,
+                _ => 0,
+            })
+            .sum();
+        LIVENESS_BOUND_TICKS + (backoff_ms + stepped_back_ms) / OWNER_TICK_MS
+    }
 
     fn op(row: &SvidRow) -> &'static str {
         row.op()

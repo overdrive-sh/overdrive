@@ -115,9 +115,12 @@ use crate::{FaultClass, RootSeed};
 
 /// The owner tick period: the cadence the heal phase advances at.
 const OWNER_TICK: Duration = Duration::from_millis(100);
-/// Heal ticks the liveness check may consume (see the module docs): the exit fires within
-/// [`EXIT_DELAY_MS`] of the dispatch, which a heal-time re-dispatch makes a heal-phase wait.
-const LIVENESS_BOUND_TICKS: u64 = 2 + EXIT_DELAY_MS.end().div_ceil(100);
+/// [`OWNER_TICK`] in milliseconds.
+const OWNER_TICK_MS: u64 = 100;
+/// Heal ticks the liveness check may consume (see the module docs): two owner ticks past the
+/// exit's delay, which a plan with no `fault-driver-exit` row takes as one tick
+/// (see [`TerminalWorld::liveness_bound_ticks`]).
+const LIVENESS_BOUND_TICKS: u64 = 3;
 /// The reason the scripted stop failure carries.
 const STOP_FAILURE_REASON: &str = "sim-stop-failure";
 /// The delay, in whole milliseconds, a `fault-driver-exit` row gives the driver's exit.
@@ -794,13 +797,6 @@ impl TerminalWorld {
                 ExitKind::Crashed { exit_code: Some(137), signal: None },
             );
             self.phase = Phase::Parked;
-            trace.scenario(
-                "stop-race",
-                format!(
-                    "workload={} alloc={} base_counter={} emit_delay_ns={}",
-                    race.workload, race.alloc, race.base_counter, race.emit_delay_ns
-                ),
-            );
             return Ok(());
         }
         let finished = self.dispatch.as_ref().is_some_and(JoinHandle::is_finished);
@@ -853,7 +849,10 @@ impl TerminalWorld {
     /// Record the proposals the store judged, the accepted terminal claim and the released
     /// cleanup ownership.
     async fn record(&self, trace: &mut Trace) -> Result<(), Violation> {
-        trace.scenario("resolved", format!("elapsed_ms={}", self.elapsed.as_millis()));
+        trace.scenario(
+            "resolved",
+            format!("workload={} elapsed_ms={}", self.race.workload, self.elapsed.as_millis()),
+        );
         for (ordinal, attempt) in self.contention.attempts().iter().enumerate() {
             let verdict = match attempt.verdict {
                 WriteVerdict::Accepted => "accepted",
@@ -935,6 +934,21 @@ impl TimelineWorld for TerminalWorld {
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+
+    /// A `fault-driver-exit` row moves the exit to its own `delay_ms` after the dispatch, which
+    /// a heal-time re-dispatch makes a heal-phase wait of that many ticks.
+    fn liveness_bound_ticks(rows: &[TerminalRow]) -> u64 {
+        let longest_exit_ms = rows
+            .iter()
+            .filter_map(|row| match row {
+                TerminalRow::FaultDriverExit { delay_ms, .. } => Some(*delay_ms),
+                _ => None,
+            })
+            .max();
+        longest_exit_ms.map_or(LIVENESS_BOUND_TICKS, |delay_ms| {
+            LIVENESS_BOUND_TICKS.max(2 + delay_ms.div_ceil(OWNER_TICK_MS))
+        })
+    }
 
     fn op(row: &TerminalRow) -> &'static str {
         row.op()

@@ -549,7 +549,6 @@ fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
 /// to clear and the scenario nothing to prove. Oracle: the fault ops of the written files over 64
 /// seeds. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "every cluster plan must hold a fault row")]
 fn every_cluster_plan_holds_a_fault_row() {
     let dir = scratch();
     for seed in spread(64) {

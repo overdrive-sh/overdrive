@@ -93,8 +93,9 @@ use crate::{FaultClass, RootSeed};
 const OWNER_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the GC-only scenario's liveness check may consume (architecture.md § 7).
 const GC_LIVENESS_TICKS: u64 = 3;
-/// Heal ticks the resubmit scenario's liveness check may consume (architecture.md § 7).
-const RESUBMIT_LIVENESS_TICKS: u64 = 5 + RESTART_ALLOWANCE_TICKS;
+/// Heal ticks the resubmit scenario's liveness check may consume with no fault row in the plan
+/// (architecture.md § 7); a start rejection adds the restart backoff and a step back its `by_s`.
+const RESUBMIT_LIVENESS_TICKS: u64 = 5;
 /// Offsets, in whole milliseconds, workloads are submitted within.
 const SUBMIT_WINDOW_MS: u64 = 400;
 /// Logical time a submitted workload is given to reach Running before its intent is deleted.
@@ -113,9 +114,6 @@ const START_REJECTION_REASON: &str = "sim-start-rejection";
 const STOP_FAILURE_REASON: &str = "sim-stop-failure";
 /// Most fault rows a plan holds per class.
 const FAULT_ROWS_MAX: usize = 2;
-/// The wall clock the owners read lags by at most this much: [`FAULT_ROWS_MAX`] step-back rows of
-/// [`MAX_BACK_S`] each, in milliseconds.
-const TOTAL_BACK_MS: u64 = MAX_BACK_S * FAULT_ROWS_MAX as u64 * 1_000;
 /// Most queued read failures one fault row arms.
 const MAX_QUEUED_READ_FAILURES: u32 = 2;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
@@ -130,10 +128,6 @@ const RESUBMIT_CLASSES: [FaultClass; 4] = [
     FaultClass::DriverStopFailure,
     FaultClass::DriverStartRejection,
 ];
-/// Heal ticks a restart after a rejected start needs beyond the GC scenario's own: the restart
-/// backoff and the largest wall-clock step back, in owner ticks.
-const RESTART_ALLOWANCE_TICKS: u64 =
-    (RESTART_BACKOFF_DURATION.as_secs() * 1_000 + TOTAL_BACK_MS) / OWNER_TICK_MS;
 /// [`OWNER_TICK`] in milliseconds.
 const OWNER_TICK_MS: u64 = 100;
 
@@ -303,7 +297,7 @@ macro_rules! gc_row_impl {
                     return world.resubmit(workload, trace).await;
                 }
                 match self {
-                    Self::Submit { workload, .. } => world.submit(workload, trace).await,
+                    Self::Submit { workload, .. } => world.submit(workload).await,
                     Self::Orphan { workload, .. } => world.orphan(workload, trace).await,
                     _ => Ok(()),
                 }
@@ -746,10 +740,9 @@ impl<R: GcRows> GcWorld<R> {
         Ok(())
     }
 
-    async fn submit(&mut self, workload: &WorkloadId, trace: &mut Trace) -> Result<(), Violation> {
+    async fn submit(&mut self, workload: &WorkloadId) -> Result<(), Violation> {
         declare_workload(&*self.stack.state.store, &service_intent(workload)?).await;
         self.workloads.insert(workload.clone(), Intent::Present);
-        trace.scenario("submit", format!("workload={workload} intent=present"));
         Ok(())
     }
 
@@ -802,6 +795,27 @@ impl<R: GcRows> TimelineWorld for GcWorld<R> {
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = R::LIVENESS_TICKS;
+
+    /// A rejected start is restarted after the restart backoff, and a step back delays that
+    /// deadline by its `by_s`; a plan with neither keeps the scenario's fault-free bound.
+    fn liveness_bound_ticks(rows: &[R]) -> u64 {
+        let mut waited_ms = 0;
+        let mut backoff_waited = false;
+        for fault in rows.iter().filter_map(GcRows::fault) {
+            match fault {
+                GcFault::StartRejection if !backoff_waited => {
+                    backoff_waited = true;
+                    waited_ms += RESTART_BACKOFF_DURATION.as_secs() * 1_000;
+                }
+                GcFault::WallStepBack(by_s) => waited_ms += by_s * 1_000,
+                GcFault::StartRejection
+                | GcFault::ReadFailures(_)
+                | GcFault::ReadFailing
+                | GcFault::StopFailing => {}
+            }
+        }
+        R::LIVENESS_TICKS + waited_ms / OWNER_TICK_MS
+    }
 
     fn op(row: &R) -> &'static str {
         row.op()

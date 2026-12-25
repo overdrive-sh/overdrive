@@ -200,7 +200,6 @@ fn data_survives_restart_holds_with_the_create_failure_armed_beside_a_volume_bac
 /// drain sequence. Oracle: the verdict of the hand-edited plan. CONTRACT_SHAPE: bounded-change
 /// (the create failure is the only row added to the planned sequence).
 #[test]
-#[should_panic(expected = "a successor whose create failed after the drain never attached")]
 fn a_successor_that_consumes_the_create_failure_does_not_pass_liveness_without_attaching() {
     let dir = scratch();
     let (path, mut table) = planned_table(

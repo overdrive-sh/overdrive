@@ -83,11 +83,11 @@ use crate::{FaultClass, RootSeed};
 
 /// The owner tick period: one reconcile pass per workload per tick.
 const OWNER_TICK: Duration = Duration::from_millis(100);
-/// Heal ticks the liveness check may consume: the observer writes the row and broadcasts the
-/// event within a few owner ticks of the exit being released, plus the restart backoff and the
-/// largest wall-clock step back an armed fault can delay an owner by.
-const LIVENESS_BOUND_TICKS: u64 =
-    10 + (RESTART_BACKOFF_DURATION.as_secs() * 1_000 + TOTAL_BACK_MS) / OWNER_TICK_MS;
+/// Heal ticks the liveness check may consume with no fault row in the plan: the observer writes
+/// the row and broadcasts the event within a few owner ticks of the exit being released. A
+/// `fault-driver-exit` row adds the restart backoff and a step-back row its `by_s` (see
+/// [`ExitWorld::liveness_bound_ticks`]).
+const LIVENESS_BOUND_TICKS: u64 = 10;
 /// [`OWNER_TICK`] in milliseconds.
 const OWNER_TICK_MS: u64 = 100;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
@@ -101,9 +101,6 @@ const DECLARED: [FaultClass; 4] = [
 ];
 /// Most fault rows a plan holds per class.
 const FAULT_ROWS_MAX: usize = 2;
-/// The wall clock the owners read lags by at most this much: [`FAULT_ROWS_MAX`] step-back rows of
-/// [`MAX_BACK_S`] each, in milliseconds.
-const TOTAL_BACK_MS: u64 = MAX_BACK_S * FAULT_ROWS_MAX as u64 * 1_000;
 /// Most failures one queueing fault row arms.
 const MAX_QUEUED_FAILURES: u32 = 2;
 /// Offsets, in whole milliseconds, workloads are submitted within.
@@ -137,14 +134,6 @@ impl Exit {
             Self::Signalled { signal } => {
                 ExitKind::Crashed { exit_code: None, signal: Some(signal) }
             }
-        }
-    }
-
-    fn render(self) -> String {
-        match self {
-            Self::Clean => "clean".to_owned(),
-            Self::Crashed { code } => format!("crashed code={code}"),
-            Self::Signalled { signal } => format!("signalled signal={signal}"),
         }
     }
 }
@@ -512,6 +501,22 @@ impl TimelineWorld for ExitWorld {
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
+    /// A `fault-driver-exit` row makes the owner restart the workload, which waits out the
+    /// restart backoff; a step-back row delays the owners by its `by_s`. A plan holding neither
+    /// keeps the fault-free bound.
+    fn liveness_bound_ticks(rows: &[ExitRow]) -> u64 {
+        let restarts = rows.iter().any(|row| matches!(row, ExitRow::FaultDriverExit { .. }));
+        let backoff_ms = if restarts { RESTART_BACKOFF_DURATION.as_secs() * 1_000 } else { 0 };
+        let stepped_back_ms: u64 = rows
+            .iter()
+            .map(|row| match row {
+                ExitRow::FaultWallClockStepBack { by_s, .. } => by_s * 1_000,
+                _ => 0,
+            })
+            .sum();
+        LIVENESS_BOUND_TICKS + (backoff_ms + stepped_back_ms) / OWNER_TICK_MS
+    }
+
     fn op(row: &ExitRow) -> &'static str {
         row.op()
     }
@@ -565,7 +570,7 @@ impl TimelineWorld for ExitWorld {
         Ok(())
     }
 
-    async fn apply(&mut self, row: &ExitRow, trace: &mut Trace) -> Result<(), Violation> {
+    async fn apply(&mut self, row: &ExitRow, _trace: &mut Trace) -> Result<(), Violation> {
         let unavailable = || ObservationStoreError::Unreachable { peer: "sim-exit".to_owned() };
         match row {
             ExitRow::WorkloadExit { workload, alloc, exit, delay_ms, .. } => {
@@ -582,13 +587,6 @@ impl TimelineWorld for ExitWorld {
                         obs_terminal: false,
                         lifecycle_terminal_or_degraded: false,
                     },
-                );
-                trace.scenario(
-                    "workload-exit",
-                    format!(
-                        "workload={workload} alloc={alloc} exit={} delay_ms={delay_ms}",
-                        exit.render()
-                    ),
                 );
             }
             ExitRow::FaultObservationWriteFailure { count, .. } => {

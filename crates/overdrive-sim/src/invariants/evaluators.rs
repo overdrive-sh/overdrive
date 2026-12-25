@@ -244,11 +244,25 @@ fn plan_pending_faults(
 ) -> Vec<Vec<ClusterRow>> {
     use rand::Rng as _;
 
-    let mut wanted: Vec<PendingFault> = (0..losses)
-        .map(|_| false)
-        .chain((0..reorders).map(|_| true))
-        .map(|reorder| PendingFault { anchor: schedule.gen_range(0..writes.len()), reorder })
+    // A reorder is anchored only on a write with a same-peer predecessor inside one delay, so a
+    // chosen reorder always has two deliveries to act on; `plan_writes` guarantees such a pair
+    // whenever the swarm holds a reorder.
+    let reorder_anchors: Vec<usize> = (0..writes.len())
+        .filter(|&index| {
+            writes[..index].iter().any(|earlier| {
+                earlier.writer == writes[index].writer
+                    && writes[index].at_ms - earlier.at_ms < delay_ms
+            })
+        })
         .collect();
+    let mut wanted: Vec<PendingFault> = Vec::with_capacity(losses + reorders);
+    for _ in 0..losses {
+        wanted.push(PendingFault { anchor: schedule.gen_range(0..writes.len()), reorder: false });
+    }
+    for _ in 0..reorders {
+        let anchor = reorder_anchors[schedule.gen_range(0..reorder_anchors.len())];
+        wanted.push(PendingFault { anchor, reorder: true });
+    }
     wanted.sort_by_key(|fault| fault.anchor);
 
     let mut placed: Vec<Vec<ClusterRow>> = writes.iter().map(|_| Vec::new()).collect();
