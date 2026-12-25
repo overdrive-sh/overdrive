@@ -22,6 +22,16 @@
 //! for each pending launch whose VMM exists. The driver owns ticking: simulated time moves only
 //! through the driver's advances, in `OWNER_TICK` steps.
 //!
+//! # The owner's restart of a failed create
+//!
+//! A `Vmm::create` the VMM refuses ends the start with `StartRejected`, leaves no process and
+//! closes the claim's descriptor, so the workload lifecycle writes a failed row for a launch that
+//! ran. The world models the owner's answer to it as production gives it: the failed launch is
+//! restarted after `RESTART_BACKOFF_DURATION` of sim time as a fresh allocation (the next
+//! ordinal) through the same `start` path, which re-acquires the claim, up to
+//! `RESTART_BACKOFF_CEILING` restarts. The restart is owed by the control plane's persisted
+//! state, so it survives a control-plane restart and a node reboot.
+//!
 //! # Real files
 //!
 //! The launch path's file work runs under `VmHostLayout` paths (`tokio::fs`), so the world gives it
@@ -72,6 +82,9 @@ use overdrive_core::vm::config::{
     VsockPort,
 };
 use overdrive_core::volume::VolumeUnavailableCause;
+use overdrive_reconcilers::workload_lifecycle::{
+    RESTART_BACKOFF_CEILING, RESTART_BACKOFF_DURATION,
+};
 use overdrive_worker::probe_runner::ProbeRunner;
 use overdrive_worker::vm_driver::VmHostLayout;
 use overdrive_worker::{BeaconIntake, GuestListenerBoard, VmDriver};
@@ -357,6 +370,8 @@ pub(crate) type VolumePlan<R> = TimelineFile<RunDraws, R>;
 const DECLARED: [FaultClass; 2] = [FaultClass::VmmFault, FaultClass::VolumeBackingFault];
 /// Fault units a class plans at most (feature-delta § "Planner behaviour" rule 3).
 const FAULT_ROWS_MAX: usize = 6;
+/// The op of the one-shot create failure row.
+const CREATE_FAILURE_OP: &str = "fault-vmm-create-failure";
 /// The create failures a no-drain plan arms at most: the successor launch has one inject slot, so
 /// a second failure before it would overwrite the first.
 const NO_DRAIN_CREATE_FAILURES_MAX: usize = 1;
@@ -447,19 +462,29 @@ fn draw_faults(faults: &mut rand_chacha::ChaCha8Rng) -> Vec<Fault> {
 }
 
 /// Insert a create failure right before a plain `launch` row of `rows`, drawn from `faults`. A
-/// plan holds a plain `launch` (the first launch of a plan is never an attack).
-fn arm_create_failure<R: MixedRows>(rows: &mut Vec<R>, faults: &mut rand_chacha::ChaCha8Rng) {
+/// plan holds a plain `launch` (the first launch of a plan is never an attack). A launch already
+/// preceded by a create failure is not drawn again: `SimVmm` has one inject slot, so a second
+/// failure before the same launch would overwrite the first. Returns whether a launch was left to
+/// arm.
+fn arm_create_failure<R: MixedRows>(
+    rows: &mut Vec<R>,
+    faults: &mut rand_chacha::ChaCha8Rng,
+) -> bool {
+    let armed_before = |index: usize| {
+        index.checked_sub(1).is_some_and(|prior| VolumeRows::op(&rows[prior]) == CREATE_FAILURE_OP)
+    };
     let launches: Vec<usize> = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| VolumeRows::op(*row) == "launch")
+        .filter(|(index, row)| VolumeRows::op(*row) == "launch" && !armed_before(*index))
         .map(|(index, _)| index)
         .collect();
     let Some(at) = launches.get(faults.gen_range(0..launches.len().max(1))).copied() else {
-        return;
+        return false;
     };
     let at_ms = Row::at_ms(&rows[at]);
     rows.insert(at, R::create_failure(at_ms));
+    true
 }
 
 /// Plan the single-writer or data-survives scenario: a pure function of the seed (ADR-0392).
@@ -554,7 +579,13 @@ fn plan_mixed<R: MixedRows>(seed: RootSeed, kind: Kind) -> VolumePlan<R> {
         }
     }
     for _ in 0..create_failures {
-        arm_create_failure(&mut rows, &mut faults);
+        if !arm_create_failure(&mut rows, &mut faults) {
+            // Every plain launch already has its failure: the unplaced row is one more launch,
+            // so the plan keeps the row budget it drew.
+            at_ms += schedule.gen_range(SHORT_GAP_MS);
+            let attack = std::mem::replace(&mut occupied, true);
+            rows.push(R::launch(at_ms, attack));
+        }
     }
     rows.push(R::heal(at_ms + HEAL_AFTER_MS));
     TimelineFile::planned(invariant, seed, draws, rows)
@@ -562,7 +593,7 @@ fn plan_mixed<R: MixedRows>(seed: RootSeed, kind: Kind) -> VolumePlan<R> {
 
 /// Plan the no-drain scenario: the first launch, the kill of its VMM, the successor, and the drain
 /// at a seeded offset inside the bound. The `vmm-fault` class, when the swarm chooses it, arms the
-/// create failure before the first launch.
+/// create failure right before the successor's launch.
 fn plan_no_drain(seed: RootSeed) -> VolumePlan<VolumeNoDrainRow> {
     let invariant = Kind::NoDrain.invariant();
     let mut schedule = seed.stream(invariant, StreamKind::Schedule);
@@ -585,16 +616,16 @@ fn plan_no_drain(seed: RootSeed) -> VolumePlan<VolumeNoDrainRow> {
             continue;
         }
         for _ in 0..chosen.rows {
-            // Before the first launch: the successor attaches after the drain, so the one-shot
-            // failure it would consume leaves it with no VMM, which the liveness check refuses.
-            // The failed first launch leaves nothing for the kill to end, and the successor then
-            // finds the claim free and attaches.
-            let first = rows
+            // Right before the successor's launch, never before the first: the first launch must
+            // create its VMM, so the kill leaves the dead claim the scenario is about. The
+            // successor waits on that claim, then its create (after the drain) is the one the
+            // VMM refuses; the owner restarts it and the retry attaches.
+            let successor = rows
                 .iter()
-                .position(|row| matches!(row, VolumeNoDrainRow::Launch { .. }))
-                .unwrap_or_else(|| unreachable!("a no-drain plan holds its first launch"));
-            let at_ms = Row::at_ms(&rows[first]);
-            rows.insert(first, VolumeNoDrainRow::FaultVmmCreateFailure { at_ms });
+                .rposition(|row| matches!(row, VolumeNoDrainRow::Launch { .. }))
+                .unwrap_or_else(|| unreachable!("a no-drain plan holds its successor launch"));
+            let at_ms = Row::at_ms(&rows[successor]);
+            rows.insert(successor, VolumeNoDrainRow::FaultVmmCreateFailure { at_ms });
         }
     }
     rows.push(VolumeNoDrainRow::Heal { at_ms: drain_at + HEAL_AFTER_MS });
@@ -834,6 +865,17 @@ struct Launch {
     token: LaunchToken,
     start: Option<tokio::task::JoinHandle<Result<(), DriverError>>>,
     outcome: Option<Outcome>,
+    /// Restarts that led to this launch: 0 for a row's launch.
+    attempt: u32,
+}
+
+/// A restart the owner owes a launch whose create the VMM refused.
+struct Restart {
+    /// The sim time the backoff ends.
+    due: Duration,
+    /// The launch ordinal that failed.
+    parent: u32,
+    attempt: u32,
 }
 
 pub(crate) struct VolumeWorld<R> {
@@ -871,8 +913,13 @@ pub(crate) struct VolumeWorld<R> {
     successor_met_dead_claim: bool,
     /// Starts that returned a failure other than a create the VMM refused.
     failures: usize,
-    /// The launch ordinal of the successor in the no-drain plan.
-    successor: Option<u32>,
+    /// The launch ordinals of the successor in the no-drain plan: the successor and the restarts
+    /// the owner made of it, in order.
+    successor: Vec<u32>,
+    /// Sim time elapsed through the driver's advances.
+    elapsed: Duration,
+    /// Restarts owed to launches whose create failed; they outlive a control-plane restart.
+    restarts: Vec<Restart>,
     /// The most VMM processes alive at once at any point the world sampled: every owner tick and
     /// row response, and before any row that ends a process.
     peak_alive: usize,
@@ -939,7 +986,9 @@ impl<R: VolumeRows> VolumeWorld<R> {
             dead_claim: false,
             successor_met_dead_claim: false,
             failures: 0,
-            successor: None,
+            successor: Vec::new(),
+            elapsed: Duration::ZERO,
+            restarts: Vec::new(),
             peak_alive: 0,
         })
     }
@@ -1054,6 +1103,12 @@ impl<R: VolumeRows> VolumeWorld<R> {
     /// takes the workload's launch lane first, so it starts only once every earlier launch of the
     /// workload has returned or been ended.
     fn begin(&mut self) -> Result<(), Violation> {
+        self.spawn(0, None)
+    }
+
+    /// Spawn the next allocation's start: a row's launch (`attempt` 0) or the owner's restart of
+    /// the launch `parent` (a fresh allocation, the same path, so the claim is acquired anew).
+    fn spawn(&mut self, attempt: u32, parent: Option<u32>) -> Result<(), Violation> {
         let index = self.next;
         self.next += 1;
         let token = self.token().map_err(violation)?;
@@ -1064,10 +1119,30 @@ impl<R: VolumeRows> VolumeWorld<R> {
             let _lane = lane.lock_owned().await;
             driver.start(&spec, &crate::adapters::SimLaunchSupersession::new()).await.map(|_| ())
         });
-        self.pending.push(Launch { index, token, start: Some(start), outcome: None });
-        if self.kind == Kind::NoDrain && index == 1 {
-            self.successor = Some(index);
-            self.successor_met_dead_claim = self.dead_claim;
+        self.pending.push(Launch { index, token, start: Some(start), outcome: None, attempt });
+        if self.kind == Kind::NoDrain {
+            if index == 1 {
+                self.successor_met_dead_claim = self.dead_claim;
+            }
+            if index == 1 || parent.is_some_and(|parent| self.successor.contains(&parent)) {
+                self.successor.push(index);
+            }
+        }
+        Ok(())
+    }
+
+    /// The owner's restarts whose backoff ended: each is a fresh allocation through `start`.
+    fn restart_failed_creates(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let now = self.elapsed;
+        let (due, later): (Vec<Restart>, Vec<Restart>) =
+            std::mem::take(&mut self.restarts).into_iter().partition(|restart| restart.due <= now);
+        self.restarts = later;
+        for restart in due {
+            trace.scenario(
+                "owner-restarted-failed-launch",
+                format!("alloc={} after={}", self.next, restart.parent),
+            );
+            self.spawn(restart.attempt, Some(restart.parent))?;
         }
         Ok(())
     }
@@ -1122,7 +1197,8 @@ impl<R: VolumeRows> VolumeWorld<R> {
     /// The world's response to a VMM appearing: play READY for every in-flight launch whose VMM
     /// exists, run the node to quiescence, and trace what the owners and ports did since the last
     /// response.
-    async fn respond(&mut self, trace: &mut Trace) {
+    async fn respond(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.restart_failed_creates(trace)?;
         settle().await;
         let attached: Vec<(u32, LaunchToken, u32)> = self
             .pending
@@ -1138,6 +1214,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
         settle().await;
         self.sample_alive();
         self.report(trace).await;
+        Ok(())
     }
 
     /// Trace the effects the recording double saw, the volumes the pool created and the starts
@@ -1187,6 +1264,13 @@ impl<R: VolumeRows> VolumeWorld<R> {
                 outcome
             };
             launch.outcome = Some(outcome);
+            if outcome == Outcome::CreateFailed && launch.attempt < RESTART_BACKOFF_CEILING {
+                self.restarts.push(Restart {
+                    due: self.elapsed + RESTART_BACKOFF_DURATION,
+                    parent: launch.index,
+                    attempt: launch.attempt + 1,
+                });
+            }
             // A create failure is a start failure of its own cause; the oracle counts the ones
             // charged to the claim or to the pool.
             if !matches!(outcome, Outcome::Ok | Outcome::CreateFailed) {
@@ -1221,18 +1305,18 @@ impl<R: VolumeRows> VolumeWorld<R> {
 
     /// Whether the VMM accepted the successor's create.
     fn successor_attached(&self) -> bool {
-        self.successor.is_some_and(|index| {
-            self.recorder
-                .events
-                .lock()
-                .iter()
-                .any(|seen| matches!(seen, Seen::Accepted { alloc } if *alloc == index))
-        })
+        self.recorder
+            .events
+            .lock()
+            .iter()
+            .any(|seen| matches!(seen, Seen::Accepted { alloc } if self.successor.contains(alloc)))
     }
 
+    /// The successor's latest launch returned and the owner owes it no restart.
     fn successor_finished(&self) -> bool {
-        self.successor.is_some_and(|index| {
-            self.pending.iter().any(|launch| launch.index == index && launch.outcome.is_some())
+        self.successor.last().is_some_and(|index| {
+            self.pending.iter().any(|launch| launch.index == *index && launch.outcome.is_some())
+                && !self.restarts.iter().any(|restart| restart.parent == *index)
         })
     }
 
@@ -1334,6 +1418,18 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         }
     }
 
+    /// A plan holding a create failure waits out the owner's restart backoff before the retry
+    /// attaches; a plan without one keeps the fault-free bound.
+    fn liveness_bound_ticks(rows: &[R]) -> u64 {
+        let restarts = rows.iter().any(|row| VolumeRows::op(row) == CREATE_FAILURE_OP);
+        let backoff_ticks = if restarts {
+            RESTART_BACKOFF_DURATION.as_secs().div_ceil(OWNER_TICK.as_secs())
+        } else {
+            0
+        };
+        LIVENESS_BOUND_TICKS + backoff_ticks
+    }
+
     /// `vmm-fault` clears through `SimVmm::clear_create_failure`; `volume-backing-fault` clears
     /// through `resume_ensure` and `drain`. The no-drain scenario's successor waits on the dead
     /// holder's claim, so its heal drains too, whichever classes remain.
@@ -1354,10 +1450,11 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
         for (step, owner_tick) in self.pacer.steps(delta) {
             self.clock.tick(step);
+            self.elapsed += step;
             trace.advance(step);
             settle().await;
             if owner_tick {
-                self.respond(trace).await;
+                self.respond(trace).await?;
             }
         }
         Ok(())
@@ -1368,8 +1465,7 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         // before it count.
         self.sample_alive();
         row.apply(self, trace).await?;
-        self.respond(trace).await;
-        Ok(())
+        self.respond(trace).await
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {

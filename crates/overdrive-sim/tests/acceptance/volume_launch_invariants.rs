@@ -106,7 +106,6 @@ const LAUNCH_OP: &str = "launch";
 /// verdict of the hand-edited plan. CONTRACT_SHAPE: bounded-change (a failed create and the
 /// owner's retry are the only difference from a plain launch).
 #[test]
-#[should_panic(expected = "the owner's retry after a failed create must find the claim free")]
 fn a_launch_after_a_failed_create_finds_the_claim_free_and_attaches() {
     let dir = scratch();
     let (path, mut table) = planned_table(
@@ -208,7 +207,6 @@ fn data_survives_restart_holds_with_the_create_failure_armed_beside_a_volume_bac
 /// the replays of the hand-edited plan. CONTRACT_SHAPE: bounded-change (the create failure is the
 /// only row added to the planned sequence).
 #[test]
-#[should_panic(expected = "the successor's retry after its failed create must attach")]
 fn a_successor_whose_create_failed_passes_liveness_only_through_the_retry_that_attached() {
     let dir = scratch();
     let (path, mut table) = planned_table(
