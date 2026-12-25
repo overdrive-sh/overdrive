@@ -570,7 +570,6 @@ async fn an_unusable_terminal_append_ends_the_retry_with_the_error_event_and_pub
 /// Fault stimulus: every `RunResult` append fails, then `request_shutdown`, then the heal. Oracle:
 /// live set, row, stored journal length, the next engine's row.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: WorkflowEngine::request_shutdown is not implemented")]
 async fn request_shutdown_ends_a_waiting_instance_without_a_terminal_a_row_or_a_claim() {
     let (journal, clock, probes) = world();
     let down = Arc::new(AtomicBool::new(true));
@@ -608,7 +607,6 @@ async fn request_shutdown_ends_a_waiting_instance_without_a_terminal_a_row_or_a_
 /// Contract (P7, unaffected): a task that is not waiting in a retry is unaffected by
 /// `request_shutdown`: an instance parked on a clock sleep still completes. Oracle: row, journal.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: WorkflowEngine::request_shutdown is not implemented")]
 async fn request_shutdown_leaves_an_instance_that_is_not_waiting_in_a_retry_alone() {
     let (journal, clock, probes) = world();
     let seen = probes.clone();

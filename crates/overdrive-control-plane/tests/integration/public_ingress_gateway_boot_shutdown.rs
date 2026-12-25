@@ -401,7 +401,6 @@ async fn a_disabled_gateway_boots_and_shuts_down_exactly_as_before() {
 /// between them.
 ///
 /// CONTRACT_SHAPE: bounded-change.
-#[should_panic(expected = "the shutdown must stop the workflow engine in a workflow_engine stage")]
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
 #[serial(cgroup)]

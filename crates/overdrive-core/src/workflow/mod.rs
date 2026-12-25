@@ -249,7 +249,10 @@ impl<W: Workflow> ErasedWorkflow for ErasedWorkflowAdapter<W> {
                 let transient = ctx
                     .take_transient_step()
                     .unwrap_or_else(|| unreachable!("has_transient_step() was true this poll"));
-                Err(WorkflowDriveError::Transient(transient))
+                match transient {
+                    WorkflowCtxError::Halted => Err(WorkflowDriveError::Halted),
+                    other => Err(WorkflowDriveError::Transient(other)),
+                }
             }
             DriveStep::Body(body_result) => {
                 // Body's `Err(TerminalError)` → `WorkflowDriveError::Terminal` (manual From; TerminalError is !Error).
@@ -730,7 +733,7 @@ pub enum WorkflowCtxError {
     /// instance was waiting in its in-place retry (ADR-0404, R-API). Engine-internal:
     /// the `ctx` op records it in the transient slot and parks the body as it does
     /// for `TransientStep`; it never reaches the body and is never projected to a
-    /// terminal status. SCAFFOLD (DISTILL): no producer exists until DELIVER.
+    /// terminal status.
     #[error("workflow engine is shutting down")]
     Halted,
 
@@ -966,7 +969,6 @@ pub enum WorkflowDriveError {
     /// The engine requested shutdown while the instance waited in an append or
     /// reload retry (ADR-0404, R-API): the drive ends with no status and no
     /// re-drive. Engine-internal; never projected to a terminal.
-    /// SCAFFOLD (DISTILL): no producer exists until DELIVER.
     #[error("workflow drive halted by engine shutdown")]
     Halted,
 }
@@ -1572,18 +1574,20 @@ impl WorkflowCtx {
     /// explicit`, the same observable terminal the body's prior hand-folding
     /// produced and consistent with the panic → `Failed { Explicit }` path.
     /// `WorkflowCtxError::TransientStep` is routed via the transient slot + body
-    /// park, never through this projection.
-    ///
-    /// Takes `err` by value so it is usable point-free as
-    /// `.map_err(Self::infra_terminal)` at every ctx-op boundary (the closure
-    /// `map_err` expects receives `E` by value); the body only needs its
-    /// `Display`, hence the `#[expect]`.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "by-value signature is required for point-free `.map_err(Self::infra_terminal)`"
-    )]
-    fn infra_terminal(err: WorkflowCtxError) -> TerminalError {
-        TerminalError::explicit(&err.to_string())
+    /// park, never through this projection. `WorkflowCtxError::Halted` (the engine
+    /// requested shutdown while a journal retry waited, ADR-0404) takes the same
+    /// route: it is recorded in the transient slot and the body parks, so it never
+    /// reaches the body and is never projected to a terminal.
+    async fn project<T>(&self, result: Result<T, WorkflowCtxError>) -> Result<T, TerminalError> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(WorkflowCtxError::Halted) => {
+                self.record_transient_step(WorkflowCtxError::Halted);
+                std::future::pending::<()>().await;
+                unreachable!("ctx parked on a halted drive; the engine drops the parked body")
+            }
+            Err(err) => Err(TerminalError::explicit(&err.to_string())),
+        }
     }
 
     /// True if a transient step was recorded this drive (peek without clearing).
@@ -1757,9 +1761,7 @@ impl WorkflowCtx {
         // Replay path — decode the recorded SUCCESS, never poll `f`. A foreign
         // command kind at the cursor is a non-deterministic-replay INFRA failure
         // projected to a terminal (ADR-0065 §4 Model Z).
-        if let Some(recorded_bytes) =
-            self.journal.replay_run(name).await.map_err(Self::infra_terminal)?
-        {
+        if let Some(recorded_bytes) = self.project(self.journal.replay_run(name).await).await? {
             let value: T = ciborium::from_reader(recorded_bytes.as_slice()).map_err(|e| {
                 TerminalError::explicit(&format!("workflow ctx.run deserialize failed: {e}"))
             })?;
@@ -1774,7 +1776,7 @@ impl WorkflowCtx {
                 ciborium::into_writer(&value, &mut bytes).map_err(|e| {
                     TerminalError::explicit(&format!("workflow ctx.run serialize failed: {e}"))
                 })?;
-                self.journal.record_run(name, &bytes).await.map_err(Self::infra_terminal)?;
+                self.project(self.journal.record_run(name, &bytes).await).await?;
                 Ok(value)
             }
             Err(StepError::Terminal(terminal)) => {
@@ -1854,9 +1856,7 @@ impl WorkflowCtx {
     /// via `infra_terminal` (ADR-0065 §4 Model Z). It no longer returns
     /// a `WorkflowCtxError`.
     pub async fn sleep(&self, duration: Duration) -> Result<(), TerminalError> {
-        if let Some(deadline_unix) =
-            self.journal.replay_sleep().await.map_err(Self::infra_terminal)?
-        {
+        if let Some(deadline_unix) = self.project(self.journal.replay_sleep().await).await? {
             let now = self.clock.unix_now();
             if let Some(remaining) = deadline_unix.checked_sub(now) {
                 self.clock.sleep(remaining).await;
@@ -1864,7 +1864,7 @@ impl WorkflowCtx {
             return Ok(());
         }
         let deadline_unix = self.clock.unix_now() + duration;
-        self.journal.record_sleep_armed(deadline_unix).await.map_err(Self::infra_terminal)?;
+        self.project(self.journal.record_sleep_armed(deadline_unix).await).await?;
         self.clock.sleep(duration).await;
         Ok(())
     }
@@ -1912,21 +1912,17 @@ impl WorkflowCtx {
         &self,
         signal_key: SignalKey,
     ) -> Result<SignalValue, TerminalError> {
-        if let Some(value) =
-            self.journal.replay_signal(&signal_key).await.map_err(Self::infra_terminal)?
-        {
+        if let Some(value) = self.project(self.journal.replay_signal(&signal_key).await).await? {
             return Ok(value);
         }
-        self.journal.record_signal_awaited(&signal_key).await.map_err(Self::infra_terminal)?;
+        self.project(self.journal.record_signal_awaited(&signal_key).await).await?;
         let value = loop {
-            if let Some(value) =
-                self.journal.poll_signal(&signal_key).await.map_err(Self::infra_terminal)?
-            {
+            if let Some(value) = self.project(self.journal.poll_signal(&signal_key).await).await? {
                 break value;
             }
             self.clock.sleep(SIGNAL_POLL).await;
         };
-        self.journal.record_signal_seen(&signal_key, &value).await.map_err(Self::infra_terminal)?;
+        self.project(self.journal.record_signal_seen(&signal_key, &value).await).await?;
         Ok(value)
     }
 
@@ -1967,10 +1963,10 @@ impl WorkflowCtx {
     /// the ctx-op boundary via `infra_terminal` (ADR-0065 §4 Model Z).
     /// It no longer returns a `WorkflowCtxError`.
     pub async fn emit_action(&self, action: Action) -> Result<(), TerminalError> {
-        if self.journal.replay_emit().await.map_err(Self::infra_terminal)? {
+        if self.project(self.journal.replay_emit().await).await? {
             return Ok(());
         }
-        self.journal.emit_action(action).await.map_err(Self::infra_terminal)
+        self.project(self.journal.emit_action(action).await).await
     }
 
     /// The injected clock. Workflow bodies read time only through this

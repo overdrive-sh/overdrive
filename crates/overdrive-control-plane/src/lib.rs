@@ -1140,6 +1140,10 @@ pub struct ServerHandle {
     /// `Arc<dyn Driver>` references), so it must stop dispatching emitted
     /// Actions before axum tears down `AppState`.
     emit_drain_shutdown: CancellationToken,
+    /// The workflow engine the node composed. [`Self::shutdown`] asks it to stop
+    /// in its own stage, after the convergence loop (the producer of
+    /// `StartWorkflow`) has ended and before the emit-drain loop is cancelled.
+    workflow_engine_for_shutdown: Arc<workflow_runtime::WorkflowEngine>,
     /// Token observed by the interest-router task's `tokio::select!` loop.
     /// Cancelled in [`Self::shutdown`] alongside the convergence loop — the
     /// router holds an `Arc<dyn ObservationStore>` and a broker capability, so
@@ -3126,6 +3130,7 @@ impl ServerHandle {
             convergence_shutdown: _,
             exit_observer_shutdown: _,
             emit_drain_shutdown: _,
+            workflow_engine_for_shutdown: _,
             interest_router_shutdown: _,
             mtls_worker_owner,
             mtls_resolve_owner,
@@ -3285,6 +3290,15 @@ impl ServerHandle {
             let _ = task.await;
         }
         tracing::debug!(name: "serve.shutdown.stage_complete", stage = "convergence");
+
+        // 1a. Ask the workflow engine to stop. The convergence loop, the only
+        //     producer of `StartWorkflow`, has ended, so no task can start
+        //     after the signal. The request is synchronous and joins nothing: an
+        //     instance waiting in a journal retry ends at its next sleep
+        //     boundary, and the next boot re-drives it from the journal.
+        tracing::debug!(name: "serve.shutdown.stage_begin", stage = "workflow_engine");
+        self.workflow_engine_for_shutdown.request_shutdown();
+        tracing::debug!(name: "serve.shutdown.stage_complete", stage = "workflow_engine");
 
         // 1b. Cancel the workflow emit-drain loop and await its
         //     completion. It holds an `AppState` clone (and through it
@@ -4757,6 +4771,7 @@ async fn boot_server(
     // lives — and because the index is under `data_dir` (never `/run`) it
     // survives a restart that loses the in-memory `RootfsPlan` (S-VM-84
     // ending 3).
+    let workflow_engine_for_shutdown = Arc::clone(&workflow_engine);
     let mut state: AppState = AppState::new_with_workflow_engine(
         store,
         store_path,
@@ -5373,6 +5388,7 @@ async fn boot_server(
         convergence_shutdown,
         exit_observer_shutdown,
         emit_drain_shutdown,
+        workflow_engine_for_shutdown,
         interest_router_shutdown,
         mtls_worker_owner,
         mtls_resolve_owner,

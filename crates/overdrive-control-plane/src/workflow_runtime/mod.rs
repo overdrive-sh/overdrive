@@ -518,7 +518,7 @@ impl WorkflowEngine {
             // the loop has a single focused home. `replay_buffer` (loaded
             // above, with the just-appended `Started` reflected) seeds the
             // FIRST drive; subsequent re-drives reload from the journal.
-            let status = drive_to_terminal(
+            let DriveEnd::Terminal(status) = drive_to_terminal(
                 workflow.as_ref(),
                 &input_bytes,
                 replay_buffer,
@@ -532,7 +532,10 @@ impl WorkflowEngine {
                 &action_emit,
                 &workflow_id,
             )
-            .await;
+            .await
+            else {
+                return;
+            };
             // Durable terminal record (ADR-0064 §2 / §3, ADR-0403): append the FULL
             // `WorkflowStatus` through the in-place retry with length confirmation
             // (ADR-0404, ADR-0407). The instance stays live while the store fails
@@ -545,18 +548,12 @@ impl WorkflowEngine {
                 &workflow_id,
                 &terminal,
                 &entries,
-                retry.clock.as_ref(),
-                retry.entropy.as_ref(),
+                &retry,
                 Some(reporter.as_ref()),
             )
             .await
             {
-                tracing::error!(
-                    target: "overdrive::workflow_engine",
-                    workflow_id = %workflow_id,
-                    err = %err,
-                    "failed to append workflow Terminal journal entry; no terminal row published",
-                );
+                report_terminal_append_failure(&workflow_id, err);
                 return;
             }
             // Terminal-status OBSERVATION row (slice-01 AC5, ADR-0064 §2):
@@ -595,21 +592,21 @@ impl WorkflowEngine {
 
     /// Request cooperative shutdown (ADR-0404, R-API): synchronous, idempotent;
     /// cancels the engine-owned token every append/reload retry observes. It
-    /// does not abort or join tasks.
-    ///
-    /// SCAFFOLD (DISTILL): not implemented until DELIVER.
-    #[expect(
-        clippy::unused_self,
-        reason = "RED scaffold until the DELIVER step that implements request_shutdown"
-    )]
+    /// does not abort or join tasks. An instance waiting in such a retry ends at
+    /// its next sleep boundary with no `Terminal`, no row and its claim released;
+    /// an instance not waiting in a retry is unaffected.
     pub fn request_shutdown(&self) {
-        // SCAFFOLD: true
-        panic!("RED scaffold: WorkflowEngine::request_shutdown is not implemented");
+        self.shutdown.cancel();
     }
 
     /// Await every spawned workflow task to completion. Test/inner-loop
     /// helper so an acceptance test can observe the durable terminal after
     /// the engine drove `run` off the shim.
+    ///
+    /// Does not return while an instance waits in a journal retry against a
+    /// failing store: that wait has no attempt limit. [`request_shutdown`]
+    /// (Self::request_shutdown) ends such a wait at its next sleep boundary, after
+    /// which this returns once every task has ended.
     pub async fn join_all(&self) {
         let mut tasks = self.tasks.lock().await;
         while tasks.join_next().await.is_some() {}
@@ -728,7 +725,7 @@ async fn drive_to_terminal(
     entries: &Arc<AtomicUsize>,
     action_emit: &ActionEmitSender,
     workflow_id: &WorkflowId,
-) -> WorkflowStatus {
+) -> DriveEnd {
     let clock = &retry.clock;
     let mut seed = Some(seed);
     loop {
@@ -736,16 +733,16 @@ async fn drive_to_terminal(
         let drive_buffer = match seed.take() {
             Some(buffer) => buffer,
             None => match retry_in_place(
-                clock.as_ref(),
-                retry.entropy.as_ref(),
+                retry,
                 Some(reporter.as_ref()),
                 JournalOperation::Reload,
-                || journal.load_journal(workflow_id),
+                || async { journal.load_journal(workflow_id).await.map_err(RetryFailure::Store) },
             )
             .await
             {
                 Ok(buffer) => buffer,
-                Err(err) => {
+                Err(RetryFailure::Halted) => return DriveEnd::Halted,
+                Err(RetryFailure::Store(err)) => {
                     // A retryable reload failure was already retried in place; what
                     // reaches here is deterministic (the journal is unreadable) and
                     // ends the instance as a Failed terminal.
@@ -755,9 +752,9 @@ async fn drive_to_terminal(
                         err = %err,
                         "failed to reload journal on workflow re-drive; converging to Failed",
                     );
-                    return WorkflowStatus::Failed {
+                    return DriveEnd::Terminal(WorkflowStatus::Failed {
                         terminal: TerminalError::explicit("journal reload failed on re-drive"),
-                    };
+                    });
                 }
             },
         };
@@ -827,10 +824,8 @@ async fn drive_to_terminal(
                     policy: transient_policy(&transient),
                 }
             }
-            // SCAFFOLD: true
-            Ok(Err(WorkflowDriveError::Halted)) => {
-                panic!("RED scaffold: the Halted drive outcome is not implemented")
-            }
+            // Shutdown ended a journal retry wait: no status, no re-drive.
+            Ok(Err(WorkflowDriveError::Halted)) => return DriveEnd::Halted,
             Err(panic) => {
                 let detail = panic
                     .downcast_ref::<&str>()
@@ -861,9 +856,9 @@ async fn drive_to_terminal(
         // retry window's elapsed time, so the gate reads `now` less that wait.
         let gate_now = now.saturating_sub(reporter.waited_in_window());
         match redrive_decision(outcome, attempts, window_started_at, gate_now) {
-            RedriveDecision::Terminal(status) => return status,
+            RedriveDecision::Terminal(status) => return DriveEnd::Terminal(status),
             RedriveDecision::Redrive { backoff } => {
-                if let Err(status) = record_retry_attempt(
+                if let Err(end) = record_retry_attempt(
                     journal,
                     retry,
                     reporter,
@@ -874,7 +869,7 @@ async fn drive_to_terminal(
                 )
                 .await
                 {
-                    return status;
+                    return end;
                 }
                 // Park on the injected Clock for the policy-driven backoff
                 // window (`initial_delay * exponentiation_factor^attempts`,
@@ -909,7 +904,7 @@ async fn record_retry_attempt(
     workflow_id: &WorkflowId,
     attempts: u32,
     now: Duration,
-) -> Result<(), WorkflowStatus> {
+) -> Result<(), DriveEnd> {
     let attempt_digest =
         ContentHash::of(format!("{}:retry:{attempts}", workflow_id.as_str()).as_bytes());
     let started_at_unix = if attempts == 0 {
@@ -920,27 +915,22 @@ async fn record_retry_attempt(
     };
     let entry =
         LoadedEntry::Command(JournalCommand::RetryAttempted { attempt_digest, started_at_unix });
-    append_confirmed(
-        journal.as_ref(),
-        workflow_id,
-        &entry,
-        entries,
-        retry.clock.as_ref(),
-        retry.entropy.as_ref(),
-        Some(reporter),
-    )
-    .await
-    .map_err(|err| {
-        tracing::error!(
-            target: "overdrive::workflow_engine",
-            workflow_id = %workflow_id,
-            err = %err,
-            "failed to append RetryAttempted; converging to Failed",
-        );
-        WorkflowStatus::Failed {
-            terminal: TerminalError::explicit("retry bookkeeping append failed"),
-        }
-    })
+    append_confirmed(journal.as_ref(), workflow_id, &entry, entries, retry, Some(reporter))
+        .await
+        .map_err(|err| match err {
+            RetryFailure::Halted => DriveEnd::Halted,
+            RetryFailure::Store(err) => {
+                tracing::error!(
+                    target: "overdrive::workflow_engine",
+                    workflow_id = %workflow_id,
+                    err = %err,
+                    "failed to append RetryAttempted; converging to Failed",
+                );
+                DriveEnd::Terminal(WorkflowStatus::Failed {
+                    terminal: TerminalError::explicit("retry bookkeeping append failed"),
+                })
+            }
+        })
 }
 
 /// The deterministic, address-free kind-label of a [`JournalCommand`] —
@@ -1537,17 +1527,16 @@ async fn append_confirmed(
     workflow_id: &WorkflowId,
     entry: &LoadedEntry,
     entries: &AtomicUsize,
-    clock: &dyn Clock,
-    entropy: &dyn Entropy,
+    retry: &JournalRetryEnv,
     reporter: Option<&RetryReporter>,
-) -> Result<(), crate::journal::JournalStoreError> {
+) -> Result<(), RetryFailure> {
     let expected = entries.load(AtomicOrdering::SeqCst);
     let attempted = AtomicBool::new(false);
     let attempted = &attempted;
-    retry_in_place(clock, entropy, reporter, JournalOperation::appending(entry), || async move {
+    retry_in_place(retry, reporter, JournalOperation::appending(entry), || async move {
         if attempted.swap(true, AtomicOrdering::SeqCst) {
-            let loaded = retry_in_place(clock, entropy, reporter, JournalOperation::Reload, || {
-                journal.load_journal(workflow_id)
+            let loaded = retry_in_place(retry, reporter, JournalOperation::Reload, || async {
+                journal.load_journal(workflow_id).await.map_err(RetryFailure::Store)
             })
             .await?;
             match loaded.len().checked_sub(expected) {
@@ -1561,7 +1550,7 @@ async fn append_confirmed(
                 ),
             }
         }
-        journal.append(workflow_id, entry).await
+        journal.append(workflow_id, entry).await.map_err(RetryFailure::Store)
     })
     .await?;
     entries.store(expected + 1, AtomicOrdering::SeqCst);
@@ -1575,22 +1564,24 @@ async fn append_confirmed(
 /// retryable failure is reported through `reporter` (rate-limited per instance) and
 /// each wait is added to its accumulated total.
 async fn retry_in_place<T, Fut>(
-    clock: &dyn Clock,
-    entropy: &dyn Entropy,
+    retry: &JournalRetryEnv,
     reporter: Option<&RetryReporter>,
     operation: JournalOperation,
     mut attempt: impl FnMut() -> Fut,
-) -> Result<T, crate::journal::JournalStoreError>
+) -> Result<T, RetryFailure>
 where
-    Fut: std::future::Future<Output = Result<T, crate::journal::JournalStoreError>>,
+    Fut: std::future::Future<Output = Result<T, RetryFailure>>,
 {
+    let clock = retry.clock.as_ref();
+    let entropy = retry.entropy.as_ref();
     let mut window = RETRY_INITIAL_WAIT;
     let mut failures: u32 = 0;
     let mut first_failure_at: Option<Instant> = None;
     loop {
         match attempt().await {
             Ok(value) => return Ok(value),
-            Err(err @ crate::journal::JournalStoreError::Io(_)) => {
+            Err(RetryFailure::Halted) => return Err(RetryFailure::Halted),
+            Err(RetryFailure::Store(err @ crate::journal::JournalStoreError::Io(_))) => {
                 let now = clock.now();
                 let first = *first_failure_at.get_or_insert(now);
                 failures = failures.saturating_add(1);
@@ -1604,17 +1595,23 @@ where
                     );
                 }
                 let wait = jittered_wait(window, entropy);
-                clock.sleep(wait).await;
+                // The signal is checked first, and the sleep (never the attempt) is what
+                // the signal interrupts: an attempt in flight always runs to its end.
+                tokio::select! {
+                    biased;
+                    () = retry.shutdown.cancelled() => return Err(RetryFailure::Halted),
+                    () = clock.sleep(wait) => {}
+                }
                 if let Some(reporter) = reporter {
                     reporter.record_wait(wait);
                 }
                 window = (window * 2).min(RETRY_MAX_WAIT);
             }
-            Err(
+            Err(RetryFailure::Store(
                 err @ (crate::journal::JournalStoreError::Encode(_)
                 | crate::journal::JournalStoreError::Decode(_)
                 | crate::journal::JournalStoreError::Unusable { .. }),
-            ) => {
+            )) => {
                 // The retry ends here: report the failure that ended it.
                 if let Some(reporter) = reporter {
                     let now = clock.now();
@@ -1627,10 +1624,39 @@ where
                         &err,
                     );
                 }
-                return Err(err);
+                return Err(RetryFailure::Store(err));
             }
         }
     }
+}
+
+/// Report why the `Terminal` append ended without a durable terminal. A halt is a shutdown,
+/// not a failure: the next engine re-drives the instance from the journal.
+fn report_terminal_append_failure(workflow_id: &WorkflowId, failure: RetryFailure) {
+    if let RetryFailure::Store(err) = failure {
+        tracing::error!(
+            target: "overdrive::workflow_engine",
+            workflow_id = %workflow_id,
+            err = %err,
+            "failed to append workflow Terminal journal entry; no terminal row published",
+        );
+    }
+}
+
+/// Why an in-place journal retry ended without a value.
+enum RetryFailure {
+    /// The store failed deterministically; the retry cannot help.
+    Store(crate::journal::JournalStoreError),
+    /// The engine requested shutdown while the retry waited.
+    Halted,
+}
+
+/// How a drive of an instance ended.
+enum DriveEnd {
+    /// The instance reached a status to journal as its `Terminal`.
+    Terminal(WorkflowStatus),
+    /// Shutdown ended the instance mid-retry: no status, no row; the next engine re-drives.
+    Halted,
 }
 
 /// The inputs a retrying journal cursor takes from its caller (ADR-0404, feature-delta
@@ -1746,12 +1772,16 @@ impl JournalCursorHandle {
             &self.workflow_id,
             entry,
             &self.entries,
-            self.retry.clock.as_ref(),
-            self.retry.entropy.as_ref(),
+            &self.retry,
             self.reporter.as_deref(),
         )
         .await
-        .map_err(|err| WorkflowCtxError::JournalRecord { message: err.to_string() })
+        .map_err(|err| match err {
+            RetryFailure::Halted => WorkflowCtxError::Halted,
+            RetryFailure::Store(err) => {
+                WorkflowCtxError::JournalRecord { message: err.to_string() }
+            }
+        })
     }
 
     /// Durably append a live-path await-point `entry` and advance the held
