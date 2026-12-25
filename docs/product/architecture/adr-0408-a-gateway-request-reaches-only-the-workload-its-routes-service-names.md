@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — pending user approval (DESIGN of `gateway-upstream-identity-pinning`, 2026-12-25).
+Accepted — approved by the user 2026-12-25 (DESIGN of `gateway-upstream-identity-pinning`).
 If accepted, this ADR amends [ADR-0346](adr-0346-gateway-client-mtls-requires-the-selected-backends-workload-identity.md),
 which is implemented.
 

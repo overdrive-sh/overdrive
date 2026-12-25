@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — pending user approval (DESIGN of `gateway-upstream-identity-pinning`, 2026-12-25).
+Accepted — approved by the user 2026-12-25 (DESIGN of `gateway-upstream-identity-pinning`).
 Scope approved by the user's ruling Q2 (2026-12-25): one default-visible event naming
 the Route, the expected Service and the selected workload, volume bounded against a
 public client. The bound's mechanism is this decision.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — pending user approval (DESIGN of `gateway-upstream-identity-pinning`, 2026-12-25).
+Accepted — approved by the user 2026-12-25 (DESIGN of `gateway-upstream-identity-pinning`).
 
 ## Context
 

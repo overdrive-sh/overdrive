@@ -3,8 +3,8 @@
 ## Status
 
 Accepted — approved by the user 2026-11-21 (D3). Supersedes [ADR-0234](adr-0234-exact-peer-gateway-client-mtls.md)
-(exact-allocation pin). ADR-0234 keeps its text. An amendment is proposed below,
-pending user approval ([ADR-0408](adr-0408-a-gateway-request-reaches-only-the-workload-its-routes-service-names.md)); until approved the contract below is unchanged.
+(exact-allocation pin). ADR-0234 keeps its text. An amendment is accepted below
+(approved by the user 2026-12-25, [ADR-0408](adr-0408-a-gateway-request-reaches-only-the-workload-its-routes-service-names.md)); the amendment is not yet implemented.
 
 ## Context
 
@@ -47,10 +47,10 @@ leg-C authenticating only) is unchanged.
   part of its trust decision. Allocation attribution of a connect, if wanted, comes
   from the dataplane, not the peer certificate.
 
-## Amendment (proposed 2026-12-25, pending user approval)
+## Amendment (accepted 2026-12-25, user approval)
 
-Proposed by [ADR-0408](adr-0408-a-gateway-request-reaches-only-the-workload-its-routes-service-names.md).
-The contract above, implemented as written, requires the peer to equal the identity of the
+Decided by [ADR-0408](adr-0408-a-gateway-request-reaches-only-the-workload-its-routes-service-names.md).
+The contract above, as implemented, requires the peer to equal the identity of the
 backend the dataplane **selected**. That check does not consult the Route: after a
 Service is deleted and its VIP is reused, or after a Service receives a new VIP while
 the gateway still holds the old frontend, the selected backend is another workload and

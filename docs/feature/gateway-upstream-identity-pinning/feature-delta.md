@@ -344,7 +344,20 @@ Downstream obligations (not limitations): at finalize, the "Known gap" row at `d
 
 # DESIGN
 
-> Status: DESIGN authored 2026-12-25 by Morgan (nw-solution-architect), PROPOSE mode, lean tier, application/components scope. **Every decision below is PROPOSED; none is accepted** until the user approves it (`design.md` § "Surface material design decisions"). ADR-0408, 0409 and 0410 are `Proposed`; the ADR-0346 amendment and the `brief.md` edits are marked proposed. Revised 2026-12-25 after the four-reviewer DESIGN round (findings live in the review artifact). Not run: any shell command (no shell in the authoring runs), and no code or test was executed; every trace is a code reading.
+> Status: DESIGN authored 2026-12-25 by Morgan (nw-solution-architect), lean tier, application/components scope. **Approved by the user on 2026-12-25** (see `[REF] User approvals`). ADR-0408, 0409 and 0410 are `Accepted`; the ADR-0346 amendment is accepted; `brief.md` states the accepted contract. Revised 2026-12-25 after the four-reviewer DESIGN round (findings live in the review artifact). Not run: any shell command (no shell in the authoring runs), and no code or test was executed; every trace is a code reading.
+
+## Wave: DESIGN / [REF] User approvals
+
+The user approved the DESIGN on 2026-12-25 with these rulings:
+
+| ID | Ruling | ADR |
+|---|---|---|
+| DDD-1 / DDD-2 (decision 1) | (a) The Route is pinned to its Service's workload id. The name-reuse residual (whoever re-registers that workload id after a delete receives its traffic) is accepted under the single-operator model (#81, #269). | ADR-0408 |
+| DDD-3 / DDD-6 (decision 2) | (a) The connector compares before the handshake; the refusal is its own typed error variant, mapped to a status-only 502. | ADR-0409 |
+| DDD-8 (decision 3) | (a) The refusal event: the first refusal records at once, then at most one per 60 s per Route generation, claimed by one compare-exchange; no counter, no knob. The fixed interval is a property of the mechanism (L5: not a limitation, no issue). | ADR-0410 |
+| DDD-9 (decision 4) | (a) The EDD capture is narrowed to the operator-visible event at default verbosity; the reproduction stays in conformance. | none |
+
+Spike S-1 is skipped by the user. DISTILL's first RED against the unfixed gateway is the premise check.
 
 ## Wave: DESIGN / [REF] Reading checklist and premise re-grounding
 
@@ -362,7 +375,7 @@ Downstream obligations (not limitations): at finalize, the "Known gap" row at `d
 
 ## Wave: DESIGN / [REF] Decisions (DDD)
 
-All PROPOSED. DQ = the DISCUSS question each answers.
+All approved by the user on 2026-12-25 (`[REF] User approvals`). DQ = the DISCUSS question each answers.
 
 | ID | Decision | DQ | ADR |
 |---|---|---|---|
@@ -372,9 +385,9 @@ All PROPOSED. DQ = the DISCUSS question each answers.
 | DDD-4 | `GatewayClientMtls::authenticate` and its call are unchanged: it keeps comparing the peer with the selected identity, which DDD-3 has already shown equal to the Route's. That check remains the cryptographic backstop for the peer that actually answers. `HostGatewayClientMtls` and the sim adapters are unchanged. | DQ2 | 0409 |
 | DDD-5 | The expected identity is derived once per Route generation and carried with the generation's snapshot beside the frontend, so a frontend is never paired with another Route's identity. A public connection's lease retains one snapshot for the connection's whole life (`application.rs:2293-2306`); a re-evaluation promotes a new snapshot for new connections and does not change what an existing connection sees. The connector holds no Route knowledge: the exchange hands it the expected identity. | DQ2 | 0409 |
 | DDD-6 | A new connector error variant, `UpstreamNotRouteService { expected, selected }`, is the only error for this refusal; the exchange maps it to an empty 502 (Q1) and does not flatten it. `NoBackend` stays 503; every other failure keeps its status. | DQ3 | 0409 |
-| DDD-7 | ADR-0346 is **amended in place** (it is implemented, so amendment history is appropriate), not superseded: its separate-trust-domain, gateway-SVID and no-fallback clauses stand. `brief.md` rows are marked proposed. The `OUT-PIG-GATEWAY-EXACT-PEER` registry row is **not** edited until DDD-1 is approved (it says "receipt-selected SpiffeId"); this is a finalize obligation. | DQ4 | 0346, 0408 |
+| DDD-7 | ADR-0346 is **amended in place** (it is implemented, so amendment history is appropriate), not superseded: its separate-trust-domain, gateway-SVID and no-fallback clauses stand. `brief.md` states the accepted contract. The `OUT-PIG-GATEWAY-EXACT-PEER` registry row states the accepted contract (the selected backend must also be the Route's Service workload id). | DQ4 | 0346, 0408 |
 | DDD-8 | The refusal event: name `gateway.upstream.identity_refused`, level `warn` (the CLI default filter is `info`, `overdrive-cli/src/main.rs:29`), bounded to one per Route generation per 60 s on the injected clock, the first at once. One atomic "last event at" on the generation's snapshot is claimed by one compare-exchange whose own result decides which concurrent refusal emits. No suppressed-count field. | DQ6 | 0410 |
-| DDD-9 | Test shapes: connector-level acceptance with the existing doubles; one extension of the existing seeded gateway scenario for ordering independence; the reproduction through `run_server` in the existing gateway conformance boundary; one EDD capture on native metal. No new lane, no Quint. | DQ7 | none |
+| DDD-9 | Test shapes: connector-level acceptance with the existing doubles; one extension of the existing seeded gateway scenario for ordering independence; the reproduction through `run_server` in the existing gateway conformance boundary; one EDD capture on native metal, scoped to the operator-visible refusal event at default verbosity (the reproduction stays in conformance). No new lane, no Quint. | DQ7 | none |
 | DDD-10 | Rejected alternatives recorded in the ADRs: #423's three (watcher, status gate, VIP quarantine), pinning digest, incarnation or allocation, re-resolving per request, authenticate-only (the issue's Direction taken literally), reusing the peer-mismatch error, 503 for a mismatch, an edge-triggered event, an event carrying a suppressed count. | - | 0408-0410 |
 
 ## Wave: DESIGN / [REF] Architecture style and C4
@@ -525,25 +538,25 @@ Attacker: an unauthenticated public client; failure: Overdrive's own stale front
 - **Hot path per request:** one `SpiffeId` equality on a path that already does a `connect(2)`, a BPF hook, a receipt read and an mTLS handshake. Zero extra store reads, zero extra syscalls, zero extra round trips, zero per-request allocation (the expected identity is derived once per Route generation and borrowed). Satisfies the DISCUSS guardrail.
 - **Refusal path (refusals only; nothing on the success path):** cheaper than today's 502 (no handshake). The limiter adds, per refusal, one read of the injected clock and at most one compare-exchange on the generation's snapshot; the event itself at most once per 60 s per live Route generation. A refusal that finds the interval open does one load and no write.
 - **Validation budget:** approximately 3 new connector acceptance tests (the existing `host_pure` doubles) including one for the limiter's concurrent-refusal case, 1 extension of the seeded gateway invariant, 1 conformance scenario set in the existing gateway end-to-end boundary (recycled VIP, new VIP, restart, same-id redeploy), and the EDD capture of proposal P2 below. No new lane, feature, xtask command, Quint check or benchmark. No competing-mechanism choice here was made on performance grounds, so no benchmark spike is requested.
-- **Proposal P2 (for the user, not decided): narrow the EDD capture.** *Failure it prevents:* none new. Conformance already reproduces the recycled-VIP and new-VIP cases through `run_server` against the receiving workload's byte counter. The one thing conformance cannot show is the operator-visible event as `overdrive serve` prints it at its default verbosity (the `info` filter in `overdrive-cli/src/main.rs:29`). *Cost:* one native-metal capture (exclusive host admission) whose scope is that event only, instead of re-running the reproduction. *Alternatives:* the full reproduction as an EDD capture (the DISCUSS DoD item 3: duplicates conformance, costs more host time); no capture (leaves the default-verbosity claim of US-GUIP-2 unobserved). Recommendation: the narrowed capture.
+- **EDD capture scope (decided, ruling 4).** The EDD capture is narrowed to the operator-visible event as `overdrive serve` prints it at its default verbosity (the `info` filter in `overdrive-cli/src/main.rs:29`). Conformance already reproduces the recycled-VIP and new-VIP cases through `run_server` against the receiving workload's byte counter, so the reproduction is not repeated as an EDD capture. Cost: one native-metal capture (exclusive host admission). Rejected: the full reproduction as an EDD capture (duplicates conformance, costs more host time); no capture (leaves the default-verbosity claim of US-GUIP-2 unobserved).
 
 ## Wave: DESIGN / [REF] Validation items
 
 | # | Item | Class | Status |
 |---|---|---|---|
-| V-1 | Reproduction: deploy A + Route, delete A, deploy B on A's freed VIP and port, request A's hostname: B answers on an unfixed gateway (the premise; DISTILL's first RED) | premise check, now code-traced (see the premise table); not contract-shaping: its falsification would make the feature moot but would change no contract DISTILL pins | **Spike request S-1** (a request, not a blocker). DISTILL's first RED against the unfixed gateway runs the same reproduction |
+| V-1 | Reproduction: deploy A + Route, delete A, deploy B on A's freed VIP and port, request A's hostname: B answers on an unfixed gateway (the premise; DISTILL's first RED) | premise check, now code-traced (see the premise table); not contract-shaping: its falsification would make the feature moot but would change no contract DISTILL pins | **Spike S-1 skipped by the user** (2026-12-25): the premise is code-traced and DISTILL's first RED against the unfixed gateway runs the same reproduction, so a separate probe adds no evidence DISTILL will not produce. DISTILL's first RED is the premise check |
 | V-2 | `selected_backend_identity` returns the recycled workload's identity on a recycled endpoint | not contract-shaping: discharged by ADR-0347 and the `selection_receipt.qnt` re-association runs; if it were stale, the handshake backstop still refuses | covered by those runs |
 
 A first-draft validation item about the refused connection's leg-C residue and flow quota is removed: the quota is counted at the owner-opened relay dial, which happens only after a successful server handshake (`mtls/inbound.rs:55-68`), and a refused request never starts one.
 
-**Spike request S-1.** Hypothesis: on the unfixed gateway, with the gateway enabled, the sequence deploy `pay-api` (TCP 8443) + Route `pay.example.test`, `workload delete pay-api`, deploy `docs-site` (TCP 8443) returns `docs-site`'s response for `pay.example.test`. Prediction: `docs-site` is allocated `pay-api`'s old VIP; the request returns 200 with `docs-site` content; the gateway logs no error; `docs-site` records the request. Falsification: a 502/503, or a different VIP for `docs-site`, or the Route being refused at resolution. Also run the second variant: redeploy `pay-api` with a changed spec while `docs-site` holds the old VIP, expecting `docs-site` content (or 503 if its backend is gone). Run through `run_server`/`serve` on the metal host (ordinary `metal run` of a throwaway probe under `spike-scratch/`, `spike.md`); record `uname -r` (7.0 required) and paste output.
+**Spike S-1 (skipped by the user, 2026-12-25; not run).** The hypothesis, prediction and falsification below are the script DISTILL's first RED follows against the unfixed gateway. Hypothesis: on the unfixed gateway, with the gateway enabled, the sequence deploy `pay-api` (TCP 8443) + Route `pay.example.test`, `workload delete pay-api`, deploy `docs-site` (TCP 8443) returns `docs-site`'s response for `pay.example.test`. Prediction: `docs-site` is allocated `pay-api`'s old VIP; the request returns 200 with `docs-site` content; the gateway logs no error; `docs-site` records the request. Falsification: a 502/503, or a different VIP for `docs-site`, or the Route being refused at resolution. Also run the second variant: redeploy `pay-api` with a changed spec while `docs-site` holds the old VIP, expecting `docs-site` content (or 503 if its backend is gone). Run through `run_server`/`serve` on the metal host (ordinary `metal run` of a throwaway probe under `spike-scratch/`, `spike.md`); record `uname -r` (7.0 required) and paste output.
 
 ## Wave: DESIGN / [REF] Scope limitations and tracking
 
 | # | Limitation | Pinned where | Tracking |
 |---|---|---|---|
 | L1 | A Service whose VIP changed stays refused/503 until the Route set changes | ADR-0408 consequences | #425 (existing, created on the Q3 ruling) |
-| L5 (proposed, judged **not** a limitation) | The 60 s event interval is a constant without a knob | ADR-0410 | none proposed: a property of the mechanism, not something the feature withholds. Surfaced for your confirmation (proposal P1) |
+| L5 (decided **not** a limitation, ruling 3) | The 60 s event interval is a constant without a knob | ADR-0410 | none: a property of the mechanism, not something the feature withholds |
 
 No issue is created by this run. L2-L4 from DISCUSS are unchanged.
 
@@ -556,4 +569,4 @@ No issue is created by this run. L2-L4 from DISCUSS are unchanged.
 
 ## Wave: DESIGN / [REF] Handoff
 
-To DISTILL (acceptance-designer): interface contract C-1..C-5, gate G-1 and scenarios B1-B6, the seeded invariant, the S-1 reproduction (DISTILL's first RED). To platform-architect: no external integration is added; no contract-test annotation. Architecture enforcement: no new module boundary; `dst-lint` already scans `overdrive-gateway`. The four-reviewer round ran once; this revision answers it. The orchestrator re-runs it on the revised artifacts after the user rules on the proposals.
+To DISTILL (acceptance-designer): interface contract C-1..C-5, gate G-1 and scenarios B1-B6, the seeded invariant, the reproduction (DISTILL's first RED against the unfixed gateway, which is the premise check; S-1 was skipped by the user). To platform-architect: no external integration is added; no contract-test annotation. Architecture enforcement: no new module boundary; `dst-lint` already scans `overdrive-gateway`. The four-reviewer round ran once; this revision answers it. The user approved the design on 2026-12-25.

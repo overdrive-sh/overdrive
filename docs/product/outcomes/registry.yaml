@@ -893,15 +893,16 @@ outcomes:
   superseded_by: null
 - id: OUT-PIG-GATEWAY-EXACT-PEER
   kind: operation
-  summary: Gateway-client rustls consumes the prepared marked loopback-bound connected socket whose BPF-rewritten dial is accepted by leg-C, the dedicated current gateway SVID slot, and the receipt-selected workload identity, returning an upstream stream only when the peer's sole SPIFFE URI SAN equals that exact identity
+  summary: Gateway-client rustls consumes the prepared marked loopback-bound connected socket whose BPF-rewritten dial is accepted by leg-C, the dedicated current gateway SVID slot, and the receipt-selected workload identity, returning an upstream stream only when the selected backend's workload identity equals the workload identity of the Route's Service (ADR-0408, refused before the handshake with a 502 otherwise, ADR-0409) and the peer's sole SPIFFE URI SAN equals that exact identity
   feature: public-ingress-gateway
   inputs:
-  - shape: OwnedFd plus receipt-selected SpiffeId and time-usable dedicated Gateway Identity Slot
+  - shape: OwnedFd plus receipt-selected SpiffeId, the Route's Service workload SpiffeId, and time-usable dedicated Gateway Identity Slot
   output:
-    shape: authenticated GatewayUpstream or fail-closed absent/expired/wrong-valid-peer error before HTTP bytes; no AllocationId, plaintext, retry, or alternate peer
+    shape: authenticated GatewayUpstream or fail-closed absent/expired/wrong-valid-peer/not-the-Route's-Service error before HTTP bytes (a selected backend that is not the Route's Service is refused before any handshake octet); no AllocationId, plaintext, retry, or alternate peer
   keywords:
   - gateway-client-exact-peer
   - receipt-selected-spiffe-equality
+  - route-service-identity-pin
   - dedicated-gateway-svid-slot
   - authenticated-upstream-capability
   artifact: crates/overdrive-dataplane/src/mtls/gateway_client.rs
