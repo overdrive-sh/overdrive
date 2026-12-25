@@ -28,11 +28,11 @@ use serde::{Deserialize, Serialize};
 use crate::adapters::view_store::SimViewStore;
 use crate::harness::{Execution, TimelineScenario, TimelineWorld, Trace, Violation, run_world};
 use crate::invariants::Invariant;
+use crate::invariants::owner_stack::{HOST, violation};
 use crate::schedule::{Row, RunDraws, TimelineFile};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-const HOST: &str = "host-0";
 /// One heal-phase tick.
 const HEAL_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the liveness check may consume: the first re-applies, the rest is slack.
@@ -177,10 +177,6 @@ struct ViewWorld {
     /// The last write that failed since the target's last success, per target.
     last_failed: BTreeMap<String, Counts>,
     loaded: BTreeMap<String, Counts>,
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 fn render(counts: &Counts) -> String {

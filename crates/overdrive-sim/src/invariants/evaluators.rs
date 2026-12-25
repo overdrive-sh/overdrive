@@ -72,9 +72,7 @@ const CLUSTER_WRITES: std::ops::RangeInclusive<usize> = 2..=5;
 /// Largest counter a planned write carries; at least [`CLUSTER_WRITES`]'s upper bound, so a
 /// writer always has a counter left that it has not used in the plan.
 const CLUSTER_COUNTER_MAX: u64 = 8;
-/// One heal-phase tick.
-const CLUSTER_HEAL_TICK: Duration = Duration::from_millis(CLUSTER_HEAL_TICK_MS);
-/// [`CLUSTER_HEAL_TICK`] in milliseconds.
+/// One heal-phase tick, in milliseconds.
 const CLUSTER_HEAL_TICK_MS: u64 = 100;
 /// Heal ticks the liveness check may consume: after `heal_all` re-offers every withheld delivery
 /// at `now + gossip_delay`, and the gossip delay is at most `GOSSIP_DELAY_MS.end()` ms, one
@@ -539,7 +537,7 @@ impl TimelineWorld for ClusterWorld {
     type Row = ClusterRow;
 
     const HOST: &'static str = CLUSTER_HOST;
-    const HEAL_TICK: Duration = CLUSTER_HEAL_TICK;
+    const HEAL_TICK: Duration = Duration::from_millis(CLUSTER_HEAL_TICK_MS);
     const LIVENESS_BOUND_TICKS: u64 = CLUSTER_LIVENESS_BOUND_TICKS;
 
     fn op(row: &ClusterRow) -> &'static str {

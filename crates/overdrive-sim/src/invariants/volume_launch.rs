@@ -93,11 +93,11 @@ use crate::harness::{
     settle,
 };
 use crate::invariants::Invariant;
+use crate::invariants::owner_stack::{HOST, violation};
 use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-const HOST: &str = "host-0";
 const GUEST_SOURCE_PORT: u32 = 49_152;
 /// The owner tick period: the world's response to a driver advance, once per elapsed period.
 const OWNER_TICK: Duration = Duration::from_secs(1);
@@ -412,15 +412,32 @@ fn draw_faults(faults: &mut rand_chacha::ChaCha8Rng) -> Vec<Fault> {
             let fault = match chosen.class {
                 FaultClass::VmmFault if faults.gen_bool(0.5) => Fault::Step(Step::Kill),
                 FaultClass::VmmFault => Fault::CreateFailure,
-                _ if index == 0 => {
+                FaultClass::VolumeBackingFault if index == 0 => {
                     Fault::Step(if faults.gen_bool(0.5) { Step::Drain } else { Step::Reboot })
                 }
-                _ => Fault::Step(match faults.gen_range(0..4_u8) {
+                FaultClass::VolumeBackingFault => Fault::Step(match faults.gen_range(0..4_u8) {
                     0 => Step::Drain,
                     1 => Step::Reboot,
                     2 => Step::CrashMidEnsure,
                     _ => Step::CommandFailure,
                 }),
+                undeclared @ (FaultClass::GossipPartition
+                | FaultClass::GossipLoss
+                | FaultClass::GossipReorder
+                | FaultClass::GossipStall
+                | FaultClass::ObservationWriteFailure
+                | FaultClass::ObservationReadFailure
+                | FaultClass::ClockWallStepBack
+                | FaultClass::DriverStopFailure
+                | FaultClass::DriverStartRejection
+                | FaultClass::DriverExit
+                | FaultClass::JournalFsyncFailure
+                | FaultClass::ViewStoreFsyncFailure
+                | FaultClass::DataplaneUpdateFailure
+                | FaultClass::VmHostFault
+                | FaultClass::GatewayFault) => {
+                    unreachable!("the scenario does not declare {}", undeclared.as_str())
+                }
             };
             if index == 0 { opening.push(fault) } else { rest.push(fault) }
         }
@@ -843,6 +860,11 @@ pub(crate) struct VolumeWorld<R> {
     /// How many of the recorder's events and of the pool's created volumes the trace holds.
     reported_events: usize,
     reported_volumes: usize,
+    /// The launches whose VMM refused the create for a reason of its own, from the events the
+    /// trace holds.
+    failed_creates: BTreeSet<u32>,
+    /// What the world observed at the last read; the creates it holds grow with the recorder's.
+    seen: Observed,
     /// A killed VMM's claim lingers undrained.
     dead_claim: bool,
     /// The successor of the no-drain plan began while a dead holder's claim was undrained.
@@ -854,10 +876,6 @@ pub(crate) struct VolumeWorld<R> {
     /// The most VMM processes alive at once at any point the world sampled: every owner tick and
     /// row response, and before any row that ends a process.
     peak_alive: usize,
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 impl<R: VolumeRows> VolumeWorld<R> {
@@ -910,6 +928,14 @@ impl<R: VolumeRows> VolumeWorld<R> {
             pacer: TickPacer::new(OWNER_TICK),
             reported_events: 0,
             reported_volumes: 0,
+            failed_creates: BTreeSet::new(),
+            seen: Observed {
+                attachments: Vec::new(),
+                volumes_created: 0,
+                refused_while_held: 0,
+                alive: 0,
+                peak_alive: 0,
+            },
             dead_claim: false,
             successor_met_dead_claim: false,
             failures: 0,
@@ -1117,9 +1143,10 @@ impl<R: VolumeRows> VolumeWorld<R> {
     /// Trace the effects the recording double saw, the volumes the pool created and the starts
     /// that returned, in the order the ports saw them.
     async fn report(&mut self, trace: &mut Trace) {
-        let events: Vec<Seen> = self.recorder.events.lock().clone();
-        for seen in events.iter().skip(self.reported_events) {
-            match *seen {
+        let unreported: Vec<Seen> = self.recorder.events.lock()[self.reported_events..].to_vec();
+        self.reported_events += unreported.len();
+        for seen in unreported {
+            match seen {
                 Seen::Claim { alloc, claim } => {
                     trace.scenario("claim-observed", format!("alloc={alloc} claim={claim}"));
                 }
@@ -1130,11 +1157,11 @@ impl<R: VolumeRows> VolumeWorld<R> {
                     trace.scenario("vmm-create-refused", format!("alloc={alloc}"));
                 }
                 Seen::Failed { alloc } => {
+                    self.failed_creates.insert(alloc);
                     trace.scenario("vmm-create-failed", format!("alloc={alloc}"));
                 }
             }
         }
-        self.reported_events = events.len();
         let volumes = self.pool.volumes_created();
         if volumes > self.reported_volumes {
             let holder = self
@@ -1153,9 +1180,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
             }
             let Some(start) = launch.start.take() else { continue };
             let outcome = start.await.map_or(Outcome::Other, |result| Outcome::of(&result));
-            let create_failed = events
-                .iter()
-                .any(|seen| matches!(seen, Seen::Failed { alloc } if *alloc == launch.index));
+            let create_failed = self.failed_creates.contains(&launch.index);
             let outcome = if outcome == Outcome::Other && create_failed {
                 Outcome::CreateFailed
             } else {
@@ -1174,14 +1199,18 @@ impl<R: VolumeRows> VolumeWorld<R> {
         }
     }
 
-    fn observed(&self) -> Observed {
-        Observed {
-            attachments: self.recorder.creates.lock().clone(),
-            volumes_created: self.pool.volumes_created(),
-            refused_while_held: self.recorder.refused_while_held.load(Ordering::SeqCst),
-            alive: self.vmm.live_pids().len(),
-            peak_alive: self.peak_alive,
+    /// What the world observes of the node now. The creates the recorder saw since the last read
+    /// are appended; the earlier ones are not copied again.
+    fn observed(&mut self) -> &Observed {
+        {
+            let creates = self.recorder.creates.lock();
+            self.seen.attachments.extend(creates[self.seen.attachments.len()..].iter().cloned());
         }
+        self.seen.volumes_created = self.pool.volumes_created();
+        self.seen.refused_while_held = self.recorder.refused_while_held.load(Ordering::SeqCst);
+        self.seen.alive = self.vmm.live_pids().len();
+        self.seen.peak_alive = self.peak_alive;
+        &self.seen
     }
 
     /// Record the live VMM count: the peak is what the single-writer oracle checks, so a writer
@@ -1344,14 +1373,14 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
+        let drained = !(self.successor_met_dead_claim && self.dead_claim);
+        let (successor_finished, failures, kind) =
+            (self.successor_finished(), self.failures, self.kind);
         let seen = self.observed();
-        let verdict = match self.kind {
-            Kind::SingleWriter => check_single_writer(&seen),
-            Kind::DataSurvives => check_data_survives(&seen),
-            Kind::NoDrain => {
-                let drained = !(self.successor_met_dead_claim && self.dead_claim);
-                check_no_drain_safety(&seen, drained, self.successor_finished(), self.failures)
-            }
+        let verdict = match kind {
+            Kind::SingleWriter => check_single_writer(seen),
+            Kind::DataSurvives => check_data_survives(seen),
+            Kind::NoDrain => check_no_drain_safety(seen, drained, successor_finished, failures),
         };
         verdict.map_err(violation)
     }
@@ -1360,24 +1389,22 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         match self.kind {
             Kind::SingleWriter | Kind::DataSurvives => Ok(()),
             Kind::NoDrain => {
-                check_no_drain_liveness(&self.observed(), self.successor_finished())
-                    .map_err(violation)?;
-                check_successor_attached(self.successor_attached())
-                    .map_err(|cause| violation(cause.to_owned()))
+                let (finished, attached) = (self.successor_finished(), self.successor_attached());
+                check_no_drain_liveness(self.observed(), finished).map_err(violation)?;
+                check_successor_attached(attached).map_err(|cause| violation(cause.to_owned()))
             }
         }
     }
 
     async fn final_state(&mut self) -> String {
+        let (launches, failures) = (self.next, self.failures);
         let seen = self.observed();
         format!(
-            "launches={} creates={} volumes={} alive={} refused={} failures={}",
-            self.next,
+            "launches={launches} creates={} volumes={} alive={} refused={} failures={failures}",
             seen.attachments.len(),
             seen.volumes_created,
             seen.alive,
             seen.refused_while_held,
-            self.failures
         )
     }
 }

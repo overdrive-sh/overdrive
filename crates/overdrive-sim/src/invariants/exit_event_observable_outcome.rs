@@ -28,7 +28,8 @@
 //! # Fault classes (ADR-0394, ADR-0395)
 //!
 //! The scenario declares `observation-write-failure`, `observation-read-failure`,
-//! `clock-wall-step-back` and `driver-exit` (ruling 2026-12-09 dropped `driver-start-rejection`).
+//! `clock-wall-step-back` and `driver-exit`; a start rejection constrains the property only
+//! through delay, so it is not declared.
 //! The owner contract is the invariant above (RCA Solution 4): every `ExitEvent` the observer
 //! consumes produces outcome (a) or (b), whatever the observation store did to its reads and
 //! writes (the observer retries a write a bounded number of times and then escalates with a
@@ -59,9 +60,7 @@ use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::driver::{Driver, ExitKind};
-use overdrive_core::traits::observation_store::{
-    AllocState, AllocStatusRow, ObservationStoreError,
-};
+use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 use overdrive_reconcilers::workload_lifecycle::RESTART_BACKOFF_DURATION;
 use rand::{Rng as _, RngCore as _};
 use tokio::sync::broadcast;
@@ -75,21 +74,19 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{
-    HOST, OwnerStack, is_observation_read_failure, is_observation_write_failure, started_at_text,
+    HOST, MAX_QUEUED_FAILURES, OWNER_TICK, OWNER_TICK_MS, ObservationFault, ObservationFaults,
+    OwnerStack, OwnerTicked, advance_owner_ticks, is_observation_write_failure, started_at_text,
+    violation,
 };
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-/// The owner tick period: one reconcile pass per workload per tick.
-const OWNER_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the liveness check may consume with no fault row in the plan: the observer writes
 /// the row and broadcasts the event within a few owner ticks of the exit being released. A
 /// `fault-driver-exit` row adds the restart backoff and a step-back row its `by_s` (see
 /// [`ExitWorld::liveness_bound_ticks`]).
 const LIVENESS_BOUND_TICKS: u64 = 10;
-/// [`OWNER_TICK`] in milliseconds.
-const OWNER_TICK_MS: u64 = 100;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
 const MAX_BACK_S: u64 = 1;
 /// The fault classes the scenario declares.
@@ -101,8 +98,6 @@ const DECLARED: [FaultClass; 4] = [
 ];
 /// Most fault rows a plan holds per class.
 const FAULT_ROWS_MAX: usize = 2;
-/// Most failures one queueing fault row arms.
-const MAX_QUEUED_FAILURES: u32 = 2;
 /// Offsets, in whole milliseconds, workloads are submitted within.
 const SUBMIT_WINDOW_MS: u64 = 400;
 /// The drawn exit delay, in whole milliseconds, after submission.
@@ -221,17 +216,22 @@ fn plan_exit(seed: RootSeed) -> ExitPlan {
             let at_ms = faults.gen_range(0..heal_at);
             let count = faults.gen_range(1..=MAX_QUEUED_FAILURES);
             rows.push(match chosen.class {
-                FaultClass::ObservationWriteFailure if faults.gen_bool(0.5) => {
-                    ExitRow::FaultObservationWriteFailure { at_ms, count }
-                }
-                FaultClass::ObservationWriteFailure => {
-                    ExitRow::FaultObservationAllocLifecycleWriteFailure { at_ms, count }
-                }
-                FaultClass::ObservationReadFailure if faults.gen_bool(0.5) => {
-                    ExitRow::FaultObservationAllocStatusRowsFailure { at_ms, count }
-                }
-                FaultClass::ObservationReadFailure => {
-                    ExitRow::FaultObservationAllocStatusRowsReadFailure { at_ms }
+                class @ (FaultClass::ObservationWriteFailure
+                | FaultClass::ObservationReadFailure) => {
+                    match ObservationFault::draw(class, count, &mut faults) {
+                        ObservationFault::Write { count } => {
+                            ExitRow::FaultObservationWriteFailure { at_ms, count }
+                        }
+                        ObservationFault::AllocLifecycleWrite { count } => {
+                            ExitRow::FaultObservationAllocLifecycleWriteFailure { at_ms, count }
+                        }
+                        ObservationFault::AllocStatusRows { count } => {
+                            ExitRow::FaultObservationAllocStatusRowsFailure { at_ms, count }
+                        }
+                        ObservationFault::AllocStatusRowsRead => {
+                            ExitRow::FaultObservationAllocStatusRowsReadFailure { at_ms }
+                        }
+                    }
                 }
                 FaultClass::ClockWallStepBack => ExitRow::FaultWallClockStepBack {
                     at_ms,
@@ -240,16 +240,26 @@ fn plan_exit(seed: RootSeed) -> ExitPlan {
                 FaultClass::DriverExit => {
                     ExitRow::FaultDriverExit { at_ms, delay_ms: faults.gen_range(EXIT_DELAY_MS) }
                 }
-                other => unreachable!("the scenario does not declare {}", other.as_str()),
+                undeclared @ (FaultClass::GossipPartition
+                | FaultClass::GossipLoss
+                | FaultClass::GossipReorder
+                | FaultClass::GossipStall
+                | FaultClass::DriverStopFailure
+                | FaultClass::DriverStartRejection
+                | FaultClass::VmmFault
+                | FaultClass::JournalFsyncFailure
+                | FaultClass::ViewStoreFsyncFailure
+                | FaultClass::DataplaneUpdateFailure
+                | FaultClass::VolumeBackingFault
+                | FaultClass::VmHostFault
+                | FaultClass::GatewayFault) => {
+                    unreachable!("the scenario does not declare {}", undeclared.as_str())
+                }
             });
         }
     }
     rows.push(ExitRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 /// One submitted workload and what its consumed exit produced so far.
@@ -307,9 +317,7 @@ struct ExitWorld {
     rows: BTreeMap<AllocationId, AllocStatusRow>,
     reported: BTreeMap<AllocationId, String>,
     events: broadcast::Receiver<LifecycleEvent>,
-    queued_read_failures: u32,
-    read_failing: bool,
-    write_fault_armed: bool,
+    observations: ObservationFaults,
 }
 
 pub(crate) fn job_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
@@ -362,9 +370,7 @@ impl ExitWorld {
             rows: BTreeMap::new(),
             reported: BTreeMap::new(),
             events,
-            queued_read_failures: 0,
-            read_failing: false,
-            write_fault_armed: false,
+            observations: ObservationFaults::default(),
         })
     }
 
@@ -403,24 +409,20 @@ impl ExitWorld {
         Ok(())
     }
 
+    /// Arm an observation fault the store refuses from `sim-exit`.
+    fn arm(&mut self, fault: ObservationFault) {
+        self.observations.arm(&self.stack.sim_obs, fault, "sim-exit");
+    }
+
     /// Whether an owner tick error is the outcome of the armed fault of its kind: the failed
     /// observation read of the hydration (a queued failure first, as the store consumes them,
     /// then the sticky one) or the refused write at the shim. A consumed queued read failure is
     /// counted off.
-    const fn explain(&mut self, error: &ConvergenceError) -> Option<&'static str> {
-        if is_observation_read_failure(error) {
-            if self.queued_read_failures > 0 {
-                self.queued_read_failures -= 1;
-                return Some("hydrate");
-            }
-            if self.read_failing {
-                return Some("hydrate");
-            }
-        }
-        if is_observation_write_failure(error) && self.write_fault_armed {
-            return Some("shim");
-        }
-        None
+    fn explain(&mut self, error: &ConvergenceError) -> Option<&'static str> {
+        self.observations.explain_read(error).or_else(|| {
+            (is_observation_write_failure(error) && self.observations.write_armed())
+                .then_some("shim")
+        })
     }
 
     /// One owner tick: one reconcile pass per workload, in id order; then the trace records the
@@ -434,7 +436,7 @@ impl ExitWorld {
             match self.stack.tick(&self.reconciler, &target, self.tick).await {
                 // The hydration read `alloc_status_rows` and it succeeded: no queued read failure
                 // is left, whoever else (the observer's prior-row reads) consumed them.
-                Ok(()) => self.queued_read_failures = 0,
+                Ok(()) => self.observations.read_succeeded(),
                 Err(error) => {
                     let kind = self
                         .explain(&error)
@@ -494,6 +496,27 @@ impl ExitWorld {
     }
 }
 
+impl OwnerTicked for ExitWorld {
+    fn pacer(&mut self) -> &mut TickPacer {
+        &mut self.pacer
+    }
+
+    fn clock(&self) -> &SimClock {
+        &self.stack.clock
+    }
+
+    fn stepped(&mut self, step: Duration) {
+        self.elapsed += step;
+    }
+
+    fn tick_owners(
+        &mut self,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send {
+        self.owner_tick(trace)
+    }
+}
+
 impl TimelineWorld for ExitWorld {
     type Row = ExitRow;
 
@@ -545,33 +568,15 @@ impl TimelineWorld for ExitWorld {
         remaining: &[FaultClass],
         _trace: &mut Trace,
     ) -> Result<(), Violation> {
-        if remaining.contains(&FaultClass::ObservationWriteFailure) {
-            self.stack.sim_obs.clear_write_failures();
-            self.write_fault_armed = false;
-        }
-        if remaining.contains(&FaultClass::ObservationReadFailure) {
-            self.stack.sim_obs.clear_alloc_status_rows_failures();
-            self.stack.sim_obs.script_alloc_status_rows_read_failure(false);
-            self.queued_read_failures = 0;
-            self.read_failing = false;
-        }
+        self.observations.clear(&self.stack.sim_obs, remaining);
         Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
-        for (step, owner_tick) in self.pacer.steps(delta) {
-            self.stack.clock.tick(step);
-            trace.advance(step);
-            self.elapsed += step;
-            if owner_tick {
-                self.owner_tick(trace).await?;
-            }
-        }
-        Ok(())
+        advance_owner_ticks(self, delta, trace).await
     }
 
     async fn apply(&mut self, row: &ExitRow, _trace: &mut Trace) -> Result<(), Violation> {
-        let unavailable = || ObservationStoreError::Unreachable { peer: "sim-exit".to_owned() };
         match row {
             ExitRow::WorkloadExit { workload, alloc, exit, delay_ms, .. } => {
                 declare_workload(&*self.stack.state.store, &job_intent(workload)?).await;
@@ -590,26 +595,16 @@ impl TimelineWorld for ExitWorld {
                 );
             }
             ExitRow::FaultObservationWriteFailure { count, .. } => {
-                for _ in 0..*count {
-                    self.stack.sim_obs.inject_write_failure(unavailable());
-                }
-                self.write_fault_armed = true;
+                self.arm(ObservationFault::Write { count: *count });
             }
             ExitRow::FaultObservationAllocLifecycleWriteFailure { count, .. } => {
-                for _ in 0..*count {
-                    self.stack.sim_obs.inject_alloc_lifecycle_write_failure(unavailable());
-                }
-                self.write_fault_armed = true;
+                self.arm(ObservationFault::AllocLifecycleWrite { count: *count });
             }
             ExitRow::FaultObservationAllocStatusRowsFailure { count, .. } => {
-                for _ in 0..*count {
-                    self.stack.sim_obs.inject_alloc_status_rows_failure(unavailable());
-                }
-                self.queued_read_failures += count;
+                self.arm(ObservationFault::AllocStatusRows { count: *count });
             }
             ExitRow::FaultObservationAllocStatusRowsReadFailure { .. } => {
-                self.stack.sim_obs.script_alloc_status_rows_read_failure(true);
-                self.read_failing = true;
+                self.arm(ObservationFault::AllocStatusRowsRead);
             }
             ExitRow::FaultWallClockStepBack { by_s, .. } => {
                 self.stack.clock.step_wall_clock_back(Duration::from_secs(*by_s));

@@ -810,7 +810,12 @@ impl SimGatewayRelay {
 
     /// Transcript of every leg handed out, in creation order.
     pub fn leg_transcripts(&self) -> Vec<LegTranscript> {
-        let legs: Vec<Arc<LegShared>> = self.state.lock().legs.clone();
+        self.leg_transcripts_after(0)
+    }
+
+    /// Transcripts of the legs handed out after the first `skip`, in creation order.
+    pub(crate) fn leg_transcripts_after(&self, skip: usize) -> Vec<LegTranscript> {
+        let legs: Vec<Arc<LegShared>> = self.state.lock().legs.iter().skip(skip).cloned().collect();
         legs.iter().map(|leg| leg.transcript()).collect()
     }
 

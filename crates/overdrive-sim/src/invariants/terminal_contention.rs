@@ -26,7 +26,7 @@
 //! # Fault classes (ADR-0394, ADR-0395)
 //!
 //! The scenario declares `clock-wall-step-back`, `driver-stop-failure` and `driver-exit`
-//! (ruling 2026-12-09 dropped `driver-start-rejection`).
+//! (a start rejection constrains the property only through delay, so it is not declared).
 //!
 //! * A stop failure fails `Driver::stop`; the action shim's `StopAllocation` arm returns the
 //!   driver error before any terminal proposal (ADR-0023 section 2), so the dispatch ends with a
@@ -83,7 +83,7 @@ use overdrive_core::public_ingress::{
 use overdrive_core::reconcilers::{Action, TickContext};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::driver::{
-    AllocationSpec, Driver, DriverError, DriverPayload, DriverType, ExitKind, Resources, VmPayload,
+    AllocationSpec, Driver, DriverPayload, DriverType, ExitKind, Resources, VmPayload,
 };
 use overdrive_core::traits::observation_store::WorkloadSvidIssueStatusRowV1;
 use overdrive_core::traits::observation_store::{
@@ -108,21 +108,18 @@ use crate::harness::{
     settle,
 };
 use crate::invariants::Invariant;
-use crate::invariants::owner_stack::{HOST, OwnerStack, host_node, started_at_text};
+use crate::invariants::owner_stack::{
+    HOST, OWNER_TICK, OWNER_TICK_MS, OwnerStack, STOP_FAILURE_REASON, host_node,
+    is_stop_failure_at_shim, started_at_text, violation,
+};
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-/// The owner tick period: the cadence the heal phase advances at.
-const OWNER_TICK: Duration = Duration::from_millis(100);
-/// [`OWNER_TICK`] in milliseconds.
-const OWNER_TICK_MS: u64 = 100;
 /// Heal ticks the liveness check may consume (see the module docs): two owner ticks past the
 /// exit's delay, which a plan with no `fault-driver-exit` row takes as one tick
 /// (see [`TerminalWorld::liveness_bound_ticks`]).
 const LIVENESS_BOUND_TICKS: u64 = 3;
-/// The reason the scripted stop failure carries.
-const STOP_FAILURE_REASON: &str = "sim-stop-failure";
 /// The delay, in whole milliseconds, a `fault-driver-exit` row gives the driver's exit.
 const EXIT_DELAY_MS: std::ops::RangeInclusive<u64> = 1..=200;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
@@ -624,7 +621,22 @@ fn plan_terminal(seed: RootSeed) -> TerminalPlan {
                     at_ms: faults.gen_range(0..=at_ms),
                     delay_ms: faults.gen_range(EXIT_DELAY_MS),
                 }),
-                other => unreachable!("the scenario does not declare {}", other.as_str()),
+                undeclared @ (FaultClass::GossipPartition
+                | FaultClass::GossipLoss
+                | FaultClass::GossipReorder
+                | FaultClass::GossipStall
+                | FaultClass::ObservationWriteFailure
+                | FaultClass::ObservationReadFailure
+                | FaultClass::DriverStartRejection
+                | FaultClass::VmmFault
+                | FaultClass::JournalFsyncFailure
+                | FaultClass::ViewStoreFsyncFailure
+                | FaultClass::DataplaneUpdateFailure
+                | FaultClass::VolumeBackingFault
+                | FaultClass::VmHostFault
+                | FaultClass::GatewayFault) => {
+                    unreachable!("the scenario does not declare {}", undeclared.as_str())
+                }
             }
         }
     }
@@ -633,10 +645,6 @@ fn plan_terminal(seed: RootSeed) -> TerminalPlan {
     rows.extend(others);
     rows.push(TerminalRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 /// The stop/exit race's lifecycle.
@@ -806,8 +814,8 @@ impl TerminalWorld {
             ));
         };
         match dispatch.await {
-            Ok(Err(ShimError::Driver(DriverError::Io(io))))
-                if self.stop_failing && io.to_string() == STOP_FAILURE_REASON =>
+            Ok(Err(error))
+                if self.stop_failing && is_stop_failure_at_shim(&error, STOP_FAILURE_REASON) =>
             {
                 self.phase = Phase::Refused;
                 trace.scenario("stop-refused", format!("alloc={} by=driver", race.alloc));

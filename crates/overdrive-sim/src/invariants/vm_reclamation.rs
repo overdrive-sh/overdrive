@@ -67,7 +67,9 @@ use crate::harness::{
     settle,
 };
 use crate::invariants::Invariant;
-use crate::invariants::owner_stack::HOST;
+use crate::invariants::owner_stack::{
+    HOST, MAX_QUEUED_FAILURES, OwnerTicked, advance_owner_ticks, violation,
+};
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
@@ -87,8 +89,6 @@ const PIDS: std::ops::RangeInclusive<usize> = 1..=3;
 const DECLARED: [FaultClass; 1] = [FaultClass::VmHostFault];
 /// Most fault rows a plan holds for the class.
 const FAULT_ROWS_MAX: usize = 4;
-/// Most failures one fault row queues.
-const MAX_QUEUED_FAILURES: u32 = 2;
 
 /// What a `vm-alloc` row leaves on the host and in the reconciler's facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,10 +232,6 @@ fn plan_vm(seed: RootSeed) -> VmPlan {
     TimelineFile::planned(invariant, seed, draws, rows)
 }
 
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
-}
-
 fn result_text(result: &std::io::Result<()>) -> String {
     result.as_ref().map_or_else(|error| format!("err({})", error.kind()), |()| "ok".to_owned())
 }
@@ -365,6 +361,23 @@ impl VmWorld {
     }
 }
 
+impl OwnerTicked for VmWorld {
+    fn pacer(&mut self) -> &mut TickPacer {
+        &mut self.pacer
+    }
+
+    fn clock(&self) -> &SimClock {
+        &self.clock
+    }
+
+    fn tick_owners(
+        &mut self,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send {
+        self.sweep(trace)
+    }
+}
+
 impl TimelineWorld for VmWorld {
     type Row = VmRow;
 
@@ -400,14 +413,7 @@ impl TimelineWorld for VmWorld {
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
-        for (step, sweep) in self.pacer.steps(delta) {
-            self.clock.tick(step);
-            trace.advance(step);
-            if sweep {
-                self.sweep(trace).await?;
-            }
-        }
-        Ok(())
+        advance_owner_ticks(self, delta, trace).await
     }
 
     async fn apply(&mut self, row: &VmRow, _trace: &mut Trace) -> Result<(), Violation> {

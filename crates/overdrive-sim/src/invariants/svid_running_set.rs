@@ -88,20 +88,17 @@ use crate::harness::{
 use crate::invariants::Invariant;
 use crate::invariants::exit_event_observable_outcome::job_intent;
 use crate::invariants::owner_stack::{
-    HOST, OwnerStack, host_node, is_audit_write_failure, is_observation_read_failure,
+    HOST, MAX_QUEUED_FAILURES, OWNER_TICK, OWNER_TICK_MS, ObservationFault, ObservationFaults,
+    OwnerStack, OwnerTicked, advance_owner_ticks, host_node, is_audit_write_failure, violation,
 };
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-/// The owner tick period: one `svid-lifecycle` pass per workload per tick.
-const OWNER_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the liveness check may consume with no fault row in the plan (see the module
 /// docs): eight owner ticks of convergence. A write-failure row adds the issue backoff and a
 /// step-back row its `by_s` (see [`SvidWorld::liveness_bound_ticks`]).
 const LIVENESS_BOUND_TICKS: u64 = 8;
-/// [`OWNER_TICK`] in milliseconds.
-const OWNER_TICK_MS: u64 = 100;
 /// The issue retry backoff the reconciler waits after a failed issue, in milliseconds.
 const RETRY_BACKOFF_MS: u64 = 1_000;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
@@ -114,8 +111,6 @@ const DECLARED: [FaultClass; 3] = [
 ];
 /// Most fault rows a plan holds per class.
 const FAULT_ROWS_MAX: usize = 2;
-/// Most failures one queueing fault row arms.
-const MAX_QUEUED_FAILURES: u32 = 2;
 /// Offsets, in whole milliseconds, allocations reach Running within.
 const RUNNING_WINDOW_MS: u64 = 600;
 /// The logical time between an allocation reaching Running and reaching Terminated.
@@ -247,32 +242,48 @@ fn plan_svid(seed: RootSeed) -> SvidPlan {
             let at_ms = faults.gen_range(0..heal_at);
             let count = faults.gen_range(1..=MAX_QUEUED_FAILURES);
             rows.push(match chosen.class {
-                FaultClass::ObservationWriteFailure if faults.gen_bool(0.5) => {
-                    SvidRow::FaultObservationWriteFailure { at_ms, count }
-                }
-                FaultClass::ObservationWriteFailure => {
-                    SvidRow::FaultObservationAllocLifecycleWriteFailure { at_ms, count }
-                }
-                FaultClass::ObservationReadFailure if faults.gen_bool(0.5) => {
-                    SvidRow::FaultObservationAllocStatusRowsFailure { at_ms, count }
-                }
-                FaultClass::ObservationReadFailure => {
-                    SvidRow::FaultObservationAllocStatusRowsReadFailure { at_ms }
+                class @ (FaultClass::ObservationWriteFailure
+                | FaultClass::ObservationReadFailure) => {
+                    match ObservationFault::draw(class, count, &mut faults) {
+                        ObservationFault::Write { count } => {
+                            SvidRow::FaultObservationWriteFailure { at_ms, count }
+                        }
+                        ObservationFault::AllocLifecycleWrite { count } => {
+                            SvidRow::FaultObservationAllocLifecycleWriteFailure { at_ms, count }
+                        }
+                        ObservationFault::AllocStatusRows { count } => {
+                            SvidRow::FaultObservationAllocStatusRowsFailure { at_ms, count }
+                        }
+                        ObservationFault::AllocStatusRowsRead => {
+                            SvidRow::FaultObservationAllocStatusRowsReadFailure { at_ms }
+                        }
+                    }
                 }
                 FaultClass::ClockWallStepBack => SvidRow::FaultWallClockStepBack {
                     at_ms,
                     by_s: faults.gen_range(1..=MAX_BACK_S),
                 },
-                other => unreachable!("the scenario does not declare {}", other.as_str()),
+                undeclared @ (FaultClass::GossipPartition
+                | FaultClass::GossipLoss
+                | FaultClass::GossipReorder
+                | FaultClass::GossipStall
+                | FaultClass::DriverStopFailure
+                | FaultClass::DriverStartRejection
+                | FaultClass::DriverExit
+                | FaultClass::VmmFault
+                | FaultClass::JournalFsyncFailure
+                | FaultClass::ViewStoreFsyncFailure
+                | FaultClass::DataplaneUpdateFailure
+                | FaultClass::VolumeBackingFault
+                | FaultClass::VmHostFault
+                | FaultClass::GatewayFault) => {
+                    unreachable!("the scenario does not declare {}", undeclared.as_str())
+                }
             });
         }
     }
     rows.push(SvidRow::Heal { at_ms: heal_at });
     TimelineFile::planned(invariant, seed, draws, rows)
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 /// A placeholder `SvidMaterial` for the `FailsToDropOnStop` defect — the invariant reads only the
@@ -314,11 +325,8 @@ struct SvidWorld {
     reported_audit: BTreeMap<AllocationId, String>,
     /// Row writes the store refused, in order, retried at each owner tick until they land.
     unwritten: std::collections::VecDeque<(AllocationId, WorkloadId, Written)>,
-    /// A write failure is armed (queued, not yet cleared).
-    write_fault_armed: bool,
-    /// Scripted read failures the owners have not yet consumed, and the sticky read failure.
-    queued_read_failures: u32,
-    read_failing: bool,
+    /// What is armed on the observation store.
+    observations: ObservationFaults,
 }
 
 impl SvidWorld {
@@ -348,9 +356,7 @@ impl SvidWorld {
             reported_held: BTreeSet::new(),
             reported_audit: BTreeMap::new(),
             unwritten: std::collections::VecDeque::new(),
-            write_fault_armed: false,
-            queued_read_failures: 0,
-            read_failing: false,
+            observations: ObservationFaults::default(),
         })
     }
 
@@ -410,7 +416,7 @@ impl SvidWorld {
             match self.stack.tick(&self.reconciler, &target, self.tick).await {
                 // The hydration read `alloc_status_rows` and it succeeded: no queued read failure
                 // is left.
-                Ok(()) => self.queued_read_failures = 0,
+                Ok(()) => self.observations.read_succeeded(),
                 Err(error) => {
                     let kind = self
                         .explain(&error)
@@ -461,20 +467,15 @@ impl SvidWorld {
     /// observation read of the hydration (a queued failure first, as the store consumes them,
     /// then the sticky one) or the refused `issued_certificates` audit write of the `IssueSvid`
     /// executor. A consumed queued read failure is counted off.
-    const fn explain(&mut self, error: &ConvergenceError) -> Option<&'static str> {
-        if is_observation_read_failure(error) {
-            if self.queued_read_failures > 0 {
-                self.queued_read_failures -= 1;
-                return Some("hydrate");
-            }
-            if self.read_failing {
-                return Some("hydrate");
-            }
-        }
-        if is_audit_write_failure(error) && self.write_fault_armed {
-            return Some("shim");
-        }
-        None
+    fn explain(&mut self, error: &ConvergenceError) -> Option<&'static str> {
+        self.observations.explain_read(error).or_else(|| {
+            (is_audit_write_failure(error) && self.observations.write_armed()).then_some("shim")
+        })
+    }
+
+    /// Arm an observation fault the store refuses from `sim-svid`.
+    fn arm(&mut self, fault: ObservationFault) {
+        self.observations.arm(&self.stack.sim_obs, fault, "sim-svid");
     }
 
     /// Write the rows the store refused, in order, until one is refused again.
@@ -485,7 +486,7 @@ impl SvidWorld {
                     self.unwritten.pop_front();
                     self.record_written(&alloc, &workload, state);
                 }
-                Err(error) if self.write_fault_armed => {
+                Err(error) if self.observations.write_armed() => {
                     trace.scenario(
                         "alloc-state-refused",
                         format!("alloc={alloc} state={} error={error:?}", state.as_str()),
@@ -546,6 +547,23 @@ impl SvidWorld {
     }
 }
 
+impl OwnerTicked for SvidWorld {
+    fn pacer(&mut self) -> &mut TickPacer {
+        &mut self.pacer
+    }
+
+    fn clock(&self) -> &SimClock {
+        &self.stack.clock
+    }
+
+    fn tick_owners(
+        &mut self,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send {
+        self.owner_tick(trace)
+    }
+}
+
 impl TimelineWorld for SvidWorld {
     type Row = SvidRow;
 
@@ -601,32 +619,15 @@ impl TimelineWorld for SvidWorld {
         remaining: &[FaultClass],
         _trace: &mut Trace,
     ) -> Result<(), Violation> {
-        if remaining.contains(&FaultClass::ObservationWriteFailure) {
-            self.stack.sim_obs.clear_write_failures();
-            self.write_fault_armed = false;
-        }
-        if remaining.contains(&FaultClass::ObservationReadFailure) {
-            self.stack.sim_obs.clear_alloc_status_rows_failures();
-            self.stack.sim_obs.script_alloc_status_rows_read_failure(false);
-            self.queued_read_failures = 0;
-            self.read_failing = false;
-        }
+        self.observations.clear(&self.stack.sim_obs, remaining);
         Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
-        for (step, owner_tick) in self.pacer.steps(delta) {
-            self.stack.clock.tick(step);
-            trace.advance(step);
-            if owner_tick {
-                self.owner_tick(trace).await?;
-            }
-        }
-        Ok(())
+        advance_owner_ticks(self, delta, trace).await
     }
 
     async fn apply(&mut self, row: &SvidRow, trace: &mut Trace) -> Result<(), Violation> {
-        let unavailable = || ObservationStoreError::Unreachable { peer: "sim-svid".to_owned() };
         match row {
             SvidRow::AllocState { alloc, workload, state, .. } => {
                 if !self.workload_of.values().any(|owner| owner == workload) {
@@ -639,29 +640,19 @@ impl TimelineWorld for SvidWorld {
                 self.flush_unwritten(trace).await
             }
             SvidRow::FaultObservationWriteFailure { count, .. } => {
-                for _ in 0..*count {
-                    self.stack.sim_obs.inject_write_failure(unavailable());
-                }
-                self.write_fault_armed = true;
+                self.arm(ObservationFault::Write { count: *count });
                 Ok(())
             }
             SvidRow::FaultObservationAllocLifecycleWriteFailure { count, .. } => {
-                for _ in 0..*count {
-                    self.stack.sim_obs.inject_alloc_lifecycle_write_failure(unavailable());
-                }
-                self.write_fault_armed = true;
+                self.arm(ObservationFault::AllocLifecycleWrite { count: *count });
                 Ok(())
             }
             SvidRow::FaultObservationAllocStatusRowsFailure { count, .. } => {
-                for _ in 0..*count {
-                    self.stack.sim_obs.inject_alloc_status_rows_failure(unavailable());
-                }
-                self.queued_read_failures += count;
+                self.arm(ObservationFault::AllocStatusRows { count: *count });
                 Ok(())
             }
             SvidRow::FaultObservationAllocStatusRowsReadFailure { .. } => {
-                self.stack.sim_obs.script_alloc_status_rows_read_failure(true);
-                self.read_failing = true;
+                self.arm(ObservationFault::AllocStatusRowsRead);
                 Ok(())
             }
             SvidRow::FaultWallClockStepBack { by_s, .. } => {

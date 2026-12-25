@@ -12,8 +12,8 @@
 //!
 //! `workload-gc-orphan-converges` declares `observation-read-failure` and `driver-stop-failure`;
 //! `workload-gc-resubmit-creates-fresh` also declares `driver-start-rejection` and
-//! `clock-wall-step-back` (ruling 2026-12-09 dropped `driver-exit` from both, and the wall-clock
-//! step from the orphan scenario: the GC arm reads no wall clock).
+//! `clock-wall-step-back`. Neither declares `driver-exit` (the GC stamps `Running` rows only), and
+//! the orphan scenario declares no wall-clock step (the GC arm reads no wall clock).
 //!
 //! * a read failure makes the reconciler's `hydrate_actual` read of `alloc_status` fail; the
 //!   runtime ends that evaluation with no dispatch (ADR-0086 D1: "a hydrate error ends that
@@ -70,7 +70,6 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::id::{AllocationId, WorkloadId};
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
-use overdrive_core::traits::observation_store::ObservationStoreError;
 use overdrive_core::traits::observation_store::{AllocState, AllocStatusRow};
 use overdrive_core::transition_reason::StoppedBy;
 use overdrive_reconcilers::workload_lifecycle::RESTART_BACKOFF_DURATION;
@@ -83,14 +82,14 @@ use crate::harness::{
 };
 use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{
-    HOST, OwnerStack, is_observation_read_failure, is_stop_failure, started_at_text,
+    HOST, MAX_QUEUED_FAILURES, OWNER_TICK, OWNER_TICK_MS, ObservationFault, ObservationFaults,
+    OwnerStack, OwnerTicked, STOP_FAILURE_REASON, advance_owner_ticks, is_stop_failure,
+    started_at_text, violation,
 };
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
 
-/// The owner tick period: one reconcile pass per workload per tick.
-const OWNER_TICK: Duration = Duration::from_millis(100);
 /// Heal ticks the GC-only scenario's liveness check may consume (architecture.md § 7).
 const GC_LIVENESS_TICKS: u64 = 3;
 /// Heal ticks the resubmit scenario's liveness check may consume with no fault row in the plan
@@ -110,12 +109,8 @@ const RESUBMIT_JITTER_MS: u64 = 300;
 const WORKLOADS: std::ops::RangeInclusive<usize> = 1..=3;
 /// The reason a scripted start rejection carries.
 const START_REJECTION_REASON: &str = "sim-start-rejection";
-/// The reason a scripted stop failure carries.
-const STOP_FAILURE_REASON: &str = "sim-stop-failure";
 /// Most fault rows a plan holds per class.
 const FAULT_ROWS_MAX: usize = 2;
-/// Most queued read failures one fault row arms.
-const MAX_QUEUED_READ_FAILURES: u32 = 2;
 /// The scenario's `max_back`, in whole seconds: the largest wall-clock step back a plan draws.
 const MAX_BACK_S: u64 = 1;
 /// The orphan scenario's declared classes.
@@ -128,8 +123,6 @@ const RESUBMIT_CLASSES: [FaultClass; 4] = [
     FaultClass::DriverStopFailure,
     FaultClass::DriverStartRejection,
 ];
-/// [`OWNER_TICK`] in milliseconds.
-const OWNER_TICK_MS: u64 = 100;
 
 row_enum! {
     /// One row of `workload-gc-orphan-converges`.
@@ -267,19 +260,36 @@ macro_rules! gc_row_impl {
                         if faults.gen_bool(0.5) {
                             Self::FaultObservationAllocStatusRowsFailure {
                                 at_ms,
-                                count: faults.gen_range(1..=MAX_QUEUED_READ_FAILURES),
+                                count: faults.gen_range(1..=MAX_QUEUED_FAILURES),
                             }
                         } else {
                             Self::FaultObservationAllocStatusRowsReadFailure { at_ms }
                         }
                     }
                     FaultClass::DriverStopFailure => Self::FaultDriverStopFailure { at_ms },
-                    other => {
+                    class @ (FaultClass::DriverStartRejection | FaultClass::ClockWallStepBack) => {
                         let extra: fn(u64, FaultClass, &mut rand_chacha::ChaCha8Rng) -> Option<Self> =
                             $extra_planned;
-                        extra(at_ms, other, faults).unwrap_or_else(|| {
-                            unreachable!("the scenario does not declare {}", other.as_str())
+                        extra(at_ms, class, faults).unwrap_or_else(|| {
+                            unreachable!("the scenario does not declare {}", class.as_str())
                         })
+                    }
+                    undeclared @ (
+                        FaultClass::GossipPartition
+                        | FaultClass::GossipLoss
+                        | FaultClass::GossipReorder
+                        | FaultClass::GossipStall
+                        | FaultClass::ObservationWriteFailure
+                        | FaultClass::DriverExit
+                        | FaultClass::VmmFault
+                        | FaultClass::JournalFsyncFailure
+                        | FaultClass::ViewStoreFsyncFailure
+                        | FaultClass::DataplaneUpdateFailure
+                        | FaultClass::VolumeBackingFault
+                        | FaultClass::VmHostFault
+                        | FaultClass::GatewayFault
+                    ) => {
+                        unreachable!("the scenario does not declare {}", undeclared.as_str())
                     }
                 }
             }
@@ -322,7 +332,21 @@ gc_row_impl!(
             at_ms,
             by_s: faults.gen_range(1..=MAX_BACK_S),
         }),
-        _ => None,
+        FaultClass::GossipPartition
+        | FaultClass::GossipLoss
+        | FaultClass::GossipReorder
+        | FaultClass::GossipStall
+        | FaultClass::ObservationWriteFailure
+        | FaultClass::ObservationReadFailure
+        | FaultClass::DriverStopFailure
+        | FaultClass::DriverExit
+        | FaultClass::VmmFault
+        | FaultClass::JournalFsyncFailure
+        | FaultClass::ViewStoreFsyncFailure
+        | FaultClass::DataplaneUpdateFailure
+        | FaultClass::VolumeBackingFault
+        | FaultClass::VmHostFault
+        | FaultClass::GatewayFault => None,
     },
     {
         Self::FaultDriverStartRejection { .. } => Some(GcFault::StartRejection),
@@ -472,8 +496,7 @@ pub(crate) struct GcWorld<R> {
     /// Fresh allocations the trace recorded for resubmitted workloads.
     fresh: BTreeSet<AllocationId>,
     /// Scripted read failures the owners have not yet consumed, and the sticky read failure.
-    queued_read_failures: u32,
-    read_failing: bool,
+    observations: ObservationFaults,
     stop_failing: bool,
     /// Workloads a tick hydrated and dispatched successfully while their intent was present.
     served: BTreeSet<WorkloadId>,
@@ -505,10 +528,6 @@ fn service_intent(workload: &WorkloadId) -> Result<WorkloadIntent, Violation> {
     })
     .map(WorkloadIntent::Service)
     .map_err(|error| violation(format!("valid service spec for {workload}: {error:?}")))
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 const fn stamped_by_gc(row: &AllocStatusRow) -> bool {
@@ -563,8 +582,7 @@ impl<R: GcRows> GcWorld<R> {
             reported: BTreeMap::new(),
             stamped: BTreeSet::new(),
             fresh: BTreeSet::new(),
-            queued_read_failures: 0,
-            read_failing: false,
+            observations: ObservationFaults::default(),
             stop_failing: false,
             served: BTreeSet::new(),
             rows_of_scenario: PhantomData,
@@ -589,18 +607,16 @@ impl<R: GcRows> GcWorld<R> {
     /// Apply a fault row to the owners' driven ports.
     fn inject(&mut self, fault: &GcFault) {
         match fault {
-            GcFault::ReadFailures(count) => {
-                for _ in 0..*count {
-                    self.stack.sim_obs.inject_alloc_status_rows_failure(
-                        ObservationStoreError::Unreachable { peer: "sim-gc".to_owned() },
-                    );
-                }
-                self.queued_read_failures += count;
-            }
-            GcFault::ReadFailing => {
-                self.stack.sim_obs.script_alloc_status_rows_read_failure(true);
-                self.read_failing = true;
-            }
+            GcFault::ReadFailures(count) => self.observations.arm(
+                &self.stack.sim_obs,
+                ObservationFault::AllocStatusRows { count: *count },
+                "sim-gc",
+            ),
+            GcFault::ReadFailing => self.observations.arm(
+                &self.stack.sim_obs,
+                ObservationFault::AllocStatusRowsRead,
+                "sim-gc",
+            ),
             GcFault::StopFailing => {
                 self.stack.sim_driver.script_stop_failure(Some(STOP_FAILURE_REASON));
                 self.stop_failing = true;
@@ -620,19 +636,9 @@ impl<R: GcRows> GcWorld<R> {
     /// explains it. A consumed queued read failure is counted off. A rejected start is never a
     /// tick error: the shim finalizes it as a `Failed` row.
     fn explain(&mut self, error: &ConvergenceError) -> Option<&'static str> {
-        if is_observation_read_failure(error) {
-            if self.queued_read_failures > 0 {
-                self.queued_read_failures -= 1;
-                return Some("hydrate");
-            }
-            if self.read_failing {
-                return Some("hydrate");
-            }
-        }
-        if self.stop_failing && is_stop_failure(error, STOP_FAILURE_REASON) {
-            return Some("shim");
-        }
-        None
+        self.observations.explain_read(error).or_else(|| {
+            (self.stop_failing && is_stop_failure(error, STOP_FAILURE_REASON)).then_some("shim")
+        })
     }
 
     fn rows_of<'a>(
@@ -658,7 +664,7 @@ impl<R: GcRows> GcWorld<R> {
                 Ok(()) => {
                     // The hydration read `alloc_status_rows` and it succeeded: no queued read
                     // failure is left.
-                    self.queued_read_failures = 0;
+                    self.observations.read_succeeded();
                     if matches!(
                         self.workloads.get(&workload),
                         Some(Intent::Present | Intent::Resubmitted { .. })
@@ -789,6 +795,23 @@ impl<R: GcRows> GcWorld<R> {
     }
 }
 
+impl<R: GcRows> OwnerTicked for GcWorld<R> {
+    fn pacer(&mut self) -> &mut TickPacer {
+        &mut self.pacer
+    }
+
+    fn clock(&self) -> &SimClock {
+        &self.stack.clock
+    }
+
+    fn tick_owners(
+        &mut self,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send {
+        self.owner_tick(trace)
+    }
+}
+
 impl<R: GcRows> TimelineWorld for GcWorld<R> {
     type Row = R;
 
@@ -836,10 +859,7 @@ impl<R: GcRows> TimelineWorld for GcWorld<R> {
         for class in remaining {
             match class {
                 FaultClass::ObservationReadFailure => {
-                    self.stack.sim_obs.clear_alloc_status_rows_failures();
-                    self.stack.sim_obs.script_alloc_status_rows_read_failure(false);
-                    self.queued_read_failures = 0;
-                    self.read_failing = false;
+                    self.observations.clear_reads(&self.stack.sim_obs);
                 }
                 FaultClass::DriverStopFailure => {
                     self.stack.sim_driver.script_stop_failure(None);
@@ -848,21 +868,30 @@ impl<R: GcRows> TimelineWorld for GcWorld<R> {
                 FaultClass::DriverStartRejection => {
                     self.stack.sim_driver.script_next_start_rejection(None);
                 }
-                _ => {}
+                // A wall-clock step back has no clearing form.
+                FaultClass::ClockWallStepBack => {}
+                undeclared @ (FaultClass::GossipPartition
+                | FaultClass::GossipLoss
+                | FaultClass::GossipReorder
+                | FaultClass::GossipStall
+                | FaultClass::ObservationWriteFailure
+                | FaultClass::DriverExit
+                | FaultClass::VmmFault
+                | FaultClass::JournalFsyncFailure
+                | FaultClass::ViewStoreFsyncFailure
+                | FaultClass::DataplaneUpdateFailure
+                | FaultClass::VolumeBackingFault
+                | FaultClass::VmHostFault
+                | FaultClass::GatewayFault) => {
+                    unreachable!("the scenario does not declare {}", undeclared.as_str())
+                }
             }
         }
         Ok(())
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
-        for (step, owner_tick) in self.pacer.steps(delta) {
-            self.stack.clock.tick(step);
-            trace.advance(step);
-            if owner_tick {
-                self.owner_tick(trace).await?;
-            }
-        }
-        Ok(())
+        advance_owner_ticks(self, delta, trace).await
     }
 
     async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {

@@ -129,23 +129,60 @@ impl<D: DrawSet, R: Row> TimelineFile<D, R> {
         row.sort_by_key(Row::at_ms);
         Self { invariant, seed, git_sha: "unknown".to_owned(), draws, row }
     }
-
-    /// Reject a row whose `at_ms` exceeds [`MAX_AT_MS`].
-    fn check_offsets(&self) -> Result<(), String> {
-        match self.row.iter().enumerate().find(|(_, row)| row.at_ms() > MAX_AT_MS) {
-            Some((index, row)) => Err(format!(
-                "row {index}: at_ms {} exceeds the ceiling of {MAX_AT_MS} ms",
-                row.at_ms()
-            )),
-            None => Ok(()),
-        }
-    }
 }
 
 /// The latest offset, in whole milliseconds, a row may carry: one day of logical time. The planner
 /// places rows within a scenario's fault phase (minutes at most); a larger offset is not a plan
 /// of any scenario, and the driver advances a paused clock by the offset, which must not overflow.
+/// Every other duration a row or a draw carries (a field named `*_ms`, `*_ns` or `*_s`) is held to
+/// the same ceiling, in its own unit, because the world adds it to a logical time or hands it to a
+/// `Duration` constructor.
 pub const MAX_AT_MS: u64 = 86_400_000;
+
+/// Nanoseconds in one millisecond.
+const NS_PER_MS: u128 = 1_000_000;
+
+/// The nanoseconds in one unit of a duration field, by the suffix of its name; `None` for a field
+/// that is not a duration.
+fn duration_unit_ns(field: &str) -> Option<u128> {
+    if field.ends_with("_ms") {
+        Some(NS_PER_MS)
+    } else if field.ends_with("_ns") {
+        Some(1)
+    } else if field.ends_with("_s") {
+        Some(1_000 * NS_PER_MS)
+    } else {
+        None
+    }
+}
+
+/// Reject a duration field of a row or of the draws that exceeds one day ([`MAX_AT_MS`]).
+fn check_durations(table: &toml::Table) -> Result<(), String> {
+    if let Some(toml::Value::Table(draws)) = table.get("draws") {
+        check_duration_fields("draws", draws)?;
+    }
+    if let Some(toml::Value::Array(rows)) = table.get("row") {
+        for (index, row) in rows.iter().enumerate() {
+            if let toml::Value::Table(fields) = row {
+                check_duration_fields(&format!("row {index}"), fields)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_duration_fields(owner: &str, fields: &toml::Table) -> Result<(), String> {
+    for (field, value) in fields {
+        let (Some(unit_ns), toml::Value::Integer(amount)) = (duration_unit_ns(field), value) else {
+            continue;
+        };
+        let Ok(amount) = u128::try_from(*amount) else { continue };
+        if amount * unit_ns > u128::from(MAX_AT_MS) * NS_PER_MS {
+            return Err(format!("{owner}: {field} {amount} exceeds the ceiling of one day"));
+        }
+    }
+    Ok(())
+}
 
 /// Declares [`Body`]: one variant per scenario file type, with the dispatch every variant shares.
 macro_rules! bodies {
@@ -177,12 +214,6 @@ macro_rules! bodies {
             fn to_toml(&self) -> Result<String, toml::ser::Error> {
                 match self {
                     $(Self::$variant(file) => toml::to_string(file),)*
-                }
-            }
-
-            fn check_offsets(&self) -> Result<(), String> {
-                match self {
-                    $(Self::$variant(file) => file.check_offsets(),)*
                 }
             }
 
@@ -262,6 +293,7 @@ impl ScheduleFile {
             .and_then(toml::Value::as_str)
             .ok_or_else(|| "missing string key `invariant`".to_owned())?;
         let invariant: Invariant = name.parse().map_err(|error| format!("{error}"))?;
+        check_durations(&table)?;
         let body = match invariant {
             Invariant::SimObservationLwwConverges => Body::Cluster(typed(table)?),
             Invariant::HydratorEventuallyConverges => Body::Hydrator(typed(table)?),
@@ -289,7 +321,6 @@ impl ScheduleFile {
             Invariant::VolumeDataSurvivesRestart => Body::VolumeDataSurvives(typed(table)?),
             Invariant::VolumeNoDrainFailureChargesBudget => Body::VolumeNoDrain(typed(table)?),
         };
-        body.check_offsets()?;
         Ok(Self { body })
     }
 }

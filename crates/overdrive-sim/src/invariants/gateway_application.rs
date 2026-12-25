@@ -432,23 +432,29 @@ struct Drawn {
     sweep: Vec<(ConnectOperation, &'static str)>,
 }
 
-impl Drawn {
-    const fn is_empty(&self) -> bool {
-        self.holds == 0
-            && !self.probe
-            && self.path.is_empty()
-            && self.public_arms == 0
-            && self.upstream_arms == 0
-            && self.sweep.is_empty()
+/// Whether a slot of `form` can be placed given what the plan already drew.
+fn placeable(form: Form, drawn: &Drawn, hold_max: usize, has_retain: bool) -> bool {
+    match form {
+        Form::Hold => drawn.holds < hold_max,
+        Form::Probe => !drawn.probe,
+        Form::Path | Form::PublicArm | Form::UpstreamArm => has_retain,
+        Form::Sweep => unused_sweep_operations(drawn).next().is_some(),
     }
+}
+
+/// The sweep operations no slot of the plan has drawn.
+fn unused_sweep_operations(drawn: &Drawn) -> impl Iterator<Item = ConnectOperation> + '_ {
+    SWEEP_OPERATIONS
+        .into_iter()
+        .filter(|operation| drawn.sweep.iter().all(|(taken, _)| taken != operation))
 }
 
 /// Draw the plan's fault slots from the `faults` stream (feature-delta § "Planner behaviour"
 /// rules 1 to 3): the one declared class is always chosen and plans `1..=FAULT_ROWS_MAX` slots,
-/// each taking one of `forms`. A slot that cannot be placed (a hold beyond `hold_max`, a second
-/// probe failure, a retained-connection form with no retained connection, a sweep operation
-/// already drawn) is dropped; a plan whose slots were all dropped opens one hold window, so every
-/// plan holds a fault row.
+/// each taking one of the `forms` that can still be placed (a hold below `hold_max`, a probe
+/// failure not yet drawn, a retained-connection form only with a retained connection, a sweep
+/// operation not yet drawn). The first slot of every plan can be placed, because every scenario
+/// offers a hold and allows at least one; a later slot with no form left is not planned.
 fn draw_forms(
     faults: &mut rand_chacha::ChaCha8Rng,
     forms: &[Form],
@@ -458,29 +464,32 @@ fn draw_forms(
     let mut drawn = Drawn::default();
     for chosen in draw_swarm(faults, &DECLARED, FAULT_ROWS_MAX) {
         for _ in 0..chosen.rows {
-            let form = forms[faults.gen_range(0..forms.len())];
+            let open: Vec<Form> = forms
+                .iter()
+                .copied()
+                .filter(|form| placeable(*form, &drawn, hold_max, has_retain))
+                .collect();
+            if open.is_empty() {
+                break;
+            }
+            let form = open[faults.gen_range(0..open.len())];
             let error = CONNECT_ERRORS[faults.gen_range(0..CONNECT_ERRORS.len())];
             match form {
-                Form::Hold if drawn.holds < hold_max => drawn.holds += 1,
-                Form::Probe if !drawn.probe => drawn.probe = true,
-                Form::Path if has_retain => {
+                Form::Hold => drawn.holds += 1,
+                Form::Probe => drawn.probe = true,
+                Form::Path => {
                     let operation = PATH_OPERATIONS[faults.gen_range(0..PATH_OPERATIONS.len())];
                     drawn.path.push((operation, error));
                 }
-                Form::PublicArm if has_retain => drawn.public_arms += 1,
-                Form::UpstreamArm if has_retain => drawn.upstream_arms += 1,
+                Form::PublicArm => drawn.public_arms += 1,
+                Form::UpstreamArm => drawn.upstream_arms += 1,
                 Form::Sweep => {
-                    let operation = SWEEP_OPERATIONS[faults.gen_range(0..SWEEP_OPERATIONS.len())];
-                    if drawn.sweep.iter().all(|(taken, _)| *taken != operation) {
-                        drawn.sweep.push((operation, error));
-                    }
+                    let unused: Vec<ConnectOperation> = unused_sweep_operations(&drawn).collect();
+                    let operation = unused[faults.gen_range(0..unused.len())];
+                    drawn.sweep.push((operation, error));
                 }
-                _ => {}
             }
         }
-    }
-    if drawn.is_empty() {
-        drawn.holds = 1;
     }
     drawn
 }
@@ -1883,9 +1892,8 @@ impl<R: GatewayRows> GatewayWorld<R> {
             for leg in self
                 .ports
                 .relay
-                .leg_transcripts()
+                .leg_transcripts_after(first)
                 .iter()
-                .skip(first)
                 .filter(|leg| leg.role == LegRole::Public)
             {
                 minted = true;

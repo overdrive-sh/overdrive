@@ -31,6 +31,7 @@ use overdrive_core::traits::observation_store::{
 use overdrive_reconcilers::AnyReconciler;
 use overdrive_store_local::LocalIntentStore;
 
+use crate::FaultClass;
 use crate::adapters::ca::SimCa;
 use crate::adapters::clock::SimClock;
 use crate::adapters::dataplane::SimDataplane;
@@ -38,10 +39,29 @@ use crate::adapters::driver::SimDriver;
 use crate::adapters::entropy::SimEntropy;
 use crate::adapters::observation_store::SimObservationStore;
 use crate::adapters::view_store::SimViewStore;
+use crate::harness::{TickPacer, Trace, Violation};
 use crate::invariants::serve_ports::VmComposition;
 
 /// The node name of every single-node scenario world: the host a verdict names.
 pub const HOST: &str = "host-0";
+
+/// The owner tick period of the worlds that drive the production owner stack: one reconcile pass
+/// per workload per tick.
+pub const OWNER_TICK: Duration = Duration::from_millis(OWNER_TICK_MS);
+
+/// [`OWNER_TICK`] in milliseconds.
+pub const OWNER_TICK_MS: u64 = 100;
+
+/// Most failures one queueing fault row arms.
+pub const MAX_QUEUED_FAILURES: u32 = 2;
+
+/// The reason a scripted stop failure carries.
+pub const STOP_FAILURE_REASON: &str = "sim-stop-failure";
+
+/// A property of a single-node scenario world that did not hold, on [`HOST`].
+pub fn violation(cause: String) -> Violation {
+    Violation { host: HOST.to_owned(), cause }
+}
 
 /// The path `AppState` carries for an in-memory intent store: plain data, diagnostics only.
 const IN_MEMORY_INTENT_PATH: &str = "<in-memory>";
@@ -209,10 +229,12 @@ pub const fn is_audit_write_failure(error: &ConvergenceError) -> bool {
 /// Whether `error` is what a scripted stop failure (`reason`) produces at the action shim: the
 /// driver's stop failed with the scripted I/O error.
 pub fn is_stop_failure(error: &ConvergenceError, reason: &str) -> bool {
-    matches!(
-        error,
-        ConvergenceError::Shim(ShimError::Driver(DriverError::Io(io))) if io.to_string() == reason
-    )
+    matches!(error, ConvergenceError::Shim(shim) if is_stop_failure_at_shim(shim, reason))
+}
+
+/// [`is_stop_failure`] for a failure the action shim returned directly.
+pub fn is_stop_failure_at_shim(error: &ShimError, reason: &str) -> bool {
+    matches!(error, ShimError::Driver(DriverError::Io(io)) if io.to_string() == reason)
 }
 
 /// The wall-clock instant, in whole milliseconds, an owner stamped on a row when the allocation
@@ -223,4 +245,153 @@ pub fn started_at_text(row: &AllocStatusRow) -> String {
         || "none".to_owned(),
         |started| started.as_unix_duration().as_millis().to_string(),
     )
+}
+
+/// An observation-store fault a scenario row arms: the fault forms of the `observation-write-failure`
+/// and `observation-read-failure` classes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationFault {
+    /// Queue failures for the next `write` calls.
+    Write { count: u32 },
+    /// Queue failures for the next allocation lifecycle writes.
+    AllocLifecycleWrite { count: u32 },
+    /// Queue failures for the next `alloc_status_rows` reads.
+    AllocStatusRows { count: u32 },
+    /// Every `alloc_status_rows` read fails until cleared.
+    AllocStatusRowsRead,
+}
+
+impl ObservationFault {
+    /// The fault a swarm draws for `class`, with `count` queued failures where its form queues
+    /// them. Panics on a class that is neither of the two observation classes: the caller's
+    /// match lists them.
+    pub fn draw(class: FaultClass, count: u32, faults: &mut impl rand::Rng) -> Self {
+        match class {
+            FaultClass::ObservationWriteFailure if faults.gen_bool(0.5) => Self::Write { count },
+            FaultClass::ObservationWriteFailure => Self::AllocLifecycleWrite { count },
+            FaultClass::ObservationReadFailure if faults.gen_bool(0.5) => {
+                Self::AllocStatusRows { count }
+            }
+            FaultClass::ObservationReadFailure => Self::AllocStatusRowsRead,
+            other => unreachable!("{} is not an observation fault class", other.as_str()),
+        }
+    }
+}
+
+/// What a world has armed on the observation store, so it can tell the tick error an armed fault
+/// explains from one nothing explains.
+#[derive(Debug, Default)]
+pub struct ObservationFaults {
+    write_armed: bool,
+    queued_reads: u32,
+    read_failing: bool,
+}
+
+impl ObservationFaults {
+    /// Arm `fault` on `store`: the refused calls fail as unreachable from `peer`.
+    pub fn arm(&mut self, store: &SimObservationStore, fault: ObservationFault, peer: &str) {
+        let unavailable = || ObservationStoreError::Unreachable { peer: peer.to_owned() };
+        match fault {
+            ObservationFault::Write { count } => {
+                (0..count).for_each(|_| store.inject_write_failure(unavailable()));
+                self.write_armed = true;
+            }
+            ObservationFault::AllocLifecycleWrite { count } => {
+                (0..count).for_each(|_| store.inject_alloc_lifecycle_write_failure(unavailable()));
+                self.write_armed = true;
+            }
+            ObservationFault::AllocStatusRows { count } => {
+                (0..count).for_each(|_| store.inject_alloc_status_rows_failure(unavailable()));
+                self.queued_reads += count;
+            }
+            ObservationFault::AllocStatusRowsRead => {
+                store.script_alloc_status_rows_read_failure(true);
+                self.read_failing = true;
+            }
+        }
+    }
+
+    /// Clear the write failures: `clear_write_failures`.
+    pub fn clear_writes(&mut self, store: &SimObservationStore) {
+        store.clear_write_failures();
+        self.write_armed = false;
+    }
+
+    /// Clear the read failures: `clear_alloc_status_rows_failures` and
+    /// `script_alloc_status_rows_read_failure(false)`.
+    pub fn clear_reads(&mut self, store: &SimObservationStore) {
+        store.clear_alloc_status_rows_failures();
+        store.script_alloc_status_rows_read_failure(false);
+        self.queued_reads = 0;
+        self.read_failing = false;
+    }
+
+    /// Clear the faults of the observation classes among `remaining`.
+    pub fn clear(&mut self, store: &SimObservationStore, remaining: &[FaultClass]) {
+        if remaining.contains(&FaultClass::ObservationWriteFailure) {
+            self.clear_writes(store);
+        }
+        if remaining.contains(&FaultClass::ObservationReadFailure) {
+            self.clear_reads(store);
+        }
+    }
+
+    /// A tick whose hydration read `alloc_status_rows` and succeeded: no queued read failure is
+    /// left, whoever else (the observer's prior-row reads) consumed them.
+    pub const fn read_succeeded(&mut self) {
+        self.queued_reads = 0;
+    }
+
+    /// Whether a write fault is armed.
+    pub const fn write_armed(&self) -> bool {
+        self.write_armed
+    }
+
+    /// Whether `error` is the outcome of an armed read fault: the failed observation read of the
+    /// hydration (a queued failure first, as the store consumes them, then the sticky one). A
+    /// consumed queued failure is counted off.
+    pub const fn explain_read(&mut self, error: &ConvergenceError) -> Option<&'static str> {
+        if !is_observation_read_failure(error) {
+            return None;
+        }
+        if self.queued_reads > 0 {
+            self.queued_reads -= 1;
+            return Some("hydrate");
+        }
+        if self.read_failing { Some("hydrate") } else { None }
+    }
+}
+
+/// A world the owner ticks drive: each clock step of an advance runs the world's own clock, and
+/// each step that completes an owner tick period runs one owner tick.
+pub trait OwnerTicked: Send {
+    /// The world's pacer.
+    fn pacer(&mut self) -> &mut TickPacer;
+    /// The world's clock.
+    fn clock(&self) -> &SimClock;
+    /// Bookkeeping for one clock step the world just took.
+    fn stepped(&mut self, _step: Duration) {}
+    /// One owner tick.
+    fn tick_owners(
+        &mut self,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send;
+}
+
+/// Advance an [`OwnerTicked`] world by `delta`: tick its clock step by step, trace each step and
+/// run the owner ticks that fall on them.
+pub async fn advance_owner_ticks<W: OwnerTicked>(
+    world: &mut W,
+    delta: Duration,
+    trace: &mut Trace,
+) -> Result<(), Violation> {
+    for (step, owner_tick) in world.pacer().steps(delta) {
+        world.clock().tick(step);
+        trace.advance(step);
+        world.stepped(step);
+        if owner_tick {
+            world.tick_owners(trace).await?;
+        }
+    }
+    Ok(())
 }

@@ -72,7 +72,9 @@ use crate::harness::{
     settle,
 };
 use crate::invariants::Invariant;
-use crate::invariants::owner_stack::HOST;
+use crate::invariants::owner_stack::{
+    HOST, MAX_QUEUED_FAILURES, OwnerTicked, advance_owner_ticks, violation,
+};
 use crate::schedule::{RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 use crate::{FaultClass, RootSeed};
@@ -94,8 +96,6 @@ const PORT: u16 = 8080;
 const DECLARED: [FaultClass; 1] = [FaultClass::DataplaneUpdateFailure];
 /// Most fault rows a plan holds for the class.
 const FAULT_ROWS_MAX: usize = 3;
-/// Most update failures one fault row queues.
-const MAX_QUEUED_FAILURES: u32 = 2;
 
 /// The three canonical service shapes (convergence-model.md § 10.2). The mixed shape is the
 /// load-bearing one: the face the faithless full-set echo made structurally undetectable
@@ -241,10 +241,6 @@ fn plan_hydrator(seed: RootSeed) -> HydratorPlan {
     }
     rows.push(HydratorRow::Heal { at_ms: JOIN_WINDOW_MS });
     TimelineFile::planned(invariant, seed, draws, rows)
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 /// The desired service a draw describes: backends are the mesh addresses then the remote ones,
@@ -452,6 +448,23 @@ impl HydratorWorld {
     }
 }
 
+impl OwnerTicked for HydratorWorld {
+    fn pacer(&mut self) -> &mut TickPacer {
+        &mut self.pacer
+    }
+
+    fn clock(&self) -> &SimClock {
+        &self.clock
+    }
+
+    fn tick_owners(
+        &mut self,
+        trace: &mut Trace,
+    ) -> impl Future<Output = Result<(), Violation>> + Send {
+        self.owner_tick(trace)
+    }
+}
+
 impl TimelineWorld for HydratorWorld {
     type Row = HydratorRow;
 
@@ -486,14 +499,7 @@ impl TimelineWorld for HydratorWorld {
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
-        for (step, owner_tick) in self.pacer.steps(delta) {
-            self.clock.tick(step);
-            trace.advance(step);
-            if owner_tick {
-                self.owner_tick(trace).await?;
-            }
-        }
-        Ok(())
+        advance_owner_ticks(self, delta, trace).await
     }
 
     async fn apply(&mut self, row: &HydratorRow, _trace: &mut Trace) -> Result<(), Violation> {

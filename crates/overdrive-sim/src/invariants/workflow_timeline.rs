@@ -64,11 +64,10 @@ use crate::harness::{
     Execution, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
 };
 use crate::invariants::Invariant;
+use crate::invariants::owner_stack::{HOST, violation};
 use crate::schedule::{Body, DrawSet, LandingDraws, Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 
-/// The world's node name: the host a verdict names.
-const HOST: &str = "host-0";
 /// One heal-phase tick.
 const HEAL_TICK: Duration = Duration::from_secs(1);
 /// Heal ticks the liveness check may consume: the longest drawn sleep plus the longest retry
@@ -1178,10 +1177,6 @@ struct RawContext {
     port: u16,
     calls: usize,
     successes: usize,
-}
-
-fn violation(cause: String) -> Violation {
-    Violation { host: HOST.to_owned(), cause }
 }
 
 fn node() -> Result<NodeId, Violation> {
