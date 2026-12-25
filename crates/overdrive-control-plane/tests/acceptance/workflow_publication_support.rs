@@ -75,7 +75,7 @@ pub const fn kind_of(entry: &LoadedEntry) -> Option<Kind> {
 }
 
 /// What one append attempt does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum AppendFate {
     /// The entry is stored and the call returns `Ok`.
     Lands,
@@ -85,6 +85,10 @@ pub enum AppendFate {
     FailsLanded,
     /// The call returns the deterministic `Unusable` and stores nothing.
     Unusable,
+    /// The call parks in flight, storing nothing, until the `Notify` is notified; the whole entry
+    /// then lands and the call returns the retryable `Io` (as `FailsLanded`). The double never
+    /// cancels the parked call.
+    HeldUntil(Arc<Notify>),
 }
 
 /// What one `load_journal` call does.
@@ -233,6 +237,11 @@ impl JournalStore for ScriptedJournal {
             AppendFate::Unusable => Err(JournalStoreError::Unusable {
                 message: "injected: the journal store is unusable".to_string(),
             }),
+            AppendFate::HeldUntil(release) => {
+                release.notified().await;
+                self.inner.append(workflow_id, entry).await?;
+                Err(Self::injected())
+            }
         }
     }
 

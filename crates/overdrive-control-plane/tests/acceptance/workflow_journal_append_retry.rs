@@ -683,6 +683,67 @@ async fn request_shutdown_ends_a_waiting_instance_without_a_terminal_a_row_or_a_
     assert!(is_completed(&next.row(1).await.expect("published")), "and completes it");
 }
 
+/// Contract (P7, in-flight append): an append in flight when `request_shutdown` is called is not
+/// interrupted: it completes, its entry is durable, and because it ended retryably the instance
+/// reaches the retry's sleep boundary, sees the signal and ends with no `Terminal`, no row and the
+/// claim released; the journal holds exactly the in-flight entry and the append is not attempted
+/// again; the next engine over the same journal completes the instance from it. Fault stimulus:
+/// the first step append is held open, lands, and returns the retryable error; the shutdown is
+/// requested while it is held. Oracle: stored entries, append attempts, live set, row, the next
+/// engine's row.
+#[tokio::test]
+async fn an_append_in_flight_at_shutdown_completes_and_the_instance_then_ends_without_a_terminal_a_row_or_a_claim()
+ {
+    let (journal, clock, probes) = world();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let held = Arc::clone(&release);
+    journal.script_appends(move |call| {
+        if call.kind == Kind::RunResult && call.nth_of_kind == 0 {
+            AppendFate::HeldUntil(Arc::clone(&held))
+        } else {
+            AppendFate::Lands
+        }
+    });
+    let process = boot_decider(&journal, &clock, &probes);
+    let id = Process::id(1);
+    process.start(1).await;
+    settle().await;
+    assert_eq!(journal.append_attempts(&id, Kind::RunResult), 1, "the step append is in flight");
+    assert_eq!(journal.stored_count(&id, Kind::RunResult).await, 0, "and nothing of it is stored");
+
+    process.engine.request_shutdown();
+    settle().await;
+    assert!(process.live(1), "the shutdown does not interrupt the in-flight append");
+    release.notify_one();
+    process.advance(Duration::from_secs(70)).await;
+
+    assert!(!process.live(1), "the claim is released when the instance ends at the boundary");
+    process.engine.join_all().await;
+    assert_eq!(
+        journal.stored_count(&id, Kind::RunResult).await,
+        1,
+        "the in-flight entry completed and is durable"
+    );
+    assert_eq!(
+        journal.append_attempts(&id, Kind::RunResult),
+        1,
+        "the append is not attempted again once the shutdown was requested"
+    );
+    assert!(process.row(1).await.is_none(), "no row is written by a shutdown");
+    assert!(journal.terminals(&id).await.is_empty(), "no Terminal is appended by a shutdown");
+
+    let next = boot_decider(&journal, &clock, &probes);
+    next.start(1).await;
+    let released = next.advance_until(Duration::from_secs(70), || !next.live(1)).await;
+    assert!(released, "the next engine re-drives the instance from the journal");
+    assert!(is_completed(&next.row(1).await.expect("published")), "and completes it");
+    assert_eq!(
+        journal.stored_count(&id, Kind::RunResult).await,
+        1,
+        "the durable entry is replayed, not appended a second time"
+    );
+}
+
 /// Contract (P7, unaffected): a task that is not waiting in a retry is unaffected by
 /// `request_shutdown`: an instance parked on a clock sleep still completes. Oracle: row, journal.
 #[tokio::test]
