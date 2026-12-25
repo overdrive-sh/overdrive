@@ -83,7 +83,7 @@ Both trace to **J-OPS-009**. Persona Ana Moreno. Neither is `@infrastructure`.
 
 **Elevator Pitch:**
 - **Before:** Ana deletes `pay-api` (Route `pay.example.test` stays declared) and deploys `docs-site`, which is allocated `pay-api`'s freed VIP `10.96.0.2` and also listens on `8443`; `curl https://pay.example.test/` now returns `docs-site`'s pages, and the gateway reports a valid mTLS upstream.
-- **After:** Ana runs the same `curl https://pay.example.test/` and sees a refusal (an empty `502 Bad Gateway` from the gateway); `docs-site`'s own log shows no HTTP request and no handshake octet.
+- **After:** Ana runs the same `curl https://pay.example.test/` and sees a refusal (an empty `502 Bad Gateway` from the gateway); `docs-site`'s own log shows no HTTP request and no handshake octet, only a connection the gateway closed.
 - **Decision enabled:** Ana decides she can delete a published Service without first withdrawing its Routes, and decides whether to redeploy `pay-api` or withdraw the dangling Route.
 
 **Problem:** Ana Moreno publishes `pay-api` at `pay.example.test` through a Route. When she retires `pay-api`, the Route stays declared by design, the gateway keeps the frontend it resolved, and the Service VIP allocator hands the freed VIP to the next Service. The gateway then sends `pay.example.test` traffic to whichever backend the dataplane selects for that VIP and port and authenticates *that* backend, so a different application answers a hostname declared for `pay-api`.
@@ -304,6 +304,7 @@ DESIGN surfaces any material choice below to the user; these are not decided her
 | L2 | A dangling Route is withdrawn only by `DELETE /v1/routes/:id`; no CLI verb. | workload-deletion R3 | [#355](https://github.com/overdrive-sh/overdrive/issues/355) (open: CLI verbs for gateway status and Route withdrawal) |
 | L3 | The gateway refusal is not visible in `GET /v1/gateway/status` or a per-Route status. | Q2, ADR-0227 | None: a property of the chosen mechanism (the status excludes reachability by decision), not something withheld from the feature |
 | L4 | East-west intended-peer pinning for workload-to-workload mTLS. | J-SEC-003 text, `jobs.yaml` | [#242](https://github.com/overdrive-sh/overdrive/issues/242) (open: intended-peer SVID pinning for transparent mTLS); out of scope |
+| L5 | The 60 s refusal-event interval is a constant without a knob. | ADR-0410, DESIGN user ruling 3 | None: a property of the mechanism, not something the feature withholds |
 | L6 | One Route per node bounds this feature to a single Route's hostname. | ADR-0221 (a second Route returns 409) | [#352](https://github.com/overdrive-sh/overdrive/issues/352) (open: public ingress gateway serving several Routes and hostnames on one listener) |
 | L7 | Name reuse: whoever re-registers a deleted workload id receives the Route's traffic and is correctly authenticated. This is the single-operator model's intended behaviour. | ADR-0408 (DDD-1, DDD-2) | None new. Operator authorization and tenancy that would bound it are related to #81 (operator certificate init, create and revoke) and #269 (multi-tenancy primitives). |
 
@@ -336,7 +337,7 @@ Downstream obligations (not limitations): at finalize, the "Known gap" row at `d
 | Outcome KPIs | PASS (K1, K2) | PASS (K3) |
 | `job_id` (J-OPS-009) and Elevator Pitch | PASS | PASS |
 
-**DoR status: PASSED for US-GUIP-1 and US-GUIP-2.** Q1-Q3 are ruled (see User rulings). The per-wave peer review was not run (no review agent dispatched in this run); the consolidated review fires at the end of DISTILL.
+**DoR status: PASSED for US-GUIP-1 and US-GUIP-2.** Q1-Q3 are ruled (see User rulings). The consolidated review at the end of DISTILL approved these sections.
 
 ## Wave: DISCUSS / [REF] Wave decisions summary
 
