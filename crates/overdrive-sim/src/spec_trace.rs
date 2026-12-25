@@ -1,8 +1,9 @@
 //! Raw effects a scenario records for Quint trace validation (ADR-0401).
 //!
-//! SCAFFOLD: true — DISTILL for `dst-seed-exploration`. Type definitions only, copied from
-//! `docs/feature/dst-seed-exploration/feature-delta.md` § "Quint trace validation" →
-//! "What the library records". The library names no Quint action and no spec path.
+//! The type tree of `docs/feature/dst-seed-exploration/feature-delta.md` § "Quint trace
+//! validation" → "What the library records". The volume and gateway worlds record these from
+//! effects observed at the owner and its driven ports and from the owners' pinned accessors; the
+//! library names no Quint action and no spec path.
 
 /// Some only when every row of the schedule has a spec action and every guard held at apply.
 #[derive(Debug, Clone, PartialEq, Eq)]

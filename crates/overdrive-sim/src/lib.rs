@@ -23,7 +23,7 @@ pub mod invariants;
 mod schedule;
 mod seed;
 pub mod shrink;
-mod spec_trace;
+pub mod spec_trace;
 mod trace;
 
 pub use adapters::guest_network::{

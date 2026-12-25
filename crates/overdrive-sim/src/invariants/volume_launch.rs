@@ -49,7 +49,7 @@
     reason = "long owner-driving world; doc comments name pinned identifiers"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -75,13 +75,15 @@ use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_core::traits::vmm::{
     Result as VmmResult, VmControl, VmProcess, VmTermination, Vmm, VmmError, VmmProbeError,
 };
-use overdrive_core::traits::volume_backing::{ClaimState, VolumeBacking, VolumePoolProbe};
+use overdrive_core::traits::volume_backing::{
+    ClaimState, VolumeBacking, VolumeBackingError, VolumeFacts, VolumePoolProbe, VolumePresence,
+};
 use overdrive_core::vm::beacon::{BeaconConnKey, BeaconIo};
 use overdrive_core::vm::config::{
     Gid, HostArch, KERNEL_MAGIC_WINDOW, VmConfig, VmConfinement, VmmIdentity, VolumeAttachment,
     VsockPort,
 };
-use overdrive_core::volume::VolumeUnavailableCause;
+use overdrive_core::volume::{VolumeSize, VolumeUnavailableCause};
 use overdrive_reconcilers::workload_lifecycle::{
     RESTART_BACKOFF_CEILING, RESTART_BACKOFF_DURATION,
 };
@@ -109,7 +111,9 @@ use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, violation};
 use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
-use crate::{FaultClass, RootSeed};
+use crate::{
+    ClaimRead, FaultClass, LaunchClaim, RootSeed, SpecTrace, StartOutcome, VolumeEffect, VolumeStep,
+};
 
 const GUEST_SOURCE_PORT: u32 = 49_152;
 /// The owner tick period: the world's response to a driver advance, once per elapsed period.
@@ -372,6 +376,8 @@ const DECLARED: [FaultClass; 2] = [FaultClass::VmmFault, FaultClass::VolumeBacki
 const FAULT_ROWS_MAX: usize = 6;
 /// The op of the one-shot create failure row.
 const CREATE_FAILURE_OP: &str = "fault-vmm-create-failure";
+/// The op of the launch placed while an earlier launch is pending or its VMM is alive.
+const ATTACK_OP: &str = "attack-concurrent-launch";
 /// The create failures a no-drain plan arms at most: the successor launch has one inject slot, so
 /// a second failure before it would overwrite the first.
 const NO_DRAIN_CREATE_FAILURES_MAX: usize = 1;
@@ -728,6 +734,112 @@ fn check_no_drain_liveness(seen: &Observed, successor_finished: bool) -> Result<
 // The world
 // ---------------------------------------------------------------------------
 
+/// The 1-based allocation ordinal of the spec trace for the 0-based launch `index`.
+const fn spec_ordinal(index: u32) -> u32 {
+    index + 1
+}
+
+/// The raw effects the world observed at the owner and its driven ports, in observation order,
+/// shared by the ports that observe them (ADR-0401). The world's own steps are closed over it.
+#[derive(Debug, Default)]
+struct EffectLog {
+    /// Effects of the step in progress.
+    effects: Vec<VolumeEffect>,
+    /// An observation with no spec effect: the trace leaves validation.
+    unmapped: bool,
+    /// The allocation ordinal whose `start` holds the launch lane; 0 before any.
+    current: u32,
+    /// The `ensure` in flight was seen parked after its create, which is already recorded.
+    created_logged: bool,
+    /// The last claim each allocation's launch read, so a poll that finds the same claim is one
+    /// observation.
+    last_claim: BTreeMap<u32, LaunchClaim>,
+}
+
+type SharedLog = Arc<Mutex<EffectLog>>;
+
+impl EffectLog {
+    /// A `VmDriver::start` returned. An outcome with no spec action (the VMM refused the create,
+    /// or any other failure) takes the trace out of validation.
+    fn returned(&mut self, alloc: u32, outcome: Outcome) {
+        let outcome = match outcome {
+            Outcome::Ok => StartOutcome::Ok,
+            Outcome::HeldVolume => StartOutcome::HeldVolume,
+            Outcome::VolumeUnavailable => StartOutcome::VolumeUnavailable,
+            Outcome::CommandFailed => StartOutcome::CommandFailed,
+            Outcome::CreateFailed | Outcome::Other => {
+                self.unmapped = true;
+                return;
+            }
+        };
+        self.effects.push(VolumeEffect::StartReturned { alloc, outcome });
+    }
+}
+
+/// The pool as the driver sees it: the probe's backing underneath, recording the calls the launch
+/// makes (`ensure`'s create and activate, each claim read it makes) in the order it made them.
+struct RecordingBacking {
+    inner: Arc<dyn VolumeBacking>,
+    /// The holders' liveness: the `Vmm` double's view of the claim.
+    vmm: SimVmm,
+    pool: SimVolumeBacking,
+    log: SharedLog,
+}
+
+#[async_trait]
+impl VolumeFacts for RecordingBacking {
+    async fn presence(&self, workload: &WorkloadId) -> Result<VolumePresence, VolumeBackingError> {
+        self.inner.presence(workload).await
+    }
+}
+
+#[async_trait]
+impl VolumeBacking for RecordingBacking {
+    async fn ensure(
+        &self,
+        workload: &WorkloadId,
+        size: VolumeSize,
+    ) -> Result<PathBuf, VolumeBackingError> {
+        let before = self.pool.volumes_created();
+        self.log.lock().created_logged = false;
+        let result = self.inner.ensure(workload, size).await;
+        let created = self.pool.volumes_created() > before;
+        let mut log = self.log.lock();
+        let alloc = log.current;
+        let create_pending = !log.created_logged;
+        if result.is_ok() || created {
+            if create_pending {
+                log.effects.push(VolumeEffect::EnsureCreated { alloc });
+            }
+            if result.is_ok() {
+                log.effects.push(VolumeEffect::EnsureActivated { alloc });
+            }
+        }
+        drop(log);
+        result
+    }
+
+    async fn claim_state(&self, workload: &WorkloadId) -> Result<ClaimState, VolumeBackingError> {
+        let state = self.inner.claim_state(workload).await?;
+        let claim = match state {
+            ClaimState::Free => LaunchClaim::Free,
+            ClaimState::Held if self.vmm.live_pids().is_empty() => LaunchClaim::HeldDead,
+            ClaimState::Held => LaunchClaim::HeldLive,
+        };
+        let mut log = self.log.lock();
+        let alloc = log.current;
+        if log.last_claim.insert(alloc, claim) != Some(claim) {
+            log.effects.push(VolumeEffect::ClaimObserved { alloc, claim });
+        }
+        drop(log);
+        Ok(state)
+    }
+
+    async fn reclaim(&self, workload: &WorkloadId) -> Result<(), VolumeBackingError> {
+        self.inner.reclaim(workload).await
+    }
+}
+
 /// An effect the recording `Vmm` double saw, in the order it saw them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Seen {
@@ -757,6 +869,7 @@ struct RecordingVmm {
     creates: Mutex<Vec<Option<VolumeAttachment>>>,
     events: Mutex<Vec<Seen>>,
     refused_while_held: AtomicUsize,
+    log: SharedLog,
 }
 
 const fn alloc_ordinal(cid: GuestCid) -> u32 {
@@ -789,6 +902,10 @@ impl Vmm for RecordingVmm {
                         if self.inner.live_pids().is_empty() { "held-dead" } else { "held-live" };
                     self.events.lock().push(Seen::Claim { alloc, claim });
                     self.events.lock().push(Seen::Refused { alloc });
+                    self.log
+                        .lock()
+                        .effects
+                        .push(VolumeEffect::VmmCreateRefused { alloc: spec_ordinal(alloc) });
                     self.refused_while_held.fetch_add(1, Ordering::SeqCst);
                     return Err(VmmError::Create {
                         detail: "the volume's exclusive claim is held (EBUSY)".to_owned(),
@@ -796,6 +913,10 @@ impl Vmm for RecordingVmm {
                 }
                 Err(error) => {
                     self.events.lock().push(Seen::Refused { alloc });
+                    self.log
+                        .lock()
+                        .effects
+                        .push(VolumeEffect::VmmCreateRefused { alloc: spec_ordinal(alloc) });
                     return Err(VmmError::Create { detail: format!("no device node: {error}") });
                 }
             }
@@ -803,7 +924,15 @@ impl Vmm for RecordingVmm {
         let created = self.inner.create(config, cid).await;
         if created.is_ok() {
             self.events.lock().push(Seen::Accepted { alloc });
+            self.log
+                .lock()
+                .effects
+                .push(VolumeEffect::VmmCreateAccepted { alloc: spec_ordinal(alloc) });
         } else {
+            self.log
+                .lock()
+                .effects
+                .push(VolumeEffect::VmmCreateRefused { alloc: spec_ordinal(alloc) });
             // A create that fails leaves no process behind, so the claim it took is closed with
             // it (a failed spawn closes the device's file descriptor).
             if holds_claim {
@@ -923,6 +1052,13 @@ pub(crate) struct VolumeWorld<R> {
     /// The most VMM processes alive at once at any point the world sampled: every owner tick and
     /// row response, and before any row that ends a process.
     peak_alive: usize,
+    /// The effects the ports and the world observed in the step in progress.
+    log: SharedLog,
+    /// The closed steps of the run: each with an effect, and the claim read at its end.
+    steps: Vec<VolumeStep>,
+    /// A launch began while an earlier launch was in flight or its VMM was alive: the spec's
+    /// `WlStart` guard did not hold, so the trace leaves validation (never a Quint rejection).
+    guard_violated: bool,
 }
 
 impl<R: VolumeRows> VolumeWorld<R> {
@@ -945,6 +1081,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
         let clock = SimClock::new();
         let vmm = SimVmm::new(Arc::new(clock.clone()));
         let pool = SimVolumeBacking::with_capacity(volume_size_gib(1024));
+        let log: SharedLog = Arc::new(Mutex::new(EffectLog::default()));
         let recorder = Arc::new(RecordingVmm {
             inner: vmm.clone(),
             pool: pool.clone(),
@@ -952,10 +1089,11 @@ impl<R: VolumeRows> VolumeWorld<R> {
             creates: Mutex::new(Vec::new()),
             events: Mutex::new(Vec::new()),
             refused_while_held: AtomicUsize::new(0),
+            log: Arc::clone(&log),
         });
         let io = Arc::new(SimBeaconIo::stepped(vmm.clone()));
         let driver = Self::build_driver(&root, &recorder, &io, &clock, &pool).await?;
-        Ok(Self {
+        let mut world = Self {
             scenario: PhantomData,
             kind,
             _tmp: tmp,
@@ -990,7 +1128,13 @@ impl<R: VolumeRows> VolumeWorld<R> {
             elapsed: Duration::ZERO,
             restarts: Vec::new(),
             peak_alive: 0,
-        })
+            log,
+            steps: Vec::new(),
+            guard_violated: false,
+        };
+        world.log.lock().effects.push(VolumeEffect::Declared);
+        world.close_step().await.map_err(|violation| violation.cause)?;
+        Ok(world)
     }
 
     async fn build_driver(
@@ -1004,7 +1148,15 @@ impl<R: VolumeRows> VolumeWorld<R> {
         let volumes = SimVolumePoolProbe::composed(pool.clone())
             .probe()
             .await
-            .map_err(|e| format!("the sim pool probe composes: {e}"))?;
+            .map_err(|e| format!("the sim pool probe composes: {e}"))?
+            .map(|inner| {
+                Arc::new(RecordingBacking {
+                    inner,
+                    vmm: recorder.inner.clone(),
+                    pool: pool.clone(),
+                    log: Arc::clone(&recorder.log),
+                }) as Arc<dyn VolumeBacking>
+            });
         let intake = BeaconIntake::bind(
             Arc::clone(io) as Arc<dyn BeaconIo>,
             VsockListenPort::KernelAssigned,
@@ -1113,11 +1265,28 @@ impl<R: VolumeRows> VolumeWorld<R> {
         self.next += 1;
         let token = self.token().map_err(violation)?;
         let spec = self.spec(index, token).map_err(violation)?;
+        // The spec's `WlStart` guard: no allocation is non-terminal when a launch begins.
+        let in_flight = self
+            .pending
+            .iter()
+            .any(|launch| launch.start.as_ref().is_some_and(|start| !start.is_finished()));
+        if in_flight || !self.vmm.live_pids().is_empty() {
+            self.guard_violated = true;
+        }
+        let alloc = spec_ordinal(index);
+        self.log.lock().effects.push(VolumeEffect::LaunchBegun { alloc });
         let driver = self.driver.clone();
         let lane = Arc::clone(&self.lane);
+        let log = Arc::clone(&self.log);
         let start = tokio::spawn(async move {
             let _lane = lane.lock_owned().await;
-            driver.start(&spec, &crate::adapters::SimLaunchSupersession::new()).await.map(|_| ())
+            log.lock().current = alloc;
+            let result = driver
+                .start(&spec, &crate::adapters::SimLaunchSupersession::new())
+                .await
+                .map(|_| ());
+            log.lock().returned(alloc, Outcome::of(&result));
+            result
         });
         self.pending.push(Launch { index, token, start: Some(start), outcome: None, attempt });
         if self.kind == Kind::NoDrain {
@@ -1151,6 +1320,30 @@ impl<R: VolumeRows> VolumeWorld<R> {
     /// the driver is rebuilt over the same node (the same VMM processes, the same pool) and probes
     /// the pool again.
     async fn control_plane_restart(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.log.lock().effects.push(VolumeEffect::ControlPlaneRestarted);
+        self.reclaim_orphans();
+        self.rebuild_after_restart(trace).await
+    }
+
+    /// The restart's boot reclamation: a VMM that outlived the control plane that launched it is
+    /// ended (its claim lingers until a drain, as a killed VMM's does).
+    fn reclaim_orphans(&mut self) {
+        for pid in self.vmm.live_pids() {
+            let Some(index) = self.alloc_of(pid) else {
+                self.log.lock().unmapped = true;
+                continue;
+            };
+            self.vmm.exit_process(pid, Some(9), None);
+            self.dead_claim = true;
+            self.log
+                .lock()
+                .effects
+                .push(VolumeEffect::OrphanReclaimed { alloc: spec_ordinal(index) });
+        }
+    }
+
+    /// End every in-flight launch and rebuild the driver over the same node.
+    async fn rebuild_after_restart(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         let mut ended = 0_usize;
         for launch in &mut self.pending {
             if let Some(start) = launch.start.take() {
@@ -1189,6 +1382,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
         settle().await;
         self.io.release_accept();
         settle().await;
+        self.log.lock().effects.push(VolumeEffect::GuestReady { alloc: spec_ordinal(index) });
         if self.io.release_read(key) {
             settle().await;
         }
@@ -1200,6 +1394,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
     async fn respond(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         self.restart_failed_creates(trace)?;
         settle().await;
+        self.record_parked_create();
         let attached: Vec<(u32, LaunchToken, u32)> = self
             .pending
             .iter()
@@ -1214,6 +1409,37 @@ impl<R: VolumeRows> VolumeWorld<R> {
         settle().await;
         self.sample_alive();
         self.report(trace).await;
+        Ok(())
+    }
+
+    /// An `ensure` parked after its create has made its create call: that call is an effect now,
+    /// and the call's own return then records only the activation.
+    fn record_parked_create(&self) {
+        if !self.pool.ensure_parked(&self.workload) {
+            return;
+        }
+        let mut log = self.log.lock();
+        if !log.created_logged {
+            let alloc = log.current;
+            log.effects.push(VolumeEffect::EnsureCreated { alloc });
+            log.created_logged = true;
+        }
+    }
+
+    /// Close the step in progress: with any effect observed, record it with the claim read at its
+    /// end through the pool's `claim_state`; a step with no effect (time passing) is not recorded.
+    async fn close_step(&mut self) -> Result<(), Violation> {
+        let effects = std::mem::take(&mut self.log.lock().effects);
+        if effects.is_empty() {
+            return Ok(());
+        }
+        let claim = match self.pool.claim_state(&self.workload).await {
+            Ok(ClaimState::Free) => ClaimRead::Free,
+            Ok(_) => ClaimRead::Held,
+            Err(VolumeBackingError::NotFound { .. }) => ClaimRead::NotFound,
+            Err(error) => return Err(violation(format!("claim state read: {error}"))),
+        };
+        self.steps.push(VolumeStep { effects, claim });
         Ok(())
     }
 
@@ -1347,6 +1573,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
         self.pool.drain(&self.workload);
         self.dead_claim = false;
         if held {
+            self.log.lock().effects.push(VolumeEffect::ClaimDrained);
             trace.scenario("claim-drained", "claim=held->free");
         }
     }
@@ -1358,9 +1585,18 @@ impl<R: VolumeRows> VolumeWorld<R> {
             usize::try_from(slot).ok().and_then(|slot| live.get(slot % live.len().max(1)).copied());
         match victim {
             Some(pid) => {
-                let alloc = self.alloc_of(pid).map_or_else(|| "-".to_owned(), |a| a.to_string());
+                let index = self.alloc_of(pid);
+                let alloc = index.map_or_else(|| "-".to_owned(), |a| a.to_string());
                 self.vmm.exit_process(pid, Some(9), None);
                 self.dead_claim = true;
+                match index {
+                    Some(index) => self
+                        .log
+                        .lock()
+                        .effects
+                        .push(VolumeEffect::VmmKilled { alloc: spec_ordinal(index) }),
+                    None => self.log.lock().unmapped = true,
+                }
                 trace.scenario("vmm-killed", format!("alloc={alloc}"));
             }
             None => trace.scenario("vmm-kill-skipped", "no live VMM"),
@@ -1374,8 +1610,9 @@ impl<R: VolumeRows> VolumeWorld<R> {
         self.pool.node_reboot();
         self.dead_claim = false;
         trace.scenario("node-rebooted", format!("vmms-ended={ended}"));
+        self.log.lock().effects.push(VolumeEffect::NodeRebooted);
         // A reboot takes the control plane with it.
-        self.control_plane_restart(trace).await
+        self.rebuild_after_restart(trace).await
     }
 
     fn pause_ensure_after_create(&self) {
@@ -1444,7 +1681,7 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         if backing || self.kind == Kind::NoDrain {
             self.drain(trace).await;
         }
-        Ok(())
+        self.close_step().await
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -1457,7 +1694,7 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
                 self.respond(trace).await?;
             }
         }
-        Ok(())
+        self.close_step().await
     }
 
     async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
@@ -1465,7 +1702,8 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         // before it count.
         self.sample_alive();
         row.apply(self, trace).await?;
-        self.respond(trace).await
+        self.respond(trace).await?;
+        self.close_step().await
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
@@ -1490,6 +1728,14 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
                 check_successor_attached(attached).map_err(|cause| violation(cause.to_owned()))
             }
         }
+    }
+
+    /// Some when no row is an attack or a create failure (the spec has no action for either) and
+    /// every launch began on the spec's guard.
+    fn spec_trace(&self, rows: &[R]) -> Option<SpecTrace> {
+        let on_spec = rows.iter().all(|row| !matches!(row.op(), ATTACK_OP | CREATE_FAILURE_OP));
+        let observed = !self.guard_violated && !self.log.lock().unmapped;
+        (on_spec && observed).then(|| SpecTrace::NodeVolume(self.steps.clone()))
     }
 
     async fn final_state(&mut self) -> String {

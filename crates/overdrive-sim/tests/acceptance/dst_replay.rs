@@ -271,9 +271,6 @@ fn is_off_spec_row(row: &toml::Value) -> bool {
 /// of the replay against the rows of the schedule, over 64 seeds per scenario.
 /// `CONTRACT_SHAPE`: pure-function (the decision is a function of the rows and apply-time guards).
 #[test]
-#[should_panic(
-    expected = "spec_trace must be None exactly when an attack or unmapped fault row is planned"
-)]
 fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
     let dir = scratch();
     for name in SPEC_SCENARIOS {
@@ -302,7 +299,6 @@ fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
 /// a pure function of the rows, not a stored flag). Oracle: `spec_trace` before and after, on the
 /// first seed of each volume scenario that plans an off-spec row. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "without its off-spec rows the schedule is validated again")]
 fn a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again() {
     let dir = scratch();
     for name in ["volume-single-writer", "volume-data-survives-restart"] {
@@ -345,7 +341,6 @@ proptest! {
     /// replay (owner effects and `application_status()` reads), for any seed.
     /// CONTRACT_SHAPE: pure-function (the plan is a function of the seed).
     #[test]
-    #[should_panic(expected = "a fresh gateway plan must yield a gateway spec trace")]
     fn the_gateway_planner_stays_within_the_specs_route_generation_and_connection_bounds(
         seed in any::<u64>(),
     ) {
@@ -397,7 +392,6 @@ proptest! {
     /// `SpecTrace` of the replay, for any seed, over the three volume scenarios.
     /// CONTRACT_SHAPE: pure-function.
     #[test]
-    #[should_panic(expected = "a fresh on-spec plan lost its spec trace")]
     fn the_volume_planners_respect_the_specs_launch_and_reclaim_guards(
         seed in any::<u64>(),
         index in 1..SPEC_SCENARIOS.len(),
@@ -476,7 +470,6 @@ fn volume_steps_of(dir: &Path, seed: u64, name: &str) -> Option<Vec<VolumeStep>>
 /// (`ApplicationStatusRead`), at every step of every fresh plan. Oracle: the status read of each
 /// recorded step, for any seed. `CONTRACT_SHAPE`: pure-function (the plan is a function of the seed).
 #[test]
-#[should_panic(expected = "a fresh gateway plan must yield a gateway spec trace")]
 fn the_gateway_status_read_lists_draining_generations_ascending_at_every_step() {
     let dir = scratch();
     let mut draining_seen = 0_usize;
@@ -506,7 +499,6 @@ fn the_gateway_status_read_lists_draining_generations_ascending_at_every_step() 
 /// planned restarts and reboots. Oracle: the effect order of the recorded steps, over 64 seeds
 /// per volume scenario. `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "a fresh on-spec plan lost its spec trace")]
 fn the_volume_effects_follow_what_each_launch_actually_did() {
     let dir = scratch();
     let mut restarts_seen = 0_usize;
@@ -565,7 +557,6 @@ fn the_volume_effects_follow_what_each_launch_actually_did() {
 /// 64 seeds per volume scenario, with both a held and a free expectation exercised.
 /// `CONTRACT_SHAPE`: pure-function.
 #[test]
-#[should_panic(expected = "a fresh on-spec plan lost its spec trace")]
 fn the_step_claim_read_agrees_with_what_the_launch_observed_of_the_claim() {
     let dir = scratch();
     let (mut held_checked, mut free_checked) = (0_usize, 0_usize);

@@ -591,6 +591,12 @@ pub(crate) trait TimelineWorld: Send {
     fn liveness(&mut self) -> impl Future<Output = Result<(), Violation>> + Send;
     /// The world's final state, rendered with ordered collections from owner-observed values.
     fn final_state(&mut self) -> impl Future<Output = String> + Send;
+    /// The raw effects of a run that passed, for Quint trace validation (ADR-0401): `Some` only
+    /// when every row of `rows` has a spec action and every guard held at apply. A pure function
+    /// of the rows and what the world observed; a world with no spec records none.
+    fn spec_trace(&self, _rows: &[Self::Row]) -> Option<crate::SpecTrace> {
+        None
+    }
 }
 
 /// A scenario on the timeline driver: it plans from a seed and executes a plan on its own world.
@@ -646,6 +652,7 @@ pub(crate) async fn drive<W: TimelineWorld>(
     let state = world.final_state().await;
     trace.scenario("final-state", state);
 
+    let spec_trace = if outcome.is_ok() { world.spec_trace(rows) } else { None };
     let (status, tick, host, cause) = match outcome {
         Ok(ticks) => (InvariantStatus::Pass, ticks, W::HOST.to_owned(), None),
         Err(Stopped { tick, violation }) => {
@@ -660,7 +667,7 @@ pub(crate) async fn drive<W: TimelineWorld>(
         cause,
         trace_digest: full_digest(&trace.events),
         semantic_digest: semantic_digest(&trace.events),
-        spec_trace: None,
+        spec_trace,
     };
     Execution { result, events: trace.events }
 }

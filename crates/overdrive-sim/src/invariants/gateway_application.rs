@@ -88,8 +88,9 @@ use overdrive_core::eval_broker::{Evaluation, EvaluationBroker};
 use overdrive_core::gateway_identity::{GatewayIdentityDesired, GatewayIdentityEpoch};
 use overdrive_core::id::{ContentHash, NodeId, ServiceVip, WorkloadId};
 use overdrive_core::public_ingress::{
-    GatewayListenerStatus, PublicCertifiedKeyId, PublicHostname, PublicRouteInput, Route,
-    RouteGeneration, RouteId, ServiceListenerReferenceInput,
+    GatewayApplicationGenerationStatus, GatewayApplicationUnavailableCause,
+    GatewayConnectPathStatus, GatewayListenerStatus, PublicCertifiedKeyId, PublicHostname,
+    PublicRouteInput, Route, RouteGeneration, RouteId, ServiceListenerReferenceInput,
 };
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
@@ -132,7 +133,7 @@ use crate::harness::{
 use crate::invariants::Invariant;
 use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
-use crate::{FaultClass, RootSeed};
+use crate::{ApplicationStatusRead, FaultClass, GatewayEffect, GatewayStep, RootSeed, SpecTrace};
 
 const HOST: &str = "gateway-node";
 /// The domain a plan's drawn public hostname sits under.
@@ -170,7 +171,7 @@ const RETAIN_SPAN_MS: std::ops::RangeInclusive<u64> = 500..=5_000;
 /// Shutdown graces, whole milliseconds.
 const SHUTDOWN_GRACE_MS: std::ops::RangeInclusive<u64> = 1_000..=30_000;
 /// Generations of the Route a lifecycle plan applies.
-const LIFECYCLE_APPLIES: std::ops::RangeInclusive<usize> = 2..=5;
+const LIFECYCLE_APPLIES: std::ops::RangeInclusive<usize> = 2..=3;
 /// Generations of the Route a shutdown plan applies.
 const SHUTDOWN_APPLIES: std::ops::RangeInclusive<usize> = 1..=3;
 
@@ -1470,6 +1471,17 @@ async fn persist_api_service(
     )]))))
 }
 
+/// One read of `GatewayStatusReads::application_status()`, the application generations by the id
+/// the owner reports.
+#[derive(Debug, Default)]
+struct ApplicationRead {
+    staged: Option<u64>,
+    current: Option<u64>,
+    draining: Vec<u64>,
+    /// The owner reports the connect path unproven: a failed gate.
+    probe_refused: bool,
+}
+
 /// An armed failure on the path of a retained connection, in the order the connection meets them
 /// (`serve_connection` accepts the public leg, then the connector opens the upstream, takes its
 /// receipt, resolves the selected identity and arms the upstream leg).
@@ -1580,6 +1592,8 @@ impl Answer {
 struct Retained {
     client: TcpStream,
     generation: u32,
+    /// The application generation id the connection's lease retains, as the owner reports it.
+    application: u64,
     close_at_ns: u64,
     closed: bool,
 }
@@ -1623,6 +1637,18 @@ pub(crate) struct GatewayWorld<R> {
     /// While another workload holds the Service's address: the number of upstream legs the relay
     /// had minted when it took it. No leg may be minted while it holds the address.
     other_workload_since_legs: Option<usize>,
+    /// The effects observed in the step in progress (ADR-0401).
+    effects: Vec<GatewayEffect>,
+    /// The closed steps of the run: each with an effect, and the status read at its end.
+    steps: Vec<GatewayStep>,
+    /// Application generation ids in the order the owner's status first showed them, with the
+    /// failed candidates that never showed: the spec's `stage` ordinal.
+    ordinals: BTreeMap<u64, u32>,
+    staged_count: u32,
+    /// Connect probe failures armed and not yet seen to act.
+    armed_probe_failures: u32,
+    /// The final shutdown began: the spec has no action for it, so the trace stops there.
+    recording: bool,
 }
 
 fn violation(cause: String) -> Violation {
@@ -1715,7 +1741,88 @@ impl<R: GatewayRows> GatewayWorld<R> {
             report: None,
             armed: Armed::default(),
             other_workload_since_legs: None,
+            effects: Vec::new(),
+            steps: Vec::new(),
+            ordinals: BTreeMap::new(),
+            staged_count: 0,
+            armed_probe_failures: 0,
+            recording: true,
         })
+    }
+
+    /// Record an effect the owner or its ports produced in the step in progress.
+    fn record(&mut self, effect: GatewayEffect) {
+        if self.recording {
+            self.effects.push(effect);
+        }
+    }
+
+    /// The spec's ordinal of an application generation: its position by first appearance.
+    fn ordinal_of_id(&mut self, id: u64) -> u32 {
+        if let Some(ordinal) = self.ordinals.get(&id) {
+            return *ordinal;
+        }
+        self.staged_count += 1;
+        self.ordinals.insert(id, self.staged_count);
+        self.staged_count
+    }
+
+    /// Read `GatewayStatusReads::application_status()` as the owner reports it. A generation the
+    /// read shows for the first time takes the next ordinal.
+    async fn read_application(&mut self) -> Result<ApplicationRead, Violation> {
+        let row = self
+            .status
+            .application_status()
+            .await
+            .map_err(|error| violation(format!("application status read: {error}")))?;
+        let Some(row) = row else {
+            return Ok(ApplicationRead::default());
+        };
+        let id = |generation: &GatewayApplicationGenerationStatus| {
+            let bytes = generation.application_generation.as_bytes();
+            let mut head = [0_u8; 8];
+            head.copy_from_slice(&bytes[..8]);
+            u64::from_be_bytes(head)
+        };
+        let staged = row.staged.as_ref().map(id);
+        let current = row.current.as_ref().map(id);
+        let mut draining: Vec<u64> = row.draining.iter().map(id).collect();
+        draining.sort_unstable();
+        for shown in staged.into_iter().chain(current).chain(draining.iter().copied()) {
+            self.ordinal_of_id(shown);
+        }
+        Ok(ApplicationRead {
+            staged,
+            current,
+            draining,
+            probe_refused: row.unavailable
+                == Some(GatewayApplicationUnavailableCause::ConnectPathUnavailable)
+                || (row.current.is_some()
+                    && row.connect_path == GatewayConnectPathStatus::Unavailable),
+        })
+    }
+
+    /// Close the step in progress: with any effect observed, record it with the application
+    /// status read at its end; a step with no effect is not recorded.
+    async fn close_step(&mut self) -> Result<(), Violation> {
+        if !self.recording || (self.effects.is_empty() && self.armed_probe_failures == 0) {
+            return Ok(());
+        }
+        let read = self.read_application().await?;
+        if self.armed_probe_failures > 0 && read.probe_refused {
+            self.armed_probe_failures -= 1;
+            self.staged_count += 1;
+            self.effects.push(GatewayEffect::ProbeFailed { token: self.staged_count });
+        }
+        let effects = std::mem::take(&mut self.effects);
+        if effects.is_empty() {
+            return Ok(());
+        }
+        self.steps.push(GatewayStep {
+            effects,
+            status: ApplicationStatusRead { current: read.current, draining: read.draining },
+        });
+        Ok(())
     }
 
     fn live_counts(&self) -> (Option<u32>, Option<u32>) {
@@ -1864,6 +1971,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
             .apply(route)
             .await
             .map_err(|error| violation(format!("apply Route g{ordinal}: {error}")))?;
+        self.record(GatewayEffect::RouteDeclared);
         trace.scenario("apply", format!("route={route_id} path={path} generation=g{ordinal}"));
         self.observe("apply-route", trace).await
     }
@@ -1877,6 +1985,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
             .withdraw(id)
             .await
             .map_err(|error| violation(format!("withdraw Route: {error}")))?;
+        self.record(GatewayEffect::RouteWithdrawn);
         self.observe("withdraw-route", trace).await
     }
 
@@ -1905,6 +2014,9 @@ impl<R: GatewayRows> GatewayWorld<R> {
             return self.observe("retain-connection", trace).await;
         };
         let path = self.ledger.paths.get(&current).cloned().unwrap_or_default();
+        let application = self.read_application().await?.current.ok_or_else(|| {
+            violation("a Current generation the status read does not show".to_owned())
+        })?;
         let span = Duration::from_millis(span_ms);
         let first = self.ports.relay.leg_transcripts().len();
         // The scripts a connection that meets an armed failure never reaches are not queued: the
@@ -1961,9 +2073,11 @@ impl<R: GatewayRows> GatewayWorld<R> {
             drop(client);
             trace.scenario("connection", "refused at the handshake");
         } else {
+            self.record(GatewayEffect::ConnectionOpened);
             self.retained.push(Retained {
                 client,
                 generation: current,
+                application,
                 close_at_ns: self.now_ns.saturating_add(nanos(span)),
                 closed: false,
             });
@@ -2038,11 +2152,16 @@ impl<R: GatewayRows> GatewayWorld<R> {
     /// shutdown that completed.
     async fn owner_tick(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         let now = self.now_ns;
+        let mut closed = Vec::new();
         for retained in &mut self.retained {
             if !retained.closed && retained.close_at_ns <= now {
                 retained.closed = true;
+                closed.push(retained.application);
                 trace.scenario("connection", format!("closed on g{}", retained.generation));
             }
+        }
+        for generation in closed {
+            self.record(GatewayEffect::ConnectionClosed { generation });
         }
         if !self.shutdown.as_ref().is_some_and(|flight| flight.task.is_finished()) {
             return Ok(());
@@ -2063,8 +2182,15 @@ impl<R: GatewayRows> GatewayWorld<R> {
         if flight.sweep_armed {
             self.armed.swept();
         }
+        let mut closed = Vec::new();
         for retained in &mut self.retained {
+            if !retained.closed {
+                closed.push(retained.application);
+            }
             retained.closed = true;
+        }
+        for generation in closed {
+            self.record(GatewayEffect::ConnectionClosed { generation });
         }
         drain_clients(&mut self.retained);
         match flight.purpose {
@@ -2091,6 +2217,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
         self.status = status;
         self.handle = Some(handle);
         self.ledger.restarted();
+        self.record(GatewayEffect::GatewayRestarted);
         self.observe("owner-restarted", trace).await
     }
 
@@ -2129,9 +2256,9 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
     /// that clear when they act.
     async fn heal(&mut self, remaining: &[FaultClass], trace: &mut Trace) -> Result<(), Violation> {
         if remaining.contains(&FaultClass::GatewayFault) {
-            self.release_hold(trace);
+            self.release_hold(trace).await?;
         }
-        Ok(())
+        self.close_step().await
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
@@ -2144,11 +2271,18 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
                 self.owner_tick(trace).await?;
             }
         }
-        Ok(())
+        self.close_step().await
     }
 
     async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
-        row.apply(self, trace).await
+        row.apply(self, trace).await?;
+        self.close_step().await
+    }
+
+    /// Some for every run that passed: the gateway rows the spec has no action for either arm a
+    /// fault whose effect appears on a later row or end the trace (the final shutdown).
+    fn spec_trace(&self, _rows: &[R]) -> Option<SpecTrace> {
+        Some(SpecTrace::GatewayApplication(self.steps.clone()))
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
@@ -2195,13 +2329,25 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
 }
 
 impl<R: GatewayRows> GatewayWorld<R> {
-    fn release_hold(&mut self, trace: &mut Trace) {
+    async fn release_hold(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        if self.ports.hold.held_entries() > 0 {
+            // The parked gate is the staged candidate's: its probe result is delivered on release.
+            let staged = self.read_application().await?.staged;
+            let token = if let Some(id) = staged {
+                self.ordinal_of_id(id)
+            } else {
+                self.staged_count += 1;
+                self.staged_count
+            };
+            self.record(GatewayEffect::ProbeReleased { token });
+        }
         if let Ok(frontend) = frontend_for(self.ports.addresses) {
             self.ports.hold.release(frontend);
         }
         if std::mem::take(&mut self.ledger.hold_open) {
             trace.scenario("fault", "connect probe released");
         }
+        Ok(())
     }
 
     /// The `restart-owner` row: begin the shutdown the successor is composed after.
@@ -2213,6 +2359,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
 
     /// The `begin-shutdown` row: begin the final shutdown.
     async fn final_shutdown(&mut self, grace_ms: u64) -> Result<(), Violation> {
+        self.recording = false;
         self.begin_shutdown(Duration::from_millis(grace_ms), Purpose::Final)?;
         Self::settle_hops().await;
         Ok(())
@@ -2227,7 +2374,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
     }
 
     async fn release_connect_probe(&mut self, trace: &mut Trace) -> Result<(), Violation> {
-        self.release_hold(trace);
+        self.release_hold(trace).await?;
         self.observe("fault-gateway-connect-release", trace).await
     }
 
@@ -2239,6 +2386,9 @@ impl<R: GatewayRows> GatewayWorld<R> {
             .ok_or_else(|| violation(format!("unknown connect error `{error}`")))?;
         self.ports.connect.fail_next(operation, error);
         self.armed.connect(operation);
+        if operation == ConnectOperation::Probe {
+            self.armed_probe_failures += 1;
+        }
         Ok(())
     }
 
