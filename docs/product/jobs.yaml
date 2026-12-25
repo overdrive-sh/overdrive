@@ -892,7 +892,49 @@ jobs:
       anxiety: Deleting the wrong workload; a delete that stalls half way with the volume erased but the name still held, or the reverse; a redeploy attaching the old volume's data
       habit: `job stop` and `workload restart` stay non-destructive and keep the declaration, the VIP and the frontend address
 
+  - id: J-OPS-009
+    title: "Keep a public hostname pointing at the Service I declared for it, and at nothing else"
+    relates_to: [J-SEC-003, J-OPS-008]
+    situation: >
+      When I publish a Service on a public hostname through a Route, and that
+      Service later goes away or changes (deleted with its Route left declared,
+      redeployed with a new spec and a new VIP, its freed VIP handed to another
+      Service), and the gateway has already resolved the Route's Service to an
+      address,
+    motivation: >
+      I want the gateway to carry public traffic for that hostname only to the
+      Service the Route names and to refuse any other workload, whichever order
+      the teardown and the redeploys happened in,
+    outcome: >
+      so retiring or changing a Service never hands its public traffic to
+      someone else's application, and I do not have to withdraw a Route before
+      I delete the Service it names.
+    source: GH #423 (raised by the workload-deletion review, GH #211 finding recorded in docs/feature/workload-deletion/feature-delta.md "Scope limitations"); gateway-upstream-identity-pinning DISCUSS (2026-12-25), authored from the issue, the code and the workload-deletion record, not external customer research
+    served_by_phase: gateway-upstream-identity-pinning
+    status: active
+    dimensions:
+      functional: A request for a Route is carried only to a backend of the workload the Route names; any other backend is refused before a request byte reaches it
+      emotional: Confidence that a retired or changed Service cannot leak its hostname to a stranger
+      social: Sam can tell a reviewer that "gateway mTLS" means "the workload this hostname was declared for", not "any valid workload"
+    four_forces:
+      push: A deleted Service's Route stays declared, the gateway keeps the address it resolved, the allocator reuses a freed VIP at once, and gateway mTLS authenticates whichever workload now answers there
+      pull: The hostname is bound to the Service it names, independent of teardown ordering, with no new teardown step
+      anxiety: A new check that refuses a legitimate same-id redeploy, or that fails with an unexplained 502
+      habit: Routes stay declared when a Service is deleted; operators do not withdraw Routes first
+
 changelog:
+  - date: 2026-12-25
+    change: >
+      Added J-OPS-009 for gateway-upstream-identity-pinning (GH #423),
+      authored by the DISCUSS wave from the issue, the code and the
+      workload-deletion record, not external customer research. Minted rather
+      than elevated: the public-ingress-gateway feature has no job entry, and
+      the progress (a published hostname only ever reaches the Service it
+      names) and failure mode (a recycled VIP hands the hostname to another
+      workload, authenticated by gateway mTLS) differ from J-SEC-003 (east-west
+      wire encryption, intended-peer pinning explicitly out of v1) and J-OPS-008
+      (deletion, whose record names this gap as known). No existing job
+      contract changed.
   - date: 2026-12-06
     change: >
       Added J-OPS-008 for workload-deletion (GH #211), authored by the DISCUSS

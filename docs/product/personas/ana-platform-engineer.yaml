@@ -64,6 +64,7 @@ persona:
       - "Declares a VM-backed Service with HTTP or TCP probes and deploys it through the same `overdrive deploy <spec>` surface"
       - "Operator lens (GH #381): puts `ProxyCommand overdrive tunnel <service> 22` in ~/.ssh/config (working verb name; DESIGN owns it) and runs `ssh herdr-box`, `scp`, `herdr --remote`; see docs/product/journeys/tunnel-into-a-vm-service.yaml"
       - "Retirement lens (GH #211): deletes a workload she is finished with via the explicit lifecycle verb (working name `overdrive workload delete <id>`; DESIGN owns the final shape), watches `overdrive workload describe <id>` show Deleting, and sees the id, the addresses and the volume space come back; see docs/product/journeys/retire-a-workload.yaml"
+      - "Public-exposure lens (GH #423): publishes a Service on a hostname with `overdrive deploy <ROUTE_SPEC>`, retires or redeploys that Service, and checks with `curl https://<hostname>/` that the hostname never answers with another application; see docs/product/journeys/retire-a-workload.yaml step 5"
     triggers:
       - "Retirement (GH #211): Ana is done with `herdr-box` and its 40 GB volume, or with a retired Service, and `job stop` leaves the declaration, the VIP, the mesh frontend address and the volume on the node; the only cleanup today is wiping the data directory, which destroys every other workload"
       - "Nested virtualization (GH #347): Ana deploys the herdr dev box and needs programs in the guest to run VMs of their own, but the guest has no working /dev/kvm and the spec cannot ask for one"
@@ -72,6 +73,7 @@ persona:
       - "Ana sees `workload describe: Running` but `dig @<vip>` hangs, and needs to know WHY without reading kernel source"
       - "Lifecycle (GH #249): Ana stops a declared workload to roll it (new build, wedged instance, fresh `workload_addr`), re-runs `overdrive deploy <spec>`, and NOTHING comes back up — the operator-stop sentinel is sticky/overriding and the same-spec resubmit is a no-op — so she needs an explicit way to bring up a fresh instance without deleting/redeclaring the workload"
       - "VM Service (GH #257): Ana needs HTTP/TCP health to reach the guest workload and refuses to substitute host VMM status"
+      - "Public exposure (GH #423): Ana retires `pay-api`, whose Route `pay.example.test` stays declared, and deploys `docs-site`; the freed VIP is reused and she cannot tell whether the hostname now reaches `docs-site`, or why a refused request returns an empty 502"
       - "Guest outbound names (GH #382): Ana deploys a VM dev box (herdr-box.toml) whose programs call api.anthropic.com, github.com and crates.io, and every lookup fails after 5 s although outbound TCP by address works"
 
   motivations:
@@ -139,4 +141,6 @@ persona:
 
     - "Retirement lens (GH #211): after the delete finishes, `workload describe <id>` no longer knows the id, a redeploy of the same id starts as a first deploy, the VIP, mesh frontend address and volume space are free, and a delete interrupted by a `serve` restart finishes on its own"
 
-  related_jobs: [J-OPS-004, J-PLAT-004, J-OPS-003, J-OPS-005, J-OPS-006, J-OPS-007, J-OPS-008]
+    - "Public-exposure lens (GH #423): after she deletes or changes a published Service, a request to its hostname is refused and never answered by another workload, and `overdrive serve` output says which workload the gateway refused"
+
+  related_jobs: [J-OPS-004, J-PLAT-004, J-OPS-003, J-OPS-005, J-OPS-006, J-OPS-007, J-OPS-008, J-OPS-009]

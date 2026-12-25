@@ -96,3 +96,37 @@ steps:
       - "id still Deleting: refused naming the state, nothing written"
     shared_artifacts:
       - "workload id `herdr-box` (same artifact as step 1)"
+
+  # Added by gateway-upstream-identity-pinning DISCUSS (2026-12-25), GH #423.
+  # Authoritative detail: docs/feature/gateway-upstream-identity-pinning/feature-delta.md.
+  # Persona lens: public exposure. Job for this step: J-OPS-009 (the journey job stays J-OPS-008).
+  - id: 5
+    name: "Check the public hostname after the Service is gone"
+    job: J-OPS-009
+    command: "curl https://pay.example.test/"
+    summary: >
+      Ana deleted `pay-api`; its Route `pay.example.test` stays declared (step 2).
+      Another Service, `docs-site`, was deployed and was handed `pay-api`'s freed
+      VIP on the same port. The request for `pay.example.test` is refused, the
+      gateway never serves `docs-site`'s content under that hostname, and
+      `docs-site`'s workload sees no request. A second Route to `docs-site`
+      keeps serving it. With a same-id redeploy of `pay-api` the hostname is
+      served again. A refused request is an empty status-only response; whether
+      `overdrive serve` also prints one bounded event naming the Route, the
+      expected Service and the workload that was selected is an open user ruling
+      (feature-delta Q2).
+    emotional_state:
+      entry: "Uneasy: the Route is still declared and the VIP was reused."
+      exit: "Reassured: the hostname fails closed and never shows another application."
+    error_paths:
+      - "recycled VIP: another Service holds the old VIP and port, the request is refused, nothing reaches it"
+      - "Service redeployed with a changed spec and a new VIP while the gateway holds the old address: refused, not served by a stranger (it stays refused until the Route set changes; feature-delta Q3 / L1)"
+      - "no backend at all: 503 as today, unchanged"
+    shared_artifacts:
+      - "Route and its Service id (from the Route spec; the Route names the Service by workload id; the identity the gateway expects derives from it)"
+      - "Service VIP and port (from the allocator at deploy time; the gateway holds the address it resolved earlier)"
+
+changelog:
+  - date: 2026-12-25
+    feature: gateway-upstream-identity-pinning
+    change: "Added step 5, the public-hostname check after a Service is deleted or changed, tracing to J-OPS-009 (GH #423). Steps 1 to 4 unchanged."
