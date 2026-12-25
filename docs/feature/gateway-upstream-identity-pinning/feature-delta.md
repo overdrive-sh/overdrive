@@ -570,3 +570,102 @@ No issue is created by this run. L2-L4 from DISCUSS are unchanged.
 ## Wave: DESIGN / [REF] Handoff
 
 To DISTILL (acceptance-designer): interface contract C-1..C-5, gate G-1 and scenarios B1-B6, the seeded invariant, the reproduction (DISTILL's first RED against the unfixed gateway, which is the premise check; S-1 was skipped by the user). To platform-architect: no external integration is added; no contract-test annotation. Architecture enforcement: no new module boundary; `dst-lint` already scans `overdrive-gateway`. The four-reviewer round ran once; this revision answers it. The user approved the design on 2026-12-25.
+
+---
+
+# DISTILL
+
+> Status: DISTILL authored 2026-12-25 by Quinn (nw-acceptance-designer). Rust acceptance tests only (no `.feature` files: `.claude/rules/testing.md`); GIVEN/WHEN/THEN lives in the test doc comments and in this prose. Every body is authored in full; tests of unimplemented behaviour are compiled and marked `#[should_panic(expected = "<the assertion that fails today>")]`, tests that pass today are plain tests.
+
+## Wave: DISTILL / [REF] Reconciliation and premise check
+
+- **Reconciliation passed: 0 contradictions.** DISCUSS D1-D9, rulings Q1-Q3 and DESIGN DDD-1..10 agree. Two refinements, not contradictions: DISCUSS D9's candidate ("`authenticate` takes the Route's identity") became DDD-3/4 (compare in the connector before the handshake, `authenticate` unchanged); DISCUSS "no request octet" became DDD-3's stronger "no handshake octet either". Both were already recorded in DESIGN "Source corrections". The DEVOPS wave does not exist (default matrix: one native-metal host).
+- **The premise (V-1, spike S-1 skipped) is observed, not traced.** Against the unfixed gateway, through `run_server` with real VM Services on native metal (Linux 7.0.0-48, `substrate=native`), both reproductions answered the Route's hostname with the other workload's response: `left: 200  right: 502` in each arm, after the production allocator handed `docs-site` the VIP `api`'s delete freed (asserted: `GET /v1/workloads/docs-site` reports `api`'s VIP) and, in the new-VIP arm, gave the redeployed `api` a different VIP. Runs `27a64bd2376943542a398b31` (both arms), `6b23f019b076aec774fcc8fa`.
+- **A DISCUSS scenario is unreachable and is not tested.** US-GUIP-1 scenario 6 ("other Routes are unaffected by a refused Route") and boundary B3's "another Route still serves" need two Routes, but the Route set is closed at one (`route_set_cardinality_zero_one_and_many_is_closed_at_one`). Per `development.md` § "Ground the premise" a state only a test override could produce is not a feature. B3 is discharged by what is reachable: the gateway status row is equal before and after a refusal, `NoBackend` stays 503 with no event, and the Route/allocator/delete flow are the production ones in the conformance run. No issue is proposed: the cap is existing, tracked design.
+- **The 5,000-request flood of US-GUIP-2 is exercised as a 30-request burst, twice** (two intervals, 60 injected seconds apart). The contract is "one event per Route generation per 60 s whatever the rate"; 5,000 separate public connections through the relay rig prove nothing 30 do not, at 150 times the run time.
+
+## Wave: DISTILL / [REF] Scenario list
+
+Contract/invariant, production owner path, fault stimulus, outcome oracle and evidence tier per scenario (`testing.md` § "DISTILL completeness gate"). Status: **P** pending (`should_panic`, RED for the stated reason), **G** guard (passes today; must stay green). `C-n`, `G-1`, `Bn` are DESIGN's.
+
+| # | Test (crate, file) | Contract | Owner path and stimulus | Oracle | Tier | St |
+|---|---|---|---|---|---|---|
+| 1 | `a_selected_backend_of_another_workload_is_refused_before_any_handshake` (`overdrive-gateway`, `src/connector.rs` `acceptance`) | C-1.4, C-2: unequal identity -> `UpstreamNotRouteService{expected,selected}`, no handshake | `GatewayUpstreamConnector::connect` over a real loopback frontend; the dataplane double resolves the selected backend to `docs-site`, expected is `api` | error variant and fields; mTLS attempts 0; one identity lookup; intent, receipt, ledger empty; the frontend's listener received 0 octets | unit (host_pure) | P |
+| 2 | `a_refusal_caches_nothing_and_the_next_connect_is_decided_afresh` (same) | B4, C-1 "no state kept" | refused connect, then the address returns to `api`, then connect again | second connect reaches the handshake with `api`'s identity; residue empty | unit | P |
+| 3 | `the_routes_own_service_reaches_the_handshake_with_its_own_identity` (same) | C-1.5 equal -> unchanged path; B1 | connect with selected == expected | handshake attempted once with expected peer == `api`; today's `Mtls` error surfaces unchanged | unit | G |
+| 4 | `any_allocation_of_the_routes_service_is_not_refused` (same) | D5, DDD-2: backend ids 7, 8, 4000 of one workload | connect per backend id | all reach the handshake | unit | G |
+| 5 | `no_backend_is_not_a_route_service_refusal` (same) | C-1.2, Q1: `NoBackend` stays | `NoBackend` receipt while the identity double would say `docs-site` | `NoBackend`; no identity lookup; no handshake | unit | G |
+| 6 | `an_unresolvable_selected_identity_is_not_reported_as_a_route_service_refusal` (same) | B2, C-1.3 | identity lookup fails | `SelectedIdentity`; residue empty; no handshake | unit | G |
+| 7 | `a_peer_that_differs_from_the_selected_identity_keeps_the_handshake_error` (same) | C-1.5 edge: selected == expected, peer differs | scripted `PeerSpiffeMismatch` | `Mtls(PeerSpiffeMismatch)`, not the new variant | unit | G |
+| 8 | `a_recycled_service_address_answers_a_status_only_502_and_reaches_no_other_workload` (`overdrive-gateway`, `tests/integration/public_ingress_gateway_relay.rs`) | C-3, C-5, B3 | public TLS client -> exchange -> connector over the production `GatewayBuilder`, real redb Route store; selection recycled to `docs-site` with no re-evaluation; `docs-site` authenticates fine on the wire | public statuses `[502]`, no `docs-site` in the response, no upstream leg armed, no `authenticate`, one open and one cleanup, residue `(0,0)`, status row equal before and after | integration | P |
+| 9 | `the_first_refusal_records_one_warn_event_naming_route_service_and_selected_workload` (same) | C-4 name, target, level, fields, never-carries | refused request carrying `Authorization: Bearer s3cret` and `/customers/4711?token=s3cret` | exactly one event `gateway.upstream.identity_refused`, `WARN`, target `overdrive::gateway_connector`, exactly the fields `route_id`, `expected_service`, `selected_identity`; no field contains the secret, path or hostname | integration | P |
+| 10 | `a_flood_of_refusals_records_one_event_per_sixty_seconds_and_refuses_every_request` (same) | C-4 bound; US-GUIP-2 | 30 refusals at one injected instant; clock to +59 s; to +60 s; 30 more | 1 event, still 1 at 59 s, 2 at 60 s, 2 after the second burst; every request 502 | integration | P |
+| 11 | `a_new_route_generation_reopens_the_refusal_event` (same) | C-4 "a new generation starts a new bound" | refusal, Route replaced (new generation Current), refusal again at the same instant | 2 events | integration | P |
+| 12 | `concurrent_refusals_at_one_instant_record_exactly_one_event` (same) | C-4 compare-exchange decides | 16 public connections refused at one instant on a multi-thread runtime | exactly 1 event; 16 refusals | integration | P |
+| 13 | `the_routes_own_service_is_served_and_records_no_refusal_event` (same) | B1, B6 | two requests with `api` selected | `[200]` each; no event | integration | G |
+| 14 | `no_backend_stays_a_503_and_records_no_refusal_event` (same) | B3, Q1 | nothing programmed | 503; no event | integration | G |
+| 15 | `a_peer_that_differs_from_the_selected_identity_is_a_502_with_no_refusal_event` (same) | C-4 "not recorded for `Mtls`" | peer on the wire differs | 502; no upstream leg; no event | integration | G |
+| 16 | `no_seeded_ordering_reaches_a_workload_other_than_the_routes_service` (`overdrive-sim`, `tests/acceptance/dst_gateway_route_service_gate.rs`) | D3, seeded safety and liveness on `GatewayApplicationGenerationLifecycleIsSafe` | the production owner over the Sim relay, Sim connect dataplane and Sim dataplane; rows `hand-address-to-other-workload` / `return-address-to-route-service` (added to the lifecycle row enum) in four seed-picked orderings over 12 seeds: recycle then request; recycle then a new Route generation; recycle then an owner restart; serve, recycle, new generation | world fails when an upstream leg is armed while the other workload holds the address (seed in the message); a request after `return-address` must be served | Tier 1, in-process | P |
+| 17 | `native_metal_kvm_..._refuses_a_deleted_services_hostname_once_another_workload_holds_its_address` (`tests/conformance`, `tests/public_ingress_gateway_route_service_identity.rs`) | K1, G-1 recycled-VIP arm | `run_server` + public API: deploy `api` and the Route, `DELETE /v1/workloads/api`, deploy `docs-site` on the freed VIP, external request | `docs-site` holds `api`'s VIP (premise assert); status 502; one `gateway.upstream.identity_refused` event naming `public-api`, `api`, `docs-site`; `docs-site`'s own request counter read through its own Route is 0 | Tier 3 native metal, guest `cgroup-default` | P |
+| 18 | `native_metal_kvm_..._refuses_a_redeployed_services_old_address_held_by_another_workload` (same file) | K1, G-1 new-VIP arm | as 17, then `api` redeployed with `129MiB` | `api` holds a different VIP (premise assert); 502; the event; `docs-site` counter 0 | Tier 3 | P |
+| 19 | `native_metal_kvm_..._still_serves_a_restarted_and_a_same_id_redeployed_service` (same file) | K2, D5, B1 | `POST /restart`, then delete and same-spec redeploy, Route never touched | 200 each; same VIP back; no refusal event | Tier 3 | G |
+
+Existing connector tests (S-PIG-28..30, 37, 53, 69, 133..139) were edited only to pass the Route's own identity as the new argument (`route_service()`); their assertions are unchanged and they pass. B5: the comparison has no `.await`, so there is no new drop point; its early return is covered by test 1's residue assertions and the existing drop-mid-handshake case (S-PIG-134). B6: with no gateway configured nothing is activated, which the existing boot test covers unchanged; the event is absent in the guards above.
+
+## Wave: DISTILL / [REF] Adapter coverage
+
+| Adapter / port | Real or Sim here | Where |
+|---|---|---|
+| `GatewayConnectDataplane` (hook receipt, `selected_backend_identity`) | test double (1-15); `SimGatewayConnectDataplane` over `SimDataplane` re-association (16); real `EbpfDataplane` and connect4 hook (17-19) | the recycled endpoint's identity is re-associated through each adapter's own `update_service` |
+| `GatewayClientMtls` | `ScriptedMtls` (1-7); `ArmingMtls` (8-15); `SimGatewayClientMtls` (16); `HostGatewayClientMtls` (17-19). Unchanged by the feature | |
+| `GatewayRelay` | `SimGatewayRelay` (8-16); kernel-TLS relay (17-19) | |
+| `Clock` | `SimClock` (the 60 s bound) | 10, 11, 12 |
+| `ServiceVipAllocator`, delete flow, Route set | production (17-19) | no test installs a VIP, Route entry, map or identity |
+
+## Wave: DISTILL / [REF] Test placement
+
+- `#[cfg(all(test, feature = "integration-tests"))] mod acceptance` in `connector.rs`: the connector's `connect` is `pub(crate)`, so its acceptance bodies are source-local, as the existing S-PIG-28..30 are (`placement!(host_pure)`).
+- `crates/overdrive-gateway/tests/integration/public_ingress_gateway_relay.rs`: the existing exchange rig (`World`, `SimGatewayRelay`) is the only place a public request reaches the exchange; `#[overdrive_test(guest = "cgroup-default")]` as every test there. Loopback second octets 140..=144 (header table updated). One dev-dependency added, `tracing-subscriber` (event capture, as the control-plane boot file does).
+- `crates/overdrive-sim/tests/acceptance/dst_gateway_route_service_gate.rs`, `placement!(host_pure)`, default lane, beside `dst_gateway_fault.rs`.
+- `tests/conformance/tests/public_ingress_gateway_route_service_identity.rs`: the contract spans the gateway, allocator, delete flow, dataplane and VM Services through the exported server handler, so it is root-level conformance; `guest = "cgroup-default"`, never `native_launcher`. Octets 124..=126. One fixture (`GatewayWorld`) with two arms, answering DESIGN's open question 2. Harness additions in `tests/conformance/src/gateway.rs`: `deploy_service_as`, `declare_route_to`, `delete_workload_and_wait`, `restart_workload`, `service_vip`, `wait_running_service`, `public_status_once_a_backend_is_selected`, `OTHER_SERVICE_ID`; `deploy_service` and `declare_route` now delegate to them.
+- No Quint (DESIGN: not applicable), no new lane, feature, xtask command or benchmark.
+
+## Wave: DISTILL / [REF] Scaffolds
+
+The accepted contract names the variant (C-2) but not `connect`'s parameter list (C-1: "the crafter's"). `connect` is `pub(crate)`, so this is internal structure, not API; but the bodies need a compilable seam, so the scaffold is the smallest one:
+
+- `GatewayUpstreamConnectError::UpstreamNotRouteService { expected: SpiffeId, selected: SpiffeId }` with the C-2 `Display`, `#[expect(dead_code)]` until the comparison constructs it (the expectation turns into a lint error the moment it is constructed, which is the signal to delete it).
+- `GatewayUpstreamConnector::connect(frontend, _expected: &SpiffeId, deadline)`: the argument is accepted and not read. The tests call it as `connect(frontend, &expected, deadline)`; if the crafter changes the call shape, the call sites in `connector.rs` `acceptance` move with it (they are the only callers besides the exchange).
+- `exchange.rs` passes `SpiffeId::for_workload(route.service_listener().service())` computed per request, a stand-in. DDD-5 (derive once per generation, carry on the snapshot, hold the limiter's atomic there) is the crafter's, and no test depends on where it is held.
+- No `pub` item, no wire or persisted shape, and no change to `GatewayClientMtls`, the dataplane or the allocator.
+
+Test-support surface is DISTILL's and is not production: the double's selectable identity and backend id; `OriginDataplane::hand_the_address_to`; the sim world's `other_workload_since_legs` oracle, `Ports.dataplane/presented_peer/client`, and the two new lifecycle row variants (`GatewayLifecycleRow`).
+
+## Wave: DISTILL / [REF] RED classification
+
+All run on the unfixed gateway on native metal (substrate=native, 7.0.0-48-generic). "Pending" tests pass because they panic with the stated text, which is the assertion the missing behaviour fails.
+
+| Test | Why it is RED today (verbatim panic) |
+|---|---|
+| 1, 2 | `the selected backend belongs to another workload, so it is refused: Mtls(PeerSpiffeMismatch { expected: .../workload/docs-site, actual: .../workload/other })` (the handshake began with `docs-site`) |
+| 8 | `the recycled address answers a status-only 502, never the other workload's response` left `[200]` right `[502]` |
+| 9, 10, 11, 12 | `the refusal records exactly one gateway.upstream.identity_refused event` left `0` right `1` |
+| 16 | the replay verdict fails with `... upstream leg(s) were armed toward a workload other than the Route's Service` |
+| 17, 18 | `the recycled address answers a status-only 502` / `the old address answers a status-only 502`, left `200` right `502` |
+
+Runs: connector `4c3dbaae1061a1b32a1c05e1` (21 passed), exchange `4cc963a24c62ed1edfe982bd` (8 passed), sim `21a60797a19016b8bd2e4c73` (1 passed), conformance `6b23f019b076aec774fcc8fa` (3 passed, 56 s), panic texts `27a64bd2376943542a398b31`, `d84437c68959f72d31b758d2`, `6aadb1025dfa8e88359695d6`. Gates, all exit 0: `cargo fmt --check`, `cargo clippy --all-targets --features integration-tests -D warnings` (`1fe3b73444a4a65cb1108e78`), `placement-lint`, `conformance-lint`, `dst-lint`, plus the 38 existing `dst_gateway_fault` / `dst_schedule` tests. Each pending test's marker is removed by DELIVER in the step that implements the behaviour; its body is not edited.
+
+## Wave: DISTILL / [REF] Answers to DESIGN's open questions
+
+1. **Recycled identity in the seeded rig:** no new double. The world already composes `SimGatewayConnectDataplane` over `SimDataplane`; re-programming the frontend's endpoint with another workload's backend re-associates the held backend id (`dataplane.rs` "the id follows the workload now programmed there", the V-2 behaviour), and the Sim client presents that workload's identity. Two rows were added to the lifecycle row enum. **The planner does not draw them** (drawing them would turn the existing 64-seed replays red on the unfixed gateway, and those tests are not pending); test 16 adds them to planned schedule files, as every test in that directory edits written files. Making the planner draw them once the fix lands is a one-clause follow-up that DELIVER's reviewer should weigh; it is not scope this wave adds.
+2. **One conformance fixture, two arms:** yes (`GatewayWorld`, two tests, one process and guest each). The restart and same-id guard is a third test on the same fixture.
+3. **Guest group:** `cgroup-default`, profile `nested-launch-rustc` (the existing gateway end-to-end placement). The conformance guest binary is the existing one; no guest change.
+4. **Oracle:** the other workload's own request counter (`GET /count` of the existing conformance guest), read through a Route that names it, after the refusal. It is the receiving side, not the gateway's record. Handshake-octet absence is asserted at the connector (no `authenticate`, listener received 0 octets) and the exchange (no leg armed), not on the wire.
+
+## Wave: DISTILL / [REF] Handoff and notes for DELIVER
+
+- Pending tests to activate, in implementation order: 1, 2, 8, 9, 10, 11, 12, 16, 17, 18. Remove only the `#[should_panic]` marker, confirm the semantic RED above, make it GREEN in the same step.
+- Event contract fixed by tests 9-12: warn level, target `overdrive::gateway_connector`, exactly three fields, 60 s on the injected clock, first at once, one winner of concurrent refusals, a new Route generation re-opens.
+- EDD: `verification/expectations/E24-gateway-refusal-event-is-visible-at-default-verbosity/` authored, status `pending`, not captured (capture by a different agent at DELIVER/DEVOPS, before any docs page or blog post).
+- Environment: the `.env` copied from the sibling workspace pointed at `ubuntu@151.115.99.251`, whose host key changed and which refused the key; `administrator@173.208.208.92` (kernel 7.0.0-48, provisioned) was used. `kmod-load` was not needed (module already loaded).
+- No GitHub issue created; no deferral introduced beyond DESIGN's L1 (#425).

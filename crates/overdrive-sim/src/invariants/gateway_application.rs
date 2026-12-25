@@ -23,6 +23,17 @@
 //! it finished; the planner leaves `RESTART_QUIET_MS` before the next row that needs the owner,
 //! which is longer than the restart's grace, so the successor is up by then.
 //!
+//! # The Route's Service gate (`gateway-upstream-identity-pinning`)
+//!
+//! Two more rows extend the lifecycle scenario: `hand-address-to-other-workload`
+//! programs the Service's frontend, through the Sim dataplane's own `update_service`, with a
+//! backend of another workload (`docs-site`) at the endpoint the gateway froze when it promoted
+//! the Route, and the Sim peer now presents that workload's identity; `return-address-to-route-service` programs the Route's own Service there again. The planner does not draw them;
+//! a schedule file that names them is replayed. The oracle is the other workload's inbound side:
+//! while it holds the address, no upstream leg may be armed toward it (an armed leg is a
+//! completed handshake with it, after which the request octets flow), whichever order the
+//! Route generations, the address changes and the requests came in.
+//!
 //! # The oracle
 //!
 //! A ledger of the generations the world applied (named `g<n>` in apply order) turns each status
@@ -211,6 +222,11 @@ row_enum! {
         RetainConnection { retain_span_ms: u64 } = "retain-connection",
         /// Stop the owner cleanly and compose it again over the unchanged durable stores.
         RestartOwner {} = "restart-owner",
+        /// Another workload now holds the Service's address: the dataplane selects its backend
+        /// at the endpoint the Route's frozen frontend names.
+        HandAddressToOtherWorkload {} = "hand-address-to-other-workload",
+        /// The Route's own Service holds its address again (a same-id redeploy).
+        ReturnAddressToRouteService {} = "return-address-to-route-service",
         /// Begin the final shutdown with `grace_ms` of grace.
         BeginShutdown { grace_ms: u64 } = "begin-shutdown",
         /// Hold the staged gates parked at the connect probe or the identity wait.
@@ -301,6 +317,8 @@ impl GatewayRows for GatewayLifecycleRow {
                 world.retain_connection(*retain_span_ms, trace).await
             }
             Self::RestartOwner { .. } => world.restart_owner().await,
+            Self::HandAddressToOtherWorkload { .. } => world.hand_address_to_other(trace).await,
+            Self::ReturnAddressToRouteService { .. } => world.return_address(trace).await,
             Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms).await,
             Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
             Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
@@ -1134,8 +1152,14 @@ struct Ports {
     hold: SimConnectHold,
     relay: Arc<SimGatewayRelay>,
     identity: Arc<SimGatewayIdentityActionTarget>,
-    backend_identity: SpiffeId,
     entropy_seed: u64,
+    /// The Sim dataplane the connect port shares: the world re-programs the Service's frontend
+    /// through it.
+    dataplane: Arc<SimDataplane>,
+    /// The identity the Sim peer behind the Service's endpoint presents. It outlives a restart.
+    presented_peer: parking_lot::Mutex<SpiffeId>,
+    /// The live composition's client mTLS, so the presented peer can change while it runs.
+    client: parking_lot::Mutex<Option<Arc<SimGatewayClientMtls>>>,
 }
 
 /// The connect operation named by a `fault-gateway-connect-failure` row: the variant name of
@@ -1252,8 +1276,9 @@ async fn compose(
     let routes = builder.route_commands();
     let status = builder.status_reads();
     let (builder, seal) = builder.into_builder();
-    let client = SimGatewayClientMtls::new(seal, ports.relay.clone(), clock_port.clone());
-    client.set_peer(ports.backend_identity.clone());
+    let client = Arc::new(SimGatewayClientMtls::new(seal, ports.relay.clone(), clock_port.clone()));
+    client.set_peer(ports.presented_peer.lock().clone());
+    *ports.client.lock() = Some(Arc::clone(&client));
     let evaluation = Evaluation {
         reconciler: ReconcilerName::new("gateway-svid-lifecycle")
             .map_err(|error| format!("reconciler name: {error}"))?,
@@ -1271,7 +1296,7 @@ async fn compose(
     let dependencies = GatewayRuntimeDependencies::new(
         GatewayLimits::first_slice(),
         connect,
-        Arc::new(client),
+        client,
         Arc::new(lifecycle),
         ports.relay.clone(),
     );
@@ -1565,6 +1590,9 @@ pub(crate) struct GatewayWorld<R> {
     report: Option<ShutdownFacts>,
     /// Failures armed on the ports and not yet seen to act.
     armed: Armed,
+    /// While another workload holds the Service's address: the number of upstream legs the relay
+    /// had minted when it took it. No leg may be minted while it holds the address.
+    other_workload_since_legs: Option<usize>,
 }
 
 fn violation(cause: String) -> Violation {
@@ -1615,7 +1643,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
             )
             .await
             .map_err(|error| format!("program the Service: {error}"))?;
-        let connect = Arc::new(SimGatewayConnectDataplane::new(dataplane));
+        let connect = Arc::new(SimGatewayConnectDataplane::new(Arc::clone(&dataplane)));
         let hold = connect.connect_hold();
         let relay = Arc::new(SimGatewayRelay::new(clock.clone()));
 
@@ -1634,8 +1662,10 @@ impl<R: GatewayRows> GatewayWorld<R> {
             hold,
             relay,
             identity,
-            backend_identity,
+            presented_peer: parking_lot::Mutex::new(backend_identity),
             entropy_seed,
+            dataplane,
+            client: parking_lot::Mutex::new(None),
         };
         let (handle, routes, status) = compose(&ports).await?;
         Ok(Self {
@@ -1654,6 +1684,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
             route_id: None,
             report: None,
             armed: Armed::default(),
+            other_workload_since_legs: None,
         })
     }
 
@@ -1751,7 +1782,34 @@ impl<R: GatewayRows> GatewayWorld<R> {
             open_retained: &open,
             shutdown_in_progress: self.shutdown.is_some(),
         };
-        check_sighting(sighting, &facts).map_err(violation)
+        check_sighting(sighting, &facts).map_err(violation)?;
+        self.check_other_workload_untouched()
+    }
+
+    /// The upstream legs the relay minted: each one is a completed handshake with whichever
+    /// workload the dataplane selected.
+    fn upstream_legs(&self) -> usize {
+        self.ports
+            .relay
+            .leg_transcripts()
+            .iter()
+            .filter(|leg| leg.role == LegRole::Upstream)
+            .count()
+    }
+
+    /// While another workload holds the Service's address, no leg is armed toward it.
+    fn check_other_workload_untouched(&self) -> Result<(), Violation> {
+        let Some(baseline) = self.other_workload_since_legs else {
+            return Ok(());
+        };
+        let now = self.upstream_legs();
+        if now > baseline {
+            return Err(violation(format!(
+                "{} upstream leg(s) were armed toward a workload other than the Route's Service",
+                now - baseline
+            )));
+        }
+        Ok(())
     }
 
     fn require_owner(&self, op: &str) -> Result<(), Violation> {
@@ -1821,7 +1879,11 @@ impl<R: GatewayRows> GatewayWorld<R> {
         let first = self.ports.relay.leg_transcripts().len();
         // The scripts a connection that meets an armed failure never reaches are not queued: the
         // relay would play them for a later connection.
-        let owed = Answer::owed(self.armed.next_on_path());
+        let owed = match (self.armed.next_on_path(), self.other_workload_since_legs) {
+            // Another workload holds the address: the gate refuses it, a 502 with no leg.
+            (None, Some(_)) => Answer::BadGateway,
+            (fault, _) => Answer::owed(fault),
+        };
         if owed != Answer::Refused {
             self.ports.relay.script_public_connection(PublicLegScript {
                 sni: PublicHostname::new(&self.ports.hostname)
@@ -2156,9 +2218,59 @@ impl<R: GatewayRows> GatewayWorld<R> {
         self.armed.upstream_arm = true;
     }
 
-    /// The `heal` row: the fault phase ends, and the status is read.
+    /// The `heal` row: the fault phase ends (the Route's own Service holds its address again),
+    /// and the status is read.
     async fn end_fault_phase(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        if self.other_workload_since_legs.is_some() {
+            self.return_address(trace).await?;
+        }
         self.observe("heal", trace).await
+    }
+
+    /// Program the Service's frontend with one backend of `workload` at the endpoint the Route's
+    /// frozen frontend names, and make the Sim peer present that workload's identity.
+    async fn program_service_holder(&self, workload: &str) -> Result<(), Violation> {
+        let id = WorkloadId::new(workload)
+            .map_err(|error| violation(format!("workload ID `{workload}`: {error}")))?;
+        let identity = SpiffeId::for_workload(&id);
+        let addresses = self.ports.addresses;
+        let frontend = frontend_for(addresses).map_err(violation)?;
+        self.ports
+            .dataplane
+            .update_service(
+                frontend,
+                vec![Backend {
+                    workload_identity: identity.clone(),
+                    addr: std::net::SocketAddr::from((addresses.vip, SERVICE_PORT)),
+                    weight: 1,
+                    healthy: true,
+                }],
+            )
+            .await
+            .map_err(|error| violation(format!("program the Service holder: {error}")))?;
+        *self.ports.presented_peer.lock() = identity.clone();
+        if let Some(client) = self.ports.client.lock().as_ref() {
+            client.set_peer(identity);
+        }
+        Ok(())
+    }
+
+    /// The `hand-address-to-other-workload` row.
+    async fn hand_address_to_other(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.program_service_holder("docs-site").await?;
+        if self.other_workload_since_legs.is_none() {
+            self.other_workload_since_legs = Some(self.upstream_legs());
+        }
+        trace.scenario("address", "held by another workload");
+        self.observe("hand-address-to-other-workload", trace).await
+    }
+
+    /// The `return-address-to-route-service` row.
+    async fn return_address(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.program_service_holder("api").await?;
+        self.other_workload_since_legs = None;
+        trace.scenario("address", "held by the Route's Service");
+        self.observe("return-address-to-route-service", trace).await
     }
 }
 

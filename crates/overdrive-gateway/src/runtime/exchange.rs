@@ -25,6 +25,7 @@ use std::time::Instant;
 
 use http::header::{CONNECTION, CONTENT_LENGTH, HeaderValue, TRANSFER_ENCODING};
 use http::{HeaderMap, Method, StatusCode};
+use overdrive_core::id::SpiffeId;
 use overdrive_core::public_ingress::PublicHostname;
 use overdrive_core::traits::clock::Clock;
 use tokio::sync::watch;
@@ -240,7 +241,9 @@ impl Connection {
         let connect_deadline =
             deadline.min(services.clock.now() + services.limits.upstream_connect_deadline());
         let frontend = self.lease.snapshot().frontend();
-        let upstream = match services.connector.connect(frontend, connect_deadline).await {
+        let expected = SpiffeId::for_workload(route.service_listener().service());
+        let upstream = match services.connector.connect(frontend, &expected, connect_deadline).await
+        {
             Ok(upstream) => upstream,
             Err(GatewayUpstreamConnectError::NoBackend) => {
                 return reject(StatusCode::SERVICE_UNAVAILABLE);

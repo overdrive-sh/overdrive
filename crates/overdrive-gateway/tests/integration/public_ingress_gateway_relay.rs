@@ -64,6 +64,11 @@
 //! | 130 | response head after a slow upload (S-PIG-120, 118 s arm) |
 //! | 131 | stalled request body (S-PIG-121, 408 arms) |
 //! | 132 | trickled request body (S-PIG-121, 120 s arm) |
+//! | 140 | recycled Service address: status-only 502, no octet upstream, status unchanged |
+//! | 141 | refusal event: fields, level, no request content |
+//! | 142 | refusal event bound: first at once, one per 60 s, new generation re-opens |
+//! | 143 | refusal event under concurrent refusals: exactly one winner |
+//! | 144 | no event for NoBackend, handshake mismatch or the Route's own Service |
 
 #![allow(
     clippy::doc_markdown,
@@ -141,6 +146,9 @@ use overdrive_testing::overdrive_test;
 use rustls::CipherSuite;
 use tempfile::TempDir;
 use tokio::sync::watch;
+use tracing::field::{Field, Visit};
+use tracing::{Event, Level, Subscriber};
+use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt as _};
 
 // ---------------------------------------------------------------------------
 // Constants and per-test address slots (R-6)
@@ -195,6 +203,11 @@ const SERVER_CONFIGURATION: Slot = Slot(96);
 const UPLOAD_COMPLETES_LATE: Slot = Slot(130);
 const STALLED_REQUEST_BODY: Slot = Slot(131);
 const TRICKLED_REQUEST_BODY: Slot = Slot(132);
+const RECYCLED_ADDRESS: Slot = Slot(140);
+const REFUSAL_EVENT: Slot = Slot(141);
+const REFUSAL_EVENT_BOUND: Slot = Slot(142);
+const REFUSAL_EVENT_CONCURRENT: Slot = Slot(143);
+const NO_REFUSAL_EVENT: Slot = Slot(144);
 
 // ---------------------------------------------------------------------------
 // GatewayConnectDataplane double: counts opens and cleanups
@@ -215,6 +228,10 @@ struct DataplaneState {
 struct OriginDataplane {
     programmed: bool,
     state: Mutex<DataplaneState>,
+    /// The workload identity the dataplane resolves for the selected backend:
+    /// `api` (the Route's Service) until a test hands the address to another
+    /// workload.
+    selected: Mutex<SpiffeId>,
 }
 
 /// Every backend of the `api` workload presents the workload identity
@@ -225,7 +242,20 @@ fn backend_identity(_backend_id: BackendId) -> SpiffeId {
 
 impl OriginDataplane {
     fn new(programmed: bool) -> Arc<Self> {
-        Arc::new(Self { programmed, state: Mutex::new(DataplaneState::default()) })
+        Arc::new(Self {
+            programmed,
+            state: Mutex::new(DataplaneState::default()),
+            selected: Mutex::new(backend_identity(BackendId::new(1).expect("backend ID"))),
+        })
+    }
+
+    /// The Service's frontend now selects a backend of `workload`: the address
+    /// was recycled (or the Service was redeployed elsewhere) and the frozen
+    /// frontend still names it.
+    fn hand_the_address_to(&self, workload: &str) {
+        *self.selected.lock().expect("selected identity") =
+            SpiffeId::new(&format!("spiffe://overdrive.local/workload/{workload}"))
+                .expect("workload SPIFFE ID");
     }
 
     fn opens(&self) -> u64 {
@@ -357,9 +387,9 @@ impl GatewayConnectDataplane for OriginDataplane {
 
     fn selected_backend_identity(
         &self,
-        backend_id: BackendId,
+        _backend_id: BackendId,
     ) -> Result<SpiffeId, GatewayConnectDataplaneError> {
-        Ok(backend_identity(backend_id))
+        Ok(self.selected.lock().expect("selected identity").clone())
     }
 }
 
@@ -704,8 +734,8 @@ impl Default for Spec {
 
 struct World {
     clock: Arc<SimClock>,
-    _routes: GatewayRouteCommands,
-    _status: GatewayStatusReads,
+    routes: GatewayRouteCommands,
+    status: GatewayStatusReads,
     handle: Option<GatewayHandle>,
     relay: Arc<SimGatewayRelay>,
     dataplane: Arc<OriginDataplane>,
@@ -831,8 +861,8 @@ impl World {
             baseline_opens: dataplane.opens(),
             baseline_cleanups: dataplane.cleanups(),
             clock,
-            _routes: routes,
-            _status: status,
+            routes,
+            status,
             handle: Some(handle),
             relay,
             dataplane,
@@ -3658,4 +3688,365 @@ async fn every_authority_error_and_port_spelling_is_refused_before_any_upstream_
         1,
         "the accepted authority opens exactly one upstream"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Route's Service gate: the exchange refuses a backend of another workload
+// ---------------------------------------------------------------------------
+
+/// The public refusal event the gate records, and nothing else about it.
+const REFUSAL_EVENT_NAME: &str = "gateway.upstream.identity_refused";
+/// A hostname-keyed path and header a hostile or merely curious client sends;
+/// neither may reach the event.
+const SECRET_TARGET: &str = "/customers/4711?token=s3cret";
+const SECRET_HEADER: (&str, &str) = ("Authorization", "Bearer s3cret");
+/// What the stranger workload would answer if it were reached.
+const STRANGER_BODY: &[u8] = b"docs-site pages";
+
+#[derive(Debug, Clone)]
+struct CapturedEvent {
+    name: String,
+    level: Level,
+    target: String,
+    fields: BTreeMap<String, String>,
+}
+
+#[derive(Default)]
+struct FieldCapture(BTreeMap<String, String>);
+
+impl Visit for FieldCapture {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0.insert(field.name().to_owned(), format!("{value:?}").trim_matches('"').to_owned());
+    }
+
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0.insert(field.name().to_owned(), value.to_owned());
+    }
+}
+
+#[derive(Clone, Default)]
+struct EventLog(Arc<Mutex<Vec<CapturedEvent>>>);
+
+impl<S: Subscriber> Layer<S> for EventLog {
+    fn on_event(&self, event: &Event<'_>, _context: LayerContext<'_, S>) {
+        let mut visitor = FieldCapture::default();
+        event.record(&mut visitor);
+        self.0.lock().expect("event log").push(CapturedEvent {
+            name: event.metadata().name().to_owned(),
+            level: *event.metadata().level(),
+            target: event.metadata().target().to_owned(),
+            fields: visitor.0,
+        });
+    }
+}
+
+impl EventLog {
+    /// Every refusal event recorded so far.
+    fn refusals(&self) -> Vec<CapturedEvent> {
+        self.0
+            .lock()
+            .expect("event log")
+            .iter()
+            .filter(|event| event.name == REFUSAL_EVENT_NAME)
+            .cloned()
+            .collect()
+    }
+}
+
+/// The process-wide collector. Each nextest test is its own process, so the
+/// one global subscriber sees exactly this test's gateway, including events
+/// recorded on gateway tasks that run on other threads.
+fn events() -> &'static EventLog {
+    static EVENTS: std::sync::OnceLock<EventLog> = std::sync::OnceLock::new();
+    EVENTS.get_or_init(|| {
+        let log = EventLog::default();
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(log.clone()))
+            .expect("install the process-wide event collector once");
+        log
+    })
+}
+
+/// One refused-by-the-gate request: the public client sends `request`, the
+/// stranger would answer with its own pages if it were ever reached.
+async fn request_with_a_stranger_behind_the_address(world: &World, request: &[u8]) -> Legs {
+    world.run(client_sends(request), vec![origin_answers(&ok_response(STRANGER_BODY))]).await
+}
+
+/// The Route's Service address was recycled: the dataplane selects a backend
+/// of `docs-site` for the frontend the gateway froze when it promoted the
+/// Route to `api`. The stranger authenticates fine on the wire (it presents its
+/// own identity), so only the Route's Service identity can refuse it.
+///
+/// Contract: a request is delivered only to a backend of the Route's Service
+/// (C-1, C-3, C-5). Owner path: public listener -> exchange -> connector ->
+/// dataplane double. Fault stimulus: recycled selection, no gateway
+/// re-evaluation. Oracle: the public transcript and the upstream legs the
+/// stranger would have received. Tier: in-process integration over the real
+/// redb Route store.
+///
+/// CONTRACT_SHAPE: bounded-change. Universe: the public response, the upstream
+/// legs, the registered intents and receipts, the gateway status row.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+#[should_panic(expected = "the recycled address answers a status-only 502")]
+async fn a_recycled_service_address_answers_a_status_only_502_and_reaches_no_other_workload() {
+    let world = World::start(RECYCLED_ADDRESS, Spec::default()).await;
+    world.dataplane.hand_the_address_to("docs-site");
+    let status_before = world.status.application_status().await.expect("status read");
+
+    let legs = request_with_a_stranger_behind_the_address(&world, &get("/a")).await;
+
+    assert_eq!(
+        legs.public_statuses(),
+        vec![502],
+        "the recycled address answers a status-only 502, never the other workload's response"
+    );
+    assert!(
+        !contains(&legs.public().written, "docs-site"),
+        "the refusal names no other workload to the public client"
+    );
+    assert!(legs.upstream.is_empty(), "no leg is armed toward the stranger");
+    assert!(
+        world.mtls.request_peers().is_empty(),
+        "no handshake begins with the stranger: {:?}",
+        world.mtls.request_peers()
+    );
+    assert_eq!(world.opens(), 1, "one prepared upstream, no second dial");
+    assert_eq!(world.cleanups(), 1, "its registered intent is cleaned once");
+    assert_eq!(world.dataplane.residue(), (0, 0), "no registration or receipt is left");
+    let status_after = world.status.application_status().await.expect("status read");
+    assert_eq!(status_after, status_before, "gateway status is the same bytes before and after");
+}
+
+/// The Route's own Service answers (first deploy, restart, same-id redeploy
+/// all present the one workload identity): served, unchanged by the gate, and
+/// no refusal event.
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+async fn the_routes_own_service_is_served_and_records_no_refusal_event() {
+    let log = events();
+    let world = World::start(NO_REFUSAL_EVENT, Spec::default()).await;
+    for target in ["/a", "/b"] {
+        let legs = world
+            .run(client_sends(&get(target)), vec![origin_answers(&ok_response(b"pay-api pages"))])
+            .await;
+        assert_eq!(legs.public_statuses(), vec![200], "{target}: served by the Route's Service");
+    }
+    assert!(log.refusals().is_empty(), "a request the gate allows records no refusal event");
+}
+
+/// No backend selected: still 503, and the gate records nothing.
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+async fn no_backend_stays_a_503_and_records_no_refusal_event() {
+    let log = events();
+    let world =
+        World::start(NO_REFUSAL_EVENT, Spec { programmed: false, ordinal: 1, ..Spec::default() })
+            .await;
+    world.dataplane.hand_the_address_to("docs-site");
+    let legs = world.run(client_sends(&get("/a")), vec![]).await;
+    assert_eq!(legs.public_statuses(), vec![503]);
+    assert!(log.refusals().is_empty(), "NoBackend is not an identity refusal");
+}
+
+/// The selected backend IS the Route's Service but the peer on the wire is
+/// another workload: today's handshake-time refusal, a 502 with no refusal
+/// event (the event is only for the pre-handshake gate).
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+async fn a_peer_that_differs_from_the_selected_identity_is_a_502_with_no_refusal_event() {
+    let log = events();
+    let world = World::start(NO_REFUSAL_EVENT, Spec { ordinal: 2, ..Spec::default() }).await;
+    world.mtls.present_an_unequal_peer();
+    let legs = world.run(client_sends(&get("/a")), vec![]).await;
+    assert_eq!(legs.public_statuses(), vec![502]);
+    assert!(legs.upstream.is_empty(), "a failed equality arms nothing");
+    assert!(log.refusals().is_empty(), "a handshake-time mismatch is not a gate refusal");
+}
+
+/// The first refusal of a Route generation records one default-visible event
+/// naming the Route, its Service and the workload the dataplane selected, and
+/// nothing a client sent.
+///
+/// Contract: C-4 name, target, level and fields. Oracle: the captured event.
+/// CONTRACT_SHAPE: bounded-change. Universe: the event stream of the process.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+#[should_panic(
+    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
+)]
+async fn the_first_refusal_records_one_warn_event_naming_route_service_and_selected_workload() {
+    let log = events();
+    let world = World::start(REFUSAL_EVENT, Spec::default()).await;
+    world.dataplane.hand_the_address_to("docs-site");
+
+    let request = request_head("GET", SECRET_TARGET, &[SECRET_HEADER]);
+    let legs = request_with_a_stranger_behind_the_address(&world, &request).await;
+
+    let refusals = log.refusals();
+    assert_eq!(
+        refusals.len(),
+        1,
+        "the refusal records exactly one gateway.upstream.identity_refused event"
+    );
+    let event = &refusals[0];
+    assert_eq!(event.level, Level::WARN, "default verbosity prints warn");
+    assert_eq!(event.target, "overdrive::gateway_connector");
+    assert_eq!(event.fields.get("route_id").map(String::as_str), Some("public-api"));
+    assert_eq!(event.fields.get("expected_service").map(String::as_str), Some("api"));
+    assert_eq!(
+        event.fields.get("selected_identity").map(String::as_str),
+        Some("spiffe://overdrive.local/workload/docs-site")
+    );
+    let named: Vec<&str> = event
+        .fields
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !matches!(*key, "message" | "name"))
+        .collect();
+    assert_eq!(
+        named,
+        vec!["expected_service", "route_id", "selected_identity"],
+        "the event carries exactly the three named fields"
+    );
+    for (key, value) in &event.fields {
+        for secret in ["4711", "s3cret", "Bearer", "/customers", "token", HOSTNAME] {
+            assert!(!value.contains(secret), "field {key} leaks request content {secret}: {value}");
+        }
+    }
+    assert_eq!(legs.public_statuses(), vec![502]);
+}
+
+/// The bound: the first refusal of a generation records at once, a flood
+/// within the 60 s interval records nothing more and every request is still
+/// refused, and the first refusal at or after 60 s on the injected clock
+/// records again.
+///
+/// Contract: C-4 bound. Fault stimulus: a burst of refused requests at one
+/// instant, then injected-clock advances to 59 s and 60 s. Oracle: event count
+/// and the public statuses.
+///
+/// CONTRACT_SHAPE: bounded-change. Universe: the event stream and the public
+/// statuses.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+#[should_panic(
+    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
+)]
+async fn a_flood_of_refusals_records_one_event_per_sixty_seconds_and_refuses_every_request() {
+    /// Refused requests in the burst; every one is a separate public request.
+    const BURST: usize = 30;
+    let log = events();
+    let world = World::start(REFUSAL_EVENT_BOUND, Spec::default()).await;
+    world.dataplane.hand_the_address_to("docs-site");
+
+    let mut statuses = Vec::new();
+    for _ in 0..BURST {
+        let legs = request_with_a_stranger_behind_the_address(&world, &get("/a")).await;
+        statuses.extend(legs.public_statuses());
+    }
+    assert_eq!(
+        log.refusals().len(),
+        1,
+        "the refusal records exactly one gateway.upstream.identity_refused event for the burst"
+    );
+    assert_eq!(statuses, vec![502; BURST], "every request is refused");
+
+    world.advance(Duration::from_secs(59), Duration::from_secs(1)).await;
+    let legs = request_with_a_stranger_behind_the_address(&world, &get("/a")).await;
+    assert_eq!(legs.public_statuses(), vec![502]);
+    assert_eq!(log.refusals().len(), 1, "59 s after the first event the interval is still shut");
+
+    world.advance(Duration::from_secs(1), Duration::from_secs(1)).await;
+    let legs = request_with_a_stranger_behind_the_address(&world, &get("/a")).await;
+    assert_eq!(legs.public_statuses(), vec![502]);
+    assert_eq!(log.refusals().len(), 2, "60 s after the first event the next refusal records");
+
+    for _ in 0..BURST {
+        let legs = request_with_a_stranger_behind_the_address(&world, &get("/a")).await;
+        assert_eq!(legs.public_statuses(), vec![502]);
+    }
+    assert_eq!(log.refusals().len(), 2, "the second interval is bounded the same way");
+}
+
+/// A new Route generation starts a new bound: its first refusal records at
+/// once even inside the previous generation's interval.
+///
+/// CONTRACT_SHAPE: bounded-change. Universe: the event stream.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+#[should_panic(
+    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
+)]
+async fn a_new_route_generation_reopens_the_refusal_event() {
+    let log = events();
+    let world = World::start(REFUSAL_EVENT_BOUND, Spec { ordinal: 1, ..Spec::default() }).await;
+    world.dataplane.hand_the_address_to("docs-site");
+    request_with_a_stranger_behind_the_address(&world, &get("/a")).await;
+    assert_eq!(
+        log.refusals().len(),
+        1,
+        "the refusal records exactly one gateway.upstream.identity_refused event"
+    );
+
+    // Replace the Route (new generation), promoted while the Route's own
+    // Service answers, then hand the address to the stranger again.
+    world.dataplane.hand_the_address_to("api");
+    let replacement = route("/v2");
+    let generation = replacement.route_generation();
+    world.routes.routes().apply(replacement).await.expect("replace the Route");
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let row = world.status.application_status().await.expect("application status read");
+        if row.is_some_and(|row| {
+            row.current.as_ref().map(|current| current.route_generation) == Some(generation)
+        }) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for the new generation");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    world.dataplane.hand_the_address_to("docs-site");
+
+    let legs = request_with_a_stranger_behind_the_address(&world, &get("/v2/a")).await;
+    assert_eq!(legs.public_statuses(), vec![502]);
+    assert_eq!(log.refusals().len(), 2, "the new generation's first refusal records at once");
+}
+
+/// Concurrent refusals at one instant: exactly one of them records the event.
+///
+/// Contract: C-4 (the compare-exchange's own result decides who emits).
+/// Stimulus: sixteen public connections refused at the same injected instant,
+/// served by a multi-threaded runtime so the refusals genuinely race.
+///
+/// CONTRACT_SHAPE: bounded-change. Universe: the event stream.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(
+    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
+)]
+async fn concurrent_refusals_at_one_instant_record_exactly_one_event() {
+    const CONCURRENT: usize = 16;
+    let log = events();
+    let world = World::start(REFUSAL_EVENT_CONCURRENT, Spec::default()).await;
+    world.dataplane.hand_the_address_to("docs-site");
+
+    let running: Vec<Running> =
+        (0..CONCURRENT).map(|_| world.start_exchange(client_sends(&get("/a")), vec![])).collect();
+    let mut statuses = Vec::new();
+    for exchange in &running {
+        statuses.extend(world.finish(exchange).await.public_statuses());
+    }
+    assert_eq!(
+        log.refusals().len(),
+        1,
+        "the refusal records exactly one gateway.upstream.identity_refused event"
+    );
+    assert_eq!(statuses, vec![502; CONCURRENT], "every concurrent request is refused");
 }

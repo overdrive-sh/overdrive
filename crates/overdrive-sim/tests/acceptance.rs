@@ -110,6 +110,7 @@ mod acceptance {
     mod dst_catalogue;
     mod dst_corpus;
     mod dst_gateway_fault;
+    mod dst_gateway_route_service_gate;
     mod dst_replay;
     mod dst_scan_faults;
     mod dst_schedule;

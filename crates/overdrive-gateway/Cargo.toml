@@ -59,6 +59,8 @@ overdrive-core = { workspace = true, features = ["test-utils"] }
 tokio    = { workspace = true, features = ["test-util"] }
 proptest.workspace  = true
 tempfile.workspace  = true
+# Captures the gateway's own tracing events in the integration binary.
+tracing-subscriber.workspace = true
 rcgen.workspace     = true
 bytes.workspace     = true
 futures.workspace   = true

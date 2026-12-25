@@ -47,9 +47,14 @@ impl GatewayUpstreamConnector {
         Self { dataplane, client_mtls, limits, clock, budget, cleanup_ledger }
     }
 
+    /// `expected` is the workload identity of the Route's Service, supplied by
+    /// the exchange (the contract compares it with the selected backend's
+    /// identity after the receipt and before the handshake). SCAFFOLD: the
+    /// comparison is not wired yet, so the argument is not read.
     pub(crate) async fn connect(
         &self,
         frontend: ServiceFrontend,
+        _expected: &SpiffeId,
         deadline: Instant,
     ) -> Result<GatewayUpstream, GatewayUpstreamConnectError> {
         let selected = self.dial(frontend, deadline).await?;
@@ -267,6 +272,13 @@ pub(crate) enum GatewayUpstreamConnectError {
     NoBackend,
     #[error("selected backend identity failed: {0}")]
     SelectedIdentity(GatewayConnectDataplaneError),
+    /// The dataplane selected a backend whose workload is not the Route's
+    /// Service. SCAFFOLD: constructed by the pre-handshake comparison.
+    #[expect(dead_code, reason = "constructed by the comparison, which is not wired yet")]
+    #[error(
+        "the selected backend is not the Route's Service: expected {expected}, selected {selected}"
+    )]
+    UpstreamNotRouteService { expected: SpiffeId, selected: SpiffeId },
     #[error("gateway-client mTLS failed: {0}")]
     Mtls(GatewayClientMtlsError),
 }
@@ -315,6 +327,9 @@ mod acceptance {
 
     const SELECTED_PEER: &str = "spiffe://overdrive.local/workload/api";
     const OTHER_PEER: &str = "spiffe://overdrive.local/workload/other";
+    /// The workload the dataplane selects when another workload holds the
+    /// Route's Service address.
+    const STRANGER: &str = "spiffe://overdrive.local/workload/docs-site";
 
     #[derive(Clone, Copy)]
     enum ReceiptMode {
@@ -333,6 +348,12 @@ mod acceptance {
         next_cookie: AtomicU64,
         open_failure: Mutex<Option<GatewayConnectDataplaneError>>,
         identity_missing: AtomicBool,
+        /// The workload identity the dataplane resolves for the selected
+        /// backend; `SELECTED_PEER` unless a test recycles the address.
+        selected_peer: Mutex<SpiffeId>,
+        /// The backend the hook selects; any allocation of one workload
+        /// presents the same identity.
+        selected_backend: AtomicU32,
         cleanup_failing: AtomicBool,
         opens: AtomicU32,
         ledger_len_during_open: Mutex<Vec<u32>>,
@@ -346,7 +367,8 @@ mod acceptance {
     impl ConnectDataplane {
         /// The receipt the hook records for `intent` under this double's mode.
         fn receipt_for(&self, intent: &GatewayConnectIntent) -> GatewaySelectionReceipt {
-            let backend_id = BackendId::new(7).expect("BackendId");
+            let backend_id =
+                BackendId::new(self.selected_backend.load(Ordering::SeqCst)).expect("BackendId");
             match self.receipt_mode {
                 ReceiptMode::Missing => unreachable!("a missing receipt is never made live"),
                 ReceiptMode::OtherServiceKey => {
@@ -472,7 +494,7 @@ mod acceptance {
             if self.identity_missing.load(Ordering::SeqCst) {
                 return Err(GatewayConnectDataplaneError::BackendIdentityMissing { backend_id });
             }
-            Ok(SpiffeId::new(SELECTED_PEER).expect("selected peer"))
+            Ok(self.selected_peer.lock().expect("selected peer").clone())
         }
     }
 
@@ -563,6 +585,8 @@ mod acceptance {
             next_cookie: AtomicU64::new(1),
             open_failure: Mutex::new(None),
             identity_missing: AtomicBool::new(false),
+            selected_peer: Mutex::new(SpiffeId::new(SELECTED_PEER).expect("selected peer")),
+            selected_backend: AtomicU32::new(7),
             cleanup_failing: AtomicBool::new(false),
             opens: AtomicU32::new(0),
             ledger_len_during_open: Mutex::new(Vec::new()),
@@ -624,8 +648,14 @@ mod acceptance {
         fx.clock.now() + Duration::from_secs(5)
     }
 
+    /// The workload identity of the Route's Service in every fixture: the
+    /// workload the dataplane selects unless a test recycles the address.
+    fn route_service() -> SpiffeId {
+        SpiffeId::new(SELECTED_PEER).expect("the Route's Service identity")
+    }
+
     async fn connect_error(fx: &Fixture) -> GatewayUpstreamConnectError {
-        match fx.connector.connect(fx.frontend, deadline(fx)).await {
+        match fx.connector.connect(fx.frontend, &route_service(), deadline(fx)).await {
             Ok(_) => panic!("the originating fault cannot yield an authenticated upstream"),
             Err(error) => error,
         }
@@ -717,6 +747,166 @@ mod acceptance {
         );
         assert_eq!(count(&fx.dataplane.receipts_taken), 1);
         assert_eq!(fx.accept.await.expect("accept task"), 0, "no byte sent upstream");
+    }
+
+    /// Recycle the Route's Service address: the dataplane now resolves the
+    /// selected backend to `docs-site`, while the Route still names `api`.
+    fn recycle_the_address_to_a_stranger(fx: &Fixture) {
+        *fx.dataplane.selected_peer.lock().expect("selected peer") =
+            SpiffeId::new(STRANGER).expect("stranger identity");
+    }
+
+    /// Selected-workload gate, recycled address: the dataplane selects a
+    /// backend of another workload for the Route's frontend. The connector
+    /// refuses with its own typed error before any handshake; the stranger's
+    /// listener sees a connection that closes and receives no octet; the
+    /// receipt, the identity lookup and the cleanup ran exactly once.
+    ///
+    /// CONTRACT_SHAPE: bounded-change. Universe: the registered intent, the
+    /// live receipt, the ledger slot, the connected socket and the handshake
+    /// attempts.
+    #[tokio::test]
+    #[should_panic(expected = "the selected backend belongs to another workload")]
+    async fn a_selected_backend_of_another_workload_is_refused_before_any_handshake() {
+        let fx = fixture(ReceiptMode::Selected).await;
+        recycle_the_address_to_a_stranger(&fx);
+        let error = connect_error(&fx).await;
+        let GatewayUpstreamConnectError::UpstreamNotRouteService { expected, selected } = error
+        else {
+            panic!("the selected backend belongs to another workload, so it is refused: {error:?}");
+        };
+        assert_eq!(expected, route_service());
+        assert_eq!(selected, SpiffeId::new(STRANGER).expect("stranger identity"));
+        assert_fail_closed_residue_is_empty(&fx);
+        assert_eq!(count(&fx.mtls.attempts), 0, "no handshake begins with the stranger");
+        assert_eq!(
+            *fx.dataplane.identity_lookups.lock().expect("identity log"),
+            vec![BackendId::new(7).expect("BackendId")],
+            "the selected backend's identity was resolved once, then compared",
+        );
+        assert_eq!(count(&fx.dataplane.receipts_taken), 1);
+        assert_eq!(fx.accept.await.expect("accept task"), 0, "no octet reaches the stranger");
+    }
+
+    /// Selected-workload gate, the Route's own Service answers: the
+    /// comparison passes and the handshake runs against exactly that
+    /// identity (the pre-existing path, unchanged).
+    ///
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn the_routes_own_service_reaches_the_handshake_with_its_own_identity() {
+        let fx = fixture(ReceiptMode::Selected).await;
+        let error = connect_error(&fx).await;
+        assert!(
+            matches!(error, GatewayUpstreamConnectError::Mtls(_)),
+            "the scripted handshake fault surfaces unchanged, got {error:?}",
+        );
+        assert_eq!(count(&fx.mtls.attempts), 1);
+        assert_eq!(*fx.mtls.expected_peers.lock().expect("peer log"), vec![route_service()]);
+        assert_fail_closed_residue_is_empty(&fx);
+    }
+
+    /// Selected-workload gate, restart and same-id redeploy: every allocation
+    /// of the Route's workload presents the one workload identity, so a
+    /// different backend of that workload is served, not refused.
+    ///
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn any_allocation_of_the_routes_service_is_not_refused() {
+        for backend in [7_u32, 8, 4_000] {
+            let fx = fixture(ReceiptMode::Selected).await;
+            fx.dataplane.selected_backend.store(backend, Ordering::SeqCst);
+            let error = connect_error(&fx).await;
+            assert!(
+                matches!(error, GatewayUpstreamConnectError::Mtls(_)),
+                "backend {backend} of the Route's workload reaches the handshake, got {error:?}",
+            );
+            assert_eq!(
+                *fx.mtls.expected_peers.lock().expect("peer log"),
+                vec![route_service()],
+                "backend {backend}",
+            );
+        }
+    }
+
+    /// Selected-workload gate, no verdict is cached: a refusal leaves no
+    /// state, so once the Route's own Service answers again the very next
+    /// connect reaches the handshake.
+    ///
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    #[should_panic(expected = "the selected backend belongs to another workload")]
+    async fn a_refusal_caches_nothing_and_the_next_connect_is_decided_afresh() {
+        let fx = fixture(ReceiptMode::Selected).await;
+        recycle_the_address_to_a_stranger(&fx);
+        let refused = connect_error(&fx).await;
+        assert!(
+            matches!(refused, GatewayUpstreamConnectError::UpstreamNotRouteService { .. }),
+            "the selected backend belongs to another workload, so it is refused: {refused:?}",
+        );
+        assert_eq!(count(&fx.mtls.attempts), 0);
+        *fx.dataplane.selected_peer.lock().expect("selected peer") = route_service();
+        let served = connect_error(&fx).await;
+        assert!(matches!(served, GatewayUpstreamConnectError::Mtls(_)));
+        assert_eq!(count(&fx.mtls.attempts), 1, "the second connect reached the handshake");
+        assert_eq!(fx.dataplane.live_intent_count().expect("intent count"), 0);
+        assert_eq!(fx.dataplane.live_receipts().expect("receipt count").len(), 0);
+        assert_eq!(fx.ledger.len(), 0);
+    }
+
+    /// Selected-workload gate, no backend: a `NoBackend` receipt stays
+    /// `NoBackend` however the dataplane would have identified a backend; no
+    /// identity is resolved, so the comparison is not reached.
+    ///
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn no_backend_is_not_a_route_service_refusal() {
+        let fx = fixture(ReceiptMode::NoBackend).await;
+        recycle_the_address_to_a_stranger(&fx);
+        let error = connect_error(&fx).await;
+        assert!(matches!(error, GatewayUpstreamConnectError::NoBackend), "got {error:?}");
+        assert!(fx.dataplane.identity_lookups.lock().expect("identity log").is_empty());
+        assert_eq!(count(&fx.mtls.attempts), 0);
+    }
+
+    /// Selected-workload gate, unavailable identity: when the selected
+    /// backend's identity cannot be resolved the error stays
+    /// `SelectedIdentity`; there is nothing to compare, so no Route-Service
+    /// refusal is reported.
+    ///
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn an_unresolvable_selected_identity_is_not_reported_as_a_route_service_refusal() {
+        let fx = fixture(ReceiptMode::Selected).await;
+        recycle_the_address_to_a_stranger(&fx);
+        fx.dataplane.identity_missing.store(true, Ordering::SeqCst);
+        let error = connect_error(&fx).await;
+        let GatewayUpstreamConnectError::SelectedIdentity(_) = &error else {
+            panic!("an unresolvable identity stays SelectedIdentity, got {error:?}");
+        };
+        assert_fail_closed_residue_is_empty(&fx);
+        assert_eq!(count(&fx.mtls.attempts), 0);
+    }
+
+    /// Selected-workload gate, handshake-time mismatch: the selected backend
+    /// IS the Route's Service but the peer on the wire presents another
+    /// workload. That keeps today's typed handshake error, not the new one.
+    ///
+    /// CONTRACT_SHAPE: bounded-change.
+    #[tokio::test]
+    async fn a_peer_that_differs_from_the_selected_identity_keeps_the_handshake_error() {
+        let fx = fixture(ReceiptMode::Selected).await;
+        let error = connect_error(&fx).await;
+        assert!(
+            matches!(
+                error,
+                GatewayUpstreamConnectError::Mtls(
+                    GatewayClientMtlsError::PeerSpiffeMismatch { .. }
+                )
+            ),
+            "got {error:?}",
+        );
+        assert_eq!(count(&fx.mtls.attempts), 1);
     }
 
     /// S-PIG-28..30 family: every `GatewayClientMtlsError` the port can return
@@ -973,7 +1163,8 @@ mod acceptance {
         let fx = fixture_with(ReceiptMode::Selected, Some(GatewayClientMtlsError::Handshake), true)
             .await;
         {
-            let connect = fx.connector.connect(fx.frontend, deadline(&fx));
+            let expected = route_service();
+            let connect = fx.connector.connect(fx.frontend, &expected, deadline(&fx));
             tokio::pin!(connect);
             let parked = tokio::time::timeout(Duration::from_secs(5), fx.mtls.parked.notified());
             tokio::select! {
@@ -1082,7 +1273,9 @@ mod acceptance {
             fx.clock.tick(Duration::from_secs(1));
             fx.mtls.release.notify_one();
         };
-        let (result, ()) = tokio::join!(fx.connector.connect(fx.frontend, deadline(&fx)), drive);
+        let expected = route_service();
+        let (result, ()) =
+            tokio::join!(fx.connector.connect(fx.frontend, &expected, deadline(&fx)), drive);
         let Err(error) = result else {
             panic!("an owner failure cannot yield an authenticated upstream");
         };

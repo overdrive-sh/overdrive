@@ -2588,6 +2588,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "x509-parser",
  "zeroize",
 ]

@@ -1481,6 +1481,28 @@ pub struct GatewayWorld {
     cleanup: CleanupObservation,
 }
 
+/// Resources of the Service every conformance world deploys.
+const SERVICE_MEMORY: &str = "128MiB";
+
+/// A second Service on [`SERVICE_PORT`]: the workload another Route's address
+/// is recycled to.
+pub const OTHER_SERVICE_ID: &str = "docs-site";
+
+/// The first string value named `name` anywhere in `value`.
+fn find_string_field(value: &serde_json::Value, name: &str) -> Option<String> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| map.values().find_map(|inner| find_string_field(inner, name))),
+        serde_json::Value::Array(items) => {
+            items.iter().find_map(|inner| find_string_field(inner, name))
+        }
+        _ => None,
+    }
+}
+
 /// The cgroup directory every Service allocation scope lives under.
 const WORKLOAD_SCOPES: &str = "/sys/fs/cgroup/overdrive.slice/workloads.slice";
 
@@ -1566,6 +1588,94 @@ impl GatewayWorld {
         })
         .await
         .expect("the Service allocation reaches Running within 120 s");
+    }
+
+    /// Wait (at most 120 s) for one desired and one Running replica of `id`.
+    pub async fn wait_running_service(&self, id: &str) {
+        tokio::time::timeout(Duration::from_secs(120), async {
+            while !self.api.one_replica_running(id).await {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the Service {id} reaches Running within 120 s"));
+    }
+
+    /// The platform-issued VIP of Service `id`, as `GET /v1/workloads/{id}`
+    /// describes it.
+    pub async fn service_vip(&self, id: &str) -> String {
+        let response = self
+            .api
+            .get(&format!("/v1/workloads/{id}"))
+            .await
+            .unwrap_or_else(|error| panic!("GET /v1/workloads/{id}: {error}"));
+        assert!(response.status().is_success(), "describe {id}: {}", response.status());
+        let body: serde_json::Value = response.json().await.expect("describe body");
+        find_string_field(&body, "vip")
+            .unwrap_or_else(|| panic!("the description of {id} carries a vip: {body}"))
+    }
+
+    /// Delete workload `id` through the public API (`DELETE /v1/workloads/{id}`,
+    /// the verb `overdrive workload delete` sends) and wait (at most 120 s)
+    /// until its teardown completed: the lifecycle state is `deleted`, which is
+    /// after the Service VIP was released.
+    pub async fn delete_workload_and_wait(&self, id: &str) {
+        let response = self
+            .api
+            .delete(&format!("/v1/workloads/{id}?volumes=false"))
+            .await
+            .unwrap_or_else(|error| panic!("DELETE /v1/workloads/{id}: {error}"));
+        assert!(response.status().is_success(), "delete {id}: {}", response.status());
+        tokio::time::timeout(Duration::from_secs(120), async {
+            loop {
+                if let Ok(response) = self.api.get(&format!("/v1/allocs?job={id}")).await
+                    && let Ok(body) = response.json::<serde_json::Value>().await
+                    && body["lifecycle"]["state"] == "deleted"
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the delete of {id} completes within 120 s"));
+    }
+
+    /// Restart workload `id` through the public API
+    /// (`POST /v1/workloads/{id}/restart`).
+    pub async fn restart_workload(&self, id: &str) {
+        let response = self
+            .api
+            .post_json(&format!("/v1/workloads/{id}/restart"), &serde_json::json!({}))
+            .await
+            .unwrap_or_else(|error| panic!("POST /v1/workloads/{id}/restart: {error}"));
+        assert!(response.status().is_success(), "restart {id}: {}", response.status());
+    }
+
+    /// The status of `GET path` through the public Route once the dataplane
+    /// selects some backend: polled once a second, at most 90 times, past the
+    /// `503` the gateway answers while no backend is programmed. Returns the
+    /// first status that is not a `503`.
+    pub async fn public_status_once_a_backend_is_selected(&self, path: &'static str) -> u16 {
+        for _ in 0..90 {
+            let client = self.client();
+            let status = blocking(move || {
+                client
+                    .connect()
+                    .and_then(|mut connection| {
+                        connection
+                            .exchange(&Request::get(path))
+                            .map_err(|error| io::Error::other(format!("{error:?}")))
+                    })
+                    .map_or(0, |response| response.status())
+            })
+            .await;
+            if status != 503 {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        panic!("the public URL answered 503 for 90 s: no backend was ever selected");
     }
 
     /// Wait (at most `bound`) for `listener_bound` in the gateway status.
@@ -1692,13 +1802,21 @@ impl GatewayWorld {
 
     /// Submit the VM Service through the public API.
     pub async fn deploy_service(&self) {
+        self.deploy_service_as(SERVICE_ID, SERVICE_MEMORY).await;
+    }
+
+    /// Submit a VM Service named `id` on [`SERVICE_PORT`] with `memory`
+    /// (the spec digest, and with it the Service VIP, follows both), serving
+    /// the same staged guest. The submission may follow a delete of the same
+    /// id: the outcome is not asserted, only the identity and the status.
+    pub async fn deploy_service_as(&self, id: &str, memory: &str) {
         let command = self.staged.command.to_owned();
         let body = serde_json::json!({
             "spec": {
                 "kind": "service",
-                "id": SERVICE_ID,
+                "id": id,
                 "replicas": 1,
-                "resources": { "cpu": "500m", "memory": "128MiB" },
+                "resources": { "cpu": "500m", "memory": memory },
                 "vm": {
                     "command": command,
                     "args": [],
@@ -1711,19 +1829,28 @@ impl GatewayWorld {
                 "liveness_probes": []
             }
         });
-        self.api.submit_workload(SERVICE_ID, &body).await;
+        let response =
+            self.api.post_json("/v1/workloads", &body).await.expect("POST /v1/workloads");
+        assert_eq!(response.status(), reqwest::StatusCode::OK, "the Service {id} is accepted");
+        let response: serde_json::Value = response.json().await.expect("decode submit response");
+        assert_eq!(response["workload_id"], id);
     }
 
     /// Declare the whole-host Route (`/` as a segment prefix) through the
     /// public API.
     pub async fn declare_route(&self) {
+        self.declare_route_to(SERVICE_ID).await;
+    }
+
+    /// Declare (or replace) the whole-host Route so that it names `service`.
+    pub async fn declare_route_to(&self, service: &str) {
         let body = serde_json::json!({
             "id": ROUTE_ID,
             "hostname": PUBLIC_HOSTNAME,
             "path": "/",
             "path_match": "segment_prefix",
             "certified_key": CERTIFIED_KEY_ID,
-            "target": { "service": SERVICE_ID, "port": SERVICE_PORT, "protocol": "tcp" }
+            "target": { "service": service, "port": SERVICE_PORT, "protocol": "tcp" }
         });
         let response = self.api.post_json("/v1/routes", &body).await.expect("POST /v1/routes");
         assert!(
