@@ -361,7 +361,6 @@ fn assert_first_event_fields(first: &Captured, n: u32, entry_kind: Option<&str>)
 /// message gives no free-space advice. Fault stimulus: every `RunResult` append
 /// fails. Oracle: captured tracing events.
 #[tokio::test]
-#[should_panic(expected = "the first failure of the append must be logged")]
 async fn the_first_append_failure_is_logged_with_the_pinned_structured_fields() {
     let (journal, clock, probes) = world();
     let capture = capture_engine_errors(&clock);
@@ -383,7 +382,6 @@ async fn the_first_append_failure_is_logged_with_the_pinned_structured_fields() 
 /// `entry_kind` `reload`. Fault stimulus: the journal cannot be read from the moment the first
 /// retry attempt is recorded. Oracle: captured tracing events.
 #[tokio::test]
-#[should_panic(expected = "the failed reload must be logged")]
 async fn a_failed_re_drive_reload_is_logged_with_the_reload_entry_kind() {
     let (journal, clock, probes) = world();
     let capture = capture_engine_errors(&clock);
@@ -406,7 +404,6 @@ async fn a_failed_re_drive_reload_is_logged_with_the_reload_entry_kind() {
 /// append of both instances fails for 230 s of logical time. Oracle: captured events and attempt
 /// counts per instance.
 #[tokio::test]
-#[should_panic(expected = "the append failure must be logged again after a minute")]
 async fn the_append_failure_event_is_rate_limited_to_once_a_minute_per_instance() {
     let (journal, clock, probes) = world();
     let capture = capture_engine_errors(&clock);
@@ -669,7 +666,6 @@ fn reload_outage_after_the_first_retry_record(journal: &Arc<ScriptedJournal>) ->
 /// waits a hundred seconds on a failing disk is not budget-exhausted by that wait. Fault stimulus:
 /// the reload fails for 100 s of logical time. Oracle: row, step run count.
 #[tokio::test]
-#[should_panic(expected = "a retry wait must not count toward max_duration")]
 async fn a_long_journal_outage_between_attempts_does_not_exhaust_the_step_budget() {
     let (journal, clock, probes) = world();
     let reload_down = reload_outage_after_the_first_retry_record(&journal);

@@ -62,7 +62,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -463,14 +463,17 @@ impl WorkflowEngine {
         // therefore capture the raw ports + the journal, not a pre-built ctx.
         let journal = Arc::clone(&self.journal);
         let obs = Arc::clone(&self.obs);
-        let clock = Arc::clone(&self.clock);
         let transport = Arc::clone(&self.transport);
         let entropy = Arc::clone(&self.entropy);
-        let retry_entropy = Arc::clone(&self.retry_entropy);
-        let shutdown = self.shutdown.clone();
+        let retry = JournalRetryEnv {
+            clock: Arc::clone(&self.clock),
+            entropy: Arc::clone(&self.retry_entropy),
+            shutdown: self.shutdown.clone(),
+        };
         let action_emit = self.action_emit.clone();
         let correlation = correlation.clone();
         let workflow_id = workflow_id.clone();
+        let reporter = Arc::new(RetryReporter::new(workflow_id.clone(), correlation.clone()));
         // The opaque CBOR `input` bytes the erased body decodes into its
         // typed `Input` (ADR-0065 §1). Cloned into the spawned task; the
         // engine never interprets them — the `ErasedWorkflowAdapter` is the
@@ -513,11 +516,10 @@ impl WorkflowEngine {
                 replay_buffer,
                 &journal,
                 &obs,
-                &clock,
                 &transport,
                 &entropy,
-                &retry_entropy,
-                &shutdown,
+                &retry,
+                &reporter,
                 &action_emit,
                 &workflow_id,
             )
@@ -702,22 +704,26 @@ async fn drive_to_terminal(
     seed: Vec<LoadedEntry>,
     journal: &Arc<dyn JournalStore>,
     obs: &Arc<dyn ObservationStore>,
-    clock: &Arc<dyn Clock>,
     transport: &Arc<dyn Transport>,
     entropy: &Arc<dyn Entropy>,
-    retry_entropy: &Arc<dyn Entropy>,
-    shutdown: &CancellationToken,
+    retry: &JournalRetryEnv,
+    reporter: &Arc<RetryReporter>,
     action_emit: &ActionEmitSender,
     workflow_id: &WorkflowId,
 ) -> WorkflowStatus {
+    let clock = &retry.clock;
     let mut seed = Some(seed);
     loop {
         // (1) Load + partition into a fresh cursor for this drive.
         let drive_buffer = match seed.take() {
             Some(buffer) => buffer,
-            None => match retry_in_place(clock.as_ref(), retry_entropy.as_ref(), || {
-                journal.load_journal(workflow_id)
-            })
+            None => match retry_in_place(
+                clock.as_ref(),
+                retry.entropy.as_ref(),
+                Some(reporter.as_ref()),
+                JournalOperation::Reload,
+                || journal.load_journal(workflow_id),
+            )
             .await
             {
                 Ok(buffer) => buffer,
@@ -742,18 +748,17 @@ async fn drive_to_terminal(
         // buffer is moved into the cursor — the `max_duration` gate recomputes
         // elapsed against it on this drive.
         let window_started_at = retry_window_start(&drive_buffer);
-        let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new_with_channels(
-            Arc::clone(journal),
-            workflow_id.clone(),
-            drive_buffer,
-            action_emit.clone(),
-            Arc::clone(obs),
-            JournalRetryEnv {
-                clock: Arc::clone(clock),
-                entropy: Arc::clone(retry_entropy),
-                shutdown: shutdown.clone(),
-            },
-        ));
+        let cursor: Arc<dyn JournalCursor> = Arc::new(
+            JournalCursorHandle::new_with_channels(
+                Arc::clone(journal),
+                workflow_id.clone(),
+                drive_buffer,
+                action_emit.clone(),
+                Arc::clone(obs),
+                retry.share(),
+            )
+            .with_retry_reporter(Arc::clone(reporter)),
+        );
         let ctx =
             WorkflowCtx::new(Arc::clone(clock), Arc::clone(transport), Arc::clone(entropy), cursor);
 
@@ -832,45 +837,16 @@ async fn drive_to_terminal(
         // backoff are RECOMPUTED, never persisted ("Persist inputs, not derived
         // state").
         let now = clock.unix_now();
-        match redrive_decision(outcome, attempts, window_started_at, now) {
+        // P8: the time spent waiting in a journal retry is not part of the
+        // retry window's elapsed time, so the gate reads `now` less that wait.
+        let gate_now = now.saturating_sub(reporter.waited_in_window());
+        match redrive_decision(outcome, attempts, window_started_at, gate_now) {
             RedriveDecision::Terminal(status) => return status,
             RedriveDecision::Redrive { backoff } => {
-                // Record the attempt INPUT (D4) — a `RetryAttempted` command
-                // (off the cursor walk; engine bookkeeping). The attempt count
-                // is recomputed from the journal on the next iteration, never a
-                // persisted counter. The digest is over the attempt's inputs
-                // (the instance id + attempt index) per "Persist inputs, not
-                // derived state". The FIRST `RetryAttempted` for the instance
-                // stamps `started_at_unix = Some(now)` — the retry window's
-                // start (an input the `max_duration` gate recovers on later
-                // drives); every subsequent attempt carries `None` (ADR-0065
-                // Gap 2 sub-decision 1).
-                let attempt_digest = ContentHash::of(
-                    format!("{}:retry:{attempts}", workflow_id.as_str()).as_bytes(),
-                );
-                let started_at_unix = if attempts == 0 { Some(now) } else { None };
-                let entry = LoadedEntry::Command(JournalCommand::RetryAttempted {
-                    attempt_digest,
-                    started_at_unix,
-                });
-                if let Err(err) = retry_in_place(clock.as_ref(), retry_entropy.as_ref(), || {
-                    journal.append(workflow_id, &entry)
-                })
-                .await
+                if let Err(status) =
+                    record_retry_attempt(journal, retry, reporter, workflow_id, attempts, now).await
                 {
-                    // A retryable failure was retried in place; what reaches here is
-                    // deterministic. The engine must not re-drive against an
-                    // unjournaled attempt (the count would be wrong on resume), so
-                    // it converges to Failed.
-                    tracing::error!(
-                        target: "overdrive::workflow_engine",
-                        workflow_id = %workflow_id,
-                        err = %err,
-                        "failed to append RetryAttempted; converging to Failed",
-                    );
-                    return WorkflowStatus::Failed {
-                        terminal: TerminalError::explicit("retry bookkeeping append failed"),
-                    };
+                    return status;
                 }
                 // Park on the injected Clock for the policy-driven backoff
                 // window (`initial_delay * exponentiation_factor^attempts`,
@@ -883,6 +859,57 @@ async fn drive_to_terminal(
             }
         }
     }
+}
+
+/// Record the attempt INPUT (D4) — a `RetryAttempted` command (off the cursor
+/// walk; engine bookkeeping). The attempt count is recomputed from the journal
+/// on the next iteration, never a persisted counter. The digest is over the
+/// attempt's inputs (the instance id + attempt index) per "Persist inputs, not
+/// derived state". The FIRST `RetryAttempted` for the instance stamps
+/// `started_at_unix = Some(now)` — the retry window's start (an input the
+/// `max_duration` gate recovers on later drives); every subsequent attempt
+/// carries `None` (ADR-0065 Gap 2 sub-decision 1).
+///
+/// A retryable failure is retried in place; an `Err` is deterministic. The
+/// engine must not re-drive against an unjournaled attempt (the count would be
+/// wrong on resume), so it converges to the returned `Failed` status.
+async fn record_retry_attempt(
+    journal: &Arc<dyn JournalStore>,
+    retry: &JournalRetryEnv,
+    reporter: &RetryReporter,
+    workflow_id: &WorkflowId,
+    attempts: u32,
+    now: Duration,
+) -> Result<(), WorkflowStatus> {
+    let attempt_digest =
+        ContentHash::of(format!("{}:retry:{attempts}", workflow_id.as_str()).as_bytes());
+    let started_at_unix = if attempts == 0 {
+        reporter.mark_window_start();
+        Some(now)
+    } else {
+        None
+    };
+    let entry =
+        LoadedEntry::Command(JournalCommand::RetryAttempted { attempt_digest, started_at_unix });
+    retry_in_place(
+        retry.clock.as_ref(),
+        retry.entropy.as_ref(),
+        Some(reporter),
+        JournalOperation::RetryAttempted,
+        || journal.append(workflow_id, &entry),
+    )
+    .await
+    .map_err(|err| {
+        tracing::error!(
+            target: "overdrive::workflow_engine",
+            workflow_id = %workflow_id,
+            err = %err,
+            "failed to append RetryAttempted; converging to Failed",
+        );
+        WorkflowStatus::Failed {
+            terminal: TerminalError::explicit("retry bookkeeping append failed"),
+        }
+    })
 }
 
 /// The deterministic, address-free kind-label of a [`JournalCommand`] —
@@ -1226,6 +1253,8 @@ fn initial_command_cursor(commands: &[JournalCommand]) -> usize {
 pub struct JournalCursorHandle {
     /// The retrying cursor's injected inputs (ADR-0404).
     retry: JournalRetryEnv,
+    /// The engine's per-instance retry bookkeeping; `None` for a raw-context handle.
+    reporter: Option<Arc<RetryReporter>>,
     journal: Arc<dyn JournalStore>,
     workflow_id: WorkflowId,
     /// The replayable, **cursor-advancing** commands of the loaded run, in
@@ -1331,24 +1360,176 @@ fn jittered_wait(window: Duration, entropy: &dyn Entropy) -> Duration {
     half + Duration::from_nanos(entropy.u64() % span.saturating_add(1))
 }
 
+/// The journal operation a retry event names. The `entry_kind` field of the
+/// `workflow.journal.retry_failed` event is [`as_str`](Self::as_str): the
+/// snake_case of the matching `JournalCommand` / `JournalNotification` variant
+/// (`run_result`, `sleep_armed`, ...), `terminal` for the `Terminal` entry, or
+/// `reload` for a journal reload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JournalOperation {
+    Started,
+    RunResult,
+    SleepArmed,
+    SignalAwaited,
+    ActionEmitted,
+    RetryAttempted,
+    Terminal,
+    SignalSeen,
+    Reload,
+}
+
+impl JournalOperation {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::RunResult => "run_result",
+            Self::SleepArmed => "sleep_armed",
+            Self::SignalAwaited => "signal_awaited",
+            Self::ActionEmitted => "action_emitted",
+            Self::RetryAttempted => "retry_attempted",
+            Self::Terminal => "terminal",
+            Self::SignalSeen => "signal_seen",
+            Self::Reload => "reload",
+        }
+    }
+
+    const fn appending(entry: &LoadedEntry) -> Self {
+        match entry {
+            LoadedEntry::Command(JournalCommand::Started { .. }) => Self::Started,
+            LoadedEntry::Command(JournalCommand::RunResult { .. }) => Self::RunResult,
+            LoadedEntry::Command(JournalCommand::SleepArmed { .. }) => Self::SleepArmed,
+            LoadedEntry::Command(JournalCommand::SignalAwaited { .. }) => Self::SignalAwaited,
+            LoadedEntry::Command(JournalCommand::ActionEmitted { .. }) => Self::ActionEmitted,
+            LoadedEntry::Command(JournalCommand::RetryAttempted { .. }) => Self::RetryAttempted,
+            LoadedEntry::Command(JournalCommand::Terminal { .. }) => Self::Terminal,
+            LoadedEntry::Notification(JournalNotification::SignalSeen { .. }) => Self::SignalSeen,
+        }
+    }
+}
+
+/// The least interval between two retry error events of one instance.
+const RETRY_EVENT_INTERVAL: Duration = Duration::from_secs(60);
+
+/// The file name the journal store lives in, carried by the retry error event.
+const JOURNAL_FILE: &str = "workflow-journal.redb";
+
+/// Per-instance retry bookkeeping, in memory only (ADR-0404, P8): the rate limit
+/// of the retry error event and the retry wait accumulated within the instance's
+/// retry window.
+struct RetryReporter {
+    workflow_id: WorkflowId,
+    correlation: CorrelationKey,
+    state: parking_lot::Mutex<RetryReporterState>,
+}
+
+#[derive(Default)]
+struct RetryReporterState {
+    last_logged: Option<Instant>,
+    waited: Duration,
+    waited_at_window_start: Duration,
+}
+
+impl RetryReporter {
+    fn new(workflow_id: WorkflowId, correlation: CorrelationKey) -> Self {
+        Self { workflow_id, correlation, state: parking_lot::Mutex::default() }
+    }
+
+    /// Log the retry error event for a failure of `operation`, unless the instance
+    /// logged one less than [`RETRY_EVENT_INTERVAL`] ago on the injected clock.
+    fn report_failure(
+        &self,
+        operation: JournalOperation,
+        attempt: u32,
+        elapsed: Duration,
+        now: Instant,
+        error: &crate::journal::JournalStoreError,
+    ) {
+        {
+            let mut state = self.state.lock();
+            let due = state
+                .last_logged
+                .is_none_or(|at| now.saturating_duration_since(at) >= RETRY_EVENT_INTERVAL);
+            if !due {
+                return;
+            }
+            state.last_logged = Some(now);
+        }
+        tracing::error!(
+            name: "workflow.journal.retry_failed",
+            target: "overdrive::workflow_engine",
+            workflow_id = %self.workflow_id,
+            correlation = %self.correlation,
+            entry_kind = operation.as_str(),
+            attempt,
+            elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            journal_file = JOURNAL_FILE,
+            error = %error,
+            "journal operation `{}` failed; the journal store at workflow-journal.redb is being \
+             reopened and the operation retried; check the device holding the node's data \
+             directory for I/O errors",
+            operation.as_str(),
+        );
+    }
+
+    /// Add a completed retry wait to the instance's accumulated total.
+    fn record_wait(&self, wait: Duration) {
+        let mut state = self.state.lock();
+        state.waited = state.waited.saturating_add(wait);
+    }
+
+    /// The retry window opens now: waits accumulated so far are outside it.
+    fn mark_window_start(&self) {
+        let mut state = self.state.lock();
+        state.waited_at_window_start = state.waited;
+    }
+
+    /// The retry wait accumulated since the window opened (P8).
+    fn waited_in_window(&self) -> Duration {
+        let state = self.state.lock();
+        state.waited.saturating_sub(state.waited_at_window_start)
+    }
+}
+
 /// Run `attempt` until it does not fail retryably (ADR-0404): the wait starts at 1 s,
 /// doubles per consecutive failure of this one operation up to 60 s, and is jittered
 /// within its window from the retry-private entropy stream, on the injected clock.
-/// There is no attempt limit. A deterministic failure is returned at once.
+/// There is no attempt limit. A deterministic failure is returned at once. Each
+/// retryable failure is reported through `reporter` (rate-limited per instance) and
+/// each wait is added to its accumulated total.
 async fn retry_in_place<T, Fut>(
     clock: &dyn Clock,
     entropy: &dyn Entropy,
+    reporter: Option<&RetryReporter>,
+    operation: JournalOperation,
     mut attempt: impl FnMut() -> Fut,
 ) -> Result<T, crate::journal::JournalStoreError>
 where
     Fut: std::future::Future<Output = Result<T, crate::journal::JournalStoreError>>,
 {
     let mut window = RETRY_INITIAL_WAIT;
+    let mut failures: u32 = 0;
+    let mut first_failure_at: Option<Instant> = None;
     loop {
         match attempt().await {
             Ok(value) => return Ok(value),
-            Err(crate::journal::JournalStoreError::Io(_)) => {
-                clock.sleep(jittered_wait(window, entropy)).await;
+            Err(err @ crate::journal::JournalStoreError::Io(_)) => {
+                let now = clock.now();
+                let first = *first_failure_at.get_or_insert(now);
+                failures = failures.saturating_add(1);
+                if let Some(reporter) = reporter {
+                    reporter.report_failure(
+                        operation,
+                        failures,
+                        now.saturating_duration_since(first),
+                        now,
+                        &err,
+                    );
+                }
+                let wait = jittered_wait(window, entropy);
+                clock.sleep(wait).await;
+                if let Some(reporter) = reporter {
+                    reporter.record_wait(wait);
+                }
                 window = (window * 2).min(RETRY_MAX_WAIT);
             }
             Err(
@@ -1370,6 +1551,17 @@ pub struct JournalRetryEnv {
     pub entropy: Arc<dyn Entropy>,
     /// Cancelled by the engine's `request_shutdown`; ends a retry at its next sleep boundary.
     pub shutdown: CancellationToken,
+}
+
+impl JournalRetryEnv {
+    /// A second handle on the same clock, entropy stream and shutdown signal.
+    fn share(&self) -> Self {
+        Self {
+            clock: Arc::clone(&self.clock),
+            entropy: Arc::clone(&self.entropy),
+            shutdown: self.shutdown.clone(),
+        }
+    }
 }
 
 impl JournalCursorHandle {
@@ -1395,6 +1587,7 @@ impl JournalCursorHandle {
         let initial = initial_command_cursor(&replay_commands);
         Self {
             retry,
+            reporter: None,
             journal,
             workflow_id,
             replay_commands,
@@ -1424,6 +1617,7 @@ impl JournalCursorHandle {
         let initial = initial_command_cursor(&replay_commands);
         Self {
             retry,
+            reporter: None,
             journal,
             workflow_id,
             replay_commands,
@@ -1434,13 +1628,23 @@ impl JournalCursorHandle {
         }
     }
 
+    /// Attach the engine's per-instance retry bookkeeping.
+    fn with_retry_reporter(mut self, reporter: Arc<RetryReporter>) -> Self {
+        self.reporter = Some(reporter);
+        self
+    }
+
     /// Append `entry`, retrying a retryable store failure in place (ADR-0404). The body
     /// stays parked inside the ctx op for as long as the store fails retryably; only a
     /// deterministic failure surfaces, as [`WorkflowCtxError::JournalRecord`].
     async fn append_in_place(&self, entry: &LoadedEntry) -> Result<(), WorkflowCtxError> {
-        retry_in_place(self.retry.clock.as_ref(), self.retry.entropy.as_ref(), || {
-            self.journal.append(&self.workflow_id, entry)
-        })
+        retry_in_place(
+            self.retry.clock.as_ref(),
+            self.retry.entropy.as_ref(),
+            self.reporter.as_deref(),
+            JournalOperation::appending(entry),
+            || self.journal.append(&self.workflow_id, entry),
+        )
         .await
         .map_err(|err| WorkflowCtxError::JournalRecord { message: err.to_string() })
     }
