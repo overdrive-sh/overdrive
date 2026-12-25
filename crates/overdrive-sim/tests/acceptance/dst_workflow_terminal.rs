@@ -54,7 +54,6 @@ async fn first_failing_append_lands(journal_landing_seed: u64) -> bool {
 /// by a `restart-engine` row, `restart-engine` carries no `fault-` prefix, and the `heal` row is
 /// last. Oracle: the written schedule files. `CONTRACT_SHAPE`: pure-function. RED-scaffold.
 #[test]
-#[should_panic(expected = "some of 256 seeds must plan a restart-engine row after a journal fault")]
 fn the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds() {
     let dir = scratch();
     for name in WORKFLOW_SCENARIOS {
@@ -107,7 +106,6 @@ fn the_planned_landing_seeds_of_a_sweep_exercise_both_outcomes_of_a_failing_appe
 /// publishes only from a durable `Terminal`. Oracle: the scenario verdict.
 /// `CONTRACT_SHAPE`: bounded-change. RED-scaffold.
 #[test]
-#[should_panic(expected = "some seed must plan the failed-append-then-restart path")]
 fn a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal() {
     let dir = scratch();
     for name in WORKFLOW_SCENARIOS {
@@ -142,9 +140,6 @@ fn a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal(
 /// semantic digests of the two replays. `CONTRACT_SHAPE`: bounded-change (only the landing draw
 /// differs). RED-scaffold.
 #[test]
-#[should_panic(
-    expected = "the landing draw must change the observed trace for some failed-append then restart schedule"
-)]
 fn the_landing_draw_changes_what_a_failed_append_then_restart_schedule_observes() {
     let dir = scratch();
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");

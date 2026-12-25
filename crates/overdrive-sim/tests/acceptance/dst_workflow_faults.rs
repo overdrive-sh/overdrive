@@ -177,7 +177,6 @@ fn assert_plans_exactly_the_declared_classes(flow: &Flow) {
 }
 
 #[test]
-#[should_panic(expected = "a swarm picks at least one fault class")]
 fn the_replay_equivalence_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&REPLAY);
 }
@@ -188,19 +187,16 @@ fn the_journal_write_ordering_scenario_plans_exactly_its_declared_classes() {
 }
 
 #[test]
-#[should_panic(expected = "a swarm picks at least one fault class")]
 fn the_exactly_once_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&EXACTLY_ONCE);
 }
 
 #[test]
-#[should_panic(expected = "a swarm picks at least one fault class")]
 fn the_budget_exhaustion_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&BUDGET);
 }
 
 #[test]
-#[should_panic(expected = "a swarm picks at least one fault class")]
 fn the_per_step_policy_scenario_plans_exactly_its_declared_classes() {
     assert_plans_exactly_the_declared_classes(&PER_STEP);
 }
@@ -241,7 +237,6 @@ fn assert_every_plan_holds_a_fault_and_passes(flow: &Flow) {
 }
 
 #[test]
-#[should_panic(expected = "every plan must hold a fault row")]
 fn every_replay_equivalence_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&REPLAY);
 }
@@ -252,19 +247,16 @@ fn every_journal_write_ordering_plan_holds_its_oracle_under_faults_and_after_hea
 }
 
 #[test]
-#[should_panic(expected = "every plan must hold a fault row")]
 fn every_exactly_once_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&EXACTLY_ONCE);
 }
 
 #[test]
-#[should_panic(expected = "every plan must hold a fault row")]
 fn every_budget_exhaustion_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&BUDGET);
 }
 
 #[test]
-#[should_panic(expected = "every plan must hold a fault row")]
 fn every_per_step_policy_plan_holds_its_oracle_under_faults_and_after_heal() {
     assert_every_plan_holds_a_fault_and_passes(&PER_STEP);
 }
@@ -312,7 +304,6 @@ fn assert_each_declared_class_changes_what_the_scenario_observes(flow: &Flow) {
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn each_declared_fault_class_changes_what_the_replay_equivalence_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&REPLAY);
 }
@@ -323,19 +314,16 @@ fn each_declared_fault_class_changes_what_the_journal_write_ordering_scenario_ob
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn each_declared_fault_class_changes_what_the_exactly_once_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&EXACTLY_ONCE);
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn each_declared_fault_class_changes_what_the_budget_exhaustion_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&BUDGET);
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn each_declared_fault_class_changes_what_the_per_step_policy_scenario_observes() {
     assert_each_declared_class_changes_what_the_scenario_observes(&PER_STEP);
 }
@@ -399,7 +387,6 @@ fn assert_arming_and_clearing_at_one_instant_changes_nothing(flow: &Flow) {
 }
 
 #[test]
-#[should_panic(expected = "to arm and clear it")]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_replay_equivalence_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&REPLAY);
 }
@@ -410,28 +397,22 @@ fn faults_cleared_at_the_heal_instant_change_nothing_the_replay_equivalence_scen
 /// owner's refusals and retries instead (a refused append, the late record) and the pending marker
 /// comes off when the echo is gone.
 #[test]
-#[should_panic(
-    expected = "armed and cleared at the heal instant changed what the scenario observes"
-)]
 fn a_journal_fault_cleared_at_the_heal_instant_changes_nothing_the_journal_write_ordering_scenario_observes()
  {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&ORDERING);
 }
 
 #[test]
-#[should_panic(expected = "to arm and clear it")]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_exactly_once_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&EXACTLY_ONCE);
 }
 
 #[test]
-#[should_panic(expected = "to arm and clear it")]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_budget_exhaustion_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&BUDGET);
 }
 
 #[test]
-#[should_panic(expected = "to arm and clear it")]
 fn faults_cleared_at_the_heal_instant_change_nothing_the_per_step_policy_scenario_observes() {
     assert_arming_and_clearing_at_one_instant_changes_nothing(&PER_STEP);
 }
@@ -474,7 +455,6 @@ fn assert_removing_the_heal_row_fails_liveness_under_a_persistent_fault(flow: &F
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn removing_the_heal_row_leaves_a_replay_equivalence_instance_short_of_its_terminal() {
     assert_removing_the_heal_row_fails_liveness_under_a_persistent_fault(&REPLAY);
 }
@@ -485,19 +465,16 @@ fn removing_the_heal_row_leaves_a_journal_write_ordering_instance_short_of_its_t
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn removing_the_heal_row_leaves_an_exactly_once_instance_short_of_its_terminal() {
     assert_removing_the_heal_row_fails_liveness_under_a_persistent_fault(&EXACTLY_ONCE);
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn removing_the_heal_row_leaves_a_budget_exhaustion_instance_short_of_its_terminal() {
     assert_removing_the_heal_row_fails_liveness_under_a_persistent_fault(&BUDGET);
 }
 
 #[test]
-#[should_panic(expected = "plans must hold the rows under test")]
 fn removing_the_heal_row_leaves_a_per_step_policy_instance_short_of_its_terminal() {
     assert_removing_the_heal_row_fails_liveness_under_a_persistent_fault(&PER_STEP);
 }
@@ -539,13 +516,11 @@ fn assert_a_failed_append_then_restart_plan_replays_with_a_stable_terminal(flow:
 }
 
 #[test]
-#[should_panic(expected = "some seed must plan the failed-append-then-restart path")]
 fn a_replay_equivalence_plan_with_a_failed_append_then_a_restart_keeps_its_terminal() {
     assert_a_failed_append_then_restart_plan_replays_with_a_stable_terminal(&REPLAY);
 }
 
 #[test]
-#[should_panic(expected = "some seed must plan the failed-append-then-restart path")]
 fn an_exactly_once_plan_with_a_failed_append_then_a_restart_keeps_its_terminal() {
     assert_a_failed_append_then_restart_plan_replays_with_a_stable_terminal(&EXACTLY_ONCE);
 }
@@ -583,25 +558,21 @@ fn assert_a_journal_fault_is_planned_beside_a_second_instance(flow: &Flow) {
 }
 
 #[test]
-#[should_panic(expected = "must plan a journal fault with a second instance started")]
 fn a_journal_fault_is_planned_beside_a_second_replay_equivalence_instance() {
     assert_a_journal_fault_is_planned_beside_a_second_instance(&REPLAY);
 }
 
 #[test]
-#[should_panic(expected = "must plan a journal fault with a second instance started")]
 fn a_journal_fault_is_planned_beside_a_second_exactly_once_instance() {
     assert_a_journal_fault_is_planned_beside_a_second_instance(&EXACTLY_ONCE);
 }
 
 #[test]
-#[should_panic(expected = "must plan a journal fault with a second instance started")]
 fn a_journal_fault_is_planned_beside_a_second_budget_exhaustion_instance() {
     assert_a_journal_fault_is_planned_beside_a_second_instance(&BUDGET);
 }
 
 #[test]
-#[should_panic(expected = "must plan a journal fault with a second instance started")]
 fn a_journal_fault_is_planned_beside_a_second_per_step_policy_instance() {
     assert_a_journal_fault_is_planned_beside_a_second_instance(&PER_STEP);
 }
@@ -657,13 +628,11 @@ fn assert_restart_rows_follow_a_start_and_change_what_the_owner_does(flow: &Flow
 }
 
 #[test]
-#[should_panic(expected = "must plan a restart-engine row")]
 fn restart_engine_rows_follow_a_start_and_change_what_the_budget_exhaustion_scenario_observes() {
     assert_restart_rows_follow_a_start_and_change_what_the_owner_does(&BUDGET);
 }
 
 #[test]
-#[should_panic(expected = "must plan a restart-engine row")]
 fn restart_engine_rows_follow_a_start_and_change_what_the_per_step_policy_scenario_observes() {
     assert_restart_rows_follow_a_start_and_change_what_the_owner_does(&PER_STEP);
 }

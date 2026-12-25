@@ -4,21 +4,39 @@
 //! failure, exactly-once effects across an engine restart, budget exhaustion and the per-step
 //! retry policy.
 //!
-//! All five run the production `WorkflowEngine` (the journal write ordering scenario drives a raw
-//! `WorkflowCtx`) over in-memory `Sim*` ports on a `SimClock` only the driver ticks. Instances are started
-//! by rows; parked work (a sleep, a signal poll, a retry backoff) wakes only on driver advances,
-//! and the world reads the journal, the transport inboxes, the emit channel and the observation
-//! store after each settle. Nothing joins an engine task: a wait for a terminal is a heal-phase
-//! liveness check.
+//! All five run the production `WorkflowEngine` over in-memory `Sim*` ports on a `SimClock` only
+//! the driver ticks. Instances are started by rows; parked work (a sleep, a signal poll, a retry
+//! backoff, an append waiting out a journal fault) wakes only on driver advances, and the world
+//! reads the journal, the transport inboxes, the emit channel and the observation store after each
+//! settle. Nothing joins an engine task: a wait for a terminal is a heal-phase liveness check.
+//!
+//! Fault classes (feature-delta § "Scenarios, declared classes and spec coverage"):
+//! `journal-fsync-failure` for all five and `observation-write-failure` for #5, #31, #33 and #35.
+//! A journal fault is sticky until the `heal` row: every append and load fails, so a start under it
+//! is refused (the owner re-issues it after the heal, as the lifecycle reconciler's resync does),
+//! and a step's record is retried in place. A row-write failure is a queue of refused writes of
+//! the engine's terminal row; the owner republishes after the heal. The world's own stimulus
+//! writes never consume the owner's queued failures, and its journal reads go around the armed
+//! fault without consuming anything (the sim never suspends, so no engine task runs in between).
 //!
 //! The provision-record family runs beside a reference: the same rows (starts and signal writes)
 //! applied to a second engine over its own fault-free ports on its own clock, never restarted.
 //! Safety, after every row and heal tick: each journal agrees with its reference journal wherever
-//! both hold an entry, no effect fires twice, no instance appends past its terminal, and no
-//! action is emitted before the signal it waits for arrives. Liveness, from the `heal` row: every
-//! started instance's journal (kind order, recorded step contents, the sleep deadline), effects,
-//! emits and terminal equal the reference's. The retrying shapes compare against the re-drive
-//! count their drawn policy implies.
+//! both hold an entry, no effect fires twice (a datagram delivered for a step whose record never
+//! became durable before an engine died is the one that re-fires, and is discounted once), no
+//! instance appends past its terminal, no action is emitted before the signal it waits for
+//! arrives, and the terminal-publication contract holds (ADR-0403, ADR-0404, ADR-0407): every
+//! `WorkflowTerminal` row ever published for an instance carries one status (DST-1), a row never
+//! runs ahead of the journal's first `Terminal` and equals it (DST-2), a second instance keeps its
+//! own row through the first's append failure (DST-3), no status is derived from an injected
+//! failure and the claim is held until a `Terminal` is durable (DST-5), and the journal never
+//! holds two `Terminal` entries (DST-6). While a journal fault is armed with landing off, nothing
+//! is appended. Liveness, from the `heal` row: every started instance's journal (kind order,
+//! recorded step contents, the sleep deadline), effects, emits and terminal equal the
+//! reference's, the journal holds exactly one `Terminal` and the row equals it, republished after
+//! the heal where a row write had failed (DST-4, DST-5b). The retrying shapes compare against the
+//! re-drive count their drawn policy implies, exactly for the attempt gates (a count the journal
+//! holds) and for a duration gate no restart, refused start or armed time disturbed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
@@ -27,13 +45,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use futures::FutureExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 use overdrive_control_plane::journal::{
     JournalCommand, JournalNotification, JournalStore, LoadedEntry, WorkflowId,
 };
 use overdrive_control_plane::workflow_runtime::{
-    ActionEmitReceiver, JournalCursorHandle, JournalRetryEnv, WORKFLOW_RETRY_BUDGET,
-    WorkflowEngine, WorkflowRegistry,
+    ActionEmitReceiver, WORKFLOW_RETRY_BUDGET, WorkflowEngine, WorkflowEngineError,
+    WorkflowRegistry,
 };
 use overdrive_core::id::{ContentHash, CorrelationKey, NodeId};
 use overdrive_core::reconcilers::Action;
@@ -42,18 +60,21 @@ use overdrive_core::testing::workflow::{
 };
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::entropy::Entropy;
-use overdrive_core::traits::observation_store::{ObservationStore, ObservationWrite};
+use overdrive_core::traits::observation_store::{
+    LagAwareSubscription, ObservationRow, ObservationStore, ObservationStoreError,
+    ObservationWrite, SubscriptionEvent,
+};
 use overdrive_core::traits::transport::Transport;
 use overdrive_core::workflow::{
-    JournalCursor, RunRetryPolicy, SignalValue, StepError, TerminalError, TerminalErrorKind,
-    Workflow, WorkflowCtx, WorkflowName, WorkflowStart, WorkflowStatus,
+    RunRetryPolicy, SignalValue, StepError, TerminalError, TerminalErrorKind, Workflow,
+    WorkflowCtx, WorkflowName, WorkflowStart, WorkflowStatus,
 };
 use parking_lot::Mutex;
 use rand::{Rng as _, RngCore as _};
-use tokio_util::sync::CancellationToken;
 
 use serde::{Deserialize, Serialize};
 
+use crate::FaultClass;
 use crate::RootSeed;
 use crate::adapters::clock::SimClock;
 use crate::adapters::entropy::SimEntropy;
@@ -61,10 +82,10 @@ use crate::adapters::journal::SimJournalStore;
 use crate::adapters::observation_store::SimObservationStore;
 use crate::adapters::transport::{SimInbox, SimTransport};
 use crate::harness::{
-    Execution, TimelineScenario, TimelineWorld, Trace, Violation, run_world, settle,
+    Execution, TimelineScenario, TimelineWorld, Trace, Violation, draw_swarm, run_world, settle,
 };
 use crate::invariants::Invariant;
-use crate::invariants::owner_stack::{HOST, violation};
+use crate::invariants::owner_stack::{HOST, MAX_QUEUED_FAILURES, violation};
 use crate::schedule::{Body, DrawSet, LandingDraws, Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
 
@@ -73,6 +94,9 @@ const HEAL_TICK: Duration = Duration::from_secs(1);
 /// Heal ticks the liveness check may consume: the longest drawn sleep plus the longest retry
 /// chain, with slack.
 const LIVENESS_BOUND_TICKS: u64 = 400;
+/// Heal ticks a plan holding a journal fault row adds: an append parked in its retry when the
+/// heal clears the fault settles within the pinned cap of 300 s of logical time (ADR-0404).
+const JOURNAL_RETRY_TICKS: u64 = 300;
 /// The largest clock step one advance takes, so a long gap wakes chained timers in order.
 const CLOCK_STEP: Duration = Duration::from_secs(1);
 /// The step, in whole milliseconds, while a duration-gated instance retries. The engine's backoff
@@ -90,8 +114,14 @@ const _: () = assert!(DURATION_WINDOW_REDRIVES <= *DURATION_GATE_ATTEMPTS.start(
 const START_WINDOW_MS: u64 = 2_000;
 /// No row is placed before this offset, so a restart can precede every start.
 const FIRST_ROW_MS: u64 = 100;
-/// The datagram payload the raw-context step sends.
-const STEP_PAYLOAD: &[u8] = b"provision-record";
+/// How long a drive of an attempt-gated retrying step takes before it fails: a row at the
+/// drive's start offset lands while the drive is in flight, so an armed journal fails the append
+/// that follows it. A duration-gated step takes none, so its window math stays exact.
+const STEP_LATENCY: Duration = Duration::from_millis(100);
+/// Most fault rows one chosen class plans.
+const FAULT_ROWS_MAX: usize = 3;
+/// The peer a refused row write names.
+const ROW_STORE_PEER: &str = "sim-observation";
 
 /// The shape of one workflow instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +215,28 @@ impl Shape {
         }
     }
 
+    /// The journal kinds of an uninterrupted run of a shape with no signal wait.
+    fn expected_kinds(&self) -> Option<Vec<&'static str>> {
+        match self {
+            Self::Provision { .. } => Some(vec!["Started", "RunResult", "Terminal"]),
+            Self::ProvisionSleep { .. } => {
+                Some(vec!["Started", "RunResult", "SleepArmed", "RunResult", "Terminal"])
+            }
+            _ => None,
+        }
+    }
+
+    /// How long a drive of the shape's step takes before it fails.
+    const fn step_latency(&self) -> Duration {
+        match self {
+            Self::AlwaysTransient | Self::PerStepAttempts { .. } => STEP_LATENCY,
+            Self::Provision { .. }
+            | Self::ProvisionSleep { .. }
+            | Self::ProvisionSignal
+            | Self::PerStepDuration { .. } => Duration::ZERO,
+        }
+    }
+
     /// Ports a started instance of this shape fires effects on.
     fn ports(&self) -> Vec<u16> {
         match self {
@@ -247,6 +299,10 @@ row_enum! {
         /// Drop the engine, build a successor over the same stores, and resume every unfinished
         /// instance.
         RestartEngine {} = "restart-engine",
+        /// Arm the journal's fsync failure.
+        FaultJournalFsyncFailure {} = "fault-journal-fsync-failure",
+        /// Queue `count` refusals of the engine's terminal row write.
+        FaultObservationWriteFailure { count: u32 } = "fault-observation-write-failure",
         /// The fault phase ends.
         Heal {} = "heal",
     }
@@ -262,6 +318,10 @@ row_enum! {
         /// Drop the engine, build a successor over the same stores, and resume every unfinished
         /// instance.
         RestartEngine {} = "restart-engine",
+        /// Arm the journal's fsync failure.
+        FaultJournalFsyncFailure {} = "fault-journal-fsync-failure",
+        /// Queue `count` refusals of the engine's terminal row write.
+        FaultObservationWriteFailure { count: u32 } = "fault-observation-write-failure",
         /// The fault phase ends.
         Heal {} = "heal",
     }
@@ -272,6 +332,13 @@ row_enum! {
     pub(crate) enum BudgetExhaustionRow {
         /// `WorkflowEngine::start` for the instance.
         StartWorkflow { instance: InstanceSpec } = "start-workflow",
+        /// Drop the engine, build a successor over the same stores, and resume every unfinished
+        /// instance.
+        RestartEngine {} = "restart-engine",
+        /// Arm the journal's fsync failure.
+        FaultJournalFsyncFailure {} = "fault-journal-fsync-failure",
+        /// Queue `count` refusals of the engine's terminal row write.
+        FaultObservationWriteFailure { count: u32 } = "fault-observation-write-failure",
         /// The fault phase ends.
         Heal {} = "heal",
     }
@@ -282,6 +349,13 @@ row_enum! {
     pub(crate) enum PerStepPolicyRow {
         /// `WorkflowEngine::start` for the instance.
         StartWorkflow { instance: InstanceSpec } = "start-workflow",
+        /// Drop the engine, build a successor over the same stores, and resume every unfinished
+        /// instance.
+        RestartEngine {} = "restart-engine",
+        /// Arm the journal's fsync failure.
+        FaultJournalFsyncFailure {} = "fault-journal-fsync-failure",
+        /// Queue `count` refusals of the engine's terminal row write.
+        FaultObservationWriteFailure { count: u32 } = "fault-observation-write-failure",
         /// The fault phase ends.
         Heal {} = "heal",
     }
@@ -290,8 +364,8 @@ row_enum! {
 row_enum! {
     /// One row of `workflow-journal-write-ordering`.
     pub(crate) enum JournalWriteOrderingRow {
-        /// One step of a raw `WorkflowCtx` over the shared journal, on `port`.
-        CtxRun { id: String, port: u16 } = "ctx-run",
+        /// `WorkflowEngine::start` for the instance.
+        StartWorkflow { instance: InstanceSpec } = "start-workflow",
         /// Arm the journal's fsync failure.
         FaultJournalFsyncFailure {} = "fault-journal-fsync-failure",
         /// The fault phase ends.
@@ -303,22 +377,79 @@ row_enum! {
 /// scenario's.
 pub(crate) type WorkflowPlan<D, R> = TimelineFile<D, R>;
 
-/// A scenario's row enum: it applies each of its rows to the world by calling the world's shared
-/// helpers.
+/// What a row asks of the world.
+pub(crate) enum Command<'a> {
+    Start(&'a InstanceSpec),
+    WriteSignal(&'a str),
+    RestartEngine,
+    ArmJournalFault,
+    ArmRowWriteFailures(u32),
+    Heal,
+}
+
+/// A scenario's row enum: it maps each of its rows to a world command.
 pub(crate) trait WorkflowRows: Row + Send + Sync + Sized + 'static {
     fn op(&self) -> &'static str;
+
+    /// What the row asks of the world.
+    fn command(&self) -> Command<'_>;
 
     /// The row that ends the fault phase, at `at_ms`.
     fn heal(at_ms: u64) -> Self;
 
-    /// The ports the row's instance or raw step sends on.
-    fn ports(&self) -> Vec<u16>;
+    /// The fault row of a class the scenario declares, at `at_ms`; `count` is the number of
+    /// queued row-write refusals of an `observation-write-failure` row.
+    fn fault(class: FaultClass, at_ms: u64, count: u32) -> Self;
+
+    /// An engine restart row at `at_ms`, for a scenario whose row enum has the op.
+    fn restart(at_ms: u64) -> Option<Self>;
+
+    /// The class of a fault row.
+    fn fault_class(&self) -> Option<FaultClass> {
+        match self.command() {
+            Command::ArmJournalFault => Some(FaultClass::JournalFsyncFailure),
+            Command::ArmRowWriteFailures(_) => Some(FaultClass::ObservationWriteFailure),
+            Command::Start(_)
+            | Command::WriteSignal(_)
+            | Command::RestartEngine
+            | Command::Heal => None,
+        }
+    }
+
+    /// The ports the row's instance sends on.
+    fn ports(&self) -> Vec<u16> {
+        match self.command() {
+            Command::Start(instance) => instance.shape.ports(),
+            Command::WriteSignal(_)
+            | Command::RestartEngine
+            | Command::ArmJournalFault
+            | Command::ArmRowWriteFailures(_)
+            | Command::Heal => Vec::new(),
+        }
+    }
 
     fn apply(
         &self,
         world: &mut WorkflowWorld<Self>,
         trace: &mut Trace,
-    ) -> impl Future<Output = Result<(), Violation>> + Send;
+    ) -> impl Future<Output = Result<(), Violation>> + Send {
+        async move {
+            match self.command() {
+                Command::Start(instance) => world.start_workflow(instance, trace).await,
+                Command::WriteSignal(value) => world.write_signal(value, trace).await,
+                Command::RestartEngine => world.restart_engine(trace).await,
+                Command::ArmJournalFault => {
+                    world.arm_fsync_failure();
+                    Ok(())
+                }
+                Command::ArmRowWriteFailures(count) => {
+                    world.arm_row_write_failures(count);
+                    Ok(())
+                }
+                Command::Heal => Ok(()),
+            }
+        }
+    }
 }
 
 /// The row of the scenario's rows that ends the fault phase, `extra_ms` after the last row.
@@ -332,31 +463,35 @@ impl WorkflowRows for ReplayEquivalenceRow {
         Self::op(self)
     }
 
+    fn command(&self) -> Command<'_> {
+        match self {
+            Self::StartWorkflow { instance, .. } => Command::Start(instance),
+            Self::WriteSignal { value, .. } => Command::WriteSignal(value),
+            Self::RestartEngine { .. } => Command::RestartEngine,
+            Self::FaultJournalFsyncFailure { .. } => Command::ArmJournalFault,
+            Self::FaultObservationWriteFailure { count, .. } => {
+                Command::ArmRowWriteFailures(*count)
+            }
+            Self::Heal { .. } => Command::Heal,
+        }
+    }
+
     fn heal(at_ms: u64) -> Self {
         Self::Heal { at_ms }
     }
 
-    fn ports(&self) -> Vec<u16> {
-        match self {
-            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
-            Self::WriteSignal { .. } | Self::RestartEngine { .. } | Self::Heal { .. } => Vec::new(),
+    fn fault(class: FaultClass, at_ms: u64, count: u32) -> Self {
+        match class {
+            FaultClass::JournalFsyncFailure => Self::FaultJournalFsyncFailure { at_ms },
+            FaultClass::ObservationWriteFailure => {
+                Self::FaultObservationWriteFailure { at_ms, count }
+            }
+            other => unreachable!("the scenario does not declare {}", other.as_str()),
         }
     }
 
-    async fn apply(
-        &self,
-        world: &mut WorkflowWorld<Self>,
-        trace: &mut Trace,
-    ) -> Result<(), Violation> {
-        match self {
-            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
-            Self::WriteSignal { value, .. } => world.write_signal(value, trace).await,
-            Self::RestartEngine { .. } => world.restart_engine(trace).await,
-            Self::Heal { .. } => {
-                world.heal(trace);
-                Ok(())
-            }
-        }
+    fn restart(at_ms: u64) -> Option<Self> {
+        Some(Self::RestartEngine { at_ms })
     }
 }
 
@@ -365,31 +500,35 @@ impl WorkflowRows for ExactlyOnceRow {
         Self::op(self)
     }
 
+    fn command(&self) -> Command<'_> {
+        match self {
+            Self::StartWorkflow { instance, .. } => Command::Start(instance),
+            Self::WriteSignal { value, .. } => Command::WriteSignal(value),
+            Self::RestartEngine { .. } => Command::RestartEngine,
+            Self::FaultJournalFsyncFailure { .. } => Command::ArmJournalFault,
+            Self::FaultObservationWriteFailure { count, .. } => {
+                Command::ArmRowWriteFailures(*count)
+            }
+            Self::Heal { .. } => Command::Heal,
+        }
+    }
+
     fn heal(at_ms: u64) -> Self {
         Self::Heal { at_ms }
     }
 
-    fn ports(&self) -> Vec<u16> {
-        match self {
-            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
-            Self::WriteSignal { .. } | Self::RestartEngine { .. } | Self::Heal { .. } => Vec::new(),
+    fn fault(class: FaultClass, at_ms: u64, count: u32) -> Self {
+        match class {
+            FaultClass::JournalFsyncFailure => Self::FaultJournalFsyncFailure { at_ms },
+            FaultClass::ObservationWriteFailure => {
+                Self::FaultObservationWriteFailure { at_ms, count }
+            }
+            other => unreachable!("the scenario does not declare {}", other.as_str()),
         }
     }
 
-    async fn apply(
-        &self,
-        world: &mut WorkflowWorld<Self>,
-        trace: &mut Trace,
-    ) -> Result<(), Violation> {
-        match self {
-            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
-            Self::WriteSignal { value, .. } => world.write_signal(value, trace).await,
-            Self::RestartEngine { .. } => world.restart_engine(trace).await,
-            Self::Heal { .. } => {
-                world.heal(trace);
-                Ok(())
-            }
-        }
+    fn restart(at_ms: u64) -> Option<Self> {
+        Some(Self::RestartEngine { at_ms })
     }
 }
 
@@ -398,29 +537,34 @@ impl WorkflowRows for BudgetExhaustionRow {
         Self::op(self)
     }
 
+    fn command(&self) -> Command<'_> {
+        match self {
+            Self::StartWorkflow { instance, .. } => Command::Start(instance),
+            Self::RestartEngine { .. } => Command::RestartEngine,
+            Self::FaultJournalFsyncFailure { .. } => Command::ArmJournalFault,
+            Self::FaultObservationWriteFailure { count, .. } => {
+                Command::ArmRowWriteFailures(*count)
+            }
+            Self::Heal { .. } => Command::Heal,
+        }
+    }
+
     fn heal(at_ms: u64) -> Self {
         Self::Heal { at_ms }
     }
 
-    fn ports(&self) -> Vec<u16> {
-        match self {
-            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
-            Self::Heal { .. } => Vec::new(),
+    fn fault(class: FaultClass, at_ms: u64, count: u32) -> Self {
+        match class {
+            FaultClass::JournalFsyncFailure => Self::FaultJournalFsyncFailure { at_ms },
+            FaultClass::ObservationWriteFailure => {
+                Self::FaultObservationWriteFailure { at_ms, count }
+            }
+            other => unreachable!("the scenario does not declare {}", other.as_str()),
         }
     }
 
-    async fn apply(
-        &self,
-        world: &mut WorkflowWorld<Self>,
-        trace: &mut Trace,
-    ) -> Result<(), Violation> {
-        match self {
-            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
-            Self::Heal { .. } => {
-                world.heal(trace);
-                Ok(())
-            }
-        }
+    fn restart(at_ms: u64) -> Option<Self> {
+        Some(Self::RestartEngine { at_ms })
     }
 }
 
@@ -429,29 +573,34 @@ impl WorkflowRows for PerStepPolicyRow {
         Self::op(self)
     }
 
+    fn command(&self) -> Command<'_> {
+        match self {
+            Self::StartWorkflow { instance, .. } => Command::Start(instance),
+            Self::RestartEngine { .. } => Command::RestartEngine,
+            Self::FaultJournalFsyncFailure { .. } => Command::ArmJournalFault,
+            Self::FaultObservationWriteFailure { count, .. } => {
+                Command::ArmRowWriteFailures(*count)
+            }
+            Self::Heal { .. } => Command::Heal,
+        }
+    }
+
     fn heal(at_ms: u64) -> Self {
         Self::Heal { at_ms }
     }
 
-    fn ports(&self) -> Vec<u16> {
-        match self {
-            Self::StartWorkflow { instance, .. } => instance.shape.ports(),
-            Self::Heal { .. } => Vec::new(),
+    fn fault(class: FaultClass, at_ms: u64, count: u32) -> Self {
+        match class {
+            FaultClass::JournalFsyncFailure => Self::FaultJournalFsyncFailure { at_ms },
+            FaultClass::ObservationWriteFailure => {
+                Self::FaultObservationWriteFailure { at_ms, count }
+            }
+            other => unreachable!("the scenario does not declare {}", other.as_str()),
         }
     }
 
-    async fn apply(
-        &self,
-        world: &mut WorkflowWorld<Self>,
-        trace: &mut Trace,
-    ) -> Result<(), Violation> {
-        match self {
-            Self::StartWorkflow { instance, .. } => world.start_workflow(instance, trace).await,
-            Self::Heal { .. } => {
-                world.heal(trace);
-                Ok(())
-            }
-        }
+    fn restart(at_ms: u64) -> Option<Self> {
+        Some(Self::RestartEngine { at_ms })
     }
 }
 
@@ -460,33 +609,27 @@ impl WorkflowRows for JournalWriteOrderingRow {
         Self::op(self)
     }
 
+    fn command(&self) -> Command<'_> {
+        match self {
+            Self::StartWorkflow { instance, .. } => Command::Start(instance),
+            Self::FaultJournalFsyncFailure { .. } => Command::ArmJournalFault,
+            Self::Heal { .. } => Command::Heal,
+        }
+    }
+
     fn heal(at_ms: u64) -> Self {
         Self::Heal { at_ms }
     }
 
-    fn ports(&self) -> Vec<u16> {
-        match self {
-            Self::CtxRun { port, .. } => vec![*port],
-            Self::FaultJournalFsyncFailure { .. } | Self::Heal { .. } => Vec::new(),
+    fn fault(class: FaultClass, at_ms: u64, _count: u32) -> Self {
+        match class {
+            FaultClass::JournalFsyncFailure => Self::FaultJournalFsyncFailure { at_ms },
+            other => unreachable!("the scenario does not declare {}", other.as_str()),
         }
     }
 
-    async fn apply(
-        &self,
-        world: &mut WorkflowWorld<Self>,
-        trace: &mut Trace,
-    ) -> Result<(), Violation> {
-        match self {
-            Self::CtxRun { id, port, .. } => world.ctx_run(id, *port),
-            Self::FaultJournalFsyncFailure { .. } => {
-                world.arm_fsync_failure(trace);
-                Ok(())
-            }
-            Self::Heal { .. } => {
-                world.heal(trace);
-                Ok(())
-            }
-        }
+    fn restart(_at_ms: u64) -> Option<Self> {
+        None
     }
 }
 
@@ -495,6 +638,8 @@ pub(crate) trait WorkflowKind: 'static {
     const INVARIANT: Invariant;
     /// The scenario's closed row enum.
     type Row: WorkflowRows;
+    /// The fault classes the scenario declares, in `FaultClass::ALL` order.
+    const DECLARED: &'static [FaultClass];
     fn plan_rows(draws: &mut Draws) -> Vec<Self::Row>;
     /// The run-time draws the kind's file carries: the run draws, and for a kind whose store
     /// lands failing appends by a seeded draw, that draw from the `faults` stream.
@@ -502,6 +647,8 @@ pub(crate) trait WorkflowKind: 'static {
     fn draws(run: RunDraws, faults: &mut rand_chacha::ChaCha8Rng) -> Self::Draws;
     /// Whether the instances are checked against a fault-free, restart-free reference execution.
     const REFERENCE: bool = false;
+    /// The grid, in whole milliseconds, every row of a plan falls on.
+    const GRID_MS: u64 = 1;
 }
 
 /// The four seed streams a planner draws from.
@@ -509,8 +656,10 @@ pub(crate) struct Draws {
     schedule: rand_chacha::ChaCha8Rng,
     workload: rand_chacha::ChaCha8Rng,
     ids: rand_chacha::ChaCha8Rng,
+    faults: rand_chacha::ChaCha8Rng,
     next_port: u16,
     taken: BTreeSet<String>,
+    grid_ms: u64,
 }
 
 impl Draws {
@@ -527,6 +676,11 @@ impl Draws {
         let port = self.next_port;
         self.next_port += 1;
         port
+    }
+
+    /// `at_ms` rounded down onto the plan's row grid.
+    const fn on_grid(&self, at_ms: u64) -> u64 {
+        at_ms / self.grid_ms * self.grid_ms
     }
 
     fn start_at(&mut self) -> u64 {
@@ -547,6 +701,77 @@ impl Draws {
     }
 }
 
+/// Where a scenario's fault rows may fall, in whole milliseconds.
+struct FaultWindows {
+    /// A journal fault arms inside this window, which the scenario places over a drive: after the
+    /// last start of an instance whose sleep, signal wait or retry the fault reaches, or before
+    /// a start the armed journal then refuses.
+    journal: std::ops::Range<u64>,
+    /// A row-write failure is queued inside this window, ahead of terminal rows to refuse.
+    observation: std::ops::Range<u64>,
+}
+
+/// `start..end`, or a window `fallback_ms` wide at `start` when the scenario has no span.
+const fn window(start: u64, end: u64, fallback_ms: u64) -> std::ops::Range<u64> {
+    if end > start { start..end } else { start..start + fallback_ms }
+}
+
+/// Plan the fault rows of a scenario that declares `declared` classes: the swarm, then each
+/// chosen class's rows inside its window (feature-delta § "Planner behaviour"), appended to
+/// `rows`. Every plan holds at least one fault row. A journal fault is followed by an engine
+/// restart in about half of its rows, so the failed-append-then-restart path is reachable from a
+/// seed (feature-delta § "DST oracle"); a scenario without the op plans none.
+fn plan_faults<R: WorkflowRows>(
+    draws: &mut Draws,
+    declared: &[FaultClass],
+    windows: &FaultWindows,
+    rows: &mut Vec<R>,
+) {
+    for chosen in draw_swarm(&mut draws.faults, declared, FAULT_ROWS_MAX) {
+        for _ in 0..chosen.rows {
+            match chosen.class {
+                FaultClass::JournalFsyncFailure => {
+                    let at_ms = draws.faults.gen_range(windows.journal.clone());
+                    let at_ms = draws.on_grid(at_ms);
+                    rows.push(R::fault(chosen.class, at_ms, 0));
+                    if draws.faults.gen_bool(0.5) {
+                        let restart_at = at_ms + draws.faults.gen_range(50..1_500);
+                        rows.extend(R::restart(draws.on_grid(restart_at)));
+                    }
+                }
+                FaultClass::ObservationWriteFailure => {
+                    let at_ms = draws.faults.gen_range(windows.observation.clone());
+                    let at_ms = draws.on_grid(at_ms);
+                    let count = draws.faults.gen_range(1..=MAX_QUEUED_FAILURES);
+                    rows.push(R::fault(chosen.class, at_ms, count));
+                }
+                undeclared @ (FaultClass::GossipPartition
+                | FaultClass::GossipLoss
+                | FaultClass::GossipReorder
+                | FaultClass::GossipStall
+                | FaultClass::ObservationReadFailure
+                | FaultClass::ClockWallStepBack
+                | FaultClass::DriverStopFailure
+                | FaultClass::DriverStartRejection
+                | FaultClass::DriverExit
+                | FaultClass::VmmFault
+                | FaultClass::ViewStoreFsyncFailure
+                | FaultClass::DataplaneUpdateFailure
+                | FaultClass::VolumeBackingFault
+                | FaultClass::VmHostFault
+                | FaultClass::GatewayFault) => {
+                    unreachable!("the scenario does not declare {}", undeclared.as_str())
+                }
+            }
+        }
+    }
+}
+
+/// The offsets of the rows that start an instance.
+fn start_offsets<R: WorkflowRows>(rows: &[R]) -> Vec<u64> {
+    rows.iter().filter(|row| matches!(row.command(), Command::Start(_))).map(Row::at_ms).collect()
+}
+
 const SIGNAL_TOKENS: [&str; 4] =
     ["provision-signal-ready", "cert-ready", "dns-propagated", "validated"];
 
@@ -560,6 +785,8 @@ pub(crate) struct ReplayEquivalence;
 impl WorkflowKind for ReplayEquivalence {
     const INVARIANT: Invariant = Invariant::ReplayEquivalenceProvisionRecord;
     const REFERENCE: bool = true;
+    const DECLARED: &'static [FaultClass] =
+        &[FaultClass::ObservationWriteFailure, FaultClass::JournalFsyncFailure];
 
     type Row = ReplayEquivalenceRow;
     type Draws = RunDraws;
@@ -621,6 +848,20 @@ impl WorkflowKind for ReplayEquivalence {
             };
             rows.push(ReplayEquivalenceRow::RestartEngine { at_ms });
         }
+        // Every start precedes a journal fault, so no sleep deadline moves; the fault falls before
+        // the end of the longest wait, whose post-wait appends it fails.
+        let latest_start = start_offsets(&rows).into_iter().max().unwrap_or(FIRST_ROW_MS);
+        let wait_end = sleep_windows
+            .iter()
+            .map(|(start, span)| start + span)
+            .chain(signal_window.map(|(_, write)| write))
+            .max()
+            .unwrap_or(latest_start);
+        let windows = FaultWindows {
+            journal: window(latest_start, wait_end, 1_000),
+            observation: window(FIRST_ROW_MS, settled_by, 1_000),
+        };
+        plan_faults(draws, Self::DECLARED, &windows, &mut rows);
         rows.push(heal_after(&rows, 1_000));
         rows
     }
@@ -632,6 +873,8 @@ pub(crate) struct ExactlyOnceOnResume;
 impl WorkflowKind for ExactlyOnceOnResume {
     const INVARIANT: Invariant = Invariant::WorkflowExactlyOnceEffectOnResume;
     const REFERENCE: bool = true;
+    const DECLARED: &'static [FaultClass] =
+        &[FaultClass::ObservationWriteFailure, FaultClass::JournalFsyncFailure];
 
     type Row = ExactlyOnceRow;
     type Draws = RunDraws;
@@ -681,8 +924,41 @@ impl WorkflowKind for ExactlyOnceOnResume {
             let at_ms = start + 1 + draws.schedule.gen_range(0..span.max(2) - 1);
             rows.push(ExactlyOnceRow::RestartEngine { at_ms });
         }
+        let settled_by = rows.iter().map(Row::at_ms).max().unwrap_or(0);
+        let latest_start = start_offsets(&rows).into_iter().max().unwrap_or(FIRST_ROW_MS);
+        let wait_end =
+            windows.iter().map(|(start, span)| start + span).max().unwrap_or(latest_start);
+        let fault_windows = FaultWindows {
+            journal: window(latest_start, wait_end, 1_000),
+            observation: window(FIRST_ROW_MS, settled_by, 1_000),
+        };
+        plan_faults(draws, Self::DECLARED, &fault_windows, &mut rows);
         rows.push(heal_after(&rows, 1_000));
         rows
+    }
+}
+
+/// Restarts a retrying scenario plans after its instances start.
+fn plan_restarts<R: WorkflowRows>(draws: &mut Draws, rows: &mut Vec<R>) {
+    let first_start = start_offsets(rows).into_iter().min().unwrap_or(FIRST_ROW_MS);
+    for _ in 0..draws.workload.gen_range(0..=2) {
+        let after_first = draws.schedule.gen_range(0..1_500);
+        let at_ms = draws.on_grid(first_start + after_first) + draws.grid_ms;
+        rows.extend(R::restart(at_ms));
+    }
+}
+
+/// The fault windows of a retrying scenario: a journal fault falls before the last start (the
+/// start the armed journal refuses) or, when every instance starts together, just after it, while
+/// the retries are parked on their backoff; a row-write failure falls ahead of the first
+/// terminals.
+fn retry_windows<R: WorkflowRows>(rows: &[R]) -> FaultWindows {
+    let starts = start_offsets(rows);
+    let first = starts.iter().copied().min().unwrap_or(FIRST_ROW_MS);
+    let latest = starts.iter().copied().max().unwrap_or(first);
+    FaultWindows {
+        journal: window(first, latest + 400, 30),
+        observation: window(FIRST_ROW_MS, latest + 500, 500),
     }
 }
 
@@ -691,6 +967,8 @@ pub(crate) struct BudgetExhaustion;
 
 impl WorkflowKind for BudgetExhaustion {
     const INVARIANT: Invariant = Invariant::WorkflowBudgetExhaustionMintsTerminal;
+    const DECLARED: &'static [FaultClass] =
+        &[FaultClass::ObservationWriteFailure, FaultClass::JournalFsyncFailure];
     type Row = BudgetExhaustionRow;
     type Draws = LandingDraws;
 
@@ -713,6 +991,9 @@ impl WorkflowKind for BudgetExhaustion {
                 instance: InstanceSpec { id, shape: Shape::AlwaysTransient },
             });
         }
+        let windows = retry_windows(&rows);
+        plan_restarts(draws, &mut rows);
+        plan_faults(draws, Self::DECLARED, &windows, &mut rows);
         rows.push(heal_after(&rows, 1_000));
         rows
     }
@@ -740,6 +1021,9 @@ impl PerStepPolicy {
 
 impl WorkflowKind for PerStepPolicy {
     const INVARIANT: Invariant = Invariant::WorkflowPerStepRetryPolicyGovernsRedrive;
+    const DECLARED: &'static [FaultClass] =
+        &[FaultClass::ObservationWriteFailure, FaultClass::JournalFsyncFailure];
+    const GRID_MS: u64 = RETRY_STEP_MS;
     type Row = PerStepPolicyRow;
     type Draws = LandingDraws;
 
@@ -767,16 +1051,21 @@ impl WorkflowKind for PerStepPolicy {
                 instance: InstanceSpec { id, shape },
             });
         }
+        let windows = retry_windows(&rows);
+        plan_restarts(draws, &mut rows);
+        plan_faults(draws, Self::DECLARED, &windows, &mut rows);
         rows.push(heal_after(&rows, 1_000));
         rows
     }
 }
 
-/// Journal write ordering under an fsync failure, on a raw context (the interim form).
+/// Journal write ordering under an fsync failure, on the engine: a start the armed journal
+/// refuses, or a wait whose post-wait record it fails.
 pub(crate) struct JournalWriteOrdering;
 
 impl WorkflowKind for JournalWriteOrdering {
     const INVARIANT: Invariant = Invariant::WorkflowJournalWriteOrdering;
+    const DECLARED: &'static [FaultClass] = &[FaultClass::JournalFsyncFailure];
 
     type Row = JournalWriteOrderingRow;
     type Draws = RunDraws;
@@ -787,20 +1076,34 @@ impl WorkflowKind for JournalWriteOrdering {
 
     fn plan_rows(draws: &mut Draws) -> Vec<JournalWriteOrderingRow> {
         let fault_at = draws.schedule.gen_range(1_000..1_500);
-        let mut rows = vec![JournalWriteOrderingRow::FaultJournalFsyncFailure { at_ms: fault_at }];
+        let mut rows = Vec::new();
         for index in 0..draws.workload.gen_range(1..=2) {
             let id = draws.id();
-            let port = draws.port();
-            // The first instance always steps under the fault: the failing append is the
-            // scenario's defining case. A second instance steps before or under it.
-            let under_fault = index == 0 || draws.workload.gen_bool(0.5);
-            let at_ms = if under_fault {
-                fault_at + draws.schedule.gen_range(100..1_000)
+            // The first instance is always reached by the fault, the scenario's defining case:
+            // started under it (the armed journal refuses the start), or asleep when it arms (the
+            // post-sleep record fails). A second instance finishes before the fault (DST-3: its
+            // journal and row are unaffected) or starts under it.
+            let (shape, at_ms) = if index == 0 && draws.workload.gen_bool(0.5) {
+                (draws.sleep_shape(2..=20), fault_at - draws.schedule.gen_range(FIRST_ROW_MS..900))
+            } else if index == 1 && draws.workload.gen_bool(0.5) {
+                (
+                    Shape::Provision { port: draws.port() },
+                    draws.schedule.gen_range(FIRST_ROW_MS..1_000),
+                )
             } else {
-                draws.schedule.gen_range(FIRST_ROW_MS..1_000)
+                let shape = if draws.workload.gen_bool(0.5) {
+                    Shape::Provision { port: draws.port() }
+                } else {
+                    draws.sleep_shape(2..=20)
+                };
+                (shape, fault_at + draws.schedule.gen_range(100..1_000))
             };
-            rows.push(JournalWriteOrderingRow::CtxRun { at_ms, id, port });
+            rows.push(JournalWriteOrderingRow::StartWorkflow {
+                at_ms,
+                instance: InstanceSpec { id, shape },
+            });
         }
+        rows.push(JournalWriteOrderingRow::FaultJournalFsyncFailure { at_ms: fault_at });
         rows.push(heal_after(&rows, 1_000));
         rows
     }
@@ -830,9 +1133,13 @@ fn socket(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
 }
 
-/// A workflow whose `ctx.run` step always fails transiently: each drive bumps `attempts`.
+/// A workflow whose `ctx.run` step always fails transiently: each drive bumps `attempts`, then
+/// the step takes `latency` of logical time (a provisioning call in flight) before it fails, so a
+/// drive spans clock advances and a row can land while it is in flight.
 struct AlwaysTransientFailure {
     attempts: Arc<AtomicUsize>,
+    clock: Arc<dyn Clock>,
+    latency: Duration,
 }
 
 impl AlwaysTransientFailure {
@@ -845,13 +1152,8 @@ impl Workflow for AlwaysTransientFailure {
     type Input = ();
 
     async fn run(&self, ctx: &WorkflowCtx, _input: ()) -> Result<(), TerminalError> {
-        let attempts = Arc::clone(&self.attempts);
-        let _step: Result<(), _> = ctx
-            .run("provision", async move {
-                attempts.fetch_add(1, Ordering::SeqCst);
-                Err::<(), StepError>(StepError::retryable("transient: provision call failed"))
-            })
-            .await;
+        let step = failing_step(&self.attempts, &self.clock, self.latency);
+        let _step: Result<(), _> = ctx.run("provision", step).await;
         Ok(())
     }
 }
@@ -859,6 +1161,8 @@ impl Workflow for AlwaysTransientFailure {
 /// [`AlwaysTransientFailure`] with a per-step [`RunRetryPolicy`].
 struct PerStepPolicyTransient {
     attempts: Arc<AtomicUsize>,
+    clock: Arc<dyn Clock>,
+    latency: Duration,
     policy: RunRetryPolicy,
 }
 
@@ -872,19 +1176,33 @@ impl Workflow for PerStepPolicyTransient {
     type Input = ();
 
     async fn run(&self, ctx: &WorkflowCtx, _input: ()) -> Result<(), TerminalError> {
-        let attempts = Arc::clone(&self.attempts);
-        ctx.run("provision", async move {
-            attempts.fetch_add(1, Ordering::SeqCst);
-            Err::<(), StepError>(StepError::retryable("transient: provision call failed"))
-        })
-        .retry_policy(self.policy)
-        .await?;
+        ctx.run("provision", failing_step(&self.attempts, &self.clock, self.latency))
+            .retry_policy(self.policy)
+            .await?;
         Ok(())
     }
 }
 
-fn registry(pending: &PendingCell) -> WorkflowRegistry {
+/// One drive of the always-failing step: it counts the drive, takes `latency`, then fails.
+fn failing_step(
+    attempts: &Arc<AtomicUsize>,
+    clock: &Arc<dyn Clock>,
+    latency: Duration,
+) -> impl Future<Output = Result<(), StepError>> + Send + use<> {
+    let attempts = Arc::clone(attempts);
+    let clock = Arc::clone(clock);
+    async move {
+        attempts.fetch_add(1, Ordering::SeqCst);
+        if !latency.is_zero() {
+            clock.sleep(latency).await;
+        }
+        Err::<(), StepError>(StepError::retryable("transient: provision call failed"))
+    }
+}
+
+fn registry(pending: &PendingCell, clock: &Arc<SimClock>) -> WorkflowRegistry {
     let mut registry = WorkflowRegistry::new();
+    let step_clock = Arc::clone(clock) as Arc<dyn Clock>;
     let cell = Arc::clone(pending);
     registry.register(ProvisionRecord::spec().name, move || {
         let Shape::Provision { port } = pending_shape(&cell).shape else {
@@ -914,8 +1232,14 @@ fn registry(pending: &PendingCell) -> WorkflowRegistry {
         )
     });
     let cell = Arc::clone(pending);
+    let always_clock = Arc::clone(&step_clock);
     registry.register(unit_spec(AlwaysTransientFailure::WORKFLOW_NAME).name, move || {
-        AlwaysTransientFailure { attempts: pending_shape(&cell).attempts }
+        let pending = pending_shape(&cell);
+        AlwaysTransientFailure {
+            attempts: pending.attempts,
+            clock: Arc::clone(&always_clock),
+            latency: pending.shape.step_latency(),
+        }
     });
     let cell = Arc::clone(pending);
     registry.register(unit_spec(PerStepPolicyTransient::WORKFLOW_NAME).name, move || {
@@ -923,7 +1247,12 @@ fn registry(pending: &PendingCell) -> WorkflowRegistry {
         let Some(policy) = pending.shape.retry_policy() else {
             unreachable!("a per-step start sets a retrying shape")
         };
-        PerStepPolicyTransient { attempts: pending.attempts, policy }
+        PerStepPolicyTransient {
+            attempts: pending.attempts,
+            clock: Arc::clone(&step_clock),
+            latency: pending.shape.step_latency(),
+            policy,
+        }
     });
     registry
 }
@@ -1075,6 +1404,14 @@ fn check_effects_once(id: &str, effects: &[usize]) -> Result<(), String> {
     Ok(())
 }
 
+/// A completed instance fired each of its effects exactly once: a port delivered one datagram.
+fn check_effects_once_each(id: &str, effects: &[usize]) -> Result<(), String> {
+    if effects.iter().any(|count| *count != 1) {
+        return Err(format!("{id}: effects per port {effects:?}, exactly one datagram each"));
+    }
+    Ok(())
+}
+
 /// The journal opens with `Started`, holds one `Started` and at most one `Terminal`, and nothing
 /// is appended past the terminal.
 fn check_journal_structure(id: &str, run: &[LoadedEntry]) -> Result<(), String> {
@@ -1139,20 +1476,132 @@ fn check_retry_ledger(
     retries: usize,
     expected_redrives: usize,
 ) -> Result<(), String> {
-    match status {
-        WorkflowStatus::Failed { terminal }
-            if terminal.kind() == TerminalErrorKind::BudgetExhausted => {}
-        other => {
-            return Err(format!(
-                "{id}: expected an engine-minted budget exhaustion, got {}",
-                status_text(other)
-            ));
-        }
-    }
+    require_budget_exhausted(id, status)?;
     if retries != expected_redrives || drives != expected_redrives + 1 {
         return Err(format!(
             "{id}: {drives} drives and {retries} recorded retries, expected {} and {expected_redrives}",
             expected_redrives + 1
+        ));
+    }
+    Ok(())
+}
+
+/// The re-drive ledger of a duration-gated instance a restart, a refused start or armed time
+/// disturbed: the clock steps the drawn window is exact on did not hold, so the count the window
+/// implies is not asserted. The engine still minted `BudgetExhausted`, the window (not the
+/// attempt budget) ended the retries, and a drive stands behind every recorded retry.
+fn check_window_ledger(
+    id: &str,
+    status: &WorkflowStatus,
+    drives: usize,
+    retries: usize,
+    max_attempts: u32,
+) -> Result<(), String> {
+    require_budget_exhausted(id, status)?;
+    if retries >= max_attempts as usize {
+        return Err(format!(
+            "{id}: {retries} recorded retries, a duration window ends the retries before the \
+             attempt budget of {max_attempts}"
+        ));
+    }
+    if drives < retries + 1 {
+        return Err(format!("{id}: {drives} drives behind {retries} recorded retries"));
+    }
+    Ok(())
+}
+
+/// The engine minted `BudgetExhausted`.
+fn require_budget_exhausted(id: &str, status: &WorkflowStatus) -> Result<(), String> {
+    match status {
+        WorkflowStatus::Failed { terminal }
+            if terminal.kind() == TerminalErrorKind::BudgetExhausted =>
+        {
+            Ok(())
+        }
+        other => Err(format!(
+            "{id}: expected an engine-minted budget exhaustion, got {}",
+            status_text(other)
+        )),
+    }
+}
+
+/// Whether the journal holds a `Terminal` entry.
+fn has_terminal(run: &[LoadedEntry]) -> bool {
+    count_kind(run, "Terminal") > 0
+}
+
+/// The status of the journal's first `Terminal` entry.
+fn journal_terminal(run: &[LoadedEntry]) -> Option<&WorkflowStatus> {
+    run.iter().find_map(|entry| match entry {
+        LoadedEntry::Command(JournalCommand::Terminal { status }) => Some(status),
+        _ => None,
+    })
+}
+
+/// A published row never runs ahead of the journal and equals its first `Terminal` (DST-2).
+fn check_row_equals_journal(
+    id: &str,
+    run: &[LoadedEntry],
+    row: &WorkflowStatus,
+) -> Result<(), String> {
+    match journal_terminal(run) {
+        None => Err(format!(
+            "{id}: row {} published with no durable Terminal in the journal",
+            status_text(row)
+        )),
+        Some(journaled) if journaled != row => Err(format!(
+            "{id}: row {} against the journal's Terminal {}",
+            status_text(row),
+            status_text(journaled)
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+/// The journaled status is the one the instance's body decides, never one an injected failure
+/// derives (DST-5): a completed body completes, and a retrying shape ends in the engine's
+/// `BudgetExhausted`.
+fn check_decided_by_the_body(
+    id: &str,
+    status: &WorkflowStatus,
+    shape: &Shape,
+) -> Result<(), String> {
+    let decided = if shape.is_retrying() {
+        require_budget_exhausted(id, status).is_ok()
+    } else {
+        matches!(status, WorkflowStatus::Completed { .. })
+    };
+    if decided {
+        return Ok(());
+    }
+    Err(format!(
+        "{id}: terminal {} is not the status the instance's body decides",
+        status_text(status)
+    ))
+}
+
+/// After the heal the journal holds exactly one `Terminal` and the row equals it (DST-4, DST-5b).
+fn check_one_terminal_and_row(
+    id: &str,
+    run: &[LoadedEntry],
+    row: &WorkflowStatus,
+) -> Result<(), String> {
+    let terminals = count_kind(run, "Terminal");
+    if terminals != 1 {
+        return Err(format!("{id}: {terminals} Terminal entries after the heal, expected 1"));
+    }
+    check_row_equals_journal(id, run, row)
+}
+
+/// The journal kinds of a completed instance of a shape with no signal wait.
+fn check_expected_kinds(id: &str, run: &[LoadedEntry], shape: &Shape) -> Result<(), String> {
+    let Some(expected) = shape.expected_kinds() else {
+        return Err(format!("{id}: no restart-free execution to compare against"));
+    };
+    let seen = kinds(run);
+    if seen != expected {
+        return Err(format!(
+            "{id}: journal kinds {seen:?}, an uninterrupted run records {expected:?}"
         ));
     }
     Ok(())
@@ -1169,22 +1618,58 @@ struct Instance {
     workflow_id: WorkflowId,
     attempts: Arc<AtomicUsize>,
     reported_drives: usize,
+    /// The armed journal refused the instance's start; the owner re-issues it after the heal.
+    deferred: bool,
+    /// A restart, a refused start or journal-armed time passed while the instance was unfinished:
+    /// the clock steps its exact re-drive count rests on did not hold.
+    disturbed: bool,
+    /// Drives a restart lost: the dying engine's last drive was in flight, or failed with its
+    /// re-drive record not yet durable, so the successor drives that attempt again.
+    lost_drives: usize,
+    /// Datagrams, per port in port order, an engine delivered for a step whose record never became
+    /// durable before it died: the successor re-fires the step.
+    lost_effects: Vec<usize>,
+    /// Actions an engine emitted that its journal never recorded before it died.
+    lost_emits: usize,
+    reported: Reported,
 }
 
-/// One raw-context step runner the journal write ordering scenario drives.
-struct RawContext {
-    ctx: Arc<WorkflowCtx>,
-    port: u16,
-    calls: usize,
-    successes: usize,
-    /// The step in flight: a journal append failing retryably parks the step inside the ctx op
-    /// (ADR-0404), so the world never awaits it; it collects the step once it has finished.
-    step: Option<tokio::task::JoinHandle<StepOutcome>>,
+/// Which outcomes of an instance's `Terminal` the trace has recorded.
+#[derive(Default)]
+struct Reported {
+    /// The `Terminal` was seen durable.
+    terminal_durable: bool,
+    /// The `Terminal` is durable but its row write failed to publish it.
+    unpublished: bool,
 }
 
-/// What a raw context's `provision-write` step resolves to: the effect's own outcome, or the
-/// terminal error a deterministic journal failure ends the step with.
-type StepOutcome = Result<Result<usize, String>, TerminalError>;
+impl Instance {
+    fn new(spec: InstanceSpec, correlation: CorrelationKey, workflow_id: WorkflowId) -> Self {
+        let ports = spec.shape.ports().len();
+        Self {
+            spec,
+            correlation,
+            workflow_id,
+            attempts: Arc::new(AtomicUsize::new(0)),
+            reported_drives: 0,
+            deferred: false,
+            disturbed: false,
+            lost_drives: 0,
+            lost_effects: vec![0; ports],
+            lost_emits: 0,
+            reported: Reported::default(),
+        }
+    }
+
+    /// `delivered` datagrams per port, less the ones a dead engine's unrecorded steps re-fired.
+    fn discount_effects(&self, delivered: Vec<usize>) -> Vec<usize> {
+        delivered
+            .into_iter()
+            .zip(&self.lost_effects)
+            .map(|(count, lost)| count.saturating_sub(*lost))
+            .collect()
+    }
+}
 
 fn node() -> Result<NodeId, Violation> {
     NodeId::new("local").map_err(|error| violation(format!("node id: {error:?}")))
@@ -1207,7 +1692,7 @@ fn build_engine(
         Arc::clone(clock) as Arc<dyn Clock>,
         Arc::new(transport.clone()) as Arc<dyn Transport>,
         Arc::new(SimEntropy::new(entropy_seed)) as Arc<dyn Entropy>,
-        registry(pending),
+        registry(pending, clock),
         Arc::clone(obs) as Arc<dyn ObservationStore>,
     )
 }
@@ -1276,17 +1761,14 @@ impl Stack {
         &self,
         instance: &Instance,
         attempts: Arc<AtomicUsize>,
-    ) -> Result<(), Violation> {
+    ) -> Result<(), WorkflowEngineError> {
         *self.pending.lock() = Some(Pending {
             shape: instance.spec.shape.clone(),
             attempts,
             correlation: instance.correlation.clone(),
         });
         let spec = instance.spec.shape.spec();
-        self.engine
-            .start(&spec, &instance.correlation, &instance.workflow_id)
-            .await
-            .map_err(|error| violation(format!("start {}: {error:?}", instance.spec.id)))
+        self.engine.start(&spec, &instance.correlation, &instance.workflow_id).await
     }
 
     /// The instance's journal, read around an armed fault: while the failure is armed a load
@@ -1425,11 +1907,23 @@ impl Observed {
     }
 
     /// The instance's execution as observed.
-    fn record(&self, id: &str, instance: &Instance) -> InstanceRecord {
+    ///
+    /// `discount` removes what an engine that died before its journal recorded the step
+    /// delivered and emitted again in its successor.
+    fn record(&self, id: &str, instance: &Instance, discount: bool) -> InstanceRecord {
+        let effects = self.effects_of(&instance.spec.shape);
+        let (effects, emits) = if discount {
+            (
+                instance.discount_effects(effects),
+                self.emitted(id).saturating_sub(instance.lost_emits),
+            )
+        } else {
+            (effects, self.emitted(id))
+        };
         InstanceRecord {
             journal: self.run(id).to_vec(),
-            effects: self.effects_of(&instance.spec.shape),
-            emits: self.emitted(id),
+            effects,
+            emits,
             terminal: self.terminals.get(id).cloned(),
         }
     }
@@ -1441,15 +1935,74 @@ struct Reference {
     seen: Observed,
 }
 
+/// The terminal rows the world has seen published, from the subscription it opens at build and
+/// keeps across every engine restart (DST-1).
+struct Published {
+    events: LagAwareSubscription,
+    statuses: BTreeMap<CorrelationKey, WorkflowStatus>,
+}
+
+impl Published {
+    /// Fold every event the store has fanned out since the last drain: every `WorkflowTerminal`
+    /// row ever published for an instance carries the one status.
+    fn drain(&mut self) -> Result<(), String> {
+        while let Some(Some(event)) = self.events.next().now_or_never() {
+            match event {
+                SubscriptionEvent::Row(ObservationRow::WorkflowTerminal {
+                    correlation,
+                    status,
+                }) => {
+                    let first =
+                        self.statuses.entry(correlation.clone()).or_insert_with(|| status.clone());
+                    if *first != status {
+                        return Err(format!(
+                            "{correlation:?}: rows published with two statuses, {} then {}",
+                            status_text(first),
+                            status_text(&status)
+                        ));
+                    }
+                }
+                SubscriptionEvent::Row(_) => {}
+                SubscriptionEvent::Lagged { missed } => {
+                    return Err(format!("the terminal-row subscription lagged by {missed} rows"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A refused write of the engine's terminal row.
+fn refused_row_write() -> ObservationStoreError {
+    ObservationStoreError::Unreachable { peer: ROW_STORE_PEER.to_owned() }
+}
+
+/// The faults the world has armed and the heal has not cleared.
+#[derive(Default)]
+struct Armed {
+    /// The journal's fsync failure.
+    journal: bool,
+    /// Row-write refusals queued for the engine's terminal row.
+    row_writes: bool,
+}
+
 pub(crate) struct WorkflowWorld<R> {
     scenario: PhantomData<fn(&R)>,
     live: Stack,
     reference: Option<Reference>,
     entropy_seed: u64,
     instances: BTreeMap<String, Instance>,
-    contexts: BTreeMap<String, RawContext>,
-    armed: bool,
+    /// The faults armed and not yet cleared by the heal.
+    armed: Armed,
+    /// The `heal` row ran: refused starts and unpublished terminals are re-issued from here, as
+    /// the lifecycle reconciler's resync pass does.
+    healed: bool,
+    /// The durable journal length of each instance when the fault armed.
+    armed_lens: BTreeMap<String, usize>,
+    /// A failing append may land (the journal store was built with a landing seed).
+    landing: bool,
     signal_arrived: bool,
+    published: Published,
     // Observed at the last settle.
     seen: Observed,
 }
@@ -1461,7 +2014,8 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
     ) -> Result<Self, Violation> {
         let ports: BTreeSet<u16> = plan.row.iter().flat_map(R::ports).collect();
         let entropy_seed = plan.draws.entropy_seed();
-        let live = Stack::build(plan.draws.journal_landing_seed(), &ports, entropy_seed).await?;
+        let landing_seed = plan.draws.journal_landing_seed();
+        let live = Stack::build(landing_seed, &ports, entropy_seed).await?;
         let reference = if reference {
             Some(Reference {
                 stack: Stack::build(None, &ports, entropy_seed).await?,
@@ -1470,39 +2024,60 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
         } else {
             None
         };
+        let events = live
+            .obs
+            .subscribe_all_events()
+            .await
+            .map_err(|error| violation(format!("subscribe to terminal rows: {error:?}")))?;
         Ok(Self {
             scenario: PhantomData,
             live,
             reference,
             entropy_seed,
             instances: BTreeMap::new(),
-            contexts: BTreeMap::new(),
-            armed: false,
+            armed: Armed::default(),
+            healed: false,
+            armed_lens: BTreeMap::new(),
+            landing: landing_seed.is_some(),
             signal_arrived: false,
+            published: Published { events, statuses: BTreeMap::new() },
             seen: Observed::default(),
         })
     }
 
-    /// The clock step: fine while a duration-gated instance is still retrying.
+    /// Whether the instance reached a durable `Terminal` or a published row.
+    fn is_finished(&self, id: &str) -> bool {
+        self.seen.terminals.contains_key(id) || has_terminal(self.seen.run(id))
+    }
+
+    /// The clock step: fine while a duration-gated instance no fault or restart disturbed is
+    /// still retrying.
     fn step(&self) -> Duration {
-        let retrying = self.instances.iter().any(|(id, instance)| {
-            matches!(instance.spec.shape, Shape::PerStepDuration { .. })
-                && !self.seen.terminals.contains_key(id)
-        });
+        let retrying = !self.armed.journal
+            && self.instances.iter().any(|(id, instance)| {
+                matches!(instance.spec.shape, Shape::PerStepDuration { .. })
+                    && !instance.disturbed
+                    && !self.is_finished(id)
+            });
         if retrying { RETRY_STEP } else { CLOCK_STEP }
+    }
+
+    /// Journal-armed time passes for every unfinished instance.
+    fn mark_armed_time(&mut self) {
+        for (id, instance) in &mut self.instances {
+            let finished = self.seen.terminals.contains_key(id) || has_terminal(self.seen.run(id));
+            instance.disturbed |= !finished;
+        }
     }
 
     /// Read the owners' effects after a settle and record what is new.
     async fn observe(&mut self, trace: &mut Trace) -> Result<(), Violation> {
-        let mut known: Vec<(String, WorkflowId)> = self
+        let known: Vec<(String, WorkflowId)> = self
             .instances
             .iter()
             .map(|(id, instance)| (id.clone(), instance.workflow_id.clone()))
             .collect();
-        for id in self.contexts.keys() {
-            known.push((id.clone(), workflow_id(id)?));
-        }
-        let reading = self.live.read(&known, self.armed).await?;
+        let reading = self.live.read(&known, self.armed.journal).await?;
         let fresh = self.seen.absorb(reading, &self.instances)?;
         for detail in fresh.journal {
             trace.scenario("journal", detail);
@@ -1523,16 +2098,94 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
         for detail in fresh.terminals {
             trace.scenario("terminal-row", detail);
         }
+        self.note_terminals(trace);
+        self.published.drain().map_err(violation)?;
         if let Some(reference) = &mut self.reference {
-            let known: Vec<(String, WorkflowId)> = self
-                .instances
-                .iter()
-                .map(|(id, instance)| (id.clone(), instance.workflow_id.clone()))
-                .collect();
             let reading = reference.stack.read(&known, false).await?;
             reference.seen.absorb(reading, &self.instances)?;
         }
         Ok(())
+    }
+
+    /// Record the outcomes of a `Terminal` the journal now holds: one that landed although its
+    /// append failed, and one whose row write failed, leaving the instance unpublished.
+    fn note_terminals(&mut self, trace: &mut Trace) {
+        let live = self.live.engine.live_instances();
+        for (id, instance) in &mut self.instances {
+            let run = self.seen.run(id);
+            if !has_terminal(run) {
+                continue;
+            }
+            if !instance.reported.terminal_durable {
+                instance.reported.terminal_durable = true;
+                if self.armed.journal {
+                    trace.scenario("journal-landed", format!("instance={id} kind=Terminal yes"));
+                }
+            }
+            let published = self.seen.terminals.contains_key(id);
+            if !published && !live.contains(&instance.correlation) && !instance.reported.unpublished
+            {
+                instance.reported.unpublished = true;
+                trace.scenario("unpublished", format!("instance={id}"));
+            }
+        }
+    }
+
+    /// Observe, then re-issue what the heal left stalled and observe what that did.
+    async fn converge(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        self.observe(trace).await?;
+        if self.resync(trace).await? {
+            settle().await;
+            self.observe(trace).await?;
+        }
+        Ok(())
+    }
+
+    /// After the heal, `start` again every instance the armed journal refused and every instance
+    /// whose durable `Terminal` has no row and no live task (the lifecycle reconciler re-emits
+    /// `StartWorkflow` for both). Whether anything was re-issued.
+    async fn resync(&mut self, trace: &mut Trace) -> Result<bool, Violation> {
+        if !self.healed || self.armed.journal {
+            return Ok(false);
+        }
+        let live = self.live.engine.live_instances();
+        let stalled: Vec<String> = self
+            .instances
+            .iter()
+            .filter(|(id, instance)| {
+                let unpublished = has_terminal(self.seen.run(id))
+                    && !self.seen.terminals.contains_key(*id)
+                    && !live.contains(&instance.correlation);
+                instance.deferred || unpublished
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &stalled {
+            self.issue_start(id, trace).await?;
+        }
+        Ok(!stalled.is_empty())
+    }
+
+    /// `WorkflowEngine::start` for the instance. While the journal fault is armed the engine's
+    /// journal load fails and `start` returns the error to its caller; the owner re-issues it
+    /// after the heal.
+    async fn issue_start(&mut self, id: &str, trace: &mut Trace) -> Result<(), Violation> {
+        let Some(instance) = self.instances.get_mut(id) else {
+            unreachable!("a start is issued for a started instance")
+        };
+        match self.live.start(instance, Arc::clone(&instance.attempts)).await {
+            Ok(()) => {
+                instance.deferred = false;
+                Ok(())
+            }
+            Err(WorkflowEngineError::LoadJournal(_)) if self.armed.journal => {
+                instance.deferred = true;
+                instance.disturbed = true;
+                trace.scenario("start-refused", format!("instance={id}"));
+                Ok(())
+            }
+            Err(error) => Err(violation(format!("start {id}: {error:?}"))),
+        }
     }
 
     async fn start_workflow(
@@ -1545,25 +2198,23 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             &ContentHash::of(instance.shape.spec().name.as_str().as_bytes()),
             "start-workflow",
         );
-        let started = Instance {
-            spec: instance.clone(),
-            correlation,
-            workflow_id: workflow_id(&instance.id)?,
-            attempts: Arc::new(AtomicUsize::new(0)),
-            reported_drives: 0,
-        };
+        let started = Instance::new(instance.clone(), correlation, workflow_id(&instance.id)?);
         trace.scenario(
             "start",
             format!("instance={} shape={}", instance.id, instance.shape.describe()),
         );
-        self.live.start(&started, Arc::clone(&started.attempts)).await?;
         if let Some(reference) = &self.reference {
-            reference.stack.start(&started, Arc::default()).await?;
+            reference.stack.start(&started, Arc::default()).await.map_err(|error| {
+                violation(format!("start {} on the reference: {error:?}", instance.id))
+            })?;
         }
         self.instances.insert(instance.id.clone(), started);
-        Ok(())
+        self.issue_start(&instance.id, trace).await
     }
 
+    /// Write the signal row. The write is the scenario's stimulus, not the owner's: it must not
+    /// consume a row-write refusal queued for the engine's terminal row, so a write a queued
+    /// refusal ate is repeated until one lands and the refusals it ate are queued again.
     async fn write_signal(&mut self, value: &str, trace: &mut Trace) -> Result<(), Violation> {
         trace.scenario("write-signal", format!("value={value}"));
         self.signal_arrived = true;
@@ -1571,11 +2222,19 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             key: ProvisionRecordWithSignalEmit::signal_key(),
             value: SignalValue::new(value),
         };
-        self.live
-            .obs
-            .write(write())
-            .await
-            .map_err(|error| violation(format!("write signal: {error:?}")))?;
+        let mut eaten = 0_usize;
+        loop {
+            match self.live.obs.write(write()).await {
+                Ok(()) => break,
+                Err(ObservationStoreError::Unreachable { .. }) if self.armed.row_writes => {
+                    eaten += 1;
+                }
+                Err(error) => return Err(violation(format!("write signal: {error:?}"))),
+            }
+        }
+        for _ in 0..eaten {
+            self.live.obs.inject_write_failure(refused_row_write());
+        }
         if let Some(reference) = &self.reference {
             reference
                 .stack
@@ -1587,22 +2246,47 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
         Ok(())
     }
 
-    fn arm_fsync_failure(&mut self, trace: &mut Trace) {
+    fn arm_fsync_failure(&mut self) {
+        if !self.armed.journal {
+            self.armed_lens =
+                self.seen.runs.iter().map(|(id, run)| (id.clone(), run.len())).collect();
+            self.armed.journal = true;
+        }
         self.live.journal.inject_fsync_failure();
-        self.armed = true;
-        trace.scenario("fault", "journal fsync armed");
     }
 
-    /// The `heal` row: a journal fsync failure still armed is cleared.
-    fn heal(&mut self, trace: &mut Trace) {
-        if self.armed {
-            self.live.journal.clear_fsync_failure();
-            self.armed = false;
-            trace.scenario("fault", "journal fsync cleared");
+    fn arm_row_write_failures(&mut self, count: u32) {
+        for _ in 0..count {
+            self.live.obs.inject_write_failure(refused_row_write());
         }
+        self.armed.row_writes = true;
     }
 
     async fn restart_engine(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        // What the dying engine did that its journal never recorded is lost with it: a step's
+        // effect and an emitted action fire again in the successor, and a drive in flight, or one
+        // whose re-drive record was waiting on the armed journal, is driven again.
+        for (id, instance) in &mut self.instances {
+            let run = self.seen.run(id);
+            if has_terminal(run) {
+                continue;
+            }
+            let recorded_steps = count_kind(run, "RunResult");
+            for (index, port) in instance.spec.shape.ports().into_iter().enumerate() {
+                let delivered = self.seen.effects.get(&port).copied().unwrap_or(0);
+                if index >= recorded_steps && delivered > instance.lost_effects[index] {
+                    instance.lost_effects[index] += 1;
+                }
+            }
+            let recorded_emits = count_kind(run, "ActionEmitted");
+            if self.seen.emitted(id) > recorded_emits + instance.lost_emits {
+                instance.lost_emits += 1;
+            }
+            if instance.spec.shape.is_retrying() {
+                instance.lost_drives += 1;
+            }
+            instance.disturbed = true;
+        }
         // Replacing the engine drops the old one and its task set: the process died.
         self.live.replace_engine(self.entropy_seed).await;
         settle().await;
@@ -1614,149 +2298,111 @@ impl<R: WorkflowRows> WorkflowWorld<R> {
             .cloned()
             .collect();
         for id in unfinished {
-            let Some(instance) = self.instances.get(&id) else {
-                unreachable!("an unfinished instance was drawn from the started instances")
-            };
-            self.live.start(instance, Arc::clone(&instance.attempts)).await?;
+            self.issue_start(&id, trace).await?;
         }
         Ok(())
-    }
-
-    fn ctx_run(&mut self, id: &str, port: u16) -> Result<(), Violation> {
-        if !self.contexts.contains_key(id) {
-            let journal_id = workflow_id(id)?;
-            let cursor: Arc<dyn JournalCursor> = Arc::new(JournalCursorHandle::new(
-                Arc::clone(&self.live.journal) as Arc<dyn JournalStore>,
-                journal_id,
-                Vec::new(),
-                JournalRetryEnv {
-                    clock: Arc::clone(&self.live.clock) as Arc<dyn Clock>,
-                    entropy: Arc::new(SimEntropy::new(self.entropy_seed)),
-                    shutdown: CancellationToken::new(),
-                },
-            ));
-            let ctx = WorkflowCtx::new(
-                Arc::clone(&self.live.clock) as Arc<dyn Clock>,
-                Arc::new(self.live.transport.clone()) as Arc<dyn Transport>,
-                Arc::new(SimEntropy::new(self.entropy_seed)),
-                cursor,
-            );
-            self.contexts.insert(
-                id.to_owned(),
-                RawContext { ctx: Arc::new(ctx), port, calls: 0, successes: 0, step: None },
-            );
-        }
-        self.start_step(id)
-    }
-
-    /// Start one `provision-write` step as a task. A journal failing retryably parks the step
-    /// inside the ctx op until the fault heals and the injected clock reaches its retry wait, so
-    /// the world never awaits it: [`collect_steps`](Self::collect_steps) reads it once finished.
-    fn start_step(&mut self, id: &str) -> Result<(), Violation> {
-        let Some(raw) = self.contexts.get_mut(id) else {
-            return Err(violation(format!("step of unknown context {id}")));
-        };
-        if raw.step.is_some() {
-            return Err(violation(format!("{id}: a step started while the previous is in flight")));
-        }
-        raw.calls += 1;
-        let ctx = Arc::clone(&raw.ctx);
-        let target = socket(raw.port);
-        raw.step = Some(tokio::spawn(async move {
-            let transport = Arc::clone(ctx.transport());
-            ctx.run("provision-write", async move {
-                let payload = bytes::Bytes::from_static(STEP_PAYLOAD);
-                Ok(transport
-                    .send_datagram(target, payload)
-                    .await
-                    .map_err(|error| error.to_string()))
-            })
-            .await
-        }));
-        Ok(())
-    }
-
-    /// Record the steps that finished since the last settle; a step that has not finished is
-    /// parked on its journal and stays so. A record failure is observed, never swallowed.
-    fn collect_steps(&mut self, trace: &mut Trace) -> Result<(), Violation> {
-        let armed = self.armed;
-        for (id, raw) in &mut self.contexts {
-            if !raw.step.as_ref().is_some_and(tokio::task::JoinHandle::is_finished) {
-                continue;
-            }
-            let Some(handle) = raw.step.take() else { continue };
-            let joined = handle
-                .now_or_never()
-                .unwrap_or_else(|| unreachable!("a finished task joins without waiting"));
-            let outcome = joined.map_err(|error| violation(format!("step of {id}: {error}")))?;
-            match outcome {
-                Ok(Ok(_)) if armed => {
-                    return Err(violation(format!(
-                        "live record of {id} succeeded under an armed fsync failure"
-                    )));
-                }
-                Ok(Ok(bytes_sent)) => {
-                    raw.successes += 1;
-                    trace.scenario("ctx-run", format!("instance={id} recorded bytes={bytes_sent}"));
-                }
-                Ok(Err(effect)) => {
-                    return Err(violation(format!("effect of {id} failed: {effect}")));
-                }
-                Err(error) => {
-                    return Err(violation(format!("record of {id} failed: {error:?}")));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Datagrams the raw contexts' steps may have fired on `port`, if a context steps there.
-    fn raw_calls(&self, port: u16) -> Option<usize> {
-        let calls: Vec<usize> =
-            self.contexts.values().filter(|raw| raw.port == port).map(|raw| raw.calls).collect();
-        (!calls.is_empty()).then(|| calls.iter().sum())
     }
 
     fn check_instance_safety(&self, id: &str, instance: &Instance) -> Result<(), Violation> {
         let run = self.seen.run(id);
         check_journal_structure(id, run).map_err(violation)?;
         let retries = count_kind(run, "RetryAttempted");
-        check_drives_follow_retries(id, instance.attempts.load(Ordering::SeqCst), retries)
-            .map_err(violation)?;
+        check_drives_follow_retries(
+            id,
+            instance.attempts.load(Ordering::SeqCst),
+            retries + instance.lost_drives,
+        )
+        .map_err(violation)?;
         check_emit_safety(
             id,
             self.seen.emitted(id),
-            instance.spec.shape.emits(),
+            instance.spec.shape.emits() + instance.lost_emits,
             self.signal_arrived,
         )
         .map_err(violation)?;
-        check_effects_once(id, &self.seen.effects_of(&instance.spec.shape)).map_err(violation)?;
+        let effects = instance.discount_effects(self.seen.effects_of(&instance.spec.shape));
+        check_effects_once(id, &effects).map_err(violation)?;
         let Some(reference) = &self.reference else { return Ok(()) };
         check_journal_agrees(id, run, reference.seen.run(id)).map_err(violation)
     }
 
+    /// The terminal-publication contract of ADR-0403 and ADR-0404 as the instance's journal, row
+    /// and claim show it.
+    fn check_terminal_publication(&self, id: &str, instance: &Instance) -> Result<(), Violation> {
+        let run = self.seen.run(id);
+        if let Some(row) = self.seen.terminals.get(id) {
+            check_row_equals_journal(id, run, row).map_err(violation)?;
+        }
+        if let Some(status) = journal_terminal(run) {
+            check_decided_by_the_body(id, status, &instance.spec.shape).map_err(violation)?;
+        }
+        let held = self.live.engine.live_instances().contains(&instance.correlation);
+        if !has_terminal(run) && !instance.deferred && !held {
+            return Err(violation(format!(
+                "{id}: the instance holds no claim and its journal holds no Terminal"
+            )));
+        }
+        Ok(())
+    }
+
+    /// With landing off, a failing append never lands: nothing is appended while the fault is
+    /// armed, so no step is recorded and no `Terminal` appears under it.
+    fn check_nothing_appended_while_armed(&self) -> Result<(), Violation> {
+        if !self.armed.journal || self.landing {
+            return Ok(());
+        }
+        for id in self.instances.keys() {
+            let entries = self.seen.run(id).len();
+            let durable = self.armed_lens.get(id).copied().unwrap_or(0);
+            if entries > durable {
+                return Err(violation(format!(
+                    "{id}: {entries} journal entries under an armed fsync failure, {durable} were \
+                     durable when it armed"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn check_instance_liveness(&self, id: &str, instance: &Instance) -> Result<(), Violation> {
+        let run = self.seen.run(id);
         let Some(status) = self.seen.terminals.get(id) else {
             return Err(violation(format!("{id}: no terminal row yet")));
         };
-        if let Some(expected) = instance.spec.shape.expected_redrives() {
-            let retries = count_kind(self.seen.run(id), "RetryAttempted");
+        check_one_terminal_and_row(id, run, status).map_err(violation)?;
+        let shape = &instance.spec.shape;
+        if let Some(expected) = shape.expected_redrives() {
+            let retries = count_kind(run, "RetryAttempted");
             let drives = instance.attempts.load(Ordering::SeqCst);
-            return check_retry_ledger(id, status, drives, retries, expected as usize)
+            if let Shape::PerStepDuration { max_attempts, .. } = shape
+                && instance.disturbed
+            {
+                return check_window_ledger(id, status, drives, retries, *max_attempts)
+                    .map_err(violation);
+            }
+            let exact = expected as usize + 1;
+            let ledger_drives = if drives > exact && drives <= exact + instance.lost_drives {
+                exact
+            } else {
+                drives
+            };
+            return check_retry_ledger(id, status, ledger_drives, retries, expected as usize)
                 .map_err(violation);
         }
         if !matches!(status, WorkflowStatus::Completed { .. }) {
             return Err(violation(format!("{id}: terminal {}", status_text(status))));
         }
-        check_emit_liveness(id, self.seen.emitted(id), instance.spec.shape.emits())
-            .map_err(violation)?;
+        let emitted = self.seen.emitted(id).saturating_sub(instance.lost_emits);
+        check_emit_liveness(id, emitted, shape.emits()).map_err(violation)?;
         let Some(reference) = &self.reference else {
-            return Err(violation(format!("{id}: no restart-free execution to compare against")));
+            check_expected_kinds(id, run, shape).map_err(violation)?;
+            let effects = instance.discount_effects(self.seen.effects_of(shape));
+            return check_effects_once_each(id, &effects).map_err(violation);
         };
         check_replay_equivalence(
             id,
-            &self.seen.record(id, instance),
-            &reference.seen.record(id, instance),
+            &self.seen.record(id, instance, true),
+            &reference.seen.record(id, instance, false),
         )
         .map_err(violation)
     }
@@ -1769,13 +2415,28 @@ impl<R: WorkflowRows> TimelineWorld for WorkflowWorld<R> {
     const HEAL_TICK: Duration = HEAL_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
 
+    /// A plan holding a journal fault row adds the retry cap an append parked under the fault
+    /// needs to settle after the heal.
+    fn liveness_bound_ticks(rows: &[R]) -> u64 {
+        let journal =
+            rows.iter().any(|row| row.fault_class() == Some(FaultClass::JournalFsyncFailure));
+        LIVENESS_BOUND_TICKS + if journal { JOURNAL_RETRY_TICKS } else { 0 }
+    }
+
     fn op(row: &R) -> &'static str {
         row.op()
+    }
+
+    fn fault_class(row: &R) -> Option<FaultClass> {
+        row.fault_class()
     }
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
         let mut left = delta;
         while !left.is_zero() {
+            if self.armed.journal {
+                self.mark_armed_time();
+            }
             let step = left.min(self.step());
             self.live.clock.tick(step);
             if let Some(reference) = &self.reference {
@@ -1784,58 +2445,47 @@ impl<R: WorkflowRows> TimelineWorld for WorkflowWorld<R> {
             settle().await;
             trace.advance(step);
             left = left.saturating_sub(step);
-            self.collect_steps(trace)?;
-            self.observe(trace).await?;
+            self.converge(trace).await?;
         }
+        Ok(())
+    }
+
+    /// The `heal` row clears every fault that remains: the journal's fsync failure and the
+    /// queued row-write refusals.
+    async fn heal(
+        &mut self,
+        remaining: &[FaultClass],
+        _trace: &mut Trace,
+    ) -> Result<(), Violation> {
+        if remaining.contains(&FaultClass::JournalFsyncFailure) {
+            self.live.journal.clear_fsync_failure();
+            self.armed.journal = false;
+        }
+        if remaining.contains(&FaultClass::ObservationWriteFailure) {
+            self.live.obs.clear_write_failures();
+            self.armed.row_writes = false;
+        }
+        self.healed = true;
         Ok(())
     }
 
     async fn apply(&mut self, row: &R, trace: &mut Trace) -> Result<(), Violation> {
         row.apply(self, trace).await?;
         settle().await;
-        self.collect_steps(trace)?;
-        self.observe(trace).await
+        self.converge(trace).await
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
         for (id, instance) in &self.instances {
             self.check_instance_safety(id, instance)?;
+            self.check_terminal_publication(id, instance)?;
         }
-        for (port, count) in &self.seen.effects {
-            let Some(ceiling) = self.raw_calls(*port) else { continue };
-            if *count > ceiling {
-                return Err(violation(format!("port {port}: {count} effects, at most {ceiling}")));
-            }
-        }
-        for (id, raw) in &self.contexts {
-            let entries = self.seen.run(id).len();
-            if entries != raw.successes {
-                return Err(violation(format!(
-                    "{id}: {entries} journal entries after {} recorded steps",
-                    raw.successes
-                )));
-            }
-        }
-        Ok(())
+        self.check_nothing_appended_while_armed()
     }
 
     async fn liveness(&mut self) -> Result<(), Violation> {
         for (id, instance) in &self.instances {
             self.check_instance_liveness(id, instance)?;
-        }
-        for (port, count) in &self.seen.effects {
-            let Some(ceiling) = self.raw_calls(*port) else { continue };
-            if *count != ceiling {
-                return Err(violation(format!("port {port}: {count} effects, expected {ceiling}")));
-            }
-        }
-        for (id, raw) in &self.contexts {
-            if raw.successes != 1 || raw.step.is_some() {
-                return Err(violation(format!(
-                    "{id}: {} steps recorded, a step is still parked on its journal",
-                    raw.successes
-                )));
-            }
         }
         Ok(())
     }
@@ -1879,8 +2529,15 @@ where
         let run = RunDraws::draw(&mut schedule, &mut workload, &mut ids);
         let draws = K::draws(run, &mut faults);
         let first_port = 9_000 + 16 * workload.gen_range(0_u16..1_000);
-        let mut planner =
-            Draws { schedule, workload, ids, next_port: first_port, taken: BTreeSet::new() };
+        let mut planner = Draws {
+            schedule,
+            workload,
+            ids,
+            faults,
+            next_port: first_port,
+            taken: BTreeSet::new(),
+            grid_ms: K::GRID_MS,
+        };
         let rows = K::plan_rows(&mut planner);
         TimelineFile::planned(K::INVARIANT, seed, draws, rows)
     }

@@ -188,7 +188,6 @@ fn the_cluster_scenario_draws_its_gossip_delay_from_the_declared_range() {
 /// scenario with declared fault classes plans at least one fault row. `CONTRACT_SHAPE`:
 /// pure-function.
 #[test]
-#[should_panic(expected = "a swarm picks at least one fault class")]
 fn a_planned_schedule_ends_in_one_heal_row_after_every_fault_row() {
     let dir = scratch();
     for name in timeline_scenarios() {
