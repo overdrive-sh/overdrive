@@ -237,9 +237,11 @@ just, easy, easily, currently, new, soon, under the hood, please*.
 
 ### 10. Report evidence as what happened, not as process
 
-A measurement or verification claim says what ran, on what, how many times, what
-was observed, and what was not measured. Scope the claim to that. A single run
-shows that something works, not how often it works.
+Evidence belongs in a blog post or a verification record, never in a how-to,
+concept or reference page (principle 12). Where it does belong, a measurement or
+verification claim says what ran, on what, how many times, what was observed,
+and what was not measured. Scope the claim to that. A single run shows that
+something works, not how often it works.
 
 Never report the state of the team's process in place of the observation.
 "The expectation was satisfied", "approved in review", "the ADRs are pending
@@ -266,9 +268,21 @@ Each page is one type, and the type sets its structure and voice (Diátaxis):
 - **How-to guide.** Steps the reader performs, and nothing else. Address the
   reader as "you", use present tense, start each step with an imperative verb,
   one action per step, and state the goal before the action ("To declare the
-  Route, run …"). Link to background instead of explaining it.
-- **Concept page.** What the thing is and why it works that way. No procedures.
-  Present tense, the product or the reader as subject.
+  Route, run …"). Link to background instead of explaining it. State what each
+  step produces as the product's behaviour ("If `serve` restarts during a delete,
+  the delete finishes on the next boot"), never as something the team observed.
+  No evidence narration: nothing about what we ran, checked, measured or did not
+  measure, how many runs, which run an output came from, map dumps, element
+  counts, timings or races found while testing. Example output is shown as what
+  the reader will see, not as a capture. That material goes in the blog post.
+  **Not this, in a how-to:** We checked this once on a bare-metal server. Before
+  the delete, `SERVICE_MAP` held two keys; after it, only the neighbour's.
+  **Do this:** Other Services keep their entries. The next Service you deploy can
+  receive the freed address.
+- **Concept page.** What the thing is and why it works that way. No procedures
+  and no evidence narration. Present tense, the product or the reader as subject.
+- **Reference page.** Exact facts: commands, flags, outputs, codes, limits. No
+  procedures beyond a usage line, and no evidence narration.
 - **Engineering blog post.** The story of a decision, written by the team that
   made it. Build it from the design records, experiments and evidence, not from
   memory, and do not describe only the final implementation. It explains:
@@ -373,6 +387,7 @@ Before submitting any technical prose, run through this list:
 - [ ] Does every measurement or verification claim say what ran, on what, how many times and what was not measured, with no process labels in its place?
 - [ ] Is each limitation a present-tense fact, with a descriptive link to the issue that tracks it and no promise about the future?
 - [ ] Does the page keep to one document type, with "you" and imperative steps in docs and "we" for decisions in blog posts?
+- [ ] Is a how-to, concept or reference page free of evidence narration (what we ran, checked or measured, run counts, which run an output came from, dumps, timings), with that material in the blog post instead?
 - [ ] Are *simply, just, easy, currently, new, soon, under the hood* and *please* gone?
 
 If any answer is no, revise before submitting.

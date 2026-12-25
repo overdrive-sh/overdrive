@@ -10,7 +10,12 @@ required completion gates, not follow-up tasks.
   report a feature's own expectation as pending or uncaptured: capture it first.
   If it truly cannot be captured, stop and ask the user. Do not publish around it.
 - Update the affected pages under `website/content/docs/` to describe the
-  implemented behavior, operator-facing usage, and current limitations.
+  implemented behavior, operator-facing usage, and current limitations. Docs
+  pages carry no evidence narration: a how-to, concept or reference page states
+  the behaviour and the steps, never what we ran, checked or measured, how many
+  runs, which run an output came from, map dumps or timings. Verification
+  evidence lives in the EDD record and the blog post
+  (`technical-writer` principles 10 and 12).
 - Write a post under `website/content/blog/` explaining the feature, its
   rationale, and the engineering journey. Product documentation describes the
   current system; the blog may discuss the decisions and discoveries that led
@@ -24,7 +29,9 @@ required completion gates, not follow-up tasks.
 - Dispatch an independent reviewer agent for the documentation and blog post.
   The reviewer checks factual accuracy against the implemented behavior and
   evidence, the decision story below, compliance with the technical-writer skill
-  throughout the content, current limitations, links, and validation results.
+  throughout the content, current limitations, links, and validation results. It
+  also checks placement, not only accuracy: an accurate evidence passage in a
+  docs page is a blocking finding, to be moved to the blog post or removed.
   Resolve blocking findings and obtain reviewer approval before finalization.
 - Check in the documentation and post, and include their paths and validation
   results, reviewer verdict, and review artifact path in the finalization record.
