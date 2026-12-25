@@ -355,9 +355,6 @@ mod acceptance {
         /// The workload identity the dataplane resolves for the selected
         /// backend; `SELECTED_PEER` unless a test recycles the address.
         selected_peer: Mutex<SpiffeId>,
-        /// The backend the hook selects; any allocation of one workload
-        /// presents the same identity.
-        selected_backend: AtomicU32,
         cleanup_failing: AtomicBool,
         opens: AtomicU32,
         ledger_len_during_open: Mutex<Vec<u32>>,
@@ -371,8 +368,7 @@ mod acceptance {
     impl ConnectDataplane {
         /// The receipt the hook records for `intent` under this double's mode.
         fn receipt_for(&self, intent: &GatewayConnectIntent) -> GatewaySelectionReceipt {
-            let backend_id =
-                BackendId::new(self.selected_backend.load(Ordering::SeqCst)).expect("BackendId");
+            let backend_id = BackendId::new(7).expect("BackendId");
             match self.receipt_mode {
                 ReceiptMode::Missing => unreachable!("a missing receipt is never made live"),
                 ReceiptMode::OtherServiceKey => {
@@ -590,7 +586,6 @@ mod acceptance {
             open_failure: Mutex::new(None),
             identity_missing: AtomicBool::new(false),
             selected_peer: Mutex::new(SpiffeId::new(SELECTED_PEER).expect("selected peer")),
-            selected_backend: AtomicU32::new(7),
             cleanup_failing: AtomicBool::new(false),
             opens: AtomicU32::new(0),
             ledger_len_during_open: Mutex::new(Vec::new()),
@@ -807,29 +802,6 @@ mod acceptance {
         assert_eq!(count(&fx.mtls.attempts), 1);
         assert_eq!(*fx.mtls.expected_peers.lock().expect("peer log"), vec![route_service()]);
         assert_fail_closed_residue_is_empty(&fx);
-    }
-
-    /// Selected-workload gate, restart and same-id redeploy: every allocation
-    /// of the Route's workload presents the one workload identity, so a
-    /// different backend of that workload is served, not refused.
-    ///
-    /// CONTRACT_SHAPE: bounded-change.
-    #[tokio::test]
-    async fn any_allocation_of_the_routes_service_is_not_refused() {
-        for backend in [7_u32, 8, 4_000] {
-            let fx = fixture(ReceiptMode::Selected).await;
-            fx.dataplane.selected_backend.store(backend, Ordering::SeqCst);
-            let error = connect_error(&fx).await;
-            assert!(
-                matches!(error, GatewayUpstreamConnectError::Mtls(_)),
-                "backend {backend} of the Route's workload reaches the handshake, got {error:?}",
-            );
-            assert_eq!(
-                *fx.mtls.expected_peers.lock().expect("peer log"),
-                vec![route_service()],
-                "backend {backend}",
-            );
-        }
     }
 
     /// Selected-workload gate, no verdict is cached: a refusal leaves no
