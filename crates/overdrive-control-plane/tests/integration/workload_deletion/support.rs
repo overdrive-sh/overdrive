@@ -980,6 +980,14 @@ impl Node {
         Self::reply(self.client.get(format!("{}/v1/allocs?job={id}", self.base))).await
     }
 
+    /// `GET /v1/allocs?job=<id>` over HTTP/1.1, where one connection is served by one task for
+    /// as long as it lives, so every request after the first on it is served by the task that
+    /// served the first. The default client may speak HTTP/2, which serves each request on a
+    /// task of its own.
+    pub async fn describe_lifecycle_on_one_connection(&self, id: &str) -> Reply {
+        Self::reply(self.tunnel_client.get(format!("{}/v1/allocs?job={id}", self.base))).await
+    }
+
     /// The `lifecycle` object of `GET /v1/allocs?job=<id>`, when the call answers
     /// 2xx and carries one.
     pub async fn lifecycle(&self, id: &str) -> Option<Value> {
@@ -1321,6 +1329,23 @@ pub struct AllocatorFaultStore {
     reply_held: AtomicBool,
     /// Set to let the held answer go.
     reply_released: AtomicBool,
+    /// Which task made each read, and the task whose first read parks.
+    read_probe: std::sync::Mutex<ReadProbe>,
+    /// Whether a read is parked now.
+    read_parked: AtomicBool,
+    /// Set to let the parked read go.
+    read_released: AtomicBool,
+}
+
+/// The tasks that made the reads naming one id since recording began, in order, and the
+/// task whose first read parks. A request's reads are all made from the one task that
+/// serves it, so the task scopes a fault to one request without naming a key or a read
+/// count, while the reconcilers reading the same node never share it.
+#[derive(Default)]
+struct ReadProbe {
+    naming: Option<Vec<u8>>,
+    tasks: Vec<Option<tokio::task::Id>>,
+    park_after: Option<tokio::task::Id>,
 }
 
 /// Counts a parked commit as abandoned when its future is dropped while it still waits.
@@ -1355,6 +1380,88 @@ impl AllocatorFaultStore {
             arm_hold_reply: AtomicBool::new(false),
             reply_held: AtomicBool::new(false),
             reply_released: AtomicBool::new(false),
+            read_probe: std::sync::Mutex::new(ReadProbe::default()),
+            read_parked: AtomicBool::new(false),
+            read_released: AtomicBool::new(false),
+        }
+    }
+
+    /// Record, from now, the task of each read whose key or prefix names `id`. A read about
+    /// an id nothing else manages is made only by the request that asks about it.
+    ///
+    /// # Panics
+    ///
+    /// When the probe's mutex is poisoned.
+    pub fn record_read_tasks_naming(&self, id: &str) {
+        let mut probe = self.read_probe.lock().expect("the probe locks");
+        probe.tasks.clear();
+        probe.park_after = None;
+        probe.naming = Some(id.as_bytes().to_vec());
+    }
+
+    /// The task of each read recorded since [`Self::record_read_tasks_naming`], in order.
+    ///
+    /// # Panics
+    ///
+    /// When the probe's mutex is poisoned.
+    #[must_use]
+    pub fn recorded_read_tasks(&self) -> Vec<Option<tokio::task::Id>> {
+        self.read_probe.lock().expect("the probe locks").tasks.clone()
+    }
+
+    /// Park the first read `task` makes from now, after the store has answered it and before
+    /// the reader sees the answer: the reader stands there while other requests run. Only
+    /// that one read parks, and only a read of that task.
+    ///
+    /// # Panics
+    ///
+    /// When the probe's mutex is poisoned.
+    pub fn park_after_first_read_of(&self, task: tokio::task::Id) {
+        self.read_released.store(false, Ordering::SeqCst);
+        self.read_parked.store(false, Ordering::SeqCst);
+        let mut probe = self.read_probe.lock().expect("the probe locks");
+        probe.naming = None;
+        probe.tasks.clear();
+        probe.park_after = Some(task);
+    }
+
+    /// Whether a read is parked now.
+    #[must_use]
+    pub fn has_parked_read(&self) -> bool {
+        self.read_parked.load(Ordering::SeqCst)
+    }
+
+    /// Let the parked read go on to its reader.
+    pub fn release_parked_read(&self) {
+        self.read_released.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the read the calling task just made is the one to park.
+    fn note_read(&self, task: Option<tokio::task::Id>, key: &[u8]) -> bool {
+        let mut probe = self.read_probe.lock().expect("the probe locks");
+        if probe
+            .naming
+            .as_ref()
+            .is_some_and(|id| key.windows(id.len()).any(|window| window == id.as_slice()))
+        {
+            probe.tasks.push(task);
+        }
+        let parks = task.is_some() && probe.park_after == task;
+        if parks {
+            probe.park_after = None;
+        }
+        parks
+    }
+
+    /// Record the read the calling task just made and, when it is the one to park, hold its
+    /// answer back until released.
+    async fn after_read(&self, key: &[u8]) {
+        if self.note_read(tokio::task::try_id(), key) {
+            self.read_parked.store(true, Ordering::SeqCst);
+            while !self.read_released.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            self.read_parked.store(false, Ordering::SeqCst);
         }
     }
 
@@ -1470,7 +1577,9 @@ impl AllocatorFaultStore {
 #[async_trait]
 impl IntentStore for AllocatorFaultStore {
     async fn get(&self, key: &[u8]) -> Result<Option<Bytes>, IntentStoreError> {
-        self.inner.get(key).await
+        let answer = self.inner.get(key).await;
+        self.after_read(key).await;
+        answer
     }
 
     async fn put(&self, key: &[u8], value: &[u8]) -> Result<(), IntentStoreError> {
@@ -1541,7 +1650,9 @@ impl IntentStore for AllocatorFaultStore {
     }
 
     async fn scan_prefix(&self, prefix: &[u8]) -> Result<Vec<(Bytes, Bytes)>, IntentStoreError> {
-        self.inner.scan_prefix(prefix).await
+        let answer = self.inner.scan_prefix(prefix).await;
+        self.after_read(prefix).await;
+        answer
     }
 
     async fn export_snapshot(&self) -> Result<StateSnapshot, IntentStoreError> {

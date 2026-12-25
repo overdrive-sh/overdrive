@@ -22,6 +22,8 @@ use tempfile::TempDir;
 use super::support::{ENDING_ALLOCATIONS, MAX_TICKS, Node, assert_delete_accepted, remaining_of};
 
 const ID: &str = "herdr-box";
+/// An id no workload ever declares.
+const GHOST: &str = "never-declared";
 
 async fn nothing_live(node: &Node, id: &str) -> bool {
     node.alloc_rows(id).await.iter().all(|row| {
@@ -192,4 +194,130 @@ async fn boot_reclamation_ends_a_lost_launch_before_the_first_tick_and_teardown_
     rebooted.tick_until_deleted(ID).await;
     assert_nothing_live(&rebooted, ID, "after teardown").await;
     rebooted.shutdown().await;
+}
+
+/// Outcome anchor: OUT-WD-DESCRIBE-DURING-COMPLETION
+/// CONTRACT_SHAPE: bounded-change.
+///
+/// Given a Job whose delete is accepted and still waiting for the worker to end its
+///   allocation, and a describe of it that has made its first read of the workload's
+///   stored state and stands there
+/// When the worker ends the allocation and production completes the delete while that
+///   describe stands there
+/// Then the describe answers 200, never 404 for a workload that was declared and deleted,
+///      and reads one consistent lifecycle: `deleted` with no allocation rows, or
+///      `deleting` with its deletion request.
+///
+/// Both lifecycles are legal. Which one the describe reads depends on whether its answer
+/// is built from the state it read before the completion (`deleting`) or from the state
+/// after it (`deleted`); the contract is that the answer is one of the two and agrees with
+/// itself, so neither is required. The describe's reads are scoped to its own request by
+/// the task that serves it, so the reconcilers' reads of the same workload are never
+/// parked and the test does not depend on how many reads a describe makes or of which keys.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_describe_overtaken_by_the_completion_of_the_delete_reads_a_consistent_lifecycle_not_unknown()
+ {
+    let dir = TempDir::new().expect("tempdir");
+    let node = Node::boot(&dir).await;
+    node.deploy_running_job(ID).await;
+    node.hold_allocation_stops();
+    let accepted = node.delete(ID, false).await;
+    assert_delete_accepted(
+        &accepted,
+        "a_describe_overtaken_by_the_completion_of_the_delete_reads_a_consistent_lifecycle_not_unknown",
+    );
+    node.settle(3).await;
+    assert_eq!(
+        node.lifecycle_state(ID).await.as_deref(),
+        Some("deleting"),
+        "harness precondition: the delete is waiting"
+    );
+
+    // The task that serves a describe, learned from a describe of an id nobody declared:
+    // nothing else reads about it, so every read naming it is the request's own. The
+    // describe below follows on the same HTTP/1.1 connection, so the same task serves it. The
+    // reconcilers keep reading the deleting workload, so its reads cannot name the task.
+    node.faults.record_read_tasks_naming(GHOST);
+    assert_eq!(
+        node.describe_lifecycle_on_one_connection(GHOST).await.status,
+        404,
+        "an undeclared id is unknown"
+    );
+    let reads = node.faults.recorded_read_tasks();
+    let serving = reads.first().copied().flatten().expect("a describe reads about its id");
+    assert!(
+        reads.iter().all(|task| *task == Some(serving)),
+        "harness precondition: a describe's reads all come from the one task serving it: {reads:?}"
+    );
+
+    node.faults.park_after_first_read_of(serving);
+    let describe = node.describe_lifecycle_on_one_connection(ID);
+    let completion = async {
+        for _ in 0..MAX_TICKS {
+            if node.faults.has_parked_read() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(
+            node.faults.has_parked_read(),
+            "the describe made its first read of the stored workload"
+        );
+        node.release_allocation_stops();
+        let mut completed = false;
+        for _ in 0..MAX_TICKS {
+            node.tick().await;
+            if node.head(ID).await.is_some_and(|head| {
+                matches!(
+                    head.phase,
+                    overdrive_core::aggregate::lineage::LifecyclePhase::Deleted { .. }
+                )
+            }) {
+                completed = true;
+                break;
+            }
+        }
+        node.faults.release_parked_read();
+        assert!(completed, "production completed the delete while the describe stood parked");
+    };
+    let (reply, ()) = tokio::join!(describe, completion);
+
+    assert_eq!(
+        reply.status, 200,
+        "a describe overtaken by the completion answers 200, not unknown: {}",
+        reply.raw
+    );
+    let lifecycle = reply.body.get("lifecycle").expect("the answer carries a lifecycle");
+    let rows = reply.body.get("rows").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+    match lifecycle.get("state").and_then(serde_json::Value::as_str) {
+        Some("deleted") => {
+            assert_eq!(rows, 0, "a workload read as deleted has no allocation rows: {}", reply.raw);
+        }
+        Some("deleting") => {
+            assert!(
+                lifecycle.get("requested_at").is_some_and(serde_json::Value::is_string),
+                "a workload read as deleting carries its deletion request: {}",
+                reply.raw
+            );
+            assert!(
+                lifecycle.get("remaining").is_some_and(serde_json::Value::is_array),
+                "a workload read as deleting lists the stages remaining: {}",
+                reply.raw
+            );
+        }
+        other => {
+            panic!("the overtaken describe reads {other:?}, not deleting or deleted: {}", reply.raw)
+        }
+    }
+    assert_eq!(
+        node.lifecycle_state(ID).await.as_deref(),
+        Some("deleted"),
+        "after the completion a describe reads the workload deleted"
+    );
+    assert!(
+        node.allocation_rows_json(ID).await.is_empty(),
+        "a deleted workload has no allocation rows in scope"
+    );
+    node.shutdown().await;
 }

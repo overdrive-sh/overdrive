@@ -774,7 +774,12 @@ async fn read_revision(
         .ok_or_else(|| {
             ControlPlaneError::internal("read workload revision", "the head names a missing row")
         })?;
-    rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(&revision_bytes)
+    decode_revision(&revision_bytes)
+}
+
+/// Decode the archived bytes of a workload revision row.
+fn decode_revision(bytes: &[u8]) -> Result<WorkloadRevision, ControlPlaneError> {
+    rkyv::from_bytes::<WorkloadRevisionEnvelope, rkyv::rancor::Error>(bytes)
         .map_err(|e| ControlPlaneError::internal("decode workload revision", e))?
         .into_latest()
         .map_err(|e| ControlPlaneError::internal("project workload revision", e))
@@ -1896,29 +1901,22 @@ pub async fn alloc_status(
         field: Some("job".to_owned()),
     })?;
 
-    // The head answers whether the id was ever declared (404 if not) and
-    // names its lifecycle. A Deleted workload answers 200 with that body and
-    // no rows; a Deleting one carries its body alongside its rows.
-    let head =
-        read_head(&state, &workload_id).await?.ok_or_else(|| ControlPlaneError::NotFound {
-            resource: IntentKey::for_workload(&workload_id).as_str().to_owned(),
-        })?;
-    let lifecycle = match head.head.phase {
-        LifecyclePhase::Declared => api::WorkloadLifecycleBody::Declared,
-        LifecyclePhase::Deleting => {
-            let named = read_revision(&state, &workload_id, &head.head.revision).await?;
-            let WorkloadRevisionBody::DeletionRequested { request, .. } = named.body else {
-                return Err(ControlPlaneError::internal(
-                    "read workload revision",
-                    "a Deleting head names a declared revision",
-                ));
-            };
-            api::WorkloadLifecycleBody::Deleting {
-                requested_at: request.requested_at,
-                volumes: request.volumes,
-                remaining: remaining_stages_of(&state, &workload_id).await?,
-            }
-        }
+    // One point-in-time read of everything the answer's lifecycle rests on: the
+    // head, the declaration and the deletion request. The completion of a delete
+    // moves the head and removes the declaration in one transaction, so a decision
+    // taken from two separate reads could mix two incarnations of the id; one scan
+    // is one read transaction (`IntentStore::scan_prefix`), and the answer is
+    // decided from it alone. `workloads/<id>` also prefixes sibling ids and
+    // sub-keys, so each record is picked out by its exact key.
+    let key = IntentKey::for_workload(&workload_id);
+    let snapshot = state.store.scan_prefix(key.as_bytes()).await?;
+    let stored = |wanted: &IntentKey| {
+        snapshot.iter().find(|(stored_key, _)| stored_key.as_ref() == wanted.as_bytes())
+    };
+    let (_, head_bytes) = stored(&IntentKey::for_workload_head(&workload_id))
+        .ok_or_else(|| ControlPlaneError::NotFound { resource: key.as_str().to_owned() })?;
+    let head = decode_head(head_bytes)?;
+    let deletion = match head.phase {
         LifecyclePhase::Deleted { deleted_at } => {
             return Ok(Json(api::AllocStatusResponse {
                 workload_id: Some(workload_id.to_string()),
@@ -1926,17 +1924,45 @@ pub async fn alloc_status(
                 ..api::AllocStatusResponse::default()
             }));
         }
+        LifecyclePhase::Declared => None,
+        LifecyclePhase::Deleting => {
+            let (_, named) =
+                stored(&IntentKey::for_workload_revision(&workload_id, &head.revision))
+                    .ok_or_else(|| {
+                        ControlPlaneError::internal(
+                            "read workload revision",
+                            "the head names a missing row",
+                        )
+                    })?;
+            let WorkloadRevisionBody::DeletionRequested { request, .. } =
+                decode_revision(named)?.body
+            else {
+                return Err(ControlPlaneError::internal(
+                    "read workload revision",
+                    "a Deleting head names a declared revision",
+                ));
+            };
+            Some(request)
+        }
     };
-
-    // Read the workload aggregate — 404 if absent.
-    let key = IntentKey::for_workload(&workload_id);
-    let bytes = state
-        .store
-        .get(key.as_bytes())
-        .await?
-        .ok_or_else(|| ControlPlaneError::NotFound { resource: key.as_str().to_owned() })?;
+    // A head that is not Deleted names a declaration the same snapshot holds: the
+    // completion that removes the declaration also moves the head to Deleted.
+    let Some((_, bytes)) = stored(&key) else {
+        return Err(ControlPlaneError::internal(
+            "read workload declaration",
+            "a head that is not Deleted names a declaration the store lacks",
+        ));
+    };
+    let lifecycle = match deletion {
+        None => api::WorkloadLifecycleBody::Declared,
+        Some(request) => api::WorkloadLifecycleBody::Deleting {
+            requested_at: request.requested_at,
+            volumes: request.volumes,
+            remaining: remaining_stages_of(&state, &workload_id).await?,
+        },
+    };
     let intent =
-        WorkloadIntent::from_store_bytes(&bytes, &state.intent_redb_path, Some(key.as_str()))?;
+        WorkloadIntent::from_store_bytes(bytes, &state.intent_redb_path, Some(key.as_str()))?;
     let spec_digest_hash = intent
         .spec_digest()
         .map_err(|e| ControlPlaneError::internal("spec_digest of WorkloadIntent", e))?;
@@ -2017,10 +2043,7 @@ pub async fn alloc_status(
     // Only the current incarnation's rows: the one head read above scopes
     // both the lifecycle phase and the rows (ADR-0384).
     let workload_rows: Vec<AllocStatusRow> =
-        in_scope_alloc_rows(&head.head, &workload_id, raw_rows.iter())
-            .into_iter()
-            .cloned()
-            .collect();
+        in_scope_alloc_rows(&head, &workload_id, raw_rows.iter()).into_iter().cloned().collect();
     let alloc_ids: Vec<_> = workload_rows.iter().map(|row| row.alloc_id.clone()).collect();
     let observation = state.guest_pool.observe(&alloc_ids);
 
