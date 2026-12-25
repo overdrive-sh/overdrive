@@ -78,6 +78,8 @@ struct FaultPlan {
     backend_opens: AtomicU32,
     /// Times the file lock refused a (re)open: the adapter's own handle was still alive.
     lock_conflicts: AtomicU32,
+    /// While set the factory fails with a transient `io::Error` instead of opening the file.
+    open_fails: AtomicBool,
 }
 
 impl FaultPlan {
@@ -128,6 +130,11 @@ impl FaultPlan {
     fn lock_conflicts(&self) -> u32 {
         self.lock_conflicts.load(Ordering::SeqCst)
     }
+
+    /// Make every factory call fail transiently (`true`) or work again (`false`).
+    fn set_open_fails(&self, fails: bool) {
+        self.open_fails.store(fails, Ordering::SeqCst);
+    }
 }
 
 /// redb's own `FileBackend` behind the plan: every operation first asks the plan whether it fails.
@@ -175,6 +182,9 @@ impl StorageBackend for FailingBackend {
 /// The factory body: open (or create) the file, take redb's `flock` through `FileBackend::new`, wrap.
 fn open_backend(path: &Path, plan: &Arc<FaultPlan>) -> io::Result<FailingBackend> {
     plan.backend_opens.fetch_add(1, Ordering::SeqCst);
+    if plan.open_fails.load(Ordering::SeqCst) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "injected open failure"));
+    }
     let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
     let inner = FileBackend::new(file).map_err(|err| {
         if matches!(err, redb::DatabaseError::DatabaseAlreadyOpen) {
@@ -309,14 +319,26 @@ fn is_retryable_io(err: &JournalStoreError) -> bool {
 async fn a_failed_storage_call_returns_a_retryable_io_error_and_the_next_call_succeeds() {
     for case in CASES {
         let fx = Fixture::cold().await;
+        let opens_before = fx.plan.backend_opens();
         fx.plan.fail_once(case.kind, 0);
         let err = faulting_call(&fx, case.call)
             .await
             .expect_err(&format!("{case:?}: the failing call must return an error"));
         assert!(is_retryable_io(&err), "{case:?}: expected the retryable Io, got {err:?}");
         assert_eq!(fx.plan.triggered(), 1, "{case:?}: the fault must have fired exactly once");
+        assert_eq!(
+            fx.plan.backend_opens(),
+            opens_before,
+            "{case:?}: the failing call is not re-run: the reopen is lazy, paid by the next call"
+        );
 
         let after_fault = fx.entries().await;
+        assert_eq!(
+            fx.plan.backend_opens(),
+            opens_before + 1,
+            "{case:?}: the failed call dropped the database and the next call reopened it once"
+        );
+        assert_eq!(fx.plan.lock_conflicts(), 0, "{case:?}: the reopen found no live handle");
 
         let landed = case.call == Call::Append && case.landed;
         let mut expected = committed();
@@ -396,4 +418,92 @@ fn a_file_that_is_not_a_redb_file_is_refused_as_unusable_and_not_retried() {
         Ok(_) => panic!("a file that is not a redb file must not open"),
     }
     assert_eq!(plan.backend_opens(), 1, "a deterministic refusal is not retried");
+}
+
+/// (d) A failed open is a retryable `Io` and leaves the slot empty: a first open whose factory
+/// fails transiently returns `Io` (an `io::Error` of any kind but `InvalidData`), and so does the
+/// reopen after a failed storage call; the call after the factory heals reopens and sees every
+/// committed entry.
+#[tokio::test]
+#[should_panic(expected = "RedbJournalStore::open_with is not implemented")]
+async fn an_open_that_fails_for_a_transient_cause_is_a_retryable_io_error_and_the_next_call_reopens()
+ {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("workflow-journal.redb");
+    let plan = Arc::new(FaultPlan::default());
+
+    plan.set_open_fails(true);
+    match try_open_store(&path, &plan) {
+        Err(JournalStoreError::Io(_)) => {}
+        Err(other) => panic!("a transient open failure must be the retryable Io, got {other:?}"),
+        Ok(_) => panic!("the first open must fail while the factory fails"),
+    }
+    plan.set_open_fails(false);
+
+    let fx = Fixture::cold().await;
+    fx.plan.fail_once(FaultKind::Write, 0);
+    let err = faulting_call(&fx, Call::Append).await.expect_err("the faulting append must fail");
+    assert!(is_retryable_io(&err), "expected the retryable Io, got {err:?}");
+
+    fx.plan.set_open_fails(true);
+    let opens_before = fx.plan.backend_opens();
+    let err = fx.store.load_journal(&fx.id).await.expect_err("the reopen must fail");
+    assert!(is_retryable_io(&err), "a failed reopen must be the retryable Io, got {err:?}");
+    let err = fx.store.append(&fx.id, &later_entry()).await.expect_err("the slot is still empty");
+    assert!(is_retryable_io(&err), "the next call retries the open, got {err:?}");
+    assert_eq!(
+        fx.plan.backend_opens() - opens_before,
+        2,
+        "every call on an empty slot attempts the open again"
+    );
+
+    fx.plan.set_open_fails(false);
+    assert_eq!(fx.entries().await, committed(), "the reopen sees every committed entry");
+}
+
+/// (e) A deterministic error keeps the database: a stored entry that cannot be decoded returns
+/// `Decode` on every call, never the retryable `Io`, and neither drops nor reopens the database,
+/// so a call on another instance succeeds without a reopen.
+#[tokio::test]
+#[should_panic(expected = "RedbJournalStore::open_with is not implemented")]
+async fn a_deterministic_error_keeps_the_open_database_and_is_not_retried_as_io() {
+    const JOURNAL: redb::TableDefinition<(&str, u32), &[u8]> =
+        redb::TableDefinition::new("__wf_journal__");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("workflow-journal.redb");
+    let plan = Arc::new(FaultPlan::default());
+    let id = instance();
+    let other = WorkflowId::new("wf-recovery-0002").expect("valid id");
+    {
+        let warm = open_store(&path, &plan);
+        for entry in committed() {
+            warm.append(&id, &entry).await.expect("commit an entry before the corruption");
+        }
+    }
+    {
+        let db = redb::Database::create(&path).expect("open the file directly");
+        let tx = db.begin_write().expect("begin a write");
+        {
+            let mut table = tx.open_table(JOURNAL).expect("open the journal table");
+            let garbage: &[u8] = &[0xff, 0xff, 0xff];
+            table.insert((id.as_str(), 3u32), garbage).expect("store an undecodable entry");
+        }
+        tx.commit().expect("commit the undecodable entry");
+    }
+
+    let store = open_store(&path, &plan);
+    let opens_before = plan.backend_opens();
+    for attempt in 0..2 {
+        match store.load_journal(&id).await {
+            Err(JournalStoreError::Decode(_)) => {}
+            result => panic!("attempt {attempt}: expected Decode, got {result:?}"),
+        }
+    }
+    store.append(&other, &started()).await.expect("another instance is unaffected");
+    assert_eq!(store.load_journal(&other).await.expect("load the other instance"), vec![started()]);
+    assert_eq!(
+        plan.backend_opens(),
+        opens_before,
+        "a deterministic error neither drops nor reopens the database"
+    );
 }
