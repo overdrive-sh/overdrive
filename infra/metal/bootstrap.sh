@@ -1034,7 +1034,11 @@ if [ "${PULL_MODE}" -eq 1 ]; then
     esac
     log "pull ${TARGET}:${REMOTE_DIR}/${_path} -> ${_path}"
     set +e
-    "${RSYNC_BIN}" -az --itemize-changes \
+    # A run writes under the box's umask 0027, so the source modes are 0640/0750.
+    # --no-perms with --chmod=ugo=rwX makes the local umask decide the modes of
+    # the entries this pull creates (rwX keeps the executable bit), as if the
+    # output had been written here.
+    "${RSYNC_BIN}" -az --no-perms --chmod=ugo=rwX --itemize-changes \
       --exclude='target/' \
       ${_rsync_path[@]+"${_rsync_path[@]}"} \
       -e "ssh ${SSH_OPTS[*]}" \

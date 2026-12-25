@@ -280,6 +280,7 @@ components are rejected, as is anything under `target/` other than beneath
 counterexample traces there, so a failed check's traces come back with
 `cargo xtask metal pull target/quint/<subsystem>/<run-id>`.
 A run executes as root, so the box holds that output root-owned; pull reads that one prefix through `sudo` (unless `--no-sudo` is set).
+Elsewhere in the tree the run hands every entry back to the login user when the command ends. A run also writes under the box's umask 0027, so pull does not copy permission bits: entries it creates take your local umask, and the executable bit is kept.
 A missing remote path or a nonzero rsync exit fails the command with that
 status.
 

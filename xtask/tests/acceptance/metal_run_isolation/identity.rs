@@ -256,6 +256,41 @@ fn pull_uses_binding_after_local_source_changes_and_repeated_sync_preserves_targ
     assert_eq!(snapshot(&remote), before);
 }
 
+/// CONTRACT_SHAPE: bounded-change (a run writes under the box's umask 0027, so its
+/// outputs are 0640; a pull creates them under the local umask instead, and
+/// keeps the executable bit).
+#[test]
+fn pull_creates_entries_under_the_local_umask_not_the_boxs() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture = Fixture::new();
+    success(&fixture.sync(&fixture.source));
+    let remote = fixture.checkout();
+    fs::create_dir_all(remote.join("out/sub")).expect("remote dir");
+    fs::write(remote.join("out/sub/data"), "result\n").expect("data");
+    fs::write(remote.join("out/run.sh"), "#!/bin/sh\n").expect("script");
+    for (name, mode) in
+        [("out", 0o700), ("out/sub", 0o700), ("out/sub/data", 0o400), ("out/run.sh", 0o500)]
+    {
+        fs::set_permissions(remote.join(name), fs::Permissions::from_mode(mode)).expect("mode");
+    }
+    // Source modes no ordinary umask produces, so a pull that copied them would show.
+    // The umask the pull child inherits is this process's own.
+    let umask = std::process::Command::new("sh").args(["-c", "umask"]).output().expect("umask");
+    let umask =
+        u32::from_str_radix(String::from_utf8_lossy(&umask.stdout).trim(), 8).expect("octal umask");
+
+    success(
+        &fixture.bootstrap(&fixture.source, &["--pull", "--", "out"]).output().expect("pull out"),
+    );
+
+    let mode = |name: &str| {
+        fs::metadata(fixture.source.join(name)).expect("pulled").permissions().mode() & 0o777
+    };
+    assert_eq!(mode("out/sub/data"), 0o666 & !umask);
+    assert_eq!(mode("out/sub"), 0o777 & !umask);
+    assert_eq!(mode("out/run.sh"), 0o777 & !umask);
+}
+
 /// CONTRACT_SHAPE: bounded-change (a quint run's output beneath `target/quint/` is
 /// pulled; the rest of `target/` is refused by the bootstrap before any transfer,
 /// and the remote tree is unchanged).
