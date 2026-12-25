@@ -30,11 +30,11 @@ use overdrive_core::public_ingress::PublicHostname;
 use overdrive_core::traits::clock::Clock;
 use tokio::sync::watch;
 
-use crate::application::GatewayConnectionLease;
+use crate::application::{GatewayApplicationSnapshot, GatewayConnectionLease};
 use crate::connector::{GatewayUpstreamConnectError, GatewayUpstreamConnector};
 use crate::ports::{
-    GatewayRelay, HeadTerminator, KtlsReadHalf, KtlsWriteHalf, LegReadError, ReadDeadlines,
-    RelayDeadlines, RelayError, ThroughBytes,
+    GatewayRelay, GatewayUpstream, HeadTerminator, KtlsReadHalf, KtlsWriteHalf, LegReadError,
+    ReadDeadlines, RelayDeadlines, RelayError, ThroughBytes,
 };
 use crate::runtime::GatewayLimits;
 use crate::runtime::http1::deadlines::{ReadPhase, compose_read_deadlines, request_deadline};
@@ -196,6 +196,57 @@ enum Outcome {
     Fault(Fault),
 }
 
+/// Record the bounded refusal event: at most one per interval for the
+/// Route generation the lease retains. Names the Route, its Service and the
+/// selected identity, and nothing the client sent.
+fn record_identity_refusal(
+    snapshot: &GatewayApplicationSnapshot,
+    services: &ConnectionServices,
+    selected: &SpiffeId,
+) {
+    if !snapshot.refusal_limiter().admit(services.clock.now()) {
+        return;
+    }
+    let route = snapshot.route();
+    tracing::warn!(
+        name: "gateway.upstream.identity_refused",
+        target: "overdrive::gateway_connector",
+        route_id = %route.route_id(),
+        expected_service = %route.service_listener().service(),
+        selected_identity = %selected,
+        "upstream identity is not the Route's Service; the request is a 502",
+    );
+}
+
+/// Connect the one upstream leg of a request, pinned to the Route's Service
+/// identity held by the snapshot; the status a refusal is answered with.
+async fn connect_upstream(
+    snapshot: &GatewayApplicationSnapshot,
+    services: &ConnectionServices,
+    deadline: Instant,
+) -> Result<GatewayUpstream, StatusCode> {
+    let connected = services
+        .connector
+        .connect(snapshot.frontend(), snapshot.expected_identity(), deadline)
+        .await;
+    match connected {
+        Ok(upstream) => Ok(upstream),
+        Err(GatewayUpstreamConnectError::NoBackend) => Err(StatusCode::SERVICE_UNAVAILABLE),
+        Err(GatewayUpstreamConnectError::UpstreamNotRouteService { selected, .. }) => {
+            record_identity_refusal(snapshot, services, &selected);
+            Err(StatusCode::BAD_GATEWAY)
+        }
+        Err(error) => {
+            tracing::debug!(
+                name: "gateway.upstream.connect_failed",
+                error = %error,
+                "upstream connect failed; the request is a 502",
+            );
+            Err(StatusCode::BAD_GATEWAY)
+        }
+    }
+}
+
 impl Connection {
     async fn serve(mut self, handshake_at: Instant) {
         let mut first = true;
@@ -240,23 +291,11 @@ impl Connection {
         }
         let connect_deadline =
             deadline.min(services.clock.now() + services.limits.upstream_connect_deadline());
-        let frontend = self.lease.snapshot().frontend();
-        let expected = SpiffeId::for_workload(route.service_listener().service());
-        let upstream = match services.connector.connect(frontend, &expected, connect_deadline).await
-        {
-            Ok(upstream) => upstream,
-            Err(GatewayUpstreamConnectError::NoBackend) => {
-                return reject(StatusCode::SERVICE_UNAVAILABLE);
-            }
-            Err(error) => {
-                tracing::debug!(
-                    name: "gateway.upstream.connect_failed",
-                    error = %error,
-                    "upstream connect failed; the request is a 502",
-                );
-                return reject(StatusCode::BAD_GATEWAY);
-            }
-        };
+        let upstream =
+            match connect_upstream(self.lease.snapshot(), &services, connect_deadline).await {
+                Ok(upstream) => upstream,
+                Err(status) => return reject(status),
+            };
         let (mut upstream_read, mut upstream_write) = upstream.into_halves();
 
         let method = parsed.method().clone();

@@ -130,7 +130,6 @@ fn assert_refusal_event(trace: &TraceHistory) {
 /// refusal event, `docs-site`'s request counter.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-#[should_panic(expected = "the gate recorded gateway.upstream.identity_refused")]
 async fn native_metal_kvm_public_ingress_gateway_refuses_a_deleted_services_hostname_once_another_workload_holds_its_address()
  {
     let trace = TraceHistory::install_global();
@@ -167,7 +166,6 @@ async fn native_metal_kvm_public_ingress_gateway_refuses_a_deleted_services_host
 /// CONTRACT_SHAPE: bounded-change. Universe: as the recycled-address test.
 #[overdrive_test(guest = "cgroup-default", profile = "nested-launch-rustc")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-#[should_panic(expected = "the gate recorded gateway.upstream.identity_refused")]
 async fn native_metal_kvm_public_ingress_gateway_refuses_a_redeployed_services_old_address_held_by_another_workload()
  {
     let trace = TraceHistory::install_global();

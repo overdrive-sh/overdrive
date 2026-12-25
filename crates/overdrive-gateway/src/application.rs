@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwapOption;
 use overdrive_core::aggregate::IntentKey;
 use overdrive_core::dataplane::ServiceFrontend;
-use overdrive_core::id::NodeId;
+use overdrive_core::id::{NodeId, SpiffeId};
 use overdrive_core::public_ingress::{
     CertifiedKeyProvenance, GatewayApplicationGenerationId, GatewayApplicationGenerationStatus,
     GatewayApplicationStatusRowV1, GatewayApplicationUnavailableCause, GatewayConnectPathStatus,
@@ -1754,8 +1754,10 @@ impl GatewayApplicationOwner {
         }
         let snapshot = Arc::new(GatewayApplicationSnapshot {
             applied: GatewayAppliedGeneration::from_promotion(generation),
-            route: candidate.route,
             frontend: candidate.frontend,
+            expected_identity: SpiffeId::for_workload(candidate.route.service_listener().service()),
+            refusal_limiter: UpstreamRefusalLimiter::new(self.clock.now()),
+            route: candidate.route,
             certified_key: candidate.certified_key,
             retention: GatewayGenerationRetention::new(generation, Arc::clone(&self.owner_wake)),
             budget: Arc::clone(self.admission.budget()),
@@ -2030,12 +2032,51 @@ pub(crate) struct GatewayApplicationSnapshot {
     applied: GatewayAppliedGeneration,
     route: Arc<Route>,
     frontend: ServiceFrontend,
+    /// The workload identity of the Route's Service, derived once when the
+    /// generation's snapshot is built.
+    expected_identity: SpiffeId,
+    refusal_limiter: UpstreamRefusalLimiter,
     certified_key: Arc<PublicCertifiedKeySnapshot>,
     retention: Arc<GatewayGenerationRetention>,
     budget: Arc<GatewayAdmissionBudget>,
 }
 
+/// Bounds the upstream-identity refusal event of one Route generation to one
+/// record per interval. One atomic "last event at", in nanoseconds after the
+/// generation's epoch plus one (zero is unset); the compare-exchange's own
+/// result decides which refusal records.
+pub(crate) struct UpstreamRefusalLimiter {
+    epoch: Instant,
+    last_event_at: AtomicU64,
+}
+
+impl UpstreamRefusalLimiter {
+    const INTERVAL_NANOS: u64 = 60 * 1_000_000_000;
+
+    const fn new(epoch: Instant) -> Self {
+        Self { epoch, last_event_at: AtomicU64::new(0) }
+    }
+
+    /// Whether the refusal at `now` is the one that records the event.
+    pub(crate) fn admit(&self, now: Instant) -> bool {
+        let at = u64::try_from(now.saturating_duration_since(self.epoch).as_nanos())
+            .unwrap_or(u64::MAX - 1)
+            .saturating_add(1);
+        let last = self.last_event_at.load(Ordering::Acquire);
+        if last != 0 && at.saturating_sub(last) < Self::INTERVAL_NANOS {
+            return false;
+        }
+        self.last_event_at.compare_exchange(last, at, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+}
+
 impl GatewayApplicationSnapshot {
+    pub(crate) const fn expected_identity(&self) -> &SpiffeId {
+        &self.expected_identity
+    }
+    pub(crate) const fn refusal_limiter(&self) -> &UpstreamRefusalLimiter {
+        &self.refusal_limiter
+    }
     pub(crate) const fn applied(&self) -> GatewayAppliedGeneration {
         self.applied
     }

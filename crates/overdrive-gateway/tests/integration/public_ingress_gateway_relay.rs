@@ -3920,9 +3920,6 @@ async fn an_unresolvable_selected_identity_is_a_502_with_no_refusal_event() {
 /// CONTRACT_SHAPE: bounded-change. Universe: the event stream of the process.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
-)]
 async fn the_first_refusal_records_one_warn_event_naming_route_service_and_selected_workload() {
     let log = events();
     let world = World::start(REFUSAL_EVENT, Spec::default()).await;
@@ -3982,9 +3979,6 @@ async fn the_first_refusal_records_one_warn_event_naming_route_service_and_selec
 /// statuses.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
-)]
 async fn a_flood_of_refusals_records_one_event_per_sixty_seconds_and_refuses_every_request() {
     /// Refused requests in the burst; every one is a separate public request.
     const BURST: usize = 30;
@@ -4027,9 +4021,6 @@ async fn a_flood_of_refusals_records_one_event_per_sixty_seconds_and_refuses_eve
 /// CONTRACT_SHAPE: bounded-change. Universe: the event stream.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test]
-#[should_panic(
-    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
-)]
 async fn a_new_route_generation_reopens_the_refusal_event() {
     let log = events();
     let world = World::start(REFUSAL_EVENT_BOUND, Spec { ordinal: 1, ..Spec::default() }).await;
@@ -4074,9 +4065,6 @@ async fn a_new_route_generation_reopens_the_refusal_event() {
 /// CONTRACT_SHAPE: bounded-change. Universe: the event stream.
 #[overdrive_test(guest = "cgroup-default")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[should_panic(
-    expected = "the refusal records exactly one gateway.upstream.identity_refused event"
-)]
 async fn concurrent_refusals_at_one_instant_record_exactly_one_event() {
     const CONCURRENT: usize = 16;
     let log = events();
