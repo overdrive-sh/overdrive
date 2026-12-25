@@ -580,6 +580,8 @@ fn plan_mixed<R: MixedRows>(seed: RootSeed, kind: Kind) -> VolumePlan<R> {
                 let attack = launch(&mut occupied);
                 let next = at_ms + schedule.gen_range(GROUP_GAP_MS);
                 rows.push(R::launch(next, attack));
+                // The failed command leaves no VMM and no allocation in flight.
+                occupied = false;
                 at_ms = next;
             }
         }
@@ -767,7 +769,12 @@ impl EffectLog {
             Outcome::HeldVolume => StartOutcome::HeldVolume,
             Outcome::VolumeUnavailable => StartOutcome::VolumeUnavailable,
             Outcome::CommandFailed => StartOutcome::CommandFailed,
-            Outcome::CreateFailed | Outcome::Other => {
+            // The refusal is already recorded as `VmmCreateRefused` at the `Vmm` double, which is
+            // the spec's `VmmSpawnFail` and ends the launch: the return carries no outcome of its own.
+            Outcome::CreateFailed => return,
+            // No pinned effect maps this outcome to a spec action (a boot deadline or any other
+            // failure): the trace leaves validation.
+            Outcome::Other => {
                 self.unmapped = true;
                 return;
             }
@@ -1059,6 +1066,9 @@ pub(crate) struct VolumeWorld<R> {
     /// A launch began while an earlier launch was in flight or its VMM was alive: the spec's
     /// `WlStart` guard did not hold, so the trace leaves validation (never a Quint rejection).
     guard_violated: bool,
+    /// The launches that ran and returned: the spec's count basis (a launch the control plane
+    /// lost before it returned is abandoned and charges nothing).
+    ran: u32,
 }
 
 impl<R: VolumeRows> VolumeWorld<R> {
@@ -1131,6 +1141,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
             log,
             steps: Vec::new(),
             guard_violated: false,
+            ran: 0,
         };
         world.log.lock().effects.push(VolumeEffect::Declared);
         world.close_step().await.map_err(|violation| violation.cause)?;
@@ -1265,12 +1276,15 @@ impl<R: VolumeRows> VolumeWorld<R> {
         self.next += 1;
         let token = self.token().map_err(violation)?;
         let spec = self.spec(index, token).map_err(violation)?;
-        // The spec's `WlStart` guard: no allocation is non-terminal when a launch begins.
+        // The spec's `WlStart` guards: no allocation is non-terminal (no start in flight, no VMM
+        // alive: a surviving orphan is a live VMM too) and the restart budget admits a launch
+        // (`budgetMayRestart`: the launches that ran are below the spec's ceiling).
         let in_flight = self
             .pending
             .iter()
             .any(|launch| launch.start.as_ref().is_some_and(|start| !start.is_finished()));
-        if in_flight || !self.vmm.live_pids().is_empty() {
+        let budget_spent = self.ran > RESTART_BACKOFF_CEILING;
+        if in_flight || !self.vmm.live_pids().is_empty() || budget_spent {
             self.guard_violated = true;
         }
         let alloc = spec_ordinal(index);
@@ -1382,8 +1396,8 @@ impl<R: VolumeRows> VolumeWorld<R> {
         settle().await;
         self.io.release_accept();
         settle().await;
-        self.log.lock().effects.push(VolumeEffect::GuestReady { alloc: spec_ordinal(index) });
         if self.io.release_read(key) {
+            self.log.lock().effects.push(VolumeEffect::GuestReady { alloc: spec_ordinal(index) });
             settle().await;
         }
     }
@@ -1490,6 +1504,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
                 outcome
             };
             launch.outcome = Some(outcome);
+            self.ran += 1;
             if outcome == Outcome::CreateFailed && launch.attempt < RESTART_BACKOFF_CEILING {
                 self.restarts.push(Restart {
                     due: self.elapsed + RESTART_BACKOFF_DURATION,
