@@ -721,7 +721,7 @@
         {
           "id": "04-04",
           "name": "Idempotent append retry by journal length",
-          "description": "Track one entry count per instance; after a retryable append error and before each re-attempt reload the journal: length p appends again, p+1 is success, any other length is unreachable (ADR-0407). The reload retries the same way. The Terminal-append cases of the same mechanism land in 04-06 with the publish gate.",
+          "description": "Track one entry count per instance; after a retryable append error and before each re-attempt reload the journal: length p appends again, p+1 is success, any other length ends the retry as a deterministic Unusable error (ADR-0407). The reload retries the same way. The Terminal-append cases of the same mechanism land in 04-06 with the publish gate.",
           "criteria": [
             "A step append that failed but landed is success on retry with exactly one entry; one that did not land is appended once."
           ],
@@ -737,7 +737,7 @@
           "verification": [
             "cargo xtask metal run -- cargo nextest run -p overdrive-control-plane -E 'test(a_failed_step_append_that_landed) | test(a_failed_step_append_that_did_not_land)'"
           ],
-          "implementation_notes": "The two Terminal-append tests of workflow_append_retry_is_idempotent.rs stay pending until 04-06; this step removes only the two step-append markers. The count is shared by the engine and the cursor and counts every append of any kind. First attempt does not reload. No conditional append is added to the JournalStore port. The unreachable arm uses unreachable! (rust.md).",
+          "implementation_notes": "The two Terminal-append tests of workflow_append_retry_is_idempotent.rs stay pending until 04-06; this step removes only the two step-append markers. The count is shared by the engine and the cursor and counts every append of any kind. First attempt does not reload. No conditional append is added to the JournalStore port. Any other length ends the retry as JournalStoreError::Unusable with the workflow.journal.retry_failed event (persisted state is never a panic, rust.md); RedbJournalStore::open creates the file only on the first open (mode 0600), a reopen after an Io failure does not create.",
           "files_to_modify": [
             "crates/overdrive-control-plane/src/workflow_runtime/mod.rs",
             "crates/overdrive-control-plane/tests/acceptance/workflow_append_retry_is_idempotent.rs"

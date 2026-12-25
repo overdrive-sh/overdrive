@@ -14,7 +14,7 @@ The engine holds one count `p` of the entries in the instance's journal: the len
 
 - length `p`: the entry is absent; append again.
 - length `p + 1`: the earlier attempt committed; treat it as success and write nothing.
-- any other length: unreachable, because the instance's claim makes the engine the sole writer of its journal (ADR-0405); the engine ends the process path with `unreachable!`.
+- any other length: the retry ends as a deterministic `JournalStoreError::Unusable` with the `workflow.journal.retry_failed` event. The instance's claim makes the engine the sole writer of its journal (ADR-0405), so no concurrent writer produces such a length; it is reachable only when the journal file is replaced or lost. The length is persisted state and is never a panic.
 
 The first attempt of an append does not reload.
 
@@ -28,5 +28,5 @@ The first attempt of an append does not reload.
 
 - A retried attempt costs one journal load, on a path that already waits at least one second between attempts.
 - The engine and the cursor share one entry count per instance; the exact form is the crafter's.
-- Residual: correctness rests on the claim. A second writer of the same journal would reach `unreachable!`.
+- Residual: correctness rests on the claim. A second writer of the same journal ends the retry as `Unusable`. `RedbJournalStore::open` creates the file only on the first open (mode 0600); a reopen after an `Io` failure does not create, so a vanished file is a retryable `Io` (NotFound), not a fresh empty journal.
 - No persisted or wire format changes.
