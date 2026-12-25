@@ -32,7 +32,7 @@
 
 New job **J-OPS-009** (minted, added to `docs/product/jobs.yaml`): *When I publish a Service on a public hostname through a Route and that Service later goes away or changes (deleted, redeployed with a new spec, its address handed to another Service), I want the gateway to carry public traffic for that hostname only to the Service the Route names and to refuse any other workload, so that retiring or changing a Service can never hand its public traffic to someone else's application.*
 
-Why minted: no gateway job exists, and the closest candidates do not carry this progress. J-SEC-003 covers east-west mTLS on the wire and states that intended-peer pinning is not provided in v1 (tracked as #178 in `jobs.yaml`; **not verified with `gh` in this run**); J-OPS-008 covers deletion, whose own record names this gap as known and unfixed. `relates_to` J-SEC-003, J-OPS-008. Forces: **Push** a deleted Service's public hostname can reach a stranger's application and gateway mTLS blesses it. **Pull** the hostname is bound to the Service it names, whatever the teardown order. **Anxiety** a new check that refuses a legitimate redeploy of the same Service, or one that silently drops traffic with no explanation. **Habit** Routes stay declared when a Service is deleted (R3); operators do not withdraw Routes first.
+Why minted: no gateway job exists, and the closest candidates do not carry this progress. J-SEC-003 covers east-west mTLS on the wire and states that intended-peer pinning is not provided in v1 (tracked as [#242](https://github.com/overdrive-sh/overdrive/issues/242), intended-peer SVID pinning for transparent mTLS); J-OPS-008 covers deletion, whose own record names this gap as known and unfixed. `relates_to` J-SEC-003, J-OPS-008. Forces: **Push** a deleted Service's public hostname can reach a stranger's application and gateway mTLS blesses it. **Pull** the hostname is bound to the Service it names, whatever the teardown order. **Anxiety** a new check that refuses a legitimate redeploy of the same Service, or one that silently drops traffic with no explanation. **Habit** Routes stay declared when a Service is deleted (R3); operators do not withdraw Routes first.
 
 ## Wave: DISCUSS / [REF] Locked decisions
 
@@ -43,9 +43,9 @@ Why minted: no gateway job exists, and the closest candidates do not carry this 
 | D3 | **The refusal closes the class independent of teardown ordering.** It holds whether or not the gateway has re-evaluated the Route, whether the VIP was freed before or after the Route changed, and for a Service whose spec digest changed and received a new VIP while the gateway still holds the old frontend. | #423 Direction |
 | D4 | **Fail closed.** If the Route's expected Service cannot be established or the selected backend's identity is unavailable, the request is refused; it is never served on a best-effort basis. | `design.md` § "Design the correct mechanism"; ADR-0346 posture |
 | D5 | **Not over-refusing.** A request for Route `R` is still served when the selected backend is any allocation of the workload the Route names, including a fresh instance after `workload restart` and a same-id redeploy after delete. (Identity today is per workload id, not per allocation or spec digest: ADR-0344/0346.) | ADR-0346; no regression of the existing exact-peer walking skeleton |
-| D6 | **The Route, the Service VIP allocator and the delete flow are unchanged.** Routes stay declared on delete (R3), a freed VIP is still reused at once (ADR-0049), the gateway still re-evaluates on Route-set, certified-key and identity changes only. This feature adds a check at the point a request is dialled, not a second teardown mechanism. | #423 rejected alternatives; workload-deletion R3 |
+| D6 | **The Route, the Service VIP allocator, the gateway status row and the delete flow are unchanged.** Routes stay declared on delete (R3), a freed VIP is still reused at once (ADR-0049), the gateway still re-evaluates on Route-set, certified-key and identity changes only. This feature adds a check at the point a request is dialled, not a second teardown mechanism. | #423 rejected alternatives; workload-deletion R3 |
 | D7 | **Rejected alternatives (recorded, per the issue):** the gateway watching referenced workload heads and withdrawing (races the VIP release); a teardown gate on the gateway's status row (an ordering fix only); quarantining freed VIPs (a timing heuristic). DESIGN may add alternatives it finds; it must not silently pick one of these. | #423; `design.md` § "Design the correct mechanism" |
-| D8 | **Driven only through production entry points:** real `overdrive serve` with the gateway enabled, real `overdrive deploy` of Services and the Route, real `overdrive workload delete`, a real external HTTPS request. No test-installed Route, map entry, VIP, receipt or identity. A `Sim*` adapter at a port boundary is allowed. | CLAUDE.md § vertical slices |
+| D8 | **Driven only through the production composition:** the tests drive `run_server` with the gateway enabled and its public API in-process (never the `overdrive` binary, `testing.md`), submitting the Services and the Route and deleting the workload through the same handlers the CLI calls, and issuing a real external HTTPS request. No test-installed Route, map entry, VIP, receipt or identity. A `Sim*` adapter at a port boundary is allowed. The operator journey itself uses `overdrive deploy <SPEC>` and `overdrive workload delete <id>`. | CLAUDE.md § vertical slices; `testing.md` |
 | D9 | **The candidate mechanism (not decided):** the connector is given the Route's expected Service identity and compares it with the selected backend's identity before any request octet is written. DESIGN owns where the expected identity is held, the exact comparison point relative to the handshake, the error taxonomy and whether ADR-0346 is amended or superseded. | #423 Direction; `design.md` § "Surface material design decisions" |
 
 ## Wave: DISCUSS / [REF] Premise grounding (design.md § "Ground the premise")
@@ -65,6 +65,8 @@ The question: does the state the issue defends against occur in a real deploy, o
 
 Between delete and B's deploy the request gets `NoBackend` (503), because the purge removes A's service-map entries. The exposure exists only from the moment B's backend is programmed under A's old key.
 
+The Route set is capped at one Route per node (ADR-0221; a second Route is refused with 409), so the gateway serves exactly one hostname and every scenario below involves one Route (L6).
+
 Not part of the premise, checked and set aside: `SpiffeId::for_workload` is a pure function of the `WorkloadId` (`id.rs:320-337`), so the Route's Service already determines the expected identity without a store read (a fact for DESIGN, not a decision).
 
 ## Wave: DISCUSS / [REF] Scope assessment: PASS
@@ -81,7 +83,7 @@ Both trace to **J-OPS-009**. Persona Ana Moreno. Neither is `@infrastructure`.
 
 **Elevator Pitch:**
 - **Before:** Ana deletes `pay-api` (Route `pay.example.test` stays declared) and deploys `docs-site`, which is allocated `pay-api`'s freed VIP `10.96.0.2` and also listens on `8443`; `curl https://pay.example.test/` now returns `docs-site`'s pages, and the gateway reports a valid mTLS upstream.
-- **After:** Ana runs the same `curl https://pay.example.test/` and sees a refusal (an empty `502 Bad Gateway` from the gateway); `docs-site`'s own log shows no request, and `curl https://docs.example.test/` still serves `docs-site`.
+- **After:** Ana runs the same `curl https://pay.example.test/` and sees a refusal (an empty `502 Bad Gateway` from the gateway); `docs-site`'s own log shows no HTTP request and no handshake octet.
 - **Decision enabled:** Ana decides she can delete a published Service without first withdrawing its Routes, and decides whether to redeploy `pay-api` or withdraw the dangling Route.
 
 **Problem:** Ana Moreno publishes `pay-api` at `pay.example.test` through a Route. When she retires `pay-api`, the Route stays declared by design, the gateway keeps the frontend it resolved, and the Service VIP allocator hands the freed VIP to the next Service. The gateway then sends `pay.example.test` traffic to whichever backend the dataplane selects for that VIP and port and authenticates *that* backend, so a different application answers a hostname declared for `pay-api`.
@@ -93,7 +95,7 @@ Both trace to **J-OPS-009**. Persona Ana Moreno. Neither is `@infrastructure`.
 **Domain examples:**
 1. **Recycled VIP.** Ana deploys `pay-api` (VIP `10.96.0.2`, TCP `8443`) and Route `pay.example.test` to `pay-api:8443`. She deletes `pay-api` and, once the delete completes, deploys `docs-site` (VIP `10.96.0.2`, TCP `8443`). A request to `pay.example.test` is refused; `docs-site` sees nothing.
 2. **Spec change, new VIP.** `pay-api` is redeployed under the same id with a changed spec, so its digest changes and it is allocated `10.96.0.3` because `docs-site` holds `10.96.0.2`. The gateway still dials `10.96.0.2:8443`. A request to `pay.example.test` is refused; `docs-site` sees nothing.
-3. **Legitimate redeploy.** Ana deletes `pay-api` and redeploys the same spec under the same id before touching the Route. `pay-api` is allocated `10.96.0.2` again, and a request to `pay.example.test` is served by the new `pay-api` instance. A second Route, `docs.example.test` to `docs-site:8443`, serves `docs-site` throughout.
+3. **Legitimate redeploy.** Ana deletes `pay-api` and redeploys the same spec under the same id before touching the Route. `pay-api` is allocated `10.96.0.2` again, and a request to `pay.example.test` is served by the new `pay-api` instance.
 
 **UAT scenarios:**
 ```gherkin
@@ -107,7 +109,7 @@ Scenario: A recycled VIP does not hand a deleted Service's hostname to another a
   Given Ana deleted "pay-api" and its Route "pay.example.test" is still declared
   And "docs-site" was deployed afterwards and holds VIP 10.96.0.2 and TCP 8443
   When a client requests https://pay.example.test/
-  Then the client receives a refusal and no docs-site content
+  Then the client receives a status-only 502 and no docs-site content
   And docs-site's workload receives no request octets
 
 Scenario: A Service redeployed with a new spec is not served by a stranger at its old address
@@ -128,24 +130,25 @@ Scenario: A restarted instance of the named Service is still served
   When a client requests https://pay.example.test/
   Then the client receives pay-api's response
 
-Scenario: Other Routes are unaffected by a refused Route
+Scenario: A refusal changes nothing else about the gateway
   Given Route "pay.example.test" is being refused because of a recycled VIP
-  And Route "docs.example.test" names Service "docs-site" on TCP 8443
-  When a client requests https://docs.example.test/
-  Then the client receives docs-site's response
+  When Ana reads the gateway status
+  Then the gateway status row is the same as before the first refusal
+  And the Route is still declared and "docs-site" holds its VIP unchanged
+  And once "docs-site" is deleted and no backend remains, a request for https://pay.example.test/ answers 503
 ```
 
 **Acceptance criteria:**
 - [ ] A request for a Route is refused when the backend the dataplane selected for the Route's resolved `(VIP, port)` belongs to a workload other than the Route's Service; no request octet reaches that workload (asserted at the receiving workload's side).
-- [ ] The reproduction in D2 (deploy A with a Route, delete A, deploy B onto A's VIP and port) serves no traffic to B, through real `serve` + `deploy` + `workload delete` and a real external request.
+- [ ] The reproduction in D2 (deploy A with a Route, delete A, deploy B onto A's VIP and port) serves no traffic to B, through the production composition (`run_server`, D8) and a real external request.
 - [ ] The same holds for a Service redeployed with a changed digest and a new VIP while the gateway still holds the old frontend.
 - [ ] A request for a Route whose named Service is served by any of its own instances (first deploy, `workload restart`, same-id redeploy) is served as today.
-- [ ] A refused Route does not change what any other Route serves, and does not change the Route, the allocator or the delete flow (D6).
+- [ ] A refusal leaves the gateway status row unchanged, a request with no backend still answers 503, and the Route, the allocator and the delete flow are untouched (D6).
 - [ ] The public client's refusal carries no body naming the other workload (status-only, as the existing 502/503 responses are).
 - [ ] The refusal does not depend on whether the gateway re-evaluated: it is asserted with the gateway holding its frozen frontend.
 - [ ] The per-request path adds no store read and no extra network round trip (guardrail; DESIGN states the cost budget).
 
-**Technical notes:** the exposure window is from B's backend being programmed under A's old `(VIP, port)` until a Route-set change makes the gateway re-evaluate. The candidate mechanism (D9) compares two identities that are already available at connect time; the Route's Service id determines the expected SPIFFE identity (`SpiffeId::for_workload`). Real-kernel evidence is the EDD capture on native metal, driven through `overdrive serve` (tests never spawn the binary; the in-process lanes drive `run_server`). The existing gateway end-to-end boundary `tests/conformance/tests/public_ingress_gateway_end_to_end.rs` and EDD expectation E15 are the closest models. **Dependencies:** none (all prerequisites delivered). **KPIs:** K1, K2.
+**Technical notes:** the exposure window is from B's backend being programmed under A's old `(VIP, port)` until a Route-set change makes the gateway re-evaluate. The candidate mechanism (D9) compares two identities that are already available at connect time; the Route's Service id determines the expected SPIFFE identity (`SpiffeId::for_workload`). Real-kernel evidence is the conformance tests that drive `run_server` on native metal (tests never spawn the `overdrive` binary). The existing gateway end-to-end boundary `tests/conformance/tests/public_ingress_gateway_end_to_end.rs` and EDD expectation E15 are the closest models. **Dependencies:** none (all prerequisites delivered). **KPIs:** K1, K2.
 
 ### US-GUIP-2: Ana can tell why a hostname is being refused
 
@@ -165,7 +168,7 @@ Scenario: Other Routes are unaffected by a refused Route
 **Domain examples:**
 1. **Recycled VIP.** `pay.example.test` refused because `docs-site` holds `pay-api`'s old VIP: the event names Route `pay-route`, expected `pay-api`, selected `docs-site`.
 2. **No backend, not a mismatch.** `pay-api` has no healthy backend: the existing 503 and its behavior are unchanged and no mismatch event appears.
-3. **A client hammering a refused hostname.** 5,000 requests in a minute for `pay.example.test` produce a bounded number of events, not 5,000.
+3. **A client hammering a refused hostname.** 5,000 requests for `pay.example.test` within 59 seconds produce one event, recorded at the first refusal; the next event can record only 60 seconds later.
 
 **UAT scenarios:**
 ```gherkin
@@ -181,8 +184,10 @@ Scenario: A missing backend is not reported as an identity refusal
 
 Scenario: A flood of refused requests does not flood the log
   Given Route "pay-route" is being refused because of a recycled VIP
-  When 5000 requests arrive for https://pay.example.test/ within one minute
-  Then the number of identity-refusal events is bounded and the refusal is still applied to every request
+  When 5000 requests arrive for https://pay.example.test/ within 59 seconds
+  Then exactly one identity-refusal event is recorded, at the first refusal, and every request is refused
+  And a refusal 60 seconds after that event records one more
+  And a new generation of the Route re-opens the bound
 
 Scenario: The event never carries request content
   Given a refused request carried an Authorization header and a path with a customer id
@@ -193,10 +198,10 @@ Scenario: The event never carries request content
 **Acceptance criteria:**
 - [ ] A refusal by US-GUIP-1 produces an event at a level printed by `overdrive serve` by default, naming Route, expected Service and selected workload.
 - [ ] A `NoBackend` outcome and every other upstream failure keep their current status and do not produce the identity-refusal event.
-- [ ] The event volume for one refused Route is bounded regardless of public request rate; the refusal itself is applied to every request.
+- [ ] The first refusal records an event at once, then at most one event per 60 s per Route generation, whatever the public request rate; a new Route generation re-opens the bound; the refusal itself is applied to every request.
 - [ ] The event contains no request header, path, query or body byte.
 
-**Technical notes:** ADR-0227 keeps reachability out of the gateway status (`GET /v1/gateway/status` has no upstream-failure cause and there is no per-Route status). That boundary is kept, not reopened: this story adds a log event only. There is no `overdrive gateway status` verb or renderer today. The unauthenticated public client is the actor that controls event volume, hence the bound. **Dependencies:** US-GUIP-1. **KPIs:** K3. **Approved by:** Q2 = (a).
+**Technical notes:** ADR-0227 keeps reachability out of the gateway status (`GET /v1/gateway/status` has no upstream-failure cause and there is no per-Route status). That boundary is kept, not reopened: this story adds a log event only. There is no `overdrive gateway status` verb or renderer today. The unauthenticated public client is the actor that controls event volume, hence the bound. **Dependencies:** US-GUIP-1. **KPIs:** K3. **Approved by:** Q2 = (a). The event is printed at default verbosity.
 
 ## Wave: DISCUSS / [REF] Slice map and story map
 
@@ -211,15 +216,15 @@ Story map (one persona, one goal: a published hostname only ever reaches its Ser
 | 01 | `slices/slice-01-refuse-a-backend-that-is-not-the-routes-service.md` (walking skeleton, ~2 days) | A deleted or changed Service's hostname never reaches another workload | US-GUIP-1 | An identity comparison at the point the request is dialled closes the class without any new teardown ordering, watcher or allocator change |
 | 02 | `slices/slice-02-say-why-the-hostname-was-refused.md` (~1 day) | Ana sees, at default verbosity, which workload answered a refused hostname, with bounded volume | US-GUIP-2 | One bounded event is enough for an operator to tell an identity refusal from a dead backend |
 
-**Priority rationale.** 01 first: it is the security outcome, demonstrable alone through the real reproduction, and satisfies #423's acceptance. 02 second: it adds operator diagnosis on top of a refusal that already exists; it is independently shippable, and without it the system is safe but opaque. Value x urgency / effort: 01 (5 x 5 / 3), 02 (3 x 2 / 1). Riskiest assumption (D5: pinning to workload id does not over-refuse a legitimate redeploy) is exercised by 01's scenarios 4 and 5, so it is validated first.
+**Priority rationale.** 01 first: it is the security outcome, demonstrable alone through the real reproduction, and satisfies #423's acceptance. 02 second: it adds operator diagnosis on top of a refusal that already exists; it is shippable after slice 01, and without it the system is safe but opaque. Value x urgency / effort: 01 (5 x 5 / 3), 02 (3 x 2 / 1). Riskiest assumption (D5: pinning to workload id does not over-refuse a legitimate redeploy) is exercised by 01's scenarios 4 and 5, so it is validated first.
 
 ## Wave: DISCUSS / [REF] WS strategy
 
-Brownfield evaluation (Decision 2, "Depends"): the gateway, `serve`, `deploy`, `workload delete`, the Route, the VIP allocator, SVID issuance and the public-ingress end-to-end boundary all exist and run in production. Missing: the comparison of the selected backend's identity with the Route's Service, and an identity-refusal event. **The walking skeleton is slice 01**: the real reproduction through real `serve` + `deploy` + `workload delete` + a real external request, thin and live, extending the existing gateway composition. Strategy **B** (real local resources, real `serve`), with `Sim*` adapters only at port boundaries; the CLI-binary evidence is an EDD capture on native metal (tests never spawn the `overdrive` binary; in-process lanes drive `run_server`). Slice 02 thickens one outcome on the same path.
+Brownfield evaluation (Decision 2, "Depends"): the gateway, `serve`, `deploy`, `workload delete`, the Route, the VIP allocator, SVID issuance and the public-ingress end-to-end boundary all exist and run in production. Missing: the comparison of the selected backend's identity with the Route's Service, and an identity-refusal event. **The walking skeleton is slice 01**: the real reproduction through the production composition (`run_server`, the deploy and delete handlers, a real external request), thin and live, extending the existing gateway composition. Strategy **B** (real local resources, real `run_server`), with `Sim*` adapters only at port boundaries; tests never spawn the `overdrive` binary, and the one EDD capture is the operator-visible event at default verbosity (E24, slice 02). Slice 02 thickens one outcome on the same path.
 
 ## Wave: DISCUSS / [REF] Driving ports
 
-1. `overdrive serve` with the four `--gateway-*` flags (composition root, `run_server`). 2. `overdrive deploy <SERVICE_SPEC>` and `overdrive deploy <ROUTE_SPEC>`. 3. `overdrive workload delete <id>` (the cause) and `overdrive workload restart <id>` (the guard). 4. The public TLS + HTTP/1.1 listener on TCP/443 (the request under test). 5. `GET /v1/gateway/status` (unchanged; asserted not to gain a reachability cause). 6. The `overdrive serve` log output (slice 02). 7. The IntentStore and ObservationStore ports for assertions; `bpftool` for the EDD capture.
+1. `overdrive serve` with the four `--gateway-*` flags (composition root, `run_server`; tests call `run_server`). 2. `overdrive deploy <SPEC>` for the Service and the Route (tests call the same handlers). 3. `overdrive workload delete <id>` (the cause) and `overdrive workload restart <id>` (the guard), likewise. 4. The public TLS + HTTP/1.1 listener on TCP/443 (the request under test). 5. `GET /v1/gateway/status` (unchanged; asserted not to gain a reachability cause). 6. The `overdrive serve` log output (slice 02). 7. The IntentStore and ObservationStore ports for assertions; the real `serve` output for the E24 capture.
 
 ## Wave: DISCUSS / [REF] Pre-requisites
 
@@ -233,9 +238,10 @@ Brownfield evaluation (Decision 2, "Depends"): the gateway, `serve`, `deploy`, `
 - Withdrawing a Route from the CLI, or on delete (#355; R3 stays).
 - Re-resolving the gateway's frontend when a Service's VIP changes (L1, [#425](https://github.com/overdrive-sh/overdrive/issues/425)).
 - Quarantining or delaying reuse of freed VIPs; changing the allocator; a gateway watcher of workload heads (D7).
-- East-west (mesh) intended-peer pinning for workload-to-workload traffic: tracked as #178 per `jobs.yaml` (not re-verified here); the gateway upstream leg is the only surface this feature covers.
+- East-west (mesh) intended-peer pinning for workload-to-workload traffic: tracked as [#242](https://github.com/overdrive-sh/overdrive/issues/242) (intended-peer SVID pinning for transparent mTLS); the gateway upstream leg is the only surface this feature covers.
 - Surfacing upstream reachability or per-Route state in `GET /v1/gateway/status` or a new CLI verb (ADR-0227).
-- Operator authorization of Route changes (#81, #269).
+- Operator authorization of Route changes: related to #81 (operator certificate init, create and revoke) and #269 (multi-tenancy primitives); not delivered here.
+- Serving more than one Route or hostname (L6, #352).
 
 ## Wave: DISCUSS / [REF] Outcome KPIs
 
@@ -243,9 +249,9 @@ Objective: retiring or changing a published Service never sends its public traff
 
 | # | Who | Does what | By how much | Baseline | Measured by | Type |
 |---|---|---|---|---|---|---|
-| K1 | A public client of a Route whose Service was deleted or changed | Is never served another workload's response through that hostname | 0 of N requests delivered to a non-named workload across the recycled-VIP and new-VIP reproductions; 100% refused | 100% delivered to B in the reproduction (code trace) | Conformance test through `run_server` with a seeded sim and the receiving workload's receipt counter; one EDD capture on native metal | Leading, safety |
+| K1 | A public client of a Route whose Service was deleted or changed | Is never served another workload's response through that hostname | 0 of N requests delivered to a non-named workload across the recycled-VIP and new-VIP reproductions; 100% refused | 100% delivered to B in the reproduction (code trace) | Conformance tests through `run_server` on native metal (real kernel), with the receiving workload's receipt counter; a seeded `overdrive-sim` invariant for the ordering independence | Leading, safety |
 | K2 | A public client of a live Route | Is still served by the Route's Service after a restart or same-id redeploy | 100% of requests served (0 false refusals) in the restart and same-id redeploy scenarios | 100% served today | Existing end-to-end boundary plus the scenarios above | Guardrail |
-| K3 | Ana, operator | Identifies an identity refusal from `serve` output without reading source | 100% of refusals produce a bounded event naming Route, expected and selected; event count for a 5,000-request flood stays at or under a design-set bound | 0%: debug-level only | Acceptance test over captured serve output (slice 02, if approved) | Leading |
+| K3 | Ana, operator | Identifies an identity refusal from `serve` output without reading source | The first refusal records an event naming Route, expected and selected at default verbosity; at most one event per 60 s per Route generation, so a 5,000-request flood within 59 seconds yields one | 0%: debug-level only | Conformance test over the event on the injected clock; EDD expectation E24 captures the event at default verbosity from the real `serve` output | Leading |
 
 Guardrails (must not degrade): per-request gateway latency and per-request store reads (no new store read); `NoBackend` stays 503; every other upstream failure keeps its current status; existing exact-peer tests and E15 stay green. North star: K1. Hypothesis: we believe comparing the selected backend's identity with the Route's Service at the point of dial will let Ana retire a published Service without withdrawing its Routes first; we will know this is true when K1 holds in both reproductions and K2 shows no false refusal.
 
@@ -287,7 +293,7 @@ DESIGN surfaces any material choice below to the user; these are not decided her
 - **DQ3. Error taxonomy.** Whether the new refusal reuses the existing peer-mismatch error or is its own variant, so the operator-visible event (US-GUIP-2) and the 502 mapping read it directly (no flattening, `rust.md` § Errors).
 - **DQ4. ADR and registry.** ADR-0346 is operative: amendment or supersession history is appropriate. `brief.md:2215` and `OUT-PIG-GATEWAY-EXACT-PEER` (`docs/product/outcomes/registry.yaml`) state the current "selected backend" contract and must move with it.
 - **DQ5. Per-request cost budget** of the added comparison on the gateway request path (no store read; no extra round trip), stated for the performance reviewer.
-- **DQ6. Event bound mechanism** for US-GUIP-2 (per Route per interval, count-and-sample, or another), if Q2 = (a).
+- **DQ6. Event bound mechanism** for US-GUIP-2 (per Route per interval, count-and-sample, or another).
 - **DQ7. Test shapes.** A seeded `overdrive-sim` invariant for the ordering independence (D3) and a real-kernel exercise of the reproduction; whether the conformance test under `tests/conformance` or a crate lane owns each. Quint is not obviously needed (no new concurrent protocol); DESIGN records `Not applicable` with evidence or models it.
 
 ## Wave: DISCUSS / [REF] Scope limitations and tracking issues
@@ -295,17 +301,19 @@ DESIGN surfaces any material choice below to the user; these are not decided her
 | # | Limitation | Where pinned | Tracking |
 |---|---|---|---|
 | L1 | After a Service is redeployed with a new VIP, the gateway keeps dialling the old address and the hostname stays refused (or 503) until the Route set changes; the pin makes this safe, not live. | Q3, US-GUIP-1 technical notes | [#425](https://github.com/overdrive-sh/overdrive/issues/425), created on the Q3 ruling. |
-| L2 | A dangling Route is withdrawn only by `DELETE /v1/routes/:id`; no CLI verb. | workload-deletion R3 | #355 (existing, open; cited from the workload-deletion record, not re-fetched) |
+| L2 | A dangling Route is withdrawn only by `DELETE /v1/routes/:id`; no CLI verb. | workload-deletion R3 | [#355](https://github.com/overdrive-sh/overdrive/issues/355) (open: CLI verbs for gateway status and Route withdrawal) |
 | L3 | The gateway refusal is not visible in `GET /v1/gateway/status` or a per-Route status. | Q2, ADR-0227 | None: a property of the chosen mechanism (the status excludes reachability by decision), not something withheld from the feature |
-| L4 | East-west intended-peer pinning for workload-to-workload mTLS. | J-SEC-003 text, `jobs.yaml` | #178 per `jobs.yaml` (**not verified with `gh` in this run**); out of scope |
+| L4 | East-west intended-peer pinning for workload-to-workload mTLS. | J-SEC-003 text, `jobs.yaml` | [#242](https://github.com/overdrive-sh/overdrive/issues/242) (open: intended-peer SVID pinning for transparent mTLS); out of scope |
+| L6 | One Route per node bounds this feature to a single Route's hostname. | ADR-0221 (a second Route returns 409) | [#352](https://github.com/overdrive-sh/overdrive/issues/352) (open: public ingress gateway serving several Routes and hostnames on one listener) |
+| L7 | Name reuse: whoever re-registers a deleted workload id receives the Route's traffic and is correctly authenticated. This is the single-operator model's intended behaviour. | ADR-0408 (DDD-1, DDD-2) | None new. Operator authorization and tenancy that would bound it are related to #81 (operator certificate init, create and revoke) and #269 (multi-tenancy primitives). |
 
 Downstream obligations (not limitations): at finalize, the "Known gap" row at `docs/feature/workload-deletion/feature-delta.md:603`, its record at `:663` and the operator docs that name the limitation (`website/content/docs/how-to/delete-a-workload.mdx`, per the #211 closing comment) must be updated to describe the pin, and #423 closed with a comment linking the evolution record (`finalize.md`).
 
 ## Wave: DISCUSS / [REF] Definition of Done (9 items)
 
-1. Every story's UAT scenarios pass through real `serve` + `deploy` + `workload delete` + a real external request (D8).
+1. Every story's UAT scenarios pass in tests that drive the production composition in-process (`run_server` and the public API, never the `overdrive` binary) with a real external request (D8). The operator journey uses `overdrive deploy` and `overdrive workload delete`.
 2. All supporting tests pass: unit, a seeded `overdrive-sim` invariant for the ordering independence (seed printed), `Sim*`-port Tier 1 tests, the `integration-tests` lane.
-3. Real-kernel evidence for the reproduction on the native metal host (EDD capture, reviewed by a different agent, captured before any docs page or blog post).
+3. Real-kernel evidence for the reproduction: the conformance tests through `run_server` on the native metal host. EDD expectation E24 captures the refusal event at default verbosity, reviewed by a different agent and captured before any docs page or blog post.
 4. The recycled-VIP reproduction and the new-VIP reproduction are each proven RED against the unfixed gateway first, then GREEN.
 5. Placement declaration for every new integration test; no `.feature` files.
 6. Docs: `website/content/docs` pages (the gateway and delete how-tos) and a blog post, per `finalize.md`; the workload-deletion known-gap record updated.
@@ -319,12 +327,12 @@ Downstream obligations (not limitations): at finalize, the "Known gap" row at `d
 |---|---|---|
 | Problem in domain language | PASS | PASS |
 | Persona specific (Ana, pay-api / docs-site) | PASS | PASS |
-| 3+ domain examples, real data | PASS (3) | PASS (3) |
+| 3+ domain examples, real data | PASS (3: recycled VIP `10.96.0.2`, spec change to `10.96.0.3`, same-id redeploy; all `pay-api`, `docs-site`, `pay.example.test`) | PASS (3: recycled VIP event, `NoBackend`, 5,000-request flood) |
 | 3-7 UAT scenarios | PASS (6) | PASS (4) |
-| AC derived from UAT | PASS | PASS |
+| AC derived from UAT | PASS: octets and 502 (scenario 2), new VIP (3), served (1, 4, 5), unchanged status, 503, Route, allocator, delete (6); the per-request-cost AC is a guardrail for DESIGN's budget, not a scenario | PASS: event fields (1), `NoBackend` (2), 60 s bound and generation re-open (3), no request content (4) |
 | Right-sized (1-3 days) | PASS (~2 days) | PASS (~1 day) |
 | Technical notes / constraints | PASS | PASS |
-| Dependencies tracked | PASS | PASS (US-GUIP-1) |
+| Dependencies tracked | PASS: public-ingress-gateway and workload-deletion delivered; limitations cited by verified issue: L1 #425, L2 #355, L4 #242, L6 #352; L7 related to #81, #269 | PASS: US-GUIP-1 (slice 01) |
 | Outcome KPIs | PASS (K1, K2) | PASS (K3) |
 | `job_id` (J-OPS-009) and Elevator Pitch | PASS | PASS |
 
@@ -514,12 +522,12 @@ Unchanged shape: status-only `502 Bad Gateway`, empty body, existing lingering-r
 |---|---|---|---|
 | B1 | Gate available: selected equals the Route's Service (first deploy, `workload restart`, same-id redeploy) | request served; the pre-feature path is unchanged | unit + conformance |
 | B2 | Gate unavailable: selected identity missing (`BackendIdentityMissing`) | `SelectedIdentity`, 502, no event, no handshake, residue empty | unit |
-| B3 | Unrelated states: `NoBackend` still 503 with no event; another Route still serves; gateway status bytes equal before and after; the Route, allocator and delete flow untouched | status codes; receiving workload's counter for the other Route; status JSON equality | unit + conformance |
+| B3 | Unrelated states: a refusal leaves the gateway status row unchanged and `NoBackend` still answers 503, with no identity-refused event on those paths; the Route, allocator and delete flow untouched | status codes; status JSON equality before and after; absence of `gateway.upstream.identity_refused` on the `NoBackend` and unchanged-status paths | unit + conformance |
 | B4 | Late success: a refused Route that later has its own Service answering again (same-id redeploy on the old VIP) is served on the next request; no verdict is cached between requests. Re-association of the endpoint is discharged by the existing `selection_receipt.qnt` runs and V-2, not re-scripted here | conformance redeploy | conformance |
 | B5 | Disconnect/reconnect: a `connect` future dropped after the receipt, at the new comparison's early return, leaves no intent, receipt or ledger slot. Reconnect keeps no state: the next request is a fresh connect | extends the S-PIG-134 residue shape (one case) | unit |
 | B6 | Feature disabled: gateway not enabled (`ServerConfig.gateway = None`) activates nothing; and with no mismatch the event is never recorded | boot test, event absent | integration |
 
-Seeded `overdrive-sim` invariant (DQ7, D3): across every seeded ordering of {delete A, VIP release, deploy B on A's VIP and port, redeploy A with a new digest, Route re-evaluate}, **safety:** the receiving-workload counter of any workload other than the Route's Service never increments for that Route's hostname; **liveness:** a request after the Service answers on its own current frontend is served. Seed printed on failure. The safety and liveness clauses extend the existing invariant `GatewayApplicationGenerationLifecycleIsSafe` (no new invariant) in `crates/overdrive-sim/src/invariants/gateway_application.rs`. That scenario today models Route generations and the connect probe, not workloads, so DISTILL adds the workload and VIP rows it needs (open question 1).
+Seeded `overdrive-sim` invariant (DQ7, D3): across every seeded ordering of {delete A, VIP release, deploy B on A's VIP and port, redeploy A with a new digest, Route re-evaluate}, **safety:** the receiving-workload counter of any workload other than the Route's Service never increments for that Route's hostname; **liveness:** a request after the Service answers on its own current frontend is served. Seed printed on failure. The safety and liveness clauses extend the existing invariant `GatewayApplicationGenerationLifecycleIsSafe` (no new invariant) in `crates/overdrive-sim/src/invariants/gateway_application.rs`. That scenario today models Route generations and the connect probe, not workloads, so DISTILL adds the workload and VIP rows it needs (open question 1). **DELIVER obligation:** the seeded planner draws both lifecycle rows, in the same DELIVER step that makes the gate GREEN, because drawing them earlier turns the existing 64-seed replays red on the unfixed gateway; the seeded replays go green with the fix. Until that step, the four hand-written orderings in `crates/overdrive-sim/tests/acceptance/dst_gateway_route_service_gate.rs` are the RED witness for the safety clause.
 
 ## Wave: DESIGN / [REF] Formal protocol model
 
@@ -581,7 +589,7 @@ To DISTILL (acceptance-designer): interface contract C-1..C-5, gate G-1 and scen
 
 - **Reconciliation passed: 0 contradictions.** DISCUSS D1-D9, rulings Q1-Q3 and DESIGN DDD-1..10 agree. Two refinements, not contradictions: DISCUSS D9's candidate ("`authenticate` takes the Route's identity") became DDD-3/4 (compare in the connector before the handshake, `authenticate` unchanged); DISCUSS "no request octet" became DDD-3's stronger "no handshake octet either". Both were already recorded in DESIGN "Source corrections". The DEVOPS wave does not exist (default matrix: one native-metal host).
 - **The premise (V-1, spike S-1 skipped) is observed, not traced.** Against the unfixed gateway, through `run_server` with real VM Services on native metal (Linux 7.0.0-48, `substrate=native`), both reproductions answered the Route's hostname with the other workload's response: `left: 200  right: 502` in each arm, after the production allocator handed `docs-site` the VIP `api`'s delete freed (asserted: `GET /v1/workloads/docs-site` reports `api`'s VIP) and, in the new-VIP arm, gave the redeployed `api` a different VIP. Runs `27a64bd2376943542a398b31` (both arms), `6b23f019b076aec774fcc8fa`.
-- **A DISCUSS scenario is unreachable and is not tested.** US-GUIP-1 scenario 6 ("other Routes are unaffected by a refused Route") and boundary B3's "another Route still serves" need two Routes, but the Route set is closed at one (`route_set_cardinality_zero_one_and_many_is_closed_at_one`). Per `development.md` § "Ground the premise" a state only a test override could produce is not a feature. B3 is discharged by what is reachable: the gateway status row is equal before and after a refusal, `NoBackend` stays 503 with no event, and the Route/allocator/delete flow are the production ones in the conformance run. No issue is proposed: the cap is existing, tracked design.
+- **A DISCUSS scenario is unreachable and is not tested.** US-GUIP-1 scenario 6 ("other Routes are unaffected by a refused Route") and boundary B3's "another Route still serves" need two Routes, but the Route set is closed at one (`route_set_cardinality_zero_one_and_many_is_closed_at_one`). Per `development.md` § "Ground the premise" a state only a test override could produce is not a feature. B3 is discharged by what is reachable: the gateway status row is equal before and after a refusal, `NoBackend` stays 503 with no event, and the Route/allocator/delete flow are the production ones in the conformance run. The cap is existing, tracked design ([#352](https://github.com/overdrive-sh/overdrive/issues/352), open: several Routes and hostnames on one listener; DISCUSS L6), so no issue is proposed.
 - **The 5,000-request flood of US-GUIP-2 is exercised as a 30-request burst, twice** (two intervals, 60 injected seconds apart). The contract is "one event per Route generation per 60 s whatever the rate"; 5,000 separate public connections through the relay rig prove nothing 30 do not, at 150 times the run time.
 
 ## Wave: DISTILL / [REF] Scenario list
@@ -598,7 +606,7 @@ Contract/invariant, production owner path, fault stimulus, outcome oracle and ev
 | 6 | `an_unresolvable_selected_identity_is_not_reported_as_a_route_service_refusal` (same) | B2, C-1.3 | identity lookup fails | `SelectedIdentity`; residue empty; no handshake | unit | G |
 | 7 | `a_peer_that_differs_from_the_selected_identity_keeps_the_handshake_error` (same) | C-1.5 edge: selected == expected, peer differs | scripted `PeerSpiffeMismatch` | `Mtls(PeerSpiffeMismatch)`, not the new variant | unit | G |
 | 8 | `a_recycled_service_address_answers_a_status_only_502_and_reaches_no_other_workload` (`overdrive-gateway`, `tests/integration/public_ingress_gateway_relay.rs`) | C-3, C-5, B3 | public TLS client -> exchange -> connector over the production `GatewayBuilder`, real redb Route store; selection recycled to `docs-site` with no re-evaluation; `docs-site` authenticates fine on the wire | public statuses `[502]`, no `docs-site` in the response, no upstream leg armed, no `authenticate`, one open and one cleanup, residue `(0,0)`, status row equal before and after | integration | P |
-| 9 | `the_first_refusal_records_one_warn_event_naming_route_service_and_selected_workload` (same) | C-4 name, target, level, fields, never-carries | refused request carrying `Authorization: Bearer s3cret` and `/customers/4711?token=s3cret` | exactly one event `gateway.upstream.identity_refused`, `WARN`, target `overdrive::gateway_connector`, exactly the fields `route_id`, `expected_service`, `selected_identity`; no field contains the secret, path or hostname | integration | P |
+| 9 | `the_first_refusal_records_one_warn_event_naming_route_service_and_selected_workload` (same) | C-4 name, target, level, fields, never-carries | refused request carrying `Authorization: Bearer s3cret` and `/customers/4711?token=s3cret` | exactly one event `gateway.upstream.identity_refused`, `WARN`, target `overdrive::gateway_connector`, exactly the fields `route_id`, `expected_service`, `selected_identity`; no field contains the secret, path or hostname; no debug `gateway.upstream.connect_failed` event is logged for this refusal (C-3; captured at every level) | integration | P |
 | 10 | `a_flood_of_refusals_records_one_event_per_sixty_seconds_and_refuses_every_request` (same) | C-4 bound; US-GUIP-2 | 30 refusals at one injected instant; clock to +59 s; to +60 s; 30 more | 1 event, still 1 at 59 s, 2 at 60 s, 2 after the second burst; every request 502 | integration | P |
 | 11 | `a_new_route_generation_reopens_the_refusal_event` (same) | C-4 "a new generation starts a new bound" | refusal, Route replaced (new generation Current), refusal again at the same instant | 2 events | integration | P |
 | 12 | `concurrent_refusals_at_one_instant_record_exactly_one_event` (same) | C-4 compare-exchange decides | 16 public connections refused at one instant on a multi-thread runtime | exactly 1 event; 16 refusals | integration | P |
@@ -606,11 +614,12 @@ Contract/invariant, production owner path, fault stimulus, outcome oracle and ev
 | 14 | `no_backend_stays_a_503_and_records_no_refusal_event` (same) | B3, Q1 | nothing programmed | 503; no event | integration | G |
 | 15 | `a_peer_that_differs_from_the_selected_identity_is_a_502_with_no_refusal_event` (same) | C-4 "not recorded for `Mtls`" | peer on the wire differs | 502; no upstream leg; no event | integration | G |
 | 16 | `no_seeded_ordering_reaches_a_workload_other_than_the_routes_service` (`overdrive-sim`, `tests/acceptance/dst_gateway_route_service_gate.rs`) | D3, seeded safety and liveness on `GatewayApplicationGenerationLifecycleIsSafe` | the production owner over the Sim relay, Sim connect dataplane and Sim dataplane; rows `hand-address-to-other-workload` / `return-address-to-route-service` (added to the lifecycle row enum) in four seed-picked orderings over 12 seeds: recycle then request; recycle then a new Route generation; recycle then an owner restart; serve, recycle, new generation | world fails when an upstream leg is armed while the other workload holds the address (seed in the message); a request after `return-address` must be served | Tier 1, in-process | P |
-| 17 | `native_metal_kvm_..._refuses_a_deleted_services_hostname_once_another_workload_holds_its_address` (`tests/conformance`, `tests/public_ingress_gateway_route_service_identity.rs`) | K1, G-1 recycled-VIP arm | `run_server` + public API: deploy `api` and the Route, `DELETE /v1/workloads/api`, deploy `docs-site` on the freed VIP, external request | `docs-site` holds `api`'s VIP (premise assert); status 502; one `gateway.upstream.identity_refused` event naming `public-api`, `api`, `docs-site`; `docs-site`'s own request counter read through its own Route is 0 | Tier 3 native metal, guest `cgroup-default` | P |
+| 17 | `native_metal_kvm_..._refuses_a_deleted_services_hostname_once_another_workload_holds_its_address` (`tests/conformance`, `tests/public_ingress_gateway_route_service_identity.rs`) | K1, G-1 recycled-VIP arm | `run_server` + public API: deploy `api` and the Route, `DELETE /v1/workloads/api`, deploy `docs-site` on the freed VIP, external request | `docs-site` holds `api`'s VIP (premise assert); status 502; at least one `gateway.upstream.identity_refused` event naming `public-api`, `api`, `docs-site` (the 60 s bound runs on the node's real clock and the status poll may span an interval, so exactly-once is the exchange tier's claim, tests 9-12); `docs-site`'s own request counter read through its own Route is 0 | Tier 3 native metal, guest `cgroup-default` | P |
 | 18 | `native_metal_kvm_..._refuses_a_redeployed_services_old_address_held_by_another_workload` (same file) | K1, G-1 new-VIP arm | as 17, then `api` redeployed with `129MiB` | `api` holds a different VIP (premise assert); 502; the event; `docs-site` counter 0 | Tier 3 | P |
+| 20 | `an_unresolvable_selected_identity_is_a_502_with_no_refusal_event` (same file as 8) | B2, C-4 "not recorded for `SelectedIdentity`" | the double cannot resolve the selected backend's identity | 502; no upstream leg, no handshake, residue `(0,0)`; no refusal event | integration | G |
 | 19 | `native_metal_kvm_..._still_serves_a_restarted_and_a_same_id_redeployed_service` (same file) | K2, D5, B1 | `POST /restart`, then delete and same-spec redeploy, Route never touched | 200 each; same VIP back; no refusal event | Tier 3 | G |
 
-Existing connector tests (S-PIG-28..30, 37, 53, 69, 133..139) were edited only to pass the Route's own identity as the new argument (`route_service()`); their assertions are unchanged and they pass. B5: the comparison has no `.await`, so there is no new drop point; its early return is covered by test 1's residue assertions and the existing drop-mid-handshake case (S-PIG-134). B6: with no gateway configured nothing is activated, which the existing boot test covers unchanged; the event is absent in the guards above.
+The existing connector tests were edited only to pass the Route's own identity as the new argument (`route_service()`); their assertions are unchanged and they pass. B5: the comparison has no `.await`, so there is no new drop point; its early return is covered by test 1's residue assertions and the existing drop-mid-handshake connector test. B4's last clause (a refused Route later answered by its own Service is served; no verdict is cached) is covered at the connector (test 2: the next connect is decided afresh, nothing kept) and in the seeded sim (test 16: a request after the address returns to the Route's Service is served). DESIGN also named the conformance lane; **ruling: not added there.** Through `run_server` the Route's frozen frontend names the old address, so "answered by its own Service again" needs the allocator to hand the freed VIP back to `api` after `docs-site` is deleted, which is another two VM launches in a 56 s guest run and an allocator choice the test does not control; it would re-prove, at 100 times the cost, what tests 2 and 16 already prove by construction (the connector keeps no state between connects). B6: with no gateway configured nothing is activated, which the existing boot test covers unchanged; the event is absent in the guards above.
 
 ## Wave: DISTILL / [REF] Adapter coverage
 
@@ -624,7 +633,7 @@ Existing connector tests (S-PIG-28..30, 37, 53, 69, 133..139) were edited only t
 
 ## Wave: DISTILL / [REF] Test placement
 
-- `#[cfg(all(test, feature = "integration-tests"))] mod acceptance` in `connector.rs`: the connector's `connect` is `pub(crate)`, so its acceptance bodies are source-local, as the existing S-PIG-28..30 are (`placement!(host_pure)`).
+- `#[cfg(all(test, feature = "integration-tests"))] mod acceptance` in `connector.rs`: the connector's `connect` is `pub(crate)`, so its acceptance bodies are source-local, as the existing connector tests are (`placement!(host_pure)`).
 - `crates/overdrive-gateway/tests/integration/public_ingress_gateway_relay.rs`: the existing exchange rig (`World`, `SimGatewayRelay`) is the only place a public request reaches the exchange; `#[overdrive_test(guest = "cgroup-default")]` as every test there. Loopback second octets 140..=144 (header table updated). One dev-dependency added, `tracing-subscriber` (event capture, as the control-plane boot file does).
 - `crates/overdrive-sim/tests/acceptance/dst_gateway_route_service_gate.rs`, `placement!(host_pure)`, default lane, beside `dst_gateway_fault.rs`.
 - `tests/conformance/tests/public_ingress_gateway_route_service_identity.rs`: the contract spans the gateway, allocator, delete flow, dataplane and VM Services through the exported server handler, so it is root-level conformance; `guest = "cgroup-default"`, never `native_launcher`. Octets 124..=126. One fixture (`GatewayWorld`) with two arms, answering DESIGN's open question 2. Harness additions in `tests/conformance/src/gateway.rs`: `deploy_service_as`, `declare_route_to`, `delete_workload_and_wait`, `restart_workload`, `service_vip`, `wait_running_service`, `public_status_once_a_backend_is_selected`, `OTHER_SERVICE_ID`; `deploy_service` and `declare_route` now delegate to them.
@@ -653,18 +662,22 @@ All run on the unfixed gateway on native metal (substrate=native, 7.0.0-48-gener
 | 16 | the replay verdict fails with `... upstream leg(s) were armed toward a workload other than the Route's Service` |
 | 17, 18 | `the recycled address answers a status-only 502` / `the old address answers a status-only 502`, left `200` right `502` |
 
-Runs: connector `4c3dbaae1061a1b32a1c05e1` (21 passed), exchange `4cc963a24c62ed1edfe982bd` (8 passed), sim `21a60797a19016b8bd2e4c73` (1 passed), conformance `6b23f019b076aec774fcc8fa` (3 passed, 56 s), panic texts `27a64bd2376943542a398b31`, `d84437c68959f72d31b758d2`, `6aadb1025dfa8e88359695d6`. Gates, all exit 0: `cargo fmt --check`, `cargo clippy --all-targets --features integration-tests -D warnings` (`1fe3b73444a4a65cb1108e78`), `placement-lint`, `conformance-lint`, `dst-lint`, plus the 38 existing `dst_gateway_fault` / `dst_schedule` tests. Each pending test's marker is removed by DELIVER in the step that implements the behaviour; its body is not edited.
+Runs: connector `4c3dbaae1061a1b32a1c05e1` (21 passed), exchange `de1bd2fd482956ee4f8e7858` (9 passed, after the final-review revision: tests 8-15 and 20), sim `21a60797a19016b8bd2e4c73` (1 passed), conformance `6b23f019b076aec774fcc8fa` (3 passed, 56 s), panic texts `27a64bd2376943542a398b31`, `d84437c68959f72d31b758d2`, `6aadb1025dfa8e88359695d6`. Gates, all exit 0: `cargo fmt --check`, `cargo clippy --all-targets --features integration-tests -D warnings` (`1fe3b73444a4a65cb1108e78`), `placement-lint`, `conformance-lint`, `dst-lint`, plus the 38 existing `dst_gateway_fault` / `dst_schedule` tests. After the final-review revision (test 9 also asserts the generic `gateway.upstream.connect_failed` debug event is absent, test 15 proves the collector sees that event so the absence means something, test 20 added): fmt `0d0914d58e38516f33831c46`, clippy `a29ccf9d4599254678d1170f`, placement-lint `7d2124c03dd0056e291f7456`, conformance-lint `5f3aff9710aa77a44b45dd83`, dst-lint `e6a30576f775241bafb7f9e5`, sim `55d1e5317e58ea41873cfaef`, all exit 0. The new connect_failed assertion in test 9 comes after the event-count assertion and cannot be RED today (today the stranger is served 200 and nothing is logged as a failure); it is a GREEN-time guard against mapping the new variant through the generic failure branch. Each pending test's marker is removed by DELIVER in the step that implements the behaviour; its body is not edited.
 
 ## Wave: DISTILL / [REF] Answers to DESIGN's open questions
 
-1. **Recycled identity in the seeded rig:** no new double. The world already composes `SimGatewayConnectDataplane` over `SimDataplane`; re-programming the frontend's endpoint with another workload's backend re-associates the held backend id (`dataplane.rs` "the id follows the workload now programmed there", the V-2 behaviour), and the Sim client presents that workload's identity. Two rows were added to the lifecycle row enum. **The planner does not draw them** (drawing them would turn the existing 64-seed replays red on the unfixed gateway, and those tests are not pending); test 16 adds them to planned schedule files, as every test in that directory edits written files. Making the planner draw them once the fix lands is a one-clause follow-up that DELIVER's reviewer should weigh; it is not scope this wave adds.
+1. **Recycled identity in the seeded rig:** no new double. The world already composes `SimGatewayConnectDataplane` over `SimDataplane`; re-programming the frontend's endpoint with another workload's backend re-associates the held backend id (`dataplane.rs` "the id follows the workload now programmed there", the V-2 behaviour), and the Sim client presents that workload's identity. Two rows were added to the lifecycle row enum. **The planner does not draw them yet** (drawing them would turn the existing 64-seed replays red on the unfixed gateway, and those tests are not pending); test 16 adds them to planned schedule files, as every test in that directory edits written files. DESIGN makes drawing them a DELIVER obligation in the step that makes the gate GREEN (see the handoff list).
 2. **One conformance fixture, two arms:** yes (`GatewayWorld`, two tests, one process and guest each). The restart and same-id guard is a third test on the same fixture.
 3. **Guest group:** `cgroup-default`, profile `nested-launch-rustc` (the existing gateway end-to-end placement). The conformance guest binary is the existing one; no guest change.
-4. **Oracle:** the other workload's own request counter (`GET /count` of the existing conformance guest), read through a Route that names it, after the refusal. It is the receiving side, not the gateway's record. Handshake-octet absence is asserted at the connector (no `authenticate`, listener received 0 octets) and the exchange (no leg armed), not on the wire.
+4. **Oracle:** narrowed to request granularity. "No request reaches the other workload" is the other workload's own request counter (`GET /count` of the existing conformance guest), read through a Route that names it, after the refusal: the receiving side, not the gateway's record. The guest counts requests whose head it read, so it cannot see an octet-level difference such as a stray TLS handshake. "No handshake octet and no request octet" is proven at the connector tier (no `authenticate`, the frontend's listener received 0 octets, test 1) and at the exchange tier (no upstream leg armed, no handshake attempted, test 8); the conformance run does not claim it.
 
 ## Wave: DISTILL / [REF] Handoff and notes for DELIVER
 
 - Pending tests to activate, in implementation order: 1, 2, 8, 9, 10, 11, 12, 16, 17, 18. Remove only the `#[should_panic]` marker, confirm the semantic RED above, make it GREEN in the same step.
+- Obligations no test pins, DELIVER's:
+  1. Replace the per-request `SpiffeId::for_workload(route.service_listener().service())` in `exchange.rs` with a derivation once per Route generation, carried on the snapshot (DDD-5 and the zero-per-request-allocation cost budget). Nothing observes where it is derived; tests 3-4 and 8 pass either way.
+  2. Hold the refusal limiter's atomic on the per-generation snapshot (C-4: shared by every connection of that snapshot, a new generation starts a new bound). Tests 11 and 12 pin the behaviour (new generation re-opens; one winner under concurrency), not the location.
+  3. Make the seeded planner draw the two address rows (`hand-address-to-other-workload`, `return-address-to-route-service`) in the same step that makes the gate GREEN (DESIGN, Formal protocol model); the 64-seed replays go green with the fix, and the hand-written orderings of test 16 stay as the RED witness until then.
 - Event contract fixed by tests 9-12: warn level, target `overdrive::gateway_connector`, exactly three fields, 60 s on the injected clock, first at once, one winner of concurrent refusals, a new Route generation re-opens.
 - EDD: `verification/expectations/E24-gateway-refusal-event-is-visible-at-default-verbosity/` authored, status `pending`, not captured (capture by a different agent at DELIVER/DEVOPS, before any docs page or blog post).
 - Environment: the `.env` copied from the sibling workspace pointed at `ubuntu@151.115.99.251`, whose host key changed and which refused the key; `administrator@173.208.208.92` (kernel 7.0.0-48, provisioned) was used. `kmod-load` was not needed (module already loaded).

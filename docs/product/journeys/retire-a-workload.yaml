@@ -109,12 +109,12 @@ steps:
       Another Service, `docs-site`, was deployed and was handed `pay-api`'s freed
       VIP on the same port. The request for `pay.example.test` is refused, the
       gateway never serves `docs-site`'s content under that hostname, and
-      `docs-site`'s workload sees no request. A second Route to `docs-site`
-      keeps serving it. With a same-id redeploy of `pay-api` the hostname is
-      served again. A refused request is an empty status-only response; whether
-      `overdrive serve` also prints one bounded event naming the Route, the
-      expected Service and the workload that was selected is an open user ruling
-      (feature-delta Q2).
+      `docs-site`'s workload sees no request. With a same-id redeploy of `pay-api`
+      the hostname is served again. A refused request is an empty status-only
+      502 response, and `overdrive serve` prints, at default verbosity, one event
+      naming the Route, the expected Service and the workload that was selected:
+      the first refusal records at once, then at most one event per 60 s per
+      Route generation.
     emotional_state:
       entry: "Uneasy: the Route is still declared and the VIP was reused."
       exit: "Reassured: the hostname fails closed and never shows another application."

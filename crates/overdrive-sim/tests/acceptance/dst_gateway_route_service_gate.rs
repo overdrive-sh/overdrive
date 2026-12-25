@@ -13,8 +13,9 @@
 //! world fails when an upstream leg is armed while the other workload holds the address), with the
 //! seed printed. Evidence tier: Tier 1, in-process, default lane.
 //!
-//! The planner does not draw the two address rows: the schedule files below add them to planned
-//! plans, the way every test in this directory edits a written schedule.
+//! The planner does not draw the two address rows yet: the schedule files below add them to planned
+//! plans, the way every test in this directory edits a written schedule. DELIVER makes the planner
+//! draw them in the same step that makes the gate GREEN.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stderr)]
 

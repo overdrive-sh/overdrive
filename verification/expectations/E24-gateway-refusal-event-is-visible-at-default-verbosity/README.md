@@ -24,12 +24,11 @@ the `serve` output afterwards.
    (`pay-api`) and the workload the node selected (`docs-site`), so she can tell this from a crashed backend without reading source.
 2. **It carries nothing a client sent.** The request that provoked it carried a header `Authorization: Bearer <token>` and a path
    with a customer id. Neither the header value nor the path appears anywhere in the event line.
-3. **A flood does not flood the log.** After the first event, a burst of further requests for the same hostname inside one minute
-   adds no second event line, while every one of those requests still receives the refusal. A contrasting control, a request for a
-   hostname whose Service is serving normally, produces no such event.
+3. **A refusal is told apart from a normal request.** A contrasting control, a request for a hostname whose Service is serving
+   normally, produces no such event.
 
 What would refute it: no such line at the default filter (the event exists only at debug), a line that names no Route, expected
-Service or selected workload, a line containing the header value or the path, or one line per request in the burst.
+Service or selected workload, a line containing the header value or the path, or an event line for the control request.
 
 ## Verification
 
@@ -37,8 +36,8 @@ Captured at DELIVER or DEVOPS, by a different person or agent than the implement
 on the native-metal substrate (`.claude/rules/testing.md` § "Native-metal expectation captures run with `--exclusive`"): one
 `overdrive serve` started with the gateway flags and no log-level override, the deploy of the two Services and the Route, the delete
 of `pay-api`, and the requests above, recording verbatim `serve` stdout and stderr, the client's responses and exit codes. A
-handful of deliberately contrasting requests, not a matrix. The refusal's correctness and the event's exact bound are covered by the
-test tiers, not re-proved here. A reviewer who did not capture the evidence judges "names Route, expected Service and selected
+handful of deliberately contrasting requests, not a matrix. The refusal's correctness and the event's bound (one per 60 s, whatever the
+rate) are covered by the test tiers, not re-proved here. A reviewer who did not capture the evidence judges "names Route, expected Service and selected
 workload" and "carries no request content" from the captured text and sets the status.
 
 ## Evidence

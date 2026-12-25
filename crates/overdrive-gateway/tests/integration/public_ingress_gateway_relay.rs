@@ -68,7 +68,7 @@
 //! | 141 | refusal event: fields, level, no request content |
 //! | 142 | refusal event bound: first at once, one per 60 s, new generation re-opens |
 //! | 143 | refusal event under concurrent refusals: exactly one winner |
-//! | 144 | no event for NoBackend, handshake mismatch or the Route's own Service |
+//! | 144 | no event for NoBackend, an unresolvable identity, handshake mismatch or the Route's own Service |
 
 #![allow(
     clippy::doc_markdown,
@@ -232,6 +232,8 @@ struct OriginDataplane {
     /// `api` (the Route's Service) until a test hands the address to another
     /// workload.
     selected: Mutex<SpiffeId>,
+    /// The dataplane cannot resolve the selected backend's identity.
+    identity_missing: AtomicBool,
 }
 
 /// Every backend of the `api` workload presents the workload identity
@@ -246,6 +248,7 @@ impl OriginDataplane {
             programmed,
             state: Mutex::new(DataplaneState::default()),
             selected: Mutex::new(backend_identity(BackendId::new(1).expect("backend ID"))),
+            identity_missing: AtomicBool::new(false),
         })
     }
 
@@ -256,6 +259,11 @@ impl OriginDataplane {
         *self.selected.lock().expect("selected identity") =
             SpiffeId::new(&format!("spiffe://overdrive.local/workload/{workload}"))
                 .expect("workload SPIFFE ID");
+    }
+
+    /// From now on the selected backend's identity cannot be resolved.
+    fn lose_the_selected_identity(&self) {
+        self.identity_missing.store(true, Ordering::SeqCst);
     }
 
     fn opens(&self) -> u64 {
@@ -387,8 +395,11 @@ impl GatewayConnectDataplane for OriginDataplane {
 
     fn selected_backend_identity(
         &self,
-        _backend_id: BackendId,
+        backend_id: BackendId,
     ) -> Result<SpiffeId, GatewayConnectDataplaneError> {
+        if self.identity_missing.load(Ordering::SeqCst) {
+            return Err(GatewayConnectDataplaneError::BackendIdentityMissing { backend_id });
+        }
         Ok(self.selected.lock().expect("selected identity").clone())
     }
 }
@@ -3696,6 +3707,9 @@ async fn every_authority_error_and_port_spelling_is_refused_before_any_upstream_
 
 /// The public refusal event the gate records, and nothing else about it.
 const REFUSAL_EVENT_NAME: &str = "gateway.upstream.identity_refused";
+/// The debug event every other upstream connect failure logs; a Route's
+/// Service refusal has its own event and must not also log this one (C-3).
+const CONNECT_FAILED_EVENT_NAME: &str = "gateway.upstream.connect_failed";
 /// A hostname-keyed path and header a hostile or merely curious client sends;
 /// neither may reach the event.
 const SECRET_TARGET: &str = "/customers/4711?token=s3cret";
@@ -3741,15 +3755,20 @@ impl<S: Subscriber> Layer<S> for EventLog {
 }
 
 impl EventLog {
-    /// Every refusal event recorded so far.
-    fn refusals(&self) -> Vec<CapturedEvent> {
+    /// Every event of `name` recorded so far, at any level.
+    fn named(&self, name: &str) -> Vec<CapturedEvent> {
         self.0
             .lock()
             .expect("event log")
             .iter()
-            .filter(|event| event.name == REFUSAL_EVENT_NAME)
+            .filter(|event| event.name == name)
             .cloned()
             .collect()
+    }
+
+    /// Every refusal event recorded so far.
+    fn refusals(&self) -> Vec<CapturedEvent> {
+        self.named(REFUSAL_EVENT_NAME)
     }
 }
 
@@ -3868,6 +3887,30 @@ async fn a_peer_that_differs_from_the_selected_identity_is_a_502_with_no_refusal
     assert_eq!(legs.public_statuses(), vec![502]);
     assert!(legs.upstream.is_empty(), "a failed equality arms nothing");
     assert!(log.refusals().is_empty(), "a handshake-time mismatch is not a gate refusal");
+    assert_eq!(
+        log.named(CONNECT_FAILED_EVENT_NAME).len(),
+        1,
+        "a handshake-time failure is the generic debug connect failure, which the collector sees"
+    );
+}
+
+/// The dataplane cannot resolve the selected backend's identity: a status-only
+/// 502 and no refusal event, because there is no other workload to name (the
+/// event is only for a selected identity that is not the Route's Service).
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test]
+async fn an_unresolvable_selected_identity_is_a_502_with_no_refusal_event() {
+    let log = events();
+    let world = World::start(NO_REFUSAL_EVENT, Spec { ordinal: 3, ..Spec::default() }).await;
+    world.dataplane.lose_the_selected_identity();
+    let legs = world.run(client_sends(&get("/a")), vec![]).await;
+    assert_eq!(legs.public_statuses(), vec![502]);
+    assert!(legs.upstream.is_empty(), "nothing is armed without a resolved identity");
+    assert!(world.mtls.request_peers().is_empty(), "no handshake begins");
+    assert_eq!(world.dataplane.residue(), (0, 0), "no registration or receipt is left");
+    assert!(log.refusals().is_empty(), "an unresolvable identity is not a gate refusal");
 }
 
 /// The first refusal of a Route generation records one default-visible event
@@ -3921,6 +3964,10 @@ async fn the_first_refusal_records_one_warn_event_naming_route_service_and_selec
         }
     }
     assert_eq!(legs.public_statuses(), vec![502]);
+    assert!(
+        log.named(CONNECT_FAILED_EVENT_NAME).is_empty(),
+        "a Route's Service refusal is not also logged as a generic connect failure (C-3)"
+    );
 }
 
 /// The bound: the first refusal of a generation records at once, a flood

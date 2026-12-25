@@ -25,7 +25,7 @@
 //! Route after the refusal, so the counter is the receiving workload's side, not
 //! the gateway's record.
 //!
-//! # Gateway addresses (R-6)
+//! # Gateway addresses
 //!
 //! | octet | test |
 //! |---|---|
@@ -92,8 +92,11 @@ async fn other_workload_request_count(world: &GatewayWorld) -> u64 {
     world.workload_request_count().await
 }
 
-/// The refusal event, once, naming the Route, the Service it names and the
-/// workload the dataplane selected.
+/// At least one refusal event, naming the Route, the Service it names and the
+/// workload the dataplane selected. The test cannot say "exactly one": the
+/// 60 s bound runs on the node's real clock and the public-status poll may
+/// span an interval boundary, so a second event is legitimate here. Exactly
+/// one per interval is proven on the injected clock at the exchange tier.
 fn assert_refusal_event(trace: &TraceHistory) {
     let refusals: Vec<_> =
         trace.snapshot().into_iter().filter(|event| event.name == REFUSAL_EVENT).collect();
@@ -116,7 +119,7 @@ fn assert_refusal_event(trace: &TraceHistory) {
 /// deleted (its Route stays declared) and `docs-site` is deployed afterwards
 /// and is allocated `api`'s freed VIP and the same port; When an external
 /// client requests the Route's hostname; Then it receives a status-only 502,
-/// the gate records one refusal event naming `api` and `docs-site`, and
+/// the gate records a refusal event naming `api` and `docs-site`, and
 /// `docs-site`'s own request counter shows it received no request.
 ///
 /// Fault stimulus: the production delete, then the production deploy that the
