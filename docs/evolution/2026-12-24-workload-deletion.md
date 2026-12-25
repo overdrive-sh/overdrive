@@ -94,8 +94,8 @@ Beyond the roadmap steps, DELIVER also produced:
 - **Validation:** `bun run typecheck`, `lint`, `build`, `test:blog` (ALL BLOG ACCEPTANCE CHECKS PASSED) and `assert:one-index` (55 pages, 20 blog) all pass.
 - **Reviewer verdict:** independent content review, three rounds. All blocking findings were resolved; the last blocking finding (an edited refusal output) was fixed and verified byte for byte against the E23 capture.
 - **Review artifact:** none persisted. The reviews were held in the working session and no review file was written.
-- **Closed issues:** #211, to be closed by the orchestrator with a link to this record.
-- **Metal-box cleanup:** pending, performed by the orchestrator after this record. <!-- orchestrator: replace with the cleanup result -->
+- **Closed issues:** #211, closed 2026-12-24 with a comment linking this record, the E23 evidence and the how-to. Its scope comments were checked against the delivery; the local-backend items it once listed were removed with that path (#351).
+- **Metal-box cleanup:** 2026-12-24. Every piece of evidence the record cites was pulled back and committed first (E23 evidence, Quint evidence). This workspace's remote checkout on the metal box (`overdrive-worktrees/9a1477a3…`, 248 GB of build and scratch output) was removed; `/home` went from 1.3 TB to 983 GB used. The `/tmp/wd-head`, `/tmp/wd-main-gate` and `/tmp/wd-pre01b` scratch checkouts were already gone (tmpfs). Left in place on purpose: the loaded `ovd_fwd` module and the shared guest-kit artefacts other workspaces use.
 
 ## Migrated and permanent artifacts
 
