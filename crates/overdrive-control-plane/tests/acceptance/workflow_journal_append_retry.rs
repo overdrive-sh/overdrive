@@ -27,14 +27,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use overdrive_control_plane::journal::WorkflowId;
 use overdrive_core::workflow::{RunRetryPolicy, WorkflowStatus};
 
 use overdrive_testing::placement;
 
 use super::workflow_publication_support::{
-    AppendCall, AppendFate, Flaky, Kind, LoadCall, LoadFate, Probes, Process, Rolling, STEP,
-    ScriptedJournal, Sleeper, TwoSteps, boot, boot_decider, capture_engine_errors,
-    explicit_failure, is_completed, settle, world,
+    AppendCall, AppendFate, Captured, Flaky, Kind, LoadCall, LoadFate, Probes, Process, Rolling,
+    STEP, ScriptedJournal, Sleeper, TwoSteps, boot, boot_decider, capture_engine_errors,
+    explicit_failure, instance, is_completed, settle, world,
 };
 
 placement!(host_pure);
@@ -321,11 +322,43 @@ async fn retries_never_change_the_randomness_the_body_sees() {
 
 // ----- the error event -------------------------------------------------------------------------
 
+/// Every field the first event of instance `n` pins (feature-delta U-22), by name and value:
+/// `workflow_id`, `correlation`, `entry_kind` (`Some(label)` when the label is pinned, `None` for a
+/// step's own entry, whose label the delta leaves to the label enum), `attempt` 1, `elapsed_ms` 0,
+/// `journal_file` and the store `error` with its OS cause. The message gives no free-space advice.
+fn assert_first_event_fields(first: &Captured, n: u32, entry_kind: Option<&str>) {
+    let (correlation, id) = instance(n);
+    let field = |name: &str| first.fields.get(name).unwrap_or_else(|| panic!("field {name}"));
+    assert_eq!(*field("workflow_id"), id.to_string());
+    assert_eq!(*field("correlation"), correlation.to_string());
+    let label = field("entry_kind");
+    match entry_kind {
+        Some(expected) => assert_eq!(label, expected),
+        None => assert!(
+            !label.is_empty() && label != "terminal" && label != "reload",
+            "the step's own entry kind label, got {label:?}"
+        ),
+    }
+    assert_eq!(*field("attempt"), "1");
+    assert_eq!(*field("elapsed_ms"), "0", "no time has passed since the operation's first failure");
+    assert_eq!(*field("journal_file"), "workflow-journal.redb");
+    assert!(
+        field("error").contains("injected fsync failure"),
+        "carries the store error and its OS cause: {:?}",
+        field("error")
+    );
+    let message = field("message").to_lowercase();
+    for advice in ["free space", "free-space", "free up", "disk space"] {
+        assert!(!message.contains(advice), "the message must give no {advice:?} advice: {message}");
+    }
+}
+
 /// Contract (error event, content): the first failure is logged as the error event
 /// `workflow.journal.retry_failed` on target `overdrive::workflow_engine` with the pinned
 /// structured fields, asserted by name and value and never by message text: the instance's
-/// `workflow_id`, an `entry_kind` that is not `terminal` or `reload` (the step's own entry),
-/// `attempt` 1, and the store `error` with its OS cause. Fault stimulus: every `RunResult` append
+/// `workflow_id`, `correlation`, an `entry_kind` that is not `terminal` or `reload` (the step's own
+/// entry), `attempt` 1, `elapsed_ms` 0, `journal_file` and the store `error` with its OS cause; the
+/// message gives no free-space advice. Fault stimulus: every `RunResult` append
 /// fails. Oracle: captured tracing events.
 #[tokio::test]
 #[should_panic(expected = "the first failure of the append must be logged")]
@@ -342,19 +375,8 @@ async fn the_first_append_failure_is_logged_with_the_pinned_structured_fields() 
     let events = capture.retry_failed_for_instance(&id);
     assert!(!events.is_empty(), "the first failure of the append must be logged");
     let first = &events[0];
-    let field = |name: &str| first.fields.get(name).unwrap_or_else(|| panic!("field {name}"));
-    assert_eq!(*field("workflow_id"), id.to_string());
-    let entry_kind = field("entry_kind");
-    assert!(
-        !entry_kind.is_empty() && entry_kind != "terminal" && entry_kind != "reload",
-        "the step's own entry kind label, got {entry_kind:?}"
-    );
-    assert_eq!(*field("attempt"), "1");
-    assert!(
-        field("error").contains("injected fsync failure"),
-        "carries the store error and its OS cause: {:?}",
-        field("error")
-    );
+    assert_eq!(first.at, Duration::ZERO, "the first failure is logged when it happens, not later");
+    assert_first_event_fields(first, 1, None);
 }
 
 /// Contract (error event, reload): a failing re-drive reload is logged with the same event and
@@ -374,19 +396,15 @@ async fn a_failed_re_drive_reload_is_logged_with_the_reload_entry_kind() {
 
     let events = capture.retry_failed_for_instance(&id);
     let first = events.first().expect("the failed reload must be logged");
-    assert_eq!(first.fields["entry_kind"], "reload");
-    assert_eq!(first.fields["attempt"], "1");
-    assert!(
-        first.fields["error"].contains("injected fsync failure"),
-        "carries the store error: {:?}",
-        first.fields["error"]
-    );
+    assert_first_event_fields(first, 1, Some("reload"));
 }
 
 /// Contract (error event, rate limit): while the failure persists the event is emitted at most
-/// once per sixty seconds of clock time for the instance, however many attempts are made. Fault
-/// stimulus: every `RunResult` append fails for 200 s of logical time. Oracle: captured events and
-/// attempt counts.
+/// once per sixty seconds of clock time for the instance, however many attempts are made, and the
+/// limit is per instance: a second instance that starts thirty seconds after the first, inside the
+/// first's quiet minute, still logs its own first failure. Fault stimulus: every `RunResult`
+/// append of both instances fails for 230 s of logical time. Oracle: captured events and attempt
+/// counts per instance.
 #[tokio::test]
 #[should_panic(expected = "the append failure must be logged again after a minute")]
 async fn the_append_failure_event_is_rate_limited_to_once_a_minute_per_instance() {
@@ -395,31 +413,46 @@ async fn the_append_failure_event_is_rate_limited_to_once_a_minute_per_instance(
     let down = Arc::new(AtomicBool::new(true));
     journal.script_appends(step_appends_fail_while(&down));
     let process = boot_decider(&journal, &clock, &probes);
-    let id = Process::id(1);
+    let first_id = Process::id(1);
+    let second_id = Process::id(2);
     process.start(1).await;
+    settle().await;
+    process.advance(Duration::from_secs(30)).await;
+    process.start(2).await;
     settle().await;
     process.advance(Duration::from_secs(200)).await;
 
-    let events = capture.retry_failed_for_instance(&id);
-    assert!(
-        events.len() >= 3,
-        "the append failure must be logged again after a minute: {} events",
-        events.len()
-    );
-    let number = |e: &super::workflow_publication_support::Captured, name: &str| -> u64 {
+    let number = |e: &Captured, name: &str| -> u64 {
         e.fields[name].parse().unwrap_or_else(|_| panic!("{name} is a number: {:?}", e.fields))
     };
-    for pair in events.windows(2) {
-        let apart = pair[1].at.saturating_sub(pair[0].at).as_secs_f64();
-        assert!(apart >= 60.0, "two events {apart}s apart for one instance");
-        assert!(number(&pair[1], "attempt") > number(&pair[0], "attempt"), "attempt counts up");
-    }
-    assert_eq!(number(&events[0], "attempt"), 1);
-    let attempts = journal.append_attempts(&id, Kind::RunResult);
+    let assert_limited = |id: &WorkflowId, min_events: usize| {
+        let events = capture.retry_failed_for_instance(id);
+        assert!(
+            events.len() >= min_events,
+            "the append failure must be logged again after a minute: {} events",
+            events.len()
+        );
+        for pair in events.windows(2) {
+            let apart = pair[1].at.saturating_sub(pair[0].at).as_secs_f64();
+            assert!(apart >= 60.0, "two events {apart}s apart for one instance");
+            assert!(number(&pair[1], "attempt") > number(&pair[0], "attempt"), "attempt counts up");
+        }
+        assert_eq!(number(&events[0], "attempt"), 1);
+        let attempts = journal.append_attempts(id, Kind::RunResult);
+        assert!(
+            attempts > 2 * events.len(),
+            "{attempts} attempts must produce fewer events than {}",
+            events.len()
+        );
+        events
+    };
+
+    let first = assert_limited(&first_id, 3);
+    let second = assert_limited(&second_id, 2);
+    let gap = second[0].at.saturating_sub(first[0].at);
     assert!(
-        attempts > 2 * events.len(),
-        "{attempts} attempts must produce fewer events than {}",
-        events.len()
+        gap < Duration::from_secs(60),
+        "the second instance's first event falls inside the first instance's minute: {gap:?}"
     );
 }
 
