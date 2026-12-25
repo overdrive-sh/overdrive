@@ -27,12 +27,10 @@ validated and the selected backend's identity is resolved, compares the two. A
 mismatch ends the connect before the handshake with its own typed error that carries
 both identities; the connector's cleanup closes the dialled socket and releases its
 intent and ledger slot. No handshake octet and no request octet reach the selected
-workload. The public response is an empty `502`. A match proceeds to the client mTLS
-handshake, which now requires the peer certificate to carry the Route's Service
-identity; the handshake check stays as the cryptographic backstop for the peer that
-actually answers. The gateway-client mTLS port keeps its signature: its expected
-peer is the Route's identity, which the connector has already shown equal to the
-selected one.
+workload. The public response is an empty `502`. A match proceeds to the existing
+client mTLS handshake unchanged: its exact-peer check against the selected identity,
+now shown equal to the Route's, stays as the cryptographic backstop for the peer that
+actually answers. The gateway-client mTLS port and its call are untouched.
 
 ## Alternatives considered
 
@@ -46,7 +44,10 @@ selected one.
 ## Consequences
 
 - The refused request costs one `connect(2)` to the other workload's address (the
-  selection needs it) and no more; a refused request is cheaper than today's.
+  selection needs it) and no more; a refused request is cheaper than today's. The
+  other workload's inbound leg ends the connection at EOF before its handshake, and
+  the guest relay dial, the step that takes a flow-quota slot, follows only a
+  successful handshake, so a refused request takes no slot.
 - Both gates must hold for a request to be delivered: the selected identity and the
   authenticated peer each equal the Route's Service identity.
 - A mismatch discovered only at the handshake (selected equals the Route's Service,

@@ -3,7 +3,8 @@
 ## Status
 
 Accepted — approved by the user 2026-11-21 (D3). Supersedes [ADR-0234](adr-0234-exact-peer-gateway-client-mtls.md)
-(exact-allocation pin). ADR-0234 keeps its text.
+(exact-allocation pin). ADR-0234 keeps its text. An amendment is proposed below,
+pending user approval ([ADR-0408](adr-0408-a-gateway-request-reaches-only-the-workload-its-routes-service-names.md)); until approved the contract below is unchanged.
 
 ## Context
 
@@ -57,7 +58,8 @@ the check passes (GH #423). Under the amendment the expected identity is the wor
 identity of the Service the **Route names**; the connector first requires the selected
 backend's identity to equal it
 ([ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md)),
-and the handshake requires the peer to equal it. A replacement allocation of the named
+and the handshake then requires the peer to equal the selected identity, so the peer
+equals the Route's. A replacement allocation of the named
 workload still passes. The original wording stays above as the history of the
 implemented contract.
 

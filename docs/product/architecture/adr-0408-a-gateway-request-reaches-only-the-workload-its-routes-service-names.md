@@ -62,7 +62,15 @@ is unchanged.
   unrelated application under the same id is served, as for every other identity in
   the platform (ADR-0344).
 - A Service whose VIP changed stays refused or 503 until the Route set changes; the
-  pin makes this safe, not live (#425).
+  pin makes this safe, not live (#425). The stale frontend lasts as long as a public
+  keep-alive connection admitted under it survives: a connection's lease retains one
+  snapshot for its whole life, up to `max_requests_per_connection` requests. The pin
+  applies to every one of those requests.
+- The pin binds the hostname to a workload id. Whoever re-registers that id after a
+  delete receives its traffic and is correctly authenticated as that workload. This
+  is intended (D5) under the single-operator model; operator authorization of Route
+  and workload changes and tenancy are tracked in #81 and #269, and withdrawing a
+  dangling Route from the CLI in #355.
 - The Route, the allocator and the delete flow are unchanged.
 
 ## Links
