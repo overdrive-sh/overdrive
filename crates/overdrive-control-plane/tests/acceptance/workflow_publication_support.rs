@@ -311,6 +311,23 @@ impl Workflow for Decider {
     }
 }
 
+/// Two durable steps in a row, then completion: a body with two ctx-op appends, so the backoff of
+/// the first append can be told apart from the backoff of the next.
+pub struct TwoSteps(pub Probes);
+
+#[async_trait]
+impl Workflow for TwoSteps {
+    type Output = ();
+    type Input = ();
+
+    async fn run(&self, ctx: &WorkflowCtx, _input: ()) -> Result<(), TerminalError> {
+        self.0.entered.fetch_add(1, Ordering::SeqCst);
+        ctx.run("provision", async move { Ok::<(), StepError>(()) }).await?;
+        ctx.run("configure", async move { Ok::<(), StepError>(()) }).await?;
+        Ok(())
+    }
+}
+
 /// A step that fails retryably for its first `failing_drives` runs, then succeeds.
 pub struct Flaky {
     pub probes: Probes,

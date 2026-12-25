@@ -33,8 +33,8 @@ use overdrive_testing::placement;
 
 use super::workflow_publication_support::{
     AppendCall, AppendFate, Flaky, Kind, LoadCall, LoadFate, Probes, Process, Rolling, STEP,
-    ScriptedJournal, Sleeper, boot, boot_decider, capture_engine_errors, explicit_failure,
-    is_completed, settle, world,
+    ScriptedJournal, Sleeper, TwoSteps, boot, boot_decider, capture_engine_errors,
+    explicit_failure, is_completed, settle, world,
 };
 
 placement!(host_pure);
@@ -95,7 +95,6 @@ fn window(nth: usize) -> f64 {
 /// the disk heals the run completes. Fault stimulus: the first three `RunResult` appends fail.
 /// Oracle: live set, row, stored journal, the body's own record of any `ctx` error.
 #[tokio::test]
-#[should_panic(expected = "the instance must stay live while its step append is retried")]
 async fn a_failed_step_append_parks_the_body_and_is_retried_in_place_without_an_infrastructure_terminal()
  {
     let (journal, clock, probes) = world();
@@ -138,7 +137,6 @@ async fn a_failed_step_append_parks_the_body_and_is_retried_in_place_without_an_
 /// succeeds. Fault stimulus: the journal cannot be read from the moment the first retry attempt is
 /// recorded until healed. Oracle: live set, row, journal, step run count, load attempts.
 #[tokio::test]
-#[should_panic(expected = "the instance must stay live while the re-drive reload fails")]
 async fn a_failed_re_drive_reload_is_retried_in_place_and_decides_no_status() {
     let (journal, clock, probes) = world();
     let reload_down = Arc::new(AtomicBool::new(false));
@@ -185,7 +183,6 @@ async fn a_failed_re_drive_reload_is_retried_in_place_and_decides_no_status() {
 /// in place; it no longer converges the instance to `Failed`. Fault stimulus: the first two
 /// `RetryAttempted` appends fail. Oracle: live set, row, journal, attempts.
 #[tokio::test]
-#[should_panic(expected = "the instance must stay live while the RetryAttempted append is retried")]
 async fn a_failed_retry_attempt_record_is_retried_in_place_and_the_re_drive_goes_ahead() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| {
@@ -227,7 +224,6 @@ async fn a_failed_retry_attempt_record_is_retried_in_place_and_the_re_drive_goes
 /// re-attempting without a limit. Fault stimulus: every `RunResult` append fails. Oracle: logical
 /// instants of the append attempts.
 #[tokio::test]
-#[should_panic(expected = "the engine must keep re-attempting the append with no attempt limit")]
 async fn the_retry_wait_doubles_is_capped_and_is_jittered_within_its_window() {
     let (gaps, attempts) = gaps_of_a_persistent_step_append_failure(12).await;
 
@@ -253,38 +249,39 @@ async fn the_retry_wait_doubles_is_capped_and_is_jittered_within_its_window() {
 }
 
 /// Contract (T1 mechanism, reset): the wait starts again at one second for the next append: after
-/// four failed step appends whose waits grew, a failed `Terminal` append is re-attempted within one
-/// second. Fault stimulus: the first four `RunResult` appends and the first `Terminal` append fail.
-/// Oracle: attempt instants.
+/// four failed appends of a body's first step whose waits grew, a failed append of its second step
+/// is re-attempted within one second. Fault stimulus: the first four attempts of the first step's
+/// `RunResult` append and the first attempt of the second step's fail. Oracle: attempt instants.
 #[tokio::test]
-#[should_panic(expected = "the step append must be re-attempted until it succeeds")]
 async fn the_retry_wait_starts_again_at_one_second_for_the_next_append() {
     let (journal, clock, probes) = world();
+    // `nth_of_kind` counts every `RunResult` attempt of the instance: attempts 0 to 3 are the first
+    // step's failures, attempt 4 lands it, attempt 5 is the second step's first try.
     journal.script_appends(|call| match call.kind {
-        Kind::RunResult if call.nth_of_kind < 4 => AppendFate::FailsUnlanded,
-        Kind::Terminal if call.nth_of_kind < 1 => AppendFate::FailsUnlanded,
+        Kind::RunResult if call.nth_of_kind < 4 || call.nth_of_kind == 5 => {
+            AppendFate::FailsUnlanded
+        }
         _ => AppendFate::Lands,
     });
-    let process = boot_decider(&journal, &clock, &probes);
+    let seen = probes.clone();
+    let process = boot(&journal, &clock, 0x5eed, move || TwoSteps(seen.clone()));
     let id = Process::id(1);
     process.start(1).await;
     let released = process.advance_until(Duration::from_secs(120), || !process.live(1)).await;
 
+    assert!(released, "the run finishes");
     assert_eq!(
         journal.append_attempts(&id, Kind::RunResult),
-        5,
-        "the step append must be re-attempted until it succeeds"
+        7,
+        "each step append is re-attempted until it succeeds: five attempts, then two"
     );
-    assert!(released, "the run finishes");
     let step_times = journal.append_times(&id, Kind::RunResult);
     let fourth_wait = (step_times[4] - step_times[3]).as_secs_f64();
     assert!(
         fourth_wait >= 4.0,
-        "the fourth wait of the step append drew from [4 s, 8 s]: {fourth_wait}"
+        "the fourth wait of the first step append drew from [4 s, 8 s]: {fourth_wait}"
     );
-    let terminal_times = journal.append_times(&id, Kind::Terminal);
-    assert_eq!(terminal_times.len(), 2, "the failed Terminal append is re-attempted once");
-    let first_wait = (terminal_times[1] - terminal_times[0]).as_secs_f64();
+    let first_wait = (step_times[6] - step_times[5]).as_secs_f64();
     assert!(
         (0.5..1.0 + STEP.as_secs_f64() + 1e-9).contains(&first_wait),
         "the next append's first wait is drawn from [0.5 s, 1 s], got {first_wait}"
@@ -295,7 +292,6 @@ async fn the_retry_wait_starts_again_at_one_second_for_the_next_append() {
 /// body sees. The same body, run with the same seed once on a healthy disk and once through four
 /// failed step appends, returns the same two draws. Oracle: the completed outputs.
 #[tokio::test]
-#[should_panic(expected = "the faulted run must complete with the body's output")]
 async fn retries_never_change_the_randomness_the_body_sees() {
     async fn draws(fail_first_step_appends: usize) -> (u64, u64) {
         let (journal, clock, probes) = world();

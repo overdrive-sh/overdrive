@@ -34,7 +34,7 @@ placement!(host_pure);
 /// first `RunResult` append fails after it landed. Oracle: stored entries, append and load
 /// attempts, the row.
 #[tokio::test]
-#[should_panic(expected = "the retry of a landed step append must complete the run")]
+#[should_panic(expected = "exactly one step record")]
 async fn a_failed_step_append_that_landed_is_success_on_retry_with_exactly_one_entry() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| {
