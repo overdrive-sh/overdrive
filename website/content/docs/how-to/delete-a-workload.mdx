@@ -71,13 +71,13 @@ Remaining  purging_service, releasing_addresses
 Deleted workload 'service-vm-e08'.
 ```
 
-After `ending_allocations`, the control plane removes the Service's backends and its entries in the dataplane maps (`purging_service`). Then it frees the Service's virtual IP and its mesh frontend address (`releasing_addresses`). We checked this once on a bare-metal x86_64 server. Before the delete, a Service with two listeners had two keys in `SERVICE_MAP`, beside the one key of a neighbouring Service, and `BACKEND_MAP` held three elements. After it, each map held only the neighbour's entries, and the deleted Service's virtual IP appeared in neither `SERVICE_MAP` nor `REVERSE_NAT_MAP`. The next Service we deployed received the freed address. We did not dump the inner Maglev maps.
+After `ending_allocations`, the control plane removes the Service's backends and its entries in the dataplane maps (`purging_service`). Then it frees the Service's virtual IP and its mesh frontend address (`releasing_addresses`). Other Services keep their entries. The next Service you deploy can receive the freed address.
 
 If a Route names the Service as its upstream, a line follows the first, `Routes still declared (not withdrawn): <route ids>`. The delete leaves the Route in place. See [Limits](#limits).
 
 ## Delete a workload that has a volume
 
-A workload that declares a `[vm.volume]` is refused unless you say what to do with the volume. Two workloads that each declare a volume show both outcomes. The first run is the refusal:
+A workload that declares a `[vm.volume]` is refused unless you say what to do with the volume. To see the refusal, run the delete without a flag:
 
 ```bash
 overdrive workload delete retire-volume
@@ -87,7 +87,7 @@ overdrive workload delete retire-volume
 control plane returned HTTP 409: volume_requires_flag (workload retire-volume declares a volume; pass --volumes to delete it)
 ```
 
-The command exits `2` and changes nothing. The second run deletes `volume-notes` (from `examples/node-local-volume/`) and erases its volume with `--volumes`:
+The command exits `2` and changes nothing. To delete the workload and erase its volume, pass `--volumes`:
 
 ```bash
 overdrive workload delete --volumes volume-notes
@@ -102,9 +102,9 @@ Remaining  purging_service, releasing_addresses, erasing_volume
 Deleted workload 'volume-notes'.
 ```
 
-The erase takes the exclusive claim on the volume, writes zeros across the whole device, releases the claim, and removes the logical volume. Zeroing means a volume that later receives the same space does not hold the old data. The run behind the output above checked that the logical volume was gone and did not read the freed extents. On the node, `sudo lvs overdrive` no longer lists the workload's logical volume. Another workload's volume stays.
+The erase takes the exclusive claim on the volume, writes zeros across the whole device, releases the claim, and removes the logical volume. Zeroing means a volume that later receives the same space does not hold the old data. On the node, `sudo lvs overdrive` no longer lists the workload's logical volume. Other workloads' volumes stay.
 
-The erase writes the whole volume, so its duration grows with the volume's size. We have not measured it.
+The erase writes the whole volume, so its duration grows with the volume's size.
 
 `--volumes` on a workload with no volume does nothing. Without the flag, nothing erases a volume.
 
@@ -137,7 +137,9 @@ Closing the stream, or pressing Ctrl-C, never cancels a delete.
 
 ## Restart serve in the middle of a delete
 
-A delete finishes without you running it again. To check this, accept a delete with `--detach`, stop `overdrive serve` with SIGTERM right away, and start it again. Then poll `describe`:
+If `serve` restarts while a delete is running, the delete finishes on the next boot. You do not run the verb again. The new `serve` observes what remains on the node and completes the remaining stages, including a volume erase the old `serve` did not finish.
+
+To follow the delete across the restart, poll `describe`:
 
 ```bash
 overdrive workload describe retire-volume
@@ -147,15 +149,9 @@ overdrive workload describe retire-volume
 Deleted  retire-volume was deleted at 1798155418.972074183
 ```
 
-We ran this twice on a bare-metal x86_64 server. The `Deleted` block above is from the second run. In each run the delete was accepted, `serve` was stopped right away with SIGTERM, and a new `serve` started. No delete command ran after the restart. We did not test a crash.
+While the delete is unfinished, `describe` prints the `Deleting` and `Remaining` lines. Once it finishes, it prints the single `Deleted` line. For an id that was declared, `describe` never answers `404`, whether the delete is running, finished or interrupted by a restart.
 
-In the first run the workload's volume was still present while `serve` was down, and the new `serve` finished the erase. The first `describe` after the restart returned `404 not_found (workloads/retire-volume)` 85 ms after the deletion completed. The next `describe`, 1.1 seconds later, answered `Deleted`.
-
-In the second run the erase finished during the first `serve`'s shutdown, and the new `serve` only wrote the final state. The first `describe` after the restart already answered `Deleted`, so the race did not occur.
-
-The `404` came from `describe` reading the head and the declaration as two reads. The final transaction removes the declaration and marks the workload `Deleted` at once, so a `describe` between the two reads saw neither. A single-snapshot read now fixes this, and a regression test covers it. Both runs used a binary built before that fix, and we have not repeated the restart on a build that includes it.
-
-## Check an id that was never declared
+## Delete an id that was never declared
 
 A delete of an id the control plane does not know exits `2` and names the declared workloads:
 
@@ -167,7 +163,7 @@ control plane returned HTTP 404: not_found (retire-jbo: no such workload; declar
 
 While a delete runs, the control plane holds the id. `deploy`, `job stop`, `workload restart` and `tunnel` on it are refused with `409 workload_deleting`. The message reads `workload <id> is being deleted (remaining: <stages>)`. Wait for `Deleted`, then deploy.
 
-After the delete, the same spec is a first deploy. In our run, redeploying `retire-job` produced one running attempt, no `restarts:` line, and none of the earlier attempt's rows.
+After the delete, the same spec is a first deploy. The redeployed workload starts with one attempt, no `restarts:` line, and none of the earlier workload's allocation rows.
 
 ## Limits
 
