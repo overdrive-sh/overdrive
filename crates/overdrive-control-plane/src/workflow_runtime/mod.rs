@@ -61,7 +61,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -474,6 +474,9 @@ impl WorkflowEngine {
         let correlation = correlation.clone();
         let workflow_id = workflow_id.clone();
         let reporter = Arc::new(RetryReporter::new(workflow_id.clone(), correlation.clone()));
+        // The instance's journal length: shared by the engine and every cursor it builds,
+        // and advanced by every confirmed append (ADR-0407).
+        let entries = Arc::new(AtomicUsize::new(replay_buffer.len()));
         // The opaque CBOR `input` bytes the erased body decodes into its
         // typed `Input` (ADR-0065 §1). Cloned into the spawned task; the
         // engine never interprets them — the `ErasedWorkflowAdapter` is the
@@ -520,6 +523,7 @@ impl WorkflowEngine {
                 &entropy,
                 &retry,
                 &reporter,
+                &entries,
                 &action_emit,
                 &workflow_id,
             )
@@ -708,6 +712,7 @@ async fn drive_to_terminal(
     entropy: &Arc<dyn Entropy>,
     retry: &JournalRetryEnv,
     reporter: &Arc<RetryReporter>,
+    entries: &Arc<AtomicUsize>,
     action_emit: &ActionEmitSender,
     workflow_id: &WorkflowId,
 ) -> WorkflowStatus {
@@ -743,6 +748,7 @@ async fn drive_to_terminal(
                 }
             },
         };
+        entries.store(drive_buffer.len(), AtomicOrdering::SeqCst);
         let attempts = attempts_from_journal(&drive_buffer);
         // Recover the retry-window START instant (ADR-0065 Gap 2) BEFORE the
         // buffer is moved into the cursor — the `max_duration` gate recomputes
@@ -757,7 +763,8 @@ async fn drive_to_terminal(
                 Arc::clone(obs),
                 retry.share(),
             )
-            .with_retry_reporter(Arc::clone(reporter)),
+            .with_retry_reporter(Arc::clone(reporter))
+            .with_entry_count(Arc::clone(entries)),
         );
         let ctx =
             WorkflowCtx::new(Arc::clone(clock), Arc::clone(transport), Arc::clone(entropy), cursor);
@@ -843,8 +850,16 @@ async fn drive_to_terminal(
         match redrive_decision(outcome, attempts, window_started_at, gate_now) {
             RedriveDecision::Terminal(status) => return status,
             RedriveDecision::Redrive { backoff } => {
-                if let Err(status) =
-                    record_retry_attempt(journal, retry, reporter, workflow_id, attempts, now).await
+                if let Err(status) = record_retry_attempt(
+                    journal,
+                    retry,
+                    reporter,
+                    entries,
+                    workflow_id,
+                    attempts,
+                    now,
+                )
+                .await
                 {
                     return status;
                 }
@@ -877,6 +892,7 @@ async fn record_retry_attempt(
     journal: &Arc<dyn JournalStore>,
     retry: &JournalRetryEnv,
     reporter: &RetryReporter,
+    entries: &AtomicUsize,
     workflow_id: &WorkflowId,
     attempts: u32,
     now: Duration,
@@ -891,12 +907,14 @@ async fn record_retry_attempt(
     };
     let entry =
         LoadedEntry::Command(JournalCommand::RetryAttempted { attempt_digest, started_at_unix });
-    retry_in_place(
+    append_confirmed(
+        journal.as_ref(),
+        workflow_id,
+        &entry,
+        entries,
         retry.clock.as_ref(),
         retry.entropy.as_ref(),
         Some(reporter),
-        JournalOperation::RetryAttempted,
-        || journal.append(workflow_id, &entry),
     )
     .await
     .map_err(|err| {
@@ -1257,6 +1275,9 @@ pub struct JournalCursorHandle {
     reporter: Option<Arc<RetryReporter>>,
     journal: Arc<dyn JournalStore>,
     workflow_id: WorkflowId,
+    /// The instance's journal length, advanced by every confirmed append (ADR-0407).
+    /// Shared with the engine when it builds the cursor.
+    entries: Arc<AtomicUsize>,
     /// The replayable, **cursor-advancing** commands of the loaded run, in
     /// append order — the positional command walk (D2 / ADR-0064 §3,
     /// CA-5). Partitioned ONCE at construction from the flat
@@ -1490,6 +1511,50 @@ impl RetryReporter {
     }
 }
 
+/// Append `entry` so that a failed attempt that committed is never repeated (ADR-0407).
+///
+/// `entries` is the instance's journal length. The first attempt appends without reloading.
+/// After a retryable failure the journal is reloaded (the reload retries the same way)
+/// before each re-attempt: a length equal to `entries` means the earlier attempt did not
+/// commit and the entry is appended again; one more means it committed and is success. No
+/// other length can arise, because the instance has one writer. A confirmed append
+/// advances `entries` by one.
+async fn append_confirmed(
+    journal: &dyn JournalStore,
+    workflow_id: &WorkflowId,
+    entry: &LoadedEntry,
+    entries: &AtomicUsize,
+    clock: &dyn Clock,
+    entropy: &dyn Entropy,
+    reporter: Option<&RetryReporter>,
+) -> Result<(), crate::journal::JournalStoreError> {
+    let expected = entries.load(AtomicOrdering::SeqCst);
+    let attempted = AtomicBool::new(false);
+    let attempted = &attempted;
+    retry_in_place(clock, entropy, reporter, JournalOperation::appending(entry), || async move {
+        if attempted.swap(true, AtomicOrdering::SeqCst) {
+            let loaded = retry_in_place(clock, entropy, reporter, JournalOperation::Reload, || {
+                journal.load_journal(workflow_id)
+            })
+            .await?;
+            match loaded.len().checked_sub(expected) {
+                Some(0) => {}
+                Some(1) => return Ok(()),
+                _ => unreachable!(
+                    "a single-writer journal holds {expected} or {} entries after a failed \
+                     append, found {}",
+                    expected + 1,
+                    loaded.len()
+                ),
+            }
+        }
+        journal.append(workflow_id, entry).await
+    })
+    .await?;
+    entries.store(expected + 1, AtomicOrdering::SeqCst);
+    Ok(())
+}
+
 /// Run `attempt` until it does not fail retryably (ADR-0404): the wait starts at 1 s,
 /// doubles per consecutive failure of this one operation up to 60 s, and is jittered
 /// within its window from the retry-private entropy stream, on the injected clock.
@@ -1583,6 +1648,7 @@ impl JournalCursorHandle {
         replay_buffer: Vec<LoadedEntry>,
         retry: JournalRetryEnv,
     ) -> Self {
+        let entries = Arc::new(AtomicUsize::new(replay_buffer.len()));
         let (replay_commands, signal_notifications) = partition_loaded_run(replay_buffer);
         let initial = initial_command_cursor(&replay_commands);
         Self {
@@ -1590,6 +1656,7 @@ impl JournalCursorHandle {
             reporter: None,
             journal,
             workflow_id,
+            entries,
             replay_commands,
             signal_notifications: Mutex::new(signal_notifications),
             cursor: Mutex::new(initial),
@@ -1613,6 +1680,7 @@ impl JournalCursorHandle {
         obs: Arc<dyn ObservationStore>,
         retry: JournalRetryEnv,
     ) -> Self {
+        let entries = Arc::new(AtomicUsize::new(replay_buffer.len()));
         let (replay_commands, signal_notifications) = partition_loaded_run(replay_buffer);
         let initial = initial_command_cursor(&replay_commands);
         Self {
@@ -1620,6 +1688,7 @@ impl JournalCursorHandle {
             reporter: None,
             journal,
             workflow_id,
+            entries,
             replay_commands,
             signal_notifications: Mutex::new(signal_notifications),
             cursor: Mutex::new(initial),
@@ -1634,16 +1703,25 @@ impl JournalCursorHandle {
         self
     }
 
-    /// Append `entry`, retrying a retryable store failure in place (ADR-0404). The body
-    /// stays parked inside the ctx op for as long as the store fails retryably; only a
-    /// deterministic failure surfaces, as [`WorkflowCtxError::JournalRecord`].
+    /// Count appends against the instance's shared journal length.
+    fn with_entry_count(mut self, entries: Arc<AtomicUsize>) -> Self {
+        self.entries = entries;
+        self
+    }
+
+    /// Append `entry`, retrying a retryable store failure in place and confirming a failed
+    /// attempt by journal length (ADR-0404, ADR-0407). The body stays parked inside the ctx
+    /// op for as long as the store fails retryably; only a deterministic failure surfaces,
+    /// as [`WorkflowCtxError::JournalRecord`].
     async fn append_in_place(&self, entry: &LoadedEntry) -> Result<(), WorkflowCtxError> {
-        retry_in_place(
+        append_confirmed(
+            self.journal.as_ref(),
+            &self.workflow_id,
+            entry,
+            &self.entries,
             self.retry.clock.as_ref(),
             self.retry.entropy.as_ref(),
             self.reporter.as_deref(),
-            JournalOperation::appending(entry),
-            || self.journal.append(&self.workflow_id, entry),
         )
         .await
         .map_err(|err| WorkflowCtxError::JournalRecord { message: err.to_string() })

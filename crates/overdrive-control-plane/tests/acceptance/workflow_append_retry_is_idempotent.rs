@@ -37,7 +37,6 @@ placement!(host_pure);
 /// first `RunResult` append fails after it landed. Oracle: stored entries, append and load
 /// attempts, the row.
 #[tokio::test]
-#[should_panic(expected = "exactly one step record")]
 async fn a_failed_step_append_that_landed_is_success_on_retry_with_exactly_one_entry() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| {
@@ -105,7 +104,6 @@ async fn a_failed_step_append_that_did_not_land_is_appended_once_on_retry() {
 /// after it landed; the second step's first append fails without landing. Oracle: stored entries,
 /// append and load attempts, the row.
 #[tokio::test]
-#[should_panic(expected = "exactly two step records")]
 async fn a_confirmed_landed_append_is_counted_for_the_next_append_of_the_instance() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| match (call.kind, call.nth_of_kind) {
@@ -137,9 +135,6 @@ async fn a_confirmed_landed_append_is_counted_for_the_next_append_of_the_instanc
 /// and never before the first attempt of an append. Fault stimulus: the first two attempts of the
 /// step append fail without landing. Oracle: append and load attempts, stored entries, the row.
 #[tokio::test]
-#[should_panic(
-    expected = "one reload precedes each re-attempt and none precedes the first attempt"
-)]
 async fn a_step_append_that_fails_twice_is_preceded_by_a_reload_before_each_re_attempt() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| {
@@ -173,7 +168,6 @@ async fn a_step_append_that_fails_twice_is_preceded_by_a_reload_before_each_re_a
 /// stimulus: the first step append fails after it landed, then the next two loads fail. Oracle:
 /// stored entries, append and load attempts, the row, the live set.
 #[tokio::test]
-#[should_panic(expected = "exactly one step record")]
 async fn the_reload_that_confirms_a_landed_step_append_is_itself_retried() {
     let (journal, clock, probes) = world();
     let loads_to_fail = Arc::new(AtomicUsize::new(0));
@@ -228,7 +222,6 @@ async fn the_reload_that_confirms_a_landed_step_append_is_itself_retried() {
 /// second append call. Fault stimulus: the first `RetryAttempted` append fails after it landed
 /// (the step fails retryably once before). Oracle: stored entries, append attempts, the row.
 #[tokio::test]
-#[should_panic(expected = "exactly one retry record")]
 async fn a_failed_retry_record_append_that_landed_is_success_on_retry_with_exactly_one_entry() {
     let (journal, clock, probes) = world();
     journal.script_appends(|call| {
