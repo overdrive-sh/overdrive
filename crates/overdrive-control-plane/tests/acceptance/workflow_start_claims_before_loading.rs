@@ -23,12 +23,13 @@ use tokio::sync::Notify;
 use overdrive_control_plane::workflow_runtime::WorkflowEngineError;
 
 use overdrive_core::traits::observation_store::ObservationStore;
+use overdrive_core::workflow::{WorkflowName, WorkflowStart};
 
 use overdrive_testing::placement;
 
 use super::workflow_publication_support::{
     AppendFate, Kind, LoadCall, LoadFate, Process, boot_decider, instance, is_completed, settle,
-    world,
+    spec, world,
 };
 
 placement!(host_pure);
@@ -98,6 +99,94 @@ async fn a_second_start_during_a_stale_load_cannot_append_a_second_terminal() {
         "one row for the instance"
     );
     assert_eq!(probes.entered(), 1, "the body ran once");
+}
+
+/// Contract (P5, the same order for a journaled `Terminal`): the claim is held while the journal
+/// of an already-finished instance loads, and the republish builds nothing, appends nothing and
+/// releases the claim when it ends. Fault stimulus: the second process's load is held after it
+/// read. Oracle: live set while the load is in flight, then row, stored journal, body count.
+#[tokio::test]
+#[should_panic(expected = "the instance must be claimed while a journaled Terminal is loaded")]
+async fn a_republish_holds_the_claim_while_its_journal_loads_and_releases_it_when_it_ends() {
+    let (journal, clock, probes) = world();
+    let first = boot_decider(&journal, &clock, &probes);
+    first.start(1).await;
+    first.engine.join_all().await;
+    let published = first.row(1).await.expect("the first run published");
+    let id = Process::id(1);
+    let entries_before = journal.entries(&id).await.len();
+    let entered_once = probes.entered();
+    drop(first);
+
+    let release = Arc::new(Notify::new());
+    let hold = Arc::clone(&release);
+    let first_republish_load = journal.load_attempts(&id);
+    journal.script_loads(move |call: &LoadCall| {
+        if call.nth == first_republish_load {
+            LoadFate::HeldUntil(Arc::clone(&hold))
+        } else {
+            LoadFate::Reads
+        }
+    });
+    let second = boot_decider(&journal, &clock, &probes);
+
+    tokio::join!(async { second.start(1).await }, async {
+        settle().await;
+        assert!(
+            second.live(1),
+            "the instance must be claimed while a journaled Terminal is loaded"
+        );
+        release.notify_one();
+    });
+    settle().await;
+
+    assert_eq!(second.row(1).await, Some(published), "the journaled status is republished");
+    assert!(!second.live(1), "the claim is released when the republish ends");
+    assert_eq!(journal.entries(&id).await.len(), entries_before, "nothing was appended");
+    assert_eq!(probes.entered(), entered_once, "the body is never re-driven");
+}
+
+/// Contract (P5, the one load): a healthy `start` loads the journal exactly once and the terminal
+/// check and the drive use that load; no second load runs after the claim. Oracle: load attempts,
+/// the row.
+#[tokio::test]
+async fn a_healthy_start_loads_the_journal_once_and_the_drive_uses_that_load() {
+    let (journal, clock, probes) = world();
+    let process = boot_decider(&journal, &clock, &probes);
+
+    process.start(1).await;
+    process.advance_until(Duration::from_secs(10), || !process.live(1)).await;
+
+    assert!(is_completed(&process.row(1).await.expect("published")), "the run completes");
+    assert_eq!(
+        journal.load_attempts(&Process::id(1)),
+        1,
+        "one load serves the check and the drive"
+    );
+}
+
+/// Contract (P5, the resolve comes first): a workflow kind that is not registered is refused
+/// before any claim is taken or any load is made. Oracle: the returned error, live set, load
+/// attempts, stored journal.
+#[tokio::test]
+async fn an_unregistered_workflow_is_refused_before_any_claim_or_load() {
+    let (journal, clock, probes) = world();
+    let process = boot_decider(&journal, &clock, &probes);
+    let (correlation, id) = instance(1);
+    let unknown = WorkflowStart {
+        name: WorkflowName::new("not-a-registered-workflow").expect("kebab name"),
+        input: spec().input,
+    };
+
+    let outcome = process.engine.start(&unknown, &correlation, &id).await;
+
+    assert!(
+        matches!(outcome, Err(WorkflowEngineError::UnknownWorkflow { .. })),
+        "start refuses an unregistered workflow"
+    );
+    assert!(!process.live(1), "no claim was taken");
+    assert_eq!(journal.load_attempts(&id), 0, "no load was made");
+    assert!(journal.entries(&id).await.is_empty(), "nothing was appended");
 }
 
 /// Contract (P5, load error): a journal load that fails during `start` returns the error and
