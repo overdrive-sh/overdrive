@@ -4,7 +4,7 @@
 //!
 //! Scenario S-WP-01-04. **K5 (O6).** This is the one journal-persistence
 //! scenario that exercises a REAL redb file (the `RedbJournalStore`
-//! sharing the reconciler redb file + `Arc<Database>`), per
+//! over the journal's own file), per
 //! `.claude/rules/testing.md` § "Integration vs unit gating": real
 //! filesystem I/O (opening a real redb file) MUST be gated behind the
 //! `integration-tests` feature and live under `tests/integration/`. The
@@ -16,10 +16,6 @@
 //! Per Mandate 11, this layer-3 sad path / persistence scenario is
 //! example-based (one representative real-redb roundtrip), NOT PBT-
 //! generated.
-
-use std::sync::Arc;
-
-use redb::Database;
 
 use overdrive_control_plane::journal::redb::RedbJournalStore;
 use overdrive_control_plane::journal::{JournalCommand, JournalStore, LoadedEntry, WorkflowId};
@@ -55,8 +51,7 @@ fn spec_digest_of(spec_name: &str) -> ContentHash {
 /// S-WP-01-04 / K5 (O6) / US-WP-2 AC1 + AC2.
 ///
 /// Drive the production `RedbJournalStore` over a REAL redb file (the
-/// SAME `Arc<Database>` shape `RedbViewStore` shares — ADR-0066 §1
-/// one-file-two-layouts): append a `ProvisionRecord`-derived
+/// journal's own file, ADR-0066 §1 / ADR-0406): append a `ProvisionRecord`-derived
 /// `RunResult`, read it back byte-equal via `load_journal`, and confirm
 /// the persisted run is ordered + survives a close/reopen of the real
 /// redb file. The "no libSQL journal table" half of K5/O6 is asserted
@@ -87,13 +82,7 @@ async fn call_result_is_present_in_the_real_redb_journal_and_no_libsql_table_exi
 
     // --- Append through the production adapter on a REAL redb file. ---
     {
-        // Share an `Arc<Database>` exactly as the boot composition root
-        // will (one redb file backs both ViewStore + JournalStore —
-        // ADR-0066 §1). `Database::create` here proves the shared-handle
-        // construction path; `begin_read`/`begin_write` both take `&self`
-        // so the same `Arc` is safe across both stores.
-        let db = Arc::new(Database::create(&db_path).expect("create real redb"));
-        let journal = RedbJournalStore::new(Arc::clone(&db));
+        let journal = RedbJournalStore::open(&db_path).expect("create real redb");
 
         // Earned-Trust probe must succeed on a healthy fs and leave no
         // residue (ADR-0066 §4) before the run starts.
@@ -101,13 +90,12 @@ async fn call_result_is_present_in_the_real_redb_journal_and_no_libsql_table_exi
 
         journal.append(&workflow_id, &started).await.expect("append Started durably");
         journal.append(&workflow_id, &run_result).await.expect("append RunResult durably");
-        // Drop `journal` + `db` to release the redb file lock and ensure
+        // Drop `journal` to release the redb file lock and ensure
         // the `Durability::Immediate` commits hit disk before reopen.
     }
 
     // --- Reopen the SAME redb file and read the run back. ---
-    let db = Arc::new(Database::create(&db_path).expect("reopen real redb"));
-    let journal = RedbJournalStore::new(db);
+    let journal = RedbJournalStore::open(&db_path).expect("reopen real redb");
     let loaded = journal.load_journal(&workflow_id).await.expect("load_journal from real redb");
 
     // Observable outcome 1 — the recorded run round-trips byte-equal,

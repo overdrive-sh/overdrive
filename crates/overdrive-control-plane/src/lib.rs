@@ -571,11 +571,10 @@ pub fn test_default_workflow_engine(
     clock: Arc<dyn Clock>,
 ) -> Arc<workflow_runtime::WorkflowEngine> {
     #[allow(clippy::expect_used)]
-    let db = redb::Database::builder()
-        .create_with_backend(redb::backends::InMemoryBackend::new())
-        .expect("in-memory redb journal for test engine");
-    let journal: Arc<dyn journal::JournalStore> =
-        Arc::new(journal::RedbJournalStore::new(Arc::new(db)));
+    let journal: Arc<dyn journal::JournalStore> = Arc::new(
+        journal::RedbJournalStore::open_with(|| Ok(redb::backends::InMemoryBackend::new()))
+            .expect("in-memory redb journal for test engine"),
+    );
     Arc::new(workflow_runtime::WorkflowEngine::new(
         journal,
         clock,

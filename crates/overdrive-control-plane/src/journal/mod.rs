@@ -47,8 +47,9 @@
 //! # Adapters
 //!
 //! - **`RedbJournalStore`** (step 01-04): the production adapter over the
-//!   shared redb file, one append-only table `__wf_journal__` keyed
-//!   `(WorkflowId, u32)`.
+//!   journal's own redb file, one append-only table `__wf_journal__` keyed
+//!   `(WorkflowId, u32)`; it drops and lazily reopens its database after a
+//!   retryable failure (ADR-0406).
 //! - **`SimJournalStore`** (step 01-03, `overdrive-sim::adapters::journal`):
 //!   in-memory `BTreeMap<(WorkflowId, u32), Vec<u8>>` with an injectable
 //!   fsync-failure handle, mirroring `SimViewStore`.
@@ -507,8 +508,7 @@ pub enum JournalStoreError {
     /// poisoned lock, a table-type or table-state error, a value the store
     /// refuses by size, a file that is not a redb file, or the `u32` entry
     /// count overflow of one instance's journal (ADR-0404 classification
-    /// rule; deterministic, never retried). SCAFFOLD (DISTILL): the redb
-    /// adapter produces it from DELIVER on.
+    /// rule; deterministic, never retried).
     #[error("journal store unusable: {message}")]
     Unusable {
         /// Cause string from the underlying engine.

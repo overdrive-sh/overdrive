@@ -1,19 +1,24 @@
-//! `RedbJournalStore` — production `JournalStore` adapter per ADR-0066 §1.
+//! `RedbJournalStore` — production `JournalStore` adapter per ADR-0066 §1 and ADR-0406.
 //!
-//! The workflow journal rides the SAME runtime-owned redb substrate as
-//! [`RedbViewStore`](crate::view_store::redb::RedbViewStore): one redb
-//! file per node, one shared `Arc<Database>` (ADR-0066 §1
-//! one-file-two-layouts). `redb::Database::begin_read` / `begin_write`
-//! both take `&self`, so the same `Arc<Database>` is safe to share across
-//! the ViewStore and the JournalStore without further locking.
+//! The workflow journal owns its own redb file (`<data_dir>/workflow-journal.redb`); no handle is
+//! shared with the [`RedbViewStore`](crate::view_store::redb::RedbViewStore), which has a file of its
+//! own. The adapter owns its `Database` exclusively in one guarded slot: no `Arc<Database>`,
+//! transaction or table borrow leaves a call (ADR-0406).
 //!
 //! The journal's table layout is DISTINCT from the ViewStore's
 //! single-blob-overwrite-per-target shape: ONE append-only table
 //! `__wf_journal__` keyed `(WorkflowId-bytes, u32)` with CBOR-encoded
 //! [`LoadedEntry`] blobs as values (ADR-0066 §3). The reserved
 //! `__wf_journal__` name uses the double-underscore prefix outside the
-//! `ReconcilerName` validator grammar so it cannot collide with a
-//! per-reconciler ViewStore table sharing the same file.
+//! `ReconcilerName` validator grammar.
+//!
+//! # Recovery
+//!
+//! A redb call that fails poisons its `Database` for good. When an operation fails with a
+//! retryable error the adapter drops the `Database` (the slot becomes empty) and returns the error
+//! as [`JournalStoreError::Io`]; every call first opens the database when the slot is empty, and a
+//! failed open is another retryable `Io`. The operation is never re-run inside the adapter: the
+//! engine's backoff is the retry (ADR-0404). A deterministic error keeps the database.
 //!
 //! # Durability
 //!
@@ -29,7 +34,7 @@
 //! entry under a reserved probe key, fsyncs, reads it back byte-equal,
 //! and deletes it — leaving no residue on success. Any failure
 //! short-circuits boot via the composition root's
-//! `health.startup.refused` emission (wired in step 01-05).
+//! `health.startup.refused` emission. The probe never drops the database.
 //!
 //! # Codec
 //!
@@ -38,10 +43,15 @@
 //! [`SimJournalStore`](../../../overdrive_sim/adapters/journal/index.html)
 //! uses, so the two adapters observe one contract.
 
+use std::fs::OpenOptions;
+use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use redb::{Database, Durability, ReadableTable, TableDefinition};
+use parking_lot::Mutex;
+use redb::backends::FileBackend;
+use redb::{Database, Durability, ReadableTable, StorageBackend, TableDefinition};
 
 use overdrive_store_local::blocking::Rejoin as _;
 
@@ -51,15 +61,14 @@ use super::{
 
 /// Reserved append-only table for the workflow journal. The
 /// double-underscore prefix is outside the `ReconcilerName` validator's
-/// `^[a-z][a-z0-9-]{0,62}$` grammar, so no per-reconciler `ViewStore`
-/// table sharing this redb file can collide with it (ADR-0066 §1).
+/// `^[a-z][a-z0-9-]{0,62}$` grammar (ADR-0066 §1).
 const JOURNAL_TABLE_NAME: &str = "__wf_journal__";
 
 /// The journal table definition: key is `(WorkflowId-as-str, step)`,
 /// value is the CBOR-encoded [`LoadedEntry`] blob. The string key
 /// component is the `WorkflowId`'s canonical form; the `u32` is the
 /// monotonic await-point step index — the tuple gives the ascending
-/// `(id, step)` range-scan ordering for free (ADR-0066 §3), mirroring
+/// `(id, 0)..=(id, u32::MAX)` range-scan ordering for free (ADR-0066 §3), mirroring
 /// the `SimJournalStore` `BTreeMap<(WorkflowId, u32), _>` key shape.
 const JOURNAL_TABLE: TableDefinition<(&str, u32), &[u8]> = TableDefinition::new(JOURNAL_TABLE_NAME);
 
@@ -73,39 +82,82 @@ const PROBE_WORKFLOW_ID: &str = "probe-wf-earned-trust";
 /// trivial and self-describing.
 const PROBE_PAYLOAD: &[u8] = b"redb-journal-store-probe-v1";
 
-/// Production `JournalStore` adapter backed by the shared per-node redb
-/// file (ADR-0066 §1).
-///
-/// Cheap to clone via `Arc<Database>`; safe to share across tasks and
-/// alongside [`RedbViewStore`](crate::view_store::redb::RedbViewStore) —
-/// `redb::Database` handles internal locking and both `begin_read` /
-/// `begin_write` take `&self`.
+/// Opens a fresh `Database`: the first open and every lazy reopen run the same closure.
+type OpenDatabase = dyn Fn() -> JsResult<Database> + Send + Sync;
+
+/// The exclusively owned database slot and the closure that refills it.
+struct Shared {
+    /// Empty after a retryable failure, until the next call reopens.
+    slot: Mutex<Option<Database>>,
+    open: Box<OpenDatabase>,
+}
+
+impl Shared {
+    /// Fill the slot when it is empty. A failed open leaves the slot empty.
+    fn ensure_open<'a>(&self, slot: &'a mut Option<Database>) -> JsResult<&'a Database> {
+        if slot.is_none() {
+            *slot = Some((self.open)()?);
+        }
+        slot.as_ref().ok_or_else(|| unreachable!("the slot was filled just above"))
+    }
+
+    /// Run one operation under the guard. A retryable (`Io`) failure drops the database after the
+    /// operation's transaction has ended; any other outcome keeps it.
+    fn run<T>(&self, operation: impl FnOnce(&Database) -> JsResult<T>) -> JsResult<T> {
+        let mut slot = self.slot.lock();
+        let result = operation(self.ensure_open(&mut slot)?);
+        if matches!(result, Err(JournalStoreError::Io(_))) {
+            *slot = None;
+        }
+        result
+    }
+}
+
+/// Production `JournalStore` adapter backed by the node's workflow-journal redb file
+/// (ADR-0066 §1, ADR-0406).
 pub struct RedbJournalStore {
-    db: Arc<Database>,
+    shared: Arc<Shared>,
 }
 
 impl RedbJournalStore {
+    /// Create-or-open the journal at `path`: [`open_with`](Self::open_with) over redb's
+    /// `FileBackend` for the path.
+    ///
+    /// # Errors
+    ///
+    /// [`JournalStoreError::Io`] when the file cannot be opened or locked for a cause a repeat can
+    /// cure; [`JournalStoreError::Unusable`] when the file is not a usable redb file.
+    pub fn open(path: impl Into<PathBuf>) -> JsResult<Self> {
+        let path = path.into();
+        Self::open_with(move || {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)?;
+            FileBackend::new(file).map_err(io::Error::other)
+        })
+    }
+
     /// Construct over a storage-backend factory (ADR-0406). `open_with` calls the
     /// factory for the first open and again for every lazy reopen; production
     /// `open(path)` is `open_with` over redb's `FileBackend`.
     ///
-    /// SCAFFOLD (DISTILL): not implemented until DELIVER.
-    #[allow(dead_code, clippy::missing_const_for_fn, clippy::needless_pass_by_value)]
-    pub(crate) fn open_with<B: redb::StorageBackend>(
-        open_backend: impl Fn() -> std::io::Result<B> + Send + Sync + 'static,
-    ) -> std::result::Result<Self, JournalStoreError> {
-        // SCAFFOLD: true
-        let _ = open_backend;
-        panic!("RED scaffold: RedbJournalStore::open_with is not implemented");
-    }
-
-    /// Construct over the shared `Arc<Database>` — the SAME handle /
-    /// redb file the `RedbViewStore` uses (ADR-0066 §1). The composition
-    /// root (step 01-05) opens the database once and hands an
-    /// `Arc::clone` to each store.
-    #[must_use]
-    pub fn new(db: Arc<Database>) -> Self {
-        Self { db }
+    /// # Errors
+    ///
+    /// The classified error of the first open (see [`JournalStoreError`]).
+    pub(crate) fn open_with<B: StorageBackend>(
+        open_backend: impl Fn() -> io::Result<B> + Send + Sync + 'static,
+    ) -> JsResult<Self> {
+        let open = move || {
+            let backend = open_backend().map_err(map_open_io_error)?;
+            Database::builder().create_with_backend(backend).map_err(map_database_error)
+        };
+        let first = open()?;
+        Ok(Self {
+            shared: Arc::new(Shared { slot: Mutex::new(Some(first)), open: Box::new(open) }),
+        })
     }
 
     /// Encode an entry to CBOR via `ciborium` — the same codec the sim
@@ -141,10 +193,9 @@ impl RedbJournalStore {
             Some(entry) => {
                 let (key, _value) = entry.map_err(map_storage_error)?;
                 let (_id, last_step) = key.value();
-                last_step.checked_add(1).ok_or_else(|| {
-                    JournalStoreError::Io(std::io::Error::other(
-                        "a single workflow instance cannot exceed u32::MAX journal entries",
-                    ))
+                last_step.checked_add(1).ok_or_else(|| JournalStoreError::Unusable {
+                    message: "a single workflow instance cannot exceed u32::MAX journal entries"
+                        .to_string(),
                 })
             }
         }
@@ -157,24 +208,38 @@ impl JournalStore for RedbJournalStore {
         // Encode BEFORE the write txn so an encode failure surfaces
         // cleanly without touching the store.
         let bytes = Self::encode(entry)?;
-        let db = Arc::clone(&self.db);
+        let shared = Arc::clone(&self.shared);
         let workflow_id = workflow_id.clone();
         // The caller awaits the join handle, so the `Durability::Immediate`
         // commit (fsync) has completed before `Ok` returns — ADR-0066 §4.
-        tokio::task::spawn_blocking(move || append_blocking(&db, &workflow_id, &bytes))
+        tokio::task::spawn_blocking(move || {
+            shared.run(|db| append_blocking(db, &workflow_id, &bytes))
+        })
+        .await
+        .rejoin()
+    }
+
+    async fn load_journal(&self, workflow_id: &WorkflowId) -> JsResult<Vec<LoadedEntry>> {
+        let shared = Arc::clone(&self.shared);
+        let workflow_id = workflow_id.clone();
+        tokio::task::spawn_blocking(move || shared.run(|db| load_blocking(db, &workflow_id)))
             .await
             .rejoin()
     }
 
-    async fn load_journal(&self, workflow_id: &WorkflowId) -> JsResult<Vec<LoadedEntry>> {
-        let db = Arc::clone(&self.db);
-        let workflow_id = workflow_id.clone();
-        tokio::task::spawn_blocking(move || load_blocking(&db, &workflow_id)).await.rejoin()
-    }
-
     async fn probe(&self) -> std::result::Result<(), ProbeError> {
-        let db = Arc::clone(&self.db);
-        tokio::task::spawn_blocking(move || probe_blocking(&db)).await.rejoin()
+        let shared = Arc::clone(&self.shared);
+        tokio::task::spawn_blocking(move || {
+            let mut slot = shared.slot.lock();
+            let db = shared
+                .ensure_open(&mut slot)
+                .map_err(|source| ProbeError::WriteFailed { source })?;
+            let outcome = probe_blocking(db);
+            drop(slot);
+            outcome
+        })
+        .await
+        .rejoin()
     }
 }
 
@@ -285,26 +350,60 @@ fn probe_blocking(db: &Database) -> std::result::Result<(), ProbeError> {
 }
 
 // -----------------------------------------------------------------------------
-// Error mapping — collapse redb's error hierarchy onto the
-// `JournalStoreError::Io` variant, mirroring `RedbViewStore`. ADR-0066
-// reuses ADR-0035's "acceptable in Phase 1" stance; reconcilers/engines
-// that branch on a specific redb class can split these later.
+// Error classification (ADR-0404 / ADR-0406). `Io` and `PreviousIo` from a redb call, and an `Io`
+// from an open other than kind `InvalidData`, are retryable and map to `JournalStoreError::Io`.
+// Every other redb error is deterministic and maps to `Unusable`; redb's error enums are
+// `#[non_exhaustive]`, so each classifying match ends in a catch-all to `Unusable`.
 // -----------------------------------------------------------------------------
 
-fn map_transaction_error(err: redb::TransactionError) -> JournalStoreError {
-    JournalStoreError::Io(std::io::Error::other(err))
-}
-
-fn map_table_error(err: redb::TableError) -> JournalStoreError {
-    JournalStoreError::Io(std::io::Error::other(err))
+fn unusable(err: &impl std::fmt::Display) -> JournalStoreError {
+    JournalStoreError::Unusable { message: err.to_string() }
 }
 
 fn map_storage_error(err: redb::StorageError) -> JournalStoreError {
-    JournalStoreError::Io(std::io::Error::other(err))
+    match err {
+        redb::StorageError::Io(source) => JournalStoreError::Io(source),
+        redb::StorageError::PreviousIo => JournalStoreError::Io(io::Error::other(err)),
+        other => unusable(&other),
+    }
+}
+
+fn map_transaction_error(err: redb::TransactionError) -> JournalStoreError {
+    match err {
+        redb::TransactionError::Storage(source) => map_storage_error(source),
+        other => unusable(&other),
+    }
+}
+
+fn map_table_error(err: redb::TableError) -> JournalStoreError {
+    match err {
+        redb::TableError::Storage(source) => map_storage_error(source),
+        other => unusable(&other),
+    }
 }
 
 fn map_commit_error(err: redb::CommitError) -> JournalStoreError {
-    JournalStoreError::Io(std::io::Error::other(err))
+    match err {
+        redb::CommitError::Storage(source) => map_storage_error(source),
+        other => unusable(&other),
+    }
+}
+
+/// An `io::Error` raised by the backend factory: retryable unless the file is not a redb file.
+fn map_open_io_error(err: io::Error) -> JournalStoreError {
+    if err.kind() == io::ErrorKind::InvalidData {
+        return unusable(&err);
+    }
+    JournalStoreError::Io(err)
+}
+
+/// A failed `Database` open: an `Io` other than kind `InvalidData` is retryable; the rest is not.
+fn map_database_error(err: redb::DatabaseError) -> JournalStoreError {
+    match err {
+        redb::DatabaseError::Storage(redb::StorageError::Io(source)) => map_open_io_error(source),
+        redb::DatabaseError::Storage(source) => map_storage_error(source),
+        other => unusable(&other),
+    }
 }
 
 #[cfg(test)]
@@ -317,11 +416,11 @@ mod tests {
 
     placement!(host_pure);
 
-    fn db() -> (tempfile::TempDir, Arc<Database>) {
+    fn store() -> (tempfile::TempDir, RedbJournalStore) {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let path = tmp.path().join("memory.redb");
-        let db = Arc::new(Database::create(path).expect("create redb"));
-        (tmp, db)
+        let store = RedbJournalStore::open(tmp.path().join("workflow-journal.redb"))
+            .expect("open the journal");
+        (tmp, store)
     }
 
     use super::super::{JournalCommand, JournalNotification};
@@ -361,8 +460,7 @@ mod tests {
 
     #[tokio::test]
     async fn append_then_load_round_trips_in_step_order() {
-        let (_tmp, db) = db();
-        let store = RedbJournalStore::new(db);
+        let (_tmp, store) = store();
         let id = workflow_id();
 
         // Interleave a notification between commands — the store is a dumb
@@ -378,8 +476,7 @@ mod tests {
 
     #[tokio::test]
     async fn load_journal_for_unknown_instance_is_empty_not_error() {
-        let (_tmp, db) = db();
-        let store = RedbJournalStore::new(db);
+        let (_tmp, store) = store();
         let id = WorkflowId::new("wf-never-started").expect("valid id");
         let loaded = store.load_journal(&id).await.expect("load empty");
         assert!(loaded.is_empty(), "an instance with no entries loads as an empty run");
@@ -396,8 +493,7 @@ mod tests {
     #[tokio::test]
     async fn next_step_assigns_contiguous_non_colliding_steps_across_a_long_run() {
         const K: u32 = 64;
-        let (_tmp, db) = db();
-        let store = RedbJournalStore::new(Arc::clone(&db));
+        let (_tmp, store) = store();
         let id = workflow_id();
 
         // Each entry is made unique by varying the nonce, so a collision /
@@ -416,17 +512,24 @@ mod tests {
 
         // Tighter pin of the contiguity invariant `next_step` depends on:
         // the stored step components are exactly the contiguous 0..K.
-        let read = db.begin_read().expect("read txn");
-        let table = read.open_table(JOURNAL_TABLE).expect("journal table");
-        let stored_steps: Vec<u32> = table
-            .range((id.as_str(), 0u32)..=(id.as_str(), u32::MAX))
-            .expect("range scan")
-            .map(|entry| {
-                let (key, _value) = entry.expect("range entry");
-                let (_id, step) = key.value();
-                step
-            })
-            .collect();
+        let stored_steps: Vec<u32> = {
+            let slot = store.shared.slot.lock();
+            let read = slot.as_ref().expect("open database").begin_read().expect("read txn");
+            let table = read.open_table(JOURNAL_TABLE).expect("journal table");
+            let steps = table
+                .range((id.as_str(), 0u32)..=(id.as_str(), u32::MAX))
+                .expect("range scan")
+                .map(|entry| {
+                    let (key, _value) = entry.expect("range entry");
+                    let (_id, step) = key.value();
+                    step
+                })
+                .collect();
+            drop(table);
+            drop(read);
+            drop(slot);
+            steps
+        };
         assert_eq!(
             stored_steps,
             (0..K).collect::<Vec<u32>>(),
@@ -436,8 +539,7 @@ mod tests {
 
     #[tokio::test]
     async fn per_instance_isolation_in_shared_table() {
-        let (_tmp, db) = db();
-        let store = RedbJournalStore::new(db);
+        let (_tmp, store) = store();
         let a = WorkflowId::new("wf-aaaa").expect("id a");
         let b = WorkflowId::new("wf-bbbb").expect("id b");
 
@@ -452,8 +554,7 @@ mod tests {
 
     #[tokio::test]
     async fn probe_succeeds_and_leaves_no_residue() {
-        let (_tmp, db) = db();
-        let store = RedbJournalStore::new(db);
+        let (_tmp, store) = store();
 
         store.probe().await.expect("probe ok on healthy fs");
 
@@ -473,8 +574,7 @@ mod tests {
     /// and after — the pre-seed is what makes the side effect observable.
     #[tokio::test]
     async fn probe_writes_reads_and_deletes_the_sentinel_not_a_noop() {
-        let (_tmp, db) = db();
-        let store = RedbJournalStore::new(db);
+        let (_tmp, store) = store();
         let probe_id = WorkflowId::new(PROBE_WORKFLOW_ID).expect("valid probe id");
 
         // Pre-seed the reserved probe-sentinel key (first append lands at
@@ -497,8 +597,7 @@ mod tests {
 
     #[tokio::test]
     async fn probe_succeeds_repeatedly() {
-        let (_tmp, db) = db();
-        let store = RedbJournalStore::new(db);
+        let (_tmp, store) = store();
         store.probe().await.expect("probe 1");
         store.probe().await.expect("probe 2");
         store.probe().await.expect("probe 3");

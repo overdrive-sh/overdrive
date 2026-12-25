@@ -542,6 +542,13 @@ pub enum ControlPlaneError {
     #[error(transparent)]
     ViewStoreBoot(#[from] ViewStoreBootError),
 
+    /// The workflow journal's boot-time open failure (ADR-0406). Pass-through embedding so the
+    /// typed `JournalStoreError` (retryable `Io` vs deterministic `Unusable`) survives to the
+    /// caller. Same boot-path shape as `ViewStoreBoot`: happens BEFORE the listener binds, so the
+    /// `to_response` arm is exhaustiveness-only.
+    #[error(transparent)]
+    JournalBoot(#[from] crate::journal::JournalStoreError),
+
     /// `EbpfDataplane` boot-time failure per
     /// `backend-discovery-bridge-service-reachability` architecture.md
     /// § 5.3 (step 02-01). Pass-through embedding via `#[from]` so
@@ -1086,6 +1093,12 @@ pub fn to_response(err: ControlPlaneError) -> (StatusCode, ErrorBody) {
             // exhaustiveness-only. The composition root branches on
             // the typed variant (`matches!(e, ViewStoreBoot(_))`) to
             // emit `health.startup.refused`.
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorBody { error: "internal".into(), message: e.to_string(), field: None },
+        ),
+        ControlPlaneError::JournalBoot(e) => (
+            // Same shape as `ViewStoreBoot` above: the journal opens BEFORE the listener binds,
+            // so this arm is exhaustiveness-only.
             StatusCode::INTERNAL_SERVER_ERROR,
             ErrorBody { error: "internal".into(), message: e.to_string(), field: None },
         ),

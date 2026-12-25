@@ -230,10 +230,10 @@ async fn emitting_workflow_ctx_emit_action_flows_through_production_composition_
         Arc::new(LocalObservationStore::open(tmp.path().join("obs.redb")).expect("open obs store"));
 
     // --- Real journal store (real redb) for the engine's durable runs.
-    let journal_db = Arc::new(
-        redb::Database::create(tmp.path().join("journal.redb")).expect("create journal redb"),
+    let journal = Arc::new(
+        overdrive_control_plane::journal::RedbJournalStore::open(tmp.path().join("journal.redb"))
+            .expect("open journal"),
     );
-    let journal = Arc::new(overdrive_control_plane::journal::RedbJournalStore::new(journal_db));
 
     let transport_dyn: Arc<dyn Transport> = transport.clone();
     let engine = Arc::new(WorkflowEngine::new(

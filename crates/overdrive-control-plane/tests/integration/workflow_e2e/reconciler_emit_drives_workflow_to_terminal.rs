@@ -135,10 +135,10 @@ async fn fixture_reconciler_emit_start_workflow_drives_provision_record_to_termi
         Arc::new(LocalObservationStore::open(tmp.path().join("obs.redb")).expect("open obs store"));
 
     // --- Real journal store (real redb) for the engine's durable run.
-    let journal_db = Arc::new(
-        redb::Database::create(tmp.path().join("journal.redb")).expect("create journal redb"),
+    let journal = Arc::new(
+        overdrive_control_plane::journal::RedbJournalStore::open(tmp.path().join("journal.redb"))
+            .expect("open journal"),
     );
-    let journal = Arc::new(overdrive_control_plane::journal::RedbJournalStore::new(journal_db));
 
     let transport_dyn: Arc<dyn Transport> = transport.clone();
     let engine = Arc::new(WorkflowEngine::new(

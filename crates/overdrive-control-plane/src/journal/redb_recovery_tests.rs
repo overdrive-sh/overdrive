@@ -315,7 +315,6 @@ fn is_retryable_io(err: &JournalStoreError) -> bool {
 /// call after it succeeds and every entry committed earlier survives; the handle the failure
 /// poisoned was dropped and reopened, so a write works again too.
 #[tokio::test]
-#[should_panic(expected = "RedbJournalStore::open_with is not implemented")]
 async fn a_failed_storage_call_returns_a_retryable_io_error_and_the_next_call_succeeds() {
     for case in CASES {
         let fx = Fixture::cold().await;
@@ -365,7 +364,6 @@ async fn a_failed_storage_call_returns_a_retryable_io_error_and_the_next_call_su
 /// to reopen because the adapter's own handle is alive; once the plan heals the next call succeeds
 /// and nothing committed was lost.
 #[tokio::test]
-#[should_panic(expected = "RedbJournalStore::open_with is not implemented")]
 async fn a_persistent_fault_fails_every_call_with_io_until_the_disk_heals() {
     for kind in [FaultKind::Write, FaultKind::SyncData, FaultKind::Read] {
         let fx = Fixture::cold().await;
@@ -405,7 +403,6 @@ async fn a_persistent_fault_fails_every_call_with_io_until_the_disk_heals() {
 /// (c) A file that is not a redb file refuses `open_with` with `Unusable`, and the refusal is not
 /// retried.
 #[test]
-#[should_panic(expected = "RedbJournalStore::open_with is not implemented")]
 fn a_file_that_is_not_a_redb_file_is_refused_as_unusable_and_not_retried() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("workflow-journal.redb");
@@ -425,7 +422,6 @@ fn a_file_that_is_not_a_redb_file_is_refused_as_unusable_and_not_retried() {
 /// reopen after a failed storage call; the call after the factory heals reopens and sees every
 /// committed entry.
 #[tokio::test]
-#[should_panic(expected = "RedbJournalStore::open_with is not implemented")]
 async fn an_open_that_fails_for_a_transient_cause_is_a_retryable_io_error_and_the_next_call_reopens()
  {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -461,14 +457,26 @@ async fn an_open_that_fails_for_a_transient_cause_is_a_retryable_io_error_and_th
     assert_eq!(fx.entries().await, committed(), "the reopen sees every committed entry");
 }
 
+/// Store an entry no CBOR decoder accepts under `(id, 3)`, through a second handle on the file.
+/// Sync, so the redb transaction stays off the async test's executor thread.
+fn plant_undecodable_entry(path: &Path, id: &WorkflowId) {
+    const JOURNAL: redb::TableDefinition<(&str, u32), &[u8]> =
+        redb::TableDefinition::new("__wf_journal__");
+    let db = redb::Database::create(path).expect("open the file directly");
+    let tx = db.begin_write().expect("begin a write");
+    {
+        let mut table = tx.open_table(JOURNAL).expect("open the journal table");
+        let garbage: &[u8] = &[0xff, 0xff, 0xff];
+        table.insert((id.as_str(), 3u32), garbage).expect("store an undecodable entry");
+    }
+    tx.commit().expect("commit the undecodable entry");
+}
+
 /// (e) A deterministic error keeps the database: a stored entry that cannot be decoded returns
 /// `Decode` on every call, never the retryable `Io`, and neither drops nor reopens the database,
 /// so a call on another instance succeeds without a reopen.
 #[tokio::test]
-#[should_panic(expected = "RedbJournalStore::open_with is not implemented")]
 async fn a_deterministic_error_keeps_the_open_database_and_is_not_retried_as_io() {
-    const JOURNAL: redb::TableDefinition<(&str, u32), &[u8]> =
-        redb::TableDefinition::new("__wf_journal__");
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("workflow-journal.redb");
     let plan = Arc::new(FaultPlan::default());
@@ -480,16 +488,7 @@ async fn a_deterministic_error_keeps_the_open_database_and_is_not_retried_as_io(
             warm.append(&id, &entry).await.expect("commit an entry before the corruption");
         }
     }
-    {
-        let db = redb::Database::create(&path).expect("open the file directly");
-        let tx = db.begin_write().expect("begin a write");
-        {
-            let mut table = tx.open_table(JOURNAL).expect("open the journal table");
-            let garbage: &[u8] = &[0xff, 0xff, 0xff];
-            table.insert((id.as_str(), 3u32), garbage).expect("store an undecodable entry");
-        }
-        tx.commit().expect("commit the undecodable entry");
-    }
+    plant_undecodable_entry(&path, &id);
 
     let store = open_store(&path, &plan);
     let opens_before = plan.backend_opens();

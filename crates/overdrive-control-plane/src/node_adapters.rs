@@ -188,8 +188,7 @@ impl StoreAdapters {
     /// The host stores over `config.data_dir`, in this order: the intent
     /// store (`IntentStoreAdapter::open`, which creates `data_dir` when
     /// missing), the view store (`RedbViewStore::open(&config.data_dir)`),
-    /// the journal (`redb::Database::create(<data_dir>/workflow-journal.redb)`
-    /// then `RedbJournalStore::new`).
+    /// the journal (`RedbJournalStore::open(<data_dir>/workflow-journal.redb)`).
     ///
     /// # Errors
     ///
@@ -209,12 +208,8 @@ impl StoreAdapters {
                 },
             )?);
         let journal_path = config.data_dir.join("workflow-journal.redb");
-        let journal_db = Arc::new(
-            redb::Database::create(&journal_path)
-                .map_err(|e| ControlPlaneError::internal("create workflow-journal redb", e))?,
-        );
         let journal: Arc<dyn JournalStore> =
-            Arc::new(crate::journal::RedbJournalStore::new(journal_db));
+            Arc::new(crate::journal::RedbJournalStore::open(journal_path)?);
         Ok(Self { intent, views, journal })
     }
 }
