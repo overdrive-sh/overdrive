@@ -818,11 +818,13 @@ pub enum WorkflowCtxError {
         policy: RunRetryPolicy,
     },
 
-    /// The engine's journal-cursor handle failed to durably record a
-    /// live `ctx` await-point (append + fsync + advance). Per ADR-0066
-    /// §4 (fsync-then-suspend) the engine MUST surface this rather than
-    /// continue against an unjournaled effect — a resume would re-fire
-    /// the effect, breaking exactly-once.
+    /// The engine's journal-cursor handle failed DETERMINISTICALLY to record a
+    /// live `ctx` await-point: the store reported an encode failure or reported
+    /// itself unusable (ADR-0404). A retryable (I/O) failure never surfaces as
+    /// this variant; it is retried in place. The cursor does not advance. Per
+    /// ADR-0066 §4 (fsync-then-suspend) the engine MUST surface this rather than
+    /// continue against an unjournaled effect — a resume would re-fire the
+    /// effect, breaking exactly-once.
     #[error("workflow journal record failed: {message}")]
     JournalRecord {
         /// Cause string from the engine's journal handle.
@@ -1104,7 +1106,21 @@ impl From<TerminalError> for WorkflowDriveError {
 /// The cursor does not advance until the append lands, so the body cannot run
 /// ahead of an unjournaled effect.
 ///
-/// **Post:** only a DETERMINISTIC failure (an encode or decode failure, or a
+/// **Edge cases.**
+/// - Concurrent ctx operations on one instance queue behind a parked append:
+///   the cursor lock is held across the retry wait, which is required to keep
+///   journal order and the cursor in step.
+/// - `record_signal_seen` appends a notification and does not take the cursor
+///   lock, so its retry does not block the cursor; it still retries in place
+///   with the same wait schedule.
+/// - A failed append MAY have landed (ADR-0407): the store can report an I/O
+///   error after committing the entry. That duplicate is resolved on the
+///   reload path, not by the retry.
+/// - The jitter is drawn uniformly from `[wait/2, wait]`, where `wait` is the
+///   current doubling window.
+///
+/// **Post:** `Ok` is returned only after the entry is durable and the cursor
+/// has advanced. The cursor does not advance on any `Err`. Only a DETERMINISTIC failure (an encode or decode failure, or a
 /// store reporting itself unusable) returns
 /// [`WorkflowCtxError::JournalRecord`]; the engine ends the instance
 /// `Failed { Explicit }`.
@@ -1151,9 +1167,11 @@ pub trait JournalCursor: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`WorkflowCtxError::JournalRecord`] when the durable
-    /// append/fsync fails — the engine surfaces this rather than continue
-    /// against an unjournaled effect.
+    /// Returns [`WorkflowCtxError::JournalRecord`] only for a deterministic
+    /// store failure (encode failure or an unusable store); a retryable I/O
+    /// failure is retried in place and never returned. The cursor does not
+    /// advance on `Err`; the engine surfaces it rather than continue against
+    /// an unjournaled effect.
     async fn record_run(&self, name: &str, result_bytes: &[u8]) -> Result<(), WorkflowCtxError>;
 
     /// Check the cursor for a recorded `ctx.sleep` arm at the current
@@ -1200,9 +1218,11 @@ pub trait JournalCursor: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns [`WorkflowCtxError::JournalRecord`] when the durable
-    /// append/fsync fails — the engine surfaces this rather than continue
-    /// against an unjournaled sleep.
+    /// Returns [`WorkflowCtxError::JournalRecord`] only for a deterministic
+    /// store failure (encode failure or an unusable store); a retryable I/O
+    /// failure is retried in place and never returned. The cursor does not
+    /// advance on `Err`; the engine surfaces it rather than continue against
+    /// an unjournaled sleep.
     async fn record_sleep_armed(&self, deadline_unix: Duration) -> Result<(), WorkflowCtxError>;
 
     /// Check the cursor for a recorded `ctx.wait_for_signal` outcome
@@ -1281,7 +1301,9 @@ pub trait JournalCursor: Send + Sync {
     ///
     /// # Errors
     ///
-    /// - [`WorkflowCtxError::JournalRecord`] — the durable append failed.
+    /// - [`WorkflowCtxError::JournalRecord`] — a deterministic store failure
+    ///   (encode failure or an unusable store); a retryable I/O failure is
+    ///   retried in place. The cursor does not advance on `Err`.
     async fn record_signal_awaited(&self, signal_key: &SignalKey) -> Result<(), WorkflowCtxError>;
 
     /// Poll the engine's signal surface (the `ObservationStore`, in-process
@@ -1321,7 +1343,9 @@ pub trait JournalCursor: Send + Sync {
     ///
     /// # Errors
     ///
-    /// - [`WorkflowCtxError::JournalRecord`] — the durable append failed.
+    /// - [`WorkflowCtxError::JournalRecord`] — a deterministic store failure
+    ///   (encode failure or an unusable store); a retryable I/O failure is
+    ///   retried in place. The cursor does not advance on `Err`.
     async fn record_signal_seen(
         &self,
         signal_key: &SignalKey,
@@ -1380,7 +1404,9 @@ pub trait JournalCursor: Send + Sync {
     ///
     /// - [`WorkflowCtxError::ActionChannel`] — the Action channel send
     ///   failed (channel closed / full).
-    /// - [`WorkflowCtxError::JournalRecord`] — the durable record failed.
+    /// - [`WorkflowCtxError::JournalRecord`] — a deterministic store failure
+    ///   (encode failure or an unusable store); a retryable I/O failure is
+    ///   retried in place. The cursor does not advance on `Err`.
     async fn emit_action(&self, action: Action) -> Result<(), WorkflowCtxError>;
 }
 

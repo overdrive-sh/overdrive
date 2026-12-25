@@ -659,13 +659,16 @@ pub trait JournalStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// - [`JournalStoreError::Io`] — sim injection or real
-    ///   fsync error. Per ADR-0066 §4 the entry MUST NOT be observable
-    ///   when this fires (not persisted, not returned by a later
-    ///   `load_journal`).
-    /// - [`JournalStoreError::Encode`] — the entry could not be
-    ///   CBOR-encoded.
-    /// - [`JournalStoreError::Io`] — underlying engine I/O failure.
+    /// - [`JournalStoreError::Io`] — retryable: a repeat of the same call can
+    ///   succeed once the disk heals (ADR-0404). A failed `append` MAY have
+    ///   committed the whole entry despite this error (ADR-0407), so the entry
+    ///   may be observable to a later `load_journal`; the caller that retries
+    ///   must tolerate that.
+    /// - [`JournalStoreError::Encode`] — deterministic: the entry could not be
+    ///   CBOR-encoded; a repeat fails the same way.
+    /// - [`JournalStoreError::Unusable`] — deterministic: the store cannot
+    ///   accept the entry (corruption, poisoned lock, a value refused by size,
+    ///   the `u32` entry-count overflow); a repeat fails the same way.
     async fn append(&self, workflow_id: &WorkflowId, entry: &LoadedEntry) -> Result<()>;
 
     /// Load the full ordered run for `workflow_id` — a range scan
@@ -704,10 +707,13 @@ pub trait JournalStore: Send + Sync {
     ///
     /// # Errors
     ///
-    /// - [`JournalStoreError::Decode`] — a persisted entry could not be
-    ///   CBOR-decoded (schema skew); the runtime treats this as a hard
-    ///   boot failure.
-    /// - [`JournalStoreError::Io`] — underlying engine I/O failure.
+    /// - [`JournalStoreError::Io`] — retryable: a repeat of the same call can
+    ///   succeed once the disk heals (ADR-0404).
+    /// - [`JournalStoreError::Decode`] — deterministic: a persisted entry
+    ///   could not be CBOR-decoded (schema skew); a repeat fails the same way.
+    /// - [`JournalStoreError::Unusable`] — deterministic: the store cannot be
+    ///   read (corruption, poisoned lock, not a redb file); a repeat fails the
+    ///   same way.
     async fn load_journal(&self, workflow_id: &WorkflowId) -> Result<Vec<LoadedEntry>>;
 
     /// Earned-Trust startup probe per ADR-0066 §4 (reused from

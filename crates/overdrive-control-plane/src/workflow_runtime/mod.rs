@@ -1346,11 +1346,16 @@ where
     let mut window = RETRY_INITIAL_WAIT;
     loop {
         match attempt().await {
+            Ok(value) => return Ok(value),
             Err(crate::journal::JournalStoreError::Io(_)) => {
                 clock.sleep(jittered_wait(window, entropy)).await;
                 window = (window * 2).min(RETRY_MAX_WAIT);
             }
-            outcome => return outcome,
+            Err(
+                err @ (crate::journal::JournalStoreError::Encode(_)
+                | crate::journal::JournalStoreError::Decode(_)
+                | crate::journal::JournalStoreError::Unusable { .. }),
+            ) => return Err(err),
         }
     }
 }
