@@ -38,12 +38,6 @@
 //! containing the correlation. The journal fault is lifted for the read and restored after it, as `start_settle` does. Model-only, never compared: `ever`, `tcount`, `landed`, `diskFaulty`,
 //! `obsFaulty`, `ext`, the fine task phases, `decided`, `pend`, `faults`, `eb`, `conf_step`.
 //!
-//! # Pending runs
-//!
-//! `#[should_panic]` runs depend on the DELIVER engine contract (a failed append is retried in
-//! place and nothing is published before the `Terminal` is durable); each carries the diverging
-//! variable and values the driver reports. DELIVER removes the markers.
-//!
 //! Lane: `integration-tests`, `cargo xtask metal run --`.
 
 #![allow(
@@ -418,7 +412,7 @@ impl Driver for TerminalDriver {
 ///
 /// `PartialEq` panics on the first diverging variable, naming it and both values: quint-connect
 /// reports a mismatch as the bare "State invariant failed" and logs the diff only at verbose
-/// levels, which would make every pending run's expected message the same.
+/// levels, which would make every divergence report the same message.
 #[derive(Debug, Clone, Eq)]
 struct TerminalState {
     journal: String,
@@ -531,16 +525,9 @@ impl State<TerminalDriver> for TerminalState {
 
 // ----- the runs ----------------------------------------------------------------------------------
 //
-// Each `#[quint_test]` pins one named run of the spec's critical scenarios on `wt_conf`. The runs
-// that need the DELIVER engine contract (a failed append retried in place, nothing published before
-// the `Terminal` is durable) fail today on the first step where the engine publishes the row of an
-// infra-derived or not-yet-durable status (`row`: the model has "none", the engine has "Failed"):
-// they carry `#[should_panic]` naming that divergence until DELIVER removes the markers. The runs
-// today's engine already satisfies (happy path, crash between append and row write, a `Terminal` in
-// the journal is never re-driven) are plain guards.
-// `#[quint_run]` replays randomized traces (seed printed on failure); the pinned trace diverges for
-// its own reason: the engine publishes `Completed` and releases the claim while the model holds the
-// claim with no journal `Terminal` and no row.
+// Each `#[quint_test]` pins one named run of the spec's critical scenarios on `wt_conf`.
+// `#[quint_run]` replays randomized traces (seed printed on failure) and reports the diverging
+// variable and both values of the first divergence.
 
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
@@ -631,14 +618,14 @@ fn workflow_terminal_terminal_in_journal_is_never_redriven() -> impl Driver {
     TerminalDriver::fresh()
 }
 
-/// A randomized trace of the conformance main, pinned by seed and step bound so the first
-/// divergence is stable.
+/// A seeded sweep of randomized traces of the conformance main, pinned by seed, sample count and
+/// step bound so the first divergence is stable.
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(
     spec = "../../specs/quint/workflow-terminal/workflow_terminal.qnt",
     main = "wt_conf",
     seed = "0x2a",
-    max_samples = 1,
+    max_samples = 100,
     max_steps = 12
 )]
 fn workflow_terminal_wt_conf_randomized() -> impl Driver {

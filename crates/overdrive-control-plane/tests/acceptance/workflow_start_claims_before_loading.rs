@@ -7,9 +7,6 @@
 //! the observation store, `SimClock`. Oracles: live set, stored journal, rows, the error `start`
 //! returns.
 //!
-//! Pending form: a test that fails today is `#[should_panic(expected = ...)]` with its complete
-//! body; tests without the marker pass today and guard what DELIVER must keep.
-//!
 //! CONTRACT_SHAPE: bounded-change (declared universe: the instance's journal, the row for the
 //! correlation, the live claim for the correlation).
 

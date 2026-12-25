@@ -15,10 +15,6 @@
 //! differently (the counterexample of ADR-0403). A retryable journal failure never reaches the
 //! body (ADR-0404), so the fault is placed on the `Terminal` append, not on a step.
 //!
-//! Pending form: a test that fails today is `#[should_panic(expected = ...)]` with its complete
-//! body; the substring is the assertion text that fails against HEAD. DELIVER's engine change
-//! removes the marker. Tests without the marker pass today and guard what DELIVER must keep.
-//!
 //! CONTRACT_SHAPE: bounded-change (declared universe: the instance's journal, the row for the
 //! correlation, the live claim for the correlation).
 

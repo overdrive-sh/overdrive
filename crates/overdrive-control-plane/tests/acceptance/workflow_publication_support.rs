@@ -22,7 +22,8 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 
 use overdrive_control_plane::journal::{
-    JournalCommand, JournalStore, JournalStoreError, LoadedEntry, ProbeError, WorkflowId,
+    JournalCommand, JournalNotification, JournalStore, JournalStoreError, LoadedEntry, ProbeError,
+    WorkflowId,
 };
 use overdrive_control_plane::workflow_runtime::{
     WorkflowEngine, WorkflowEngineError, WorkflowRegistry,
@@ -32,7 +33,7 @@ use overdrive_core::id::{ContentHash, CorrelationKey, NodeId};
 use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_core::traits::{Clock, Entropy, Transport};
 use overdrive_core::workflow::{
-    RunRetryPolicy, StepError, TerminalError, TerminalErrorKind, Workflow, WorkflowCtx,
+    RunRetryPolicy, SignalKey, StepError, TerminalError, TerminalErrorKind, Workflow, WorkflowCtx,
     WorkflowName, WorkflowStart, WorkflowStatus,
 };
 
@@ -56,6 +57,8 @@ pub enum Kind {
     Started,
     RunResult,
     RetryAttempted,
+    /// The notification `ctx.wait_for_signal` records once the signal arrived.
+    SignalSeen,
     Terminal,
 }
 
@@ -66,6 +69,7 @@ pub const fn kind_of(entry: &LoadedEntry) -> Option<Kind> {
         LoadedEntry::Command(JournalCommand::RunResult { .. }) => Some(Kind::RunResult),
         LoadedEntry::Command(JournalCommand::RetryAttempted { .. }) => Some(Kind::RetryAttempted),
         LoadedEntry::Command(JournalCommand::Terminal { .. }) => Some(Kind::Terminal),
+        LoadedEntry::Notification(JournalNotification::SignalSeen { .. }) => Some(Kind::SignalSeen),
         _ => None,
     }
 }
@@ -359,6 +363,73 @@ impl Workflow for Flaky {
             self.probes.saw_ctx_error.store(true, Ordering::SeqCst);
         }
         step?;
+        Ok(())
+    }
+}
+
+/// A durable step and a signal wait running concurrently (`join!`): two ctx ops of one instance
+/// whose journal appends overlap, one of them (the `SignalSeen` record) outside the cursor lock.
+pub struct SignalAndStep {
+    pub probes: Probes,
+    pub key: SignalKey,
+}
+
+#[async_trait]
+impl Workflow for SignalAndStep {
+    type Output = ();
+    type Input = ();
+
+    async fn run(&self, ctx: &WorkflowCtx, _input: ()) -> Result<(), TerminalError> {
+        self.probes.entered.fetch_add(1, Ordering::SeqCst);
+        let key = self.key.clone();
+        let (signal, step) = tokio::join!(async { ctx.wait_for_signal(key).await }, async {
+            // The step starts once the signal wait is armed, so its record and the signal's
+            // overlap in time: a step that took the cursor first would hold the wait back.
+            ctx.clock().sleep(Duration::from_millis(10)).await;
+            ctx.run("provision", async move { Ok::<(), StepError>(()) }).await
+        },);
+        if signal.is_err() || step.is_err() {
+            self.probes.saw_ctx_error.store(true, Ordering::SeqCst);
+        }
+        signal?;
+        step?;
+        Ok(())
+    }
+}
+
+/// Two retried steps, each under `policy`: the first fails retryably on the first drive, the
+/// second on the second drive, and both succeed from the third. The instance's retry window opens
+/// at the first failure and is still open when the second step fails.
+pub struct TwoFlaky {
+    pub probes: Probes,
+    pub policy: RunRetryPolicy,
+}
+
+#[async_trait]
+impl Workflow for TwoFlaky {
+    type Output = ();
+    type Input = ();
+
+    async fn run(&self, ctx: &WorkflowCtx, _input: ()) -> Result<(), TerminalError> {
+        let drive = self.probes.entered.fetch_add(1, Ordering::SeqCst) + 1;
+        ctx.run("first", async move {
+            if drive == 1 {
+                Err(StepError::retryable("transient: first call failed"))
+            } else {
+                Ok::<(), StepError>(())
+            }
+        })
+        .retry_policy(self.policy)
+        .await?;
+        ctx.run("second", async move {
+            if drive == 2 {
+                Err(StepError::retryable("transient: second call failed"))
+            } else {
+                Ok::<(), StepError>(())
+            }
+        })
+        .retry_policy(self.policy)
+        .await?;
         Ok(())
     }
 }

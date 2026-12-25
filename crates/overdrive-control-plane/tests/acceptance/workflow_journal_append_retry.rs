@@ -13,10 +13,10 @@
 //! at 60 s, each wait drawn uniformly from [wait/2, wait]. An observed gap between two attempts is
 //! the wait rounded up to the next `STEP`, so the assertions are `W/2 <= gap < W + STEP`.
 //!
-//! Pending form: a test that fails today is `#[should_panic(expected = ...)]` with its complete
-//! body; the substring is the assertion text (or scaffold message) that fails against HEAD.
-//! DELIVER's engine change removes the marker. Tests without the marker pass today and guard what
-//! DELIVER must keep.
+//! Pending form: a test whose contract the engine does not yet meet is
+//! `#[should_panic(expected = ...)]` with its complete body; the substring is the assertion text
+//! that fails today. The marker comes off in the step that lands the behaviour. Tests without the
+//! marker pass today and guard the contract.
 //!
 //! CONTRACT_SHAPE: bounded-change (declared universe: the instance's journal, the row for the
 //! correlation, the live claim for the correlation).
@@ -34,7 +34,7 @@ use overdrive_testing::placement;
 
 use super::workflow_publication_support::{
     AppendCall, AppendFate, Captured, Flaky, Kind, LoadCall, LoadFate, Probes, Process, Rolling,
-    STEP, ScriptedJournal, Sleeper, TwoSteps, boot, boot_decider, capture_engine_errors,
+    STEP, ScriptedJournal, Sleeper, TwoFlaky, TwoSteps, boot, boot_decider, capture_engine_errors,
     explicit_failure, instance, is_completed, settle, world,
 };
 
@@ -562,6 +562,87 @@ async fn an_unusable_terminal_append_ends_the_retry_with_the_error_event_and_pub
     assert_eq!(events[0].fields["attempt"], "1", "attempt is the number of failures so far");
 }
 
+/// The two events one instance logs when a retryable failure is followed, inside the sixty seconds
+/// of the first event's rate limit, by the deterministic failure that ends the retry: the first
+/// failure (attempt 1, at the moment it happened) and the ending one (attempt 2), both of
+/// `entry_kind` `kind`.
+fn assert_the_ending_failure_is_logged_inside_the_minute(events: &[Captured], kind: Option<&str>) {
+    assert_eq!(
+        events.len(),
+        2,
+        "the failure that ends the retry must be logged as its own error event, even inside the \
+         minute of the first one: {events:?}"
+    );
+    assert_first_event_fields(&events[0], 1, kind);
+    let ending = &events[1];
+    assert_eq!(ending.fields["attempt"], "2", "attempt is the number of failures so far");
+    assert_eq!(ending.fields["entry_kind"], events[0].fields["entry_kind"]);
+    assert!(
+        ending.at.saturating_sub(events[0].at) < Duration::from_secs(60),
+        "the ending failure falls inside the first event's rate-limit minute"
+    );
+}
+
+/// Contract (error event, ending failure, ctx op): a deterministic failure that ends a retry
+/// always emits the error event, also within a minute of an earlier retryable failure of the same
+/// instance: the rate limit spaces retryable events, it never swallows the failure that ends the
+/// retry. Fault stimulus: the step's first `RunResult` append fails retryably, every later one is
+/// unusable. Oracle: captured events, row, journal, live set.
+#[tokio::test]
+#[should_panic(expected = "the failure that ends the retry must be logged as its own error event")]
+async fn a_deterministic_step_append_failure_after_a_retryable_one_still_emits_the_ending_event() {
+    let (journal, clock, probes) = world();
+    let capture = capture_engine_errors(&clock);
+    journal.script_appends(|call| match (call.kind, call.nth_of_kind) {
+        (Kind::RunResult, 0) => AppendFate::FailsUnlanded,
+        (Kind::RunResult, _) => AppendFate::Unusable,
+        _ => AppendFate::Lands,
+    });
+    let process = boot_decider(&journal, &clock, &probes);
+    let id = Process::id(1);
+    process.start(1).await;
+    let released = process.advance_until(Duration::from_secs(10), || !process.live(1)).await;
+
+    assert!(released, "the deterministic failure ends the instance");
+    let row = process.row(1).await.expect("a deterministic failure publishes its terminal");
+    assert!(explicit_failure(&row), "the status is Failed {{ Explicit }}: {row:?}");
+    assert_eq!(journal.append_attempts(&id, Kind::RunResult), 2, "one retry, then the end");
+    assert_the_ending_failure_is_logged_inside_the_minute(
+        &capture.retry_failed_for_instance(&id),
+        None,
+    );
+}
+
+/// Contract (error event, ending failure, `Terminal`): the same for the `Terminal` append: after a
+/// retryable failure, the deterministic one that ends the retry emits `workflow.journal.retry_failed`
+/// with `entry_kind` `terminal`, publishes nothing and releases the claim. Fault stimulus: the first
+/// `Terminal` append fails retryably, the next is unusable. Oracle: captured events, row, journal,
+/// live set.
+#[tokio::test]
+#[should_panic(expected = "the failure that ends the retry must be logged as its own error event")]
+async fn an_unusable_terminal_append_after_a_retryable_one_still_emits_the_ending_event() {
+    let (journal, clock, probes) = world();
+    let capture = capture_engine_errors(&clock);
+    journal.script_appends(|call| match (call.kind, call.nth_of_kind) {
+        (Kind::Terminal, 0) => AppendFate::FailsUnlanded,
+        (Kind::Terminal, _) => AppendFate::Unusable,
+        _ => AppendFate::Lands,
+    });
+    let process = boot_decider(&journal, &clock, &probes);
+    let id = Process::id(1);
+    process.start(1).await;
+    let released = process.advance_until(Duration::from_secs(10), || !process.live(1)).await;
+
+    assert!(released, "the claim is released when the retry ends");
+    assert!(process.row(1).await.is_none(), "no row may be published without a durable Terminal");
+    assert!(journal.terminals(&id).await.is_empty(), "no Terminal was stored");
+    assert_eq!(journal.append_attempts(&id, Kind::Terminal), 2, "one retry, then the end");
+    assert_the_ending_failure_is_logged_inside_the_minute(
+        &capture.retry_failed_for_instance(&id),
+        Some("terminal"),
+    );
+}
+
 // ----- P7: cooperative shutdown ----------------------------------------------------------------
 
 /// Contract (P7): `request_shutdown` ends an instance that is waiting in a retry at its next sleep
@@ -685,5 +766,85 @@ async fn a_long_journal_outage_between_attempts_does_not_exhaust_the_step_budget
     assert!(
         journal.load_attempts(&id) > usize::try_from(ten_second_budget().max_attempts).unwrap(),
         "the reload was re-attempted more often than max_attempts allows a step"
+    );
+}
+
+/// Contract (P8, `RetryAttempted` append): the wait inside the append that records a retry attempt
+/// is excluded from the elapsed time of the `max_duration` gate as well. A step with a ten-second
+/// `max_duration` whose first `RetryAttempted` append waits a hundred seconds on a failing disk is
+/// not budget-exhausted by that wait. Fault stimulus: every `RetryAttempted` append fails for 100 s
+/// of logical time. Oracle: row, step run count, stored retry records.
+#[tokio::test]
+async fn a_long_journal_outage_inside_a_retry_attempt_record_does_not_exhaust_the_step_budget() {
+    let (journal, clock, probes) = world();
+    let down = Arc::new(AtomicBool::new(true));
+    let outage = Arc::clone(&down);
+    journal.script_appends(move |call| {
+        if call.kind == Kind::RetryAttempted && outage.load(Ordering::SeqCst) {
+            AppendFate::FailsUnlanded
+        } else {
+            AppendFate::Lands
+        }
+    });
+    let process = boot_flaky(&journal, &clock, &probes, 2, ten_second_budget());
+    let id = Process::id(1);
+    process.start(1).await;
+    settle().await;
+    process.advance(Duration::from_secs(100)).await;
+    down.store(false, Ordering::SeqCst);
+    process.advance_until(Duration::from_secs(70), || !process.live(1)).await;
+
+    let row = process.row(1).await.expect("the instance ended and published");
+    assert!(is_completed(&row), "a retry wait must not count toward max_duration: {row:?}");
+    assert_eq!(probes.step_runs(), 3, "two failed drives and the drive that succeeded");
+    assert_eq!(journal.stored_count(&id, Kind::RetryAttempted).await, 2, "both retries recorded");
+    assert!(
+        journal.append_attempts(&id, Kind::RetryAttempted)
+            > usize::try_from(ten_second_budget().max_attempts).unwrap(),
+        "the record was re-attempted more often than max_attempts allows a step"
+    );
+}
+
+/// Contract (P8, ctx-op append): the wait inside a later step's `RunResult` append is excluded as
+/// well. The retry window opens at the instance's first failed step; the next drive's first step
+/// succeeds but its record waits a hundred seconds on a failing disk, and the second step then
+/// fails retryably inside the same window: that wait must not have used up `max_duration`. Fault
+/// stimulus: every `RunResult` append fails for 100 s of logical time, from the moment the first
+/// retry is recorded. Oracle: row, drives, stored retry records.
+#[tokio::test]
+async fn a_long_journal_outage_inside_a_step_record_does_not_exhaust_the_step_budget() {
+    let (journal, clock, probes) = world();
+    let down = Arc::new(AtomicBool::new(false));
+    let outage = Arc::clone(&down);
+    journal.script_appends(move |call| {
+        if call.kind == Kind::RetryAttempted && call.nth_of_kind == 0 {
+            outage.store(true, Ordering::SeqCst);
+        }
+        if call.kind == Kind::RunResult && outage.load(Ordering::SeqCst) {
+            AppendFate::FailsUnlanded
+        } else {
+            AppendFate::Lands
+        }
+    });
+    let probe = probes.clone();
+    let process = boot(&journal, &clock, 0x5eed, move || TwoFlaky {
+        probes: probe.clone(),
+        policy: ten_second_budget(),
+    });
+    let id = Process::id(1);
+    process.start(1).await;
+    settle().await;
+    process.advance(Duration::from_secs(100)).await;
+    down.store(false, Ordering::SeqCst);
+    process.advance_until(Duration::from_secs(70), || !process.live(1)).await;
+
+    let row = process.row(1).await.expect("the instance ended and published");
+    assert!(is_completed(&row), "a retry wait must not count toward max_duration: {row:?}");
+    assert_eq!(probes.entered(), 3, "the first step fails, the second fails, then both succeed");
+    assert_eq!(journal.stored_count(&id, Kind::RetryAttempted).await, 2, "both retries recorded");
+    assert!(
+        journal.append_attempts(&id, Kind::RunResult)
+            > usize::try_from(ten_second_budget().max_attempts).unwrap(),
+        "the step record was re-attempted more often than max_attempts allows a step"
     );
 }

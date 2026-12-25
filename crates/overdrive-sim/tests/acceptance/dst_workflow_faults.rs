@@ -28,9 +28,8 @@
 //!   observed to do.
 //!
 //! Floors of the bite and teeth tests are percentages of the plans that hold the rows under test.
-//! The #30 floors are about 60% of the share measured over 64 seeds. The floors of the four
-//! scenarios that gain their classes with the planner are provisional: they are re-pinned from the
-//! share the assertion prints (about 60% of the measured share) when the planner lands, the same
+//! Each floor is about 60% of the share measured over 64 seeds for its scenario and class (the
+//! assertion prints the measured share, so a floor is re-pinned from a run, not a guess), the same
 //! way the scan scenarios' floors were set.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -265,26 +264,40 @@ fn every_per_step_policy_plan_holds_its_oracle_under_faults_and_after_heal() {
 // A fault acts: it changes what the owner is observed to do
 // ---------------------------------------------------------------------------
 
-/// The floor of the bite of a declared class in a scenario, in percent of the plans that hold the
-/// class's rows. #30 is about 60% of the share measured over 64 seeds; the others are provisional
-/// (see the module documentation): a journal fault delays an instance's appends and changes
-/// `journal-landed` for a failed `Terminal` append, a failed row write moves the row's publication
-/// to the republish after heal.
-fn bite_floor(flow: &Flow, class: FaultClass) -> u32 {
-    match (flow.name, class) {
-        (name, JOURNAL) if name == ORDERING.name => ORDERING_JOURNAL_BITE_FLOOR,
-        (_, JOURNAL) => 25,
-        (_, OBSERVATION) => 10,
-        _ => unreachable!("{} is not a class of the workflow scenarios", class.as_str()),
-    }
-}
+/// The floor of the bite of each declared class in each scenario, in percent of the plans that hold
+/// the class's rows: about 60% of the share measured over 64 seeds (shown as `measured`). A journal
+/// fault delays an instance's appends and changes the owner's outcome for a failed `Terminal`
+/// append; a failed row write moves the row's publication to the republish after heal.
+const BITE_FLOORS: [(&str, FaultClass, u32); 9] = [
+    // measured 35 of 52 plans (67%)
+    ("replay-equivalence-provision-record", JOURNAL, 40),
+    // measured 45 of 45 (100%)
+    ("replay-equivalence-provision-record", OBSERVATION, 60),
+    // measured 42 of 64 (65%)
+    ("workflow-journal-write-ordering", JOURNAL, 39),
+    // measured 41 of 49 (83%)
+    ("workflow-exactly-once-effect-on-resume", JOURNAL, 50),
+    // measured 33 of 47 (70%)
+    ("workflow-exactly-once-effect-on-resume", OBSERVATION, 42),
+    // measured 46 of 50 (92%)
+    ("workflow-budget-exhaustion-mints-terminal", JOURNAL, 55),
+    // measured 30 of 49 (61%)
+    ("workflow-budget-exhaustion-mints-terminal", OBSERVATION, 37),
+    // measured 47 of 48 (97%)
+    ("workflow-per-step-retry-policy-governs-redrive", JOURNAL, 58),
+    // measured 51 of 54 (94%)
+    ("workflow-per-step-retry-policy-governs-redrive", OBSERVATION, 56),
+];
 
-/// #30: 64 of 64 plans differ (measured, 64 seeds), floor 60. The measured share includes the
-/// scenario's `fault: journal fsync armed|cleared` event, which echoes the schedule's row; the
-/// floor stands on the owner outcome the plan guarantees (the first instance always steps under the
-/// fault, so its refused append and its late record differ from the calm plan) and is re-checked
-/// once the echo is removed (see the control below).
-const ORDERING_JOURNAL_BITE_FLOOR: u32 = 60;
+fn bite_floor(flow: &Flow, class: FaultClass) -> u32 {
+    let Some((_, _, floor)) = BITE_FLOORS
+        .iter()
+        .find(|(name, floor_class, _)| *name == flow.name && *floor_class == class)
+    else {
+        unreachable!("{} is not a class of {}", class.as_str(), flow.name)
+    };
+    *floor
+}
 
 /// Contract: a declared class, when planned, changes what the scenario observes: with only the
 /// class's fault rows kept, the run passes, and the semantic digest differs from the replay of the
@@ -394,8 +407,8 @@ fn faults_cleared_at_the_heal_instant_change_nothing_the_replay_equivalence_scen
 /// #30 records `fault: journal fsync armed|cleared` for every arm and clear, which is the
 /// schedule's own row, not an owner outcome (feature-delta § "Seed-dependent workload rows", rule
 /// 3): the arm at the heal instant adds one event, so the digest moves. The scenario records the
-/// owner's refusals and retries instead (a refused append, the late record) and the pending marker
-/// comes off when the echo is gone.
+/// owner's refusals and retries instead (a refused append, the late record), so arming and clearing
+/// at the heal instant leaves it unchanged.
 #[test]
 fn a_journal_fault_cleared_at_the_heal_instant_changes_nothing_the_journal_write_ordering_scenario_observes()
  {
@@ -421,20 +434,39 @@ fn faults_cleared_at_the_heal_instant_change_nothing_the_per_step_policy_scenari
 // A persistent fault is cleared by the heal row
 // ---------------------------------------------------------------------------
 
-/// The floor of the heal teeth of a class, in percent of the plans that hold its rows: a persistent
-/// journal fault keeps every instance that appends under it from its terminal. #30 is about 60% of
-/// the share measured over 64 seeds; the others are provisional (see the module documentation).
-fn teeth_floor(flow: &Flow, class: FaultClass) -> u32 {
-    match (flow.name, class) {
-        (name, JOURNAL) if name == ORDERING.name => ORDERING_JOURNAL_TEETH_FLOOR,
-        (_, JOURNAL) => 40,
-        (_, OBSERVATION) => 10,
-        _ => unreachable!("{} is not a class of the workflow scenarios", class.as_str()),
-    }
-}
+/// The floor of the heal teeth of each declared class in each scenario, in percent of the plans
+/// that hold its rows: a persistent journal fault keeps every instance that appends under it from
+/// its terminal. About 60% of the share measured over 64 seeds (shown as `measured`).
+const TEETH_FLOORS: [(&str, FaultClass, u32); 9] = [
+    // measured 52 of 52 plans (100%)
+    ("replay-equivalence-provision-record", JOURNAL, 60),
+    // measured 29 of 45 (64%)
+    ("replay-equivalence-provision-record", OBSERVATION, 38),
+    // measured 64 of 64 (100%)
+    ("workflow-journal-write-ordering", JOURNAL, 60),
+    // measured 49 of 49 (100%)
+    ("workflow-exactly-once-effect-on-resume", JOURNAL, 60),
+    // measured 40 of 47 (85%)
+    ("workflow-exactly-once-effect-on-resume", OBSERVATION, 51),
+    // measured 50 of 50 (100%)
+    ("workflow-budget-exhaustion-mints-terminal", JOURNAL, 60),
+    // measured 48 of 49 (97%)
+    ("workflow-budget-exhaustion-mints-terminal", OBSERVATION, 58),
+    // measured 48 of 48 (100%)
+    ("workflow-per-step-retry-policy-governs-redrive", JOURNAL, 60),
+    // measured 40 of 54 (74%)
+    ("workflow-per-step-retry-policy-governs-redrive", OBSERVATION, 44),
+];
 
-/// #30: 64 of 64 plans fail without the heal row (measured, 64 seeds), floor 60.
-const ORDERING_JOURNAL_TEETH_FLOOR: u32 = 60;
+fn teeth_floor(flow: &Flow, class: FaultClass) -> u32 {
+    let Some((_, _, floor)) = TEETH_FLOORS
+        .iter()
+        .find(|(name, floor_class, _)| *name == flow.name && *floor_class == class)
+    else {
+        unreachable!("{} is not a class of {}", class.as_str(), flow.name)
+    };
+    *floor
+}
 
 /// Contract: the armed fault stays until the heal row clears it (`SimJournalStore::
 /// inject_fsync_failure` holds until `clear_fsync_failure`; a queued write failure holds until a

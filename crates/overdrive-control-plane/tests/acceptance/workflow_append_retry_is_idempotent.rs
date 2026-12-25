@@ -9,9 +9,6 @@
 //! `SimClock`. Oracles: stored journal entries, append and load attempts, the row, the live set.
 //! The unlanded `Terminal` retry is covered by `workflow_terminal_publication`.
 //!
-//! Pending form: a test that fails today is `#[should_panic(expected = ...)]` with its complete
-//! body; the substring is the assertion text that fails against HEAD.
-//!
 //! CONTRACT_SHAPE: bounded-change (declared universe: the instance's journal, the row for the
 //! correlation, the live claim for the correlation).
 
@@ -23,11 +20,12 @@ use std::time::Duration;
 
 use overdrive_testing::placement;
 
-use overdrive_core::workflow::RunRetryPolicy;
+use overdrive_core::traits::observation_store::{ObservationStore, ObservationWrite};
+use overdrive_core::workflow::{RunRetryPolicy, SignalKey, SignalValue};
 
 use super::workflow_publication_support::{
-    AppendFate, Flaky, Kind, LoadCall, LoadFate, Process, TwoSteps, boot, boot_decider,
-    is_completed, settle, world,
+    AppendFate, Flaky, Kind, LoadCall, LoadFate, Process, SignalAndStep, TwoSteps, boot,
+    boot_decider, is_completed, settle, world,
 };
 
 placement!(host_pure);
@@ -351,5 +349,56 @@ async fn the_reload_that_confirms_a_landed_terminal_is_itself_retried() {
         process.row(1).await.as_ref(),
         durable.first(),
         "the row equals the journaled Terminal"
+    );
+}
+
+/// Contract (ADR-0407, concurrent ctx ops of one instance): a body that waits for a signal while it
+/// runs a step (`join!`) has two appends in flight at once, one of them (`SignalSeen`) outside the
+/// command walk. When both fail retryably without landing, each is confirmed against its own
+/// attempt: every entry is durable exactly once, the cursor never advances over an entry that is not
+/// durable, and the body never sees a persistence error or a panic. Fault stimulus: the first
+/// `RunResult` append and the first `SignalSeen` append fail without landing, while both are in
+/// their retry wait. Oracle: stored entries by kind, the row, the body's own record of any `ctx`
+/// error.
+#[tokio::test]
+#[should_panic(expected = "every entry must be durable exactly once")]
+async fn concurrent_ctx_op_appends_that_fail_are_each_durable_exactly_once() {
+    let (journal, clock, probes) = world();
+    journal.script_appends(|call| match (call.kind, call.nth_of_kind) {
+        (Kind::RunResult | Kind::SignalSeen, 0) => AppendFate::FailsUnlanded,
+        _ => AppendFate::Lands,
+    });
+    let key = SignalKey::new("cert-ready").expect("signal key");
+    let (seen_by_body, awaited) = (probes.clone(), key.clone());
+    let process = boot(&journal, &clock, 0x5eed, move || SignalAndStep {
+        probes: seen_by_body.clone(),
+        key: awaited.clone(),
+    });
+    let id = Process::id(1);
+    process.start(1).await;
+    settle().await;
+    process
+        .obs
+        .write(ObservationWrite::Signal { key, value: SignalValue::new("ready") })
+        .await
+        .expect("write the signal");
+    let released = process.advance_until(Duration::from_secs(30), || !process.live(1)).await;
+
+    assert!(released, "the instance ends once both appends are confirmed");
+    assert!(!probes.saw_ctx_error.load(Ordering::SeqCst), "the body never saw a persistence error");
+    assert_eq!(
+        (
+            journal.stored_count(&id, Kind::RunResult).await,
+            journal.stored_count(&id, Kind::SignalSeen).await,
+        ),
+        (1, 1),
+        "every entry must be durable exactly once: the step record and the signal record"
+    );
+    let row = process.row(1).await.expect("published");
+    assert!(is_completed(&row), "the run completes: {row:?}");
+    assert_eq!(
+        journal.entries(&id).await.len(),
+        5,
+        "Started, the signal wait, the step record, the signal record and the Terminal"
     );
 }

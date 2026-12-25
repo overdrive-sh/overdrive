@@ -391,14 +391,9 @@ async fn a_disabled_gateway_boots_and_shuts_down_exactly_as_before() {
 // ---------------------------------------------------------------------------
 
 /// A graceful shutdown stops the workflow engine in its own stage, after the
-/// convergence stage completes and before the emit-drain stage begins, so no
-/// action the convergence loop emits can start a workflow task that has not
-/// seen the shutdown signal. The stage is emitted on every shutdown, whether
-/// or not any workflow instance is waiting.
-///
-/// Pending until the shutdown emits the `workflow_engine` stage: today the
-/// convergence stage completes and the emit-drain stage begins with nothing
-/// between them.
+/// convergence stage completes and before the emit-drain stage begins. The
+/// stage is emitted on every shutdown, whether or not any workflow instance
+/// is waiting.
 ///
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "cgroup-default")]
