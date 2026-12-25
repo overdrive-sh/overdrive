@@ -891,7 +891,8 @@ impl Ledger {
         self.supersede_unpromoted();
         let next = u32::try_from(self.ordinals.len() + 1).unwrap_or(u32::MAX);
         let ordinal = *self.ordinals.entry(generation).or_insert(next);
-        // Applying the same Route again is the same generation, promotable once more.
+        // The owner stages a candidate that is neither Staged nor Current, so a Route applied again
+        // after it was superseded is the same content-addressed generation and promotes once more.
         self.never_promotable.remove(&ordinal);
         self.paths.insert(ordinal, path.to_owned());
         self.latest = Some(ordinal);
@@ -2404,12 +2405,8 @@ impl<R: GatewayRows> GatewayWorld<R> {
         self.armed.upstream_arm = true;
     }
 
-    /// The `heal` row: the fault phase ends (the Route's own Service holds its address again),
-    /// and the status is read.
+    /// The `heal` row: the fault phase ends and the status is read.
     async fn end_fault_phase(&mut self, trace: &mut Trace) -> Result<(), Violation> {
-        if self.other_workload_since_legs.is_some() {
-            self.return_address(trace).await?;
-        }
         self.observe("heal", trace).await
     }
 
