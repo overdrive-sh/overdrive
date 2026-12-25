@@ -19,9 +19,7 @@
 //!    `SimObservationStore` and `SimClock`. The journal is read around the armed fault (see
 //!    `workflow_fault_support`), the row store and the live set are port reads.
 //!
-//! Pending form: a test that fails against the engine as it stands is
-//! `#[should_panic(expected = ...)]` with its complete body (RED-real); DELIVER removes the
-//! marker. Evidence tier: Tier 1, default lane, current-thread runtime.
+//! Evidence tier: Tier 1, default lane, current-thread runtime.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -168,6 +166,11 @@ async fn fail_the_first_step_record_then_heal(
         "the step's effect fires once; only its append is retried"
     );
     let armed = peek_entries(&run.journal, &run.id).await;
+    assert_eq!(
+        run_results(&armed),
+        0,
+        "no step record is durable while the append fails (no phantom half-written entry): {armed:?}"
+    );
     assert!(
         terminals(&armed).is_empty(),
         "no infrastructure terminal is journaled while the append fails: {armed:?}"
@@ -187,7 +190,7 @@ async fn fail_the_first_step_record_then_heal(
 /// the heal the two steps are recorded once each and the instance completes. Fault stimulus:
 /// `inject_fsync_failure` right after `start`, then `clear_fsync_failure`. Oracle: live set, row
 /// store, inbox, journal read around the fault. `CONTRACT_SHAPE`: bounded-change (the instance's
-/// journal, row and claim). RED-real.
+/// journal, row and claim).
 #[tokio::test]
 async fn a_failed_step_record_is_retried_in_place_and_the_body_does_not_advance() {
     let mut run = started_run(SimJournalStore::new()).await;

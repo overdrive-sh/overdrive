@@ -9,8 +9,7 @@
 //! record shows as a parked instance (live, no `ActionEmitted`, no `Terminal`) and the at-least-once
 //! duplicate appears when the process dies while the append is failing. The test models that death
 //! by dropping the engine (its tasks end), never by awaiting `join_all` under the fault. The
-//! journal is read around the armed fault (`workflow_fault_support::peek_entries`). RED-real until
-//! the engine retries in place.
+//! journal is read around the armed fault (`workflow_fault_support::peek_entries`).
 //!
 //! # Why this test exists
 //!
