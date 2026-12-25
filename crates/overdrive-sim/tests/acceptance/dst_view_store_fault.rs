@@ -23,8 +23,7 @@
 //! does not apply here: every row of this scenario is followed by a `bulk_load` read of every
 //! written target, so an extra row adds read events by design, and an arm landing in an open
 //! window closes it (re-applying the failed writes) before it re-opens it. The echo guard is the
-//! world with no write instead. A test marked pending states the semantic text of the assertion
-//! it fails on today.
+//! world with no write instead.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -35,7 +34,8 @@ use overdrive_testing::placement;
 use toml::Value;
 
 use super::dst_support::{
-    class_ops, only_result, op_of, planned_table, replay_table, rows, rows_mut, scenario, scratch,
+    bite_of, class_of, class_ops, only_result, op_of, planned_table, replay_table, rows, rows_mut,
+    scenario, scratch, spread, teeth_of,
 };
 
 placement!(host_pure);
@@ -44,18 +44,8 @@ const SCENARIO: &str = "write-through-ordering";
 const VIEW_WRITE_OP: &str = "view-write";
 const HEAL_OP: &str = "heal";
 
-/// Well-spread seeds, `count` of them, the first being 0.
-fn spread(count: u64) -> impl Iterator<Item = u64> {
-    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
-
 fn is_fault(row: &Value) -> bool {
     class_ops(FaultClass::ViewStoreFsyncFailure).contains(&op_of(row))
-}
-
-/// The class a `fault-` op belongs to.
-fn class_of(op: &str) -> Option<FaultClass> {
-    FaultClass::ALL.into_iter().find(|class| class_ops(*class).contains(&op))
 }
 
 /// Contract: the scenario's swarm is the one class its DESIGN row declares: every `fault-` row of
@@ -130,59 +120,25 @@ fn every_view_store_plan_holds_its_oracle_under_the_fsync_failure_and_after_heal
 }
 
 /// The floor of [`the_fsync_failure_changes_what_the_view_store_scenario_observes`], in percent of
-/// the seeds that plan the fault.
-///
-/// Every plan places a write inside each arm window, so the fault reaches the store on every
-/// seed. Measured share (seeds that differ of seeds that plan the class) 64/64 today, which also
-/// counts the schedule echo the no-write control below guards against; the floor is set near 60%
-/// of it so a legitimate change to where writes fall does not trip it, while a class acting on a
-/// few seeds in 64 cannot pass.
-const MIN_BITE_PERCENT: u32 = 60;
+/// the plans that hold the fault. Every plan places a write inside each arm window, so the fault
+/// reaches the store on every plan. Measured at 64 of 64 plans differing: the floor is set near
+/// 60% of it, so a legitimate change to where writes fall does not trip it while a class acting on
+/// a few plans in 64 cannot pass.
+const FSYNC_FAILURE_BITE_FLOOR: u32 = 60;
 
-/// Contract: the fault, when it acts, changes what the scenario observes: with the fault rows
-/// kept the run passes, and the semantic digest differs from the replay of the same plan with the
-/// fault rows removed. The digest rests on owner outcomes (the store's write results and the
-/// loaded views), so a changed digest means the fault reached the store; the no-write control
-/// below proves the digest does not move when the fault cannot act. Every seed is replayed (no
-/// early exit on the first that differs); at least [`MIN_BITE_PERCENT`] of them must differ.
-/// Oracle: verdict and semantic digest with and without the rows, over 64 seeds.
-/// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
+/// Contract: the fault, when it acts, changes what the scenario observes: the plan passes with it,
+/// and its semantic digest differs from the replay of the same plan without the fault rows, for at
+/// least [`FSYNC_FAILURE_BITE_FLOOR`] percent of the plans. Every plan is replayed (no early
+/// exit), and every plan holds the fault. The digest rests on owner outcomes (the store's write
+/// results and the loaded views), so a changed digest means the fault reached the store; the
+/// no-write control below proves the digest does not move when the fault cannot act. Oracle:
+/// verdict and semantic digest with and without the rows, over 64 seeds. `CONTRACT_SHAPE`:
+/// bounded-change (only the fault rows differ between the two replays).
 #[test]
 fn the_fsync_failure_changes_what_the_view_store_scenario_observes() {
-    let dir = scratch();
-    let mut planned = 0_u32;
-    let mut bit = 0_u32;
-    for seed in spread(64) {
-        let (path, mut table) = planned_table(dir.path(), seed, scenario(SCENARIO));
-        planned += 1;
-        let faulted = replay_table(&path, &table);
-        let faulted = only_result(&faulted);
-        assert_eq!(
-            faulted.status,
-            InvariantStatus::Pass,
-            "{SCENARIO}/{seed}: with the fsync failure armed the oracle must hold: {:?}",
-            faulted.cause
-        );
-        let with_fault = faulted.semantic_digest;
-        rows_mut(&mut table).retain(|row| !is_fault(row));
-        let calm = replay_table(&path, &table);
-        let calm = only_result(&calm);
-        assert_eq!(
-            calm.status,
-            InvariantStatus::Pass,
-            "{SCENARIO}/{seed}: the fault-free plan passes: {:?}",
-            calm.cause
-        );
-        if calm.semantic_digest != with_fault {
-            bit += 1;
-        }
-    }
-    assert!(
-        bit * 100 >= planned * MIN_BITE_PERCENT,
-        "{SCENARIO}: the fsync failure must change what the scenario observes for at least \
-         {MIN_BITE_PERCENT}% of seeds (the fault must reach the store); {bit} of {planned} \
-         planned seeds differed from their fault-free replay"
-    );
+    let bite = bite_of(SCENARIO, 64, &is_fault, false);
+    assert_eq!(bite.planned, 64, "{SCENARIO}: every plan holds a fault row");
+    bite.assert_at_least("view-store-fsync-failure", 64, FSYNC_FAILURE_BITE_FLOOR);
 }
 
 /// Contract: the trace records the store's outcomes, never the schedule's fault rows. In a world
@@ -220,32 +176,21 @@ fn a_fsync_failure_with_no_write_to_fail_changes_nothing_the_view_store_scenario
     assert_eq!(compared, 32);
 }
 
+/// The floor of [`removing_the_heal_row_leaves_the_failed_write_unapplied_under_the_fsync_failure`],
+/// in percent of the plans. The last arm window of a plan is open when the plan ends only when a
+/// write fell under it; measured at 32 of 32 plans failing, the floor is 60%.
+const HEAL_TEETH_FLOOR: u32 = 60;
+
 /// Contract: the fsync failure is persistent (the store fails every write until cleared), so only
 /// the heal row's clearing form lets the failed writes through: the plan passes with its heal row
 /// and fails liveness without it, because the last arm window is still open when the plan ends and
 /// its failed write was never re-applied. Fault stimulus: the plan's own fault rows. Oracle: the
-/// verdict with and without the heal row, over 32 seeds. `CONTRACT_SHAPE`: bounded-change (only the
-/// heal row differs between the two replays).
+/// verdict with and without the heal row, over 32 seeds; every plan must pass with its heal row
+/// and at least [`HEAL_TEETH_FLOOR`] percent must fail without it. `CONTRACT_SHAPE`:
+/// bounded-change (only the heal row differs between the two replays).
 #[test]
 fn removing_the_heal_row_leaves_the_failed_write_unapplied_under_the_fsync_failure() {
-    let dir = scratch();
-    let mut failed_without_heal = 0_u32;
-    for seed in spread(32) {
-        let (path, mut table) = planned_table(dir.path(), seed, scenario(SCENARIO));
-        let healed = replay_table(&path, &table);
-        assert_eq!(
-            only_result(&healed).status,
-            InvariantStatus::Pass,
-            "{SCENARIO}/{seed}: the heal row clears the fsync failure"
-        );
-        rows_mut(&mut table).retain(|row| op_of(row) != HEAL_OP);
-        if only_result(&replay_table(&path, &table)).status == InvariantStatus::Fail {
-            failed_without_heal += 1;
-        }
-    }
-    assert!(
-        failed_without_heal >= 1,
-        "{SCENARIO}: with the heal row removed a persistent fsync failure must fail liveness for \
-         some seed"
-    );
+    let teeth = teeth_of(SCENARIO, 32, &is_fault);
+    assert_eq!(teeth.planned, 32, "{SCENARIO}: every plan holds a fault row");
+    teeth.assert_at_least("view-store-fsync-failure", 32, HEAL_TEETH_FLOOR);
 }

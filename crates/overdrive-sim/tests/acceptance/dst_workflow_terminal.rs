@@ -19,6 +19,7 @@ use overdrive_testing::placement;
 
 use super::dst_support::{
     only_result, op_of, plan_and_replay, planned_table, replay_table, rows, scenario, scratch,
+    spread,
 };
 
 placement!(host_pure);
@@ -48,10 +49,6 @@ async fn first_failing_append_lands(journal_landing_seed: u64) -> bool {
 
 // ----- planner and replay through the harness --------------------------------------------------
 
-fn seeds(count: u64) -> impl Iterator<Item = u64> {
-    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
-
 /// Contract: the schedules a seed draws for the two workflow scenarios reach the failed-append
 /// then restart path: over 256 seeds some plan holds a `fault-journal-fsync-failure` row followed
 /// by a `restart-engine` row, `restart-engine` carries no `fault-` prefix, and the `heal` row is
@@ -62,7 +59,7 @@ fn the_workflow_scenarios_plan_a_restart_after_a_journal_fault_in_some_seeds() {
     let dir = scratch();
     for name in WORKFLOW_SCENARIOS {
         let mut reached = false;
-        for seed in seeds(256) {
+        for seed in spread(256) {
             let (_, table) = planned_table(dir.path(), seed, scenario(name));
             let ops: Vec<&str> = rows(&table).iter().map(op_of).collect();
             assert_eq!(ops.last(), Some(&HEAL_OP), "{name}/{seed}: the heal row is last");
@@ -88,7 +85,7 @@ fn the_planned_landing_seeds_of_a_sweep_exercise_both_outcomes_of_a_failing_appe
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
     for name in WORKFLOW_SCENARIOS {
         let mut outcomes = std::collections::BTreeSet::new();
-        for seed in seeds(64) {
+        for seed in spread(64) {
             let (_, table) = planned_table(dir.path(), seed, scenario(name));
             let landing: u64 = table["draws"]["journal_landing_seed"]
                 .as_str()
@@ -115,7 +112,7 @@ fn a_planned_failed_append_then_restart_schedule_replays_with_a_stable_terminal(
     let dir = scratch();
     for name in WORKFLOW_SCENARIOS {
         let mut replayed = 0;
-        for seed in seeds(256) {
+        for seed in spread(256) {
             let (_, table) = planned_table(dir.path(), seed, scenario(name));
             let ops: Vec<&str> = rows(&table).iter().map(op_of).collect();
             let Some(fault) = ops.iter().position(|op| *op == JOURNAL_FAULT_OP) else { continue };
@@ -168,7 +165,7 @@ fn the_landing_draw_changes_what_a_failed_append_then_restart_schedule_observes(
     };
     for name in WORKFLOW_SCENARIOS {
         let mut differed = false;
-        for seed in seeds(256) {
+        for seed in spread(256) {
             let (path, table) = planned_table(dir.path(), seed, scenario(name));
             let ops: Vec<&str> = rows(&table).iter().map(op_of).collect();
             let Some(fault) = ops.iter().position(|op| *op == JOURNAL_FAULT_OP) else { continue };

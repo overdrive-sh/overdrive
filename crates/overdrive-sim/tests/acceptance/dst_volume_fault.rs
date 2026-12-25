@@ -21,12 +21,11 @@
 //! * the held claim of #46 is persistent: without its drain row and the heal row the successor
 //!   never attaches.
 //!
-//! The criterion tests for the recording double's claim release and for the safety bounds under
-//! the create failure live in `volume_launch_invariants.rs`. The no-echo control does not apply to
-//! #46: its plan is the structural sequence launch, kill, successor, drain, and removing any of its
-//! launches fails its liveness, so there is no world with nothing for an arm to consume; its echo
-//! guard is the control on #44 and #45, which share the world's row application. A test marked
-//! pending states the semantic text of the assertion it fails on today.
+//! The tests of the recording double's claim release and of the safety bounds under the create
+//! failure live in `volume_launch_invariants.rs`. The no-echo control does not apply to #46: its
+//! plan is the structural sequence launch, kill, successor, drain, and removing any of its launches
+//! fails its liveness, so there is no world with nothing for an arm to consume; its echo guard is
+//! the control on #44 and #45, which share the world's row application.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -34,10 +33,10 @@ use std::collections::BTreeSet;
 
 use overdrive_sim::{FaultClass, InvariantStatus};
 use overdrive_testing::placement;
-use toml::Value;
 
 use super::dst_support::{
-    class_ops, only_result, op_of, planned_table, replay_table, rows, rows_mut, scenario, scratch,
+    bite_of, class_of, is_class_row, only_result, op_of, planned_table, replay_table, rows,
+    rows_mut, scenario, scratch, spread,
 };
 
 placement!(host_pure);
@@ -57,20 +56,6 @@ const HEAL_OP: &str = "heal";
 const MIXED_WORKLOAD: [&str; 4] =
     ["launch", "attack-concurrent-launch", "restart-control-plane", HEAL_OP];
 const NO_DRAIN_WORKLOAD: [&str; 2] = ["launch", HEAL_OP];
-
-/// Well-spread seeds, `count` of them, the first being 0.
-fn spread(count: u64) -> impl Iterator<Item = u64> {
-    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
-
-/// The class a `fault-` op belongs to.
-fn class_of(op: &str) -> Option<FaultClass> {
-    FaultClass::ALL.into_iter().find(|class| class_ops(*class).contains(&op))
-}
-
-fn is_class(row: &Value, class: FaultClass) -> bool {
-    class_of(op_of(row)) == Some(class)
-}
 
 /// Contract: the scenarios' swarm is drawn from the classes their DESIGN rows declare (`vmm-fault`
 /// and `volume-backing-fault`): every `fault-` row of every plan is a row of one of the two, every
@@ -194,96 +179,55 @@ fn every_volume_plan_holds_its_oracle_under_the_vmm_and_volume_faults() {
     }
 }
 
-/// The floor of the bite tests, in percent of the plans that hold the rows under test. The
-/// class-level share measured 100% today for every set of #44 and #45 (a launch follows or a
-/// process exists for each row to act on, and the legacy events also record the rows); the floor
-/// is set well below it so a legitimate change to where rows fall does not trip it. The create
-/// failure is not planned today, so its floor is unmeasured and is re-pinned from the measured
-/// share after the planner lands.
-const MIN_BITE_PERCENT: u32 = 60;
-
-/// Replay every plan of `name` over 64 seeds that holds a row matching `under_test`, with and
-/// without those rows, and return `(plans that hold one, plans whose semantic digest differs)`.
-/// Both replays must pass.
-fn bite_of(name: &str, under_test: fn(&Value) -> bool) -> (u32, u32) {
-    let dir = scratch();
-    let (mut planned, mut bit) = (0_u32, 0_u32);
-    for seed in spread(64) {
-        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
-        if !rows(&table).iter().any(under_test) {
-            continue;
-        }
-        planned += 1;
-        let faulted = replay_table(&path, &table);
-        let faulted = only_result(&faulted);
-        assert_eq!(
-            faulted.status,
-            InvariantStatus::Pass,
-            "{name}/{seed}: with the faults armed the oracle must hold: {:?}",
-            faulted.cause
-        );
-        let with_rows = faulted.semantic_digest;
-        rows_mut(&mut table).retain(|row| !under_test(row));
-        let calm = replay_table(&path, &table);
-        let calm = only_result(&calm);
-        assert_eq!(
-            calm.status,
-            InvariantStatus::Pass,
-            "{name}/{seed}: the plan without the rows passes: {:?}",
-            calm.cause
-        );
-        bit += u32::from(calm.semantic_digest != with_rows);
-    }
-    (planned, bit)
-}
+/// The floors of the bite tests, in percent of the plans that hold the rows under test, from the
+/// share measured over 64 seeds (plans that differ of plans that hold the rows) at about 60% of it,
+/// so a legitimate change to where rows fall does not trip a floor while rows acting on a few
+/// plans cannot pass:
+///
+/// * `fault-vmm-create-failure`: #44 34/37, floor 54; #45 37/42, floor 52; #46 50/50, floor 60;
+/// * `vmm-fault` class: #44 43/43, floor 60; #45 44/47, floor 55;
+/// * `volume-backing-fault` class: #44 47/47, floor 60; #45 49/49, floor 60.
+const CREATE_FAILURE_BITE_FLOORS: [(&str, u32); 3] =
+    [(SINGLE_WRITER, 54), (DATA_SURVIVES, 52), (NO_DRAIN, 60)];
+const CLASS_BITE_FLOORS: [(&str, FaultClass, u32); 4] = [
+    (SINGLE_WRITER, FaultClass::VmmFault, 60),
+    (SINGLE_WRITER, FaultClass::VolumeBackingFault, 60),
+    (DATA_SURVIVES, FaultClass::VmmFault, 55),
+    (DATA_SURVIVES, FaultClass::VolumeBackingFault, 60),
+];
 
 /// Contract: the one-shot create failure, when planned, changes what the scenario observes: the
 /// plan passes with it, and its semantic digest differs from the replay of the same plan without
-/// the row (the refused `create` and the start that returns), for at least [`MIN_BITE_PERCENT`] of
-/// the plans that hold one. Every plan is replayed (no early exit). Oracle: verdict and semantic
-/// digest with and without the row, over 64 seeds per scenario; at least 4 plans per scenario.
-/// `CONTRACT_SHAPE`: bounded-change (only the create-failure rows differ between the two replays).
+/// the row (the refused `create` and the start that returns), for at least the scenario's floor
+/// of the plans that hold one. Every plan is replayed (no early exit). Oracle: verdict and
+/// semantic digest with and without the row, over 64 seeds per scenario; at least 4 plans per
+/// scenario. `CONTRACT_SHAPE`: bounded-change (only the create-failure rows differ between the two
+/// replays).
 #[test]
 fn the_create_failure_changes_what_the_volume_scenarios_observe() {
-    for name in [SINGLE_WRITER, DATA_SURVIVES, NO_DRAIN] {
-        let (planned, bit) = bite_of(name, |row| op_of(row) == CREATE_FAILURE_OP);
-        assert!(planned >= 4, "{name}: some 4 of 64 seeds must plan {CREATE_FAILURE_OP}");
-        assert!(
-            bit * 100 >= planned * MIN_BITE_PERCENT,
-            "{name}: the create failure must change what the scenario observes for at least \
-             {MIN_BITE_PERCENT}% of plans that hold one; {bit} of {planned} differed from their \
-             failure-free replay"
+    for (name, floor) in CREATE_FAILURE_BITE_FLOORS {
+        bite_of(name, 64, &|row| op_of(row) == CREATE_FAILURE_OP, false).assert_at_least(
+            &format!("{name}: {CREATE_FAILURE_OP}"),
+            4,
+            floor,
         );
     }
 }
 
 /// Contract: each declared class acts on the owner in the two mixed scenarios: removing every
 /// `vmm-fault` row, or every `volume-backing-fault` row, of a plan that holds one changes the
-/// semantic digest for at least [`MIN_BITE_PERCENT`] of such plans, and both replays pass. #46 is
-/// not part of the class-level removal: its kill and drain rows are the structure its liveness
-/// needs (removing the kill fails the scenario). Oracle: verdict and semantic digest over 64 seeds
-/// per scenario and class. `CONTRACT_SHAPE`: bounded-change.
+/// semantic digest for at least the scenario and class's floor of such plans, and both replays
+/// pass. #46 is not part of the class-level removal: its kill and drain rows are the structure
+/// its liveness needs (removing the kill fails the scenario). Oracle: verdict and semantic digest
+/// over 64 seeds per scenario and class; at least 4 plans each. `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn each_declared_class_changes_what_the_mixed_volume_scenarios_observe() {
-    for name in [SINGLE_WRITER, DATA_SURVIVES] {
-        for (class, under_test) in [
-            (
-                FaultClass::VmmFault,
-                (|row: &Value| is_class(row, FaultClass::VmmFault)) as fn(&Value) -> bool,
-            ),
-            (FaultClass::VolumeBackingFault, |row: &Value| {
-                is_class(row, FaultClass::VolumeBackingFault)
-            }),
-        ] {
-            let (planned, bit) = bite_of(name, under_test);
-            assert!(planned >= 4, "{name}: some 4 of 64 seeds must plan {}", class.as_str());
-            assert!(
-                bit * 100 >= planned * MIN_BITE_PERCENT,
-                "{name}: {} must change what the scenario observes for at least \
-                 {MIN_BITE_PERCENT}% of plans that hold it; {bit} of {planned} differed",
-                class.as_str()
-            );
-        }
+    for (name, class, floor) in CLASS_BITE_FLOORS {
+        bite_of(name, 64, &|row| is_class_row(row, class), false).assert_at_least(
+            &format!("{name}: {}", class.as_str()),
+            4,
+            floor,
+        );
     }
 }
 

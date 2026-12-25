@@ -5,12 +5,14 @@
 //! `ScheduleFile::{read, write}`) and the pinned file format
 //! (`docs/feature/dst-seed-exploration/feature-delta.md` § "Schedule file").
 
-#![allow(dead_code, clippy::expect_used, clippy::unwrap_used)]
+#![allow(dead_code, clippy::expect_used, clippy::unwrap_used, clippy::print_stderr)]
 
 use std::path::{Path, PathBuf};
 
-use overdrive_sim::{FaultClass, Harness, Invariant, RootSeed, RunReport, ScheduleFile};
-use toml::Table;
+use overdrive_sim::{
+    FaultClass, Harness, Invariant, InvariantStatus, RootSeed, RunReport, ScheduleFile,
+};
+use toml::{Table, Value};
 
 /// The canonical names of the catalogue's scenarios (`Invariant::ALL`).
 pub fn timeline_scenarios() -> Vec<&'static str> {
@@ -141,4 +143,171 @@ pub const fn class_ops(class: FaultClass) -> &'static [&'static str] {
             "fault-gateway-upstream-arm-failure",
         ],
     }
+}
+
+/// The class a `fault-` op belongs to.
+pub fn class_of(op: &str) -> Option<FaultClass> {
+    FaultClass::ALL.into_iter().find(|class| class_ops(*class).contains(&op))
+}
+
+/// Whether `row` is a row of `class`.
+pub fn is_class_row(row: &Value, class: FaultClass) -> bool {
+    class_ops(class).contains(&op_of(row))
+}
+
+/// Well-spread seeds, `count` of them, the first being 0.
+pub fn spread(count: u64) -> impl Iterator<Item = u64> {
+    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
+}
+
+/// How often a set of rows changed what a scenario observed: over the plans that hold one of the
+/// rows, the plans whose semantic digest differs from the replay of the same plan without them.
+#[derive(Debug, Clone, Copy)]
+pub struct Bite {
+    pub planned: u32,
+    pub bit: u32,
+}
+
+impl Bite {
+    /// The share of planned plans that differed, in percent, rounded down.
+    pub const fn percent(self) -> u32 {
+        match (self.bit * 100).checked_div(self.planned) {
+            Some(percent) => percent,
+            None => 0,
+        }
+    }
+
+    /// Assert at least `min_planned` plans held the rows and at least `floor_percent` of them
+    /// differed; print the measured share, so a floor is re-pinned from a run, not a guess.
+    pub fn assert_at_least(self, label: &str, min_planned: u32, floor_percent: u32) {
+        eprintln!(
+            "bite {label}: {} of {} plans differ ({}%), floor {floor_percent}%",
+            self.bit,
+            self.planned,
+            self.percent()
+        );
+        assert!(
+            self.planned >= min_planned,
+            "{label}: some {min_planned} plans must hold the rows under test; {} did",
+            self.planned
+        );
+        assert!(
+            self.bit * 100 >= self.planned * floor_percent,
+            "{label}: the rows must change what the scenario observes for at least \
+             {floor_percent}% of the plans that hold them; {} of {} differed from their \
+             replay without the rows",
+            self.bit,
+            self.planned
+        );
+    }
+}
+
+/// Replay every plan of `name` over `seeds` seeds that holds a row `under_test` accepts, with and
+/// without those rows, and count the plans whose semantic digest differs. Both replays must pass.
+/// `alone` keeps only the rows under test among the plan's fault rows in the replay that holds
+/// them, so a co-planned fault of another class is not the reason the digest moves.
+pub fn bite_of(name: &str, seeds: u64, under_test: &dyn Fn(&Value) -> bool, alone: bool) -> Bite {
+    let dir = scratch();
+    let mut bite = Bite { planned: 0, bit: 0 };
+    for seed in spread(seeds) {
+        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
+        if !rows(&table).iter().any(under_test) {
+            continue;
+        }
+        bite.planned += 1;
+        if alone {
+            rows_mut(&mut table).retain(|row| !op_of(row).starts_with("fault-") || under_test(row));
+        }
+        let faulted = replay_table(&path, &table);
+        let faulted = only_result(&faulted);
+        assert_eq!(
+            faulted.status,
+            InvariantStatus::Pass,
+            "{name}/{seed}: with the rows under test the oracle must hold: {:?}",
+            faulted.cause
+        );
+        let with_rows = faulted.semantic_digest;
+        rows_mut(&mut table).retain(|row| !under_test(row));
+        let calm = replay_table(&path, &table);
+        let calm = only_result(&calm);
+        assert_eq!(
+            calm.status,
+            InvariantStatus::Pass,
+            "{name}/{seed}: the plan without the rows passes: {:?}",
+            calm.cause
+        );
+        bite.bit += u32::from(calm.semantic_digest != with_rows);
+    }
+    bite
+}
+
+/// How often removing the heal row failed liveness, over the plans that hold a row under test.
+#[derive(Debug, Clone, Copy)]
+pub struct Teeth {
+    pub planned: u32,
+    pub failed_without_heal: u32,
+}
+
+impl Teeth {
+    pub const fn percent(self) -> u32 {
+        match (self.failed_without_heal * 100).checked_div(self.planned) {
+            Some(percent) => percent,
+            None => 0,
+        }
+    }
+
+    pub fn assert_at_least(self, label: &str, min_planned: u32, floor_percent: u32) {
+        eprintln!(
+            "teeth {label}: {} of {} plans fail without the heal row ({}%), floor {floor_percent}%",
+            self.failed_without_heal,
+            self.planned,
+            self.percent()
+        );
+        assert!(
+            self.planned >= min_planned,
+            "{label}: some {min_planned} plans must hold the rows under test; {} did",
+            self.planned
+        );
+        assert!(
+            self.failed_without_heal * 100 >= self.planned * floor_percent,
+            "{label}: removing the heal row must fail liveness for at least {floor_percent}% of \
+             the plans that hold the rows; {} of {} did",
+            self.failed_without_heal,
+            self.planned
+        );
+    }
+}
+
+/// Replay every plan of `name` over `seeds` seeds that holds a row `under_test` accepts, with only
+/// the fault rows under test kept: it must pass with its heal row, and the number that fail
+/// liveness without it is the teeth.
+pub fn teeth_of(name: &str, seeds: u64, under_test: &dyn Fn(&Value) -> bool) -> Teeth {
+    let dir = scratch();
+    let mut teeth = Teeth { planned: 0, failed_without_heal: 0 };
+    for seed in spread(seeds) {
+        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
+        if !rows(&table).iter().any(under_test) {
+            continue;
+        }
+        teeth.planned += 1;
+        rows_mut(&mut table).retain(|row| !op_of(row).starts_with("fault-") || under_test(row));
+        let healed = replay_table(&path, &table);
+        assert_eq!(
+            only_result(&healed).status,
+            InvariantStatus::Pass,
+            "{name}/{seed}: the heal row clears the rows under test"
+        );
+        rows_mut(&mut table).retain(|row| op_of(row) != "heal");
+        teeth.failed_without_heal +=
+            u32::from(only_result(&replay_table(&path, &table)).status == InvariantStatus::Fail);
+    }
+    teeth
+}
+
+/// A field-free row of `op` at `at_ms`.
+pub fn bare_row(op: &str, at_ms: i64) -> Value {
+    let mut row = Table::new();
+    row.insert("op".to_owned(), Value::String(op.to_owned()));
+    row.insert("at_ms".to_owned(), Value::Integer(at_ms));
+    Value::Table(row)
 }

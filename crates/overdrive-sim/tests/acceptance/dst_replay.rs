@@ -20,16 +20,12 @@ use overdrive_testing::placement;
 use proptest::prelude::*;
 
 use super::dst_support::{
-    CLUSTER_SCENARIO, SPEC_SCENARIOS, at_ms_of, only_result, op_of, plan_and_replay, planned_table,
-    replay_table, rows, rows_mut, scenario, scratch, timeline_scenarios,
+    CLUSTER_SCENARIO, SPEC_SCENARIOS, at_ms_of, bite_of, only_result, op_of, plan_and_replay,
+    planned_table, replay_table, rows, rows_mut, scenario, scratch, spread, teeth_of,
+    timeline_scenarios,
 };
 
 placement!(host_pure);
-
-/// Fixed, well-spread seeds.
-fn seeds() -> impl Iterator<Item = u64> {
-    (0..32_u64).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
 
 // ---------------------------------------------------------------------------
 // Determinism and trace shape (ADR-0390, ADR-0396)
@@ -49,7 +45,7 @@ const EMPTY_TRACE_DIGEST: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b93
 fn every_scenario_replays_green_and_deterministically_with_a_seed_shaped_trace() {
     let dir = scratch();
     for name in timeline_scenarios() {
-        for seed in seeds().take(8) {
+        for seed in spread(8) {
             let planned = Harness::plan(RootSeed::new(seed), scenario(name));
             let path = dir.path().join("planned.toml");
             planned.write(&path).expect("the plan writes");
@@ -95,128 +91,82 @@ const GOSSIP_LOSS_OP: &str = "fault-gossip-loss";
 const GOSSIP_REORDER_OP: &str = "fault-gossip-reorder";
 const WALL_CLOCK_STEP_BACK_OP: &str = "fault-wall-clock-step-back";
 
-fn is_partition_row(row: &toml::Value) -> bool {
-    op_of(row) == GOSSIP_PARTITION_OP
-}
+const GOSSIP_STALL_OP: &str = "fault-gossip-stall";
+
+/// The floors of the heal-row teeth tests, in percent of the plans that hold the class's rows: the
+/// share whose replay fails liveness without the heal row, with only that class's fault rows kept
+/// so a co-planned fault is not the reason it fails. About 60% of the share measured over 64 seeds
+/// (plans that fail of plans that hold the class): partition 22 of 41, loss 17 of 40, stall 29 of
+/// 48. A plan whose fault holds back nothing stays converged without the heal row,
+/// so the share is below 100%.
+const PARTITION_TEETH_FLOOR: u32 = 32;
+const LOSS_TEETH_FLOOR: u32 = 25;
+const STALL_TEETH_FLOOR: u32 = 36;
 
 /// Contract: the heal row clears every fault, so liveness holds after it; with the heal row
 /// removed from a schedule that holds a persistent partition, the liveness check fails (the check
-/// has teeth). A partition between two peers holds back only the writes those two peers make, so
-/// a plan whose partition cuts no traffic stays converged without the heal row: the check is that
-/// the heal row is load-bearing for some seed, and that every healed plan passes. Fault stimulus:
-/// a gossip partition. Oracle: the scenario verdict with and without the heal row. Seeds are
-/// scanned until one plans a partition whose unhealed replay fails. `CONTRACT_SHAPE`:
-/// bounded-change.
+/// has teeth). A partition between two peers holds back only the writes those two peers make, so a
+/// plan whose partition cuts no traffic stays converged without the heal row: every healed plan
+/// must pass, and the heal row must be load-bearing for at least [`PARTITION_TEETH_FLOOR`] percent
+/// of the plans that hold a partition. Fault stimulus: a gossip partition, the plan's other fault
+/// rows removed. Oracle: the scenario verdict with and without the heal row, over 64 seeds.
+/// `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn removing_the_heal_row_from_a_persistent_partition_fails_the_liveness_check() {
-    let dir = scratch();
-    let invariant = scenario(CLUSTER_SCENARIO);
-    let mut tried = 0;
-    let mut has_teeth = false;
-    for seed in seeds().take(32) {
-        let (path, mut table) = planned_table(dir.path(), seed, invariant);
-        if !rows(&table).iter().any(is_partition_row) {
-            continue;
-        }
-        tried += 1;
-        let with_heal = replay_table(&path, &table);
-        assert_eq!(only_result(&with_heal).status, InvariantStatus::Pass, "seed {seed}: healed");
-
-        rows_mut(&mut table).retain(|row| op_of(row) != "heal");
-        let without_heal = replay_table(&path, &table);
-        if only_result(&without_heal).status == InvariantStatus::Fail {
-            has_teeth = true;
-            break;
-        }
-    }
-    assert!(tried > 0, "over 32 seeds the cluster scenario must plan a gossip partition");
-    assert!(
-        has_teeth,
-        "with the heal row removed a persistent partition must fail liveness for some seed"
+    teeth_of(CLUSTER_SCENARIO, 64, &|row| op_of(row) == GOSSIP_PARTITION_OP).assert_at_least(
+        "gossip-partition",
+        4,
+        PARTITION_TEETH_FLOOR,
     );
 }
 
-const GOSSIP_STALL_OP: &str = "fault-gossip-stall";
-
 /// Contract: the heal row also clears the two other persistent gossip faults, withheld deliveries
 /// (`gossip-loss`) and a stalled node (`gossip-stall`): with that one class's rows kept and every
-/// other fault row removed, the plan passes with its heal row and, for some seed, fails liveness
-/// without it. Isolating the class keeps a co-planned partition from being the reason the
-/// unhealed replay fails. Fault stimulus: the class's own rows. Oracle: the scenario verdict with
-/// and without the heal row. `CONTRACT_SHAPE`: bounded-change.
+/// other fault row removed, the plan passes with its heal row and, for at least the class's floor
+/// of the plans that hold it, fails liveness without it. Isolating the class keeps a co-planned
+/// partition from being the reason the unhealed replay fails. Fault stimulus: the class's own
+/// rows. Oracle: the scenario verdict with and without the heal row, over 64 seeds.
+/// `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn the_heal_row_also_clears_withheld_deliveries_and_stalled_nodes() {
-    let dir = scratch();
-    let invariant = scenario(CLUSTER_SCENARIO);
-    for (class, class_op) in [("loss", GOSSIP_LOSS_OP), ("stall", GOSSIP_STALL_OP)] {
-        let mut planned = 0;
-        let mut has_teeth = false;
-        for index in 0..64_u64 {
-            let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index);
-            let (path, mut table) = planned_table(dir.path(), seed, invariant);
-            if !rows(&table).iter().any(|row| op_of(row) == class_op) {
-                continue;
-            }
-            planned += 1;
-            rows_mut(&mut table)
-                .retain(|row| !op_of(row).starts_with("fault-") || op_of(row) == class_op);
-            let with_heal = replay_table(&path, &table);
-            assert_eq!(
-                only_result(&with_heal).status,
-                InvariantStatus::Pass,
-                "seed {seed}: the heal row clears gossip-{class}"
-            );
-
-            rows_mut(&mut table).retain(|row| op_of(row) != "heal");
-            let without_heal = replay_table(&path, &table);
-            if only_result(&without_heal).status == InvariantStatus::Fail {
-                has_teeth = true;
-                break;
-            }
-        }
-        assert!(planned > 0, "over 64 seeds the cluster scenario must plan gossip-{class}");
-        assert!(
-            has_teeth,
-            "with the heal row removed gossip-{class} must fail liveness for some seed"
+    for (class, class_op, floor) in
+        [("loss", GOSSIP_LOSS_OP, LOSS_TEETH_FLOOR), ("stall", GOSSIP_STALL_OP, STALL_TEETH_FLOOR)]
+    {
+        teeth_of(CLUSTER_SCENARIO, 64, &|row| op_of(row) == class_op).assert_at_least(
+            &format!("gossip-{class}"),
+            4,
+            floor,
         );
     }
 }
 
-/// Contract: the gossip faults bite. Removing a `gossip-loss` row from a schedule changes what
-/// the cluster scenario observes (its semantic digest), and so does removing a `gossip-reorder`
-/// row; a planner that places loss or reorder rows with nothing pending fails this. The semantic
-/// digest rests on what the peers observed (scenario events carry observed outcomes, never an
-/// echo of the schedule's rows), so a changed digest means the fault acted on a delivery. Oracle:
-/// the semantic digest with and without the fault row, over 32 seeds, per class; the companion
-/// test below proves the oracle does not move when the fault has nothing to act on.
-/// `CONTRACT_SHAPE`: bounded-change.
+/// The floors of the loss and reorder bite test, in percent of the plans that hold the class: the
+/// share whose semantic digest differs from the replay of the same plan without the class's rows.
+/// About 60% of the share measured over 256 seeds (plans that differ of plans that hold the class):
+/// loss 92 of 158, reorder 43 of 57. A planner that places rows with nothing pending on their
+/// link lowers the share.
+const LOSS_BITE_FLOOR: u32 = 34;
+const REORDER_BITE_FLOOR: u32 = 45;
+
+/// Contract: the gossip faults bite. Removing the `gossip-loss` rows from a schedule changes what
+/// the cluster scenario observes (its semantic digest), and so does removing the `gossip-reorder`
+/// rows, for at least the class's floor of the plans that hold them; a planner that places loss or
+/// reorder rows with nothing pending fails this. Every plan is replayed (no early exit). The
+/// semantic digest rests on what the peers observed (scenario events carry observed outcomes,
+/// never an echo of the schedule's rows), so a changed digest means the fault acted on a delivery.
+/// Oracle: the verdict and the semantic digest with and without the class's rows, over 256 seeds,
+/// per class; the companion test below proves the oracle does not move when the fault has nothing
+/// to act on. `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn the_gossip_loss_and_reorder_faults_change_what_the_cluster_scenario_observes() {
-    let dir = scratch();
-    let invariant = scenario(CLUSTER_SCENARIO);
-    for (class, class_op) in [("loss", GOSSIP_LOSS_OP), ("reorder", GOSSIP_REORDER_OP)] {
-        let mut bit = false;
-        let mut planned = 0;
-        for seed in seeds() {
-            let (path, mut table) = planned_table(dir.path(), seed, invariant);
-            let is_class = |row: &toml::Value| op_of(row) == class_op;
-            if !rows(&table).iter().any(is_class) {
-                continue;
-            }
-            planned += 1;
-            let with_fault = replay_table(&path, &table).invariants[0].semantic_digest;
-            rows_mut(&mut table).retain(|row| !is_class(row));
-            let without_fault = replay_table(&path, &table).invariants[0].semantic_digest;
-            bit |= with_fault != without_fault;
-            if bit {
-                break;
-            }
-        }
-        assert!(planned > 0, "over 32 seeds the cluster scenario must plan gossip-{class}");
-        assert!(
-            bit,
-            "gossip-{class} must change the observed trace for at least one seed (the fault must \
-             act on a pending delivery)"
+    for (class, class_op, floor) in [
+        ("loss", GOSSIP_LOSS_OP, LOSS_BITE_FLOOR),
+        ("reorder", GOSSIP_REORDER_OP, REORDER_BITE_FLOOR),
+    ] {
+        bite_of(CLUSTER_SCENARIO, 256, &|row| op_of(row) == class_op, false).assert_at_least(
+            &format!("gossip-{class}"),
+            1,
+            floor,
         );
     }
 }
@@ -236,7 +186,7 @@ fn a_gossip_fault_with_nothing_pending_does_not_change_what_the_cluster_scenario
         [("loss", GOSSIP_LOSS_OP, "messages"), ("reorder", GOSSIP_REORDER_OP, "window")]
     {
         let mut compared = 0;
-        for seed in seeds() {
+        for seed in spread(32) {
             let (path, mut table) = planned_table(dir.path(), seed, invariant);
             let peers: BTreeSet<String> = rows(&table)
                 .iter()
@@ -274,8 +224,7 @@ fn a_gossip_fault_with_nothing_pending_does_not_change_what_the_cluster_scenario
 /// Contract: after a one-off wall-clock step back the scenario's liveness still holds (the jump is
 /// smaller than every wall-clock duration liveness depends on). Fault stimulus: a
 /// `fault-wall-clock-step-back` row. Oracle: the scenario verdict of schedules that hold one, for
-/// the four scenarios that declare the class (ruling 2026-12-09 dropped it from the workload-GC
-/// orphan scenario and the per-step retry scenario). `CONTRACT_SHAPE`: bounded-change.
+/// the four scenarios that declare the class. `CONTRACT_SHAPE`: bounded-change.
 #[test]
 fn liveness_holds_after_a_wall_clock_step_back() {
     let dir = scratch();
@@ -287,7 +236,7 @@ fn liveness_holds_after_a_wall_clock_step_back() {
     ];
     for name in declaring {
         let mut held = 0;
-        for seed in seeds() {
+        for seed in spread(32) {
             let (path, table) = planned_table(dir.path(), seed, scenario(name));
             if !rows(&table).iter().any(|row| op_of(row) == WALL_CLOCK_STEP_BACK_OP) {
                 continue;

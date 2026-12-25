@@ -26,10 +26,9 @@
 //! The `operation` and `error` fields of a `fault-gateway-connect-failure` row come from closed
 //! sets the feature-delta does not spell out; the tests below name an operation only by the
 //! lower-cased substring of its `ConnectOperation` variant (`probe`, `cleanup`, `live`) and never
-//! read an `error`'s value. A test marked pending states the semantic text of the assertion it
-//! fails on today.
+//! read an `error`'s value.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::print_stderr)]
 
 use std::collections::BTreeSet;
 
@@ -38,7 +37,8 @@ use overdrive_testing::placement;
 use toml::Value;
 
 use super::dst_support::{
-    class_ops, only_result, op_of, planned_table, replay_table, rows, rows_mut, scenario, scratch,
+    bite_of, class_of, only_result, op_of, planned_table, replay_table, rows, rows_mut, scenario,
+    scratch, spread,
 };
 
 placement!(host_pure);
@@ -64,19 +64,11 @@ const LIFECYCLE_WORKLOAD: [&str; 6] = [
 ];
 const SHUTDOWN_WORKLOAD: [&str; 4] = ["apply-route", "retain-connection", "begin-shutdown", "heal"];
 
-/// Well-spread seeds, `count` of them, the first being 0.
-fn spread(count: u64) -> impl Iterator<Item = u64> {
-    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
-
-/// The class a `fault-` op belongs to.
-fn class_of(op: &str) -> Option<FaultClass> {
-    FaultClass::ALL.into_iter().find(|class| class_ops(*class).contains(&op))
-}
-
 /// The one-shot forms of the class: each acts at most once and has no clearing row.
+const ONE_SHOT_FORMS: [&str; 3] = [CONNECT_FAILURE_OP, PUBLIC_ARM_OP, UPSTREAM_ARM_OP];
+
 fn is_one_shot(row: &Value) -> bool {
-    matches!(op_of(row), CONNECT_FAILURE_OP | PUBLIC_ARM_OP | UPSTREAM_ARM_OP)
+    ONE_SHOT_FORMS.contains(&op_of(row))
 }
 
 fn is_arm_failure(row: &Value) -> bool {
@@ -339,52 +331,44 @@ fn a_shutdown_under_a_cleanup_failure_returns_a_report_that_is_not_clean_and_sti
     assert!(moved >= 1, "a cleanup failure must change the shutdown report on some seed");
 }
 
-/// The floor of [`the_one_shot_gateway_failures_change_what_the_scenarios_observe`], in percent of
-/// the plans that hold a one-shot form. Not yet measured (no plan holds one today); the floor is
-/// the one the view-store class settled on, and is re-pinned from the measured share after the
-/// planner lands.
-const MIN_BITE_PERCENT: u32 = 60;
+/// The floor of each one-shot form in each scenario, in percent of the plans that hold the form: the
+/// share of those plans whose semantic digest differs from the replay of the same plan without the
+/// form's rows. Each floor is about 60% of the share measured over 64 seeds (plans that differ of
+/// plans that hold the form), so a legitimate change to where rows fall does not trip it while a
+/// form acting on a few plans cannot pass; each form is judged apart so a strong form cannot hide
+/// a dead one. Measured shares (plans that differ of plans that hold the form, over 128 seeds), then
+/// the floor:
+///
+/// * #42 connect failure 58/72: 48; public arm 35/37: 56; upstream arm 20/40: 30;
+/// * #43 connect failure 66/75: 52; public arm 32/34: 56; upstream arm 14/27: 30.
+const ONE_SHOT_BITE_FLOORS: [(&str, &str, u32); 6] = [
+    (LIFECYCLE, CONNECT_FAILURE_OP, 48),
+    (LIFECYCLE, PUBLIC_ARM_OP, 56),
+    (LIFECYCLE, UPSTREAM_ARM_OP, 30),
+    (SHUTDOWN, CONNECT_FAILURE_OP, 52),
+    (SHUTDOWN, PUBLIC_ARM_OP, 56),
+    (SHUTDOWN, UPSTREAM_ARM_OP, 30),
+];
 
-/// Contract: the one-shot forms, when planned, change what the scenario observes: the plan passes
-/// with them, and its semantic digest differs from the replay of the same plan with them removed,
-/// for at least [`MIN_BITE_PERCENT`] of the plans that hold one. Every plan is replayed (no early
-/// exit). Oracle: verdict and semantic digest with and without the one-shot rows, over 64 seeds
-/// per scenario, at least 8 plans in all. `CONTRACT_SHAPE`: bounded-change (only the one-shot rows
-/// differ between the two replays).
+/// The fewest plans of 128 seeds that must hold a form for its share to mean anything (the
+/// fewest measured is 27).
+const MIN_PLANS_PER_FORM: u32 = 20;
+
+/// Contract: each one-shot form, when planned, changes what its scenario observes: the plan passes
+/// with the form's rows, and its semantic digest differs from the replay of the same plan without
+/// them, for at least the floor of [`ONE_SHOT_BITE_FLOORS`] of the plans that hold the form. Every
+/// plan is replayed (no early exit). Oracle: verdict and semantic digest with and without the
+/// form's rows, over 128 seeds per scenario and form, at least [`MIN_PLANS_PER_FORM`] plans each. `CONTRACT_SHAPE`:
+/// bounded-change (only the form's rows differ between the two replays).
 #[test]
-fn the_one_shot_gateway_failures_change_what_the_scenarios_observe() {
-    let dir = scratch();
-    let (mut planned, mut bit) = (0_u32, 0_u32);
-    for name in [LIFECYCLE, SHUTDOWN] {
-        for seed in spread(64) {
-            let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
-            if !rows(&table).iter().any(is_one_shot) {
-                continue;
-            }
-            planned += 1;
-            let faulted = replay_table(&path, &table);
-            let faulted = only_result(&faulted);
-            assert_eq!(
-                faulted.status,
-                InvariantStatus::Pass,
-                "{name}/{seed}: with the one-shot failures armed the oracle must hold: {:?}",
-                faulted.cause
-            );
-            let with_failures = faulted.semantic_digest;
-            rows_mut(&mut table).retain(|row| !is_one_shot(row));
-            let calm = replay_table(&path, &table);
-            let calm = only_result(&calm);
-            assert_eq!(calm.status, InvariantStatus::Pass, "{name}/{seed}: {:?}", calm.cause);
-            bit += u32::from(calm.semantic_digest != with_failures);
-        }
+fn each_one_shot_gateway_failure_changes_what_its_scenario_observes() {
+    for (name, form, floor) in ONE_SHOT_BITE_FLOORS {
+        bite_of(name, 128, &|row| op_of(row) == form, false).assert_at_least(
+            &format!("{name}: {form}"),
+            MIN_PLANS_PER_FORM,
+            floor,
+        );
     }
-    assert!(planned >= 8, "some 8 plans of 128 seeds must hold a one-shot gateway failure");
-    assert!(
-        bit * 100 >= planned * MIN_BITE_PERCENT,
-        "the one-shot gateway failures must change what the scenarios observe for at least \
-         {MIN_BITE_PERCENT}% of plans that hold one; {bit} of {planned} differed from their \
-         failure-free replay"
-    );
 }
 
 /// Contract: the trace records the owner's outcomes, never the schedule's fault rows. A public or
@@ -429,35 +413,54 @@ fn an_arm_failure_with_no_connection_to_arm_changes_nothing_the_gateway_scenario
     assert!(compared >= 1, "some of 128 seeds must plan an arm failure");
 }
 
+/// The floor of [`the_heal_row_releases_the_hold_a_plan_leaves_open`], in percent of the plans
+/// that leave a hold open: the share whose replay without the heal row fails or observes something
+/// different. Measured 10 of 10 (every plan that leaves a hold open); the floor is 60%.
+const HEAL_RELEASE_FLOOR: u32 = 60;
+
 /// Contract: the hold is persistent (the Sim hold parks the probe until released), so a plan that
-/// leaves its last hold open depends on the release the heal row performs: replaying such a plan
-/// as written passes. Guard for DELIVER: the swarm's rows must keep every such plan passing. Oracle:
-/// the verdict of every plan that holds more holds than releases, over 64 seeds per scenario.
-/// `CONTRACT_SHAPE`: bounded-change.
+/// leaves its last hold open depends on the release the heal row performs: replayed as written it
+/// passes, and replayed without its heal row the run either fails or observes something different
+/// (the parked probe never completes), for at least [`HEAL_RELEASE_FLOOR`] percent of such plans.
+/// Oracle: the verdict and the semantic digest of every plan that holds more holds than releases,
+/// with and without the heal row, over 64 seeds per scenario. `CONTRACT_SHAPE`: bounded-change
+/// (only the heal row differs between the two replays).
 #[test]
-fn a_hold_left_open_is_released_by_the_heal_row_in_every_gateway_plan() {
+fn the_heal_row_releases_the_hold_a_plan_leaves_open() {
     let dir = scratch();
-    let mut open_plans = 0_u32;
+    let (mut open_plans, mut moved) = (0_u32, 0_u32);
     for name in [LIFECYCLE, SHUTDOWN] {
         for seed in spread(64) {
-            let (path, table) = planned_table(dir.path(), seed, scenario(name));
-            let count = |op: &str| rows(&table).iter().filter(|row| op_of(row) == op).count();
-            if count(CONNECT_HOLD_OP) <= count(CONNECT_RELEASE_OP) {
+            let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
+            let count = |table: &toml::Table, op: &str| {
+                rows(table).iter().filter(|row| op_of(row) == op).count()
+            };
+            if count(&table, CONNECT_HOLD_OP) <= count(&table, CONNECT_RELEASE_OP) {
                 continue;
             }
             open_plans += 1;
-            let report = replay_table(&path, &table);
-            let result = only_result(&report);
+            let healed = replay_table(&path, &table);
+            let healed = only_result(&healed);
             assert_eq!(
-                result.status,
+                healed.status,
                 InvariantStatus::Pass,
                 "{name}/{seed}: the heal row releases the hold left open: {:?}",
-                result.cause
+                healed.cause
+            );
+            let with_heal = healed.semantic_digest;
+            rows_mut(&mut table).retain(|row| op_of(row) != "heal");
+            let unhealed = replay_table(&path, &table);
+            let unhealed = only_result(&unhealed);
+            moved += u32::from(
+                unhealed.status == InvariantStatus::Fail || unhealed.semantic_digest != with_heal,
             );
         }
     }
+    eprintln!("teeth gateway hold: {moved} of {open_plans} plans differ without the heal row");
+    assert!(open_plans >= 4, "some 4 of 128 seeds must leave a hold open; {open_plans} did");
     assert!(
-        open_plans >= 1,
-        "some of 128 seeds must leave a hold open for the heal row to release"
+        moved * 100 >= open_plans * HEAL_RELEASE_FLOOR,
+        "the heal row's release must matter for at least {HEAL_RELEASE_FLOOR}% of the plans that \
+         leave a hold open; {moved} of {open_plans} differed without it"
     );
 }

@@ -13,7 +13,7 @@
 //!
 //! What the tests prove, per scenario:
 //!
-//! * the swarm draws exactly the classes the DESIGN table declares, the ruled drops absent;
+//! * the swarm draws exactly the classes the DESIGN table declares;
 //! * every planned run holds at least one fault row and passes (the owner's oracle holds on
 //!   every row and tick, and after the heal row);
 //! * every declared class that can change what an owner decides does change the semantic digest
@@ -26,8 +26,7 @@
 //! The wall-clock step back and the driver exit have no clearing form (a one-off jump, a
 //! self-clearing exit), so the arm-and-clear control does not apply to them. Their echo guard is a
 //! world with no owner to act on the fault (no workload, or the race already over), where the
-//! digest must not move; their bite and bound are judged beside it. A test marked pending states
-//! the semantic text of the assertion it fails on today.
+//! digest must not move; their bite and bound are judged beside it.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -39,8 +38,8 @@ use overdrive_testing::placement;
 use toml::{Table, Value};
 
 use super::dst_support::{
-    at_ms_of, class_ops, only_result, op_of, planned_table, replay_table, rows, rows_mut, scenario,
-    scratch,
+    at_ms_of, bare_row, bite_of, class_of, class_ops, is_class_row, only_result, op_of,
+    planned_table, replay_table, rows, rows_mut, scenario, scratch, spread, teeth_of,
 };
 
 placement!(host_pure);
@@ -100,36 +99,10 @@ const SVID: Scan = Scan {
 const VM_RECLAMATION: Scan =
     Scan { name: "vm-reclamation-converges", declared: &[FaultClass::VmHostFault] };
 
-/// Classes dropped from a scenario by ruling 2026-12-09, as `(scenario, class)`: asserted absent
-/// by name in the failure text so a reader sees the ruling, and absent in fact because the plan's
-/// classes must be a subset of the declared ones.
-const RULED_DROPS: [(&str, FaultClass); 6] = [
-    ("workload-gc-orphan-converges", FaultClass::DriverExit),
-    ("workload-gc-orphan-converges", FaultClass::ClockWallStepBack),
-    ("workload-gc-resubmit-creates-fresh", FaultClass::DriverExit),
-    ("exit-event-observable-outcome", FaultClass::DriverStartRejection),
-    ("terminal-contention-converges", FaultClass::DriverStartRejection),
-    ("vm-reclamation-converges", FaultClass::DriverExit),
-];
-
 const WALL_CLOCK_STEP_BACK_OP: &str = "fault-wall-clock-step-back";
-
-/// Well-spread seeds, `count` of them, the first being 0.
-fn spread(count: u64) -> impl Iterator<Item = u64> {
-    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
-
-/// The class a `fault-` op belongs to.
-fn class_of(op: &str) -> Option<FaultClass> {
-    FaultClass::ALL.into_iter().find(|class| class_ops(*class).contains(&op))
-}
 
 fn is_fault(row: &Value) -> bool {
     op_of(row).starts_with("fault-")
-}
-
-fn is_class_row(row: &Value, class: FaultClass) -> bool {
-    class_ops(class).contains(&op_of(row))
 }
 
 /// The classes a scenario's bite and control tests judge: every declared class except the
@@ -152,8 +125,7 @@ fn digest_of(path: &std::path::Path, table: &Table) -> overdrive_sim::TraceDiges
 // ---------------------------------------------------------------------------
 
 /// Contract: the scenario's swarm is a subset of the classes its DESIGN row declares (planner
-/// rules 1 and 2): every fault row of every plan belongs to a declared class (a class ruled out
-/// by the 2026-12-09 drops never appears), every declared class is planned by some seed, every
+/// rules 1 and 2): every fault row of every plan belongs to a declared class, every declared class is planned by some seed, every
 /// plan holds at least one fault row, and where the scenario declares more than one class the
 /// subset varies across seeds. Fault stimulus: the swarm. Oracle: the fault ops of the written
 /// files over 64 seeds, mapped to classes through the pinned op table. `CONTRACT_SHAPE`:
@@ -171,12 +143,10 @@ fn assert_plans_exactly_the_declared_classes(scan: &Scan) {
             let op = op_of(row);
             let class = class_of(op)
                 .unwrap_or_else(|| panic!("{name}/{seed}: {op} belongs to no fault class"));
-            let ruled_out = RULED_DROPS.iter().any(|(dropped, c)| *dropped == name && *c == class);
             assert!(
                 scan.declared.contains(&class),
-                "{name}/{seed}: {op} is class {}, which {name} does not declare{}",
-                class.as_str(),
-                if ruled_out { " (dropped by ruling 2026-12-09)" } else { "" }
+                "{name}/{seed}: {op} is class {}, which {name} does not declare",
+                class.as_str()
             );
             classes.insert(class.as_str());
         }
@@ -312,11 +282,6 @@ fn every_vm_reclamation_plan_holds_its_oracle_under_faults_and_after_heal() {
 // A fault acts: it changes what the owner is observed to do
 // ---------------------------------------------------------------------------
 
-/// Retain the plan's non-fault rows and the rows `keep` accepts; every other fault row goes.
-fn isolate(table: &mut Table, keep: impl Fn(&Value) -> bool) {
-    rows_mut(table).retain(|row| !is_fault(row) || keep(row));
-}
-
 /// Contract: a fault row, when it acts, changes what the scenario observes: with only the fault
 /// rows of `ops` kept, the run passes, and the semantic digest differs from the replay of the same
 /// plan with those rows removed. The semantic digest rests on owner outcomes (rows written,
@@ -326,46 +291,21 @@ fn isolate(table: &mut Table, keep: impl Fn(&Value) -> bool) {
 /// Every seed that plans the rows is replayed (no early exit on the first seed that differs), and
 /// the verdict must pass on each. Whether a planned row has something to act on (a workload live
 /// when it lands, an operation pending at its instant) is not observable through the public
-/// surface, so the bite is a fraction: at least `min_percent` of the seeds that plan the rows must
-/// move the digest. The floor is stated per class by [`min_bite_percent`], with the reason.
-/// Oracle: verdict and semantic digest with and without the rows, over 64 seeds.
-/// `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two replays).
+/// surface, so the bite is a measured share: at least `min_percent` of the seeds that plan the
+/// rows must move the digest. The floor is stated per class by [`min_bite_percent`], with the
+/// measurement it comes from. Oracle: verdict and semantic digest with and without the rows, over
+/// 64 seeds. `CONTRACT_SHAPE`: bounded-change (only the fault rows differ between the two
+/// replays).
 fn assert_rows_change_what_the_scenario_observes(
     name: &str,
     label: &str,
     ops: &[&str],
     min_percent: u32,
 ) {
-    let dir = scratch();
-    let mut planned = 0_u32;
-    let mut bit = 0_u32;
-    for seed in spread(64) {
-        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
-        if !rows(&table).iter().any(|row| ops.contains(&op_of(row))) {
-            continue;
-        }
-        planned += 1;
-        isolate(&mut table, |row| ops.contains(&op_of(row)));
-        let faulted = replay_table(&path, &table);
-        let faulted = only_result(&faulted);
-        assert_eq!(
-            faulted.status,
-            InvariantStatus::Pass,
-            "{name}/{seed}: with {label} armed the owner's oracle must hold: {:?}",
-            faulted.cause
-        );
-        let with_fault = faulted.semantic_digest;
-        rows_mut(&mut table).retain(|row| !ops.contains(&op_of(row)));
-        if with_fault != digest_of(&path, &table) {
-            bit += 1;
-        }
-    }
-    assert!(planned > 0, "{name}: some of 64 seeds must plan {label}");
-    assert!(
-        bit * 100 >= planned * min_percent,
-        "{name}: {label} must change what the scenario observes for at least {min_percent}% of \
-         the seeds that plan it (the fault must reach an owner); {bit} of {planned} planned seeds \
-         differed from their fault-free replay"
+    bite_of(name, 64, &|row| ops.contains(&op_of(row)), true).assert_at_least(
+        &format!("{name}: {label}"),
+        1,
+        min_percent,
     );
 }
 
@@ -374,36 +314,46 @@ fn assert_rows_change_what_the_scenario_observes(
 ///
 /// A planned row has something to act on only when its instant finds the owner mid-operation (a
 /// workload live and unexited, an update emitted, a stop dispatched), which the public surface
-/// does not show, so each floor is calibrated from the digest-moving share measured over the 64
-/// seeds and set near 60% of it, rounded down: low enough that a legitimate change to when an
-/// owner acts does not trip it, high enough that a class acting on one seed in 64 cannot pass.
-/// Measured share (seeds that differ of seeds that plan the class), then the floor:
+/// does not show, so each floor is about 60% of the lowest digest-moving share measured over the
+/// 64 seeds in any scenario that declares the class, rounded down: low enough that a legitimate
+/// change to when an owner acts does not trip it, high enough that a class acting on a few seeds
+/// in 64 cannot pass. Measured share (seeds that differ of seeds that plan the class), then the
+/// floor:
 ///
-/// * `dataplane-update-failure` (#24) 39/64: 35;
+/// * `dataplane-update-failure` (#24) 42/64: 39;
 /// * `observation-write-failure` 20/45 in #26 (a write only fails the observer's row write when
-///   the exit lands after it is armed), 45/46 in #36: 25;
-/// * `observation-read-failure` 39/39 to 46/46 in every scenario: 60;
-/// * `driver-stop-failure` 52/52 in #28, 35/43 in #29, 38/47 in #27: 50;
+///   the exit lands after it is armed), 45/46 in #36: 26;
+/// * `observation-read-failure` 45/45 in #26, 44/45 in #28, 39/39 in #29, 46/46 in #36: 58;
+/// * `driver-stop-failure` 52/52 in #28, 35/43 in #29, 37/47 in #27: 46;
 /// * `driver-start-rejection` 44/44: 60;
-/// * `vm-host-fault` 57/64 (#39, as a class); `fault-vm-host-kill-scope-failure` 34/44: 45;
-///   `fault-vm-host-discard-artifacts-failure` 30/37: 50;
-/// * `driver-exit` 36/42 in #27: 50; 6/41 in #26, where the extra exit only moves the digest when
-///   it precedes the first live workload's drawn exit: 8;
-/// * `clock-wall-step-back`: the trace today records the schedule's own step back, so its measured
-///   share (100%) is the echo and calibrates nothing. The owners' reaction to a lagged wall clock
-///   (a restart deadline, a failure timestamp) shows in a digest without times only when it
-///   reorders events, so the floor is one seed, and the no-owner controls guard the echo.
+/// * `vm-host-fault` 56/64 (#39, as a class): 52; `fault-vm-host-kill-scope-failure` 34/45: 45;
+///   `fault-vm-host-discard-artifacts-failure` 29/38: 45;
+/// * `driver-exit` 28/42 in #27: 40; 8/41 in #26, where the extra exit only moves the digest when
+///   it precedes the first live workload's drawn exit: 11;
+/// * `clock-wall-step-back`: 15/45 in #26, 27/43 in #36, 40/46 in #27, 39/39 in #29, floored per
+///   scenario as [`WALL_STEP_BITE_FLOORS`] states: 19, 37, 51 and 60.
 fn min_bite_percent(scenario: &str, class: FaultClass) -> u32 {
     match class {
-        FaultClass::DataplaneUpdateFailure => 35,
-        FaultClass::ObservationWriteFailure => 25,
-        FaultClass::ObservationReadFailure | FaultClass::DriverStartRejection => 60,
-        FaultClass::DriverExit if scenario == EXIT.name => 8,
-        FaultClass::DriverStopFailure | FaultClass::VmHostFault | FaultClass::DriverExit => 50,
-        FaultClass::ClockWallStepBack => 1,
+        FaultClass::DataplaneUpdateFailure => 39,
+        FaultClass::ObservationWriteFailure => 26,
+        FaultClass::ObservationReadFailure => 58,
+        FaultClass::DriverStartRejection => 60,
+        FaultClass::DriverExit if scenario == EXIT.name => 11,
+        FaultClass::DriverExit => 40,
+        FaultClass::DriverStopFailure => 46,
+        FaultClass::VmHostFault => 52,
+        FaultClass::ClockWallStepBack => WALL_STEP_BITE_FLOORS
+            .iter()
+            .find_map(|(name, floor)| (*name == scenario).then_some(*floor))
+            .unwrap_or_else(|| unreachable!("{scenario} does not declare clock-wall-step-back")),
         _ => unreachable!("{} is not a class of the scan scenarios", class.as_str()),
     }
 }
+
+/// The floor of the wall-clock step back in each scenario that declares it, about 60% of the share
+/// measured there (see [`min_bite_percent`]).
+const WALL_STEP_BITE_FLOORS: [(&str, u32); 4] =
+    [(EXIT.name, 19), (SVID.name, 37), (TERMINAL.name, 51), (GC_RESUBMIT.name, 60)];
 
 fn assert_each_declared_class_changes_what_the_scenario_observes(scan: &Scan) {
     for class in clearable(scan).into_iter().chain(
@@ -457,7 +407,7 @@ fn each_declared_fault_class_changes_what_the_svid_scenario_observes() {
 #[test]
 fn a_failed_kill_scope_or_discard_is_observed_by_the_vm_reclamation_scenario() {
     for op in ["fault-vm-host-kill-scope-failure", "fault-vm-host-discard-artifacts-failure"] {
-        let floor = if op.contains("kill-scope") { 45 } else { 50 };
+        let floor = 45;
         assert_rows_change_what_the_scenario_observes(VM_RECLAMATION.name, op, &[op], floor);
     }
 }
@@ -720,14 +670,6 @@ fn a_driver_exit_after_the_race_changes_nothing_the_terminal_contention_scenario
 // The owners recover from a rejected or faulted start: the liveness check does not waive it
 // ---------------------------------------------------------------------------
 
-/// A fault row of `op` at `at_ms`, a field-free row.
-fn bare_row(op: &str, at_ms: i64) -> Value {
-    let mut row = Table::new();
-    row.insert("op".to_owned(), Value::String(op.to_owned()));
-    row.insert("at_ms".to_owned(), Value::Integer(at_ms));
-    Value::Table(row)
-}
-
 /// The workload a row names, when it has one.
 fn workload_of(row: &Value) -> Option<&str> {
     row.get("workload").and_then(Value::as_str)
@@ -904,48 +846,28 @@ fn a_workload_that_never_got_placed_fails_the_exit_liveness_check() {
 
 /// Contract: the scripted stop failure is sticky (`SimDriver::script_stop_failure` holds until
 /// re-scripted), so only the heal row's clearing form lets the garbage collector's stop through:
-/// with only the class's rows kept, the plan passes with its heal row and, for some seed, fails
-/// liveness without it. Fault stimulus: the class's own rows. Oracle: the verdict with and
-/// without the heal row, over 64 seeds. `CONTRACT_SHAPE`: bounded-change.
-fn assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(name: &str) {
-    let dir = scratch();
-    let class = FaultClass::DriverStopFailure;
-    let mut planned = 0_u32;
-    let mut has_teeth = false;
-    for seed in spread(64) {
-        let (path, mut table) = planned_table(dir.path(), seed, scenario(name));
-        if !rows(&table).iter().any(|row| is_class_row(row, class)) {
-            continue;
-        }
-        planned += 1;
-        isolate(&mut table, |row| is_class_row(row, class));
-        let healed = replay_table(&path, &table);
-        assert_eq!(
-            only_result(&healed).status,
-            InvariantStatus::Pass,
-            "{name}/{seed}: the heal row clears driver-stop-failure"
-        );
-        rows_mut(&mut table).retain(|row| op_of(row) != "heal");
-        if only_result(&replay_table(&path, &table)).status == InvariantStatus::Fail {
-            has_teeth = true;
-            break;
-        }
-    }
-    assert!(planned > 0, "{name}: some of 64 seeds must plan driver-stop-failure");
-    assert!(
-        has_teeth,
-        "{name}: with the heal row removed a sticky stop failure must fail liveness for some seed"
+/// with only the class's rows kept, the plan passes with its heal row and, for at least `floor`
+/// percent of the plans that hold one, fails liveness without it. Measured over 64 seeds: 52 of 52
+/// plans in #28 (floor 60), 3 of 43 in #29 (floor 4: the resubmit places a fresh allocation, so
+/// the stuck stop rarely decides liveness there). Fault stimulus: the class's own
+/// rows. Oracle: the verdict with and without the heal row, over 64 seeds. `CONTRACT_SHAPE`:
+/// bounded-change.
+fn assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(name: &str, floor: u32) {
+    teeth_of(name, 64, &|row| is_class_row(row, FaultClass::DriverStopFailure)).assert_at_least(
+        &format!("{name}: driver-stop-failure"),
+        1,
+        floor,
     );
 }
 
 #[test]
 fn removing_the_heal_row_leaves_the_orphan_unstopped_under_a_stop_failure() {
-    assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(GC_ORPHAN.name);
+    assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(GC_ORPHAN.name, 60);
 }
 
 #[test]
 fn removing_the_heal_row_leaves_the_orphan_unstopped_under_a_stop_failure_before_a_resubmit() {
-    assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(GC_RESUBMIT.name);
+    assert_removing_the_heal_row_fails_liveness_under_a_stop_failure(GC_RESUBMIT.name, 4);
 }
 
 // ---------------------------------------------------------------------------

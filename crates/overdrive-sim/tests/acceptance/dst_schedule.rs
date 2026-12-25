@@ -19,8 +19,8 @@ use proptest::prelude::*;
 use toml::Table;
 
 use super::dst_support::{
-    CLUSTER_SCENARIO, at_ms_of, class_ops, only_result, op_of, planned_table, replay_table, rows,
-    rows_mut, scenario, scratch, timeline_scenarios, write_table,
+    CLUSTER_SCENARIO, at_ms_of, class_of, class_ops, only_result, op_of, planned_table,
+    replay_table, rows, rows_mut, scenario, scratch, spread, timeline_scenarios, write_table,
 };
 
 placement!(host_pure);
@@ -503,13 +503,9 @@ const CLUSTER_CLASSES: [FaultClass; 4] = [
     FaultClass::GossipStall,
 ];
 
-/// Sixty-four well-spread seeds.
-fn sixty_four_seeds() -> impl Iterator<Item = u64> {
-    (0..64_u64).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
-
-fn class_of(op: &str) -> Option<FaultClass> {
-    CLUSTER_CLASSES.into_iter().find(|class| class_ops(*class).contains(&op))
+/// The class of a fault op of the cluster scenario, when it is one of the four it declares.
+fn cluster_class_of(op: &str) -> Option<FaultClass> {
+    class_of(op).filter(|class| CLUSTER_CLASSES.contains(class))
 }
 
 /// Contract: the cluster scenario's swarm is a subset of its four declared gossip classes
@@ -522,11 +518,11 @@ fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
     let dir = scratch();
     let mut seen = BTreeSet::new();
     let mut subsets = BTreeSet::new();
-    for seed in sixty_four_seeds() {
+    for seed in spread(64) {
         let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
         let mut subset = BTreeSet::new();
         for row in rows(&table).iter().filter(|row| op_of(row).starts_with("fault-")) {
-            let class = class_of(op_of(row)).unwrap_or_else(|| {
+            let class = cluster_class_of(op_of(row)).unwrap_or_else(|| {
                 panic!("{seed}: {} is not an op of a class the scenario declares", op_of(row))
             });
             subset.insert(class.as_str());
@@ -546,6 +542,25 @@ fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
     assert!(subsets.len() >= 2, "the chosen subset varies with the seed; saw {subsets:?}");
 }
 
+/// Contract: a swarm picks at least one fault class and a class plans at least one row, so every
+/// cluster plan holds a fault row. A class whose rows cannot all be placed where a delivery is
+/// pending (a reorder needs a same-peer write pair inside one gossip delay) still places one,
+/// anchored on a write that has such a pair; a plan with no fault row leaves the heal row nothing
+/// to clear and the scenario nothing to prove. Oracle: the fault ops of the written files over 64
+/// seeds. `CONTRACT_SHAPE`: pure-function.
+#[test]
+#[should_panic(expected = "every cluster plan must hold a fault row")]
+fn every_cluster_plan_holds_a_fault_row() {
+    let dir = scratch();
+    for seed in spread(64) {
+        let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
+        assert!(
+            rows(&table).iter().any(|row| op_of(row).starts_with("fault-")),
+            "{seed}: every cluster plan must hold a fault row"
+        );
+    }
+}
+
 /// Contract: a gossip loss or reorder row acts on something (planner rules 10 and 11). Every such
 /// row sits at the same offset as a `write` by its `from` peer that precedes it in file order
 /// (only other fault rows of that offset may come between), `from` differs from `to`, `messages`
@@ -559,7 +574,7 @@ fn the_cluster_swarm_is_a_varying_subset_of_its_declared_gossip_classes() {
 fn gossip_loss_and_reorder_rows_are_placed_where_deliveries_are_pending() {
     let dir = scratch();
     let (mut losses, mut reorders) = (0, 0);
-    for seed in sixty_four_seeds() {
+    for seed in spread(64) {
         let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
         let delay = table["draws"]["gossip_delay_ms"].as_integer().expect("a delay in ms");
         let rows = rows(&table);
@@ -622,7 +637,7 @@ fn gossip_loss_and_reorder_rows_are_placed_where_deliveries_are_pending() {
 fn cluster_writes_may_share_a_counter_across_writers_but_never_a_counter_and_writer_pair() {
     let dir = scratch();
     let mut shared_across_writers = false;
-    for seed in sixty_four_seeds() {
+    for seed in spread(64) {
         let (_, table) = planned_table(dir.path(), seed, scenario(CLUSTER_SCENARIO));
         let mut stamps = BTreeSet::new();
         let mut writers_of_counter = std::collections::BTreeMap::<i64, BTreeSet<String>>::new();
@@ -752,11 +767,6 @@ const START_WORKFLOW_OP: &str = "start-workflow";
 const RESTART_ENGINE_OP: &str = "restart-engine";
 const HEAL_OP: &str = "heal";
 
-/// Well-spread fresh seeds, `count` of them.
-fn spread_seeds(count: u64) -> impl Iterator<Item = u64> {
-    (0..count).map(|index| index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(index))
-}
-
 fn ops_of(table: &Table) -> Vec<&str> {
     rows(table).iter().map(op_of).collect()
 }
@@ -776,7 +786,7 @@ fn view_store_fsync_failure_rows_fall_under_writes_and_leave_no_partial_view() {
     let invariant = scenario(VIEW_STORE_SCENARIO);
     let mut armed = 0_u32;
     let mut changed = 0_u32;
-    for seed in spread_seeds(64) {
+    for seed in spread(64) {
         let (path, table) = planned_table(dir.path(), seed, invariant);
         let ops = ops_of(&table);
         assert_eq!(ops.last(), Some(&HEAL_OP), "{seed}: the heal row is last");
@@ -830,7 +840,7 @@ fn journal_fsync_failure_rows_hold_the_instance_until_heal() {
     let mut armed = 0_u32;
     let mut changed = 0_u32;
     let mut stuck_without_heal = 0_u32;
-    for seed in spread_seeds(64) {
+    for seed in spread(64) {
         let (path, table) = planned_table(dir.path(), seed, invariant);
         assert_eq!(ops_of(&table).last(), Some(&HEAL_OP), "{seed}: the heal row is last");
         if !ops_of(&table).contains(&JOURNAL_FAULT_OP) {
@@ -889,7 +899,7 @@ fn restart_engine_rows_follow_a_start_and_leave_the_terminal_a_restart_free_run_
         let invariant = scenario(name);
         let mut restarted = 0_u32;
         let mut changed = 0_u32;
-        for seed in spread_seeds(64) {
+        for seed in spread(64) {
             let (path, table) = planned_table(dir.path(), seed, invariant);
             let ops = ops_of(&table);
             assert_eq!(ops.last(), Some(&HEAL_OP), "{name}/{seed}: the heal row is last");
@@ -988,7 +998,7 @@ fn gateway_hold_release_restart_and_shutdown_rows_reach_the_owner() {
         [(GATEWAY_LIFECYCLE_SCENARIO, 2..=5_usize), (GATEWAY_SHUTDOWN_SCENARIO, 1..=3)]
     {
         let invariant = scenario(name);
-        for seed in spread_seeds(64) {
+        for seed in spread(64) {
             let (path, table) = planned_table(dir.path(), seed, invariant);
             let ops = ops_of(&table);
             assert_eq!(ops.last(), Some(&HEAL_OP), "{name}/{seed}: the heal row is last");
@@ -1091,7 +1101,7 @@ fn volume_fault_and_restart_rows_reach_the_launch_path_and_leave_one_writer() {
         let invariant = scenario(name);
         let mut seen = BTreeSet::new();
         let mut changed = 0_u32;
-        for seed in spread_seeds(64) {
+        for seed in spread(64) {
             let (path, table) = planned_table(dir.path(), seed, invariant);
             let ops = ops_of(&table);
             assert_eq!(ops.last(), Some(&HEAL_OP), "{name}/{seed}: the heal row is last");
@@ -1160,9 +1170,9 @@ fn the_no_drain_scenario_plans_launch_kill_successor_and_a_seeded_drain() {
     let invariant = scenario(VOLUME_NO_DRAIN_SCENARIO);
     let mut drain_offsets = BTreeSet::new();
     let mut changed = 0_u32;
-    for seed in spread_seeds(64) {
+    for seed in spread(64) {
         let (path, table) = planned_table(dir.path(), seed, invariant);
-        // The one-shot create failure of the `vmm-fault` class (step 03-04) may sit anywhere in the
+        // The one-shot create failure of the `vmm-fault` class may sit anywhere in the
         // sequence; the structural rows keep their order and offsets around it.
         let structural: Vec<&toml::Value> =
             rows(&table).iter().filter(|row| op_of(row) != CREATE_FAILURE_OP).collect();
@@ -1222,7 +1232,7 @@ fn the_no_drain_scenario_plans_launch_kill_successor_and_a_seeded_drain() {
 
 /// A row carrying `op`, taken from a plan of `sibling` over 64 seeds, with its offset zeroed.
 fn sibling_row(dir: &std::path::Path, sibling: &str, op: &str) -> toml::Value {
-    for seed in spread_seeds(64) {
+    for seed in spread(64) {
         let (_, table) = planned_table(dir, seed, scenario(sibling));
         if let Some(row) = rows(&table).iter().find(|row| op_of(row) == op) {
             let mut row = row.clone();
@@ -1267,7 +1277,7 @@ fn a_row_whose_op_belongs_only_to_a_sibling_scenario_is_a_parse_error_that_names
     }
 }
 
-/// Contract (#42, ruling 2026-12-18): every #42 plan carries exactly one `begin-shutdown` row as
+/// Contract (#42): every #42 plan carries exactly one `begin-shutdown` row as
 /// its last workload row, directly before `heal`, at an offset after every other workload row and
 /// after every retain span (`at_ms + retain_span_ms`) has elapsed, and the plan replays green
 /// under the closing-report oracle. Fault stimulus: none. Oracle: the plan's rows over 64 seeds
@@ -1277,7 +1287,7 @@ fn a_row_whose_op_belongs_only_to_a_sibling_scenario_is_a_parse_error_that_names
 fn every_generation_lifecycle_plan_ends_with_one_begin_shutdown_before_heal() {
     let dir = scratch();
     let invariant = scenario(GATEWAY_LIFECYCLE_SCENARIO);
-    for seed in spread_seeds(64) {
+    for seed in spread(64) {
         let (path, table) = planned_table(dir.path(), seed, invariant);
         let all = rows(&table);
         let shutdowns = all.iter().filter(|row| op_of(row) == BEGIN_SHUTDOWN_OP).count();
