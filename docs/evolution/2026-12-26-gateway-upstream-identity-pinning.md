@@ -58,7 +58,7 @@ The same trace found a separate exposure that this feature does not close: after
 
 | Item | State |
 |---|---|
-| [#423](https://github.com/overdrive-sh/overdrive/issues/423) the recycled-VIP Route reach | Closed by this feature at finalize (by the orchestrator) |
+| [#423](https://github.com/overdrive-sh/overdrive/issues/423) the recycled-VIP Route reach | Closed by this feature at finalize, 2026-12-26 |
 | [#424](https://github.com/overdrive-sh/overdrive/issues/424) stale persisted `service_backends` rows after a restart | Open. Scope widened by a comment on 2026-12-26 to include the exposure found here. ADR-0423 is the proposed direction, not accepted |
 | [#425](https://github.com/overdrive-sh/overdrive/issues/425) the gateway keeps dialling the old VIP after a redeploy; the pin makes it safe, not live | Created by this feature (limitation L1) |
 | [#352](https://github.com/overdrive-sh/overdrive/issues/352) one Route per node | Open limitation (L6) |
@@ -89,8 +89,8 @@ The refusal being absent from `GET /v1/gateway/status` (L3) and the fixed 60 s i
 - **Validation:** website `typecheck`, `lint`, `build` and `test:blog` pass.
 - **Reviewer verdict:** independent content review, three iterations. Iteration 3 left one MAJOR finding: the blog cited an internal ADR id and status. It was fixed by applying the reviewer's own suggested wording and the checks were re-run green. The final wording was not re-reviewed by a separate pass.
 - **Review artifact:** none persisted; the reviews were held in the working session.
-- **Closed issues:** #423, to be closed by the orchestrator with a comment linking this record (not closed by this record's author). #424 stays open.
-- **Metal-box cleanup:** to be done by the orchestrator after this record is committed; evidence this record cites (E24 evidence, Quint evidence) is already committed.
+- **Closed issues:** #423, closed 2026-12-26 with a comment linking this record after its acceptance was checked against the delivered behaviour. #424 and #425 stay open.
+- **Metal-box cleanup:** done 2026-12-26. The feature's remote checkout and build output (about 93 GB under `~/overdrive-worktrees/<checkout key>`) were removed after the E24 and Quint evidence was pulled back and committed. Run records under `/var/lib/overdrive-metal/runs/` are retained by design.
 - **Known-gap records updated:** `docs/feature/workload-deletion/feature-delta.md` (the Scope limitations row and the 2026-12-21 user decision) and `docs/evolution/2026-12-24-workload-deletion.md` (the known-limitations row) now mark the recycled-VIP gap closed by this feature.
 
 ## Migrated and permanent artifacts
