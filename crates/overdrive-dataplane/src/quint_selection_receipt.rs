@@ -646,11 +646,6 @@ fn selection_receipt_commit_then_select() -> impl Driver {
 /// byte-identical `Backend`: the memo hits, the `BackendId` is reused and the
 /// association is unchanged; an empty update then releases the memo and retires
 /// the association with the id (ADR-0421).
-///
-/// Pending until the association retires at the commit: the spec's `ident` is
-/// empty after the withdraw, the owner's still holds the departed id's workload,
-/// so the per-step state comparison diverges (quint-connect reports the
-/// divergence as `State invariant failed`).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/public-ingress-gateway/selection_receipt.qnt",
@@ -700,11 +695,6 @@ fn selection_receipt_different_workload_takeover() -> impl Driver {
 /// association while the departed id stays unbound. The spec's final read of the
 /// departed id is the port's `BackendIdentityMissing` (`.fail()`, no model step);
 /// the driver observes it as the departed id's absence from the projected `ident`.
-///
-/// Pending until the association retires at the commit: today the owner still
-/// binds the departed id, so the state comparison after the withdraw diverges
-/// from the spec's empty `ident` (quint-connect reports `State invariant
-/// failed`).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/public-ingress-gateway/selection_receipt.qnt",
@@ -748,11 +738,6 @@ fn selection_receipt_restart_destroys_receipts() -> impl Driver {
 /// Randomized traces of the conformance main, from a pinned seed and sample
 /// count so the outcome is the same on every run (the seed is also printed on
 /// failure).
-///
-/// Pending until the association retires at the commit (ADR-0421): the traces
-/// draw departures, after which the spec's `ident` has lost the departed id and
-/// the owner's has not, so the per-step state comparison diverges (quint-connect
-/// reports the divergence as `State invariant failed`).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(
     spec = "../../specs/quint/public-ingress-gateway/selection_receipt.qnt",

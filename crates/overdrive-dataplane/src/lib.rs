@@ -1713,14 +1713,14 @@ impl EbpfDataplane {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        self.retire_unnamed_ids(&departing);
+        let live_ids = self.retire_unnamed_ids(&departing);
         let stale_reverse: std::collections::BTreeSet<BackendKeyPod> = {
             let mut tracker = self.service_reverse_nat_keys.lock();
             let prior = tracker.get(&service_key).cloned().unwrap_or_default();
             tracker.insert(service_key, new_keys.clone());
             prior.difference(&new_keys).copied().collect()
         };
-        self.settle_cleanup(stale_reverse);
+        self.settle_cleanup(stale_reverse, &live_ids);
         Ok(())
     }
 
@@ -1729,11 +1729,15 @@ impl EbpfDataplane {
     /// commit-section step: the association and the memo go together, and this
     /// is the only place a memo is released after a commit. The caller holds
     /// `service_apply_commit` for write and has already updated the tracker.
+    /// Returns the ids every committed generation names, for the cleanup that follows.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the guards are scoped to the section whose all-or-nothing outcome they protect"
     )]
-    fn retire_unnamed_ids(&self, candidates: &std::collections::BTreeSet<u32>) {
+    fn retire_unnamed_ids(
+        &self,
+        candidates: &std::collections::BTreeSet<u32>,
+    ) -> std::collections::BTreeSet<u32> {
         let named: std::collections::BTreeSet<u32> =
             self.service_backends.lock().values().flat_map(|ids| ids.iter().copied()).collect();
         let mut allocator = self.backend_id_alloc.lock();
@@ -1744,6 +1748,7 @@ impl EbpfDataplane {
                 allocator.release(backend_id);
             }
         }
+        named
     }
 
     /// Empty update: the outer-slot delete is the commit; an id no remaining
@@ -1771,12 +1776,12 @@ impl EbpfDataplane {
                 .flat_map(|service_key| tracker.remove(service_key).unwrap_or_default())
                 .collect()
         };
-        self.retire_unnamed_ids(&departing);
+        let live_ids = self.retire_unnamed_ids(&departing);
         let stale_reverse = {
             let mut tracker = self.service_reverse_nat_keys.lock();
             matching_keys.iter().flat_map(|key| tracker.remove(key).unwrap_or_default()).collect()
         };
-        self.settle_cleanup(stale_reverse);
+        self.settle_cleanup(stale_reverse, &live_ids);
         Ok(())
     }
 
@@ -1793,14 +1798,13 @@ impl EbpfDataplane {
     fn settle_cleanup(
         &self,
         stale_reverse: std::collections::BTreeSet<crate::maps::BackendKeyPod>,
+        live_ids: &std::collections::BTreeSet<u32>,
     ) {
-        let live_ids: std::collections::BTreeSet<u32> =
-            self.service_backends.lock().values().flat_map(|ids| ids.iter().copied()).collect();
         {
             let mut backend_map = self.backend_map.lock();
-            match crate::gc::sweep_orphan_backends_in(&mut **backend_map, &live_ids) {
+            match crate::gc::sweep_orphan_backends_in(&mut **backend_map, live_ids) {
                 Ok(_) => {}
-                Err(crate::gc::GcError::Remove { offending_id, source, .. }) => {
+                Err(crate::gc::GcError::Remove { offending_id, source }) => {
                     tracing::warn!(
                         name: "dataplane.service_cleanup.deferred",
                         backend_id = offending_id,

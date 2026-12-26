@@ -76,8 +76,9 @@ impl BackendIdAllocator {
         self.by_endpoint.get(&(ip_host, port_host, proto)).copied()
     }
 
-    /// Remove the memo entry whose value matches `id`. Called by
-    /// orphan GC when a `BackendId` leaves the live set.
+    /// Remove the memo entry whose value matches `id`. Called when
+    /// a `BackendId` leaves every committed generation (retirement at commit,
+    /// and rollback of a failed apply).
     ///
     /// Does NOT recycle the counter value — the counter is monotonic
     /// and never wraps in practice.
@@ -87,7 +88,7 @@ impl BackendIdAllocator {
 
     /// Number of entries in the memo table. Diagnostic-only — used by
     /// integration tests to verify that release() was called after
-    /// orphan-GC sweeps.
+    /// a retirement or rollback.
     #[must_use]
     pub fn memo_len(&self) -> usize {
         self.by_endpoint.len()

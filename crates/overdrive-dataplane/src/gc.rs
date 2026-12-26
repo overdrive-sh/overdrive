@@ -34,9 +34,8 @@
 //! # Failure mode
 //!
 //! `keys()` and `remove()` are both syscall-backed (`bpf(2)`) and
-//! can fail. The function aborts on the first failure and returns
-//! the partial removed-list alongside the error — the caller MUST
-//! treat partial results as "some orphans removed, others may
+//! can fail. The function aborts on the first failure — the caller MUST
+//! treat it as "some orphans removed, others may
 //! remain; retry the sweep on the next tick." This is consistent
 //! with the rest of the codebase's failure-mode discipline (per
 //! `.claude/rules/development.md` § Errors — distinct failure modes
@@ -62,13 +61,11 @@ pub enum GcError {
         source: aya::maps::MapError,
     },
     /// A `remove(&id)` call failed. The map may have lost some but
-    /// not all orphans. The error carries the offending ID and the
-    /// list of IDs successfully removed before the failure so the
-    /// caller can log them.
+    /// not all orphans. The error carries the offending ID so the
+    /// caller can log it.
     #[error("BACKEND_MAP remove(id={offending_id}) failed: {source}")]
     Remove {
         offending_id: u32,
-        removed_before_failure: Vec<u32>,
         #[source]
         source: aya::maps::MapError,
     },
@@ -120,15 +117,12 @@ where
         }
     }
 
-    // Phase 2 — remove each orphan. Track successes so that on
-    // partial failure the caller learns which IDs are already gone.
+    // Phase 2 — remove each orphan, returning the removed ids.
     let mut removed: Vec<u32> = Vec::with_capacity(orphans.len());
     for orphan in orphans {
-        backend_map.remove(orphan).map_err(|source| GcError::Remove {
-            offending_id: orphan,
-            removed_before_failure: removed.clone(),
-            source,
-        })?;
+        backend_map
+            .remove(orphan)
+            .map_err(|source| GcError::Remove { offending_id: orphan, source })?;
         removed.push(orphan);
     }
 

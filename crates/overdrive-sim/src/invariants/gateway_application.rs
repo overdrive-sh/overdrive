@@ -2499,6 +2499,14 @@ impl<R: GatewayRows> GatewayWorld<R> {
         let holder = if self.other_workload_since_legs.is_some() { "docs-site" } else { "api" };
         self.program_service_holder(holder).await?;
         self.check_departed_read(learned, "after the endpoint was programmed again")?;
+        let addresses = self.ports.addresses;
+        if self.ports.dataplane.selected_backend_for(addresses.vip, SERVICE_PORT, Proto::Tcp)
+            == Some(learned)
+        {
+            return Err(violation(
+                "the endpoint programmed again was given the departed backend id".to_owned(),
+            ));
+        }
         trace.scenario("endpoint", "withdrawn and programmed again");
         self.observe("withdraw-then-program-endpoint", trace).await
     }
