@@ -1,11 +1,19 @@
 //! Effect-to-action mapping: raw effects recorded in a `SpecTrace` become the Quint actions of
-//! the owner's spec (reference table: `docs/feature/dst-seed-exploration/spike/
-//! findings-quint-composed.md` § "Reference: effect to action mapping").
-//!
-//! SCAFFOLD: true — DISTILL for `dst-seed-exploration`. `map_volume`, `map_gateway` and the
-//! `Mapped*` shapes are crate-private, chosen by DISTILL (ADR-0401).
+//! the owner's spec (feature-delta § "Effect to action"; reference table: `docs/feature/
+//! dst-seed-exploration/spike/findings-quint-composed.md` § "Reference: effect to action
+//! mapping"). The library names no Quint action: the numbering and the action names are the
+//! binary's (ADR-0401).
 
-use overdrive_sim::{GatewayStep, VolumeStep};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use overdrive_sim::{
+    ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, LaunchClaim, StartOutcome,
+    VolumeEffect, VolumeStep,
+};
+
+/// The spec's bound on application generation ids (`MAXG`, `gateway_application.qnt`).
+const MAX_GENERATIONS: usize = 4;
 
 /// One mapped scenario step: the spec actions in order (empty for a state-only step) and the
 /// boolean Quint expression over the projected state, evaluated after the actions.
@@ -31,25 +39,391 @@ pub struct MappedTrace {
     pub(crate) faults: usize,
 }
 
-/// An effect with no enabled spec action. Never mapped to a stutter.
+/// Why a trace did not map, and what that means for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MappingErrorKind {
+    /// An effect with no enabled spec action: the trace is rejected, never mapped to a stutter.
+    Unmapped,
+    /// The derivation cannot classify the rows, or the trace is outside the spec instance: the
+    /// trace is not validated, and is never reported as a Quint rejection.
+    NotValidated(&'static str),
+}
+
+/// A trace that did not map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MappingError {
     /// Index of the step holding the effect.
     pub(crate) step: usize,
-    /// Debug rendering of the unmapped effect.
+    /// Debug rendering of the effect the mapping stopped at.
     pub(crate) effect: String,
+    /// What the failure means for the trace.
+    pub(crate) kind: MappingErrorKind,
+}
+
+impl MappingError {
+    fn unmapped(step: usize, effect: &impl fmt::Debug) -> Self {
+        Self { step, effect: format!("{effect:?}"), kind: MappingErrorKind::Unmapped }
+    }
+
+    fn not_validated(step: usize, effect: &impl fmt::Debug, reason: &'static str) -> Self {
+        Self { step, effect: format!("{effect:?}"), kind: MappingErrorKind::NotValidated(reason) }
+    }
+}
+
+impl fmt::Display for MappingError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            MappingErrorKind::Unmapped => {
+                write!(formatter, "step {}: no spec action for {}", self.step, self.effect)
+            }
+            MappingErrorKind::NotValidated(reason) => {
+                write!(formatter, "step {}: {reason}: {}", self.step, self.effect)
+            }
+        }
+    }
+}
+
+/// What the volume mapping has seen so far.
+#[derive(Default)]
+struct VolumeMapper {
+    /// Allocations whose create was recorded and whose activate was not: the parked ensure.
+    created: BTreeSet<u32>,
+    launches: usize,
+    faults: usize,
+}
+
+impl VolumeMapper {
+    /// The spec actions of one effect, appended to `actions`.
+    fn map_effect(
+        &mut self,
+        step: usize,
+        effect: &VolumeEffect,
+        actions: &mut Vec<String>,
+    ) -> Result<(), MappingError> {
+        use VolumeEffect::{
+            ClaimDrained, ClaimObserved, ControlPlaneRestarted, Declared, EnsureActivated,
+            EnsureCreated, GuestReady, LaunchBegun, NodeRebooted, OrphanReclaimed, StartReturned,
+            VmmCreateAccepted, VmmCreateRefused, VmmKilled,
+        };
+        if let Some(alloc) = alloc_of(effect) {
+            self.launches = self.launches.max(usize::try_from(alloc).unwrap_or(usize::MAX));
+        }
+        match effect {
+            // `Declare` is in the trace's prelude; a second one has no enabled spec action.
+            Declared if step == 0 => {}
+            Declared => return Err(MappingError::unmapped(step, effect)),
+            LaunchBegun { alloc } => actions.push(format!("WlStart({alloc})")),
+            EnsureCreated { alloc } => {
+                self.created.insert(*alloc);
+                actions.push(format!("LaunchEnsureCreate({alloc})"));
+            }
+            EnsureActivated { alloc } => {
+                if !self.created.remove(alloc) {
+                    return Err(MappingError::unmapped(step, effect));
+                }
+                actions.push(format!("LaunchEnsureActivate({alloc})"));
+            }
+            ClaimObserved { alloc, claim: LaunchClaim::Free } => {
+                actions.push(format!("LaunchCheck({alloc})"));
+            }
+            ClaimObserved { alloc, claim: LaunchClaim::HeldLive } => {
+                actions.push(format!("LaunchPoll({alloc})"));
+            }
+            // A dead holder before the launch bound is no step; the outcome that follows it
+            // says what the launch did.
+            ClaimObserved { claim: LaunchClaim::HeldDead, .. } => {}
+            VmmCreateAccepted { alloc } => actions.push(format!("VmmSpawn({alloc})")),
+            VmmCreateRefused { alloc } => actions.push(format!("VmmSpawnFail({alloc})")),
+            GuestReady { alloc } => actions.push(format!("GuestReady({alloc})")),
+            StartReturned { alloc, outcome } => self.map_start(*alloc, *outcome, actions),
+            VmmKilled { alloc } => {
+                self.faults += 1;
+                actions.push(format!("VmmSigkill({alloc})"));
+            }
+            ClaimDrained => actions.push("Drain".to_owned()),
+            OrphanReclaimed { alloc } => actions.push(format!("Reclaim({alloc})")),
+            NodeRebooted => {
+                self.faults += 1;
+                actions.push("NodeReboot".to_owned());
+            }
+            ControlPlaneRestarted => {
+                self.faults += 1;
+                actions.push("CpCrash".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    fn map_start(&mut self, alloc: u32, outcome: StartOutcome, actions: &mut Vec<String>) {
+        match outcome {
+            // The launch finished: its `GuestReady` was its own effect.
+            StartOutcome::Ok => {}
+            StartOutcome::HeldVolume => {
+                self.faults += 1;
+                actions.push("DeviceSlow".to_owned());
+                actions.push(format!("LaunchPoll({alloc})"));
+                actions.push(format!("LaunchPoll({alloc})"));
+                actions.push(format!("LaunchHeldFail({alloc})"));
+            }
+            StartOutcome::VolumeUnavailable => actions.push(format!("LaunchUnavailable({alloc})")),
+            StartOutcome::CommandFailed => {
+                self.faults += 1;
+                actions.push(format!("LaunchCmdFail({alloc})"));
+            }
+            // The driver's own VMM termination at the deadline belongs to the action.
+            StartOutcome::BootDeadlineExceeded => actions.push(format!("BootDeadline({alloc})")),
+        }
+    }
+}
+
+/// The allocation ordinal an effect names.
+const fn alloc_of(effect: &VolumeEffect) -> Option<u32> {
+    use VolumeEffect::{
+        ClaimObserved, EnsureActivated, EnsureCreated, GuestReady, LaunchBegun, OrphanReclaimed,
+        StartReturned, VmmCreateAccepted, VmmCreateRefused, VmmKilled,
+    };
+    match effect {
+        LaunchBegun { alloc }
+        | EnsureCreated { alloc }
+        | EnsureActivated { alloc }
+        | ClaimObserved { alloc, .. }
+        | VmmCreateAccepted { alloc }
+        | VmmCreateRefused { alloc }
+        | GuestReady { alloc }
+        | StartReturned { alloc, .. }
+        | VmmKilled { alloc }
+        | OrphanReclaimed { alloc } => Some(*alloc),
+        VolumeEffect::Declared
+        | VolumeEffect::ClaimDrained
+        | VolumeEffect::NodeRebooted
+        | VolumeEffect::ControlPlaneRestarted => None,
+    }
+}
+
+/// The projected state: the volume's active flag and whether the claim is held.
+fn volume_expect(claim: ClaimRead) -> String {
+    let (active, held) = match claim {
+        ClaimRead::NotFound => (false, false),
+        ClaimRead::Free => (true, false),
+        ClaimRead::Held => (true, true),
+    };
+    format!("st.active == {active} and (st.claim != 0) == {held} and Safety")
 }
 
 /// Map a `node_volume` trace.
 pub fn map_volume(steps: &[VolumeStep]) -> Result<MappedTrace, MappingError> {
-    let _ = steps;
-    panic!("RED scaffold: map_volume is not implemented (ADR-0401)")
+    let mut volume = VolumeMapper::default();
+    let mut trace_steps = Vec::with_capacity(steps.len());
+    for (index, step) in steps.iter().enumerate() {
+        let mut actions = Vec::with_capacity(step.effects.len());
+        for effect in &step.effects {
+            volume.map_effect(index, effect, &mut actions)?;
+        }
+        trace_steps.push(MappedStep { actions, expect: volume_expect(step.claim) });
+    }
+    Ok(MappedTrace {
+        prelude: "init.then(Declare)",
+        steps: trace_steps,
+        launches: volume.launches,
+        faults: volume.faults,
+    })
 }
 
-/// Map a `gateway_application` trace; generations are numbered 1.. by first appearance.
+/// What the gateway derivation has seen so far: the previous published row, the token counter
+/// and the owner generation id of every stage (tokens and gids are one numbering).
+struct GatewayMapper {
+    previous: ApplicationStatusRead,
+    gids: BTreeMap<u64, usize>,
+    stages: usize,
+    /// A `RouteWithdrawn` was recorded and the row it publishes has not been read yet (the owner
+    /// may publish it after the step that recorded the withdrawal).
+    withdrawn: bool,
+    /// An owner restart was recorded since the staged candidate was staged.
+    restarted_since_stage: bool,
+}
+
+impl GatewayMapper {
+    const fn new() -> Self {
+        Self {
+            previous: ApplicationStatusRead { staged: None, current: None, draining: Vec::new() },
+            gids: BTreeMap::new(),
+            stages: 0,
+            withdrawn: false,
+            restarted_since_stage: false,
+        }
+    }
+
+    fn gid_of(&self, id: u64, step: usize, row: &GatewayEffect) -> Result<usize, MappingError> {
+        self.gids.get(&id).copied().ok_or_else(|| {
+            MappingError::not_validated(step, row, "a generation id the derivation never staged")
+        })
+    }
+
+    /// The actions of one published row, from its difference with the previous row.
+    fn map_row(
+        &mut self,
+        step: usize,
+        row: &ApplicationStatusRead,
+        effect: &GatewayEffect,
+        actions: &mut Vec<String>,
+    ) -> Result<(), MappingError> {
+        let previous = std::mem::replace(&mut self.previous, row.clone());
+        // A Draining generation the next row no longer lists is retired. The spec disables every
+        // other action while one is pending, so a retire leads the row's actions.
+        for id in previous.draining.iter().filter(|id| !row.draining.contains(id)) {
+            actions.push(format!("retire({})", self.gid_of(*id, step, effect)?));
+        }
+        let promoted = row.current.filter(|id| previous.current != Some(*id));
+        if let Some(staged) = previous.staged.filter(|id| row.staged != Some(*id)) {
+            self.resolve_staged(step, staged, promoted, row, effect, actions)?;
+        } else if promoted.is_some() {
+            return Err(MappingError::not_validated(
+                step,
+                effect,
+                "a Current generation that was not the staged one",
+            ));
+        }
+        if let Some(staged) = row.staged.filter(|id| previous.staged != Some(*id)) {
+            self.stage(step, staged, effect, actions)?;
+        }
+        let vanished = previous.current.is_some() && row.current.is_none();
+        if vanished && !self.withdrawn {
+            return Err(MappingError::not_validated(
+                step,
+                effect,
+                "a Current generation that cleared with no withdrawn Route",
+            ));
+        }
+        // The first row after a withdrawn Route is the row the withdrawal published.
+        self.withdrawn = false;
+        Ok(())
+    }
+
+    /// The staged candidate `staged` left the staged slot: promoted, superseded, withdrawn with
+    /// its Route, or failed.
+    fn resolve_staged(
+        &self,
+        step: usize,
+        staged: u64,
+        promoted: Option<u64>,
+        row: &ApplicationStatusRead,
+        effect: &GatewayEffect,
+        actions: &mut Vec<String>,
+    ) -> Result<(), MappingError> {
+        let token = self.gid_of(staged, step, effect)?;
+        if promoted == Some(staged) {
+            actions.push(format!("probe_result({token}, true)"));
+        } else if promoted.is_some() {
+            return Err(MappingError::not_validated(
+                step,
+                effect,
+                "a Current generation that was not the staged one",
+            ));
+        } else if row.staged.is_some() || self.withdrawn {
+            // Superseded by another candidate, or cleared with its Route: no result of its own.
+        } else if self.restarted_since_stage {
+            return Err(MappingError::not_validated(
+                step,
+                effect,
+                "a staged generation cleared after an owner restart, which neither the spec nor \
+                 the owner pins",
+            ));
+        } else {
+            actions.push(format!("probe_result({token}, false)"));
+        }
+        Ok(())
+    }
+
+    fn stage(
+        &mut self,
+        step: usize,
+        id: u64,
+        effect: &GatewayEffect,
+        actions: &mut Vec<String>,
+    ) -> Result<(), MappingError> {
+        if self.stages >= MAX_GENERATIONS {
+            return Err(MappingError::not_validated(
+                step,
+                effect,
+                "more stages than the spec's generation bound",
+            ));
+        }
+        self.stages += 1;
+        if self.gids.insert(id, self.stages).is_some() {
+            return Err(MappingError::not_validated(step, effect, "a generation id staged twice"));
+        }
+        self.restarted_since_stage = false;
+        actions.push("stage".to_owned());
+        Ok(())
+    }
+
+    fn map_effect(
+        &mut self,
+        step: usize,
+        effect: &GatewayEffect,
+        actions: &mut Vec<String>,
+    ) -> Result<(), MappingError> {
+        match effect {
+            GatewayEffect::RouteDeclared => {
+                self.withdrawn = false;
+                actions.push("route_declare".to_owned());
+            }
+            GatewayEffect::RouteWithdrawn => {
+                self.withdrawn = true;
+                actions.push("route_withdraw".to_owned());
+            }
+            GatewayEffect::StatusPublished(row) => self.map_row(step, row, effect, actions)?,
+            GatewayEffect::ConnectionOpened => actions.push("open_connection".to_owned()),
+            GatewayEffect::ConnectionClosed { generation } => {
+                let gid = self.gid_of(*generation, step, effect)?;
+                actions.push(format!("close_connection({gid})"));
+            }
+            GatewayEffect::GatewayRestarted => {
+                self.restarted_since_stage |= self.previous.staged.is_some();
+            }
+        }
+        Ok(())
+    }
+
+    /// The projected state: the Current and Draining generations as gids.
+    fn expect(&self, step: usize, status: &ApplicationStatusRead) -> Result<String, MappingError> {
+        let gids = |ids: &[u64]| -> Result<String, MappingError> {
+            let mut mapped = BTreeSet::new();
+            for id in ids {
+                let gid = self.gids.get(id).copied().ok_or_else(|| {
+                    MappingError::not_validated(
+                        step,
+                        status,
+                        "a generation id the derivation never staged",
+                    )
+                })?;
+                mapped.insert(gid);
+            }
+            let joined: Vec<String> = mapped.iter().map(ToString::to_string).collect();
+            Ok(format!("Set({})", joined.join(", ")))
+        };
+        let current = gids(status.current.as_slice())?;
+        let draining = gids(&status.draining)?;
+        Ok(format!(
+            "st.current.map(o => o.gid) == {current} and st.draining.map(o => o.gid) == \
+             {draining} and Safety"
+        ))
+    }
+}
+
+/// Map a `gateway_application` trace; generations are numbered 1.. by the order the owner's
+/// published rows stage them.
 pub fn map_gateway(steps: &[GatewayStep]) -> Result<MappedTrace, MappingError> {
-    let _ = steps;
-    panic!("RED scaffold: map_gateway is not implemented (ADR-0401)")
+    let mut gateway = GatewayMapper::new();
+    let mut trace_steps = Vec::with_capacity(steps.len());
+    for (index, step) in steps.iter().enumerate() {
+        let mut actions = Vec::with_capacity(step.effects.len());
+        for effect in &step.effects {
+            gateway.map_effect(index, effect, &mut actions)?;
+        }
+        trace_steps.push(MappedStep { actions, expect: gateway.expect(index, &step.status)? });
+    }
+    Ok(MappedTrace { prelude: "init", steps: trace_steps, launches: 0, faults: 0 })
 }
 
 #[cfg(test)]
@@ -85,7 +459,6 @@ mod tests {
     /// claim_state` read at the end of each step. Oracle: the prelude and the `expect` text
     /// for each claim read. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn a_volume_trace_starts_declared_and_projects_active_and_claim() {
         let mapped = map_volume(&[
             declared(),
@@ -113,7 +486,6 @@ mod tests {
     /// Contract: each launch effect maps to the spec action the reference table names. Oracle:
     /// the action list per effect list. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn volume_launch_effects_map_to_the_reference_table_actions() {
         use VolumeEffect::{
             ClaimDrained, ClaimObserved, ControlPlaneRestarted, EnsureActivated, EnsureCreated,
@@ -175,7 +547,6 @@ mod tests {
     /// Contract: an effect with no enabled spec action is an error, never a stutter. Oracle:
     /// the error names the step and the effect. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn an_activate_without_its_create_is_an_unmapped_effect() {
         let outcome = map_volume(&[
             declared(),
@@ -195,7 +566,6 @@ mod tests {
     /// actions (`NA = max(6, launches)`, `FB` = the five fault-budget actions). Oracle: the
     /// counts. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn a_volume_trace_counts_its_launches_and_fault_budget_actions() {
         use VolumeEffect::{
             ControlPlaneRestarted, LaunchBegun, NodeRebooted, StartReturned, VmmKilled,
@@ -252,7 +622,6 @@ mod tests {
     /// generation sets as those numbers (`staged` is read for the derivation and not compared).
     /// Oracle: the prelude and the `expect` text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_gateway_trace_starts_at_init_and_numbers_generations_by_the_order_the_owner_staged_them() {
         let mapped = map_gateway(&[
             gateway_step(vec![], status(None, None, &[])),
@@ -290,7 +659,6 @@ mod tests {
     /// draining id that leaves the next row is `retire`. Oracle: the action list per step.
     /// Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn gateway_effects_and_published_row_differences_map_to_the_effect_to_action_table() {
         let steps = [
             gateway_step(vec![], status(None, None, &[])),
@@ -333,7 +701,6 @@ mod tests {
     /// here too). The failure is read from the rows; no effect says it. Oracle: the action text.
     /// Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_staged_generation_that_clears_without_promotion_is_a_failed_probe_result() {
         let actions = gateway_actions(&[
             gateway_step(vec![], status(None, None, &[])),
@@ -351,7 +718,6 @@ mod tests {
     /// `route_withdraw` and has no result of its own. Oracle: the action text. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_staged_generation_cleared_by_a_withdrawn_route_has_no_probe_result() {
         let actions = gateway_actions(&[
             gateway_step(vec![], status(None, None, &[])),
@@ -372,7 +738,6 @@ mod tests {
     /// second row is a `stage` and nothing for the first id; the token numbering continues. Oracle:
     /// the action text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_superseded_staged_generation_has_no_probe_result_and_the_numbering_continues() {
         let actions = gateway_actions(&[
             gateway_step(vec![], status(None, None, &[])),
@@ -392,7 +757,6 @@ mod tests {
     /// staged) is an error naming the step and the effect; it is never mapped to a stutter or a
     /// guessed `stage`. Oracle: the error. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_current_generation_that_was_never_staged_is_an_unclassifiable_sequence() {
         let outcome = map_gateway(&[
             gateway_step(vec![], status(None, None, &[])),
@@ -415,7 +779,6 @@ mod tests {
     /// and is an error at the fifth stage, never a truncated trace. Oracle: the error. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
     fn a_fifth_stage_exceeds_the_specs_generation_bound() {
         let mut steps = vec![
             gateway_step(vec![], status(None, None, &[])),
@@ -441,7 +804,6 @@ mod tests {
     /// draws on no fault budget: it takes the VMM down itself, so no `VmmKilled` accompanies it.
     /// Oracle: the action text and the fault count. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
-    #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
     fn a_boot_deadline_start_is_one_action_and_draws_no_fault_budget() {
         let mapped = map_volume(&[
             declared(),

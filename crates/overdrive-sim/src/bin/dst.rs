@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::str::FromStr as _;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -45,15 +45,18 @@ use clap::{ArgGroup, Parser};
 use color_eyre::eyre::{Result, WrapErr};
 use serde::Serialize;
 
+use quint::render::{MAX_RUNS_PER_CHUNK, Spec};
+use quint::verdict::Verdict;
+use quint::{Quint, Validation as TraceValidation};
+
 use overdrive_sim::{
     Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport,
-    SENSITIVITY_MIN_SEEDS, ScheduleFile, Sensitivity, TraceDigest, TwinMismatch, TwinnedReport,
-    sensitivity, shrink::shrink_schedule,
+    SENSITIVITY_MIN_SEEDS, ScheduleFile, Sensitivity, SpecTrace, TraceDigest, TwinMismatch,
+    TwinnedReport, sensitivity, shrink::shrink_schedule,
 };
 
-// SCAFFOLD (DISTILL, dst-seed-exploration): binary-only pure modules. DELIVER wires them in and
-// removes the allow.
-#[allow(dead_code)]
+/// Quint trace validation: the mapping, the renderer, the verdicts and the `quint` spawn. The
+/// library names none of them (ADR-0401, ADR-0402).
 mod quint;
 
 #[cfg(test)]
@@ -102,7 +105,9 @@ struct Args {
     /// Twin-check every Nth fresh seed of a sweep (a single seed is always twin-checked).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
     twin_every: u64,
-    /// Accepted, but Quint trace validation is not yet run: every value behaves as `0`.
+    /// Validate the Quint trace of every Nth fresh seed (the first included); `0` turns Quint
+    /// validation off (no probe, no `quint` required). A corpus entry or replayed file with a spec
+    /// is always validated unless `0`.
     #[arg(long, default_value_t = 1)]
     validate_every: u64,
 }
@@ -204,6 +209,12 @@ enum FailureKind {
     Corpus,
     /// A schedule file could not be read, parsed or placed.
     ScheduleFile,
+    /// Quint rejected a spec-covered trace of a passing scenario.
+    QuintRejected,
+    /// The Quint tool failed on a chunk: no verdict on its traces.
+    QuintError,
+    /// `quint` is missing or unfit (the startup probe refused it).
+    Refused,
 }
 
 impl FailureKind {
@@ -215,6 +226,9 @@ impl FailureKind {
             Self::Harness => "harness",
             Self::Corpus => "corpus",
             Self::ScheduleFile => "schedule-file",
+            Self::QuintRejected => "quint-rejected",
+            Self::QuintError => "quint-error",
+            Self::Refused => "refused",
         }
     }
 }
@@ -363,7 +377,274 @@ struct Outcome {
     failures: Vec<FailureRecord>,
     /// Distinct semantic digests per scenario over the fresh seeds; sweep only.
     distinct_traces: Option<BTreeMap<String, usize>>,
+    /// What Quint validation did; absent when no validation ran.
+    quint: Option<QuintReport>,
     wall_clock: Duration,
+}
+
+/// The `quint` entry of `summary.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct QuintReport {
+    version: String,
+    traces_validated: usize,
+}
+
+/// Whether the trace of the fresh seed at `index` is validated: every Nth, the first included;
+/// `0` validates none.
+const fn validates_fresh_seed(validate_every: u64, index: u64) -> bool {
+    validate_every != 0 && index.is_multiple_of(validate_every)
+}
+
+/// Whether a corpus entry or a replayed file with a spec is validated: always, unless `0`.
+const fn validates_stored_schedule(validate_every: u64) -> bool {
+    validate_every != 0
+}
+
+/// The shrink oracle of a Quint rejection: a candidate stands only when its replay yielded a
+/// `spec_trace` and Quint still rejects it. A candidate with no `spec_trace` (an off-spec row, a
+/// guard that did not hold) is not a failure and is never sent to Quint.
+fn quint_still_rejects(
+    spec_trace: Option<&SpecTrace>,
+    verdict_of: impl FnOnce(&SpecTrace) -> Verdict,
+) -> bool {
+    spec_trace.is_some_and(|trace| matches!(verdict_of(trace), Verdict::Rejected { .. }))
+}
+
+/// Wall time one chunk of validation is expected to take, for the budget's reserve.
+const VALIDATION_ESTIMATE_PER_CHUNK: Duration = Duration::from_secs(5);
+
+/// The wall time a sweep keeps back for validating `traces` already collected: no seed starts
+/// once the remaining budget no longer covers it.
+fn validation_reserve(traces: usize) -> Duration {
+    let chunks = u32::try_from(traces.div_ceil(MAX_RUNS_PER_CHUNK)).unwrap_or(u32::MAX);
+    VALIDATION_ESTIMATE_PER_CHUNK.saturating_mul(chunks)
+}
+
+/// The spec a scenario is validated against, when it has one.
+const fn spec_of_scenario(scenario: Invariant) -> Option<Spec> {
+    match scenario {
+        Invariant::VolumeSingleWriter
+        | Invariant::VolumeDataSurvivesRestart
+        | Invariant::VolumeNoDrainFailureChargesBudget => Some(Spec::NodeVolume),
+        Invariant::GatewayApplicationGenerationLifecycleIsSafe
+        | Invariant::GatewayApplicationShutdownConverges => Some(Spec::GatewayApplication),
+        _ => None,
+    }
+}
+
+/// Where a trace came from, and so how its failure reproduces.
+#[derive(Debug, Clone)]
+enum Origin {
+    /// A fresh seed.
+    Seed(RootSeed),
+    /// A schedule file: a corpus entry or a replayed file.
+    File(PathBuf),
+}
+
+/// A spec-covered trace of a passing scenario, awaiting its verdict.
+struct PendingTrace {
+    origin: Origin,
+    scenario: String,
+    trace: SpecTrace,
+}
+
+/// Quint validation across one invocation: which traces are offered, and what Quint said.
+struct Validation<'quint> {
+    quint: Option<&'quint Quint>,
+    every: u64,
+    pending: Vec<PendingTrace>,
+    /// Passing runs of a spec-covered scenario with no `spec_trace`: a schedule row the spec has
+    /// no action for, or a guard that did not hold at apply.
+    untraced: Vec<(Origin, String)>,
+}
+
+impl<'quint> Validation<'quint> {
+    /// No validation: nothing is offered and nothing is reported.
+    #[cfg(test)]
+    const fn off() -> Self {
+        Self { quint: None, every: 0, pending: Vec::new(), untraced: Vec::new() }
+    }
+
+    const fn new(quint: Option<&'quint Quint>, every: u64) -> Self {
+        Self { quint, every, pending: Vec::new(), untraced: Vec::new() }
+    }
+
+    /// Offer the traces of the passing, spec-covered scenarios of `report` under `origin`.
+    fn offer(&mut self, origin: &Origin, report: &RunReport) {
+        if self.quint.is_none() {
+            return;
+        }
+        for result in report.invariants.iter().filter(|r| r.status == InvariantStatus::Pass) {
+            if let Some(trace) = &result.spec_trace {
+                self.pending.push(PendingTrace {
+                    origin: origin.clone(),
+                    scenario: result.name.clone(),
+                    trace: trace.clone(),
+                });
+            } else if result.name.parse().ok().and_then(spec_of_scenario).is_some() {
+                self.untraced.push((origin.clone(), result.name.clone()));
+            }
+        }
+    }
+
+    /// Offer a fresh seed's report when its index is scheduled.
+    fn offer_seed(&mut self, index: u64, run: &SeedRun) {
+        if validates_fresh_seed(self.every, index) {
+            self.offer(&Origin::Seed(run.seed), &run.report);
+        }
+    }
+
+    /// Offer a corpus entry's or replayed file's report.
+    fn offer_file(&mut self, file: &Path, report: &RunReport) {
+        if validates_stored_schedule(self.every) {
+            self.offer(&Origin::File(file.to_path_buf()), report);
+        }
+    }
+
+    /// Validate what was offered: print what was not validated, and add the failures and the
+    /// `quint` summary entry to `outcome`.
+    fn conclude(self, outcome: &mut Outcome, console: &mut Console) {
+        let Some(quint) = self.quint else { return };
+        let traces: Vec<SpecTrace> = self.pending.iter().map(|p| p.trace.clone()).collect();
+        let verdicts = quint.validate(&traces, true);
+        let (mut validated, mut not_validated) = (0_usize, 0_usize);
+        let mut tool_errors: BTreeSet<String> = BTreeSet::new();
+        for (pending, verdict) in self.pending.iter().zip(verdicts) {
+            match verdict {
+                TraceValidation::Validated => validated += 1,
+                TraceValidation::NotValidated(reason) => {
+                    not_validated += 1;
+                    console.line(&format!(
+                        "quint: {} {} not validated: {reason}",
+                        pending.scenario,
+                        pending.origin.describe()
+                    ));
+                }
+                TraceValidation::Rejected { spec, run, detail, kept } => {
+                    outcome.failures.push(pending.rejected(spec, &run, &detail, kept.as_ref()));
+                }
+                TraceValidation::ToolError(detail) => {
+                    if tool_errors.insert(detail.clone()) {
+                        outcome.failures.push(pending.tool_error(&detail));
+                    }
+                }
+            }
+        }
+        for (origin, scenario) in &self.untraced {
+            console.line(&format!(
+                "quint: {scenario} {} not validated: no spec trace (a schedule row the spec has \
+                 no action for, or a guard that did not hold)",
+                origin.describe()
+            ));
+        }
+        not_validated += self.untraced.len();
+        if !self.pending.is_empty() || !self.untraced.is_empty() {
+            console.line(&format!(
+                "quint {}: {validated} validated, {not_validated} not validated",
+                quint.version()
+            ));
+        }
+        outcome.quint =
+            Some(QuintReport { version: quint.version().to_owned(), traces_validated: validated });
+    }
+}
+
+impl Origin {
+    fn describe(&self) -> String {
+        match self {
+            Self::Seed(seed) => format!("seed={seed}"),
+            Self::File(path) => format!("file={}", path.display()),
+        }
+    }
+}
+
+impl PendingTrace {
+    /// The failure of a trace Quint rejected.
+    fn rejected(
+        &self,
+        spec: Spec,
+        run: &str,
+        detail: &str,
+        kept: Option<&(PathBuf, PathBuf)>,
+    ) -> FailureRecord {
+        use std::fmt::Write as _;
+
+        let mut cause = format!("quint rejected {spec:?} run {run}: {}", detail.trim());
+        if let Some((module, output)) = kept {
+            write!(cause, " (module {}, output {})", module.display(), output.display()).ok();
+        }
+        let (seed, reproduce, schedule) = match &self.origin {
+            Origin::Seed(seed) => (Some(*seed), reproduce_seed(*seed, Some(&self.scenario)), None),
+            Origin::File(path) => (None, reproduce_replay(path), Some(path.clone())),
+        };
+        FailureRecord {
+            invariant: Some(self.scenario.clone()),
+            schedule,
+            ..FailureRecord::unplayed(FailureKind::QuintRejected, seed, cause, reproduce)
+        }
+    }
+
+    /// The failure of a chunk Quint could not judge: attributed to no seed.
+    fn tool_error(&self, detail: &str) -> FailureRecord {
+        let reproduce = match &self.origin {
+            Origin::Seed(seed) => reproduce_seed(*seed, Some(&self.scenario)),
+            Origin::File(path) => reproduce_replay(path),
+        };
+        FailureRecord::unplayed(
+            FailureKind::QuintError,
+            None,
+            format!("quint failed: {detail}"),
+            reproduce,
+        )
+    }
+}
+
+/// The specs the invocation validates against; empty when validation is off or no scenario of the
+/// invocation has a spec.
+fn specs_involved(args: &Args) -> Vec<Spec> {
+    if args.validate_every == 0 {
+        return Vec::new();
+    }
+    let scenario_of_file = |path: &Path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let table: toml::Table = text.parse().ok()?;
+        table.get("invariant")?.as_str()?.parse::<Invariant>().ok()
+    };
+    let scenarios: Vec<Invariant> = args.replay.as_ref().map_or_else(
+        || args.only.map_or_else(|| Invariant::ALL.to_vec(), |only| vec![only]),
+        |path| scenario_of_file(path).into_iter().collect(),
+    );
+    let mut specs: Vec<Spec> = scenarios.into_iter().filter_map(spec_of_scenario).collect();
+    specs.dedup();
+    specs
+}
+
+/// Probe `quint` for the specs the invocation involves. `Ok(None)` when it involves none.
+fn probe_quint(args: &Args) -> Result<Option<Quint>, String> {
+    let specs = specs_involved(args);
+    if specs.is_empty() {
+        return Ok(None);
+    }
+    Quint::probe(&specs, &dst_artifact_dir()).map(Some)
+}
+
+/// The outcome of an invocation `quint` refused before any seed ran.
+fn refused(reason: &str, started: Instant) -> Outcome {
+    eprintln!("dst: REFUSED quint: {reason}");
+    Outcome {
+        mode: Mode::Replay(None),
+        seeds_run: 0,
+        runs: Vec::new(),
+        failures: vec![FailureRecord::unplayed(
+            FailureKind::Refused,
+            None,
+            format!("quint: {reason}"),
+            "cargo dst --validate-every 0".to_owned(),
+        )],
+        distinct_traces: None,
+        quint: None,
+        wall_clock: started.elapsed(),
+    }
 }
 
 /// Exit status of a finished run: 0 iff nothing failed. A usage error (2) never reaches here:
@@ -413,10 +694,20 @@ impl Console {
 
 fn run(args: &Args) -> Result<Outcome> {
     let started = Instant::now();
+    let quint = match probe_quint(args) {
+        Ok(quint) => quint,
+        Err(reason) => {
+            let mut outcome = refused(&reason, started);
+            finish(&mut outcome, started, Console::stdout_only(), None)?;
+            return Ok(outcome);
+        }
+    };
+    let mut validation = Validation::new(quint.as_ref(), args.validate_every);
     if let Some(path) = &args.replay {
         let mut console = Console::stdout_only();
-        let mut outcome = run_replay(path, started, &mut console);
-        finish(&mut outcome, started, console)?;
+        let mut outcome = run_replay(path, started, &mut console, &mut validation);
+        validation.conclude(&mut outcome, &mut console);
+        finish(&mut outcome, started, console, quint.as_ref())?;
         return Ok(outcome);
     }
     match (args.seeds, args.budget) {
@@ -424,8 +715,9 @@ fn run(args: &Args) -> Result<Outcome> {
             let seed = args.seed.unwrap_or_else(fresh_seed);
             let mut console = Console::stdout_only();
             console.line(&format!("seed: {seed}"));
-            let mut outcome = run_single(seed, args.only, started, &mut console);
-            finish(&mut outcome, started, console)?;
+            let mut outcome = run_single(seed, args.only, started, &mut console, &mut validation);
+            validation.conclude(&mut outcome, &mut console);
+            finish(&mut outcome, started, console, quint.as_ref())?;
             Ok(outcome)
         }
         (seeds, budget) => {
@@ -434,9 +726,17 @@ fn run(args: &Args) -> Result<Outcome> {
             console.line(&format!("sweep root seed: {root}"));
             let limit =
                 seeds.map_or_else(|| Limit::Budget(budget.unwrap_or_default()), Limit::Count);
-            let mut outcome =
-                sweep_with_corpus(&corpus_root(), root, limit, args, started, &mut console);
-            finish(&mut outcome, started, console)?;
+            let mut outcome = sweep_with_corpus(
+                &corpus_root(),
+                root,
+                limit,
+                args,
+                started,
+                &mut console,
+                &mut validation,
+            );
+            validation.conclude(&mut outcome, &mut console);
+            finish(&mut outcome, started, console, quint.as_ref())?;
             Ok(outcome)
         }
     }
@@ -451,9 +751,10 @@ fn sweep_with_corpus(
     args: &Args,
     started: Instant,
     console: &mut Console,
+    validation: &mut Validation<'_>,
 ) -> Outcome {
-    let corpus_failures = replay_corpus(corpus, args.only, console);
-    let mut outcome = run_sweep(root, limit, args, started, console);
+    let corpus_failures = replay_corpus(corpus, args.only, console, validation);
+    let mut outcome = run_sweep(root, limit, args, started, console, validation);
     outcome.failures.splice(0..0, corpus_failures);
     outcome
 }
@@ -480,6 +781,7 @@ fn replay_corpus(
     root: &Path,
     only: Option<Invariant>,
     console: &mut Console,
+    validation: &mut Validation<'_>,
 ) -> Vec<FailureRecord> {
     let mut failures = Vec::new();
     let mut report = |path: &Path, failure: Option<FailureRecord>| {
@@ -530,7 +832,7 @@ fn replay_corpus(
             }
         };
         for file in files {
-            report(&file, replay_corpus_entry(&file, scenario));
+            report(&file, replay_corpus_entry(&file, scenario, validation));
         }
     }
     failures
@@ -538,7 +840,11 @@ fn replay_corpus(
 
 /// Replay one corpus entry: it must parse and replay green as the scenario of its directory. The
 /// failure, when it does not.
-fn replay_corpus_entry(file: &Path, scenario: Invariant) -> Option<FailureRecord> {
+fn replay_corpus_entry(
+    file: &Path,
+    scenario: Invariant,
+    validation: &mut Validation<'_>,
+) -> Option<FailureRecord> {
     let unreplayed = |kind, cause| Some(FailureRecord::of_file(kind, None, cause, file));
     let schedule = match ScheduleFile::read(file) {
         Ok(schedule) => schedule,
@@ -548,6 +854,7 @@ fn replay_corpus_entry(file: &Path, scenario: Invariant) -> Option<FailureRecord
         Ok(report) => report,
         Err(cause) => return unreplayed(FailureKind::Harness, cause),
     };
+    validation.offer_file(file, &report);
     let name = scenario.as_canonical();
     let result = report
         .invariants
@@ -569,13 +876,19 @@ fn replay_corpus_entry(file: &Path, scenario: Invariant) -> Option<FailureRecord
 }
 
 /// Replay one schedule file with no twin check and print its result lines.
-fn run_replay(path: &Path, started: Instant, console: &mut Console) -> Outcome {
+fn run_replay(
+    path: &Path,
+    started: Instant,
+    console: &mut Console,
+    validation: &mut Validation<'_>,
+) -> Outcome {
     let failed = |failure: FailureRecord| Outcome {
         mode: Mode::Replay(None),
         seeds_run: 0,
         runs: Vec::new(),
         failures: vec![failure],
         distinct_traces: None,
+        quint: None,
         wall_clock: started.elapsed(),
     };
     let schedule = match ScheduleFile::read(path) {
@@ -592,6 +905,7 @@ fn run_replay(path: &Path, started: Instant, console: &mut Console) -> Outcome {
         }
     };
     let seed = report.seed;
+    validation.offer_file(path, &report);
     let mut run = SeedRun::new(seed, report, &[]);
     // Whatever failed, replaying the same file reproduces it; re-planning the seed would not.
     for failure in &mut run.failures {
@@ -606,6 +920,7 @@ fn run_replay(path: &Path, started: Instant, console: &mut Console) -> Outcome {
         failures: run.failures.clone(),
         runs: vec![run],
         distinct_traces: None,
+        quint: None,
         wall_clock: started.elapsed(),
     }
 }
@@ -631,8 +946,13 @@ fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
 /// Write the failure files, stamp the wall clock, write the artifacts and print the failure blocks.
 /// The artifacts are written whatever failed before them; a write error is returned once the
 /// failure blocks are printed, and in place of the success line.
-fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Result<()> {
-    write_failure_files(outcome, Harness::plan);
+fn finish(
+    outcome: &mut Outcome,
+    started: Instant,
+    mut console: Console,
+    quint: Option<&Quint>,
+) -> Result<()> {
+    write_failure_files(outcome, Harness::plan, quint);
     // Stamped after the failure files, so the wall clock includes the shrink.
     outcome.wall_clock = started.elapsed();
     // Failure artifacts are *always* required (ADR-0006 "Upload both artifacts regardless of
@@ -665,13 +985,18 @@ fn finish(outcome: &mut Outcome, started: Instant, mut console: Console) -> Resu
 fn write_failure_files(
     outcome: &mut Outcome,
     plan_of: impl Fn(RootSeed, Invariant) -> ScheduleFile,
+    quint: Option<&Quint>,
 ) {
     if matches!(outcome.mode, Mode::Replay(_)) {
         return;
     }
     let dir = dst_artifact_dir().join(FAILURES_DIR);
     let mut write_errors = Vec::new();
-    for failure in outcome.failures.iter_mut().filter(|f| f.kind == FailureKind::Invariant) {
+    let shrinkable = |failure: &&mut FailureRecord| {
+        failure.schedule.is_none()
+            && matches!(failure.kind, FailureKind::Invariant | FailureKind::QuintRejected)
+    };
+    for failure in outcome.failures.iter_mut().filter(shrinkable) {
         let (Some(seed), Some(invariant)) = (
             failure.seed,
             failure.invariant.as_deref().and_then(|name| name.parse::<Invariant>().ok()),
@@ -682,9 +1007,14 @@ fn write_failure_files(
         let written = std::fs::create_dir_all(&dir)
             .wrap_err_with(|| format!("create_dir_all({})", dir.display()))
             .and_then(|()| {
-                shrink_failing_plan(&plan_of(seed, invariant), invariant)
-                    .write(&path)
-                    .wrap_err_with(|| format!("write {}", path.display()))
+                let plan = plan_of(seed, invariant);
+                let shrunk = match (failure.kind, quint) {
+                    (FailureKind::QuintRejected, Some(quint)) => {
+                        shrink_rejected_plan(&plan, invariant, quint)
+                    }
+                    _ => shrink_failing_plan(&plan, invariant),
+                };
+                shrunk.write(&path).wrap_err_with(|| format!("write {}", path.display()))
             });
         match written {
             Ok(()) => failure.schedule = Some(path),
@@ -711,6 +1041,34 @@ fn shrink_failing_plan(plan: &ScheduleFile, invariant: Invariant) -> ScheduleFil
         execute_replay(candidate)
             .is_ok_and(|report| report.failures.iter().any(|failure| failure.invariant == name))
     })
+}
+
+/// `plan` less every row Quint's rejection does not need (ADR-0399): a candidate stands when its
+/// replay yields a `spec_trace` and Quint still rejects it. A candidate that cannot be replayed,
+/// or that has no `spec_trace`, does not stand.
+fn shrink_rejected_plan(plan: &ScheduleFile, invariant: Invariant, quint: &Quint) -> ScheduleFile {
+    let name = invariant.as_canonical();
+    shrink_schedule(plan, |candidate| {
+        let Ok(report) = execute_replay(candidate) else { return false };
+        let result = report
+            .invariants
+            .iter()
+            .find(|result| result.name == name && result.status == InvariantStatus::Pass);
+        quint_still_rejects(result.and_then(|result| result.spec_trace.as_ref()), |trace| {
+            verdict_of(quint.validate(std::slice::from_ref(trace), false).remove(0))
+        })
+    })
+}
+
+/// A trace's validation as the verdict the shrink oracle judges.
+fn verdict_of(validation: TraceValidation) -> Verdict {
+    match validation {
+        TraceValidation::Validated => Verdict::Pass,
+        TraceValidation::Rejected { detail, .. } => Verdict::Rejected { detail },
+        TraceValidation::NotValidated(detail) | TraceValidation::ToolError(detail) => {
+            Verdict::ToolError { detail }
+        }
+    }
 }
 
 /// A seed worker's answer.
@@ -754,9 +1112,13 @@ fn run_single(
     only: Option<Invariant>,
     started: Instant,
     console: &mut Console,
+    validation: &mut Validation<'_>,
 ) -> Outcome {
     let answer = SeedAnswer { index: 0, seed, result: execute_seed(seed, only, true) };
     let (run, failures) = absorb(answer, console);
+    if let Some(run) = &run {
+        validation.offer_seed(0, run);
+    }
     let runs: Vec<SeedRun> = run.into_iter().collect();
     let failures = runs.iter().flat_map(|run| run.failures.clone()).chain(failures).collect();
     Outcome {
@@ -765,6 +1127,7 @@ fn run_single(
         runs,
         failures,
         distinct_traces: None,
+        quint: None,
         wall_clock: started.elapsed(),
     }
 }
@@ -841,6 +1204,7 @@ impl SweepLedger {
             runs: retained.into_values().collect(),
             failures,
             distinct_traces: Some(distinct),
+            quint: None,
             wall_clock: started.elapsed(),
         }
     }
@@ -854,12 +1218,15 @@ fn run_sweep(
     args: &Args,
     started: Instant,
     console: &mut Console,
+    validation: &mut Validation<'_>,
 ) -> Outcome {
     let jobs = args.jobs.map_or_else(
         || std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
         |jobs| usize::try_from(jobs).unwrap_or(usize::MAX),
     );
     let next = AtomicU64::new(0);
+    // The traces collected so far: a budgeted sweep keeps back the time to validate them.
+    let collected = AtomicUsize::new(0);
     let (sender, receiver) = mpsc::channel::<SeedAnswer>();
     let mut ledger = SweepLedger::default();
 
@@ -867,12 +1234,14 @@ fn run_sweep(
         for _ in 0..jobs {
             let sender = sender.clone();
             let next = &next;
+            let collected = &collected;
             std::thread::Builder::new()
                 .stack_size(WORKER_STACK_BYTES)
                 .spawn_scoped(scope, move || {
                     loop {
                         let index = next.fetch_add(1, Ordering::SeqCst);
-                        if !limit.admits(index, started.elapsed()) {
+                        let reserve = validation_reserve(collected.load(Ordering::SeqCst));
+                        if !limit.admits(index, started.elapsed() + reserve) {
                             break;
                         }
                         let seed = RootSeed::sweep_seed(root, index);
@@ -889,6 +1258,10 @@ fn run_sweep(
         for answer in receiver {
             let index = answer.index;
             let (run, failures) = absorb(answer, console);
+            if let Some(run) = &run {
+                validation.offer_seed(index, run);
+                collected.store(validation.pending.len(), Ordering::SeqCst);
+            }
             ledger.record(index, run, failures);
         }
     });
@@ -1077,6 +1450,9 @@ struct Summary {
     seeds_run: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     scenarios: Option<Vec<ScenarioEntry>>,
+    /// Quint validation: absent when none ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quint: Option<QuintReport>,
     // Top-level failure fields — populated only on red runs.
     #[serde(skip_serializing_if = "Option::is_none")]
     invariant: Option<String>,
@@ -1201,16 +1577,14 @@ fn write_artifacts(outcome: &Outcome) -> Result<()> {
     write_summary(outcome)
 }
 
-fn write_summary(outcome: &Outcome) -> Result<()> {
-    let dir = dst_artifact_dir();
-    std::fs::create_dir_all(&dir).wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
-
+/// The `summary.json` content of a finished run.
+fn build_summary(outcome: &Outcome) -> Summary {
     let first_failure = outcome.failures.first();
     let sweep_root_seed = match outcome.mode {
         Mode::Sweep(root) => Some(root.get()),
         Mode::Single(_) | Mode::Replay(_) => None,
     };
-    let summary = Summary {
+    Summary {
         seed: first_failure.map_or_else(|| outcome.mode.seed(), |f| f.seed).map(RootSeed::get),
         git_sha: git_sha(),
         toolchain: toolchain(),
@@ -1238,13 +1612,21 @@ fn write_summary(outcome: &Outcome) -> Result<()> {
                 .map(|(name, count)| ScenarioEntry { name: name.clone(), distinct_traces: *count })
                 .collect()
         }),
+        quint: outcome.quint.clone(),
         invariant: first_failure.and_then(|f| f.invariant.clone()),
         failing_invariant: first_failure.and_then(|f| f.invariant.clone()),
         tick: first_failure.map(|f| f.tick),
         host: first_failure.map(|f| f.host.clone()),
         cause: first_failure.map(|f| f.cause.clone()),
         reproduce: first_failure.map(|f| f.reproduce.clone()),
-    };
+    }
+}
+
+fn write_summary(outcome: &Outcome) -> Result<()> {
+    let dir = dst_artifact_dir();
+    std::fs::create_dir_all(&dir).wrap_err_with(|| format!("create_dir_all({})", dir.display()))?;
+
+    let summary = build_summary(outcome);
     let summary_path = dir.join("summary.json");
     let serialised = serde_json::to_string_pretty(&summary).wrap_err("serialise summary.json")?;
     std::fs::write(&summary_path, serialised)
@@ -1297,6 +1679,7 @@ mod tests {
             runs: vec![run],
             failures,
             distinct_traces: None,
+            quint: None,
             wall_clock: Duration::from_millis(5),
         }
     }
@@ -1346,6 +1729,7 @@ mod tests {
             &args,
             Instant::now(),
             &mut console,
+            &mut Validation::off(),
         );
 
         let log = std::fs::read_to_string(&log_path).expect("read the log");
@@ -1450,6 +1834,7 @@ mod tests {
             failures: run.failures.clone(),
             runs: vec![run],
             distinct_traces: None,
+            quint: None,
             wall_clock: Duration::ZERO,
         };
         assert_eq!(exit_status(&outcome), 1);
@@ -1484,6 +1869,7 @@ mod tests {
             runs,
             failures,
             distinct_traces: Some(distinct),
+            quint: None,
             wall_clock: Duration::ZERO,
         };
         assert_eq!(exit_status(&outcome), 1);
@@ -1712,7 +2098,7 @@ mod tests {
         let log_path = dir.path().join("output.log");
         let mut console = logging_console(&log_path);
 
-        let failures = replay_corpus(&corpus, Some(kept), &mut console);
+        let failures = replay_corpus(&corpus, Some(kept), &mut console, &mut Validation::off());
 
         let log = std::fs::read_to_string(&log_path).expect("read the log");
         assert!(failures.is_empty(), "{failures:?}");
@@ -1730,7 +2116,7 @@ mod tests {
         write_planned(&entry, selected, 21);
         let mut console = logging_console(&dir.path().join("output.log"));
 
-        let failures = replay_corpus(&corpus, None, &mut console);
+        let failures = replay_corpus(&corpus, None, &mut console, &mut Validation::off());
 
         assert_eq!(failures.len(), 1, "{failures:?}");
         let failure = &failures[0];
@@ -1754,7 +2140,7 @@ mod tests {
         write_ghost_writer_entry(&entry, 21);
         let mut console = logging_console(&dir.path().join("output.log"));
 
-        let failures = replay_corpus(&corpus, None, &mut console);
+        let failures = replay_corpus(&corpus, None, &mut console, &mut Validation::off());
 
         assert_eq!(failures.len(), 1, "{failures:?}");
         let failure = &failures[0];
@@ -1773,7 +2159,8 @@ mod tests {
         let file = dir.path().join("ghost.toml");
         write_ghost_writer_entry(&file, 21);
 
-        let outcome = run_replay(&file, Instant::now(), &mut Console::stdout_only());
+        let outcome =
+            run_replay(&file, Instant::now(), &mut Console::stdout_only(), &mut Validation::off());
 
         assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
         let failure = &outcome.failures[0];
@@ -1793,7 +2180,8 @@ mod tests {
         let file = tmp.path().join("garbage.toml");
         std::fs::write(&file, "invariant = [unterminated").expect("write the file");
 
-        let outcome = run_replay(&file, Instant::now(), &mut Console::stdout_only());
+        let outcome =
+            run_replay(&file, Instant::now(), &mut Console::stdout_only(), &mut Validation::off());
         write_artifacts(&outcome).expect("write_artifacts");
         drop(guard);
 
@@ -1824,12 +2212,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut console = logging_console(&dir.path().join("output.log"));
 
-        let absent = replay_corpus(&dir.path().join("absent"), None, &mut console);
+        let absent =
+            replay_corpus(&dir.path().join("absent"), None, &mut console, &mut Validation::off());
         assert!(absent.is_empty(), "{absent:?}");
 
         let root = dir.path().join("not-a-directory");
         std::fs::write(&root, "a file").expect("write the file");
-        let failures = replay_corpus(&root, None, &mut console);
+        let failures = replay_corpus(&root, None, &mut console, &mut Validation::off());
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert_eq!(failures[0].kind.as_str(), "schedule-file");
         assert!(failures[0].cause.contains(&root.display().to_string()), "{}", failures[0].cause);
@@ -1845,7 +2234,7 @@ mod tests {
         std::fs::write(corpus.join("stray.toml"), "x = 1").expect("write the file");
         let mut console = logging_console(&dir.path().join("output.log"));
 
-        let failures = replay_corpus(&corpus, None, &mut console);
+        let failures = replay_corpus(&corpus, None, &mut console, &mut Validation::off());
 
         assert_eq!(failures.len(), 2, "{failures:?}");
         for failure in &failures {
@@ -1868,7 +2257,7 @@ mod tests {
             .expect("block the failures directory");
         let mut outcome = outcome_of(failed_cluster_report(RootSeed::new(9)));
 
-        let finished = finish(&mut outcome, Instant::now(), Console::stdout_only());
+        let finished = finish(&mut outcome, Instant::now(), Console::stdout_only(), None);
         drop(guard);
 
         assert!(finished.is_ok(), "{finished:?}");
@@ -1927,7 +2316,7 @@ mod tests {
         write_ghost_writer_entry(&full, 9);
         let mut outcome = outcome_of(failed_cluster_report(RootSeed::new(9)));
 
-        write_failure_files(&mut outcome, |_, _| ScheduleFile::read(&full).expect("reads"));
+        write_failure_files(&mut outcome, |_, _| ScheduleFile::read(&full).expect("reads"), None);
         drop(guard);
 
         let written = tmp.path().join("dst").join(FAILURES_DIR).join(format!("{CLUSTER}-9.toml"));
@@ -1981,14 +2370,114 @@ mod tests {
             failures: run.failures.clone(),
             runs: vec![run],
             distinct_traces: None,
+            quint: None,
             wall_clock: Duration::ZERO,
         };
 
-        write_failure_files(&mut outcome, |_, _| unreachable!("a twin mismatch has no plan"));
+        write_failure_files(&mut outcome, |_, _| unreachable!("a twin mismatch has no plan"), None);
         drop(guard);
 
         assert!(!tmp.path().join("dst").join(FAILURES_DIR).exists());
         assert!(outcome.failures[0].schedule.is_none());
+    }
+
+    /// Criterion: `--validate-every N` validates the trace of every Nth fresh seed, starting
+    /// with the first; `0` validates none.
+    #[test]
+    fn validation_is_scheduled_on_every_nth_fresh_seed_and_off_at_zero() {
+        for index in 0..8 {
+            assert!(!validates_fresh_seed(0, index), "0 turns validation off (index {index})");
+            assert!(validates_fresh_seed(1, index), "1 validates every seed (index {index})");
+        }
+        let scheduled: Vec<u64> = (0..10).filter(|index| validates_fresh_seed(3, *index)).collect();
+        assert_eq!(scheduled, vec![0, 3, 6, 9]);
+    }
+
+    /// Criterion: for any `N >= 1` a corpus entry or replayed file with a spec is always
+    /// validated; `0` validates none.
+    #[test]
+    fn a_stored_schedule_is_validated_for_every_n_but_zero() {
+        assert!(!validates_stored_schedule(0));
+        for every in [1, 2, 7, 1000] {
+            assert!(validates_stored_schedule(every), "every = {every}");
+        }
+    }
+
+    /// Criterion (ADR-0399): when the original failure is a Quint rejection, a shrink candidate
+    /// counts as still failing only if its replay yields a `spec_trace` and Quint still rejects
+    /// it; a candidate whose `spec_trace` is `None` is not a failure and never reaches Quint.
+    #[test]
+    fn a_quint_rejection_shrink_candidate_stands_only_with_a_spec_trace_that_quint_still_rejects() {
+        use quint::verdict::Verdict;
+
+        let trace = SpecTrace::NodeVolume(Vec::new());
+        let rejected =
+            || Verdict::Rejected { detail: "Expect condition does not hold true".into() };
+
+        assert!(quint_still_rejects(Some(&trace), |_| rejected()));
+        assert!(!quint_still_rejects(Some(&trace), |_| Verdict::Pass));
+        assert!(
+            !quint_still_rejects(Some(&trace), |_| Verdict::ToolError { detail: "boom".into() }),
+            "a tool error is not a rejection"
+        );
+        assert!(!quint_still_rejects(None, |_| unreachable!(
+            "a candidate with no spec_trace is not sent to Quint"
+        )),);
+    }
+
+    /// Criterion: a Quint rejection, a Quint tool error and a refusal are DST failures: exit
+    /// status 1, each under its own `summary.json` kind.
+    #[test]
+    fn quint_rejected_quint_error_and_refused_failures_exit_one_under_their_own_kind() {
+        let kinds = [
+            (FailureKind::QuintRejected, "quint-rejected"),
+            (FailureKind::QuintError, "quint-error"),
+            (FailureKind::Refused, "refused"),
+        ];
+        for (kind, name) in kinds {
+            assert_eq!(kind.as_str(), name);
+            let seed = RootSeed::new(4);
+            let mut outcome =
+                outcome_of(report_of(seed, vec![passing_result("scenario-a", digest(1))]));
+            outcome.failures.push(FailureRecord::unplayed(
+                kind,
+                Some(seed),
+                "cause".to_owned(),
+                reproduce_seed(seed, None),
+            ));
+            assert_eq!(exit_status(&outcome), 1, "{name}");
+            let summary = serde_json::to_value(build_summary(&outcome)).expect("serialises");
+            assert_eq!(summary["failures"][0]["kind"], name);
+        }
+    }
+
+    /// Criterion: `summary.json` gains `quint: {version, traces_validated}`, absent when no
+    /// validation ran.
+    #[test]
+    fn summary_json_carries_the_quint_version_and_validated_count_only_when_validation_ran() {
+        let seed = RootSeed::new(4);
+        let mut outcome =
+            outcome_of(report_of(seed, vec![passing_result("scenario-a", digest(1))]));
+
+        let without = serde_json::to_value(build_summary(&outcome)).expect("serialises");
+        assert!(without.get("quint").is_none(), "no validation, no quint field: {without}");
+
+        outcome.quint = Some(QuintReport { version: "0.33.1".to_owned(), traces_validated: 3 });
+        let with = serde_json::to_value(build_summary(&outcome)).expect("serialises");
+        assert_eq!(
+            with["quint"],
+            serde_json::json!({ "version": "0.33.1", "traces_validated": 3 })
+        );
+    }
+
+    /// Criterion: a budgeted sweep keeps back the time to validate the traces it collected: one
+    /// chunk's estimate per ten traces, none when nothing was collected.
+    #[test]
+    fn a_budgeted_sweep_reserves_time_for_the_chunks_it_has_collected() {
+        assert_eq!(validation_reserve(0), Duration::ZERO);
+        assert_eq!(validation_reserve(1), VALIDATION_ESTIMATE_PER_CHUNK);
+        assert_eq!(validation_reserve(10), VALIDATION_ESTIMATE_PER_CHUNK);
+        assert_eq!(validation_reserve(11), VALIDATION_ESTIMATE_PER_CHUNK * 2);
     }
 
     /// Serialises env-var mutation across tests in this module — cargo
