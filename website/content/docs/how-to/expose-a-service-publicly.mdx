@@ -176,6 +176,45 @@ curl --tlsv1.3 --http1.1 \
 The URL host, the TLS server name and the `Host` header must all be the Route's
 hostname.
 
+## Why a hostname is refused
+
+A Route's hostname reaches only the Service the Route names. For each request the
+gateway compares the workload identity of the backend it selected with the identity
+of the Route's Service. If they differ, the gateway closes the connection to that
+backend before the TLS handshake, sends no request bytes, and answers `502` with an
+empty body.
+
+A Route stays declared when you delete its Service. After the delete, requests
+answer `503` while no workload holds the freed virtual IP, because the Service's
+map entries are gone. Once another workload takes that address, requests answer
+`502`.
+
+The gateway compares workload ids, not allocations. A restarted Service is still
+served. A Service deleted and deployed again under the same id is served when it
+receives the same virtual IP. If it receives a different one, see the limits below.
+A new workload deployed under the deleted Service's id is also served, because the
+id is the identity.
+
+A refusal writes one `WARN` line to the `serve` output at the default log level:
+
+```text
+WARN upstream identity is not the Route's Service; the request is a 502 route_id=public-api expected_service=api selected_identity=spiffe://overdrive.local/workload/docs-site
+```
+
+`route_id` is the Route, `expected_service` is the Service the Route names, and
+`selected_identity` is the workload that holds the address, here a workload named
+`docs-site`. The line carries no request header, path or body. The default log
+format prints the message and fields but not the event's name,
+`gateway.upstream.identity_refused`. The gateway writes at most one such line per
+Route generation per 60 seconds, however many requests it refuses. Replacing the
+Route reopens the bound. The refusal does not change `GET /v1/gateway/status`.
+
+To stop the refusals, change or withdraw the Route. Redeploying the Service does
+not end them when another workload holds the freed address, because the redeployed
+Service gets a different virtual IP and the gateway keeps dialling the old one until
+the Route set changes. An identical Route is unchanged and does not change the
+Route set.
+
 ## When it fails
 
 | Symptom | Likely cause |
@@ -184,8 +223,16 @@ hostname.
 | `421` | `Host` differs from the TLS server name. |
 | `502` right after a Service starts | The backend is not listening yet. The gateway does not wait for health. Retry. |
 | `502` for a stopped Service | The Service has no running backend. |
+| `502` with a `WARN` line in the `serve` output | The address the gateway dialled now belongs to a different workload. See [Why a hostname is refused](#why-a-hostname-is-refused). |
 | `503` | The Service has no backend in the kernel map. |
 | `409 gateway_disabled` on deploy | `serve` started without the gateway flags. |
+
+## Limits
+
+- A node holds one Route. Issue [#352: several Routes and hostnames on one listener](https://github.com/overdrive-sh/overdrive/issues/352) tracks lifting this.
+- A Service redeployed with a changed spec can receive a new virtual IP. The gateway keeps the address it resolved until the Route set changes, so the hostname answers `502` or `503` until you change or withdraw the Route. Issue [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425) tracks this.
+- After `serve` restarts, a stored backend record can name a guest address that another workload now holds. The gateway's first TLS flight, which carries the server name and protocol for the hostname, can reach that workload. The workload's guest refuses the handshake, and the gateway sends no HTTP byte. Issue [#424: stale backend rows after a restart](https://github.com/overdrive-sh/overdrive/issues/424) tracks closing this.
+- Whoever deploys a workload under a deleted Service's id receives the Route's traffic. Issues [#81: operator certificates](https://github.com/overdrive-sh/overdrive/issues/81) and [#269: multi-tenancy primitives](https://github.com/overdrive-sh/overdrive/issues/269) track authorization and scoping.
 
 ## Where to go next
 

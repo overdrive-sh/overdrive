@@ -1,0 +1,217 @@
+---
+title: "Making a deleted Service's hostname stop answering for someone else"
+description: "A Route stays declared when its Service is deleted, and the freed virtual IP goes to the next Service. We pin the Route's Service identity before the handshake, and this post covers what we rejected, what it costs, and the restart window we left open."
+date: 2026-12-26
+author: The Overdrive team
+summary: The public gateway now serves a Route's hostname only from the Service the Route names. This post covers the problem, the alternatives we rejected (withdraw on workload change, a teardown gate, quarantining freed addresses, pinning at the handshake), the bounded refusal event, a race we found while checking the design, the restart window we did not close, and what the tests and one run on a physical server do and do not show.
+---
+
+Overdrive's public ingress gateway answers HTTPS requests for a hostname by
+forwarding them to a Service. You declare a Route that names the hostname, a
+certificate and a Service. The gateway resolves the Service to its virtual IP (VIP)
+once and keeps that address until the Route set changes. It connects to the
+address, and the kernel picks a backend from the Service map. The gateway then
+opens a mutual-TLS connection to the backend and checks that the peer's workload
+identity matches the backend the kernel picked.
+
+That check had a hole. A Route stays declared when you delete its Service. The
+VIP allocator frees the Service's address and hands the lowest free one to the next
+Service. If that Service listens on the same port, the kernel picks one of its
+backends for the Route's connection. Its identity matches the backend the kernel
+picked, because the check compared the peer with the pick and never with the Route.
+`pay.example.com`, declared for `pay-api`, answered with `docs-site`.
+
+## What we needed
+
+The Route names a Service, so the Route should decide who may answer. We set four
+requirements:
+
+- No request byte reaches a workload other than the Route's Service.
+- The rule holds whatever the order of events. It holds whether the VIP was freed
+  before or after the gateway noticed, and when a redeployed Service gets a new VIP
+  while the gateway still holds the old one.
+- A restarted Service, and one deleted and deployed again under the same id, keep
+  being served.
+- The gateway fails closed when it cannot establish either identity.
+
+## Alternatives we rejected
+
+**Watch workload heads and withdraw.** The gateway would observe that the Service
+changed and drop its frontend. This races the VIP release. Between the release and the
+withdrawal, the stranger answers. It fixes the order of two events and adds a
+second teardown mechanism to a component that has none.
+
+**Gate teardown.** Holding the delete until the gateway lets go has the same
+flaw. It orders events and does not cover a Service that gets a new VIP while the
+Route is untouched.
+
+**Quarantine freed VIPs.** Waiting before the allocator reuses an address is a timing
+heuristic. Any value is either too short to be safe or long enough to keep addresses
+out of service. It does not help the new-VIP case either.
+
+**Pin at the handshake.** Pass the Route's identity into the existing mutual-TLS
+check, so the stranger's certificate fails it. This is the obvious reading of the
+problem and it is safe for application data. It still opens a connection and sends
+a ClientHello, which carries the Route's hostname as the server name, to a workload
+that never asked for it. It also leaves the lookup of the selected backend's
+identity with no caller that uses the result, and it makes the operator's event
+depend on the stranger presenting a certificate.
+
+**Re-resolve the frontend on every request.** The gateway would look up the Service's
+current VIP each time and never hold a stale one. It reads the store on every request,
+which puts a lookup on the hot path to close a window the pin already makes safe. We
+left the held address in place. Issue [#425](https://github.com/overdrive-sh/overdrive/issues/425)
+tracks re-resolving it without that cost.
+
+**Pin a spec digest or an allocation.** A workload's certificate names the workload
+and nothing finer, so a peer cannot prove either. A digest pin would also refuse a
+redeploy of the same id with a new spec.
+
+## What we built
+
+The connector compares two identities before it starts the handshake. One is the
+workload identity of the Route's Service, which is a pure function of the Route
+and needs no store read. The other is the identity the dataplane holds for the
+backend the kernel picked. If they differ, the connector closes the connection it
+opened for the kernel's pick and returns a distinct error. No handshake byte and
+no request byte leave. The client gets an empty `502`.
+
+The `502` was a decision. A `503` already means the kernel picked no backend, and
+a refused stranger is not that. The gateway also answers `502` for a wrong peer
+that passes the pick, so an existing status carries the meaning.
+
+The mutual-TLS check stays as the second gate. A request now needs the selected
+identity and the authenticated peer to equal the Route's Service identity.
+
+### What it costs
+
+By design, each request pays one identity comparison on a value it already holds,
+and a refused request costs one `connect(2)` to the other workload's address, which
+the kernel selection needs. We have not measured either cost.
+
+The pin is at workload granularity. Every allocation of the named workload is served,
+so a restart and a same-id redeploy keep working. The same rule serves anyone who
+registers a workload under a deleted Service's id after the delete. The certificate
+authenticates that workload correctly, and the single-operator model treats the id
+as the identity. Authorization and tenancy belong to
+[operator certificates](https://github.com/overdrive-sh/overdrive/issues/81) and
+[multi-tenancy primitives](https://github.com/overdrive-sh/overdrive/issues/269).
+
+## One bounded event
+
+After the pin, a recycled VIP looks like an unexplained `502`, and the only trace
+was a debug event that `overdrive serve` does not print by default. We added a
+`WARN` event that names the Route, the Service it expects and the identity the
+kernel selected.
+
+An unauthenticated client controls how many refusals happen, so one event per
+refusal would let it set our log volume. We keep one atomic "last event at" value on the
+Route generation. A refusal reads the clock, and if the value is unset or at least
+60 seconds old, it tries one compare-exchange. The refusal that wins records the event.
+The others record nothing and do not retry, so one of any set of concurrent refusals
+emits per interval.
+
+We keep no count of suppressed refusals. The event recurring every minute already
+tells an operator the refusal is ongoing, and a count would add a second atomic for a
+decision it does not enable. The event carries no header, path, query, body or client
+address. The gateway status endpoint is unchanged.
+
+## A stale identity association
+
+The connector learns which backend the kernel picked from a receipt that carries a backend id. It then reads
+the id's workload from an association the dataplane keeps. We found that this association outlives the id. When an id leaves every programmed
+generation, the association stays for the life of the process. A read that
+arrives late returns the old workload, and the table grows by one entry for every id
+ever created.
+
+We traced whether a stranger can use this on the production path. A guest address is
+released only after its VM is reaped, and the allocator hands addresses out in order.
+A freed address therefore comes back only in a narrow window. We checked the protocol
+with a formal model in the Quint model checker, and it finds two causes. The guest
+address pool hands out addresses in increasing order from a cursor. One cause is a
+boot-reserved lease, an address held since boot that the cursor never advanced past.
+The other is the cursor wrapping around to the start of the pool.
+
+A frontend whose VIP is reused passes through an empty generation first, so a live
+backend id never moves to another workload. What remains is a read of an id that
+departed between the pick and the read.
+
+We still closed it, because the association had no reader other than this late
+read. The dataplane now removes an id's association and releases its endpoint memo in
+the same step that removes the id from every generation. A read of a retired id
+fails closed with the missing-identity error, which already maps to `502` with no
+handshake and no event.
+
+The endpoint's next programming gets a fresh id. We read the association's history
+before removing it: the only recorded reason was that old receipts could still
+resolve, and the connector reads within one connect.
+
+## The window we did not close
+
+After a `serve` restart, the address pool starts empty and the stored backend records
+from the previous run persist. A record can name a guest address that the pool has since
+granted to a different workload. The gateway's first TLS flight can reach that
+workload's guest. The guest refuses the handshake and the gateway sends no HTTP byte,
+but the ClientHello with the hostname has left. Our pin does not cover this,
+because the comparison trusts the dataplane's programmed state, and here that state is
+stale.
+
+We have a proposed direction, not a delivered fix. It
+would bind each guest address to the workload whose lease holds it, and let the
+dataplane program an address only while that binding holds. The model checker, run on the simpler alternative of re-deriving the
+records at boot, found a ten-step counterexample in which a busy scope is reclaimed
+after boot. Issue
+[#424](https://github.com/overdrive-sh/overdrive/issues/424), stale `service_backends`
+rows after a restart, tracks the work, and it is a separate decision. Its scope also
+covers the gateway's first TLS flight reaching another workload.
+
+We also left a Service redeployed with a new VIP refused until the Route set
+changes, because the gateway keeps its resolved frontend. Deleting a Service and
+deploying it again serves only when it receives the same VIP. The pin makes that case
+safe and not live. Issue
+[#425](https://github.com/overdrive-sh/overdrive/issues/425) tracks re-resolving
+the frontend without racing the VIP release. The node still holds one Route, which
+[#352](https://github.com/overdrive-sh/overdrive/issues/352) tracks.
+
+## What we ran
+
+Three conformance tests run on a physical x86_64 server with KVM, start the
+gateway in-process inside a guest, and drive the production delete and deploy paths. In the
+recycled-VIP test, `api` serves and is deleted, then `docs-site` is deployed and
+receives `api`'s VIP. The test asserts that the allocator handed over the same VIP,
+that the public client gets `502`, that the refusal event names both workloads, and
+that `docs-site`'s own request counter reads zero. In the second test, `api` is
+redeployed with a changed spec and gets a new VIP while `docs-site` holds the old
+one. It gets the same `502` and the same zero. In the third, a restarted `api` and a
+same-id redeploy are both served with no refusal event.
+
+We also ran the built `overdrive serve` once on the physical server, at its default
+log level, kernel 7.0.0-48. Two control requests while `pay-api` served returned `200`
+and a guest `404`, with no refusal line. After we deleted `pay-api` and deployed
+`docs-site` onto its VIP, one request returned `502`, and `serve` printed:
+
+```text
+WARN upstream identity is not the Route's Service; the request is a 502 route_id=pay-route expected_service=pay-api selected_identity=spiffe://overdrive.local/workload/docs-site
+```
+
+The request carried a bearer header and a customer id in its path. Neither appears in
+any `serve` output.
+
+The default formatter prints the message and the fields and omits the event name,
+`gateway.upstream.identity_refused`. The event's name does not appear in default
+output. An operator sees the line above and can act on it.
+
+### What this does not show
+
+This is one run with one refused request and two controls, on one server.
+It does not measure how often the refusal holds. The tests cannot assert exactly one
+event, because the 60-second bound runs on the node's real clock. The gateway's own
+tests, which drive the request path in process, prove one event per interval on an injected clock. We have not measured
+the cost of the comparison, and we have not reproduced the restart window. Its
+description comes from reading the code and the dataplane's order of operations.
+
+## What follows
+
+A hostname now belongs to the workload id its Route names. Closing the restart
+window will take a change at the dataplane, so that it never programs an address
+whose holder it has not bound.

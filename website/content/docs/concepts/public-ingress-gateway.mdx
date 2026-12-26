@@ -104,17 +104,18 @@ in the roughly one second after a backend starts, before it listens, gets `502`.
 The gateway then opens a mutual-TLS connection to the backend using its own SVID,
 the SPIFFE identity certificate the node issues. That SVID sits in a dedicated
 slot, separate from the workload SVIDs the
-[identity model](/docs/concepts/identity) describes. The gateway verifies that the
-peer presents the workload identity of the backend the BPF selection chose. It
-checks the backend the program selected, not the Service the Route names. A
-replacement allocation of the same workload presents that identity and passes.
-A different workload answering at the same address does not, and the request gets
-`502`.
+[identity model](/docs/concepts/identity) describes. Before it starts the handshake, the gateway compares the workload identity of the
+backend the BPF selection chose with the identity of the Service the Route names. A
+mismatch ends the connection with `502` before any handshake or request byte
+leaves. The handshake then verifies that the peer presents that same identity. A
+replacement allocation of the same workload presents it and passes.
 
 A Service that stops keeps its backend in the kernel map. A request to it gets
-`502` and never reaches a different peer. A deleted Service is the exception.
-Its virtual IP can go to a new Service, and a Route that still names the deleted
-Service then reaches the new one. Issue [#423: pin the Route's upstream Service identity](https://github.com/overdrive-sh/overdrive/issues/423) tracks closing this.
+`502` and never reaches a different peer. The same holds for a deleted Service
+whose Route stays declared: its virtual IP can go to a new Service, and the Route
+still answers `502`, because the new Service is not the one the Route names. The
+[Expose a service publicly](/docs/how-to/expose-a-service-publicly#why-a-hostname-is-refused)
+page shows the log line the gateway writes when it refuses a request this way.
 
 ### The data path
 
@@ -161,12 +162,15 @@ most 1,152. Resident memory grows about 173 KiB per exchange on a base of
 - One Route per node. Issue
   [#352: several Routes and hostnames on one listener](https://github.com/overdrive-sh/overdrive/issues/352) tracks
   lifting this.
-- A deleted Service's Route stays declared, and it can reach another Service. The
-  gateway keeps the address it resolved for the Route and verifies the identity of
-  the backend it selects, not the Service the Route names. The allocator hands a
-  freed address to the next Service at once. Issue
-  [#423: pin the Route's upstream Service identity](https://github.com/overdrive-sh/overdrive/issues/423)
-  tracks closing this.
+- A Route's hostname reaches only the Service the Route names. The gateway compares
+  the workload identity of the backend it selects with the Route's Service before
+  it starts the handshake, and answers `502` on a mismatch. Issue
+  [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425)
+  tracks the case where a redeployed Service receives a new address and the
+  hostname stays refused until the Route set changes. Issue
+  [#424: stale backend rows after a restart](https://github.com/overdrive-sh/overdrive/issues/424)
+  tracks the window after a `serve` restart in which the first TLS flight can
+  reach another workload's guest, which refuses the handshake.
 - No CLI verb withdraws a Route. Issue
   [#355: CLI verbs for gateway status and Route withdrawal](https://github.com/overdrive-sh/overdrive/issues/355)
   tracks the verb.

@@ -1,12 +1,11 @@
-# ADR-0422 — A guest address is programmable only while it is bound to its holder's workload
+# ADR-0423 — A guest address is programmable only while it is bound to its holder's workload
 
 ## Status
 
 Proposed. Not approved by the user. It is the proposed direction for GH
 [#424](https://github.com/overdrive-sh/overdrive/issues/424) (a stale persisted `service_backends` row
 names a guest address the pool has reissued after a serve restart) and is decided in that feature's
-DESIGN; it is not part of the scope of `gateway-upstream-identity-pinning`. Numbered 0422 because
-origin/main carries ADRs up to at least 0421; renumber if another ADR lands first. It would support the
+DESIGN; it is not part of the scope of `gateway-upstream-identity-pinning`. It would support the
 claim of
 [ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md)
 across address reuse and a serve restart, and it is independent of

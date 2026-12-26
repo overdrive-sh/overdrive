@@ -34,8 +34,8 @@ It does not close the larger exposure. After a serve restart a stale persisted r
 address the pool has reissued, and the wrong tenant can then receive the gateway's ClientHello (SNI
 and ALPN for the Route's hostname); the exact-peer check refuses it and no HTTP octet is sent. That
 exposure is tracked by GH [#424](https://github.com/overdrive-sh/overdrive/issues/424), whose proposed
-direction is [ADR-0422](adr-0422-a-guest-address-is-programmable-only-while-bound-to-its-holder.md)
-(Proposed), and is not changed here. ADR-0422 is not part of this decision.
+direction is [ADR-0423](adr-0423-a-guest-address-is-programmable-only-while-bound-to-its-holder.md)
+(Proposed), and is not changed here. ADR-0423 is not part of this decision.
 
 A live id is not re-associated to a different workload on the production path: another VIP at the
 endpoint is refused, and a recycled frontend passes through an empty generation first.
