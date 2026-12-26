@@ -1,0 +1,15 @@
+label,variant,run,seconds,exit
+volume,NA4-FB6,trace_1,4.284373689,0
+volume,NA4-FB6,trace_4,23.961988154,0
+volume,NA5-FB6,trace_1,4.238640084,0
+volume,NA5-FB6,trace_4,31.691695264,0
+volume,NA6-FB6,trace_1,4.219899755,0
+volume,NA6-FB6,trace_4,40.531951301,0
+volume,NA7-FB6,trace_1,4.272342198,0
+volume,NA7-FB6,trace_4,51.078170207,0
+volume,NA8-FB6,trace_1,4.224372717,0
+volume,NA8-FB6,trace_4,63.593622356,0
+volume,NA9-FB6,trace_1,4.295245997,0
+volume,NA9-FB6,trace_4,76.293316139,0
+volume,NA10-FB6,trace_1,4.322524556,0
+volume,NA10-FB6,trace_4,91.886989667,0

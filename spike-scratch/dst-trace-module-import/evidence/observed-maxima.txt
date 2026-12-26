@@ -1,0 +1,6 @@
+volume traces 159 max launches 4 max faults 6 max actions 26
+launches dist [(1, 40), (2, 104), (3, 11), (4, 4)]
+faults dist [(0, 4), (1, 108), (2, 24), (3, 14), (4, 4), (5, 4), (6, 1)]
+gateway traces 407 max stages 3 max probes 3 max actions 15
+gateway stages dist [(1, 90), (2, 166), (3, 151)]
+Counter({'route_declare': 875, 'stage': 875, 'probe_result': 754, 'open_connection': 253, 'close_connection': 176, 'retire': 56, 'route_withdraw': 44})

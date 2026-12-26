@@ -1,0 +1,17 @@
+(metal 7.0.0-48-generic, quint 0.32.0, run 4767aa21d7929c2d5a4b52c0; `01-capture.sh 300`; dst --seeds 300 --validate-every 1 --only <scenario>)
+=== scenario volume-data-survives-restart seeds=300
+quint 0.32.0: 37 validated, 263 not validated
+dst: 300 seeds x 1 scenarios passed in 66676 ms
+=== scenario volume-no-drain-failure-charges-budget seeds=300
+quint 0.32.0: 83 validated, 217 not validated
+dst: 300 seeds x 1 scenarios passed in 64590 ms
+=== scenario volume-single-writer seeds=300
+quint 0.32.0: 39 validated, 261 not validated
+dst: 300 seeds x 1 scenarios passed in 117570 ms
+=== scenario gateway-application-generation-lifecycle-is-safe seeds=300
+quint 0.32.0: 107 validated, 193 not validated
+dst: 300 seeds x 1 scenarios passed in 36108 ms
+=== scenario gateway-application-shutdown-converges seeds=300
+quint 0.32.0: 300 validated, 0 not validated
+dst: 300 seeds x 1 scenarios passed in 84803 ms
+chunks captured: 63
