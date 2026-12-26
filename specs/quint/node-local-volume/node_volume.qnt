@@ -770,6 +770,14 @@ module vol_conf {
     OPS = Set("stop", "restart", "shutdown", "storeAbsent", "poolFull"), NA = 6, FB = 2,
     LIMIT = 6, DVMAX = 2, BOOTBOUND = false, TIMEFREE = false).* from "./node_volume"
 }
+// exhaustive safety with the boot deadline bounded (BootDeadline: the on-spec image of a guest boot-deadline start failure,
+// DESIGN Q7), at vol_ok's bounds: vol_conf's own NA = 6, LIMIT = 6 exceeds a 2400 s exhaustive check, and REC only adds the
+// recording variable
+module vol_ok_boot {
+  import node_volume(OFF = Set(), REC = false,
+    OPS = Set("stop", "restart", "shutdown", "storeAbsent", "poolFull"), NA = 4, FB = 2,
+    LIMIT = 3, DVMAX = 2, BOOTBOUND = true, TIMEFREE = false).* from "./node_volume"
+}
 // liveness: never stopped or restarted, faults finite (FB < LIMIT)
 module vol_live_start {
   import node_volume(OFF = Set(), REC = false, OPS = Set(), NA = 4, FB = 2, LIMIT = 2, DVMAX = 1, BOOTBOUND = true, TIMEFREE = true).* from "./node_volume"

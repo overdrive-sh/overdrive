@@ -20,6 +20,18 @@ heap_mb = 10240
 workers = 16
 
 [[check]]
+name = "vol-safety-boot-tlc"
+spec = "node_volume.qnt"
+main = "vol_ok_boot"
+invariant = "Safety"
+backend = "tlc"
+expect = "holds"
+ci = false
+timeout_secs = 6600
+heap_mb = 10240
+workers = 16
+
+[[check]]
 name = "vol-live-start"
 spec = "node_volume.qnt"
 main = "vol_live_start"
