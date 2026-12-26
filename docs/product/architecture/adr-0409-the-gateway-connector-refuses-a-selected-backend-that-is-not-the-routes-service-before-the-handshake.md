@@ -4,6 +4,8 @@
 
 Accepted — approved by the user 2026-12-25 (DESIGN of `gateway-upstream-identity-pinning`).
 
+Pending proposal: [ADR-0421](adr-0421-a-gateway-identity-read-fails-closed-when-the-selected-endpoints-programmed-workload-changed-since-the-intent-was-registered.md) (Proposed) refines the input of the comparison below (the selected identity is read bound to the intent). This decision is unchanged until that proposal is approved.
+
 ## Context
 
 [ADR-0408](adr-0408-a-gateway-request-reaches-only-the-workload-its-routes-service-names.md)

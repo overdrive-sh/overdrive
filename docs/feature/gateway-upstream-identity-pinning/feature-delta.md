@@ -580,6 +580,180 @@ No issue is created by this run. L2-L4 from DISCUSS are unchanged.
 
 To DISTILL (acceptance-designer): interface contract C-1..C-5, gate G-1 and scenarios B1-B6, the seeded invariant, the reproduction (DISTILL's first RED against the unfixed gateway, which is the premise check; S-1 was skipped by the user). To platform-architect: no external integration is added; no contract-test annotation. Architecture enforcement: no new module boundary; `dst-lint` already scans `overdrive-gateway`. The four-reviewer round ran once; this revision answers it. The user approved the design on 2026-12-25.
 
+## Wave: DESIGN / [REF] Receipt-bound selected identity (proposed)
+
+> Status: **Proposed.** Not approved by the user; nothing here is accepted, carried into DISTILL or dispatched to DELIVER until the numbered decisions below are ruled on. ADR: [ADR-0421](../../product/architecture/adr-0421-a-gateway-identity-read-fails-closed-when-the-selected-endpoints-programmed-workload-changed-since-the-intent-was-registered.md) (Proposed). The accepted ADR-0408/0409/0410 are unchanged; ADR-0409 carries a one-line note that its comparison input is refined if this is approved. Not run: any shell command, build or test; every trace below is a code reading, and `vendors/linux` is not checked out in the authoring worktree, so this section makes no new kernel claim.
+
+### Race evidence (code reading, cited)
+
+The connector's gate compares an identity read **after** the connect, from a mapping that can change; the identity is not bound to the selection.
+
+| # | Claim | Evidence |
+|---|---|---|
+| R1 | The connect and receipt come first, the identity read follows with no await between them, and the comparison and handshake follow the read | `crates/overdrive-gateway/src/connector.rs:59` (`dial(..).await?`), `:60-63` (`selected_backend_identity(selected.backend_id)`), `:65` (comparison), `:74-77` (`authenticate`) |
+| R2 | The BPF hook selects at the start of `connect(2)`; the receipt carries only `(outcome, backend_id)` | `crates/overdrive-bpf/src/programs/cgroup_connect4_gateway.rs:57-99` (`write_receipt(cookie, SELECTED, backend_id)` at `:90`); `crates/overdrive-bpf/src/maps/gateway_connect.rs:43-51` (eight bytes, no identity or version) |
+| R3 | So the interval from the hook to the identity read spans the TCP handshake, the task wake-up and `take_receipt`, not only the instructions between the two connector calls | `connector.rs:102-111` (the `connect` await, then `take_receipt`) |
+| R4 | A `BackendId` names an endpoint and is never reused for another endpoint | `crates/overdrive-dataplane/src/allocators/backend_id.rs:58-70` (memo keyed by `(ip, port, proto)`, monotonic counter), `:84-86` (`release` drops the memo entry only) |
+| R5 | A different workload at a memoised endpoint keeps the id; `apply_service` overwrites the association under the id on every commit | `crates/overdrive-dataplane/src/lib.rs:1417-1429` (`plan_service_apply`: `fresh` is true only for an endpoint with no memo), `:1700-1708` (`identities.insert(id, Applied { workload_identity })` for every planned backend); type doc `crates/overdrive-dataplane/src/gateway_connect.rs:38-47` ("a later commit … re-associates it") |
+| R6 | The read returns the id's association at call time and waits for an in-flight commit, so it can return the post-commit value for a selection made before the commit | `gateway_connect.rs:448-461` (`service_apply_commit.read()` then the id's `Applied` value) |
+| R7 | ADR-0347 states this as accepted behaviour, and the Quint run pins it | `adr-0347-…md` Consequences ("verified against workload B"); `specs/quint/public-ingress-gateway/selection_receipt.qnt:490-507` (`different_workload_takeover`: receipt taken before the takeover, read after it, resolves workload 2) |
+| R8 | The handshake's exact-peer check still refuses the stranger, so no HTTP octet leaves; but the gateway's ClientHello is sent first, which DDD-3 says does not happen | `connector.rs:71-77`; DDD-3 above; ADR-0409 Decision |
+| R9 | A second path of the same class exists: the id leaves every generation (withdraw or scale-down), orphan GC releases its memo entry (`lib.rs:1767-1802`), a later workload at that endpoint gets a *fresh* id, and the old id's association stays `Applied` forever (`gateway_connect.rs:38-47`: "never removed"). A late read of the old id then returns the old identity although the endpoint is programmed as another workload | `lib.rs:1700-1720`, `:1763-1805`; `backend_id.rs:84-86` |
+
+Both interleavings (R5 and R9) are **confirmed as code paths, not executed.** Mistake to avoid: they differ in direction. Pinning the identity at selection (a fixed id-to-identity table) closes R5 where selection saw the stranger, but passes where selection saw the Route's Service and the stranger answers later (R9, and the pending-SYN form of R5, where the SYN is answered seconds later by whoever then holds the endpoint). The late read closes the opposite direction. Neither alone is the property DDD-3 states; the property needs "the programmed workload at the selected endpoint did not change across the whole connect interval".
+
+**Premise grounding (design.md § "Ground the premise").** The producers of a connect interval that spans a re-association are: a connect whose SYN is retransmitted (1 s, 3 s, …) while the endpoint's guest is stopped and its address is handed to another allocation, and a task wake-up delayed after `connect(2)` completes. **Not traced:** the ordering of guest-address release, VMM exit and the `service_backends` row change in the teardown and placement path, which decides whether the dataplane can ever program an endpoint as workload S while the previous holder's guest still answers at it. If the address is released only after the VMM is gone, the leak window of R5 reduces to the pending-SYN form plus a scheduler stall, and DST (arbitrary schedules) is its only certain producer. This is validation item V-3 and is not a contract-shaping item: it changes how likely the race is, not what the contract is.
+
+### Decisions for the user (numbered; PROPOSE mode)
+
+**Decision A: how the gate's identity is bound to the connect.**
+
+- *Context.* The connector asks the dataplane "who is the workload at the selected backend id" after the connect (R1, R6). The dataplane answers with the association as of the read.
+- *Problem.* If the endpoint's workload changes between selection and the read (R5, R9), the answer describes a workload the socket did not connect to, and the gateway sends a ClientHello to a workload that is not the Route's Service. An operator sees an exact-peer failure (502) and no identity-refused event, and the contract in DDD-3 is false for that request.
+- *Options.*
+  1. **Registration-bound fence (recommended).** The dataplane stamps the moment (a monotone epoch under the existing commit guard) at which each id's programmed workload last changed or the id last left programming. The registered intent records the epoch at registration, before any hook can run. The identity read takes the intent and fails closed with a new typed error when the id changed after the intent was registered. Userspace only; no BPF, receipt, map or verifier change. Hot path: one registry lookup and one integer comparison on a read that already takes a lock. Closes R5, the pending-SYN form and R9 (any change of the selected endpoint's programmed workload in the interval from registration to the read). Cost of being conservative: an in-flight connect that overlaps a change of the *same* endpoint it selected is refused (502) though it would have been served; this needs the connect interval to overlap a takeover or departure of its own endpoint.
+  2. **Kernel receipt carries a commit generation.** The hook reads a commit generation from the inner map it selected from and writes it in the receipt; userspace resolves `(id, generation)` against retained history. Correct under R5; needs a widened receipt (eight to sixteen bytes in two mirrored crates), two more inner-array slots (the table-size constant and the hydrator's read-back change), a retention rule for superseded generations (exact retirement needs the set of registered intents, which is option 1's registry anyway), a re-baselined verifier budget for a hook with no Tier 2 backstop, and Tier 3-only verification. Its only gain over option 1 is a refusal window narrowed from "registration to read" to "hook to read" (no measured value; both are bounded by one connect). Per design.md "Choose kernel or userspace by evidence", no gain is shown, so it loses. If you want it anyway, spikes S-K1 and S-K2 below must run first.
+  3. **Immutable id per `(endpoint, workload)`.** A different workload at a memoised endpoint mints a new id; the old id keeps its identity. A late read of a receipt's id then yields the selection-time identity. Rejected by ADR-0347 (two live ids per endpoint until the sweep, one consumed id per takeover; a ruling of yours), still does not close R9 or the pending-SYN direction (a stale-but-immutable id passes), so it needs a second mechanism anyway.
+  4. **Resolve the identity inside `take_receipt`** (a published snapshot at take time). Shrinks the window to hook-to-take, which still contains the whole TCP handshake; narrowing, not closure.
+  5. **Reword DDD-3 only** ("the handshake exact-peer check is the gate; a ClientHello may reach a re-associated endpoint"). Zero mechanism; leaves the accepted contract weaker than the operator-visible claim of US-GUIP-1.
+- *Recommendation.* Option 1. It is the only option that makes the compared identity valid for the whole interval in both directions at no hot-path or kernel cost, and it keeps ADR-0347's one-id-per-endpoint ruling.
+
+**Decision B: which changes the fence refuses.**
+
+- *Context.* Option 1 can stamp only re-associations (R5) or also the departure of an id from programming (R9).
+- *Problem.* Stamping only re-associations leaves R9 open: a connect selected against endpoint E, E withdrawn and re-programmed as another workload under a fresh id, read returns the old identity.
+- *Options.* (1) re-association only: refuses fewer requests, leaves R9. (2) re-association or departure of the id from every generation (the recommendation): also refuses an in-flight connect whose selected backend is scaled down mid-connect, a connect that was about to meet a stopped guest anyway. Health and weight changes are in-place updates, not stamps.
+- *Recommendation.* (2).
+
+**Decision C: contract changes.** Approving A and B changes three accepted statements: ADR-0347's consequence bullet ("a receipt taken while the id meant A and read after the re-association is verified against B") is replaced (ADR-0347 is implemented, so the ADR-0421 amendment is recorded as amendment); ADR-0409's comparison input is "the identity read bound to the intent" instead of "the identity read"; and DDD-3's claim is reworded to the property the fence proves (see G-2 below). The port `GatewayConnectDataplane::selected_backend_identity` gains a parameter (C-6), and `GatewayConnectDataplaneError` gains one variant. Recommendation: approve; the alternative (rewording only) is option 5.
+
+**Decision D: Quint budget.** The race is an ordering between registration, selection, commit, publication and the read, so it is modelled (see "Formal protocol model" below). Cost: **+3 checks (36 to 39: two named runs and one hazard)**, one modified run, and a larger exhaustive state space for `receipt-safety-tlc` (non-CI, about 225 s today; the modeler reports the new figure). `checks.toml` states that growth needs your approval. Recommendation: approve; without a model, the ordering rests on reviewer imagination, which is how the race was missed.
+
+### Components and reuse
+
+| Component | Path | Change |
+|---|---|---|
+| Dataplane association and commit guard | `crates/overdrive-dataplane/src/lib.rs` (`apply_service`, `withdraw_service`, `BackendIdentityState`) | EXTEND: the epoch and the per-id change stamp are set inside the existing write-guard section, with the publication; shape is the crafter's |
+| Gateway connect dataplane | `crates/overdrive-dataplane/src/gateway_connect.rs` | EXTEND: `open_upstream` records the epoch before the kernel intent insert; `selected_backend_identity` takes the intent and applies the fence; `cleanup` and the sweep drop the record |
+| Connector | `crates/overdrive-gateway/src/connector.rs` | EXTEND: passes `&selected.intent`; the new error maps through the existing `SelectedIdentity` arm; no new status |
+| Port and error | `crates/overdrive-gateway/src/ports.rs` | EXTEND: C-6 |
+| Sim adapter and test doubles | `crates/overdrive-sim/src/adapters/gateway.rs:1363` and the six doubles listed in C-6 | EXTEND: signature; the sim adapter reproduces the fence |
+| Selection receipt Quint model and its conformance driver | `specs/quint/public-ingress-gateway/selection_receipt.qnt`, `crates/overdrive-dataplane/src/quint_selection_receipt.rs` | EXTEND (see below) |
+| BPF programs, maps, receipt wire layout, `BACKEND_MAP`, `SERVICE_MAP` | `crates/overdrive-bpf` | UNCHANGED |
+
+Reuse analysis: no existing alternative orders a read against commits of the association other than the commit guard, which orders reads against *in-flight* commits only (R6); the new state is one counter, one stamp per association entry and one registration record per live intent. Contract shape: bounded-change. The read is a pure read of dataplane state (it writes nothing) and the driving port gains no write method. Universe: the per-id stamp, the global epoch, the registration records (at most the 128-entry intent registry). Assertion mechanism: connector-level doubles plus the dataplane equivalence test and the seeded invariant below.
+
+### Interface contract
+
+#### C-6. `GatewayConnectDataplane::selected_backend_identity` (pub trait method, cross-crate)
+
+```
+fn selected_backend_identity(
+    &self,
+    intent: &GatewayConnectIntent,
+    backend_id: BackendId,
+) -> Result<SpiffeId, GatewayConnectDataplaneError>;
+```
+
+- **Preconditions.** `intent` was returned by `open_upstream` and has not been cleaned up; `backend_id` is the id of the `Selected` receipt taken for that intent. A registration record that is absent (cleaned, swept, dataplane restarted) is `IntentMissing`.
+- **Postcondition on `Ok(identity)`.** `identity` is the workload identity of the id's association, **and** since the intent was registered neither the workload programmed at the id's endpoint nor the id's presence in a committed generation changed. A commit that only changes weight or health, adds an endpoint, or touches another Service's endpoint does not change either.
+- **Fail-closed outcomes.** The id's programmed workload changed, or the id left every committed generation, after registration: `AssociationChanged { backend_id }` (new variant). An id never published, or reserved and not published: `BackendIdentityMissing` (unchanged). No other outcome.
+- **Edge cases.** A commit that began before registration and publishes after it is a change after registration (refused; the epoch is read before the kernel intent insert, so a hook can never run for an intent whose recorded epoch postdates its selection). Many reads for one intent return the same result until a change; the read is idempotent and consumes nothing. A re-association that restores the earlier workload is still a change (the stamp is a monotone epoch, never a value comparison), so an ABA sequence is refused.
+- **Observable invariant.** An `Ok` read implies the programmed workload at the selected endpoint was constant from the registration of the intent to the read. The read waits for an in-flight commit exactly as today (ADR-0233); it never returns a reserved or half-published value.
+
+#### C-7. `GatewayConnectDataplaneError::AssociationChanged { backend_id: BackendId }` (pub enum, new variant)
+
+Distinct from `BackendIdentityMissing` (never published) and `IntentMissing` (intent not registered). `Display` names the backend id. The connector surfaces it through the existing `GatewayUpstreamConnectError::SelectedIdentity(..)`: 502, no handshake, no `gateway.upstream.identity_refused` event (the identity could not be resolved; B2 of G-1 applies unchanged), cleanup as for any failure after the receipt.
+
+#### C-8. Unchanged
+
+`GatewayConnectIntent`, `GatewaySelectionReceipt`, the BPF receipt layout, `open_upstream`, `take_receipt`, `cleanup`, `authenticate`, `UpstreamNotRouteService`, and C-1..C-5 of the accepted DESIGN. C-1 step 3's input is refined to "resolve the selected backend's identity bound to the intent" and nothing else in C-1 moves.
+
+### Lifecycle Gate Ownership: addition
+
+State-ownership row to add to the matrix: `Selected backend identity` is owned by the dataplane association (ADR-0347) and now promises "the workload programmed at that endpoint, unchanged since the intent was registered".
+
+#### Gate G-2: association-currency gate
+
+- **Existing evidence.** ADR-0233 (identity readable only after commit), ADR-0347 (association follows the programmed workload). Production path: `run_server` → gateway application owner → `one_request` → `connector.connect` → `selected_backend_identity` (`connector.rs:60-63`) → `EbpfDataplane` (`gateway_connect.rs:448`); writers: `update_service` → `apply_service` (`lib.rs:1668`) and `withdraw_service` (`lib.rs:1724`) called by the action shim for the service-map hydrator.
+- **Owner.** `EbpfDataplane`, the sole owner of the association and the commit guard.
+- **Promise.** The identity returned for a selected id is the workload programmed at that endpoint throughout the interval from intent registration to the read.
+- **Affected state.** The result of one `selected_backend_identity` call.
+- **Failure projection.** Changed: `AssociationChanged`; unregistered intent: `IntentMissing`; never published: `BackendIdentityMissing`; dataplane restart: the registration records and associations are gone (maps unpinned, SR-2), the read returns `IntentMissing`; cancelled caller: the future is dropped, the cleanup guard removes the record; duplicate read: same result.
+- **Explicitly unaffected.** Route promotion and status, `NoBackend` (503, no read), the commit itself (the stamp is in-memory inside the section that already publishes; a commit never waits on a read beyond today's guard), orphan GC, reverse-NAT cleanup, weight and health updates, every other intent.
+- **Ordering.** Epoch read, then kernel intent insert, then record insert (all inside `open_upstream`), then hook, then receipt, then read; commit: outer swap, then publication and stamping in one write-guard section. No new timeout; the read keeps today's guard wait.
+- **Counterexamples.** (a) Gate at `take_receipt` instead of the read: a change between take and read is missed. (b) Stamp by id value comparison (compare the identity at registration with the identity at read): an ABA re-association passes. (c) Record the epoch at the hook: userspace cannot observe the hook, and a registration-time epoch is a conservative upper bound that needs no kernel change.
+- **Evidence lane.** Unit (connector doubles, dataplane equivalence), seeded `overdrive-sim`, Quint (below), integration through `run_server`. No Tier 3 obligation: the new logic is userspace and reads no new kernel fact.
+
+DDD-3 reworded: **no handshake or request octet is sent to a workload the dataplane did not hold programmed as the Route's Service for the whole interval from the intent's registration to the identity read; the handshake exact-peer check remains the backstop for the peer that physically answers.** Outside the property: a guest that answers at an endpoint while the dataplane programs another workload there for longer than that interval (the dataplane cannot observe the guest); the handshake refuses it and no HTTP octet is sent.
+
+### Required boundary scenarios (additions)
+
+| # | Scenario | Oracle | Lane |
+|---|---|---|---|
+| B7 | Gate available, unrelated commits: a health or weight update, an added endpoint, or another Service's commit during the connect | the read returns the identity; the request is served | unit + equivalence |
+| B8 | Gate unavailable: the selected id's workload changes after registration (takeover) | `AssociationChanged` → `SelectedIdentity` → 502; no handshake, no byte upstream; residue empty | unit + equivalence + seeded |
+| B9 | Departure: the id leaves every generation (withdraw), then a fresh id is minted at that endpoint for another workload | the read of the old id is `AssociationChanged` | equivalence + seeded |
+| B10 | Late success: after B8, the next request on the same Route is a new intent and is served by the Route's own Service | next connect returns the identity | unit |
+| B11 | Disconnect/reconnect and restart: dataplane restart between registration and read | `IntentMissing`; no panic; the connector fails closed | unit |
+| B12 | Feature disabled: gateway not enabled | no registry, no read | integration (existing B6) |
+
+Seeded `overdrive-sim` invariant: extend the existing `GatewayApplicationGenerationLifecycleIsSafe` rows with a re-association and a departure scheduled between registration and read; **safety:** a read that returns `Ok(identity)` for an intent implies the sim dataplane's programmed workload at that endpoint did not change since registration; **liveness:** a request after the schedule quiesces is served. Seed printed on failure. The sim adapter (`overdrive-sim/src/adapters/gateway.rs`) reproduces the fence so the seeded run exercises the contract.
+
+### Formal protocol model
+
+**Required** (this replaces the earlier "Not applicable"; the earlier text covered only the stateless comparison, and this mechanism adds shared state ordered against concurrent commits). Dispatch needed: **`quint-modeler`** on `specs/quint/public-ingress-gateway/` (module `selection_receipt`), decision ADR-0421. Not run by the architect. What to add:
+
+1. **State.** `epoch: int` (global association epoch, 0 at `init` and `restart`), `chg: int -> int` (BackendId to the epoch of its last change of programmed workload or departure), `reg: int -> int` (cookie to the epoch at `open`), ghost `selw: int -> int` (cookie to the workload programmed at the selected BackendId at the hook, `g.prog.get(sel)`), ghost `selk` not needed (`ckey` exists).
+2. **Writers.** In `publish` and `update_apply`, in the same step that makes the reservation Applied: for every id whose Applied workload differs from the new one, and for every id of the key's prior generation absent from the new generation (including an empty-set commit), set `chg[id] = epoch + 1`; set `epoch = epoch + 1` iff any stamp was set. (The in-place weight/health change and an added endpoint set none.) `rollback` touches neither.
+3. **Reader.** `open` records `reg[c] = epoch`. `read_identity(c)` is enabled only if `chg.get(sel, 0) <= reg.get(c)`. New action `read_identity_refused(c)` is enabled when `chg.get(sel, 0) > reg.get(c)` and `not(guard)`: `conn[c] = "refused"`; `cleanup` accepts `refused`. `restart` drops `reg`/`chg`/`epoch` and marks live cookies `lost` (the read returns `IntentMissing`, which the existing `lost` already models).
+4. **Invariant** `IdentifiedSawStableWorkload`: for every cookie in `identified`, `ident.get(sel) == selw.get(c)` and `sel` is a member of `entsOf(outer, ckey.get(c))`. Add it to `Safety`. (A cookie selected between `commit` and `publish` records `selw` from `g.prog`, which `commit` already updates.)
+5. **Hazard.** One, for the decision: `noFence` (`BUG_NOFENCE = OFF.contains("noFence")`), `read_identity` ignores `chg`; main `receipt_bugNoFence`, `expect = "violation"` on `IdentifiedSawStableWorkload`, in `hazard/selection_receipt_hazards.qnt`. No witness (the two named runs below reach the refusal), no bounded copy.
+6. **Named runs (two new, `receipt_conf` main unless stated).** `takeover_during_connect_is_refused`: `update_apply(1,1)`, `open(1)`, `kernel_connect_det(1)`, `take(1,1)`, `update_apply(1,4)` (another workload at the memoised endpoint), `read_identity_refused(1)`, `cleanup(1)`, then a fresh `open`/`kernel_connect_det`/`take`/`read_identity` that is `identified` with workload 2. `departure_during_connect_is_refused`: `update_apply(1,1)`, `open(1)`, `kernel_connect_det(1)`, `take(1,1)`, `update_apply(1,0)` (empty set: the id leaves), `read_identity_refused(1)`. In `receipt_ok` (`MAXUPD = 2`) both fit; in `receipt_conf` (`MAXUPD = 3`) too.
+7. **Modified run.** `different_workload_takeover` (selection_receipt.qnt:494-507): its mid-run `read_identity(1)` after the takeover becomes `read_identity_refused(1)` and the expectation `ident.get(taken.get(1).sel) == 2` for cookie 1 is dropped; the second socket's expectations stay. The ADR-0347 header text of the module (`R-C`, lines 24-28) is updated by the modeler to say the read is refused.
+8. **Conformance mapping (DISTILL, not the modeler).** `read_identity_refused(c)` maps to the same owner call as `read_identity(c)`, now `selected_backend_identity(&intent, id)`; its oracle is the port return `AssociationChanged` (a port-return check, like `read_identity`). `epoch`, `chg`, `reg`, `selw` are model-only; no new projected variable and no new owner accessor. The pinned projection table lives in `docs/feature/workload-spiffe-identity/feature-delta.md` § "Formal protocol model"; its `read_identity` row needs the new parameter and this one-line addition (a change in another feature's artifact, routed to the architect for that artifact; not edited here). `quint_selection_receipt.rs` lines 433, 453 and 459 call the old signature and match `BackendIdentityMissing`; they gain the intent argument and the refusal arm.
+
+Assumptions: A-K1, A-K2, SR-1, SR-2 unchanged. New: **A-R1**, a hook can run only after the kernel intent insert (the hook arm returns early for an unregistered cookie, `cgroup_connect4_gateway.rs:57-59`), discharged by SR-1 and S-PIG-50; the new ordering needs nothing else from the kernel (the fence compares in-process counters).
+
+Validation budget: 39 checks (36 + 3). Growth is Decision D.
+
+### Kernel claims
+
+None new. The recommended mechanism changes no BPF program, map or receipt layout and reads no kernel fact beyond A-K1/A-R1 above. `vendors/linux` is not checked out in the authoring worktree, so the kernel-side claims of rejected option 2 (that a hook's slot read and a generation read from one inner array are consistent; that the hash-map in-place update is whole-element) are **not cited** and stay unverified; they matter only if option 2 is chosen (S-K1).
+
+### Security view
+
+Attacker: an unauthenticated public client and Overdrive's own stale state. The change reduces what a stale frontend can reach: a ClientHello no longer goes to a re-associated workload after the gate. New surface: one registry of at most 128 records (the existing intent-registry bound), no new input. Reachable consequence of the fence: a client cannot force refusals beyond the connect admission budget; a refusal needs a change of the selected endpoint's own workload during that client's connect interval, which the client does not control. A refused request returns 502 without an event (as `SelectedIdentity` today); operator visibility of a refused takeover is the existing `gateway.upstream.receipt.validated` debug event plus the 502 count.
+
+### Cost budgets
+
+- **Hot path per request:** one registry lookup (bounded map of at most 128 records) and one `u64` comparison inside a read that already takes the commit read guard and the identity lock; zero new syscalls, zero allocation. Zero change to the BPF hook, its verifier cost, any map size or the receipt layout.
+- **Commit path:** the stamping pass is over the planned backends and the prior generation of the one key, both already iterated by `apply_service`; no kernel work.
+- **Memory:** one `u64` per association entry (entries are never removed today, so growth is unchanged in kind) and at most 128 registration records.
+- **Validation:** 3 Quint checks, about 4 acceptance tests (connector fence, dataplane equivalence takeover and departure, restart), 1 seeded-invariant extension, 1 driver mapping change. No new lane, feature, benchmark or spike for the recommended option.
+
+### Validation items
+
+| # | Item | Class | Status |
+|---|---|---|---|
+| V-3 | Production reachability: trace guest-address release, VMM exit, `service_backends` row removal and the hydrator's re-association commit, to find whether the dataplane can program an endpoint as workload S while the previous holder's guest still answers at it | premise grounding; not contract-shaping | Open; a code trace or a metal run of the recycled-endpoint redeploy, requested before DISTILL, not before approval |
+| V-4 | Model check of the extended `selection_receipt.qnt` (invariant holds; hazard `noFence` violates; two new runs pass; `verify-evidence` clean) | model | Open: needs the `quint-modeler` dispatch |
+| S-K1, S-K2 | Only if Decision A chooses option 2 | contract-shaping for that option | Not requested unless chosen |
+
+Spike requests (for the user to run on metal only if they apply):
+
+- **S-P (premise, optional, V-3's run form).** Hypothesis: with the gateway enabled, a Route to service A, `workload delete A`, immediate deploy of B on A's freed address: B's guest never answers at the endpoint while the dataplane still programs it as A, and the dataplane never programs it as B while A's guest still answers. Prediction: the address is released only after A's VMM exits; `service_backends` for the endpoint is removed before release. Falsification: a `tcpdump` on the guest bridge showing A's guest answering a SYN to the endpoint after the dataplane's `SERVICE_MAP` slot for the endpoint was swapped to B's workload (read via `bpftool` from the run's own bpffs). Ordinary `metal run` of a throwaway under `spike-scratch/`, `uname -r` recorded (7.0).
+- **S-K1 (only for option 2).** Hypothesis: the gateway hook reads a generation word from the same inner array it selected the slot from, and the two are consistent under a concurrent outer swap. Prediction: 0 mismatches in N seeded connects against a swap loop. Falsification: any receipt whose generation does not belong to the array that supplied its `backend_id`. Needs `vendors/linux` checked out to cite the array and hash-map update paths.
+- **S-K2 (only for option 2).** Hypothesis: the widened hook stays under the existing verifier budget. Prediction: fewer than 100 added verified instructions. Falsification: a baseline bump beyond the +20 % gate.
+
+### Scope limitations
+
+None added. The 60 s event interval and L1 stand. A refusal on a changed endpoint is a property of the fence (a mechanism property, not a withheld capability): no issue.
+
+### Handoff note
+
+Not ready for DISTILL: Decisions A-D are open, V-4 needs the `quint-modeler` dispatch and V-3 is open. If approved, DISTILL authors the Quint conformance mapping, the connector and equivalence tests, and the seeded rows; no change to the already delivered gate steps beyond the call signature.
+
 ---
 
 # DISTILL
