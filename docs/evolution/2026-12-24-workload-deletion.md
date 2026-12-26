@@ -71,7 +71,7 @@ Beyond the roadmap steps, DELIVER also produced:
 
 | Limitation | Issue |
 |---|---|
-| A deleted Service's public Route can reach another workload through a recycled VIP (the gateway keeps its resolved frontend) | #423 |
+| A deleted Service's public Route can reach another workload through a recycled VIP (the gateway keeps its resolved frontend) | #423 (closed 2026-12-26 by [gateway-upstream-identity-pinning](2026-12-26-gateway-upstream-identity-pinning.md)) |
 | A stuck delete (hung block device, undrained claim, persistent lvm failure) cannot be cancelled or forced; a volume-declaring workload on a node with no volume pool stays Deleting | #398 |
 | The revision lineage, `current` pointer and spec generation built here (split from #180 items 1 to 3) | #397 (built by this feature) |
 | History retention is fixed at 12; heads of ever-deleted ids are never evicted | #180 |
