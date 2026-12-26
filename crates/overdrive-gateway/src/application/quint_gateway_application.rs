@@ -30,6 +30,7 @@
 //! | `retire(gid)` | owner-autonomous, no driving-port call: yield until `application_status().draining` no longer lists `gid` |
 //! | `open_connection` | `GatewayAdmission::acquire_connection(now)` on the injected admission; the lease is kept |
 //! | `close_connection(gid)` | drop the kept `GatewayConnectionLease` retaining generation `gid`; the owner has not yet run |
+//! | `restart_owner` | `Composition::restart` with every kept lease still held: `GatewayHandle::shutdown` on the current owner, whose drain deadline the harness reaches by advancing the `SimClock` once the owner's status shows the closed application (the leases are dropped after the shutdown returns; its report must be clean and count one forced connection per lease) and a successor owner built over the same redb Route store, observation store, clock, Site and bind address, with its own admission and probes; the model-number-to-owner-id records and the failed-Route record are dropped (the successor stages the same content-derived id again under a new model number, and its first evaluation clears any failed record); the owner's own status must then show nothing Current and nothing Draining |
 //!
 //! The model has no stutter step in `app_conf` (R-7: `idle` is guarded
 //! `not(REC)`), so no handler is a no-op.
@@ -123,6 +124,7 @@ const ROUTE_WITHDRAW_DRAIN_OCTET: u8 = 65;
 const LATE_PROBE_OCTET: u8 = 66;
 const RANDOMIZED_TRACES_OCTET: u8 = 67;
 const FAILED_CANDIDATE_OCTET: u8 = 98;
+const RESTART_OWNER_OCTET: u8 = 99;
 /// One ordinal per composition of the process, so no two share an address.
 static NEXT_ORDINAL: AtomicU64 = AtomicU64::new(0);
 
@@ -264,6 +266,52 @@ impl AppConfDriver {
         self.declared = 0;
         self.live_route = None;
         self.failed_route = None;
+    }
+
+    /// A clean restart of the production composition (ruling Q8). The kept
+    /// leases are the admitted connections the shutdown must end: they stay
+    /// held while `GatewayHandle::shutdown` runs, which forces them at the
+    /// drain deadline (`Composition::restart`), and are dropped once it has
+    /// returned. The successor owner then reads the Route from the same
+    /// durable stores and stages it afresh. The model numbering (`stages`,
+    /// `declared`) and the live Route continue; the records that name the old
+    /// owner's generations, gates and failed candidate do not.
+    fn restart_owner(&mut self) -> Result {
+        let previous =
+            self.world.take().ok_or_else(|| anyhow!("`restart_owner` with no composed world"))?;
+        let leases = std::mem::take(&mut self.leases);
+        let held = u32::try_from(leases.len()).map_err(|error| anyhow!("lease count: {error}"))?;
+        let (world, report) =
+            self.runtime.block_on(previous.restart(leases)).map_err(|error| anyhow!(error))?;
+        if !report.task_failures.is_empty()
+            || !report.application_errors.is_empty()
+            || !report.cleanup_failures.is_empty()
+        {
+            bail!(
+                "the restart's shutdown was not clean: task failures {:?}, application errors \
+                 {:?}, cleanup failures {:?}",
+                report.task_failures,
+                report.application_errors,
+                report.cleanup_failures
+            );
+        }
+        if report.forced_connections != held {
+            bail!(
+                "the shutdown forced {} connection(s) but {held} were held across it",
+                report.forced_connections
+            );
+        }
+        self.routes = world.routes.clone();
+        self.status = world.status.clone();
+        self.admission = Arc::clone(&world.admission);
+        self.world = Some(world);
+        self.ids = GenerationNames::default();
+        self.failed_route = None;
+        let status = self.idle_status()?;
+        if let Some(row) = status.filter(|row| row.current.is_some() || !row.draining.is_empty()) {
+            bail!("the restart left a Current or Draining generation in place: {row:?}");
+        }
+        Ok(())
     }
 
     fn route_declare(&mut self) -> Result {
@@ -501,6 +549,7 @@ impl AppConfDriver {
             retire(gid: i64) => self.retire(gid)?,
             open_connection => self.open_connection()?,
             close_connection(gid: i64) => self.close_connection(gid)?,
+            restart_owner => self.restart_owner()?,
         })
     }
 }
@@ -675,6 +724,21 @@ fn gateway_application_failed_candidate_not_restaged() -> impl Driver {
 #[overdrive_test(guest = "cgroup-default", profile = "quint")]
 fn gateway_application_late_probe_after_supersession() -> impl Driver {
     AppConfDriver::new(LATE_PROBE_OCTET)
+}
+
+/// Owner restart (ruling Q8): the shutdown ends the admitted connection and
+/// empties every generation, the Route stays in intent, the failed record is
+/// cleared, and the successor stages the live Route afresh as generation 3.
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/public-ingress-gateway/gateway_application.qnt",
+    main = "app_conf",
+    test = "restart_owner_ends_connections_and_restages",
+    max_samples = 1
+)]
+#[overdrive_test(guest = "cgroup-default", profile = "quint")]
+fn gateway_application_restart_owner_ends_connections_and_restages() -> impl Driver {
+    AppConfDriver::new(RESTART_OWNER_OCTET)
 }
 
 /// Randomized traces of the conformance main (seed printed on failure).

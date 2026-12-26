@@ -7,3 +7,7 @@ module app_bugRetireWhileLeased { import gateway_application(OFF = Set("retireWh
 
 // R-65: `stage` ignores the recorded failed Route generation and re-stages a candidate that failed the gate
 module app_bugRestageFailed { import gateway_application(OFF = Set("restageFailed"), REC = false).* from "../gateway_application" }
+
+// Q8: an owner restart leaves the admission leases in place (the shutdown does not end the admitted connections), so a lease
+// outlives the generation it retains
+module app_bugRestartKeepsLeases { import gateway_application(OFF = Set("restartKeepsLeases"), REC = false).* from "../gateway_application" }

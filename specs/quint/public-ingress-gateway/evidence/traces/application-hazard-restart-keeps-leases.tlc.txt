@@ -1,0 +1,23 @@
+State 1: <Initial predicate>
+/\ app_bugRestartKeepsLeases_gateway_application_st = [route_on |-> FALSE, route_gen |-> 0, failed_rg |-> 0, staged |-> {}, current |-> {}, draining |-> {}, inflight |-> {}, next_gid |-> 1, leases |-> <<0, 0, 0, 0>>]
+/\ app_bugRestartKeepsLeases_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 2: <app_bugRestartKeepsLeases_gateway_application_route_declare line 148, col 3 to line 161, col 50 of module app_bugRestartKeepsLeases>
+/\ app_bugRestartKeepsLeases_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 0, staged |-> {}, current |-> {}, draining |-> {}, inflight |-> {}, next_gid |-> 1, leases |-> <<0, 0, 0, 0>>]
+/\ app_bugRestartKeepsLeases_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 3: <app_bugRestartKeepsLeases_gateway_application_stage line 442, col 3 to line 461, col 42 of module app_bugRestartKeepsLeases>
+/\ app_bugRestartKeepsLeases_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 0, staged |-> {[gid |-> 1, rg |-> 1]}, current |-> {}, draining |-> {}, inflight |-> {1}, next_gid |-> 2, leases |-> <<0, 0, 0, 0>>]
+/\ app_bugRestartKeepsLeases_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 4: <app_bugRestartKeepsLeases_gateway_application_probe_result line 245, col 3 to line 292, col 68 of module app_bugRestartKeepsLeases>
+/\ app_bugRestartKeepsLeases_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 0, staged |-> {}, current |-> {[gid |-> 1, rg |-> 1]}, draining |-> {}, inflight |-> {}, next_gid |-> 2, leases |-> <<0, 0, 0, 0>>]
+/\ app_bugRestartKeepsLeases_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 5: <app_bugRestartKeepsLeases_gateway_application_open_connection line 324, col 3 to line 350, col 52 of module app_bugRestartKeepsLeases>
+/\ app_bugRestartKeepsLeases_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 0, staged |-> {}, current |-> {[gid |-> 1, rg |-> 1]}, draining |-> {}, inflight |-> {}, next_gid |-> 2, leases |-> <<1, 0, 0, 0>>]
+/\ app_bugRestartKeepsLeases_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 6: <app_bugRestartKeepsLeases_gateway_application_restart_owner line 379, col 3 to line 401, col 50 of module app_bugRestartKeepsLeases>
+/\ app_bugRestartKeepsLeases_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 0, staged |-> {}, current |-> {}, draining |-> {}, inflight |-> {}, next_gid |-> 2, leases |-> <<1, 0, 0, 0>>]
+/\ app_bugRestartKeepsLeases_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]

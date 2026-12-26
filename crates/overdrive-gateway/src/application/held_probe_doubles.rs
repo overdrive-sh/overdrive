@@ -74,6 +74,7 @@
 //! | 67 | QC-2 randomized traces |
 //! | 68..=71 | admission refusals over leases (`admission_acceptance`), one per test |
 //! | 98 | QC-2 `failed_candidate_not_restaged` |
+//! | 99 | QC-2 `restart_owner_ends_connections_and_restages` |
 #![allow(
     clippy::doc_markdown,
     clippy::too_many_lines,
@@ -103,8 +104,8 @@ use overdrive_core::gateway_identity::{
 };
 use overdrive_core::id::{BackendId, CertSerial, ContentHash, NodeId, ServiceVip, SpiffeId};
 use overdrive_core::public_ingress::{
-    GatewayApplicationStatusRowV1, PublicCertifiedKeyId, PublicRouteInput, Route, ServiceKey,
-    ServiceListenerReferenceInput, SocketCookie,
+    GatewayApplicationStatusRowV1, GatewayListenerStatus, PublicCertifiedKeyId, PublicRouteInput,
+    Route, ServiceKey, ServiceListenerReferenceInput, SocketCookie,
 };
 use overdrive_core::testing::workload::declare_workload;
 use overdrive_core::traits::clock::Clock;
@@ -120,8 +121,9 @@ use tempfile::TempDir;
 use tokio::sync::{oneshot, watch};
 
 use super::{
-    GatewayAdmission, GatewayAdmissionBudget, GatewayHandle, GatewayRouteCommands,
-    GatewayRuntimeDependencies, GatewayShutdownReport, GatewayStatusReads, UnboundGatewayBuilder,
+    GATEWAY_SHUTDOWN_JOIN_RESERVE, GatewayAdmission, GatewayAdmissionBudget,
+    GatewayConnectionLease, GatewayHandle, GatewayRouteCommands, GatewayRuntimeDependencies,
+    GatewayShutdownReport, GatewayStatusReads, UnboundGatewayBuilder,
 };
 use crate::ports::{
     AcceptedPublicLeg, GatewayClientMtls, GatewayClientMtlsError, GatewayConnectCleanup,
@@ -719,6 +721,20 @@ pub(super) const fn frontend_address(octet: u8, ordinal: u16) -> Ipv4Addr {
 // One production composition
 // ---------------------------------------------------------------------------
 
+/// What survives an owner restart: the durable stores, the clock, the Site's
+/// files, the Service listener and the bind address. A successor owner is
+/// composed over exactly these.
+struct Durable {
+    node: NodeId,
+    bind: Ipv4Addr,
+    site: Site,
+    intent: Arc<LocalIntentStore>,
+    observations: Arc<SimObservationStore>,
+    vip_view: Arc<SimServiceVipView>,
+    clock: Arc<SimClock>,
+    _frontend: TcpListener,
+}
+
 /// The real owner composition: `UnboundGatewayBuilder::new` ->
 /// `into_builder` -> `GatewayBuilder::start_with(deps, admission)` over a real
 /// redb Route store, `SimClock` and `SimObservationStore`, with the four
@@ -730,9 +746,7 @@ pub(super) struct Composition {
     pub(super) admission: Arc<GatewayAdmission>,
     pub(super) probes: Arc<HeldProbes>,
     pub(super) clock: Arc<SimClock>,
-    _intent: Arc<LocalIntentStore>,
-    _site: Site,
-    _frontend: TcpListener,
+    durable: Durable,
 }
 
 impl Composition {
@@ -746,16 +760,31 @@ impl Composition {
         frontend.set_nonblocking(true).expect("nonblocking frontend listener");
         let node = NodeId::new("gateway-node").expect("node ID");
         let observations = Arc::new(SimObservationStore::single_peer(node.clone()));
-        let clock = Arc::new(SimClock::new());
-        let intent_port: Arc<dyn IntentStore> = intent.clone();
-        let observation_port: Arc<dyn ObservationStore> = observations;
-        let clock_port: Arc<dyn Clock> = clock.clone();
-        let unbound = UnboundGatewayBuilder::new(
+        Self::compose(Durable {
             node,
-            site.config(bind_address(octet, ordinal)),
+            bind: bind_address(octet, ordinal),
+            site,
+            intent,
+            observations,
+            vip_view,
+            clock: Arc::new(SimClock::new()),
+            _frontend: frontend,
+        })
+        .await
+    }
+
+    /// Start an owner over `durable`: the one construction sequence, shared by
+    /// `start` and `restart`.
+    async fn compose(durable: Durable) -> Self {
+        let intent_port: Arc<dyn IntentStore> = durable.intent.clone();
+        let observation_port: Arc<dyn ObservationStore> = durable.observations.clone();
+        let clock_port: Arc<dyn Clock> = durable.clock.clone();
+        let unbound = UnboundGatewayBuilder::new(
+            durable.node.clone(),
+            durable.site.config(durable.bind),
             intent_port,
             observation_port,
-            vip_view,
+            durable.vip_view.clone(),
             Arc::new(PublicCertifiedKeyAeadCodec::new(custody_kek())),
             clock_port,
         )
@@ -778,17 +807,63 @@ impl Composition {
             Arc::new(UnavailableRelay),
         );
         let handle = builder.start_with(dependencies, Arc::clone(&admission)).await.into_parts();
-        Self {
-            routes,
-            status,
-            handle,
-            admission,
-            probes,
-            clock,
-            _intent: intent,
-            _site: site,
-            _frontend: frontend,
-        }
+        let clock = Arc::clone(&durable.clock);
+        Self { routes, status, handle, admission, probes, clock, durable }
+    }
+
+    /// A clean owner restart: `GatewayHandle::shutdown(GRACE)` on the current
+    /// owner while `leases` (the admitted connections of its admission) stay
+    /// held, then a successor owner built over the same redb Route store, the
+    /// same observation store, clock, Site files, Service listener and bind
+    /// address. The successor has its own admission, held-probe registry and
+    /// port doubles. Returns the successor and the old owner's shutdown report.
+    ///
+    /// Production ends a leased generation by the drain deadline: the owner's
+    /// `close_for_shutdown` demotes Current, `wait_zero` on each retention
+    /// waits until `started + GRACE - GATEWAY_SHUTDOWN_JOIN_RESERVE`, and a
+    /// retention still held then is counted as forced and cleared by
+    /// `retire_closed` (`GatewayHandle::shutdown`). The leases are therefore
+    /// not dropped until the shutdown has returned: a dropped lease stands for
+    /// the connection task ending, which production only reaches after the
+    /// forced end. The only help the shutdown gets is the clock: once the
+    /// owner has published the closed application (listener unbound, no
+    /// Current, every leased generation Draining, read through its own status)
+    /// the sibling advances the `SimClock` by the drain window, so the
+    /// shutdown's own `wait_zero` times out. `join!` polls the shutdown first,
+    /// so its `started` is read before the clock moves.
+    pub(super) async fn restart(
+        self,
+        leases: Vec<GatewayConnectionLease>,
+    ) -> Result<(Self, GatewayShutdownReport), String> {
+        let Self { handle, durable, status, probes, .. } = self;
+        let held: BTreeSet<_> = leases
+            .iter()
+            .map(|lease| lease.snapshot().applied().application_generation())
+            .collect();
+        let clock = Arc::clone(&durable.clock);
+        let shutdown = handle.shutdown(GRACE);
+        let (report, forced) = tokio::join!(shutdown, async {
+            if held.is_empty() {
+                return Ok(());
+            }
+            wait_until(&status, &probes, "the owner to close the application", |row, _| {
+                row.is_some_and(|row| {
+                    row.listener == GatewayListenerStatus::Unbound
+                        && row.current.is_none()
+                        && held.iter().all(|generation| {
+                            row.draining
+                                .iter()
+                                .any(|draining| draining.application_generation == *generation)
+                        })
+                })
+            })
+            .await?;
+            clock.tick(GRACE.saturating_sub(GATEWAY_SHUTDOWN_JOIN_RESERVE));
+            Ok::<(), String>(())
+        });
+        forced?;
+        drop(leases);
+        Ok((Self::compose(durable).await, report))
     }
 
     /// Graceful shutdown; releases the redb file and the bound address.

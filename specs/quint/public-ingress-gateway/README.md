@@ -24,7 +24,7 @@ public-ingress-gateway` fails when it no longer matches the specs).
 | Module | Decision | Safety invariants (`Safety`, TLC exhaustive on `*_ok`) | Named runs (main `*_conf`) |
 |---|---|---|---|
 | `gateway_identity.qnt` | ADR-0225 | `HoldImpliesAudit`, `StaleEpochNeverHolds`, `DisabledSlotIsEmpty` | `issue_hold` (happy path), `reissue_near_expiry`, `disable_races_inflight_issue`, `audit_failure_no_hold`, `restart_reissue` |
-| `gateway_application.qnt` (drain, supersession, failed candidate) | ADR-0222; R-65 / Gate G-1 failed-candidate rule | `DrainRetainsUntilLeasesZero`, `SupersededResultNeverRestores`, `FailedCandidateNotRestaged` | `replace_valid` (supersede, drain, retire), `route_withdraw_drain`, `late_probe_after_supersession` (a superseded staged gate result is discarded), `failed_candidate_not_restaged` (a failed Route generation is not re-staged until the Route changes) |
+| `gateway_application.qnt` (drain, supersession, failed candidate) | ADR-0222; R-65 / Gate G-1 failed-candidate rule | `DrainRetainsUntilLeasesZero`, `SupersededResultNeverRestores`, `FailedCandidateNotRestaged` | `replace_valid` (supersede, drain, retire), `route_withdraw_drain`, `late_probe_after_supersession` (a superseded staged gate result is discarded), `failed_candidate_not_restaged` (a failed Route generation is not re-staged until the Route changes), `restart_owner_ends_connections_and_restages` (an owner restart ends every connection, empties every generation, clears the failed record, keeps the Route and the gid numbering, and the successor stages afresh) |
 | `selection_receipt.qnt` | ADR-0232, ADR-0233, ADR-0344, ADR-0346, ADR-0347, ADR-0421 (Proposed) (supersede ADR-0234, ADR-0241; context ADR-0228, ADR-0242, ADR-0248; see below) | `IdentityReadableOnlyAfterCommit`, `AssociationFollowsProgrammedWorkload`, `ReceiptMatchesIntent`, `NoResidueAfterCleanup`, `RollbackPreservesPriorGeneration`, `EmptyIsNoBackend`, `ReverseNatKeyOneVip` (R-59), `NoAssociationWithoutGeneration` (ADR-0421) | `commit_then_select`, `replacement_reuses_backend_id`, `serve_restart_replacement` (S-PIG-71), `different_workload_takeover`, `departure_retires_the_association` (ends in a read the port refuses with `BackendIdentityMissing`), `reverse_nat_conflict_rejected`, `restart_destroys_receipts` (conformance-bound, `receipt_conf`); `abandoned_reservation_rolled_back`, `receipt_waits_for_publish_guard` (evaluator-only on `receipt_ok`, not replayed) |
 | `relay_exchange.qnt` (conformance target) | ADR-0239 (context ADR-0245, ADR-0246, ADR-0247, ADR-0253, ADR-0254) | `NoBytePastMessageBoundary` | `exchange_cl_keepalive`, `early_response_closes`, `drain_with_inflight_body`, `half_close_after_request_read`, `upstream_close_mid_body_aborts`, `close_delimited_clean_end`, `public_close_mid_request_aborts` (main `relay_conf`) |
 
@@ -39,6 +39,7 @@ table is context for the receipt module, not a separate decision with a hazard.
 | ADR-0225 | `noEpochCheck` -> `identity_bugNoEpochCheck` | `StaleEpochNeverHolds` |
 | ADR-0222 | `retireWhileLeased` -> `app_bugRetireWhileLeased` | `DrainRetainsUntilLeasesZero` |
 | R-65 (G-1) | `restageFailed` -> `app_bugRestageFailed` | `FailedCandidateNotRestaged` |
+| Q8 (owner restart) | `restartKeepsLeases` -> `app_bugRestartKeepsLeases` | `DrainRetainsUntilLeasesZero` |
 | ADR-0233 | `publishEarly` -> `receipt_bugPublishEarly` | `IdentityReadableOnlyAfterCommit` |
 | ADR-0347 (R-C, re-association of the live id) | `staleAssoc` -> `receipt_bugStaleAssoc` | `AssociationFollowsProgrammedWorkload` |
 | ADR-0232 | `takeAny` -> `receipt_bugTakeAny` | `ReceiptMatchesIntent` |
@@ -134,5 +135,18 @@ The `idle` stutter exists only in the exhaustive mains (`identity_ok`, `app_ok`,
 `relay_ok`); each conformance main (`*_conf`) guards it with `not(REC)`, so no conformance step maps to "no call". In
 `gateway_application.qnt`, `stage` and `retire` remain explicit steps; they are owner-autonomous (the owner performs
 them itself and the driver yields until idle and asserts the postcondition via `application_status()`).
+
+## Owner restart and the trace modules (dst-seed-exploration)
+
+`restart_owner` (ruling Q8) is one environment event of the gateway: the old owner's `GatewayHandle::shutdown` plus the
+successor's composition. Guard `noPendingRetire`; effect: `staged`, `current`, `draining` and `inflight` empty, every lease
+zero, `failed_rg = 0`; `route_on`, `route_gen` and `next_gid` unchanged (the Route stays in intent and the gid numbering
+continues). It is the `ConfStep` variant `restart_owner`. No crash restart is modelled. Execution model: one atomic step is
+the whole shutdown, whose internal order the world cannot observe, so it is not split into `route_withdraw` plus `retire`.
+
+`app_trace` (in `gateway_application.qnt`) and `vol_trace` (in `../node-local-volume/node_volume.qnt`) are the trace modules:
+the instance the generated trace chunks import, one `t_<Name>` wrapper per mapped action (Quint imports are not
+transitive), `start_trace` and the projection def. They add no invariant and no check; `cargo xtask quint typecheck`
+covers them.
 
 Assumptions A-K4, A-K5 and A-K6 and their discharging items: feature-delta "Assumptions and their discharging items".

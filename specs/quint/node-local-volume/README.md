@@ -47,6 +47,12 @@ Liveness (`vol-live-start`, `EveryStartLiveness`; fairness policy, design.md "Fa
 
 All on `vol_conf` (the `#[quint_test]` pins). The single scenario-to-run table is in `docs/feature/node-local-persistent-volume/feature-delta.md` § "Formal protocol model". Twelve runs, all in `checks.toml`. The shutdown run takes `Boot` as the next boot (not `CpCrash`); `CpCrash` appears as a crash only (`crash_after_create_before_attach_reuses_volume`).
 
+## Trace module `vol_trace`
+
+`vol_trace` (in `node_volume.qnt`) is the instance the generated trace chunks import (dst-seed-exploration): `vol_conf`'s
+parameters with `BOOTBOUND = true`, `NA = TRACE_NA = 6`, `FB = TRACE_FB = 6`, a `t_<Name>` wrapper per mapped action,
+`start_trace` and `vol_projects(active, held)`. It adds no check; `cargo xtask quint typecheck` covers it.
+
 ## Projection for the conformance driver
 
 From the feature delta § "Observable projections the conformance driver reads", which is authoritative: `lv` and `active` are compared as `lv ∧ active ⇔ claim_state ≠ NotFound` (`VolumeBacking::claim_state`; an absent and an inactive volume both have no device node and report `NotFound`, so the state `lv ∧ ¬active`, which run `node_reboot_reactivates_and_data_survives` reaches, projects as `NotFound` and is otherwise observed by Tier-3 read-back; `SimVolumeBacking` reports `NotFound` while it models a volume as inactive); "claimed" from `claim_state` with `SimVolumeBacking` the named arbiter (paired Tier-3 test: `Held`, `Free`, inactive); `as` and `exhausted` from `ObservationStore::alloc_status_rows()` (`state`; a `BackoffExhausted { attempts }` terminal). Model-only (the driver does not project them; `charged` is observed through the rows as stated in the feature delta): `charged`, `sup`, `afterSup`, `delivered`, `chg`, `down` (the lane signal and its ghosts; the conformance driver raises the signal through the production handlers and asserts the owner's outcome through the projection table in the feature delta), `dstart` (a bound), `holder` (which allocation holds the claim), `dv` / `maxDv` / `vid` / `nCreated` (Tier-3 read-back), `storeUp` / `spaceFree` (fault-injection inputs), `ph`, `waited`, `alive`, `orphan`, `why`, `ran`, `faults`, `slow`, `drainFail`, `conf_step`. This projection rule is the conformance driver's comparison rule; it changes no spec file.
