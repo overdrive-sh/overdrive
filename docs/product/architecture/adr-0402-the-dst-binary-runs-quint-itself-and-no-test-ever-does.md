@@ -4,13 +4,15 @@
 
 **Accepted** (feature `dst-seed-exploration`, user ruling on where Quint is spawned, 2026-12-08). Contract: `docs/feature/dst-seed-exploration/feature-delta.md` § "Quint trace validation". Depends on ADR-0401. Amends the Quint conformance rule in `.claude/rules/testing.md`.
 
+**Superseded in part by ADR-0422** (user approval 2026-12-26): the spec paths and the effect-to-action mapping no longer live only in the `dst` binary; the spawn, the chunk renderer and the verdict parser still do. The lint-scope bullet is extended by ADR-0422.
+
 ## Context
 
 Trace validation needs a `quint test` process per chunk. `.claude/rules/testing.md` forbids spawning the `quint` CLI from test or conformance code, because conformance by hand-chosen inputs checks one definition against one input with no trace and no per-step comparison; `cargo xtask conformance-lint` enforces it. Trace validation is a different act: the trace is what the simulation did, the verdict is accept or reject, and nothing evaluates a definition against a chosen input. Where the spawn lives decides whether the conformance rule keeps its force.
 
 ## Decision
 
-The `dst` binary (a runtime tool, not test code) spawns `quint test` over the generated runs of ADR-0401. The spawn, the spec paths, the effect-to-action mapping and the verdict parser live only in modules compiled into the `dst` binary target, never in the `overdrive-sim` library that tests link, so no nextest-run code can reach them.
+The `dst` binary (a runtime tool, not test code) spawns `quint test` over the generated runs of ADR-0401. The spawn, the spec paths, the effect-to-action mapping and the verdict parser live only in modules compiled into the `dst` binary target, never in the `overdrive-sim` library that tests link, so no nextest-run code can reach them. [superseded by ADR-0422 for the spec paths and the mapping: they are declared on the scenario's vocabulary in the library. The spawn, the chunk renderer and the verdict parser stay binary-only, so no nextest-run code can reach the spawn.]
 
 - **When.** For every corpus entry whose scenario has a spec, for the sampled fresh traces of a sweep, for each `--seed` and `--replay` run, and per shrink candidate when the failure being shrunk is a rejection. Unit and nextest tests never spawn Quint.
 - **Verdict.** A rejected trace is a DST failure of the scenario: seed, a shrunk schedule file, a `summary.json` entry naming the scenario and the spec and run, the generated module and Quint output retained beside the failure file, and exit status 1.

@@ -75,7 +75,7 @@ Timeline semantics:
    - **Conditions for a scenario that uses real files** (the gateway certificate files and the volume launch path): (1) one blocking-pool thread on the timeline runtime (above), so the completion order of blocking file work is the order it was started in, and the settle covers it; (2) no file path appears in a trace event or a traced error; (3) any directory listing that can reach the trace is sorted first. Residual: disk errors (EIO, ENOSPC) are not seed-explorable on these paths; a disk-fault class would be a separate proposal.
 6. **The driver owns ticking.** The world's `SimClock` moves only through the driver's advances (row offsets and heal ticks). A scenario spawns no ticker task, runs no loop that ticks `SimClock` itself, and holds no clock of its own; every owner tick (a reconcile pass, a convergence tick, a sweep) is the world's response to a driver advance, one owner tick per elapsed owner tick period, awaited to completion before `advance` returns. The scenario's owner tick period is its `HEAL_TICK`; its "ticks until X" bounds (`MAX_TICKS_*`, `CONVERGENCE_TICK_BUDGET`) become its `LIVENESS_BOUND_TICKS` counted in heal ticks. A wait for an owner state (an alloc reaching `Running`) is a heal-phase liveness check or a row placed later on the timeline, never a loop inside `apply` that ticks the clock until the state appears.
 
-Every scenario provides a closed row type (workload rows, fault rows, `heal`), its declared fault classes, a pure workload planner, a fault-phase length, a liveness bound, `apply`, safety and liveness checks, and trace emission including the mandatory final-state event. A scenario with a spec also records a `SpecTrace`. This is the capability set, not an API.
+Every scenario provides a closed row type (workload rows, fault rows, `heal`), its declared fault classes, a pure workload planner, a fault-phase length, a liveness bound, `apply`, safety and liveness checks, and trace emission including the mandatory final-state event. A scenario with a spec also declares its spec binding on its effect vocabulary and records spec steps (§ "Quint trace validation"). This is the capability set, not an API.
 
 ### In-memory stores for scenarios (ADR-0390)
 
@@ -243,7 +243,7 @@ There is no `transport-partition` class: a partitioned `SimTransport` send retur
 5. One `heal` row follows the last fault-phase row. Executing it clears every fault that remains in the schedule's fault rows (each class's clearing form, in `FaultClass` declaration order), then calls the gossip router's `heal_all` if a gossip class remains.
 6. Safety checks run after every row of both phases; liveness only in the heal phase, up to the bound.
 7. The planner of a scenario with a spec tracks the spec's own state as a pure function of the rows planned so far and plans a row only when the spec's matching action is enabled and the spec instance's bounds hold. Rows with no spec action (the single-writer attack, `SimVmm::inject_create_failure`) are distinct row `op`s.
-8. **Guards at apply time.** A planner cannot predict whether a timing-dependent guard will hold when a row fires (a launch whose predecessor still holds the lane). `apply` re-checks each guard against observed owner state. A row whose guard does not hold is still applied and the scenario's checks still run, but the run's `spec_trace` is `None`: the trace leaves validation and is never reported as a Quint rejection. A fresh plan whose trace is dropped is a planner defect (obligation 13d).
+8. **Guards at apply time.** A planner cannot predict whether a timing-dependent guard will hold when a row fires (a launch whose predecessor still holds the lane). `apply` re-checks each guard against observed owner state. A row whose guard does not hold is still applied and the scenario's checks still run, but the run's `spec_trace` is `Some(Err(NotValidated))`: the trace leaves validation and is never reported as a Quint rejection. A fresh plan whose trace is not validated is a planner defect (obligation 13d), except a trace over a volume cap (§ "Spec-side contract").
 9. **Reclaim.** After a control-plane crash a live VMM is an orphan until the restart's reclamation ends it. The planner plans no launch row while it tracks an orphan; the effect is recorded as `OrphanReclaimed`.
 10. **Gossip loss and reorder must act on something.** `lose_pending` and `reorder_pending` act only on deliveries pending at the call, and a delivery is pending only between a write and `at + gossip_delay`. The planner therefore places every `gossip-loss` and `gossip-reorder` row immediately after a write row on the same link at the same `at_ms` (file order: write, then fault), so the fault row fires inside the write's `gossip_delay` window. It tracks, per directed link, the writes planned since the link's last fault row, and draws `messages` (loss) and `window` (reorder) in `1..=pending` for that link; a link with no pending write gets no loss or reorder row (a `window` of 1 is a no-op and is never planned). Chosen loss or reorder rows that cannot be placed under this rule are dropped, and the class counts as unfired for the seed.
 11. **`gossip_delay_ms` has a declared range.** The cluster scenario declares `GOSSIP_DELAY_MS` as an inclusive range (a lower bound large enough that two writes planned within one delay window exist, an upper bound below the fault phase length so deliveries land before the `heal` row); the planner draws `draws.gossip_delay_ms` uniformly from it in the `faults` stream. Offsets of workload writes are drawn so that, for a seed with a loss or reorder class chosen, at least one write pair falls on a link within one delay. The values are DISTILL's, reviewed with the scenario.
@@ -322,7 +322,7 @@ World: the production `GatewayApplicationOwner` composed as `compose` does today
 
 #### Volume scenarios (roadmap 01-08)
 
-World: `VmDriver::start` over a recording `Vmm` double on `SimVmm`, `SimVolumeBacking` (through `SimVolumePoolProbe::composed(..).probe()`), a stepped `SimBeaconIo`, `SimClock`, `SimCgroupFs`, `SimCgroupAccounting`, `SimVmHostState`, `SimObservationStore::single_peer`, `SimGuestStreamDial` and the sim probers: all existing adapters. A `launch` row spawns the workload's `VmDriver::start` behind the per-workload launch lane (the production shape: the action shim runs `start` on its own task and one convergence lane runs a workload's launches one at a time); the handle is held by the world, and `restart-control-plane` aborts every pending handle and rebuilds the driver (the process died, so the abort models the death and is not a shutdown mechanism). The guest's READY is the world's deterministic response to a VMM appearing (queue, accept, read: the three releases the legacy `play_ready` makes), not a row; it is recorded as `GuestReady`. The dedicated `isolated` OS thread is removed; the launch path's blocking work runs on the timeline runtime's one blocking-pool thread (§ "Timeline semantics" rule 5, file conditions). The trace uses the `VolumeEffect` vocabulary of § "What the library records" as event labels, with allocation ordinals and never a pid, path or CID: `launch-begun`, `ensure-created`, `ensure-activated`, `claim-observed claim=<free\|held-live\|held-dead>`, `vmm-create-accepted\|refused`, `guest-ready`, `start-returned outcome=<ok\|held-volume\|volume-unavailable\|command-failed\|boot-deadline-exceeded>`, `vmm-killed`, `claim-drained`, `node-rebooted`, `control-plane-restarted`. `spec_trace` stays `None` until 05-01.
+World: `VmDriver::start` over a recording `Vmm` double on `SimVmm`, `SimVolumeBacking` (through `SimVolumePoolProbe::composed(..).probe()`), a stepped `SimBeaconIo`, `SimClock`, `SimCgroupFs`, `SimCgroupAccounting`, `SimVmHostState`, `SimObservationStore::single_peer`, `SimGuestStreamDial` and the sim probers: all existing adapters. A `launch` row spawns the workload's `VmDriver::start` behind the per-workload launch lane (the production shape: the action shim runs `start` on its own task and one convergence lane runs a workload's launches one at a time); the handle is held by the world, and `restart-control-plane` aborts every pending handle and rebuilds the driver (the process died, so the abort models the death and is not a shutdown mechanism). The guest's READY is the world's deterministic response to a VMM appearing (queue, accept, read: the three releases the legacy `play_ready` makes), not a row; it is recorded as `GuestReady`. The dedicated `isolated` OS thread is removed; the launch path's blocking work runs on the timeline runtime's one blocking-pool thread (§ "Timeline semantics" rule 5, file conditions). The trace uses the `VolumeEffect` vocabulary of § "Vocabularies and bindings" as event labels, with allocation ordinals and never a pid, path or CID: `launch-begun`, `ensure-created`, `ensure-activated`, `claim-observed claim=<free\|held-live\|held-dead>`, `vmm-create-accepted\|refused`, `guest-ready`, `start-returned outcome=<ok\|held-volume\|volume-unavailable\|command-failed\|boot-deadline-exceeded>`, `vmm-killed`, `claim-drained`, `node-rebooted`, `control-plane-restarted`. The world's `SPEC` binds `VolumeEffect` to `node_volume.qnt` (§ "Quint trace validation").
 
 | # | Workload rows (op: drawn fields) | What the seed varies | Oracle (owner effects as above) |
 |---|---|---|---|
@@ -415,7 +415,7 @@ pub enum ScheduleFileError {
 
 ### Public paths at the `overdrive_sim` crate root
 
-Re-exported from the crate root (ruling 2026-12-09), so a test or the `dst` binary names each as `overdrive_sim::<Name>`: `RootSeed` (`FromStr::Err` is `std::num::ParseIntError`), `ScheduleFile`, `ScheduleFileError`, `TraceDigest`, `TraceDigestParseError`, `Sensitivity`, `sensitivity`, `SENSITIVITY_MIN_SEEDS`, `TwinnedReport`, `TwinMismatch` (§ "Twin comparison surface"), `FaultClass`, `SpecTrace`, and the step and effect types of `SpecTrace`: `VolumeStep`, `VolumeEffect`, `ClaimRead`, `LaunchClaim`, `StartOutcome`, `GatewayStep`, `GatewayEffect`, `ApplicationStatusRead`. The existing re-exports (`Harness`, `Invariant`, `InvariantResult`, `InvariantStatus`, `RunReport`, `Failure`) stay.
+Re-exported from the crate root (ruling 2026-12-09), so a test or the `dst` binary names each as `overdrive_sim::<Name>`: `RootSeed` (`FromStr::Err` is `std::num::ParseIntError`), `ScheduleFile`, `ScheduleFileError`, `TraceDigest`, `TraceDigestParseError`, `Sensitivity`, `sensitivity`, `SENSITIVITY_MIN_SEEDS`, `TwinnedReport`, `TwinMismatch` (§ "Twin comparison surface"), `FaultClass`, and the spec surface of § "Quint trace validation": `spec_coverage`, `SpecCoverage`, `SpecBinding`, `SpecRun`, `SpecStep`, `NotValidated`, `VolumeEffect`, `ClaimRead`, `LaunchClaim`, `StartOutcome`, `GatewayEffect`, `ApplicationStatusRead`; the rest of the module is `overdrive_sim::spec`. The existing re-exports (`Harness`, `Invariant`, `InvariantResult`, `InvariantStatus`, `RunReport`, `Failure`) stay.
 
 ## `[REF]` Trace digests and the two sweep checks (ADR-0396)
 
@@ -426,7 +426,7 @@ pub struct InvariantResult {
     pub name: String, pub status: InvariantStatus, pub tick: u64, pub host: String, pub cause: Option<String>,
     pub trace_digest: TraceDigest,       // full digest
     pub semantic_digest: TraceDigest,    // scenario events + final-state event only
-    pub spec_trace: Option<SpecTrace>,   // § Quint trace validation
+    pub spec_trace: Option<Result<SpecRun, NotValidated>>,   // § Quint trace validation
 }
 pub struct Failure { pub invariant: String, pub tick: u64, pub host: String, pub cause: String }
 pub struct RunReport { pub seed: RootSeed, pub invariants: Vec<InvariantResult>, pub wall_clock: Duration, pub failures: Vec<Failure> }
@@ -512,85 +512,268 @@ Directory `$CARGO_TARGET_DIR/dst/` (default `target/dst/`): `output.log`, `summa
 - A failing seed writes `target/dst/failures/<invariant>-<seed>.toml` (schedule file form) after shrinking; `<seed>` is the decimal per-seed `RootSeed`. A twin mismatch or insensitive scenario writes no schedule file.
 - Promotion is manual: copy to `crates/overdrive-sim/dst-corpus/<invariant>/<descriptive-name>.toml` in the fix commit. The directory holds only schedule files whose `<invariant>` is in `Invariant::ALL`.
 - Corpus replay: every sweep runs the corpus first; `--replay` runs one entry; a default-lane nextest test in `overdrive-sim` walks `dst-corpus/**` and replays every entry through `Harness::replay` (`host_pure` placement). A passing entry is green; a failing one red; an entry that does not parse is exit 1 (`schedule-file`) or a failing test, never skipped. The nextest test checks each entry's own checks only and never validates a Quint trace.
-- Shrink: given a failing schedule and an oracle (a function from a candidate schedule to "the same invariant still fails by any cause"), for each row in order try the schedule without it; keep the removal if the oracle says yes; repeat until a full pass removes nothing. `heal` rows are never removed. When the original failure is a Quint rejection, a candidate counts as still failing only if its replay yields a `spec_trace` (the schedule is plannable: every row on-spec and every guard held at apply) and Quint still rejects it; a candidate whose `spec_trace` is `None` is not a failure. The shrunk schedule is written; `seed` stays the original.
+- Shrink: given a failing schedule and an oracle (a function from a candidate schedule to "the same invariant still fails by any cause"), for each row in order try the schedule without it; keep the removal if the oracle says yes; repeat until a full pass removes nothing. `heal` rows are never removed. When the original failure is a Quint rejection, a candidate counts as still failing only if its replay yields `Some(Ok(run))` (the schedule is plannable: every row on-spec and every guard held at apply) and Quint still rejects it; a candidate whose `spec_trace` is anything else is not a failure. The shrunk schedule is written; `seed` stays the original.
 - Cost. Shrink runs only on failure, after the fresh-seed budget is spent; a Quint-rejection shrink costs at most rows × passes Quint invocations (one run each, 1.1 to 2.9 s measured). It is outside the per-push budget: a failing push is already failed.
 
-## `[REF]` Quint trace validation (ADR-0401, ADR-0402)
+## `[REF]` Quint trace validation (ADR-0401, ADR-0402, ADR-0422)
 
-### What the library records: `SpecTrace`
+A spec-covered scenario declares its spec binding and the mapping from each recorded effect to spec actions on its effect vocabulary, in the library, next to the world that records the effects (ADR-0422). The library derives, for each passing run, the spec actions and the projected expectation of every step. The `dst` binary renders that derived run into a Quint module, runs it and maps the verdict. The library names action and spec-path strings and nothing else of Quint; it spawns nothing and renders no Quint text.
 
-The library carries raw effects observed at the owner and its driven ports, and the state read through the owner's accessors. It names no Quint action and no spec path. The `dst` binary owns the mapping from effects to spec actions: § "Effect to action" below is the authority for the gateway mapping and for the volume `StartReturned` boot-deadline row; for the other volume rows the reference is `spike/findings-quint-composed.md` § "Reference: effect to action mapping" (measured evidence of the spike's model, not a contract; where it differs from § "Effect to action", this section governs).
+### Where each piece lives
+
+| Piece | Home |
+|---|---|
+| Spec runtime types and traits: `SpecBinding`, `SpecBound`, `SpecCoverage`, `SpecRun`, `SpecStep`, `DerivedStep`, `ActionCall`, `Arg`, `NotValidated`, `SpecEffect`, `SpecSelect`, `SpecState`, `SelectedAction`, `ActionDerivation`, `Stateless` | `crates/overdrive-sim/src/spec/mod.rs`, public as `overdrive_sim::spec`; it names no scenario and no spec |
+| Derives `SpecEffect`, `SpecSelect`, `SpecState` | new proc-macro crate `crates/overdrive-sim-macros` (`crate_class = "adapter-sim"`, `integration-tests = []`; a dependency of `overdrive-sim` only), re-exported from `overdrive_sim::spec`; the expansion names `::overdrive_sim::spec`, so `overdrive-sim` declares `extern crate self as overdrive_sim;` |
+| Volume vocabulary (`VolumeEffect`, `StartOutcome`, `LaunchClaim`, `ClaimRead`) and its binding | `crates/overdrive-sim/src/invariants/volume_launch.rs`, beside `VolumeWorld` |
+| Gateway vocabulary (`GatewayEffect`, `ApplicationStatusRead`) and `GatewayRows` | `crates/overdrive-sim/src/invariants/gateway_application.rs`, beside the gateway world |
+| Spec side: trace modules `vol_trace`, `app_trace` (the instance, the `t_<Name>` wrappers, `start_trace`, the projection) | `specs/quint/node-local-volume/node_volume.qnt`, `specs/quint/public-ingress-gateway/gateway_application.qnt` (§ "Spec-side contract") |
+| Chunk renderer, verdict parser, `quint` spawn, startup probe and canary, validation driver | the `dst` binary target only, `crates/overdrive-sim/bin/dst/` (§ "Where it lives") |
+
+Deleted: `crates/overdrive-sim/src/spec_trace.rs` with `SpecTrace`, `VolumeStep` and `GatewayStep`; the binary's effect-to-action mapping module, its `Spec` enum and `spec_of_scenario`.
+
+### The `spec` module
 
 ```rust
-/// Some only when every row of the schedule has a spec action and every guard held at apply (§ Planner 8).
-pub enum SpecTrace {
-    NodeVolume(Vec<VolumeStep>),
-    GatewayApplication(Vec<GatewayStep>),
+// overdrive_sim::spec: generic runtime types the derives expand against.
+
+pub struct SpecBinding {                       // built by `#[derive(SpecEffect)]`; Debug, PartialEq, Eq
+    pub file: &'static str,                    // repository-relative path of the `.qnt` file
+    pub owner: &'static str,                   // the spec module that declares the actions
+    pub trace: &'static str,                   // the module a generated run imports (§ "Spec-side contract")
+    pub start: &'static str,                   // the action every run begins with (`start_trace`); declared in `trace`, 0 arguments
+    pub projection: &'static str,              // the `def` every `expect` calls; declared in `trace`
+    pub ordinal: Option<SpecBound>,            // bound on every integer argument of every action
+    pub budget: Option<SpecBound>,             // bound on the number of fault-budget actions
+    pub bounds: &'static [SpecBound],          // further integer bounds a derivation reads
 }
+pub struct SpecBound { pub name: &'static str, pub value: u64 }   // `value` is read from the spec at compile time
+impl SpecBinding { pub fn bound(&self, name: &str) -> Option<u64>; }   // looks `name` up in `bounds`
+
+pub enum SpecCoverage { Uncovered, Covered(&'static SpecBinding) }
+
+pub struct NotValidated(pub &'static str);     // Display: the reason; Clone, Debug, PartialEq, Eq
+
+pub enum Arg { Int(u64), Bool(bool), Set(Vec<u64>) }                                  // Set is rendered ascending
+pub struct ActionCall { pub name: &'static str, pub args: Vec<Arg>, pub budget: bool } // name: the spec action (`WlStart`), not its wrapper; budget: draws on the spec's fault budget
+pub struct DerivedStep { pub actions: Vec<ActionCall>, pub expect: Option<Vec<Arg>> } // expect: the projection's arguments; `None`: the step's state is not compared (a step ending inside a gateway owner-restart window)
 
 /// One scenario step: the effects observed while it ran, in observation order, and the state read at its end.
-pub struct VolumeStep { pub effects: Vec<VolumeEffect>, pub claim: ClaimRead }
-/// `VolumeBacking::claim_state`: `Err(NotFound)`, `Ok(Free)`, `Ok(Held)`.
-pub enum ClaimRead { NotFound, Free, Held }
+pub struct SpecStep<E: SpecEffect> { pub effects: Vec<E>, pub state: E::State }
 
+pub struct SpecRun { /* private */ }           // Clone, Debug, PartialEq, Eq (over the binding and the derived steps)
+impl SpecRun {
+    pub fn derive<E: SpecEffect>(steps: Vec<SpecStep<E>>) -> Result<SpecRun, NotValidated>;
+    pub fn binding(&self) -> &'static SpecBinding;
+    pub fn steps(&self) -> &[DerivedStep];
+    /// The steps as recorded, for the effect type `E`; `None` when the run was recorded for another type.
+    pub fn recorded<E: SpecEffect>(&self) -> Option<&[SpecStep<E>]>;
+}
+
+pub trait SpecEffect: Clone + Debug + PartialEq + Send + Sync + 'static {
+    type State: Clone + Debug + PartialEq + Send + Sync + 'static;
+    type Derivation: ActionDerivation<Self>;
+    const BINDING: &'static SpecBinding;
+    /// The calls this variant's `#[spec]` attributes declare, in order; `None` for a `derived` variant.
+    fn calls(&self) -> Option<Vec<ActionCall>>;
+}
+pub trait ActionDerivation<E: SpecEffect>: Default {
+    /// The number of arguments `step` gives `expect`; the derive checks it against the projection's arity.
+    const PROJECTION_ARITY: usize;
+    fn step(&mut self, effects: &[E], state: &E::State) -> Result<DerivedStep, NotValidated>;
+}
+/// `ActionDerivation<E>` for every `E` whose `State: SpecState`: the step's actions are the `calls()` of its
+/// effects in order (an effect whose `calls()` is `None` is `NotValidated`); `expect` is `Some(state.args())`.
+pub struct Stateless;
+pub trait SpecState { const ARITY: usize; fn args(&self) -> Vec<Arg>; }
+pub struct SelectedAction { pub name: &'static str, pub budget: bool, pub bare: bool }
+pub trait SpecSelect { const ACTIONS: &'static [SelectedAction]; fn selected(&self) -> &'static [SelectedAction]; }
+```
+
+`SpecRun::derive`: builds one `E::Derivation::default()` per run and calls `step` once per `SpecStep`, in order; a `NotValidated` from `step` ends the derivation with it. Then it enforces the binding: when `ordinal` is `Some(b)`, an `Arg::Int` above `b.value` in any call is `NotValidated`; when `budget` is `Some(b)`, more than `b.value` calls with `budget` set is `NotValidated`. The run records the steps it was given, so `recorded::<E>()` returns them.
+
+The harness side:
+
+```rust
+// TimelineWorld (crate-private trait, crates/overdrive-sim/src/harness.rs)
+const SPEC: SpecCoverage = SpecCoverage::Uncovered;
+/// Called by the driver only when `SPEC` is `Covered` and the scenario passed. The default is `Err(NotValidated(..))`.
+fn spec_trace(&self, rows: &[Self::Row]) -> Result<SpecRun, NotValidated>;
+// TimelineScenario
+type World: TimelineWorld;
+// crate root
+pub fn spec_coverage(invariant: Invariant) -> SpecCoverage;   // an exhaustive match over `Invariant` with no wildcard arm: a scenario on the timeline driver yields `<<S as TimelineScenario>::World as TimelineWorld>::SPEC`, any other `Uncovered`
+```
+
+### Derives and their grammar
+
+Every `#[spec(...)]` below is a helper attribute of the named derive. Keys other than those listed are rejected.
+
+**`#[derive(SpecEffect)]` on an enum.** One enum-level attribute:
+
+```
+#[spec(file = "<repository-relative .qnt path>", owner = "<module>", trace = "<module>",
+       start = "<action>", projection = "<def>", state = <Type>
+       [, derivation = <Type>]                    // default `::overdrive_sim::spec::Stateless`
+       [, ordinal(bound = "<val>")] [, budget(bound = "<val>")] [, bounds("<val>", ...)])]
+```
+
+and on every variant exactly one of these forms:
+
+```
+#[spec(action = "<action>" [, args(<field>, ...)] [, budget])]   // repeatable: the calls are emitted in attribute order
+#[spec(select = <field> [, args(<field>, ...)])]                 // the field's type derives `SpecSelect`; its calls take these args
+#[spec(derived)]                                                 // the binding's derivation owns this variant's actions
+```
+
+`args` lists fields of the variant, in the action's parameter order; each field is a `u8`, `u16`, `u32`, `u64` (an `Arg::Int`) or a `bool` (an `Arg::Bool`). `budget` marks a call that draws on the spec's fault budget. The derive implements `SpecEffect` (`Derivation` is the `derivation` type, `BINDING` is built from the attribute with every bound read from the spec).
+
+**`#[derive(SpecSelect)]` on a fieldless enum.** On every variant exactly one of:
+
+```
+#[spec(then("<action>" [, budget] [, bare]), ...)]   // actions in order; each is called with the parent's args unless `bare` (no arguments)
+#[spec(none)]                                         // the variant performs no action
+```
+
+**`#[derive(SpecState)]` on a fieldless enum.** On every variant `#[spec(args(<literal>, ...))]` with `true`, `false` or integer literals, the same count on every variant: the arguments of the projection for that variant (`ARITY` is the count).
+
+**What the derives read from the spec.** `file` is resolved against the repository root: the nearest ancestor of the compiling crate's manifest directory that holds the directory `specs/quint`. The scanner is lexical: it strips comments and recognises, inside `module <name> { ... }` blocks, `action <name>[(<params>)]`, `def <name>(<params>)`, and `val <name>` or `pure val <name>` whose body is an integer literal (an `: int` annotation is allowed); a declaration's arity is its number of top-level comma-separated parameters. A construct it cannot read is refused, never guessed. An action is looked up in `owner`, its wrapper `t_<Name>` and `start` in `trace`, the projection in `trace`, a bound in `trace` then `owner`. A wrapper whose body spans lines is refused, not guessed. The expansion includes the spec file's bytes, so editing the spec recompiles the crate and re-runs every check.
+
+### What the derives reject
+
+Each row is a compile error naming the offending variant or key, the action, and the spec file where one is involved, and has a compile-fail fixture (`crates/overdrive-sim/tests/compile_fail/spec_<cause>.rs` and its `.stderr`, run by `crates/overdrive-sim/tests/compile_fail.rs`, default lane, trybuild; one fixture per cause listed).
+
+| # | Rejected | Fixture cause |
+|---|---|---|
+| M1 | `file` names no readable file under the repository root | `file_missing` |
+| M2 | `owner` or `trace` is not a module declared in the file | `module_missing` |
+| M3 | an `action` or `then` names an action not declared in `owner`; or `start` names an action not declared in `trace` | `action_unknown` |
+| M4 | an action is called with a number of arguments other than its declared parameters (`start`: 0; a `then` action: the parent's `args` count, or 0 when `bare`) | `action_arity` |
+| M5 | `projection` is not a `def` declared in `trace`; or its parameter count differs from `ActionDerivation::PROJECTION_ARITY` of the binding's derivation | `projection_unknown`, `projection_arity` |
+| M6 | `ordinal`, `budget` or `bounds` names something that is not a `val` or `pure val` with an integer-literal body in `trace` or `owner` | `bound_not_literal` |
+| M7 | a variant has no `#[spec]` form, or a combination the grammar does not allow (a `derived` with an `action`, two `select`s) | `variant_unmapped`, `variant_mixed` |
+| M8 | a `derived` variant while the derivation is the default `Stateless` | `derived_without_derivation` |
+| M9 | `args(f)` or `select = f` names no field of the variant, or `args` names a field of any other type | `args_field` |
+| M10 | `budget` on an `action` or `then` of a binding with no `budget(bound = ...)` | `budget_unbound` |
+| M11 | a required key missing, an unknown or duplicate key in `#[spec(...)]`, or `derive(SpecEffect)` on anything but an enum | `binding_keys` |
+| M12 | `SpecSelect`: a variant with no form, or an enum with fields | `select_shape` |
+| M13 | `SpecState`: variants with differing argument counts, or an argument that is not `true`, `false` or an integer literal | `state_shape` |
+| M14 | for an `action` or a `then` that names `<Name>`: `trace` declares no action `t_<Name>`; or `t_<Name>` has a parameter count other than `<Name>`'s in `owner`; or its body is not exactly the call of `<Name>` on its own parameters in order (`<Name>` when it has none, `<Name>(p1, ..., pn)` otherwise) | `wrapper_missing`, `wrapper_arity`, `wrapper_body` |
+
+M3, M4 and M14 also cover the actions a `SpecSelect` type names: the check runs where the select is used, because a `SpecSelect` type carries no spec. M14 is the only check the wrappers have at compile time: the wrapper is what a generated run calls (§ "Spec-side contract"), so the derive refuses a binding whose wrapper is absent or does not perform the action it is named for. The action names a derivation returns (`GatewayRows`) are strings in code, not attributes; their wrappers are required by § "Spec-side contract" and a missing one is found as a `quint-error` on the first real run. The checks of M5's arity and the select actions may be expressed as constant assertions; the observable contract is the compile error.
+
+### Vocabularies and bindings
+
+The attributes are the effect-to-action table; there is no other. Observation semantics are in § "Rules" below.
+
+`crates/overdrive-sim/src/invariants/volume_launch.rs`:
+
+```rust
+#[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
+#[spec(file = "specs/quint/node-local-volume/node_volume.qnt", owner = "node_volume", trace = "vol_trace",
+       start = "start_trace", projection = "vol_projects", state = ClaimRead,
+       ordinal(bound = "TRACE_NA"), budget(bound = "TRACE_FB"))]
 /// `alloc` is the scenario-local allocation ordinal, 1-based, in mint order.
 pub enum VolumeEffect {
-    Declared,
-    LaunchBegun { alloc: u32 },              // a `VmDriver::start` was spawned for the allocation
-    EnsureCreated { alloc: u32 },            // the create call recorded at `SimVolumeBacking`
-    EnsureActivated { alloc: u32 },          // the activate call recorded at `SimVolumeBacking`
-    ClaimObserved { alloc: u32, claim: LaunchClaim }, // the launch's own `claim_state` read
-    VmmCreateAccepted { alloc: u32 },        // `Vmm::create` result at the recording double
-    VmmCreateRefused { alloc: u32 },
-    GuestReady { alloc: u32 },
-    StartReturned { alloc: u32, outcome: StartOutcome },
-    VmmKilled { alloc: u32 },                // recorded by the step that invoked `exit_process`/`kill`
-    ClaimDrained,                            // recorded by the step that invoked `drain`; none when already Free or a VMM is alive
-    OrphanReclaimed { alloc: u32 },          // the restart's reclamation ended a VMM of an earlier allocation
-    NodeRebooted,                            // one step: VMMs exited, pool rebooted, control plane restarted
-    ControlPlaneRestarted,
+    #[spec(action = "Declare")]                              Declared,
+    #[spec(action = "WlStart", args(alloc))]                 LaunchBegun { alloc: u32 },          // a `VmDriver::start` was spawned for the allocation
+    #[spec(action = "LaunchEnsureCreate", args(alloc))]      EnsureCreated { alloc: u32 },        // the create call recorded at `SimVolumeBacking`
+    #[spec(action = "LaunchEnsureActivate", args(alloc))]    EnsureActivated { alloc: u32 },      // the activate call recorded at `SimVolumeBacking`
+    #[spec(select = claim, args(alloc))]                     ClaimObserved { alloc: u32, claim: LaunchClaim }, // the launch's own `claim_state` read
+    #[spec(action = "VmmSpawn", args(alloc))]                VmmCreateAccepted { alloc: u32 },    // `Vmm::create` result at the recording double
+    #[spec(action = "VmmSpawnFail", args(alloc))]            VmmCreateRefused { alloc: u32 },
+    #[spec(action = "GuestReady", args(alloc))]              GuestReady { alloc: u32 },
+    #[spec(select = outcome, args(alloc))]                   StartReturned { alloc: u32, outcome: StartOutcome },
+    #[spec(action = "VmmSigkill", args(alloc), budget)]      VmmKilled { alloc: u32 },            // recorded by the step that invoked `exit_process`/`kill`
+    #[spec(action = "Drain")]                                ClaimDrained,                        // recorded by the step that invoked `drain`; none when already Free or a VMM is alive
+    #[spec(action = "Reclaim", args(alloc))]                 OrphanReclaimed { alloc: u32 },      // the restart's reclamation ended a VMM of an earlier allocation
+    #[spec(action = "NodeReboot", budget)]                   NodeRebooted,                        // one step: VMMs exited, pool rebooted, control plane restarted
+    #[spec(action = "CpCrash", budget)]                      ControlPlaneRestarted,
 }
-pub enum LaunchClaim { Free, HeldLive, HeldDead }   // holder liveness read at the recording `Vmm` double
-pub enum StartOutcome { Ok, HeldVolume, VolumeUnavailable, CommandFailed, BootDeadlineExceeded }
-// `BootDeadlineExceeded`: `VmDriver::start` returned `VmStartFailure::BootDeadlineExceeded` (the guest sent no READY within `VM_BOOT_DEADLINE`).
 
-pub struct GatewayStep { pub effects: Vec<GatewayEffect>, pub status: ApplicationStatusRead }
-/// A Gateway Application status row as the owner reports it: generation ids as the owner reports them, `draining` ascending.
-/// Read at the end of a step through `GatewayStatusReads::application_status()` (`GatewayStep.status`), and carried by
-/// every accepted status row the owner publishes (`GatewayEffect::StatusPublished`).
-pub struct ApplicationStatusRead { pub staged: Option<u64>, pub current: Option<u64>, pub draining: Vec<u64> }
-pub enum GatewayEffect {
-    RouteDeclared, RouteWithdrawn,
-    StatusPublished(ApplicationStatusRead),  // an accepted `GatewayApplicationStatusRowV1` the owner published, seen through `ObservationStore::subscribe_all_events()`
-    ConnectionOpened, ConnectionClosed { generation: u64 },
-    GatewayRestarted,
+/// Holder liveness read at the recording `Vmm` double.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SpecSelect)]
+pub enum LaunchClaim {
+    #[spec(then("LaunchCheck"))] Free,
+    #[spec(then("LaunchPoll"))]  HeldLive,
+    #[spec(none)]                HeldDead,   // a dead holder before the launch bound is no step; the outcome that follows says what the launch did
+}
+
+/// What `VmDriver::start` returned. `BootDeadlineExceeded` is `VmStartFailure::BootDeadlineExceeded` (no READY within `VM_BOOT_DEADLINE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SpecSelect)]
+pub enum StartOutcome {
+    #[spec(none)]                                                                          Ok,   // the launch finished: its `GuestReady` was its own effect
+    #[spec(then("DeviceSlow", budget, bare), then("LaunchPoll"), then("LaunchPoll"), then("LaunchHeldFail"))] HeldVolume,
+    #[spec(then("LaunchUnavailable"))]                                                     VolumeUnavailable,
+    #[spec(then("LaunchCmdFail", budget))]                                                 CommandFailed,
+    #[spec(then("BootDeadline"))]                                                          BootDeadlineExceeded,
+}
+
+/// `VolumeBacking::claim_state`: `Err(NotFound)`, `Ok(Free)`, `Ok(Held)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SpecState)]
+pub enum ClaimRead {
+    #[spec(args(false, false))] NotFound,   // projection `vol_projects(active, held)`
+    #[spec(args(true, false))]  Free,
+    #[spec(args(true, true))]   Held,
 }
 ```
+
+`crates/overdrive-sim/src/invariants/gateway_application.rs`:
+
+```rust
+#[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
+#[spec(file = "specs/quint/public-ingress-gateway/gateway_application.qnt", owner = "gateway_application", trace = "app_trace",
+       start = "start_trace", projection = "app_projects", state = ApplicationStatusRead, derivation = GatewayRows, bounds("MAXG"))]
+pub enum GatewayEffect {
+    #[spec(action = "route_declare")]   RouteDeclared,
+    #[spec(action = "route_withdraw")]  RouteWithdrawn,
+    #[spec(derived)]                    StatusPublished(ApplicationStatusRead),  // an accepted `GatewayApplicationStatusRowV1` the owner published, seen through `ObservationStore::subscribe_all_events()`
+    #[spec(action = "open_connection")] ConnectionOpened,
+    #[spec(derived)]                    ConnectionClosed { generation: u64 },
+    #[spec(derived)]                    GatewayShutdownBegan,  // the `restart-owner` row began the owner's shutdown (recorded at `begin_shutdown` with `Purpose::Restart`, after every row published before it); the final shutdown records nothing
+    #[spec(derived)]                    GatewayRestarted,      // the successor owner was composed over the unchanged durable stores (recorded before it is composed: the rows it publishes follow)
+}
+
+/// A Gateway Application status row as the owner reports it: generation ids as the owner reports them, `draining` ascending.
+/// Read at the end of a step through `GatewayStatusReads::application_status()` (`SpecStep::state`), and carried by
+/// every accepted status row the owner publishes (`GatewayEffect::StatusPublished`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplicationStatusRead { pub staged: Option<u64>, pub current: Option<u64>, pub draining: Vec<u64> }
+
+/// The gateway's derivation (§ "Gateway derivation: `GatewayRows`"). `Default` is the empty derivation; there is no other public surface.
+#[derive(Default)]
+pub struct GatewayRows { /* private */ }
+impl ActionDerivation<GatewayEffect> for GatewayRows { /* PROJECTION_ARITY = 2 */ }
+```
+
+The crate root re-exports `VolumeEffect`, `StartOutcome`, `LaunchClaim`, `ClaimRead`, `GatewayEffect`, `ApplicationStatusRead`, `SpecBinding`, `SpecCoverage`, `SpecRun`, `SpecStep`, `NotValidated` and `spec_coverage`; the rest is reached as `overdrive_sim::spec::<Name>`.
+
+### The result of a covered scenario
+
+`InvariantResult::spec_trace` is `Option<Result<SpecRun, NotValidated>>`. It is `None` for a scenario whose `SPEC` is `Uncovered` and for a run that failed; for a passing covered scenario it is `Some(Ok(run))` or `Some(Err(NotValidated))`, the reason naming the cause: a row the spec has no action for, a guard that did not hold at apply, a lagged subscription, a derivation shape that cannot be classified, or a bound exceeded. The world's `spec_trace` builds the run with `SpecRun::derive` from the steps it recorded, never from its own bookkeeping.
 
 Rules:
 
 - An effect is an observation at the owner or its driven ports (a call recorded at `SimVolumeBacking`, a `Vmm::create` result, a `start` result), never the schedule row's intent. Fault hooks that do not log themselves (`exit_process`, `drain`, `node_reboot`) are recorded by the scenario's `apply` of the row that invoked them; the `heal` row records the effects of the clearing hooks it invokes.
 - A step is the scenario's step; the state is read at its end, not after each effect (one step carries up to seven actions). A step with no observable effect (time passing) is not recorded.
 - The projected state is read through the owner's accessors in § "Projection", never from the scenario's own bookkeeping.
-- **When `spec_trace` is `Some`.** Every row of the schedule is on-spec and every guard held at apply. Per row op: a workload or fault op with a spec action produces steps; time-passing rows, `heal`, and rows that only arm a fault whose effect appears on a later row produce no step and do not disqualify; a row that deliberately violates a spec guard (the second launch while the first runs, the single-writer attack) and a fault with no spec action (`SimVmm::inject_create_failure`) disqualify, and the attack stays in the catalogue. The decision is a pure function of the rows and apply-time guards, not a stored flag: a shrunk schedule that loses a disqualifying row is validated again.
-- An effect with no enabled spec action is a rejected trace. DELIVER confirms every mapping row against the spec's guards; a row that needs an action the spec lacks, or a guard it cannot satisfy, returns to DESIGN and is never mapped to a stutter.
+- **When `spec_trace` is `Some(Ok(_))`.** Every row of the schedule is on-spec, every guard held at apply and the derivation succeeded; otherwise `Some(Err(NotValidated))`. Per row op: a workload or fault op with a spec action produces steps; time-passing rows, `heal`, and rows that only arm a fault whose effect appears on a later row produce no step and do not disqualify; a row that deliberately violates a spec guard (the second launch while the first runs, the single-writer attack) and a fault with no spec action (`SimVmm::inject_create_failure`) disqualify, and the attack stays in the catalogue. The decision is a pure function of the rows and apply-time guards, not a stored flag: a shrunk schedule that loses a disqualifying row is validated again.
+- An effect variant that declares no mapping does not compile (M7); an effect whose action the spec's guards refuse is a rejected trace. DELIVER confirms every `#[spec]` attribute against the spec's guards on a real run; a variant that needs an action the spec lacks, or a guard it cannot satisfy, returns to DESIGN and is never mapped to a stutter.
 - **Gateway effects come from the owner's published rows (ruling Q6, 2026-12-25).** The gateway scenario subscribes through the existing `ObservationStore::subscribe_all_events()` and records each accepted gateway application status row the owner publishes (`application.rs:1877-1919`; row type `GatewayApplicationStatusRowV1`, `overdrive-core/src/public_ingress.rs:1332-1347`) as `GatewayEffect::StatusPublished(ApplicationStatusRead)`, in observation order with the step's other effects (the row a withdraw publishes follows the step's `RouteWithdrawn`). The world numbers nothing: no probe token, no generation ordinal. Probe completion is not an effect, because production delivers no result for a superseded gate (`application.rs:1498-1502, :1616, :1667, :1944-1950`) and the fault-hook call is the schedule's intent, not an owner observation. There is no production change.
-- **When `spec_trace` is `None` for a gateway scenario.** A `SubscriptionEvent::Lagged` on the scenario's subscription (rows may be missing); a trace whose derivation (§ "Effect to action") stages more than `MAXG` = 4 times (outside the spec instance; the planner bounds it, so this is a planner defect for a fresh plan); a row sequence the derivation cannot classify (for example a Current id that was never staged). It is never mapped to a stutter and never reported as a Quint rejection.
-- **When `spec_trace` is `Some` for a volume scenario.** In addition to the row and guard rule above, a start that returned `StartOutcome::BootDeadlineExceeded` is on-spec: it maps to the spec's `BootDeadline` (§ "Effect to action"), so such a run is validated and never dropped.
+- **When a gateway run is `Some(Err(NotValidated))`.** A `SubscriptionEvent::Lagged` on the scenario's subscription (rows may be missing); a trace whose derivation (§ "Gateway derivation: `GatewayRows`") stages more than `MAXG` = 4 times (outside the spec instance; the planner bounds it, so this is a planner defect for a fresh plan); a row sequence the derivation cannot classify (for example a Current id that was never staged, or, inside an owner-restart window, a `ConnectionOpened`, a `RouteDeclared` or `RouteWithdrawn`, or a status that is not empty when the window ends; § "Gateway derivation: `GatewayRows`"). It is never mapped to a stutter and never reported as a Quint rejection.
+- **A volume run with a boot-deadline start.** In addition to the row and guard rule above, a start that returned `StartOutcome::BootDeadlineExceeded` is on-spec: its `then("BootDeadline")` performs the spec's `BootDeadline` (§ "Volume derivation"), so such a run is validated and never dropped.
 
-### Effect to action
+### Volume derivation
 
-The `dst` binary derives spec actions from the recorded effects. It is the numbering authority: the library records rows, the binary assigns tokens and generation ids.
+`VolumeEffect` uses the default `Stateless` derivation: a step's actions are the `calls()` of its effects in order and its expectation is `vol_projects` over `ClaimRead::args()`. `alloc` is the scenario's own allocation ordinal, so the library assigns no numbering. Every volume trace begins with `Declared` (`Declare` is the spec's first action after `init`).
 
-**Volume, `node_volume.qnt`** (the other rows follow `spike/findings-quint-composed.md` § "Reference: effect to action mapping"):
+`StartOutcome::BootDeadlineExceeded` performs `BootDeadline(a)` (`node_volume.qnt:406`; guard `canGuestReady`: the allocation is pending in boot with a live VMM; the action fails the launch, charged, terminates the VMM and leaves the claim to `Drain`). The VMM termination the driver performs at the deadline belongs to the action: it records no `VmmKilled` (that effect is only for a step that invoked `exit_process` or `kill`). `BootDeadline` is enabled only when the instance sets `BOOTBOUND = true`; the conformance main `vol_conf` sets `BOOTBOUND = false`, so `vol_trace` (§ "Spec-side contract") instantiates the spec with `BOOTBOUND = true`. This is an instance parameter of the existing spec; the spec's actions are unchanged. The safety of `BOOTBOUND = true` is model-checked by the main `vol_ok_boot` (`vol-safety-boot-tlc`, exhaustive TLC, `ci = false`) at `vol_ok`'s bounds (`NA = 4`, `LIMIT = 3`, `FB = 2`, `DVMAX = 2`, `REC = false`, the same `OPS`), the bounds `vol-safety-tlc` uses for `BOOTBOUND = false`. `vol_trace`'s own `NA = TRACE_NA`, `FB = TRACE_FB` and `LIMIT = 6` are not exhaustively checked: exhaustive TLC at `vol_conf`'s bounds (`NA = 6`, `LIMIT = 6`) did not finish within 2400 s.
 
-| Effect | Spec action |
-|---|---|
-| `StartReturned { alloc: a, outcome: BootDeadlineExceeded }` (the allocation's VMM was created, no `GuestReady { alloc: a }` was recorded) | `BootDeadline(a)` (`node_volume.qnt:406`; guard `canGuestReady`: the allocation is pending in boot with a live VMM; the action fails the launch, charged, terminates the VMM and leaves the claim to `Drain`) |
+### Gateway derivation: `GatewayRows`
 
-The VMM termination the driver performs at the deadline belongs to the action: it records no `VmmKilled` (that effect is only for a step that invoked `exit_process` or `kill`). `BootDeadline` is enabled only when the instance sets `BOOTBOUND = true`; the conformance main `vol_conf` sets `BOOTBOUND = false`, so the generated module restates `vol_conf`'s parameters (§ "Generated module") with `BOOTBOUND = true`. This is an instance parameter of the existing spec; the spec is unchanged. The safety of `BOOTBOUND = true` is model-checked by the main `vol_ok_boot` (`vol-safety-boot-tlc`, exhaustive TLC, `ci = false`) at `vol_ok`'s bounds (`NA = 4`, `LIMIT = 3`, `FB = 2`, `DVMAX = 2`, `REC = false`, the same `OPS`), the bounds `vol-safety-tlc` uses for `BOOTBOUND = false`. The generated module's own `NA` and `LIMIT` (`LIMIT = 6`, `NA` up to 6 or more) are not exhaustively checked: exhaustive TLC at `vol_conf`'s bounds (`NA = 6`, `LIMIT = 6`) did not finish within 2400 s.
+`GatewayRows` is the derivation `GatewayEffect` names. It is the numbering authority: the world records rows and no numbering; `GatewayRows` assigns tokens and generation ids. It implements `ActionDerivation<GatewayEffect>` with `PROJECTION_ARITY = 2`; `expect` is `Some([Arg::Set(current gids), Arg::Set(draining gids)])`, the end-of-step state mapped through the id-to-gid map, and `None` for a step that ends inside an owner-restart window. It matches `GatewayEffect` without a wildcard arm, takes the calls of the variants that declare them from `calls()`, and reads the generation bound as `binding.bound("MAXG")`. Each unclassifiable shape below is a `NotValidated` whose reason names the shape.
 
-**Gateway, `gateway_application.qnt`.** One pass over the step effects in order, keeping the previous status row, the token counter `k` (starting at 0), and the map from owner generation id to token (the spec's `next_gid`). Tokens and gids are one numbering: the k-th stage creates token `k`, and generation id `x` staged by it is gid `k` for the rest of the trace, across restarts.
+One pass over the step effects in order, keeping the previous status row, the token counter `k` (starting at 0), and the map from owner generation id to token (the spec's `next_gid`). Tokens and gids are one numbering: the k-th stage creates token `k`, and generation id `x` staged by it is gid `k` until the next owner restart (below), which clears the map: generation ids are content-derived (`public_ingress.rs:740-741`), so the successor stages the same id for the same Route, and that stage is a new token and a new gid.
 
 | Observation | Spec action |
 |---|---|
@@ -599,32 +782,67 @@ The VMM termination the driver performs at the deadline belongs to the action: i
 | `RouteWithdrawn` | `route_withdraw` |
 | a row's `staged` goes from `None`, or from another id, to `Some(x)` | `stage`; this is the k-th such transition, so its token is `k` |
 | `staged` clears (`Some(x)` to `None`) and `x` is now `current` | `probe_result(k_x, true)` |
-| `staged` clears, `x` is not promoted, and no `RouteWithdrawn` and no `GatewayRestarted` was recorded since the stage (a rejected promotion lands here too) | `probe_result(k_x, false)` |
+| `staged` clears, `x` is not promoted, and no `RouteWithdrawn` was recorded since the stage (a rejected promotion lands here too) | `probe_result(k_x, false)` |
 | `staged` clears in the row that follows `RouteWithdrawn` | part of `route_withdraw`; no result |
 | `staged` goes `Some(x)` to `Some(y)` | `stage` for `y`; no result for `x` (supersession) |
 | an id in `draining` is absent from the next row | `retire(gid)` |
 | `ConnectionOpened` | `open_connection` |
 | `ConnectionClosed { generation }` | `close_connection(gid of generation)` |
-| `GatewayRestarted` | state-only step |
+| `GatewayShutdownBegan` ... `GatewayRestarted` (the restart window) | `restart_owner`, emitted at `GatewayRestarted`; every effect inside the window is absorbed |
 
-`GatewayStep.status` (the end-of-step read through `GatewayStatusReads::application_status()`) stays the per-step projection cross-check: the generated run's `expect` compares `current` and `draining`, as gids, against it after the step's derived actions.
+**Owner restart (ruling Q8, 2026-12-26).** A restart is one environment event of the gateway, modelled by one spec action, `restart_owner`: the old owner's `GatewayHandle::shutdown` and the successor's composition. Its spec effect: `staged`, `current`, `draining` and `inflight` become empty, every lease becomes zero, `failed_rg` becomes 0; `route_on`, `route_gen` and `next_gid` are unchanged (the Route stays in intent, the successor's first `evaluate` reads it, and the gid numbering continues). Why one action and not several: the shutdown is one call of the handle whose internal order the world cannot observe. `retire_closed` runs only after `drain_then_force_join` and `join_connections` ended every admitted connection (`application.rs:651-686`), but the world records the forced `ConnectionClosed` effects when the shutdown task finishes (`gateway_application.rs:2182-2191`), after the rows the owner published during it. Splitting it into `route_withdraw` and `retire` would also be wrong on the spec's own terms: the shutdown does not withdraw the Route (`route_on` stays true; no `RouteDeclared` follows), and `close_for_shutdown` demotes a zero-lease Current to Draining (`application.rs:1483-1485`), where `route_withdraw` demotes only a leased one.
+
+Mapping rules, in the pass:
+
+- `GatewayShutdownBegan` opens the window; `GatewayRestarted` closes it and emits `restart_owner`. Inside the window every `StatusPublished` and every `ConnectionClosed` is absorbed: it maps to no action, and the numbering is not touched. A `ConnectionOpened`, `RouteDeclared`, `RouteWithdrawn` or a second `GatewayShutdownBegan` inside the window, or a `GatewayRestarted` with no open window, makes the trace unclassifiable (`Some(Err(NotValidated))`).
+- At the window's close the status last seen in it (the previous row when the window held none) must be `staged: None, current: None, draining: []`, the postcondition of `close_for_shutdown` and `retire_closed` (`application.rs:1479-1496`, `:1462-1472`); otherwise the trace is unclassifiable. The pass then sets its previous status to that empty status and clears the id-to-token map. The `token` counter `k` and `next_gid` continue.
+- A row with the same `staged`, `current` and `draining` as the previous status (the successor's `RouteAbsent` row after a withdraw, a change of `unavailable` only) maps to nothing.
+- The successor's stage is an ordinary `stage` row after the window (its first `evaluate`, `application.rs:1392`).
+- `SpecStep::state` is not compared for a step that ends inside the window (the owner is mid-shutdown, which the spec has no state for); it is compared for the step that holds `GatewayRestarted`, and for every step outside a window. The shutdown's own postconditions stay with the closing-report oracle, `check_shutdown_report_under`.
+
+Spec and consumers: `gateway_application.qnt` gains the action `restart_owner` (guard `noPendingRetire`, effect above, `ConfStep` variant `restart_owner`), the named run `restart_owner_ends_connections_and_restages` (a leased Current superseded to a leased Draining, a failed second candidate, then the restart and a fresh `stage` of gid 3) and the hazard `restartKeepsLeases` (restart leaves the leases in place; `DrainRetainsUntilLeasesZero` is violated). The ledger has one more hazard and one more run than the validation budget in `checks.toml` states (41 checks), both `ci = true`. The conformance driver `crates/overdrive-gateway/src/application/quint_gateway_application.rs` maps `restart_owner` to a clean restart of the production composition (`GatewayHandle::shutdown`, then a successor owner built over the same durable stores) and drops its model-number-to-owner-id records, because the successor stages the same content-derived id again. No crash restart is modelled: no design claim rests on one. The pre-existing `failed_rg` rule stands: the successor's first `evaluate` clears any failed-candidate record, as every input that re-evaluates the owner does.
+
+`SpecStep::state` (the end-of-step read through `GatewayStatusReads::application_status()`) is the per-step projection cross-check: the derived `expect` compares `current` and `draining`, as gids, against it after the step's derived actions.
 
 ### Projection
 
 | Spec variable | Owner accessor | Source note |
 |---|---|---|
 | `node_volume`: `lv ∧ active` ⇔ claim ≠ `NotFound`; `claim ≠ 0` ⇔ `Held` | `VolumeBacking::claim_state(&WorkloadId)` (the mapping `quint_node_volume.rs` uses) | `SimVolumeBacking` is the named arbiter of the claim: the kernel's claim table is a driven-port fact the owner does not hold. Tier-3 pairing: `S-VOL-T3-04` (`crates/overdrive-host/tests/integration/volume_pool_backing.rs::claim_state_reports_held_free_and_not_found_as_the_kernel_does`, ignored until the guest-kit volume pool lands, as `quint_node_volume.rs` records beside its `sim-arbiter-ok` marker) |
-| `gateway_application`: `st.current`, `st.draining` | `GatewayStatusReads::application_status()`, generation ids mapped to the gids the stage derivation assigns (§ "Effect to action"), within the spec's `MAXG`; `staged` is read for the derivation and not compared | none: owner accessor |
+| `gateway_application`: `st.current`, `st.draining` | `GatewayStatusReads::application_status()`, generation ids mapped to the gids the stage derivation assigns (§ "Gateway derivation: `GatewayRows`"), within the spec's `MAXG`; `staged` is read for the derivation and not compared | none: owner accessor; the projection is `app_projects` |
 
 Not compared for `node_volume`: `alloc`, `exhausted`, `booting`. `VmDriver::live_allocations()` lists an allocation in every supervision phase (`vm_driver.rs:2377`) and `Driver::status` returns `Running` for `Starting` and `Live` alike (`:2265`), so neither separates the spec's pending from running; after a VMM exit the entry stays until `release_supervision` (`exit_observer.rs:321`, `action_shim/mod.rs`), which this world does not compose; and failed-versus-terminated is the exit observer's row write. A projection built from the scenario's own `start` outcomes would compare the model with itself. The spec still advances those variables from the action sequence, so every guard is checked. The narrowing is tracked in GH #413.
 
+### Spec-side contract
+
+Owned by the `quint-modeler` (roadmap 05-03). Each bound spec file carries a trace module beside its conformance main. A trace module fixes the spec's instance, wraps the spec actions a recorded effect maps to, and defines the start action and the projection; it adds no invariant and no model-check run (`cargo xtask quint typecheck` covers it). Every name below is read by the derives (§ "What the derives reject"); a rename breaks the build of `overdrive-sim`.
+
+**Why wrappers (ADR-0422, Q10; evidence `spike/findings-trace-module-import.md`).** A Quint import is not transitive: a module that does `import <trace>.*` sees the trace module's own definitions and none of the spec's actions, `st` or `Safety`, and no re-export of the instantiated spec compiles. So the trace module declares, for each spec action a recorded effect maps to, one action `t_<Name>(<params>): bool = <Name>(<args>)` with the parameters of `<Name>`, passed through in order; the generated run calls only these wrappers, `start_trace` and the projection. A spec action that no effect maps to (for volumes, for example, `OpStop`, `OpResume`, `Boot`, `GuestWrite`, `WorkloadRestart` and `StopAlloc`) has no wrapper. The trace module does not export the instance.
+
+`vol_trace`, in `node_volume.qnt`:
+
+- Instantiates `node_volume` with `import node_volume(...).*` and no export, with the parameters of `vol_conf` (`OFF = Set()`, `REC = true`, `OPS` the full set, `LIMIT = 6`, `DVMAX = 2`, `TIMEFREE = false`), `BOOTBOUND = true`, `NA = TRACE_NA` and `FB = TRACE_FB`.
+- `pure val TRACE_NA: int = 6` and `pure val TRACE_FB: int = 6`: the instance's allocation and fault-budget bounds, the caps of the binding's `ordinal` and `budget`. The fault-budget actions are the five that draw on the spec's `faults`: `VmmSigkill`, `DeviceSlow`, `LaunchCmdFail`, `CpCrash`, `NodeReboot` (`node_volume.qnt:44-46, 74`). Measurement (`spike/findings-trace-module-import.md`): over 159 volume traces from 300 seeds of each volume scenario, the largest allocation ordinal is 4 and the most fault-budget actions in one trace is 6, so `6` and `6` cover every observed trace; a fault budget of 2 or 4 rejects traces the planners produce, and an allocation bound above 6 only lengthens the one run that holds `CpCrash` then `Reclaim` (per run: 24.0 s at `NA = 4`, 40.5 s at 6, 91.9 s at 10, 125.5 s at 12; every other run 4.2 to 4.5 s). A trace over a cap is `Some(Err(NotValidated))`, never a rejection. The spike bound the instance with literals; whether the instance arguments may name the module's own `pure val`s is confirmed by 05-03's typecheck, and a refusal returns to DESIGN (the caps are then written once, as the literals the macro reads).
+- `action start_trace = init`.
+- One wrapper per mapped action, from the vocabulary in § "Vocabularies and bindings": `t_Declare`, `t_WlStart(a)`, `t_LaunchEnsureCreate(a)`, `t_LaunchEnsureActivate(a)`, `t_LaunchCheck(a)`, `t_LaunchPoll(a)`, `t_LaunchUnavailable(a)`, `t_LaunchCmdFail(a)`, `t_LaunchHeldFail(a)`, `t_DeviceSlow`, `t_VmmSpawn(a)`, `t_VmmSpawnFail(a)`, `t_GuestReady(a)`, `t_BootDeadline(a)`, `t_VmmSigkill(a)`, `t_Drain`, `t_Reclaim(a)`, `t_NodeReboot`, `t_CpCrash`; each `(a)` is the parameter `a: int`.
+- `def vol_projects(active: bool, held: bool): bool`: `st.active == active and (st.claim != 0) == held and Safety`.
+
+`app_trace`, in `gateway_application.qnt`:
+
+- Instantiates `gateway_application(OFF = Set(), REC = true)` with `.*` and no export.
+- `action start_trace = init`.
+- Wrappers `t_route_declare`, `t_route_withdraw`, `t_stage`, `t_probe_result(tok: int, ok: bool)`, `t_retire(gid: int)`, `t_open_connection`, `t_close_connection(gid: int)`, `t_restart_owner`: the actions the vocabulary and `GatewayRows` emit.
+- `def app_projects(current: Set[int], draining: Set[int]): bool`: `st.current.map(o => o.gid) == current and st.draining.map(o => o.gid) == draining and Safety`.
+- The bounds `MAXR = 3`, `MAXG = 4`, `MAXC = 2` stay in `gateway_application`; the binding reads `MAXG` there.
+
+The `restart_owner` action and its run and hazard (§ "Owner restart") are part of the same modeler step.
+
 ### Generated module
 
-- Written under `$CARGO_TARGET_DIR/dst/quint/<label>/chunk-<k>.qnt`; the spec is imported in place by a relative path computed from the module's directory (a pure function).
-- One module per chunk, at most **10** runs per chunk and per `quint test` invocation (evaluation is superlinear in runs per module). Runs are named `trace_1`…`trace_10`, selected with an anchored match so the spec's own runs never execute.
-- A run is `init.then(<action>).expect(<projected state> and Safety)…`; a state-only step is a bare `expect`. Only projected variables appear in an `expect`.
-- Instance parameters are restated in the module (imports are not transitive): the parameters of the spec's conformance main (`vol_conf`: `OFF = Set()`, `REC = true`, `OPS` the full set, `LIMIT = 6`, `DVMAX = 2`, `TIMEFREE = false`, and `BOOTBOUND = true` for the generated module so `BootDeadline` is enabled (`vol_conf` sets it false; exhaustive safety of the `BOOTBOUND = true` configuration is checked only at `vol_ok_boot`'s bounds, `NA = 4`, `LIMIT = 3`, § "Effect to action"); `app_conf`: `OFF = Set()`, `REC = true`), with, for `node_volume`, `NA = max(6, the largest number of launches in any trace of the chunk)` and `FB` = the largest number of fault-budget actions in any trace of the chunk. The fault-budget actions are the five that draw on the spec's `faults`: `VmmSigkill`, `DeviceSlow`, `LaunchCmdFail`, `CpCrash`, `NodeReboot` (`node_volume.qnt:44-46, 74`). The gateway spec's `MAXR = 3`, `MAXG = 4`, `MAXC = 2` are fixed, so its planner stays within them.
-- A drift in the spec's constant list fails typecheck and is reported as `quint-error`, never skipped.
+- Written under `$CARGO_TARGET_DIR/dst/quint/<trace>/chunk-<k>.qnt`, `<trace>` being `SpecBinding::trace`; the spec is imported in place by a relative path computed from the module's directory (a pure function).
+- One module per chunk, holding runs of one binding only, at most **10** runs per chunk and per `quint test` invocation (evaluation is superlinear in runs per module). Runs are named `trace_1`…`trace_10` and selected with the anchored match `^trace_[0-9]+$`, so the spec's own runs never execute. The start action is named `start_trace`, not `trace_start`, because `quint test --match '^trace_'` would select `trace_start` and run it as a test; the match is also anchored to digits for the same reason.
+- The module imports the binding's `trace` module (`import <trace>.* from "<path without extension>"`) and restates no instance parameter: the trace module owns them. A run is `<start>` followed, per step, by `.then(t_<Name>(<args>))` for each derived action (the wrapper of the spec action `<Name>`; `ActionCall::name` stays the spec action's name) and `.expect(<projection>(<args>))`; a step with no action is a bare `expect`, and a step whose `expect` is `None` renders its actions only. Arguments render as decimal integers, `true`/`false`, and `Set(a, b)` ascending (`Set()` when empty). Only the projection appears in an `expect`.
+- A drift between the library's bindings and the spec fails the build; a drift the scanner cannot see (a typecheck error in the generated module) is reported as `quint-error`, never skipped.
 - A passing chunk's files are deleted; a rejected chunk's module and `quint` output are kept under `failures/` beside the failure file.
 
 ### Verdict mapping
@@ -633,15 +851,28 @@ A pure function from (exit status, output, expected run names) to one verdict pe
 
 ### `quint` missing or unfit (ADR-0402)
 
-When the invocation includes a validated scenario and `--validate-every` is not `0`, before any seed runs the binary probes each spec involved: `quint --version` is at least the pinned minimum **0.32.0** (the version V-6 measured; raised deliberately), and one generated chunk holding an accept canary and a reject canary yields exactly those verdicts. The accept canary is a run over a prefix the spec accepts (`init` then one enabled action with its true projected state); the reject canary is the same run with one projected value flipped, which must be rejected as an assertion failure, not as a typecheck error. Any other outcome prints `dst: REFUSED quint: <reason>`, records kind `refused`, and exits 1. No validated scenario in the invocation, or `--validate-every 0`: no probe, no requirement.
+When the invocation includes a validated scenario and `--validate-every` is not `0`, before any seed runs the binary probes each binding involved (by `spec_coverage`): `quint --version` is at least the pinned minimum **0.32.0** (the version V-6 measured; raised deliberately), and one generated chunk holding an accept canary and a reject canary yields exactly those verdicts. The canary is spec-agnostic: it names no action and no projection, only the binding's `trace` and `start`. The accept canary is the run `<start>.expect(true)`; the reject canary is `<start>.expect(false)`, which must be rejected as an assertion failure, not as a typecheck error. Any other outcome prints `dst: REFUSED quint: <reason>`, records kind `refused`, and exits 1. No validated scenario in the invocation, or `--validate-every 0`: no probe, no requirement.
 
 ### Where it lives
 
-The spawn, the spec paths, the effect-to-action mapping, the module renderer and the verdict parser are modules of the `dst` binary target only; the library exposes `SpecTrace` and nothing that names Quint, an action or a spec path. `cargo xtask conformance-lint`'s `quint-cli-oracle` and `spec-without-quint-connect` rules are changed in DELIVER to exempt the `dst` binary target's files; the same constructs elsewhere still fire.
+The spawn, the module renderer, the verdict parser, the startup probe and the validation driver are modules of the `dst` binary target only. The binding and the effect-to-action mapping are in the library (§ "Where each piece lives"); the library names action and spec-path strings, spawns nothing and renders no Quint text.
+
+**The `dst` binary moves** from `crates/overdrive-sim/src/bin/dst.rs` to `crates/overdrive-sim/bin/dst/` (`.claude/rules/development.md` § "`src/` is production code"); `Cargo.toml` declares `[[bin]] name = "dst"`, `path = "bin/dst/main.rs"`, and `cargo dst` is unchanged. The Quint modules are `bin/dst/quint/mod.rs` (spawn, probe, canary, `validate`), `quint/render.rs` (the generic chunk renderer over `SpecRun`) and `quint/verdict.rs`. Beside them, by responsibility and with file names the crafter chooses: entry and exit status (`main.rs`), command line (clap `Args`, value parsers, `Mode`, `Limit`), seed execution and the sweep with its digest ledgers, corpus walk and replay, failure records and shrink drivers, summary and artifact writers, and the validation offering (which traces are offered, by cadence). `quint/` is the only place that spawns `quint`; the other modules reach it through `quint::Quint`.
+
+**`cargo xtask conformance-lint`.** (a) The scan set gains `crates/*/bin/**`, so moving the binary out of `src/` does not take its files out of the lint. (b) `quint-cli-oracle` and `spec-without-quint-connect` do not fire on files of the `dst` binary target (`crates/overdrive-sim/bin/dst/**`); the same constructs elsewhere still fire. (c) `spec-without-quint-connect` does not fire on a string literal that is the value of the `file` key of a `#[spec(...)]` attribute; any other spec-path literal still fires, and `quint-cli-oracle` has no such exemption. The macro crate holds no spec-path literal.
+
+**`.claude/rules/testing.md` § "Quint conformance"**, bullet "Trace validation by a runtime tool is not conformance": add after its last sentence: "The runs it validates are derived in the library from a spec binding declared on the scenario's vocabulary (`#[spec(...)]`, ADR-0422); the library carries action names and spec paths, and the spawn stays in the binary target."
 
 ### Cadence
 
 Every corpus entry whose scenario has a spec is validated on every sweep and replay (the corpus runs in full whatever the budget). Fresh traces: every `--validate-every N`th seed. The values of N per push and nightly, and validation's share of the 45 s budget, are set after measuring the whole sweep (V-3); measured inputs are in `spike/findings-quint-composed.md`.
+
+### Cost budgets (ADR-0422)
+
+- **Derivation.** `SpecRun::derive` runs for every passing covered scenario, whatever `--validate-every` is: one pass over the recorded steps, no I/O, allocation proportional to the number of actions. It must stay within noise of a scenario run; the whole-sweep measurement (V-3) records it, and a derivation that shows up there is a defect to fix, not a flag to add.
+- **Quint run.** Measured with the wrapper shape and the pinned caps (`spike/findings-trace-module-import.md`, metal, quint 0.32.0): a volume chunk of up to 10 runs takes 4.4 to 6.0 s, and 36.0 to 61.6 s when it holds a run in which `CpCrash` is followed by `Reclaim`; a gateway chunk takes 1.8 to 2.2 s. Raising `TRACE_NA` raises only the Reclaim run (per run: 40.5 s at 6, 63.6 s at 8, 125.5 s at 12), so a cap change needs a new measurement and user approval (§ "Spec-side contract").
+- **Build.** The derives read two spec files at compile time and recompile `overdrive-sim` when either changes.
+- **Validation.** One default-lane trybuild test binary with the fixtures of § "What the derives reject"; no new model-check run (the trace modules are typechecked only; the Q8 action, run and hazard are the approved 41-check ledger of § "Owner restart"); no new lane, feature or xtask subcommand.
 
 ## `[REF]` Catalogue disposition (ADR-0393)
 
@@ -863,14 +1094,14 @@ Record, per scenario: contract, owner path, fault stimulus, oracle, tier. Test-l
 3. **Twin comparison** is a pure function over two event lists: identical gives equal, a differing event gives the first diverging index and both events.
 4. **Streams.** Two invariants never share a stream.
 5. **Schedule file.** Write then read round-trips for every scenario's rows and every fault op (proptest, generators next to the types), including seeds above `i64::MAX`; an unknown `op`, an unknown key in a row or `[draws]`, a missing field, a non-decimal seed and an unknown invariant each fail with a parse error.
-6. **Shrink.** The shrinker is a pure function over a schedule and a `FnMut(&Schedule) -> bool` oracle: with an oracle that fails only while two named rows are present it returns exactly those rows plus `heal`; `heal` is never removed; it terminates within rows × passes oracle calls. The Quint-rejection oracle is a pure function over (replay result, verdict): a `None` `spec_trace` is not a failure.
+6. **Shrink.** The shrinker is a pure function over a schedule and a `FnMut(&Schedule) -> bool` oracle: with an oracle that fails only while two named rows are present it returns exactly those rows plus `heal`; `heal` is never removed; it terminates within rows × passes oracle calls. The Quint-rejection oracle is a pure function over (replay result, verdict): a `spec_trace` that is not `Some(Ok(_))` is not a failure.
 7. **Corpus.** The default-lane corpus test replays every entry; a stale entry fails the test.
 8. **Heal and liveness.** For the cluster scenario: after `heal_all` and a drain, convergence holds; with the `heal` row removed from a schedule that holds a persistent partition, the liveness check fails (the check has teeth). One scenario only. **The gossip faults bite:** over 32 seeds, the cluster scenario's trace shows at least one withheld delivery for `gossip-loss` and at least one delivery whose order differs from enqueue order for `gossip-reorder` (trace events the scenario emits for withheld and reordered deliveries); a planner that places loss or reorder rows with nothing pending fails this.
 9. **Sim hook contracts.** Per gossip hook: effect during the fault, effect at `heal_all`, the no-op cases, identical behaviour when unused. Per new clearing hook: it restores pre-injection behaviour. A wall-clock step-back followed by the scenario's liveness holds. The planner's `FaultClass` match is exhaustive, with no wildcard.
 10. **Exit status.** Exit status is a pure function of a synthetic sweep outcome (pass gives 0, each failure kind gives 1), asserted in the `dst` binary's own test module.
 11. **Moved checks.** Per ADR-0393: each deletion cites the named existing coverage; each added test fails when its property is violated (litmus); vacuous checks without coverage are returned as proposals.
 12. **Summary and artifacts.** The summary writer over a synthetic outcome keeps the consumer-parsed fields on green and red runs and carries the added fields; artifacts land under `target/dst/`.
-13. **Quint.** (a) The module renderer is a pure function over a synthetic `SpecTrace`: at most 10 runs per chunk, the relative import path, the restated instance, anchored run names, state-only steps as bare `expect`. (b) The verdict mapper is a pure function over recorded real `quint test` outputs (pass; assertion rejection; typecheck error; a missing run name). (c) The effect-to-action mapping is a pure function per mapping row over synthetic `SpecTrace`s; an unmapped effect is an error. (d) The planners of the four scenarios with a spec stay within the spec's bounds and guards over many seeds (proptest), no fresh plan yields a `None` `spec_trace`, and the pure on-spec decision is false exactly for schedules holding an attack row or an unmapped fault row. No test spawns `quint`: the real tool's accept-and-reject behaviour is shown by the startup probe on every run and by validation V-6.
+13. **Quint.** (a) The module renderer is a pure function over a synthetic `SpecRun`: at most 10 runs per chunk, the relative import path, the import of the binding's `trace` module with no restated instance, anchored run names, state-only steps as bare `expect`, the argument rendering. (b) The verdict mapper is a pure function over recorded real `quint test` outputs (pass; assertion rejection; typecheck error; a missing run name). (c) The derivation: `SpecRun::derive` over synthetic `SpecStep`s is a pure function per `#[spec]` form (an action with args, a `select`, `budget`, the `ordinal` and `budget` bounds); `GatewayRows` has a case per row of its table and each unclassifiable shape of § "Gateway derivation: `GatewayRows`", the restart window with its own cases (rows and closes absorbed, the numbering continuing with the same owner id staged again under a new gid). (d) The planners of the four scenarios with a spec stay within the spec's bounds and guards over many seeds (proptest), no fresh plan is `Some(Err(NotValidated))`, and the pure on-spec decision is false exactly for schedules holding an attack row or an unmapped fault row. (e) The compile-fail fixtures of § "What the derives reject". (f) The canary and probe (spec-agnostic) are exercised by the startup probe on every run, not by a test. No test spawns `quint`: the real tool's accept-and-reject behaviour is shown by the startup probe on every run and by validation V-6.
 
 14. **Workflow terminal publication** (ADR-0403, ADR-0404, ADR-0407): the oracle, driver and checks of § "Workflow terminal publication" (items DST-1 to DST-6 and the conformance driver, eight named runs), the `SimJournalStore` both-outcome and load-fails-while-armed hook contract test, and obligation R-1 (real redb over a failing storage backend, ADR-0406, ADR-0407), with a DISTILL note: re-verify the #5, #30 and #31 oracles against landed appends (landing is off for them) and against `load_journal` failing while the fault is armed; the engine change is DELIVER's, its RED proof is #33 and #35 failing before it.
 
@@ -883,7 +1114,7 @@ Inventory in `design/wave-decisions.md` D12; each fix lands in the slice that ma
 ## `[REF]` Handoff
 
 - Paradigm: object-oriented. `dst-lint` does not scan `overdrive-sim`; determinism is enforced by the twin check, the sensitivity gate and the compile-time `tokio_unstable` guard in the `dst` binary. `cargo xtask placement-lint` covers new tests. No new xtask subcommand.
-- Dependencies introduced: `rand_chacha`, `sha2` (MIT/Apache-2.0; workspace dependencies if absent); tokio `test-util` in `overdrive-sim`; the Quint toolchain at the pinned minimum for the per-push step, the CI `dst` job and the nightly job. Removed: `turmoil`.
+- Dependencies introduced: `rand_chacha`, `sha2` (MIT/Apache-2.0; workspace dependencies if absent); tokio `test-util` in `overdrive-sim`; the workspace member `overdrive-sim-macros` (ADR-0422; `syn`, `quote`, `proc-macro2` are existing workspace dependencies, `trybuild` the existing pinned one); the Quint toolchain at the pinned minimum for the per-push step, the CI `dst` job and the nightly job. Removed: `turmoil`.
 - External tool: `quint` (Apache-2.0), probed at startup (ADR-0402). Contract tests for external services: none (no network service).
 - DELIVER notes (ruling 2026-12-09, from DISTILL U-6):
   - **#28 and #29 world.** They compose `exit_observer::spawn` and hold a concrete `SimDriver` handle (today they hold `Arc<dyn Driver>`), which the `script_*` driver classes need.

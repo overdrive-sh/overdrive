@@ -4,6 +4,8 @@
 
 **Accepted** (feature `dst-seed-exploration`, user rulings on trace validation, 2026-12-08). Contract: `docs/feature/dst-seed-exploration/feature-delta.md` § "Quint trace validation". Evidence: `docs/feature/dst-seed-exploration/spike/findings-quint-composed.md`. Companion: ADR-0402.
 
+**Superseded in part by ADR-0422** (user approval 2026-12-26): the clauses marked "[superseded by ADR-0422]" below. The library, not the `dst` binary, derives the spec actions, and the spec's trace module fixes the instance parameters.
+
 ## Context
 
 A DST scenario drives a production owner over `Sim*` adapters on a seeded schedule; a Quint specification states what the owner may do. Nothing connects the two: quint-connect conformance replays the *spec's* traces against the owner, while DST produces traces of the *owner* under schedules and faults the spec's generator does not choose. A run can pass every scenario check and still take a step the spec forbids.
@@ -16,12 +18,12 @@ The composed-trace spike showed that a Quint module generated from a trace accep
 
 The trace of each spec-covered scenario is validated against the spec by one route: a Quint module generated from the trace, importing the spec in place, with one `run` per trace, evaluated by `quint test`. Each step checks that the action is enabled in the spec, that the state read through the production owner's pinned accessors equals the spec's state, and that the spec's `Safety` holds. The module's shape is in the feature-delta § "Quint trace validation" → "Generated module".
 
-- The scenario records raw effects observed at the owner and its driven ports plus the projected state; the `dst` binary maps effects to spec actions. Effects are never derived from the schedule's intent, and the state never comes from the scenario's own bookkeeping.
+- The scenario records raw effects observed at the owner and its driven ports plus the projected state; the `dst` binary maps effects to spec actions [superseded by ADR-0422: the library derives them]. Effects are never derived from the schedule's intent, and the state never comes from the scenario's own bookkeeping.
 - Only projected variables are validated; model-only variables are unconstrained. For `node_volume` the projection is the volume's active state and the claim, read through `VolumeBacking::claim_state`. The allocation state is not compared: no accessor of the DST volume world reports it correctly, and the quint-connect driver, which composes the reconciler and the rows, keeps the full projection. The spec still advances it from the action sequence, so every action's guard is checked.
 - A trace is validated only if every row of its schedule has a spec action. A row that deliberately violates a spec guard (the single-writer attack) or a fault with no action in the spec's alphabet is a distinct row `op`; a schedule holding one is checked by the scenario's own invariants only. The attack stays in the catalogue.
 - A scenario's planner respects the spec's guards and the spec instance's bounds. A guard that does not hold at apply time drops the trace from validation; it is never reported as a rejection.
-- A guest that sends no READY within the boot deadline is recorded as a start outcome of its own and maps to the spec's `BootDeadline` action, so such a run is validated, not dropped. The generated module instantiates the spec with its boot-deadline parameter enabled. The spec is unchanged.
-- The gateway scenario records the status rows the owner publishes, in order; the `dst` binary derives the spec's stage, probe-result, withdraw and retire actions and their numbering from consecutive rows. A lagged subscription, or more stages than the spec instance allows, leaves the trace unvalidated.
+- A guest that sends no READY within the boot deadline is recorded as a start outcome of its own and maps to the spec's `BootDeadline` action, so such a run is validated, not dropped. The generated module instantiates the spec with its boot-deadline parameter enabled. The spec is unchanged. [superseded by ADR-0422: the spec's `vol_trace` instance enables it]
+- The gateway scenario records the status rows the owner publishes, in order; the `dst` binary derives the spec's stage, probe-result, withdraw and retire actions and their numbering from consecutive rows [superseded by ADR-0422: the gateway's derivation type does]. A lagged subscription, or more stages than the spec instance allows, leaves the trace unvalidated.
 - Runs are generated in chunks, because evaluation is superlinear in the number of runs per module.
 - A rejected trace is an ordinary DST failure (ADR-0402). No new spec is written by this feature.
 
@@ -42,5 +44,5 @@ The trace of each spec-covered scenario is validated against the spec by one rou
 
 - Validation is only as strong as the projection: a variable no owner accessor exposes is not checked.
 - A schedule with an attack or unmapped fault row is validated by nothing but the scenario's invariants.
-- A planned schedule must stay inside the spec instance's bounds; a drift in the spec's constant list fails typecheck loudly rather than being skipped.
+- A planned schedule must stay inside the spec instance's bounds; a drift in the spec's constant list fails typecheck loudly rather than being skipped [superseded by ADR-0422: it fails the spec's own typecheck, and the build for every name the library binds].
 - Scenarios without a spec are unvalidated until their specs exist.

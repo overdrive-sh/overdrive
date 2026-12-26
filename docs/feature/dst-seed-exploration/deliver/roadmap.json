@@ -4,7 +4,7 @@
     "feature_id": "dst-seed-exploration",
     "created_at": "2026-12-17T12:00:00Z",
     "goal": "Make Overdrive DST explore timelines: one root seed drives schedule, faults and workload; sweeps, determinism checks, regression corpus, Quint trace validation; and workflow terminal persistence (ADR-0403..0407)",
-    "total_steps": 27,
+    "total_steps": 33,
     "walking_skeleton_gate": "01-05",
     "design_refs": [
       "docs/feature/dst-seed-exploration/feature-delta.md",
@@ -23,7 +23,7 @@
       "Tests that iterate Invariant::ALL (dst_schedule, dst_replay) go GREEN only when every scenario is converted: they are activated in 01-08, or later where they need a fault class (03-x, 04-08, 05-01).",
       "Workflow fault classes (#5, #30, #31, #33, #35: journal-fsync-failure and observation-write-failure) and their restart-based oracles are declared only in 04-08, because the restart-engine workload op and the engine's retry in place exist only then. The terminal-stability oracles (DST-1..DST-6) do not exist in the #33 and #35 evaluators until 04-08, so every earlier all-green gate stays green; 04-08 adds them together with the engine behaviour they check.",
       "Phase 04 premise (design.md 'Ground the premise'): no production workflow is registered in `serve` today (WorkflowRegistry::new() is empty, crates/overdrive-control-plane/src/lib.rs). The engine contract changes of 04-02..04-06 are delivered under the user's 2026-12-11 ruling as an engine contract and are driven through WorkflowEngine::start in tests, not through serve + deploy. Only 04-01 (the redb adapter, constructed in node_adapters) and 04-07 (the workflow_engine shutdown stage in ServerHandle::shutdown) are production-reachable through serve.",
-      "Dead-code rule: every module lands called. Library modules (trace, shrink, spec_trace) are declared `pub mod` in lib.rs in the step that adds them; binary-private Quint modules (mapping, render, verdict) are merged with the step that wires them into dst.rs (05-02), so no step leaves an uncalled item under clippy -D warnings.",
+      "Dead-code rule: every module lands called. Library modules (trace, shrink, spec_trace) are declared `pub mod` in lib.rs in the step that adds them; binary-private Quint modules (mapping, render, verdict) are merged with the step that wires them into dst.rs (05-02), so no step leaves an uncalled item under clippy -D warnings. Exception for 05-03 to 05-08 (ADR-0422), recorded rather than hidden: the spec trace modules (05-03) and the spec runtime types, derives and spec_coverage (05-04) are public items with their first caller in the next vertical step (05-05 volume, 05-06 gateway); 05-05 and 05-06 each carry a pinned transitional carrier so the tree stays green between them.",
       "Exit-status obligation 10 (exit 0, 1 and 2 as a pure function of the sweep outcome) is covered by the dst binary's own tests through the 0/1/2 statuses (01-09, 02-02), not by a separate DISTILL test.",
       "summary.json `twin_checks`: the design (feature-delta 'summary.json and artifacts') pins no such field, only the twin-mismatch failure kind; no step adds it. No DISTILL test is missing for it. Adding it would be a design decision, not a crafter's.",
       "Steps tagged @sizing-review-needed (01-04, 01-08, 01-09, 04-02, 04-06, 05-02) are informational: the sizing is flagged for the orchestrator, not a cut or a deferral.",
@@ -893,8 +893,8 @@
     },
     {
       "id": "05",
-      "name": "Quint trace validation in the dst binary",
-      "description": "Spec traces recorded by the library; effect mapping, module rendering, verdict parsing, startup probe and spawn live in the dst binary target only (ADR-0401, ADR-0402).",
+      "name": "Quint trace validation",
+      "description": "Spec bindings and effect-to-action mappings declared on each scenario's effect vocabulary in the library and checked at compile time; module rendering, verdict parsing, startup probe and the quint spawn live in the dst binary target only (ADR-0401, ADR-0402, ADR-0422). 05-01 and 05-02 landed the first shape; 05-03 to 05-08 migrate it to ADR-0422.",
       "steps": [
         {
           "id": "05-01",
@@ -967,6 +967,223 @@
             "crates/overdrive-sim/src/bin/quint/verdict.rs",
             "crates/overdrive-sim/src/harness.rs"
           ]
+        },
+        {
+          "id": "05-03",
+          "name": "Trace modules vol_trace and app_trace, and the gateway restart_owner action",
+          "description": "Spec side of ADR-0422 and Q8. Add the trace modules that fix each spec's instance and define its projection, and add the gateway restart_owner action with its run and hazard, together with the conformance-driver handler that keeps the quint-connect lane green.",
+          "criteria": [
+            "node_volume.qnt carries module vol_trace: node_volume instantiated with vol_conf's parameters, BOOTBOUND = true, NA = TRACE_NA and FB = TRACE_FB, imported with .* and not exported; TRACE_NA = 6 and TRACE_FB = 6 are integer-literal pure vals (the spike's measured caps, spike/findings-trace-module-import.md); action start_trace = init; one wrapper action t_<Name>(<params>): bool = <Name>(<args>) per spec action the volume vocabulary maps to (t_Declare, t_WlStart, t_LaunchEnsureCreate, t_LaunchEnsureActivate, t_LaunchCheck, t_LaunchPoll, t_LaunchUnavailable, t_LaunchCmdFail, t_LaunchHeldFail, t_DeviceSlow, t_VmmSpawn, t_VmmSpawnFail, t_GuestReady, t_BootDeadline, t_VmmSigkill, t_Drain, t_Reclaim, t_NodeReboot, t_CpCrash), each with its action's parameters and a one-line body that is exactly the call; def vol_projects(active: bool, held: bool): bool.",
+            "gateway_application.qnt carries module app_trace: gateway_application(OFF = Set(), REC = true) imported with .* and not exported; action start_trace = init; wrappers t_route_declare, t_route_withdraw, t_stage, t_probe_result(tok, ok), t_retire(gid), t_open_connection, t_close_connection(gid) and t_restart_owner; def app_projects(current: Set[int], draining: Set[int]): bool.",
+            "A chunk that imports vol_trace (or app_trace) and calls start_trace, the wrappers and the projection typechecks and runs under cargo xtask quint typecheck's quint version; whether NA = TRACE_NA (an instance argument naming the module's own pure val) is accepted is confirmed here, and a refusal returns to DESIGN.",
+            "gateway_application.qnt gains action restart_owner (guard noPendingRetire; staged, current, draining and in-flight tokens empty, leases zero, failed_rg 0; route_on, route_gen and next_gid unchanged), the ConfStep variant restart_owner, the named run restart_owner_ends_connections_and_restages and the hazard restartKeepsLeases, all listed in checks.toml with ci = true; the subsystem's checks hold or violate as each states, and the evidence is recorded and verifies.",
+            "cargo xtask quint typecheck passes for both subsystems; the trace modules add no check beyond typecheck.",
+            "The gateway conformance driver maps restart_owner to a clean restart of the production composition (GatewayHandle::shutdown, then a successor owner over the same durable stores), drops its model-number-to-owner-id records, and no handler is empty; its pinned runs and randomized runs pass."
+          ],
+          "scenario": "S-q9-spec",
+          "test_file": "crates/overdrive-gateway/src/application/quint_gateway_application.rs",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["05-02"],
+          "estimate_hours": 8,
+          "verification": [
+            "cargo xtask metal run -- cargo xtask quint typecheck",
+            "cargo xtask metal run -- cargo xtask quint check --subsystem public-ingress-gateway",
+            "cargo xtask metal run -- cargo xtask quint verify-evidence",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-gateway --features integration-tests -E 'test(quint_gateway_application)'",
+            "cargo xtask metal run -- cargo xtask conformance-lint"
+          ],
+          "implementation_notes": "Owners: the spec work (both trace modules, restart_owner, its run and hazard, checks.toml, README, recorded evidence) is the quint-modeler's, dispatched by the architect; the driver handler is test code and is the acceptance designer's. The crafter writes neither. The contract is feature-delta § 'Quint trace validation' → 'Spec-side contract' and 'Owner restart'. TRACE_NA and TRACE_FB are 6 and 6, from the cap spike (spike/findings-trace-module-import.md, Q10); the wrappers are Q10 decision 1 and the wrapper check is row M14 of the derives (05-04). The trace modules are declared in the spec files beside vol_conf and app_conf; the spike put the volume trace module in its own file importing the spec, so confirm the in-file placement in the typecheck. Dead-code note: the trace modules are typechecked here and first consumed by 05-05 (vol_trace) and 05-06 (app_trace); restart_owner is consumed by the driver handler in this step. Specs are not code, so the 'every new module is called when it lands' rule is met by typecheck plus the driver for the action, and by the next steps for the trace modules.",
+          "files_to_modify": [
+            "specs/quint/node-local-volume/node_volume.qnt",
+            "specs/quint/public-ingress-gateway/gateway_application.qnt",
+            "specs/quint/public-ingress-gateway/hazard/gateway_application_hazards.qnt",
+            "specs/quint/public-ingress-gateway/checks.toml",
+            "specs/quint/public-ingress-gateway/README.md",
+            "specs/quint/public-ingress-gateway/evidence/",
+            "crates/overdrive-gateway/src/application/quint_gateway_application.rs"
+          ]
+        },
+        {
+          "id": "05-04",
+          "name": "Spec runtime types, the derive crate and the compile-fail fixtures",
+          "description": "Add overdrive_sim::spec (the generic runtime types and traits), the proc-macro crate overdrive-sim-macros with SpecEffect, SpecSelect and SpecState, TimelineWorld::SPEC, TimelineScenario::World and spec_coverage, one compile-fail fixture per macro rejection, and the conformance-lint exemption for the #[spec(file = ...)] literal. No scenario is bound yet: every spec_coverage result is Uncovered.",
+          "criteria": [
+            "overdrive-sim-macros is a workspace member (crate_class adapter-sim, integration-tests = [], a dependency of overdrive-sim only) and overdrive-sim declares extern crate self as overdrive_sim; overdrive_sim::spec exposes exactly the types and traits of feature-delta 'The spec module'.",
+            "SpecRun::derive builds one derivation per run, applies it to the steps in order, passes a derivation's NotValidated through, and returns NotValidated for an integer argument above the ordinal bound or more budget calls than the budget bound; SpecRun::recorded::<E>() returns the recorded steps for E and None for another effect type; Stateless maps calls() and state.args().",
+            "Each derive accepts the grammar of feature-delta 'Derives and their grammar' and rejects each of M1 to M14 with a compile error naming the cause (M14: wrapper_missing, wrapper_arity, wrapper_body; start is checked in the trace module, every action and then in the owner); there is one trybuild fixture per listed cause with its checked-in .stderr; editing a bound spec file re-expands the derive.",
+            "TimelineWorld::SPEC defaults to Uncovered; every TimelineScenario impl names its World; spec_coverage is an exhaustive match over Invariant with no wildcard arm and returns Uncovered for every scenario.",
+            "cargo xtask conformance-lint does not fire spec-without-quint-connect on a string literal that is the value of the file key of a #[spec(...)] attribute and still fires on every other spec-path literal; quint-cli-oracle has no such exemption; the macro crate holds no spec-path literal."
+          ],
+          "scenario": "S-q9-macros",
+          "test_file": "crates/overdrive-sim/tests/compile_fail.rs",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["05-03"],
+          "estimate_hours": 16,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'binary(compile_fail) | test(spec::)'",
+            "cargo xtask metal run -- cargo nextest run -p xtask -E 'test(conformance_lint)'",
+            "cargo xtask metal run -- cargo xtask conformance-lint",
+            "cargo xtask metal run -- cargo xtask placement-lint",
+            "cargo xtask metal run -- cargo clippy -p overdrive-sim -p overdrive-sim-macros --all-targets --features integration-tests -- -D warnings"
+          ],
+          "implementation_notes": "The acceptance designer authors the compile-fail entrypoint and fixtures (one per cause of feature-delta 'What the derives reject') and the spec:: unit tests over SpecRun::derive, Stateless and recorded; the crafter implements the crate, the module and the harness additions and generates the .stderr files, reviewing each. The compile_fail test is default-lane (the overdrive-core precedent) and carries overdrive_test_default!(host_pure). Workspace wiring: add crates/overdrive-sim-macros to members and default-members and to [workspace.dependencies]; syn, quote and proc-macro2 are already workspace dependencies; trybuild is the pinned workspace dependency and goes in overdrive-sim's dev-dependencies. file is resolved against the nearest ancestor of the compiling crate's manifest directory that holds specs/quint, so the trybuild project resolves it too. First production call site: the types, derives and spec_coverage have none until 05-05 (the next step); every item is pub, so clippy -D warnings holds, and the step is not folded into 05-05 only to keep the two concerns separate. No new public surface beyond feature-delta.",
+          "files_to_modify": [
+            "Cargo.toml",
+            "crates/overdrive-sim-macros/Cargo.toml",
+            "crates/overdrive-sim-macros/src/lib.rs",
+            "crates/overdrive-sim/Cargo.toml",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/spec/mod.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/invariants/",
+            "crates/overdrive-sim/tests/compile_fail.rs",
+            "crates/overdrive-sim/tests/compile_fail/",
+            "xtask/src/conformance_lint.rs"
+          ]
+        },
+        {
+          "id": "05-05",
+          "name": "Volume vocabulary and binding in volume_launch.rs, volume path validated through the generic renderer",
+          "description": "Move VolumeEffect, StartOutcome, LaunchClaim and ClaimRead into volume_launch.rs with their #[spec] attributes, bind the three volume worlds, derive their runs, and validate them through the generic chunk renderer, the spec-agnostic canary and the binding-driven probe in the dst binary. The gateway stays on its present path until 05-06.",
+          "criteria": [
+            "VolumeEffect, StartOutcome, LaunchClaim and ClaimRead are defined in volume_launch.rs with the attributes of feature-delta 'Vocabularies and bindings'; the crate root re-exports them; VolumeStep is removed.",
+            "VolumeWorld::SPEC is Covered(&VolumeEffect::BINDING); VolumeWorld records SpecStep<VolumeEffect>; its spec_trace is Err(NotValidated) for an attack or create-failure row or a violated guard and otherwise SpecRun::derive over the recorded steps; spec_coverage returns Covered for the three volume invariants.",
+            "The dst binary renders a SpecRun by the generic renderer (import of the binding's trace module, no restated instance, the start action start_trace, wrapper names t_<Name>(<args>) for every derived action, run names matched by ^trace_[0-9]+$, at most 10 runs per chunk, argument rendering, a step with no action as a bare expect); probes each involved binding with <start>.expect(true) accepted and <start>.expect(false) rejected as an assertion failure; and validates volume traces through it.",
+            "dst --seed 42 --only volume-single-writer --validate-every 1 validates the trace and exits 0 on metal with quint present; a volume trace over TRACE_NA or TRACE_FB (6 and 6) is reported as not validated with its reason and is never a rejection; --validate-every 0 requires no quint.",
+            "The volume arms of the old mapping, the Spec::NodeVolume arm and the volume entries of spec_of_scenario are removed; the gateway path is unchanged."
+          ],
+          "scenario": "S-q9-volume",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_replay.rs",
+          "scenario_name": "",
+          "scenario_ids": [
+            "a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again",
+            "the_volume_planners_respect_the_specs_launch_and_reclaim_guards"
+          ],
+          "dependencies": ["05-04"],
+          "estimate_hours": 14,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_replay) | test(volume_launch::)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --bin dst -E 'test(render::) | test(verdict::)'",
+            "cargo xtask metal run -- cargo xtask conformance-lint",
+            "cargo xtask metal run -- cargo xtask placement-lint",
+            "cargo xtask metal run -- cargo clippy -p overdrive-sim --all-targets --features integration-tests -- -D warnings",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 42 --only volume-single-writer --validate-every 1"
+          ],
+          "implementation_notes": "The acceptance designer re-authors the volume tests of dst_replay.rs (they read SpecTrace::NodeVolume steps today; they read SpecRun::recorded::<VolumeEffect>() and Some(Err(NotValidated)) after this step), the render and verdict unit tests, and the Stateless derivation cases over VolumeEffect; the crafter never edits a test body. TRANSITIONAL CARRIER (not part of the final contract; deleted by 05-07): so the gateway keeps working, InvariantResult::spec_trace stays Option<SpecTrace> for this step and 05-06, with SpecTrace in spec_trace.rs reduced to two variants: NodeVolume(Result<SpecRun, NotValidated>) (the volume variant changes payload) and GatewayApplication(Vec<GatewayStep>) unchanged. The binary matches the variant: NodeVolume goes through the generic path, GatewayApplication through the existing mapping, renderer arm and canary. No other transitional shape is allowed. The dst-run evidence is the recorded metal output of the last command.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/volume_launch.rs",
+            "crates/overdrive-sim/src/spec_trace.rs",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/src/bin/quint/mod.rs",
+            "crates/overdrive-sim/src/bin/quint/mapping.rs",
+            "crates/overdrive-sim/src/bin/quint/render.rs",
+            "crates/overdrive-sim/src/bin/quint/verdict.rs"
+          ]
+        },
+        {
+          "id": "05-06",
+          "name": "Gateway vocabulary, GatewayRows and the owner-restart window in gateway_application.rs",
+          "description": "Move GatewayEffect and ApplicationStatusRead into gateway_application.rs with their #[spec] attributes, add GatewayShutdownBegan and the GatewayRows derivation with the Q8 restart window, bind the gateway world, and validate the gateway path through the generic renderer. The field type of InvariantResult::spec_trace no longer needs the carrier after this step.",
+          "criteria": [
+            "GatewayEffect (with GatewayShutdownBegan), ApplicationStatusRead and GatewayRows are defined in gateway_application.rs with the attributes and contract of feature-delta 'Vocabularies and bindings' and 'Gateway derivation: GatewayRows'; GatewayStep is removed; the crate root re-exports the vocabulary.",
+            "The world records GatewayShutdownBegan when the restart-owner row begins the owner's shutdown (Purpose::Restart, after every row published before it) and GatewayRestarted before the successor is composed; the final shutdown records neither.",
+            "GatewayRows derives stage, probe_result, route_withdraw, retire, open_connection and close_connection from consecutive rows exactly as the table states, enforces MAXG through binding.bound, and implements the restart window: every StatusPublished and ConnectionClosed inside it is absorbed, restart_owner is emitted at GatewayRestarted, the status at the close must be empty, the id-to-gid map clears while the token counter and next_gid continue, so the same owner id staged after a restart gets a new gid.",
+            "Each unclassifiable shape is Some(Err(NotValidated)) with a reason: a ConnectionOpened, RouteDeclared, RouteWithdrawn or second GatewayShutdownBegan inside the window, a GatewayRestarted with no open window, a non-empty status at the close, a Current id never staged, more stages than MAXG, a lagged subscription. A step that ends inside the window carries expect None; the step holding GatewayRestarted is compared.",
+            "Every action name GatewayRows emits by string (stage, probe_result, retire, close_connection, restart_owner) has its t_<Name> wrapper in app_trace with the action's arity (M14 checks the attribute-mapped route_declare, route_withdraw and open_connection, not these strings; the dst run does); GatewayWorld::SPEC is Covered(&GatewayEffect::BINDING) and spec_coverage returns Covered for gateway-application-generation-lifecycle-is-safe; dst --seed 42 --only gateway-application-generation-lifecycle-is-safe --validate-every 1 validates the trace and exits 0 on metal with quint present, including a plan that holds a restart-owner row."
+          ],
+          "scenario": "S-q9-gateway",
+          "test_file": "crates/overdrive-sim/tests/acceptance/dst_replay.rs",
+          "scenario_name": "",
+          "scenario_ids": [
+            "the_gateway_planner_stays_within_the_specs_route_generation_and_connection_bounds"
+          ],
+          "dependencies": ["05-05"],
+          "estimate_hours": 14,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_replay) | test(gateway_application::)'",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --bin dst -E 'test(render::) | test(verdict::)'",
+            "cargo xtask metal run -- cargo xtask conformance-lint",
+            "cargo xtask metal run -- cargo xtask placement-lint",
+            "cargo xtask metal run -- cargo clippy -p overdrive-sim --all-targets --features integration-tests -- -D warnings",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seed 42 --only gateway-application-generation-lifecycle-is-safe --validate-every 1"
+          ],
+          "implementation_notes": "The acceptance designer re-authors the gateway tests of dst_replay.rs (they read SpecTrace::GatewayApplication steps today) and authors the GatewayRows cases: one per row of the table, the restart window cases (rows and closes absorbed, the numbering continuing, the same owner id staged again under a new gid) and each unclassifiable shape; the crafter never edits a test body. This step flips the carrier: SpecTrace::GatewayApplication takes the payload Result<SpecRun, NotValidated> like NodeVolume, and the binary's gateway mapping arm, renderer arm and old canary are removed here; the carrier enum itself and spec_trace.rs are deleted by 05-07. restart_owner exists in the spec from 05-03. The world's GatewayShutdownBegan recording is production-reachable through the same restart-owner row the scenario already applies.",
+          "files_to_modify": [
+            "crates/overdrive-sim/src/invariants/gateway_application.rs",
+            "crates/overdrive-sim/src/spec_trace.rs",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/src/bin/quint/mod.rs",
+            "crates/overdrive-sim/src/bin/quint/mapping.rs",
+            "crates/overdrive-sim/src/bin/quint/render.rs"
+          ]
+        },
+        {
+          "id": "05-07",
+          "name": "Delete the legacy mapping, Spec enum, spec_of_scenario and spec_trace.rs; split the dst binary into bin/dst",
+          "description": "Remove the last transitional code and move the dst binary out of src/ into crates/overdrive-sim/bin/dst/ with the responsibility split of feature-delta 'Where it lives'. Behaviour is unchanged.",
+          "criteria": [
+            "crates/overdrive-sim/src/spec_trace.rs, the SpecTrace carrier, VolumeStep and GatewayStep, the binary's mapping module, its Spec enum and spec_of_scenario no longer exist; InvariantResult::spec_trace is Option<Result<SpecRun, NotValidated>> and the binary asks spec_coverage which scenario has which binding.",
+            "Cargo.toml declares [[bin]] name = 'dst', path = 'bin/dst/main.rs'; the binary lives under crates/overdrive-sim/bin/dst/ with quint/mod.rs, quint/render.rs and quint/verdict.rs and the other responsibilities in their own files; quint/ is the only place that spawns quint; cargo dst, every flag, every exit status and summary.json are unchanged.",
+            "cargo xtask conformance-lint scans crates/*/bin/** and does not fire quint-cli-oracle or spec-without-quint-connect on crates/overdrive-sim/bin/dst/**; the same constructs in any other file still fire (the lint's unit tests cover a positive, an exempt and a negative case).",
+            "No file outside docs history names src/bin/dst.rs or src/bin/quint (the nextest, mutants, hook and workflow configuration included).",
+            "A Quint rejection shrink candidate counts as still failing only when its replay is Some(Ok(run)) and Quint still rejects it; a covered passing run that is Some(Err(NotValidated)) prints 'not validated' with its reason."
+          ],
+          "scenario": "S-q9-cleanup",
+          "test_file": "",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["05-06"],
+          "estimate_hours": 8,
+          "verification": [
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim --bin dst",
+            "cargo xtask metal run -- cargo nextest run -p overdrive-sim -E 'test(dst_replay) | test(dst_harness_smoke) | test(dst_clean_clone_green)'",
+            "cargo xtask metal run -- cargo nextest run -p xtask -E 'test(conformance_lint)'",
+            "cargo xtask metal run -- cargo xtask conformance-lint",
+            "cargo xtask metal run -- cargo xtask placement-lint",
+            "cargo xtask metal run -- cargo clippy -p overdrive-sim --all-targets --features integration-tests -- -D warnings",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 16 --validate-every 1",
+            "rg -n 'src/bin/dst|src/bin/quint|spec_of_scenario|SpecTrace' crates xtask .config .cargo .github lefthook.yml infra"
+          ],
+          "implementation_notes": "A move and a deletion: no new surface. The in-file unit tests of the old dst.rs move with the code they test; the mapping module's tests are deleted with it (the acceptance designer's derivation cases of 05-05 and 05-06 replace them). The pinned layout is the binary path, the quint/ submodules and the one-spawn-site rule; other file names are the crafter's. The final rg must return nothing. The conformance-lint code change lands here because the binary's path changes here.",
+          "files_to_modify": [
+            "crates/overdrive-sim/Cargo.toml",
+            "crates/overdrive-sim/src/spec_trace.rs",
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/harness.rs",
+            "crates/overdrive-sim/src/bin/dst.rs",
+            "crates/overdrive-sim/src/bin/quint/",
+            "crates/overdrive-sim/bin/dst/",
+            "xtask/src/conformance_lint.rs"
+          ]
+        },
+        {
+          "id": "05-08",
+          "name": "testing.md Quint conformance wording and the stale-reference sweep",
+          "description": "Architect-owned rule text, not a crafter dispatch: add the ADR-0422 sentence to .claude/rules/testing.md section 'Quint conformance' and confirm no stale reference to the superseded layout remains.",
+          "criteria": [
+            "The testing.md bullet 'Trace validation by a runtime tool is not conformance' carries the sentence pinned in feature-delta 'Where it lives', in timeless wording with no ADR status or step language beyond the ADR number.",
+            "ADR-0401 and ADR-0402 point at ADR-0422 for the superseded clauses (done in DESIGN); no other maintained document describes the effect-to-action mapping as living in the dst binary."
+          ],
+          "scenario": "S-q9-rules",
+          "test_file": "",
+          "scenario_name": "",
+          "scenario_ids": [],
+          "dependencies": ["05-07"],
+          "estimate_hours": 2,
+          "verification": [
+            "rg -n 'ADR-0422' .claude/rules/testing.md",
+            "rg -n 'effect-to-action mapping' .claude docs/product"
+          ],
+          "implementation_notes": "Rule documents are edited through the architect, never inline by a crafter (the 06-01 precedent for testing.md). Infrastructure step; no code, no test.",
+          "files_to_modify": [
+            ".claude/rules/testing.md"
+          ]
         }
       ]
     },
@@ -988,7 +1205,7 @@
           "test_file": "",
           "scenario_name": "",
           "scenario_ids": [],
-          "dependencies": ["05-02", "04-08"],
+          "dependencies": ["05-08", "04-08"],
           "estimate_hours": 5,
           "verification": [
             "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --budget 45s --validate-every 4",
