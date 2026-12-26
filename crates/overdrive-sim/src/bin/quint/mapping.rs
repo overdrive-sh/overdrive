@@ -388,6 +388,55 @@ mod tests {
         assert_eq!(actions[3], vec!["probe_result(2, true)"]);
     }
 
+    /// Contract: a row sequence the derivation cannot classify (a Current id that was never
+    /// staged) is an error naming the step and the effect; it is never mapped to a stutter or a
+    /// guessed `stage`. Oracle: the error. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
+    fn a_current_generation_that_was_never_staged_is_an_unclassifiable_sequence() {
+        let outcome = map_gateway(&[
+            gateway_step(vec![], status(None, None, &[])),
+            gateway_step(
+                vec![GatewayEffect::RouteDeclared, published(None, Some(907), &[])],
+                status(None, Some(907), &[]),
+            ),
+        ]);
+
+        let error = outcome.expect_err("a Current id with no stage before it cannot be classified");
+        assert_eq!(error.step, 1, "the error names the step holding the row");
+        assert!(
+            error.effect.contains("StatusPublished"),
+            "the error names the row; got {:?}",
+            error.effect
+        );
+    }
+
+    /// Contract: a derivation that stages more than `MAXG` = 4 times is outside the spec instance
+    /// and is an error at the fifth stage, never a truncated trace. Oracle: the error. Tier 1.
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
+    fn a_fifth_stage_exceeds_the_specs_generation_bound() {
+        let mut steps = vec![
+            gateway_step(vec![], status(None, None, &[])),
+            gateway_step(
+                vec![GatewayEffect::RouteDeclared, published(Some(901), None, &[])],
+                status(Some(901), None, &[]),
+            ),
+        ];
+        for id in 902..=905 {
+            steps.push(gateway_step(
+                vec![published(Some(id), None, &[])],
+                status(Some(id), None, &[]),
+            ));
+        }
+
+        let error = map_gateway(&steps).expect_err("five stages exceed MAXG = 4");
+
+        assert_eq!(error.step, 5, "the fifth stage is the step that exceeds the bound");
+        assert!(error.effect.contains("StatusPublished"), "got {:?}", error.effect);
+    }
+
     /// Contract: a start that returned a boot-deadline failure is one `BootDeadline` action and
     /// draws on no fault budget: it takes the VMM down itself, so no `VmmKilled` accompanies it.
     /// Oracle: the action text and the fault count. Tier 1. `CONTRACT_SHAPE`: pure-function.

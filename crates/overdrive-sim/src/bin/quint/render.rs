@@ -159,9 +159,11 @@ mod tests {
     }
 
     /// Contract: instance parameters are restated in the module (imports are not transitive):
-    /// the conformance main's fixed values, `NA = max(6, largest launches in the chunk)` and
-    /// `FB` = the largest fault-budget count in the chunk. Oracle: the import line. Tier 1.
-    /// `CONTRACT_SHAPE`: pure-function.
+    /// the conformance main's fixed values (`vol_conf`'s, with `TIMEFREE = false`), `BOOTBOUND =
+    /// true` so the spec's `BootDeadline` is enabled (`vol_conf` sets it false), `NA = max(6,
+    /// largest launches in the chunk)` and `FB` = the largest fault-budget count in the chunk.
+    /// Every constant of `node_volume` is bound: a missing one fails typecheck. Oracle: the import
+    /// line. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: render_chunk is not implemented")]
     fn the_volume_instance_is_restated_with_na_and_fb_from_the_largest_trace_of_the_chunk() {
@@ -175,7 +177,7 @@ mod tests {
             chunk.source.contains(
                 "import node_volume(OFF = Set(), REC = true, OPS = Set(\"stop\", \"restart\", \
                  \"shutdown\", \"storeAbsent\", \"poolFull\"), NA = 9, FB = 3, LIMIT = 6, \
-                 DVMAX = 2).* from \"../../../../specs/quint/node-local-volume/node_volume\""
+                 DVMAX = 2, BOOTBOUND = true, TIMEFREE = false).* from \"../../../../specs/quint/node-local-volume/node_volume\""
             ),
             "the import must restate the instance with NA = 9 and FB = 3; got:\n{}",
             chunk.source

@@ -138,6 +138,23 @@ mod tests {
         );
     }
 
+    /// Contract: a run is matched by its whole name: `trace_10` in the report is not `trace_1`
+    /// (a chunk holds up to ten runs). Oracle: the verdicts over a report in the recorded `quint
+    /// test` line shape that lists `trace_10` alone. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    #[should_panic(expected = "RED scaffold: map_verdicts is not implemented")]
+    fn a_run_is_matched_by_its_whole_name_so_trace_10_is_not_trace_1() {
+        let output = "\n  ok\n    ok trace_10 passed 1 test(s)\n\n  1 passing (10ms)\n";
+
+        let verdicts = map_verdicts(0, output, &["trace_1", "trace_10"]);
+
+        assert!(
+            matches!(verdict_of(&verdicts, "trace_1"), Verdict::ToolError { .. }),
+            "trace_1 is absent from the report; trace_10's line must not stand for it"
+        );
+        assert_eq!(verdict_of(&verdicts, "trace_10"), Verdict::Pass);
+    }
+
     /// Contract: output that is not a `quint test` report is a tool error for every run. Oracle:
     /// the verdicts over empty and garbage output. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
@@ -167,6 +184,10 @@ mod tests {
         assert_eq!(probe_outcome("0.32.0\n", &Verdict::Pass, &rejected), Ok(()));
         assert_eq!(probe_outcome("0.33.1\n", &Verdict::Pass, &rejected), Ok(()));
         assert!(probe_outcome("0.31.9\n", &Verdict::Pass, &rejected).is_err(), "too old");
+        // The comparison is numeric per component, not textual.
+        assert_eq!(probe_outcome("0.100.0\n", &Verdict::Pass, &rejected), Ok(()));
+        assert_eq!(probe_outcome("1.0.0\n", &Verdict::Pass, &rejected), Ok(()));
+        assert!(probe_outcome("0.4.0\n", &Verdict::Pass, &rejected).is_err(), "0.4.0 < 0.32.0");
         assert!(probe_outcome("garbage", &Verdict::Pass, &rejected).is_err(), "no version");
         assert!(probe_outcome("0.32.0\n", &rejected, &rejected).is_err(), "accept canary rejected");
         assert!(
