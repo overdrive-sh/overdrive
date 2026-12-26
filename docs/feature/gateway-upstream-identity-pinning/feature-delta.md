@@ -22,7 +22,7 @@
 | #423 says the finding was "X-1" in the workload-deletion review | No "X-1" row exists in `docs/feature/` for this finding (the `X-1` hits belong to unrelated features). The only in-repo record is the "Known gap" row at `docs/feature/workload-deletion/feature-delta.md:603` and the user decision at `:663`. |
 | `docs/feature/public-ingress-gateway/` is the prior feature | It has no DISCUSS wave and no persona, job or KPI numbering; it uses R-n rulings and `OUT-PIG-*` outcome ids. `docs/product/jobs.yaml` has **no gateway job**. |
 | #423 Direction: `connect` and `GatewayClientMtls::authenticate` take the Route's expected identity | Today `connect(frontend, deadline)` resolves the identity from the dataplane's **selected backend** and passes that to `authenticate` (`connector.rs:55-65`). The existing check is "peer SAN equals selected backend identity" (ADR-0346). It is a different comparison from "selected backend identity equals the Route's Service". |
-| #424 (hydrator refuses a first update after restart on a stale reverse-NAT key) is adjacent | Not the same defect (the hydrator's refusal of a first update versus VIP identity at the gateway), but the same root cause: stale persisted `service_backends` rows name guest addresses the pool reissues after a `serve` restart. This feature does not close it; #424 tracks it (user ruling 2026-12-26), see DESIGN § "Association retires with its id (proposed)". |
+| #424 (hydrator refuses a first update after restart on a stale reverse-NAT key) is adjacent | Not the same defect (the hydrator's refusal of a first update versus VIP identity at the gateway), but the same root cause: stale persisted `service_backends` rows name guest addresses the pool reissues after a `serve` restart. This feature does not close it; #424 tracks it (user ruling 2026-12-26), see DESIGN § "Association retires with its id". |
 
 ## Wave: DISCUSS / [REF] Persona
 
@@ -580,9 +580,9 @@ No issue is created by this run. L2-L4 from DISCUSS are unchanged.
 
 To DISTILL (acceptance-designer): interface contract C-1..C-5, gate G-1 and scenarios B1-B6, the seeded invariant, the reproduction (DISTILL's first RED against the unfixed gateway, which is the premise check; S-1 was skipped by the user). To platform-architect: no external integration is added; no contract-test annotation. Architecture enforcement: no new module boundary; `dst-lint` already scans `overdrive-gateway`. The four-reviewer round ran once; this revision answers it. The user approved the design on 2026-12-25.
 
-## Wave: DESIGN / [REF] Association retires with its id (proposed)
+## Wave: DESIGN / [REF] Association retires with its id
 
-> Status: **Proposed.** The user ruled on Decisions A, D and E on 2026-12-26 (recorded below). The section and its ADR stay Proposed until the design review round completes and the user accepts the design; nothing here is carried into DISTILL or dispatched to DELIVER before then. ADR: [ADR-0421](../../product/architecture/adr-0421-a-backend-ids-identity-association-retires-with-the-id.md) (Proposed; Decisions A and D). The restart exposure of stale persisted `service_backends` rows is not closed by this feature (see "Scope limitations"). Every trace is a code reading; nothing was built, run or executed. Citations marked † were read by the architect at the cited line. `vendors/linux` is not checked out in the authoring worktree, so this section makes no kernel claim.
+> Status: **Accepted** — approved by the user 2026-12-26 (Decisions A, D and E; recorded below). Not yet implemented. ADR: [ADR-0421](../../product/architecture/adr-0421-a-backend-ids-identity-association-retires-with-the-id.md) (Accepted; Decisions A and D). The restart exposure of stale persisted `service_backends` rows is not closed by this feature (see "Scope limitations"). Every trace is a code reading; nothing was built, run or executed. Citations marked † were read by the architect at the cited line. `vendors/linux` is not checked out in the authoring worktree, so this section makes no kernel claim.
 
 ### Race evidence (code reading, cited)
 
@@ -620,9 +620,9 @@ Conclusions, each from the rows above:
 3. **A live `BackendId` is never re-associated to a different workload on the production path**: the only places a second workload could meet a memoised endpoint are another VIP (refused, P6) and the same frontend after its VIP was recycled (an empty generation lies between, P5). The empty generation removes the id from every generation, and R6's late memo release is the only thing that keeps the memo alive across it. When the memo is released with the id (this section's decision), the next holder of E gets a fresh id.
 V-3 (the production-order trace) is done and is not an open item.
 
-### User rulings of 2026-12-26 (recorded; the section and ADR-0421 stay Proposed until the design review completes)
+### User rulings of 2026-12-26 (recorded)
 
-- **2026-12-26, Decision A: option 1** (retire the association with its id, in the commit that removes the id from every committed generation).
+- **2026-12-26, acceptance:** the user approved ADR-0421 and this section as revised after the DESIGN review: Decision A (option 1), Decision D (the reversed statements) and Decision E (38 Quint checks).- **2026-12-26, Decision A: option 1** (retire the association with its id, in the commit that removes the id from every committed generation).
 - **2026-12-26, Decisions B and C: not applicable** (they existed only for the epoch-fence option, which was not chosen).
 - **2026-12-26, Decision D: approved.**
 - **2026-12-26, Decision E: 38 Quint checks.**
@@ -751,7 +751,7 @@ A refusal on a retired id is a property of the mechanism, not a withheld capabil
 
 ### Handoff note
 
-Not ready for DISTILL until the DESIGN review round completes and the user accepts the design. If accepted, DISTILL authors the Quint conformance mapping for `selection_receipt.qnt`, the retirement equivalence test, the amended S-PIG-72 and the seeded rows. Contract-shaping items: none open. External integrations: none added; no contract-test annotation.
+The design is accepted (2026-12-26). DISTILL authors the Quint conformance mapping for `selection_receipt.qnt`, the retirement equivalence test, the amended S-PIG-72 and the seeded rows. Contract-shaping items: none open. External integrations: none added; no contract-test annotation.
 
 ---
 

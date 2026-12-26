@@ -76,5 +76,5 @@ it.
 ## Links
 
 - GH [#424](https://github.com/overdrive-sh/overdrive/issues/424), the feature this decision is proposed for
-- [feature-delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md) § "Association retires with its id (proposed)" (the restart-window trace and the scope limitation this decision would lift)
+- [feature-delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md) § "Association retires with its id" (the restart-window trace and the scope limitation this decision would lift)
 - [ADR-0421](adr-0421-a-backend-ids-identity-association-retires-with-the-id.md), [ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md), [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md)

@@ -5,6 +5,8 @@
 Proposed — reconstructed on main 549d78fa6, pending independent review (2026-11-01).
 Original decision ratified by the user 2026-09-13.
 
+Note, 2026-12-26: [ADR-0421](adr-0421-a-backend-ids-identity-association-retires-with-the-id.md) (Accepted, not yet implemented) narrows the retention of an association past its id: the association retires, with the id's allocator memo, in the commit that removes the id from every committed generation.
+
 ## Context
 
 Applying one Service generation in `EbpfDataplane::update_service` performs

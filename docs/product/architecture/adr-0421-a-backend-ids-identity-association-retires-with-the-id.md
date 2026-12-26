@@ -2,9 +2,8 @@
 
 ## Status
 
-Proposed. The user chose this decision over the alternatives below on 2026-12-26; the ADR stays
-Proposed until the design review completes. It narrows the retention of an association beyond its id
-that [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md) and
+Accepted — approved by the user 2026-12-26 (DESIGN of gateway-upstream-identity-pinning). It narrows
+the retention of an association beyond its id that [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md) and
 [ADR-0347](adr-0347-dataplane-backend-identity-association-carries-the-workload-identity.md) state, and
 supports the comparison in
 [ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md).
@@ -36,7 +35,7 @@ address the pool has reissued, and the wrong tenant can then receive the gateway
 and ALPN for the Route's hostname); the exact-peer check refuses it and no HTTP octet is sent. That
 exposure is tracked by GH [#424](https://github.com/overdrive-sh/overdrive/issues/424), whose proposed
 direction is [ADR-0422](adr-0422-a-guest-address-is-programmable-only-while-bound-to-its-holder.md)
-(Proposed), and is not changed here.
+(Proposed), and is not changed here. ADR-0422 is not part of this decision.
 
 A live id is not re-associated to a different workload on the production path: another VIP at the
 endpoint is refused, and a recycled frontend passes through an empty generation first.
@@ -85,6 +84,6 @@ the intent, the BPF hook, the receipt layout and the maps are unchanged.
 
 ## Links
 
-- [feature-delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md) § "Association retires with its id (proposed)" (production reachability, interface contract, reversed statements, Gate G-2, formal protocol model, boundary scenarios)
+- [feature-delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md) § "Association retires with its id" (production reachability, interface contract, reversed statements, Gate G-2, formal protocol model, boundary scenarios)
 - [Quint model](../../../specs/quint/public-ingress-gateway/README.md)
 - [ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md), [ADR-0347](adr-0347-dataplane-backend-identity-association-carries-the-workload-identity.md), [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md), [ADR-0232](adr-0232-gateway-connect-selected-backend-receipt.md)
