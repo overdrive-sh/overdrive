@@ -1609,6 +1609,8 @@ struct Retained {
     application: u64,
     close_at_ns: u64,
     closed: bool,
+    /// The trace already records the connection's close.
+    close_recorded: bool,
 }
 
 /// Why the world began a shutdown.
@@ -1788,6 +1790,22 @@ impl<R: GatewayRows> GatewayWorld<R> {
         self.drain_published();
         if self.recording {
             self.effects.push(effect);
+        }
+    }
+
+    /// Record the closes that fell due at the clock tick just made, without folding in the rows
+    /// the owner published since: a close takes effect when the clock passes its span, so a row
+    /// the owner published after that instant is a consequence of it and follows it.
+    fn record_due_closes(&mut self) {
+        let now = self.now_ns;
+        for retained in &mut self.retained {
+            if !retained.close_recorded && retained.close_at_ns <= now {
+                retained.close_recorded = true;
+                if self.recording {
+                    self.effects
+                        .push(GatewayEffect::ConnectionClosed { generation: retained.application });
+                }
+            }
         }
     }
 
@@ -2077,6 +2095,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
                 application,
                 close_at_ns: self.now_ns.saturating_add(nanos(span)),
                 closed: false,
+                close_recorded: false,
             });
             let detail = if answer == Answer::Served {
                 format!("retained on g{current} span_ms={span_ms}")
@@ -2149,16 +2168,11 @@ impl<R: GatewayRows> GatewayWorld<R> {
     /// shutdown that completed.
     async fn owner_tick(&mut self, trace: &mut Trace) -> Result<(), Violation> {
         let now = self.now_ns;
-        let mut closed = Vec::new();
         for retained in &mut self.retained {
             if !retained.closed && retained.close_at_ns <= now {
                 retained.closed = true;
-                closed.push(retained.application);
                 trace.scenario("connection", format!("closed on g{}", retained.generation));
             }
-        }
-        for generation in closed {
-            self.record(GatewayEffect::ConnectionClosed { generation });
         }
         if !self.shutdown.as_ref().is_some_and(|flight| flight.task.is_finished()) {
             return Ok(());
@@ -2181,10 +2195,11 @@ impl<R: GatewayRows> GatewayWorld<R> {
         }
         let mut closed = Vec::new();
         for retained in &mut self.retained {
-            if !retained.closed {
+            if !retained.close_recorded {
                 closed.push(retained.application);
             }
             retained.closed = true;
+            retained.close_recorded = true;
         }
         for generation in closed {
             self.record(GatewayEffect::ConnectionClosed { generation });
@@ -2261,10 +2276,13 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
 
     async fn advance(&mut self, delta: Duration, trace: &mut Trace) -> Result<(), Violation> {
         for (step, owner_tick) in self.pacer.steps(delta) {
+            // Rows published so far precede any close this tick makes due.
+            self.drain_published();
             self.ports.clock.tick(step);
             trace.advance(step);
             self.now_ns = self.now_ns.saturating_add(nanos(step));
             Self::settle_hops().await;
+            self.record_due_closes();
             if owner_tick {
                 self.owner_tick(trace).await?;
             }
