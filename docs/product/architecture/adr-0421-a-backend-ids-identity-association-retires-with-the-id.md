@@ -68,7 +68,8 @@ only: the port, the intent, the BPF hook, the receipt layout and the maps are un
 - The property proven is relative to the dataplane's programmed state. After a serve restart the
   dataplane can program an endpoint from a stale persisted row while another workload's guest holds
   it; the exact-peer handshake check refuses that peer and no HTTP octet is sent. That is outside
-  this decision and is the subject of [ADR-0422](adr-0422-a-guest-address-is-programmable-only-while-bound-to-its-holder.md)
+  this decision and is tracked by GH [#424](https://github.com/overdrive-sh/overdrive/issues/424), whose
+  proposed direction is [ADR-0422](adr-0422-a-guest-address-is-programmable-only-while-bound-to-its-holder.md)
   (Proposed): a guest address is programmable only while bound to its holder's workload.
 - Statements this reverses (approved by the user on 2026-12-26), named in the feature delta: "historical Applied identities stay readable
   for old receipts" and "never removed" (the commit-section comments and the type documentation), the

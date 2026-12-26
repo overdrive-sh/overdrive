@@ -2,8 +2,12 @@
 
 ## Status
 
-Proposed. Not approved by the user. Numbered 0422 because origin/main carries ADRs up to at least
-0421; renumber if another ADR lands first. It supports the claim of
+Proposed. Not approved by the user. It is the proposed direction for GH
+[#424](https://github.com/overdrive-sh/overdrive/issues/424) (a stale persisted `service_backends` row
+names a guest address the pool has reissued after a serve restart) and is decided in that feature's
+DESIGN; it is not part of the scope of `gateway-upstream-identity-pinning`. Numbered 0422 because
+origin/main carries ADRs up to at least 0421; renumber if another ADR lands first. It would support the
+claim of
 [ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md)
 across address reuse and a serve restart, and it is independent of
 [ADR-0421](adr-0421-a-backend-ids-identity-association-retires-with-the-id.md): either can be accepted
@@ -60,8 +64,9 @@ it.
   the later release unbinds nothing.
 - A row stale against the lease stays in the store until `ServiceLifecycle` rewrites it; the hydrator
   derives its survivor set with the same pure rule, so a stale row does not cause repeated dispatches.
-- The mesh dial-by-name path lists the persisted rows through the resolve index and is not covered; its
-  peer pinning refuses a stranger. That is Decision G of the feature delta, not part of this decision.
+- The mesh dial-by-name path lists the persisted rows through the resolve index and reads the same stale
+  rows; this decision does not cover it, and its peer pinning refuses a stranger. Whether #424 widens
+  to that consumer is decided in #424's DESIGN.
 - Per launch one dataplane commit; per release one commit-section pass over the committed generations;
   per `update_service` one in-memory lookup per guest backend inside the existing section; nothing on
   the request path. Not measured.
@@ -70,5 +75,6 @@ it.
 
 ## Links
 
-- [feature-delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md) § "Association retires with its id (proposed)" (model counterexample, Decisions F and G, contract C-8, Gate G-3, boundary scenarios B10 to B16, formal protocol model)
+- GH [#424](https://github.com/overdrive-sh/overdrive/issues/424), the feature this decision is proposed for
+- [feature-delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md) § "Association retires with its id (proposed)" (the restart-window trace and the scope limitation this decision would lift)
 - [ADR-0421](adr-0421-a-backend-ids-identity-association-retires-with-the-id.md), [ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md), [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md)
