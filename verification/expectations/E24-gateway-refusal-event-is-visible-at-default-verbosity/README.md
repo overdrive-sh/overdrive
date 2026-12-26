@@ -1,6 +1,6 @@
 # E24 — when the gateway refuses a hostname because another workload answers at its address, `overdrive serve` says so at its default verbosity
 
-**Surface:** O (operator CLI output) · **KPI:** K3 · **Status:** `captured` (awaiting audit by a reviewer who did not capture it; not `satisfied`)
+**Surface:** O (operator CLI output) · **KPI:** K3 · **Status:** `partially-satisfied` (audited 2026-12-26 by a reviewer who did not capture it)
 
 - Anchor: US-GUIP-2 and its UAT scenarios "The operator can see which workload answered a refused hostname" and "The event never carries request content" (`docs/feature/gateway-upstream-identity-pinning/feature-delta.md` § User stories)
 - Anchor: ruling Q2 = (a) and K3 (`docs/feature/gateway-upstream-identity-pinning/feature-delta.md` § User rulings, § Outcome KPIs)
@@ -96,3 +96,19 @@ e24-bearer-7f3a9c51d2`, customer id `cus_8841337`.
 
 Host state after the run: `99-final-sweep.out` shows no VMM process, no `alloc-*` scope, no netns; the `ip overdrive-mtls` nft table is
 present in both the baseline (`00-baseline-sweep.out`) and the final sweep, so it predates the run.
+
+## Audit (2026-12-26)
+
+An independent reviewer, who neither implemented the feature nor captured the evidence, read the raw run
+`evidence/runs/20261226T202321.255991251Z-3576962/` (native metal, kernel `7.0.0-48-generic`, SHA `4c42ac928`).
+
+| Claim | Verdict | Evidence |
+|---|---|---|
+| 1. One event named `gateway.upstream.identity_refused` at warning level, naming the Route, the expected Service and the selected workload | Partially satisfied | `03-serve.stdout:134` is one WARN line at the default filter: `upstream identity is not the Route's Service; the request is a 502 route_id=pay-route expected_service=pay-api selected_identity=spiffe://overdrive.local/workload/docs-site`. The default formatter does not print the event name, so `gateway.upstream.identity_refused` appears nowhere in the output (V.0 not observed). The operator-facing substance holds; the claim's literal wording does not. |
+| 2. Carries nothing a client sent | Satisfied | Neither the bearer value, the customer id nor the path appears in any `serve` output. |
+| 3. A refusal is told apart from a normal request | Satisfied | The two control requests (200 and a guest 404 on the same Route while `pay-api` served) produced no refusal line; the refused request produced exactly one. The control is the same Route before the delete, because a node holds one Route. |
+
+The claim is kept as it was authored before the capture. The deviation in claim 1 is recorded here rather than reworded away.
+Attempt 1's harness grepped for the event name and failed; attempt 2 selects the line by its message text and keeps the name check
+(V.0) as a separate, failing item. Both attempts are retained. A second WARN 0.7 ms after the refusal (`shared mTLS enforcement refused
+the connection ... client closed before presenting a verified certificate`) is the client closing after the 502.
