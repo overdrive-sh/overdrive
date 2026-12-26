@@ -1,4 +1,4 @@
-# receipt-hazard-publish-early: counterexample, 2 state(s) (from the TLC trace)
+# receipt-hazard-publish-early: counterexample, 3 state(s) (from the TLC trace)
 
 State 1
   intents = << >>
@@ -19,6 +19,12 @@ State 1
   receipts = << >>
 
 State 2 [step]
+  intents = <<1>>
+  ckey = <<1>>
+  conn = <<"opened">>
+  next_cookie = 2
+
+State 3 [step]
   guard = TRUE
   ident = <<1>>
   next_bid = 2

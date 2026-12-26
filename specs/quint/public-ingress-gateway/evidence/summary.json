@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "public-ingress-gateway",
-  "run_id": "3105776-1798305341.244",
-  "started": "2026-12-26T17:15:41.243845888Z",
-  "finished": "2026-12-26T17:15:51.335721472Z",
+  "run_id": "3365071-1798310893.856",
+  "started": "2026-12-26T18:48:13.855592448Z",
+  "finished": "2026-12-26T18:53:42.475842048Z",
   "jobs": 64,
   "tools": {
     "quint": "0.32.0",
@@ -12,7 +12,7 @@
     "kernel": "7.0.0-48-generic"
   },
   "git": {
-    "head": "44ec76098a961705a4122a2434911571c43bebc3",
+    "head": "e7888f7f5c09b89435a88ab772e6b639121804f4",
     "dirty": true
   },
   "inputs": {
@@ -24,7 +24,7 @@
     "hazard/relay_exchange_hazards.qnt": "b4459b6534cb0f15548b0eb8f3e0fd80f7822e1845e2abb764219e123273f3b6",
     "hazard/selection_receipt_hazards.qnt": "04181999a649658bda33fdbbf8eaefadd2b5692e32df1f5a1604031a58d5a53f",
     "relay_exchange.qnt": "fbf429a5dceb87b2e9f32617f755f78fb4f22e176e9bb0b14fae321d109c6261",
-    "selection_receipt.qnt": "b827897a82d026c645ad4bdfa56c530193bcd6369436444887528094562617c9"
+    "selection_receipt.qnt": "64b917bfb83d09bd0ee4e7c29515ee36ab2e3ff6003c2e04b6f139ef531a7772"
   },
   "checks": [
     {
@@ -407,16 +407,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 332.15,
+      "seconds": 328.147,
       "retry_seconds": 0.0,
-      "wall_seconds": 332.15,
+      "wall_seconds": 328.147,
       "timeout_secs": 2400,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "9da283bd8ea3a08e83c096adfdcd77a4ccd0e368935c2ca07e71203ac5e9d174",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "dd8147370c0ef1d93de6fec3d498c1c56dfd447ddb060eb420c5a885bef88ebb",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-commit-then-select",
@@ -430,16 +430,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.656,
+      "seconds": 4.167,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.656,
+      "wall_seconds": 4.168,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "c3458c666da6b62d6e5c8c60b7d45c32aab6ed5a0b327da83cfc816edc338902",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "98f45268a141790834331884328ff6620813abf09f33eb1b0c7df0a0d7c6edfc",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-abandoned-reservation-rolled-back",
@@ -453,16 +453,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.659,
+      "seconds": 3.872,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.66,
+      "wall_seconds": 3.872,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "77025b5df385bd92785d7d7f87fea76bf338cdd9f6a6bd91613da65ed422db37",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "862dcf1462eed97b9c4a7f857e3feb8ed977d132435f4aeef1c1a70a09191cf1",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-replacement-reuses-backend-id",
@@ -476,16 +476,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.658,
+      "seconds": 3.875,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.658,
+      "wall_seconds": 3.876,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "864051a0d7d4aeb1c6570519162ac0d1e58be3a45130eb8da2c10b12787717cd",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "32cc6d8669899faabb393cb86ae4a3336ad0ac772c11d88a654743a5b6067dcc",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-serve-restart-replacement",
@@ -499,16 +499,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.907,
+      "seconds": 3.876,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.907,
+      "wall_seconds": 3.876,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "b23ddb776c417bfb79dd598f7e21af7912a9bacd60d37822fad3dc65b336fd12",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "8b1a99d4d114e196efe121796af4407269865d5845f5a4c81d5d633bdc5cd855",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-different-workload-takeover",
@@ -522,16 +522,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.906,
+      "seconds": 4.163,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.906,
+      "wall_seconds": 4.164,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "8b5a29efa4cdb32b950a624a2be4f84883c8c4f3abb1c875619607ad04f0c5a5",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "d00b150b9eb7381008a945846c427947e618a950cce3ebabf8d2e5a59d4e6409",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-departure-retires-the-association",
@@ -545,16 +545,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.2,
+      "seconds": 3.623,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.2,
+      "wall_seconds": 3.623,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "6e9be4d2ec24d1b9e3029be4d560e1457aa2a28d9bd45985a87bc59a229cea0a",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "1902e9cd9fd41c706ce0bf9578605ada6421fb1c5eaa49689450108bed7c6b48",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-reverse-nat-conflict-rejected",
@@ -568,16 +568,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.199,
+      "seconds": 4.164,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.199,
+      "wall_seconds": 4.165,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "2f1b4d2b0706d79cde2d007539f78e92495ce876612babe44f3f5a1544a22346",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "ac598428597ff87e2db62c6eeb577594ab628c896218f80ca5d9e6c6d2c7ce51",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-receipt-waits-for-publish-guard",
@@ -591,16 +591,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.657,
+      "seconds": 3.873,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.657,
+      "wall_seconds": 3.873,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "52d53be1d0549bc5ff80476d50cfd009af772303f0ca3f0b98fce044d1b153b6",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "64a2696e10a2a8135cdacff1c7b85f9c6fae15ff61009c165449ab36d2d55c60",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-run-restart-destroys-receipts",
@@ -614,16 +614,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3.657,
+      "seconds": 3.624,
       "retry_seconds": 0.0,
-      "wall_seconds": 3.657,
+      "wall_seconds": 3.624,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "dfd3ea5834e73039ffaa011222ed28bb4c6c34b7c10d216496a1c2c4e21a40c8",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "327b606ef7aa9ee19a3d2c23e0ec8eec7a104c6833ede90ff3b9edda14818e2d",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-hazard-publish-early",
@@ -637,16 +637,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 14.6,
+      "seconds": 14.798,
       "retry_seconds": 0.0,
-      "wall_seconds": 14.601,
+      "wall_seconds": 14.798,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/receipt-hazard-publish-early.tlc.txt",
       "condensed": "traces/receipt-hazard-publish-early.txt",
       "failure_log": null,
-      "input_key": "d00deb6c7c057bf43ded7c2aac5898390de54e39c07fd750b1d4f4ea97db40d2",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "0b5ef75b0a3aad74de8fdfba777d054da406c0aec4960a89e5e5b3c83520f828",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-hazard-stale-assoc",
@@ -660,16 +660,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 28.376,
+      "seconds": 30.552,
       "retry_seconds": 0.0,
-      "wall_seconds": 28.376,
+      "wall_seconds": 30.552,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/receipt-hazard-stale-assoc.tlc.txt",
       "condensed": "traces/receipt-hazard-stale-assoc.txt",
       "failure_log": null,
-      "input_key": "712a1741f5e29964c1b3d8f3842fa0986f4648a71a51b64e9ed12b1fa58a77af",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "9fcf9e1947b43a71ccb229c0b837523e4506d064d52fdca7fc9e59e6ba28f8b0",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-hazard-rnat-share",
@@ -683,16 +683,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 22.133,
+      "seconds": 22.282,
       "retry_seconds": 0.0,
-      "wall_seconds": 22.133,
+      "wall_seconds": 22.282,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/receipt-hazard-rnat-share.tlc.txt",
       "condensed": "traces/receipt-hazard-rnat-share.txt",
       "failure_log": null,
-      "input_key": "9ec94b2ffc089992571ec62c8831f1fa5458f50d93c65ebc97b50a9da4b09aaf",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "9a39dbfefd075c1f03544a267f27052e53506015e5c8716d80287736e9192efc",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-hazard-take-any",
@@ -706,16 +706,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 16.393,
+      "seconds": 16.622,
       "retry_seconds": 0.0,
-      "wall_seconds": 16.393,
+      "wall_seconds": 16.623,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/receipt-hazard-take-any.tlc.txt",
       "condensed": "traces/receipt-hazard-take-any.txt",
       "failure_log": null,
-      "input_key": "90fad28ac90667de198ada8a5ee956ce60c93387c157c7749449252d1ba9e59a",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "9f618fb8e79b2ed7a43e26b0b646b8eab6c04d2255b8b47661327938960596ca",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "receipt-hazard-keep-departed",
@@ -729,16 +729,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 30.206,
+      "seconds": 29.01,
       "retry_seconds": 0.0,
-      "wall_seconds": 30.206,
+      "wall_seconds": 29.01,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/receipt-hazard-keep-departed.tlc.txt",
       "condensed": "traces/receipt-hazard-keep-departed.txt",
       "failure_log": null,
-      "input_key": "05a57e8e7496a0a08ac9d9578d6a813bb1b99e6688939d0aa302b43fa2f0fac1",
-      "run_id": "3004939-1798294424.467"
+      "input_key": "7689343086fdf94995083a650ad9e27560e035f5578ad4111e75eb82c9482a2b",
+      "run_id": "3365071-1798310893.856"
     },
     {
       "name": "relay-safety-tlc",
