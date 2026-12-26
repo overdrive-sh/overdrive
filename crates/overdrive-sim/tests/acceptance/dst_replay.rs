@@ -15,8 +15,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use overdrive_sim::{
-    ClaimRead, GatewayEffect, Harness, InvariantStatus, LaunchClaim, RootSeed, ScheduleFile,
-    SpecTrace, StartOutcome, VolumeEffect, VolumeStep,
+    ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, Harness, InvariantStatus,
+    LaunchClaim, RootSeed, ScheduleFile, SpecTrace, StartOutcome, VolumeEffect, VolumeStep,
 };
 use overdrive_testing::placement;
 use proptest::prelude::*;
@@ -598,4 +598,259 @@ fn the_step_claim_read_agrees_with_what_the_launch_observed_of_the_claim() {
         }
     }
     assert!(held_checked > 0 && free_checked > 0, "both a held and a free claim must be observed");
+}
+
+// ---------------------------------------------------------------------------
+// The gateway trace is the owner's published status rows (ruling Q6)
+// ---------------------------------------------------------------------------
+
+/// The gateway steps of a replayed plan.
+fn gateway_steps(report: &overdrive_sim::RunReport, seed: u64) -> Vec<GatewayStep> {
+    match &only_result(report).spec_trace {
+        Some(SpecTrace::GatewayApplication(steps)) => steps.clone(),
+        other => {
+            panic!("seed {seed}: a fresh gateway plan must yield a gateway trace, got {other:?}")
+        }
+    }
+}
+
+/// The status rows the owner published in a trace, in observation order.
+fn published_rows(steps: &[GatewayStep]) -> Vec<&ApplicationStatusRead> {
+    steps
+        .iter()
+        .flat_map(|step| &step.effects)
+        .filter_map(|effect| match effect {
+            GatewayEffect::StatusPublished(row) => Some(row),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Contract: the only evidence of a connect probe in a gateway trace is an accepted status row
+/// the owner published. The effect vocabulary holds no probe result (the exhaustive match below
+/// stops compiling if one is added back), the first appearance of every generation id is as
+/// `staged`, and at the end of every step the status the accessor reads equals the last row the
+/// owner had published by then. Fault stimulus: the plans' own holds, probe failures and
+/// withdrawals. Oracle: the effects and end-of-step status reads of the recorded steps, over 64
+/// seeds. `CONTRACT_SHAPE`: pure-function (the plan is a function of the seed).
+#[test]
+fn the_gateway_trace_holds_the_owners_published_rows_and_no_probe_result_of_the_worlds_own() {
+    let mut published_total = 0_usize;
+    for seed in spread(64) {
+        let report = plan_and_replay(seed, scenario(SPEC_SCENARIOS[0]));
+        let steps = gateway_steps(&report, seed);
+
+        let mut shown: BTreeSet<u64> = BTreeSet::new();
+        let mut last: Option<&ApplicationStatusRead> = None;
+        for (position, step) in steps.iter().enumerate() {
+            for effect in &step.effects {
+                match effect {
+                    GatewayEffect::StatusPublished(row) => {
+                        published_total += 1;
+                        assert!(
+                            row.draining.windows(2).all(|pair| pair[0] < pair[1]),
+                            "seed {seed} step {position}: draining {:?} is not ascending",
+                            row.draining
+                        );
+                        for id in row.current.iter().chain(&row.draining) {
+                            assert!(
+                                shown.contains(id),
+                                "seed {seed} step {position}: generation {id} first appears as \
+                                 current or draining, never as staged"
+                            );
+                        }
+                        shown.extend(row.staged);
+                        last = Some(row);
+                    }
+                    // Exhaustive on purpose: no probe result is an effect the world can record.
+                    GatewayEffect::RouteDeclared
+                    | GatewayEffect::RouteWithdrawn
+                    | GatewayEffect::ConnectionOpened
+                    | GatewayEffect::ConnectionClosed { .. }
+                    | GatewayEffect::GatewayRestarted => {}
+                }
+            }
+            if let Some(last) = last {
+                assert_eq!(
+                    &step.status, last,
+                    "seed {seed} step {position}: the status read at the end of the step is not the \
+                     last row the owner published"
+                );
+            }
+        }
+    }
+    assert!(published_total > 0, "the gateway trace recorded no StatusPublished row in 64 seeds");
+}
+
+/// What became of one staged generation, read from the owner's published rows alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Promoted,
+    Failed,
+    Withdrawn,
+    Superseded,
+    /// Still staged in the last row of the trace.
+    Pending,
+}
+
+/// The fate of every staged generation, in stage order. A generation staged in two separate
+/// episodes is a recording defect and panics.
+fn staged_fates(steps: &[GatewayStep], seed: u64) -> Vec<(u64, Fate)> {
+    let mut fates: Vec<(u64, Fate)> = Vec::new();
+    let mut previous: Option<&ApplicationStatusRead> = None;
+    let mut withdrawn_before_row = false;
+    for effect in steps.iter().flat_map(|step| &step.effects) {
+        match effect {
+            GatewayEffect::RouteWithdrawn => withdrawn_before_row = true,
+            GatewayEffect::StatusPublished(row) => {
+                if let Some(ended) = previous.and_then(|prior| prior.staged)
+                    && row.staged != Some(ended)
+                {
+                    let fate = if row.current == Some(ended) {
+                        Fate::Promoted
+                    } else if row.staged.is_some() {
+                        Fate::Superseded
+                    } else if withdrawn_before_row {
+                        Fate::Withdrawn
+                    } else {
+                        Fate::Failed
+                    };
+                    let slot = fates.iter_mut().find(|(id, _)| *id == ended).expect("staged");
+                    slot.1 = fate;
+                }
+                if let Some(staged) = row.staged
+                    && previous.and_then(|prior| prior.staged) != Some(staged)
+                {
+                    assert!(
+                        fates.iter().all(|(id, _)| *id != staged),
+                        "seed {seed}: generation {staged} was staged twice"
+                    );
+                    fates.push((staged, Fate::Pending));
+                }
+                previous = Some(row);
+                withdrawn_before_row = false;
+            }
+            _ => {}
+        }
+    }
+    fates
+}
+
+/// The two plan shapes the test below covers, each free of an owner restart.
+/// Seeds planned at most, and plans of each shape replayed at most, by the fate test.
+const SEEDS_SCANNED: u64 = 8192;
+const PLANS_PER_SHAPE: usize = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// A connect probe failure is armed and no Route is withdrawn.
+    ProbeFailure,
+    /// A Route is applied while a hold is open and withdrawn before the hold is released, and no
+    /// probe failure is armed.
+    WithdrawUnderHold,
+}
+
+/// The covered shape of a gateway plan's rows (a schedule's file order is its time order), if any.
+fn shape_of(table: &toml::Table) -> Option<Shape> {
+    let (mut restarts, mut probe_failure, mut withdraws, mut withdrawn_under_hold) =
+        (false, false, false, false);
+    let (mut held, mut applied_under_hold) = (false, false);
+    for row in rows(table) {
+        match op_of(row) {
+            "restart-owner" => restarts = true,
+            "fault-gateway-connect-failure" => {
+                probe_failure |=
+                    row.get("operation").and_then(toml::Value::as_str) == Some("Probe");
+            }
+            "fault-gateway-connect-hold" => held = true,
+            "fault-gateway-connect-release" | "heal" => (held, applied_under_hold) = (false, false),
+            "apply-route" => applied_under_hold |= held,
+            "withdraw-route" => {
+                withdraws = true;
+                withdrawn_under_hold |= held && applied_under_hold;
+            }
+            _ => {}
+        }
+    }
+    match (restarts, probe_failure, withdraws, withdrawn_under_hold) {
+        (false, true, false, _) => Some(Shape::ProbeFailure),
+        (false, false, true, true) => Some(Shape::WithdrawUnderHold),
+        _ => None,
+    }
+}
+
+/// Contract: a hold plus a probe failure and a hold plus a Route withdraw (the two shapes a
+/// probe-completion effect recorded wrongly) each leave a published-row stream in which every
+/// staged generation has exactly one fate: staged once, then promoted, failed, withdrawn or
+/// superseded, or still staged at the end of the trace. A withdrawn Route is never recorded as a
+/// failed probe, and a failed probe never as a withdrawal. Fault stimulus: connect hold with an
+/// armed probe failure; connect hold with a Route withdrawn while the staged generation is held.
+/// Oracle: the fates the recorded rows give, over plans free of an owner restart.
+///
+/// Sampling: planning a schedule is cheap and replaying it is not, so the test plans seeds in
+/// `spread` order until it holds `PLANS_PER_SHAPE` plans of each shape (or `SEEDS_SCANNED` seeds
+/// are planned) and replays only those. A withdraw under a hold is the rare shape: the planner
+/// draws it for about 0.5% of seeds (measured: 3 of the first 512 seeds, and 12 of the first 2289,
+/// against 53 probe-failure plans in the first 512). The cap of 12 is reached after 2289 seeds, and
+/// the 8192-seed limit holds about 40 withdraw plans against a floor of 4. The measured counts are
+/// in the failure message.
+/// `CONTRACT_SHAPE`: pure-function (the plan is a function of the seed).
+#[test]
+fn a_hold_with_a_probe_failure_and_a_hold_with_a_withdraw_leave_one_fate_per_staged_generation() {
+    let dir = scratch();
+    let (mut failed_seen, mut withdrawn_seen) = (0_usize, 0_usize);
+    let (mut failure_plans, mut withdraw_plans) = (0_usize, 0_usize);
+    let mut scanned = 0_u64;
+    for seed in spread(SEEDS_SCANNED) {
+        if failure_plans >= PLANS_PER_SHAPE && withdraw_plans >= PLANS_PER_SHAPE {
+            break;
+        }
+        scanned += 1;
+        let (path, table) = planned_table(dir.path(), seed, scenario(SPEC_SCENARIOS[0]));
+        let Some(shape) = shape_of(&table) else { continue };
+        let with_failure = shape == Shape::ProbeFailure;
+        let with_withdraw = shape == Shape::WithdrawUnderHold;
+        if (with_failure && failure_plans >= PLANS_PER_SHAPE)
+            || (with_withdraw && withdraw_plans >= PLANS_PER_SHAPE)
+        {
+            continue;
+        }
+        let steps = gateway_steps(&replay_table(&path, &table), seed);
+        assert!(
+            !published_rows(&steps).is_empty(),
+            "seed {seed}: the gateway trace recorded no StatusPublished row"
+        );
+        let fates = staged_fates(&steps, seed);
+        let last_staged = published_rows(&steps).last().and_then(|row| row.staged);
+        for (id, fate) in &fates {
+            assert!(
+                *fate != Fate::Pending || last_staged == Some(*id),
+                "seed {seed}: generation {id} is neither classified nor the one still staged"
+            );
+            if with_failure {
+                assert!(
+                    *fate != Fate::Withdrawn,
+                    "seed {seed}: no Route was withdrawn, yet {id} is"
+                );
+            }
+            if with_withdraw {
+                assert!(*fate != Fate::Failed, "seed {seed}: no probe failed, yet {id} is failed");
+            }
+        }
+        if with_failure {
+            failure_plans += 1;
+            failed_seen += fates.iter().filter(|(_, fate)| *fate == Fate::Failed).count();
+        }
+        if with_withdraw {
+            withdraw_plans += 1;
+            withdrawn_seen += fates.iter().filter(|(_, fate)| *fate == Fate::Withdrawn).count();
+        }
+    }
+    assert!(
+        failure_plans >= 4 && withdraw_plans >= 4,
+        "too few plans of each shape in {scanned} seeds: {failure_plans} probe-failure, \
+         {withdraw_plans} withdraw-under-hold"
+    );
+    assert!(failed_seen > 0, "no held probe failure ended as a failed generation");
+    assert!(withdrawn_seen > 0, "no Route withdrawn under a hold ended as a withdrawn generation");
 }

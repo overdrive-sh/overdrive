@@ -75,6 +75,7 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::{FutureExt as _, StreamExt as _};
 use overdrive_core::SpiffeId;
 use overdrive_core::UnixInstant;
 use overdrive_core::aggregate::{DriverInput, ResourcesInput, Service, VmInput, WorkloadIntent};
@@ -88,9 +89,9 @@ use overdrive_core::eval_broker::{Evaluation, EvaluationBroker};
 use overdrive_core::gateway_identity::{GatewayIdentityDesired, GatewayIdentityEpoch};
 use overdrive_core::id::{ContentHash, NodeId, ServiceVip, WorkloadId};
 use overdrive_core::public_ingress::{
-    GatewayApplicationGenerationStatus, GatewayApplicationUnavailableCause,
-    GatewayConnectPathStatus, GatewayListenerStatus, PublicCertifiedKeyId, PublicHostname,
-    PublicRouteInput, Route, RouteGeneration, RouteId, ServiceListenerReferenceInput,
+    GatewayApplicationGenerationStatus, GatewayApplicationStatusRowV1, GatewayListenerStatus,
+    PublicCertifiedKeyId, PublicHostname, PublicRouteInput, Route, RouteGeneration, RouteId,
+    ServiceListenerReferenceInput,
 };
 use overdrive_core::reconcilers::{ReconcilerName, TargetResource};
 use overdrive_core::testing::workload::declare_workload;
@@ -98,7 +99,9 @@ use overdrive_core::traits::ca::{Ca, SvidRequest};
 use overdrive_core::traits::clock::Clock;
 use overdrive_core::traits::dataplane::{Backend, Dataplane};
 use overdrive_core::traits::intent_store::IntentStore;
-use overdrive_core::traits::observation_store::ObservationStore;
+use overdrive_core::traits::observation_store::{
+    LagAwareSubscription, ObservationRow, ObservationStore, SubscriptionEvent,
+};
 use overdrive_gateway::application::{
     GatewayHandle, GatewayRouteCommands, GatewayRuntimeDependencies, GatewayShutdownReport,
     GatewayStatusReads, UnboundGatewayBuilder,
@@ -1472,15 +1475,24 @@ async fn persist_api_service(
     )]))))
 }
 
-/// One read of `GatewayStatusReads::application_status()`, the application generations by the id
-/// the owner reports.
-#[derive(Debug, Default)]
-struct ApplicationRead {
-    staged: Option<u64>,
-    current: Option<u64>,
-    draining: Vec<u64>,
-    /// The owner reports the connect path unproven: a failed gate.
-    probe_refused: bool,
+/// The id the owner reports for an application generation: the first eight bytes of its digest.
+fn application_id(generation: &GatewayApplicationGenerationStatus) -> u64 {
+    let bytes = generation.application_generation.as_bytes();
+    let mut head = [0_u8; 8];
+    head.copy_from_slice(&bytes[..8]);
+    u64::from_be_bytes(head)
+}
+
+/// The generations of an application status row, by the ids the owner reports, `draining`
+/// ascending.
+fn status_of(row: &GatewayApplicationStatusRowV1) -> ApplicationStatusRead {
+    let mut draining: Vec<u64> = row.draining.iter().map(application_id).collect();
+    draining.sort_unstable();
+    ApplicationStatusRead {
+        staged: row.staged.as_ref().map(application_id),
+        current: row.current.as_ref().map(application_id),
+        draining,
+    }
 }
 
 /// An armed failure on the path of a retained connection, in the order the connection meets them
@@ -1642,12 +1654,11 @@ pub(crate) struct GatewayWorld<R> {
     effects: Vec<GatewayEffect>,
     /// The closed steps of the run: each with an effect, and the status read at its end.
     steps: Vec<GatewayStep>,
-    /// Application generation ids in the order the owner's status first showed them, with the
-    /// failed candidates that never showed: the spec's `stage` ordinal.
-    ordinals: BTreeMap<u64, u32>,
-    staged_count: u32,
-    /// Connect probe failures armed and not yet seen to act.
-    armed_probe_failures: u32,
+    /// The owner's published status rows, from the store's subscription taken before the owner was
+    /// composed.
+    published: parking_lot::Mutex<LagAwareSubscription>,
+    /// The subscription reported a gap: rows may be missing, so there is no spec trace.
+    lagged: bool,
     /// The final shutdown began: the spec has no action for it, so the trace stops there.
     recording: bool,
 }
@@ -1724,6 +1735,11 @@ impl<R: GatewayRows> GatewayWorld<R> {
             dataplane,
             client: parking_lot::Mutex::new(None),
         };
+        let published = ports
+            .observations
+            .subscribe_all_events()
+            .await
+            .map_err(|error| format!("subscribe to the owner's status rows: {error:?}"))?;
         let (handle, routes, status) = compose(&ports).await?;
         Ok(Self {
             scenario: PhantomData,
@@ -1744,85 +1760,63 @@ impl<R: GatewayRows> GatewayWorld<R> {
             other_workload_since_legs: None,
             effects: Vec::new(),
             steps: Vec::new(),
-            ordinals: BTreeMap::new(),
-            staged_count: 0,
-            armed_probe_failures: 0,
+            published: parking_lot::Mutex::new(published),
+            lagged: false,
             recording: true,
         })
     }
 
-    /// Record an effect the owner or its ports produced in the step in progress.
+    /// Fold the status rows the owner published since the last drain into the step in progress,
+    /// in the order the store accepted them.
+    fn drain_published(&mut self) {
+        while let Some(Some(event)) = self.published.get_mut().next().now_or_never() {
+            match event {
+                SubscriptionEvent::Row(ObservationRow::GatewayApplicationStatus(row)) => {
+                    if self.recording {
+                        self.effects.push(GatewayEffect::StatusPublished(status_of(&row)));
+                    }
+                }
+                SubscriptionEvent::Row(_) => {}
+                SubscriptionEvent::Lagged { .. } => self.lagged |= self.recording,
+            }
+        }
+    }
+
+    /// Record an effect the owner or its ports produced in the step in progress, after every row
+    /// the owner published before it.
     fn record(&mut self, effect: GatewayEffect) {
+        self.drain_published();
         if self.recording {
             self.effects.push(effect);
         }
     }
 
-    /// The spec's ordinal of an application generation: its position by first appearance.
-    fn ordinal_of_id(&mut self, id: u64) -> u32 {
-        if let Some(ordinal) = self.ordinals.get(&id) {
-            return *ordinal;
-        }
-        self.staged_count += 1;
-        self.ordinals.insert(id, self.staged_count);
-        self.staged_count
-    }
-
-    /// Read `GatewayStatusReads::application_status()` as the owner reports it. A generation the
-    /// read shows for the first time takes the next ordinal.
-    async fn read_application(&mut self) -> Result<ApplicationRead, Violation> {
+    /// Read `GatewayStatusReads::application_status()` as the owner reports it.
+    async fn read_application(&self) -> Result<ApplicationStatusRead, Violation> {
         let row = self
             .status
             .application_status()
             .await
             .map_err(|error| violation(format!("application status read: {error}")))?;
-        let Some(row) = row else {
-            return Ok(ApplicationRead::default());
-        };
-        let id = |generation: &GatewayApplicationGenerationStatus| {
-            let bytes = generation.application_generation.as_bytes();
-            let mut head = [0_u8; 8];
-            head.copy_from_slice(&bytes[..8]);
-            u64::from_be_bytes(head)
-        };
-        let staged = row.staged.as_ref().map(id);
-        let current = row.current.as_ref().map(id);
-        let mut draining: Vec<u64> = row.draining.iter().map(id).collect();
-        draining.sort_unstable();
-        for shown in staged.into_iter().chain(current).chain(draining.iter().copied()) {
-            self.ordinal_of_id(shown);
-        }
-        Ok(ApplicationRead {
-            staged,
-            current,
-            draining,
-            probe_refused: row.unavailable
-                == Some(GatewayApplicationUnavailableCause::ConnectPathUnavailable)
-                || (row.current.is_some()
-                    && row.connect_path == GatewayConnectPathStatus::Unavailable),
-        })
+        Ok(row.as_ref().map_or_else(
+            || ApplicationStatusRead { staged: None, current: None, draining: Vec::new() },
+            status_of,
+        ))
     }
 
     /// Close the step in progress: with any effect observed, record it with the application
     /// status read at its end; a step with no effect is not recorded.
     async fn close_step(&mut self) -> Result<(), Violation> {
-        if !self.recording || (self.effects.is_empty() && self.armed_probe_failures == 0) {
+        if !self.recording {
             return Ok(());
         }
-        let read = self.read_application().await?;
-        if self.armed_probe_failures > 0 && read.probe_refused {
-            self.armed_probe_failures -= 1;
-            self.staged_count += 1;
-            self.effects.push(GatewayEffect::ProbeFailed { token: self.staged_count });
+        self.drain_published();
+        if self.effects.is_empty() {
+            return Ok(());
         }
+        let status = self.read_application().await?;
         let effects = std::mem::take(&mut self.effects);
-        if effects.is_empty() {
-            return Ok(());
-        }
-        self.steps.push(GatewayStep {
-            effects,
-            status: ApplicationStatusRead { current: read.current, draining: read.draining },
-        });
+        self.steps.push(GatewayStep { effects, status });
         Ok(())
     }
 
@@ -1967,12 +1961,13 @@ impl<R: GatewayRows> GatewayWorld<R> {
         let route = build_route(route_id, hostname, path).map_err(violation)?;
         self.route_id = Some(route_id.to_owned());
         let ordinal = self.ledger.applied(route.route_generation(), path);
+        // Recorded before the command: the rows its apply makes the owner publish follow it.
+        self.record(GatewayEffect::RouteDeclared);
         self.routes
             .routes()
             .apply(route)
             .await
             .map_err(|error| violation(format!("apply Route g{ordinal}: {error}")))?;
-        self.record(GatewayEffect::RouteDeclared);
         trace.scenario("apply", format!("route={route_id} path={path} generation=g{ordinal}"));
         self.observe("apply-route", trace).await
     }
@@ -1981,12 +1976,13 @@ impl<R: GatewayRows> GatewayWorld<R> {
         self.require_owner("withdraw-route")?;
         let id = self.route_id()?;
         self.ledger.withdrawn();
+        // Recorded before the command: the row its withdraw makes the owner publish follows it.
+        self.record(GatewayEffect::RouteWithdrawn);
         self.routes
             .routes()
             .withdraw(id)
             .await
             .map_err(|error| violation(format!("withdraw Route: {error}")))?;
-        self.record(GatewayEffect::RouteWithdrawn);
         self.observe("withdraw-route", trace).await
     }
 
@@ -2209,6 +2205,8 @@ impl<R: GatewayRows> GatewayWorld<R> {
 
     /// Compose the owner again over the unchanged durable stores.
     async fn compose_successor(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        // Recorded before the successor is composed: the rows it publishes follow it.
+        self.record(GatewayEffect::GatewayRestarted);
         // The gateway identity is volatile: the clean stop cleared it, and the node's SVID
         // issuance supplies a fresh one for the restarted owner.
         self.ports.identity =
@@ -2218,7 +2216,6 @@ impl<R: GatewayRows> GatewayWorld<R> {
         self.status = status;
         self.handle = Some(handle);
         self.ledger.restarted();
-        self.record(GatewayEffect::GatewayRestarted);
         self.observe("owner-restarted", trace).await
     }
 
@@ -2257,7 +2254,7 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
     /// that clear when they act.
     async fn heal(&mut self, remaining: &[FaultClass], trace: &mut Trace) -> Result<(), Violation> {
         if remaining.contains(&FaultClass::GatewayFault) {
-            self.release_hold(trace).await?;
+            self.release_hold(trace);
         }
         self.close_step().await
     }
@@ -2280,10 +2277,11 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
         self.close_step().await
     }
 
-    /// Some for every run that passed: the gateway rows the spec has no action for either arm a
-    /// fault whose effect appears on a later row or end the trace (the final shutdown).
+    /// Some for every run that passed with no gap in the owner's published rows: the gateway rows
+    /// the spec has no action for either arm a fault whose effect appears on a later row or end the
+    /// trace (the final shutdown).
     fn spec_trace(&self, _rows: &[R]) -> Option<SpecTrace> {
-        Some(SpecTrace::GatewayApplication(self.steps.clone()))
+        (!self.lagged).then(|| SpecTrace::GatewayApplication(self.steps.clone()))
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
@@ -2330,25 +2328,13 @@ impl<R: GatewayRows> TimelineWorld for GatewayWorld<R> {
 }
 
 impl<R: GatewayRows> GatewayWorld<R> {
-    async fn release_hold(&mut self, trace: &mut Trace) -> Result<(), Violation> {
-        if self.ports.hold.held_entries() > 0 {
-            // The parked gate is the staged candidate's: its probe result is delivered on release.
-            let staged = self.read_application().await?.staged;
-            let token = if let Some(id) = staged {
-                self.ordinal_of_id(id)
-            } else {
-                self.staged_count += 1;
-                self.staged_count
-            };
-            self.record(GatewayEffect::ProbeReleased { token });
-        }
+    fn release_hold(&mut self, trace: &mut Trace) {
         if let Ok(frontend) = frontend_for(self.ports.addresses) {
             self.ports.hold.release(frontend);
         }
         if std::mem::take(&mut self.ledger.hold_open) {
             trace.scenario("fault", "connect probe released");
         }
-        Ok(())
     }
 
     /// The `restart-owner` row: begin the shutdown the successor is composed after.
@@ -2375,7 +2361,7 @@ impl<R: GatewayRows> GatewayWorld<R> {
     }
 
     async fn release_connect_probe(&mut self, trace: &mut Trace) -> Result<(), Violation> {
-        self.release_hold(trace).await?;
+        self.release_hold(trace);
         self.observe("fault-gateway-connect-release", trace).await
     }
 
@@ -2387,9 +2373,6 @@ impl<R: GatewayRows> GatewayWorld<R> {
             .ok_or_else(|| violation(format!("unknown connect error `{error}`")))?;
         self.ports.connect.fail_next(operation, error);
         self.armed.connect(operation);
-        if operation == ConnectOperation::Probe {
-            self.armed_probe_failures += 1;
-        }
         Ok(())
     }
 

@@ -124,6 +124,9 @@ pub enum StartOutcome {
     VolumeUnavailable,
     /// A volume command failed.
     CommandFailed,
+    /// `VmDriver::start` returned `VmStartFailure::BootDeadlineExceeded`: the guest sent no READY
+    /// within `VM_BOOT_DEADLINE`.
+    BootDeadlineExceeded,
 }
 
 /// One gateway scenario step.
@@ -135,10 +138,12 @@ pub struct GatewayStep {
     pub status: ApplicationStatusRead,
 }
 
-/// `GatewayStatusReads::application_status()`, generation ids as the owner reports them,
-/// `draining` ascending.
+/// `GatewayStatusReads::application_status()`, or the same fields of an accepted status row the
+/// owner published, generation ids as the owner reports them, `draining` ascending.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplicationStatusRead {
+    /// The staged generation.
+    pub staged: Option<u64>,
     /// The current generation.
     pub current: Option<u64>,
     /// Draining generations, ascending.
@@ -152,16 +157,9 @@ pub enum GatewayEffect {
     RouteDeclared,
     /// A Route was withdrawn.
     RouteWithdrawn,
-    /// The held connect probe was released and its result delivered.
-    ProbeReleased {
-        /// Probe token.
-        token: u32,
-    },
-    /// `SimGatewayConnectDataplane::fail_next` failed the probe.
-    ProbeFailed {
-        /// Probe token.
-        token: u32,
-    },
+    /// An accepted `GatewayApplicationStatusRowV1` the owner published, seen through
+    /// `ObservationStore::subscribe_all_events()`.
+    StatusPublished(ApplicationStatusRead),
     /// A connection opened.
     ConnectionOpened,
     /// A connection closed.

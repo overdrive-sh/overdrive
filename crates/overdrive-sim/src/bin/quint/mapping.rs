@@ -152,6 +152,10 @@ mod tests {
                 vec![StartReturned { alloc: 1, outcome: StartOutcome::CommandFailed }],
                 actions(&["LaunchCmdFail(1)"]),
             ),
+            (
+                vec![StartReturned { alloc: 1, outcome: StartOutcome::BootDeadlineExceeded }],
+                actions(&["BootDeadline(1)"]),
+            ),
             (vec![VmmKilled { alloc: 1 }], actions(&["VmmSigkill(1)"])),
             (
                 vec![ClaimDrained, ClaimObserved { alloc: 2, claim: LaunchClaim::Free }],
@@ -217,15 +221,21 @@ mod tests {
         );
     }
 
-    fn gateway_step(
-        effects: Vec<GatewayEffect>,
+    fn status(
+        staged: Option<u64>,
         current: Option<u64>,
         draining: &[u64],
-    ) -> GatewayStep {
-        GatewayStep {
-            effects,
-            status: ApplicationStatusRead { current, draining: draining.to_vec() },
-        }
+    ) -> ApplicationStatusRead {
+        ApplicationStatusRead { staged, current, draining: draining.to_vec() }
+    }
+
+    /// An accepted status row the owner published.
+    fn published(staged: Option<u64>, current: Option<u64>, draining: &[u64]) -> GatewayEffect {
+        GatewayEffect::StatusPublished(status(staged, current, draining))
+    }
+
+    fn gateway_step(effects: Vec<GatewayEffect>, end: ApplicationStatusRead) -> GatewayStep {
+        GatewayStep { effects, status: end }
     }
 
     fn gateway_actions(steps: &[GatewayStep]) -> Vec<Vec<String>> {
@@ -237,16 +247,25 @@ mod tests {
             .collect()
     }
 
-    /// Contract: a gateway trace starts at `init`; generations are numbered by first appearance
-    /// and the projected state is the current and draining generation sets. Oracle: the prelude
-    /// and the `expect` text. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    /// Contract: a gateway trace starts at `init`; generation ids are numbered by the order in
+    /// which the owner's rows stage them, and the projected state is the current and draining
+    /// generation sets as those numbers (`staged` is read for the derivation and not compared).
+    /// Oracle: the prelude and the `expect` text. Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
-    fn a_gateway_trace_starts_at_init_and_numbers_generations_by_first_appearance() {
+    fn a_gateway_trace_starts_at_init_and_numbers_generations_by_the_order_the_owner_staged_them() {
         let mapped = map_gateway(&[
-            gateway_step(vec![], None, &[]),
-            gateway_step(vec![GatewayEffect::RouteDeclared], Some(907), &[]),
-            gateway_step(vec![], Some(911), &[907]),
+            gateway_step(vec![], status(None, None, &[])),
+            gateway_step(
+                vec![GatewayEffect::RouteDeclared, published(Some(907), None, &[])],
+                status(Some(907), None, &[]),
+            ),
+            gateway_step(vec![published(None, Some(907), &[])], status(None, Some(907), &[])),
+            gateway_step(
+                vec![published(Some(911), Some(907), &[])],
+                status(Some(911), Some(907), &[]),
+            ),
+            gateway_step(vec![published(None, Some(911), &[907])], status(None, Some(911), &[907])),
         ])
         .expect("the trace maps");
 
@@ -256,76 +275,140 @@ mod tests {
             "st.current.map(o => o.gid) == Set() and st.draining.map(o => o.gid) == Set() and Safety"
         );
         assert_eq!(
-            mapped.steps[1].expect,
+            mapped.steps[2].expect,
             "st.current.map(o => o.gid) == Set(1) and st.draining.map(o => o.gid) == Set() and Safety"
         );
         assert_eq!(
-            mapped.steps[2].expect,
+            mapped.steps[4].expect,
             "st.current.map(o => o.gid) == Set(2) and st.draining.map(o => o.gid) == Set(1) and Safety"
         );
     }
 
-    /// Contract: each gateway effect and each status difference maps to the spec action the
-    /// reference table names. Oracle: the action list per step. Tier 1.
-    /// `CONTRACT_SHAPE`: pure-function.
+    /// Contract: each gateway effect and each difference between consecutive published rows maps
+    /// to the spec action the effect-to-action table names (feature-delta § "Effect to action"):
+    /// a new staged id is `stage`, a staged id that becomes current is a true `probe_result`, a
+    /// draining id that leaves the next row is `retire`. Oracle: the action list per step.
+    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
-    fn gateway_effects_and_status_differences_map_to_the_reference_table_actions() {
+    fn gateway_effects_and_published_row_differences_map_to_the_effect_to_action_table() {
         let steps = [
-            gateway_step(vec![], None, &[]),
-            gateway_step(vec![GatewayEffect::RouteDeclared], None, &[]),
-            // a generation appears directly as Current in one status read: stage, then probe
-            gateway_step(vec![], Some(907), &[]),
-            gateway_step(vec![GatewayEffect::ConnectionOpened], Some(907), &[]),
-            // the next generation takes over; the old one drains
-            gateway_step(vec![], Some(911), &[907]),
+            gateway_step(vec![], status(None, None, &[])),
+            gateway_step(
+                vec![GatewayEffect::RouteDeclared, published(Some(907), None, &[])],
+                status(Some(907), None, &[]),
+            ),
+            gateway_step(vec![published(None, Some(907), &[])], status(None, Some(907), &[])),
+            gateway_step(vec![GatewayEffect::ConnectionOpened], status(None, Some(907), &[])),
+            gateway_step(
+                vec![published(Some(911), Some(907), &[])],
+                status(Some(911), Some(907), &[]),
+            ),
+            gateway_step(vec![published(None, Some(911), &[907])], status(None, Some(911), &[907])),
             gateway_step(
                 vec![GatewayEffect::ConnectionClosed { generation: 907 }],
-                Some(911),
-                &[907],
+                status(None, Some(911), &[907]),
             ),
-            // the draining generation disappears
-            gateway_step(vec![], Some(911), &[]),
-            gateway_step(vec![GatewayEffect::GatewayRestarted], Some(911), &[]),
-            gateway_step(vec![GatewayEffect::RouteWithdrawn], Some(911), &[]),
+            gateway_step(vec![published(None, Some(911), &[])], status(None, Some(911), &[])),
+            gateway_step(vec![GatewayEffect::GatewayRestarted], status(None, Some(911), &[])),
+            gateway_step(vec![GatewayEffect::RouteWithdrawn], status(None, Some(911), &[])),
         ];
 
         let actions = gateway_actions(&steps);
 
         assert_eq!(actions[0], Vec::<String>::new(), "the composed observation is state-only");
-        assert_eq!(actions[1], vec!["route_declare"]);
-        assert_eq!(actions[2], vec!["stage", "probe_result(1, true)"]);
+        assert_eq!(actions[1], vec!["route_declare", "stage"]);
+        assert_eq!(actions[2], vec!["probe_result(1, true)"]);
         assert_eq!(actions[3], vec!["open_connection"]);
-        assert_eq!(actions[4], vec!["stage", "probe_result(2, true)"]);
-        assert_eq!(actions[5], vec!["close_connection(1)"]);
-        assert_eq!(actions[6], vec!["retire(1)"]);
-        assert_eq!(actions[7], Vec::<String>::new(), "a restart is a state-only step");
-        assert_eq!(actions[8], vec!["route_withdraw"]);
+        assert_eq!(actions[4], vec!["stage"]);
+        assert_eq!(actions[5], vec!["probe_result(2, true)"]);
+        assert_eq!(actions[6], vec!["close_connection(1)"]);
+        assert_eq!(actions[7], vec!["retire(1)"]);
+        assert_eq!(actions[8], Vec::<String>::new(), "a restart is a state-only step");
+        assert_eq!(actions[9], vec!["route_withdraw"]);
     }
 
-    /// Contract: a released connect probe is the spec's successful `probe_result`. Oracle: the
-    /// action text. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    /// Contract: a staged id that clears without being promoted, with no Route withdrawn and no
+    /// restart since the stage, is the spec's failed `probe_result` (a rejected promotion lands
+    /// here too). The failure is read from the rows; no effect says it. Oracle: the action text.
+    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
-    fn a_released_probe_maps_to_a_true_probe_result() {
+    fn a_staged_generation_that_clears_without_promotion_is_a_failed_probe_result() {
         let actions = gateway_actions(&[
-            gateway_step(vec![], None, &[]),
-            gateway_step(vec![GatewayEffect::ProbeReleased { token: 1 }], None, &[]),
+            gateway_step(vec![], status(None, None, &[])),
+            gateway_step(
+                vec![GatewayEffect::RouteDeclared, published(Some(907), None, &[])],
+                status(Some(907), None, &[]),
+            ),
+            gateway_step(vec![published(None, None, &[])], status(None, None, &[])),
         ]);
 
-        assert_eq!(actions[1], vec!["probe_result(1, true)"]);
+        assert_eq!(actions[2], vec!["probe_result(1, false)"]);
     }
 
-    /// Contract: a failed connect probe is the spec's failed `probe_result`. Oracle: the action
-    /// text. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    /// Contract: a staged id that clears in the row that follows a withdrawn Route is part of
+    /// `route_withdraw` and has no result of its own. Oracle: the action text. Tier 1.
+    /// `CONTRACT_SHAPE`: pure-function.
     #[test]
     #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
-    fn a_failed_probe_maps_to_a_false_probe_result() {
+    fn a_staged_generation_cleared_by_a_withdrawn_route_has_no_probe_result() {
         let actions = gateway_actions(&[
-            gateway_step(vec![], None, &[]),
-            gateway_step(vec![GatewayEffect::ProbeFailed { token: 3 }], None, &[]),
+            gateway_step(vec![], status(None, None, &[])),
+            gateway_step(
+                vec![GatewayEffect::RouteDeclared, published(Some(907), None, &[])],
+                status(Some(907), None, &[]),
+            ),
+            gateway_step(
+                vec![GatewayEffect::RouteWithdrawn, published(None, None, &[])],
+                status(None, None, &[]),
+            ),
         ]);
 
-        assert_eq!(actions[1], vec!["probe_result(3, false)"]);
+        assert_eq!(actions[2], vec!["route_withdraw"]);
+    }
+
+    /// Contract: a staged id replaced by another staged id has no result (supersession): the
+    /// second row is a `stage` and nothing for the first id; the token numbering continues. Oracle:
+    /// the action text. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    #[should_panic(expected = "RED scaffold: map_gateway is not implemented")]
+    fn a_superseded_staged_generation_has_no_probe_result_and_the_numbering_continues() {
+        let actions = gateway_actions(&[
+            gateway_step(vec![], status(None, None, &[])),
+            gateway_step(
+                vec![GatewayEffect::RouteDeclared, published(Some(907), None, &[])],
+                status(Some(907), None, &[]),
+            ),
+            gateway_step(vec![published(Some(911), None, &[])], status(Some(911), None, &[])),
+            gateway_step(vec![published(None, Some(911), &[])], status(None, Some(911), &[])),
+        ]);
+
+        assert_eq!(actions[2], vec!["stage"], "no result for the superseded generation");
+        assert_eq!(actions[3], vec!["probe_result(2, true)"]);
+    }
+
+    /// Contract: a start that returned a boot-deadline failure is one `BootDeadline` action and
+    /// draws on no fault budget: it takes the VMM down itself, so no `VmmKilled` accompanies it.
+    /// Oracle: the action text and the fault count. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    #[should_panic(expected = "RED scaffold: map_volume is not implemented")]
+    fn a_boot_deadline_start_is_one_action_and_draws_no_fault_budget() {
+        let mapped = map_volume(&[
+            declared(),
+            step(vec![VolumeEffect::LaunchBegun { alloc: 1 }], ClaimRead::Held),
+            step(vec![VolumeEffect::VmmCreateAccepted { alloc: 1 }], ClaimRead::Held),
+            step(
+                vec![VolumeEffect::StartReturned {
+                    alloc: 1,
+                    outcome: StartOutcome::BootDeadlineExceeded,
+                }],
+                ClaimRead::Held,
+            ),
+        ])
+        .expect("a boot-deadline start is on-spec");
+
+        assert_eq!(mapped.steps[3].actions, vec!["BootDeadline(1)"]);
+        assert_eq!(mapped.faults, 0, "BootDeadline is not one of the five fault-budget actions");
     }
 }

@@ -493,6 +493,101 @@ fn arm_create_failure<R: MixedRows>(
     true
 }
 
+/// How long after a drain a launch that waited on the claim is Running: the claim poll (250 ms,
+/// less than an owner tick) wakes it at the clock step that follows, it creates its VMM, and the
+/// guest is ready at the next owner tick. Two owner ticks cover both.
+const CLAIM_RESUME_MS: u64 = 2 * OWNER_TICK.as_secs() * 1_000;
+
+/// What the planner knows of the node while it places rows: whether a launch is pending or its VMM
+/// is alive (`occupied`), and whether a dead VMM's claim lingers undrained. The model errs toward
+/// occupied: a launch it cannot prove finished stays pending, so a later launch is planned as an
+/// attack (off-spec, dropped from validation) and never as a start the spec's `WlStart` guard
+/// forbids.
+#[derive(Default)]
+struct PlannedNode {
+    /// A VMM is alive (a launch that found the claim free finished and booted).
+    vmm: bool,
+    /// A launch is pending on a claim a dead VMM holds. A drain row ends the wait (the launch then
+    /// boots, see `ready_at_ms`); the claim bound would end it too, which the planner does not
+    /// count on, so until a drain, a control-plane restart or a node reboot the launch stays
+    /// pending.
+    waiting: bool,
+    /// When a launch a drain released is Running: a kill lands on a VMM that is still booting
+    /// (the start fails with an exit the spec has no action for) or before it exists (no VMM to
+    /// kill, the launch boots after). Zero when no launch is booting.
+    ready_at_ms: u64,
+    /// A killed or reclaimed VMM's claim lingers until a drain.
+    claim_held: bool,
+}
+
+impl PlannedNode {
+    const fn occupied(&self) -> bool {
+        self.vmm || self.waiting
+    }
+
+    /// Place a launch; true when it is an attack (an earlier launch is pending or its VMM alive).
+    const fn launch(&mut self) -> bool {
+        if self.occupied() {
+            return true;
+        }
+        if self.claim_held {
+            self.waiting = true;
+        } else {
+            self.vmm = true;
+        }
+        false
+    }
+
+    /// `fault-vmm-kill` ends a live VMM and leaves its claim; with none alive it does nothing.
+    /// Returns the row's offset, moved to when the VMM it ends is Running.
+    fn kill(&mut self, at_ms: u64) -> u64 {
+        if !self.vmm {
+            return at_ms;
+        }
+        self.vmm = false;
+        self.claim_held = true;
+        at_ms.max(self.ready_at_ms)
+    }
+
+    /// `fault-volume-backing-drain` frees the claim unless a VMM is alive (the world skips it). A
+    /// launch waiting on that claim polls it within a poll interval, creates its VMM, and the
+    /// guest is ready at the next owner tick after.
+    const fn drain(&mut self, at_ms: u64) {
+        if self.vmm {
+            return;
+        }
+        self.claim_held = false;
+        if self.waiting {
+            self.waiting = false;
+            self.vmm = true;
+            self.ready_at_ms = at_ms + CLAIM_RESUME_MS;
+        }
+    }
+
+    /// `fault-volume-backing-node-reboot` ends every VMM and launch and releases every claim.
+    fn reboot(&mut self) {
+        *self = Self::default();
+    }
+
+    /// `restart-control-plane` ends every in-flight launch; a surviving VMM is reclaimed, which
+    /// leaves its claim.
+    const fn restart(&mut self) {
+        self.claim_held |= self.occupied();
+        self.vmm = false;
+        self.waiting = false;
+    }
+
+    /// A launch that ends before its VMM exists (a failing command, or a control-plane restart
+    /// while its `ensure` is parked) leaves nothing pending, unless it was an attack beside an
+    /// earlier launch that is still there.
+    const fn ended_before_vmm(&mut self, attack: bool) {
+        if !attack {
+            self.vmm = false;
+            self.waiting = false;
+        }
+    }
+}
+
 /// Plan the single-writer or data-survives scenario: a pure function of the seed (ADR-0392).
 /// Offsets and the runtime seed come from `schedule`; the op mix and slots from `workload`; the
 /// classes, the number of fault units per class and their kinds from `faults`.
@@ -537,51 +632,54 @@ fn plan_mixed<R: MixedRows>(seed: RootSeed, kind: Kind) -> VolumePlan<R> {
 
     let mut rows = Vec::new();
     let mut at_ms = 0_u64;
-    let mut occupied = false;
+    let mut node = PlannedNode::default();
     for step in steps {
         at_ms += if workload.gen_range(0..16_u8) < 3 {
             schedule.gen_range(PASS_MS)
         } else {
             schedule.gen_range(SHORT_GAP_MS)
         };
-        let launch = |occupied: &mut bool| std::mem::replace(occupied, true);
         match step {
             Step::Launch => {
-                let attack = launch(&mut occupied);
+                let attack = node.launch();
                 rows.push(R::launch(at_ms, attack));
             }
             Step::Kill => {
-                occupied = false;
+                at_ms = node.kill(at_ms);
                 rows.push(R::kill(at_ms, workload.gen_range(KILL_SLOTS)));
             }
-            Step::Drain => rows.push(R::drain(at_ms)),
+            Step::Drain => {
+                node.drain(at_ms);
+                rows.push(R::drain(at_ms));
+            }
             Step::Reboot => {
-                occupied = false;
+                node.reboot();
                 rows.push(R::reboot(at_ms));
             }
             Step::Restart => {
-                occupied = false;
+                node.restart();
                 rows.push(R::restart(at_ms));
             }
             Step::CrashMidEnsure => {
                 rows.push(R::pause_ensure(at_ms));
-                let attack = launch(&mut occupied);
+                let attack = node.launch();
                 let mut next = at_ms + schedule.gen_range(GROUP_GAP_MS);
                 rows.push(R::launch(next, attack));
                 next += schedule.gen_range(GROUP_GAP_MS);
                 rows.push(R::restart(next));
-                occupied = false;
+                node.ended_before_vmm(attack);
+                node.restart();
                 next += schedule.gen_range(GROUP_GAP_MS);
                 rows.push(R::resume_ensure(next));
                 at_ms = next;
             }
             Step::CommandFailure => {
                 rows.push(R::fail_next_command(at_ms));
-                let attack = launch(&mut occupied);
+                let attack = node.launch();
                 let next = at_ms + schedule.gen_range(GROUP_GAP_MS);
                 rows.push(R::launch(next, attack));
                 // The failed command leaves no VMM and no allocation in flight.
-                occupied = false;
+                node.ended_before_vmm(attack);
                 at_ms = next;
             }
         }
@@ -591,7 +689,7 @@ fn plan_mixed<R: MixedRows>(seed: RootSeed, kind: Kind) -> VolumePlan<R> {
             // Every plain launch already has its failure: the unplaced row is one more launch,
             // so the plan keeps the row budget it drew.
             at_ms += schedule.gen_range(SHORT_GAP_MS);
-            let attack = std::mem::replace(&mut occupied, true);
+            let attack = node.launch();
             rows.push(R::launch(at_ms, attack));
         }
     }
@@ -769,11 +867,12 @@ impl EffectLog {
             Outcome::HeldVolume => StartOutcome::HeldVolume,
             Outcome::VolumeUnavailable => StartOutcome::VolumeUnavailable,
             Outcome::CommandFailed => StartOutcome::CommandFailed,
+            Outcome::BootDeadlineExceeded => StartOutcome::BootDeadlineExceeded,
             // The refusal is already recorded as `VmmCreateRefused` at the `Vmm` double, which is
             // the spec's `VmmSpawnFail` and ends the launch: the return carries no outcome of its own.
             Outcome::CreateFailed => return,
-            // No pinned effect maps this outcome to a spec action (a boot deadline or any other
-            // failure): the trace leaves validation.
+            // No pinned effect maps this outcome to a spec action (any other failure): the trace
+            // leaves validation.
             Outcome::Other => {
                 self.unmapped = true;
                 return;
@@ -962,6 +1061,8 @@ enum Outcome {
     HeldVolume,
     VolumeUnavailable,
     CommandFailed,
+    /// The guest sent no READY within the boot deadline.
+    BootDeadlineExceeded,
     /// The VMM refused the create (a failure of its own, not a held claim).
     CreateFailed,
     Other,
@@ -974,6 +1075,7 @@ impl Outcome {
             Self::HeldVolume => "held-volume",
             Self::VolumeUnavailable => "volume-unavailable",
             Self::CommandFailed => "command-failed",
+            Self::BootDeadlineExceeded => "boot-deadline-exceeded",
             Self::CreateFailed => "create-failed",
             Self::Other => "other",
         }
@@ -988,6 +1090,9 @@ impl Outcome {
                     VolumeUnavailableCause::PoolCommandFailed { .. } => Self::CommandFailed,
                     _ => Self::VolumeUnavailable,
                 },
+                DriverStartClass::Vm(VmStartFailure::BootDeadlineExceeded { .. }) => {
+                    Self::BootDeadlineExceeded
+                }
                 _ => Self::Other,
             },
             Err(_) => Self::Other,
@@ -1343,10 +1448,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
     /// ended (its claim lingers until a drain, as a killed VMM's does).
     fn reclaim_orphans(&mut self) {
         for pid in self.vmm.live_pids() {
-            let Some(index) = self.alloc_of(pid) else {
-                self.log.lock().unmapped = true;
-                continue;
-            };
+            let index = self.alloc_of(pid);
             self.vmm.exit_process(pid, Some(9), None);
             self.dead_claim = true;
             self.log
@@ -1561,13 +1663,14 @@ impl<R: VolumeRows> VolumeWorld<R> {
         })
     }
 
-    /// The allocation ordinal whose VMM is process `pid`.
-    fn alloc_of(&self, pid: u32) -> Option<u32> {
-        self.vmm
-            .vsock_device_holders()
-            .into_iter()
-            .find(|(_, holder)| *holder == pid)
-            .map(|(cid, _)| alloc_ordinal(cid))
+    /// The allocation ordinal whose VMM is the live process `pid`. Every VMM this world creates
+    /// holds its CID's vsock device from `Vmm::create` until it exits, and the world creates no
+    /// bare process, so a live process always holds one.
+    fn alloc_of(&self, pid: u32) -> u32 {
+        self.vmm.vsock_device_holders().into_iter().find(|(_, holder)| *holder == pid).map_or_else(
+            || unreachable!("live VMM process {pid} holds no vsock device"),
+            |(cid, _)| alloc_ordinal(cid),
+        )
     }
 
     fn kill_all(&self) {
@@ -1601,18 +1704,13 @@ impl<R: VolumeRows> VolumeWorld<R> {
         match victim {
             Some(pid) => {
                 let index = self.alloc_of(pid);
-                let alloc = index.map_or_else(|| "-".to_owned(), |a| a.to_string());
                 self.vmm.exit_process(pid, Some(9), None);
                 self.dead_claim = true;
-                match index {
-                    Some(index) => self
-                        .log
-                        .lock()
-                        .effects
-                        .push(VolumeEffect::VmmKilled { alloc: spec_ordinal(index) }),
-                    None => self.log.lock().unmapped = true,
-                }
-                trace.scenario("vmm-killed", format!("alloc={alloc}"));
+                self.log
+                    .lock()
+                    .effects
+                    .push(VolumeEffect::VmmKilled { alloc: spec_ordinal(index) });
+                trace.scenario("vmm-killed", format!("alloc={index}"));
             }
             None => trace.scenario("vmm-kill-skipped", "no live VMM"),
         }
