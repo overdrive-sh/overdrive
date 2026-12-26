@@ -317,14 +317,39 @@ fn after_an_instance_restart_old_identities_and_receipts_are_gone_until_reprogra
     rt.block_on(rig.dataplane.update_service(frontend(1), Vec::new())).expect("emptied");
 }
 
+/// The `BackendId` a registered socket's receipt names right now, if any.
+fn selected_id_now(rig: &HostRig) -> Option<overdrive_core::id::BackendId> {
+    let rt = runtime();
+    let (socket, intent) =
+        rig.dataplane.open_upstream(service_key(1)).expect("open_upstream").into_parts();
+    drop(rt.block_on(dial(socket, frontend_target(1), Duration::from_millis(200))));
+    let selected = match rig.dataplane.take_receipt(&intent) {
+        Ok(GatewaySelectionReceipt::Selected { backend_id, .. }) => Some(backend_id),
+        Ok(GatewaySelectionReceipt::NoBackend { .. }) | Err(_) => None,
+    };
+    rig.dataplane.cleanup(&intent).expect("cleanup");
+    selected
+}
+
 /// S-PIG-72. Updates racing `selected_backend_identity` never return a missing
-/// identity for an id a `Selected` receipt named: 2 000 rounds, each racing one
-/// production `update_service` of a fresh backend against registered dials whose
-/// `Selected` ids are read by four concurrent readers. The test is bounded by its
-/// rounds, not by wall-clock time: a round's cost depends on the host, and a
-/// time bound would turn a slower host into a failed correctness test. A hang
+/// identity for an id a committed generation names: 2 000 rounds, each racing one
+/// production `update_service` that replaces the Service's backend with a fresh
+/// one against registered dials whose `Selected` ids are read by four concurrent
+/// readers. The update retires the id of the generation it replaces (ADR-0421),
+/// so a read of that departed id may be `BackendIdentityMissing`; nothing else
+/// may: a miss on the new generation's id (a `Reserved`-window or pre-publication
+/// read, ADR-0233), on any other id, or on the departed id before the update has
+/// started is a violation. The departed id is established from the round's own
+/// ordering, never from the error (a missing association and a `Reserved` id
+/// return the same variant): the main thread reads the id the Service selects
+/// before the round's update starts, and the update thread raises `started`
+/// before it calls `update_service`; a read that returned a miss after `started`
+/// was raised can only have run after the retirement commit. The test is bounded
+/// by its rounds, not by wall-clock time: a round's cost depends on the host, and
+/// a time bound would turn a slower host into a failed correctness test. A hang
 /// is caught by the runner's slow-test termination. The seed of the
-/// interleaving jitter, the rounds run and the elapsed time are printed.
+/// interleaving jitter, the rounds run, the retired-id misses and the elapsed
+/// time are printed.
 ///
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "mtls-relay")]
@@ -334,9 +359,10 @@ fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_
     const SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 
     let rig = HostRig::new("h72");
-    let started = Instant::now();
+    let started_at = Instant::now();
     let selected_seen = AtomicU32::new(0);
     let violations = AtomicU32::new(0);
+    let retired_misses = AtomicU32::new(0);
     let mut jitter = SEED;
     let mut rounds_run: u16 = 0;
     eprintln!("S-PIG-72 seed={SEED:#x} rounds={ROUNDS}");
@@ -345,12 +371,17 @@ fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_
         jitter =
             jitter.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let spin = (jitter >> 60) as u32;
+        // The id this round's update retires: the one the Service selects before
+        // the update starts (no generation exists in round 1).
+        let departing = if round > 1 { selected_id_now(&rig) } else { None };
+        let started = AtomicBool::new(false);
         let done = AtomicBool::new(false);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 for _ in 0..spin {
                     std::thread::yield_now();
                 }
+                started.store(true, Ordering::Release);
                 runtime()
                     .block_on(
                         rig.dataplane.update_service(frontend(1), vec![backend(round, 1, true)]),
@@ -374,7 +405,15 @@ fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_
                         for _ in 0..4 {
                             readers.spawn(|| {
                                 if rig.dataplane.selected_backend_identity(backend_id).is_err() {
-                                    violations.fetch_add(1, Ordering::Relaxed);
+                                    // Sampled after the read returned: a miss can only
+                                    // follow the retirement commit, which follows `started`.
+                                    if departing == Some(backend_id)
+                                        && started.load(Ordering::Acquire)
+                                    {
+                                        retired_misses.fetch_add(1, Ordering::Relaxed);
+                                    } else {
+                                        violations.fetch_add(1, Ordering::Relaxed);
+                                    }
                                 }
                             });
                         }
@@ -387,9 +426,10 @@ fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_
     }
 
     eprintln!(
-        "S-PIG-72 rounds_run={rounds_run} selected={} elapsed={:?}",
+        "S-PIG-72 rounds_run={rounds_run} selected={} retired_misses={} elapsed={:?}",
         selected_seen.load(Ordering::Relaxed),
-        started.elapsed(),
+        retired_misses.load(Ordering::Relaxed),
+        started_at.elapsed(),
     );
     assert_eq!(rounds_run, ROUNDS, "every round ran");
     assert!(
@@ -399,7 +439,7 @@ fn updates_racing_identity_reads_never_return_a_missing_identity_for_a_selected_
     assert_eq!(
         violations.load(Ordering::Relaxed),
         0,
-        "a Selected id's identity read returned a missing identity",
+        "a Selected id's identity read returned a missing identity for an id a committed generation names",
     );
 
     runtime().block_on(rig.dataplane.update_service(frontend(1), Vec::new())).expect("emptied");

@@ -54,11 +54,16 @@
 //! `take` handler (R-33): the receipt `take_receipt(&intent)` returns must
 //! equal the cookie's `live_receipts()` entry read immediately before the call
 //! (`ReceiptMatchesIntent`), and be bound to the registered `ServiceKey`. The
-//! spec has no `idres` variable: `read_identity` is a step whose handler only
-//! calls `selected_backend_identity` for the cookie's Selected backend and
-//! asserts nothing about the identity it returns (an owner error other than
-//! `BackendIdentityMissing` fails the step); what the State comparison checks after the
-//! step is the projected `ident` and the per-cookie `receipts`.
+//! spec has no `idres` variable: `read_identity` is a step whose handler calls
+//! `selected_backend_identity` for the cookie's Selected backend and requires
+//! `Ok` (ADR-0421): the model enables the step only while the id's association
+//! exists, so an owner that answers `BackendIdentityMissing`, or any other error,
+//! fails the step. A read of a retired id is not a step: it is the port's
+//! `BackendIdentityMissing`, which the spec asserts with `.fail()` (named run
+//! `departure_retires_the_association`) and the driver observes through the
+//! projection, where a retired id is absent from `ident`. What the State
+//! comparison checks after the step is the projected `ident` and the per-cookie
+//! `receipts`.
 //!
 //! Step decoding (D-UP-1): `Config::nondet =
 //! &["receipt_conf::selection_receipt::conf_step"]`; the state projection
@@ -426,14 +431,14 @@ impl ReceiptConfDriver {
             .get(&cookie)
             .and_then(|held| held.selected)
             .ok_or_else(|| anyhow!("cookie {cookie} has no Selected receipt to resolve"))?;
-        // R-33: asserts nothing about the identity returned; only an owner error
-        // other than `BackendIdentityMissing` fails the step. A Selected id read before the
-        // publish guard is released would wait there (Tier 3 covers that window);
-        // the compared values are the projected `ident` and `receipts`.
-        match self.dataplane.selected_backend_identity(backend) {
-            Ok(_) | Err(GatewayConnectDataplaneError::BackendIdentityMissing { .. }) => Ok(()),
-            Err(other) => bail!("selected_backend_identity({backend}) failed: {other}"),
-        }
+        // The model enables this step only while the id's association exists
+        // (ADR-0421), so the owner must resolve it: any error, `BackendIdentityMissing`
+        // included, fails the step. The identity itself is compared through the
+        // projected `ident`.
+        self.dataplane
+            .selected_backend_identity(backend)
+            .map(|_| ())
+            .map_err(|error| anyhow!("selected_backend_identity({backend}) must resolve: {error}"))
     }
 
     fn cleanup(&mut self, cookie: i64) -> Result {
@@ -639,7 +644,13 @@ fn selection_receipt_commit_then_select() -> impl Driver {
 
 /// A replacement allocation of the same workload at the same endpoint is a
 /// byte-identical `Backend`: the memo hits, the `BackendId` is reused and the
-/// association is unchanged; an empty update then releases the memo.
+/// association is unchanged; an empty update then releases the memo and retires
+/// the association with the id (ADR-0421).
+///
+/// Pending until the association retires at the commit: the spec's `ident` is
+/// empty after the withdraw, the owner's still holds the departed id's workload,
+/// so the per-step state comparison diverges (quint-connect reports the
+/// divergence as `State invariant failed`).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_test(
     spec = "../../specs/quint/public-ingress-gateway/selection_receipt.qnt",
@@ -648,6 +659,7 @@ fn selection_receipt_commit_then_select() -> impl Driver {
     max_samples = 1
 )]
 #[overdrive_test(guest = "cgroup-default", profile = "quint")]
+#[should_panic(expected = "State invariant failed")]
 fn selection_receipt_replacement_reuses_backend_id() -> impl Driver {
     ReceiptConfDriver::new()
 }
@@ -683,6 +695,30 @@ fn selection_receipt_different_workload_takeover() -> impl Driver {
     ReceiptConfDriver::new()
 }
 
+/// The departure of the only backend retires the association with the id, in the
+/// commit that releases its allocator memo (ADR-0421): after the withdraw no id
+/// is bound, and the endpoint programmed again is a fresh id with a fresh
+/// association while the departed id stays unbound. The spec's final read of the
+/// departed id is the port's `BackendIdentityMissing` (`.fail()`, no model step);
+/// the driver observes it as the departed id's absence from the projected `ident`.
+///
+/// Pending until the association retires at the commit: today the owner still
+/// binds the departed id, so the state comparison after the withdraw diverges
+/// from the spec's empty `ident` (quint-connect reports `State invariant
+/// failed`).
+/// CONTRACT_SHAPE: bounded-change.
+#[quint_test(
+    spec = "../../specs/quint/public-ingress-gateway/selection_receipt.qnt",
+    main = "receipt_conf",
+    test = "departure_retires_the_association",
+    max_samples = 1
+)]
+#[overdrive_test(guest = "cgroup-default", profile = "quint")]
+#[should_panic(expected = "State invariant failed")]
+fn selection_receipt_departure_retires_the_association() -> impl Driver {
+    ReceiptConfDriver::new()
+}
+
 /// An endpoint already held by another Service is rejected before any
 /// mutation; both Services keep their own backend.
 /// CONTRACT_SHAPE: bounded-change.
@@ -714,6 +750,11 @@ fn selection_receipt_restart_destroys_receipts() -> impl Driver {
 /// Randomized traces of the conformance main, from a pinned seed and sample
 /// count so the outcome is the same on every run (the seed is also printed on
 /// failure).
+///
+/// Pending until the association retires at the commit (ADR-0421): the traces
+/// draw departures, after which the spec's `ident` has lost the departed id and
+/// the owner's has not, so the per-step state comparison diverges (quint-connect
+/// reports the divergence as `State invariant failed`).
 /// CONTRACT_SHAPE: bounded-change.
 #[quint_run(
     spec = "../../specs/quint/public-ingress-gateway/selection_receipt.qnt",
@@ -722,6 +763,7 @@ fn selection_receipt_restart_destroys_receipts() -> impl Driver {
     seed = "1"
 )]
 #[overdrive_test(guest = "cgroup-default", profile = "quint")]
+#[should_panic(expected = "State invariant failed")]
 fn selection_receipt_receipt_conf_randomized_traces() -> impl Driver {
     ReceiptConfDriver::new()
 }

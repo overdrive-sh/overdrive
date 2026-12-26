@@ -15,6 +15,11 @@
 //! The lane runs as root through `cargo xtask metal run --` (bpffs, cgroup v2, a
 //! veth pair for the loader's XDP attach).
 //!
+//! The decorator also fails chosen `remove` calls by id, which is the post-commit
+//! sweep's removal of a departed id's `BACKEND_MAP` entry: the stimulus of the
+//! association-retirement scenario (ADR-0421, B10), which proves that retirement
+//! does not depend on the best-effort sweep.
+//!
 //! The decorator is test support. It lives only in this
 //! `#[cfg(all(test, feature = "integration-tests"))]` module; nothing in
 //! production reads the arming state.
@@ -38,6 +43,7 @@ use overdrive_core::id::{BackendId, ServiceVip, SpiffeId};
 use overdrive_core::traits::dataplane::{
     Backend, Dataplane, DataplaneError, ServiceApplyRollbackFailure, ServiceApplyStage,
 };
+use overdrive_gateway::ports::{GatewayConnectDataplane, GatewayConnectDataplaneError};
 use overdrive_netlink::{Client, NetlinkError, block_on_host_netlink};
 use parking_lot::Mutex;
 
@@ -47,7 +53,7 @@ use crate::gateway_connect::BackendIdentityState;
 use crate::maps::wire::ServiceKey;
 use crate::maps::{BackendEntryPod, BackendKeyPod};
 
-use overdrive_testing::placement;
+use overdrive_testing::{overdrive_test, placement};
 
 placement!(host_pure);
 
@@ -65,6 +71,13 @@ struct InsertAttempt {
     failed: bool,
 }
 
+/// One `remove` seen while a removal fault was armed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RemoveAttempt {
+    id: u32,
+    failed: bool,
+}
+
 /// Test-side arming state. Nothing in production reads it.
 #[derive(Default)]
 struct FaultPlan {
@@ -73,6 +86,10 @@ struct FaultPlan {
     fail_inserts: BTreeSet<u32>,
     inserts_seen: u32,
     attempts: Vec<InsertAttempt>,
+    /// Ids whose `remove` fails while the set is non-empty.
+    fail_remove_ids: BTreeSet<u32>,
+    /// Every `remove` seen while `fail_remove_ids` was non-empty.
+    remove_attempts: Vec<RemoveAttempt>,
 }
 
 /// The test's handle on the decorator it installed.
@@ -93,9 +110,32 @@ impl Faults {
         self.0.lock().armed = false;
     }
 
+    /// Fail every `remove` of the ids in `ids` until [`Self::disarm_removes`].
+    fn arm_removes(&self, ids: &[u32]) {
+        let mut plan = self.0.lock();
+        plan.fail_remove_ids = ids.iter().copied().collect();
+        plan.remove_attempts.clear();
+    }
+
+    fn disarm_removes(&self) {
+        self.0.lock().fail_remove_ids.clear();
+    }
+
+    fn remove_attempts(&self) -> Vec<RemoveAttempt> {
+        self.0.lock().remove_attempts.clone()
+    }
+
     fn insert_attempts(&self) -> Vec<InsertAttempt> {
         self.0.lock().attempts.clone()
     }
+}
+
+/// The failure a faulted `remove` returns: the shape of a rejected `bpf(2)` delete.
+fn injected_remove_failure() -> MapError {
+    MapError::SyscallError(aya::sys::SyscallError {
+        call: "bpf_map_delete_elem",
+        io_error: std::io::Error::from_raw_os_error(libc::EIO),
+    })
 }
 
 /// The failure the decorator injects: the shape of a rejected `bpf(2)` update.
@@ -134,7 +174,17 @@ impl BackendMapOps for FailingBackendMap {
     }
 
     fn remove(&mut self, id: u32) -> Result<(), MapError> {
-        self.inner.remove(id)
+        let fail = {
+            let mut plan = self.plan.lock();
+            if plan.fail_remove_ids.is_empty() {
+                false
+            } else {
+                let failed = plan.fail_remove_ids.contains(&id);
+                plan.remove_attempts.push(RemoveAttempt { id, failed });
+                failed
+            }
+        };
+        if fail { Err(injected_remove_failure()) } else { self.inner.remove(id) }
     }
 
     fn keys(&self) -> Box<dyn Iterator<Item = Result<u32, MapError>> + '_> {
@@ -497,4 +547,137 @@ fn a_failed_in_place_backend_restore_during_rollback_is_returned_as_service_appl
     assert_eq!(memo_id(&recovered, A), Some(a_id));
     assert_eq!(memo_id(&recovered, X), Some(x_id));
     assert!(recovered.identities[&new_b].is_some() && recovered.identities[&new_c].is_some());
+}
+
+// ---------------------------------------------------------------------
+// ADR-0421, B10: retirement does not depend on the post-commit sweep.
+// ---------------------------------------------------------------------
+
+/// What a read of the raw id `id` returns through the gateway port.
+fn read_identity(
+    dataplane: &EbpfDataplane,
+    id: u32,
+) -> Result<SpiffeId, GatewayConnectDataplaneError> {
+    dataplane.selected_backend_identity(BackendId::new(id).expect("BackendId"))
+}
+
+/// A backend at endpoint `octet` presenting the workload `name`.
+fn backend_of(octet: u8, name: &str) -> Backend {
+    Backend {
+        workload_identity: SpiffeId::new(&format!("spiffe://overdrive.local/workload/{name}"))
+            .expect("workload SpiffeId"),
+        addr: SocketAddr::V4(endpoint(octet)),
+        weight: 1,
+        healthy: true,
+    }
+}
+
+/// B10. The post-commit `BACKEND_MAP` removal of a departed id fails; the update
+/// still commits, the departed id reads `BackendIdentityMissing`, its allocator
+/// memo is released, the orphan map entry stays until a later update's scan, and
+/// the endpoint programmed again is given a never-issued id that reads its own
+/// workload.
+///
+/// Generation 1 programs A and X. Generation 2 names X only: A's id departs, and
+/// the sweep's removal of it is faulted. Generation 3 (the fault disarmed)
+/// programs A again for another workload.
+///
+/// CONTRACT_SHAPE: bounded-change (declared mutation set = the association and
+/// memo of A's departed id; the orphan `BACKEND_MAP` entry of A's departed id
+/// stays until generation 3).
+#[overdrive_test(guest = "mtls-relay")]
+#[test]
+#[should_panic(
+    expected = "a departed id reads BackendIdentityMissing although its map sweep was deferred"
+)]
+fn a_departed_id_is_retired_although_its_map_removal_failed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("current-thread runtime");
+    let pins = PinDir::create();
+    let veth = Veth::create();
+    let mut dataplane = EbpfDataplane::new_with_pin_dir(
+        &veth.host,
+        &veth.peer,
+        &pins.0,
+        std::path::Path::new("/sys/fs/cgroup"),
+    )
+    .expect("EbpfDataplane::new_with_pin_dir with the cgroup attach");
+    let faults = install_faults(&mut dataplane);
+    let workload = |name: &str| {
+        SpiffeId::new(&format!("spiffe://overdrive.local/workload/{name}"))
+            .expect("workload SpiffeId")
+    };
+
+    runtime
+        .block_on(
+            dataplane
+                .update_service(frontend(), vec![backend_of(A, "first"), backend_of(X, "stays")]),
+        )
+        .expect("generation 1 is accepted");
+    let gen1 = observe(&dataplane);
+    let a_id = memo_id(&gen1, A).expect("A holds an id after generation 1");
+    let x_id = memo_id(&gen1, X).expect("X holds an id after generation 1");
+    assert_eq!(read_identity(&dataplane, a_id), Ok(workload("first")));
+
+    // Fault stimulus: every removal of A's departed id fails, armed immediately
+    // before the update that departs it.
+    faults.arm_removes(&[a_id]);
+    runtime
+        .block_on(dataplane.update_service(frontend(), vec![backend_of(X, "stays")]))
+        .expect("a committed update never fails on its deferred sweep");
+    let gen2 = observe(&dataplane);
+    assert_eq!(
+        faults.remove_attempts(),
+        vec![RemoveAttempt { id: a_id, failed: true }],
+        "the sweep tried to remove the departed id's map entry and the fault failed it",
+    );
+
+    // The orphan entry is the existing cleanup-debt exposure and stays.
+    assert!(
+        gen2.backend_map.contains_key(&a_id),
+        "the orphan BACKEND_MAP entry of the departed id stays until a later update's scan",
+    );
+    // Retirement is independent of the sweep.
+    assert_eq!(
+        read_identity(&dataplane, a_id),
+        Err(GatewayConnectDataplaneError::BackendIdentityMissing {
+            backend_id: BackendId::new(a_id).expect("BackendId")
+        }),
+        "a departed id reads BackendIdentityMissing although its map sweep was deferred",
+    );
+    assert!(!gen2.identities.contains_key(&a_id), "the departed id keeps no association");
+    assert_eq!(memo_id(&gen2, A), None, "the departed id's allocator memo is released");
+    assert_eq!(
+        gen2.identities.get(&x_id),
+        gen1.identities.get(&x_id),
+        "X's association is untouched"
+    );
+    assert_eq!(memo_id(&gen2, X), Some(x_id), "X keeps its id");
+
+    // Generation 3, fault disarmed: A's endpoint is programmed again for another
+    // workload and is given a never-issued id; the later scan removes the orphan.
+    faults.disarm_removes();
+    runtime
+        .block_on(
+            dataplane
+                .update_service(frontend(), vec![backend_of(A, "second"), backend_of(X, "stays")]),
+        )
+        .expect("generation 3 is accepted");
+    let gen3 = observe(&dataplane);
+    let new_a = memo_id(&gen3, A).expect("A holds an id after generation 3");
+    assert!(new_a > a_id.max(x_id), "the endpoint programmed again gets a never-issued id");
+    assert_eq!(read_identity(&dataplane, new_a), Ok(workload("second")));
+    assert!(
+        matches!(
+            read_identity(&dataplane, a_id),
+            Err(GatewayConnectDataplaneError::BackendIdentityMissing { .. })
+        ),
+        "the retired id stays missing after its endpoint is programmed again",
+    );
+    assert!(
+        !gen3.backend_map.contains_key(&a_id),
+        "a later update's scan removes the orphan BACKEND_MAP entry",
+    );
 }

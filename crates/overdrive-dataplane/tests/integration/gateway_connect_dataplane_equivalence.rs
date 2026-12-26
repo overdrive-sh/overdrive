@@ -4,8 +4,8 @@
 //! `update_service`) and `SimGatewayConnectDataplane` over a shared
 //! `SimDataplane` are driven through the same ports with the same call sequence
 //! and must agree on every observable: the receipt kind, the applied identity of
-//! the selected id, historical identities after the Service empties, residue counts, and the instance
-//! restart. Only the observable is compared, never the numeric `BackendId`
+//! the selected id, residue counts, and the instance restart. The retirement of an
+//! id's association with the id (ADR-0421) is the second half of this file. Only the observable is compared, never the numeric `BackendId`
 //! (the Sim's numbering is its own): selection is observed as the allocation the
 //! selected id denotes, with exactness only for singleton generations and
 //! membership for a generation of two backends (the real Maglev choice is
@@ -223,17 +223,13 @@ fn script(owner: &mut dyn Owner, rt: &tokio::runtime::Runtime) -> Vec<String> {
     assert!(member, "the selection belongs to the committed generation, got {observed:?}");
     note("pair", format!("member={member} counts={:?}", counts(owner)));
 
-    // 5. The Service empties: NoBackend again; the id a previous receipt named
-    //    still resolves (historical identities are retained for old receipts).
+    // 5. The Service empties: NoBackend again. (What an id a previous receipt named
+    //    reads after the Service empties is the retirement contract, ADR-0421: it
+    //    is asserted by the retirement tests below.)
     owner.update(frontend(1), Vec::new()).expect("emptied");
     let (observed, _) = select_once(rt, owner, 1);
     assert_eq!(observed, Observed::NoBackend, "an emptied key is NoBackend");
-    assert_eq!(
-        owner.gateway().selected_backend_identity(first_id),
-        Ok(alloc(1)),
-        "an old receipt's identity stays readable after the Service empties",
-    );
-    note("emptied", format!("{observed:?} historical=ok counts={:?}", counts(owner)));
+    note("emptied", format!("{observed:?} counts={:?}", counts(owner)));
 
     // 6. Restart: nothing survives, and the key is unprogrammed until re-hydrated.
     owner.restart();
@@ -244,7 +240,7 @@ fn script(owner: &mut dyn Owner, rt: &tokio::runtime::Runtime) -> Vec<String> {
     );
     let (observed, _) = select_once(rt, owner, 1);
     assert_eq!(observed, Observed::NoBackend, "the restarted instance holds no Service");
-    note("restarted", format!("{observed:?} historical=missing counts={:?}", counts(owner)));
+    note("restarted", format!("{observed:?} first_id=missing counts={:?}", counts(owner)));
 
     assert_eq!(counts(owner), (0, 0), "no intent and no receipt remain");
     trace
@@ -540,4 +536,232 @@ fn host_and_sim_refuse_one_call_that_names_an_endpoint_twice() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
 
     assert_eq!(duplicate_endpoint_script(&host, &rt), duplicate_endpoint_script(&sim, &rt));
+}
+
+// ---------------------------------------------------------------------------
+// gateway-upstream-identity-pinning (ADR-0421, C-6): an id's identity
+// association retires with the id, in the commit that removes the id from every
+// committed generation. Host and Sim through the same ports.
+// ---------------------------------------------------------------------------
+
+use overdrive_core::id::BackendId;
+
+/// What a read of `id` returns: the identity, or the port's missing-identity error.
+fn read(owner: &dyn Owner, id: BackendId) -> Result<SpiffeId, GatewayConnectDataplaneError> {
+    owner.gateway().selected_backend_identity(id)
+}
+
+/// The missing-identity result of a read of `id`.
+fn missing(id: BackendId) -> Result<SpiffeId, GatewayConnectDataplaneError> {
+    Err(GatewayConnectDataplaneError::BackendIdentityMissing { backend_id: id })
+}
+
+/// Frontend one's VIP on a second port: a different frontend of the same
+/// Service, which may name the same endpoint (the VIP-level reverse-NAT check
+/// admits it).
+fn frontend_one_on_second_port() -> ServiceFrontend {
+    ServiceFrontend::new(
+        frontend(1).vip(),
+        std::num::NonZeroU16::new(8081).expect("nonzero"),
+        Proto::Tcp,
+    )
+    .expect("IPv4 frontend")
+}
+
+/// B8, B9, B11: the empty update that withdraws the frontend retires the id's
+/// association (a read of the withdrawn id is `BackendIdentityMissing`), and the
+/// endpoint programmed again for another workload is given a fresh id; neither
+/// the old id nor the passing of the re-programming makes the old id readable.
+fn withdraw_retirement_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<String> {
+    owner.update(frontend(1), vec![backend(1, 1, true)]).expect("programmed");
+    let (first, id1) = select_once(rt, owner, 1);
+    assert_eq!(first, Observed::Selected(alloc(1)), "workload one is selected");
+    let id1 = id1.expect("a Selected receipt names an id");
+    assert_eq!(read(owner, id1), Ok(alloc(1)), "a committed id reads its workload");
+
+    owner.update(frontend(1), Vec::new()).expect("withdrawn");
+    let (emptied, _) = select_once(rt, owner, 1);
+    assert_eq!(emptied, Observed::NoBackend, "a withdrawn frontend is NoBackend");
+    assert_eq!(
+        read(owner, id1),
+        missing(id1),
+        "a withdrawn Service's backend id reads BackendIdentityMissing",
+    );
+
+    owner
+        .update(frontend(1), vec![backend(1, 2, true)])
+        .expect("the endpoint is programmed again for another workload");
+    let (again, id2) = select_once(rt, owner, 1);
+    assert_eq!(again, Observed::Selected(alloc(2)), "the new workload is selected");
+    let id2 = id2.expect("a Selected receipt names an id");
+    assert_ne!(id2, id1, "the endpoint programmed again is given a fresh BackendId");
+    assert_eq!(
+        read(owner, id1),
+        missing(id1),
+        "the retired id stays BackendIdentityMissing after its endpoint is programmed again",
+    );
+    assert_eq!(read(owner, id2), Ok(alloc(2)), "the fresh id reads the new workload");
+    assert_eq!(counts(owner), (0, 0), "no intent and no receipt remain");
+    vec![
+        format!("withdrawn: {emptied:?} retired=missing"),
+        format!("again: {again:?} fresh_id=true retired=missing fresh=ok"),
+    ]
+}
+
+/// B8, B9, B11. Host and Sim agree that a withdrawn Service's ids retire with
+/// them and that the endpoint programmed again gets a fresh id.
+///
+/// CONTRACT_SHAPE: bounded-change (declared mutation set = the association and
+/// memo of the ids the withdraw departs).
+#[overdrive_test(guest = "mtls-relay")]
+#[test]
+#[should_panic(expected = "a withdrawn Service's backend id reads BackendIdentityMissing")]
+fn host_and_sim_agree_that_a_withdrawn_services_ids_retire_and_the_endpoint_gets_a_fresh_id() {
+    let host = Host::new_tagged("h421a");
+    let sim = Sim::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+
+    assert_eq!(withdraw_retirement_script(&host, &rt), withdraw_retirement_script(&sim, &rt));
+}
+
+/// The departure within a non-empty update: the id the new generation no longer
+/// names retires, the id it still names keeps its association, and the endpoint
+/// that comes back is given a fresh id.
+fn departure_retirement_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<String> {
+    owner.update(frontend(1), vec![backend(1, 1, true)]).expect("programmed");
+    let (first, id1) = select_once(rt, owner, 1);
+    assert_eq!(first, Observed::Selected(alloc(1)));
+    let id1 = id1.expect("a Selected receipt names an id");
+
+    // A pair: nothing departs, both ids stay.
+    owner.update(frontend(1), vec![backend(1, 1, true), backend(2, 2, true)]).expect("pair");
+    assert_eq!(read(owner, id1), Ok(alloc(1)), "an added endpoint retires nothing");
+
+    // The singleton that keeps workload two: endpoint one's id departs.
+    owner.update(frontend(1), vec![backend(2, 2, true)]).expect("endpoint one departs");
+    let (kept, id2) = select_once(rt, owner, 1);
+    assert_eq!(kept, Observed::Selected(alloc(2)), "the remaining backend is selected");
+    let id2 = id2.expect("a Selected receipt names an id");
+    assert_eq!(
+        read(owner, id1),
+        missing(id1),
+        "an id that left a non-empty generation reads BackendIdentityMissing",
+    );
+    assert_eq!(
+        read(owner, id2),
+        Ok(alloc(2)),
+        "the id the generation still names keeps its identity"
+    );
+
+    // Endpoint one comes back: a fresh id, and workload two's id retires in turn.
+    owner.update(frontend(1), vec![backend(1, 1, true)]).expect("endpoint one returns");
+    let (back, id3) = select_once(rt, owner, 1);
+    assert_eq!(back, Observed::Selected(alloc(1)));
+    let id3 = id3.expect("a Selected receipt names an id");
+    assert_ne!(id3, id1, "the endpoint that came back is given a fresh BackendId");
+    assert_eq!(read(owner, id1), missing(id1), "the first retired id stays missing");
+    assert_eq!(read(owner, id2), missing(id2), "the second departed id is retired in turn");
+    assert_eq!(read(owner, id3), Ok(alloc(1)), "the fresh id reads its workload");
+    assert_eq!(counts(owner), (0, 0), "no intent and no receipt remain");
+    vec![
+        format!("departed: {kept:?} id_one=missing kept=ok"),
+        format!("returned: {back:?} fresh_id=true id_two=missing"),
+    ]
+}
+
+/// B8, B9. Host and Sim agree that an id departing a non-empty update retires.
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[overdrive_test(guest = "mtls-relay")]
+#[test]
+#[should_panic(expected = "an id that left a non-empty generation reads BackendIdentityMissing")]
+fn host_and_sim_agree_that_an_id_departing_a_non_empty_update_retires() {
+    let host = Host::new_tagged("h421b");
+    let sim = Sim::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+
+    assert_eq!(departure_retirement_script(&host, &rt), departure_retirement_script(&sim, &rt));
+}
+
+/// B7. An update that departs no id retires nothing: a health or weight update, an
+/// added endpoint, another Service's commit and another Service's withdraw leave
+/// every association readable, and an id another frontend of the same Service
+/// still names keeps its association when this frontend drops it.
+fn over_retirement_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<String> {
+    owner.update(frontend(1), vec![backend(1, 1, true)]).expect("programmed");
+    let (first, id1) = select_once(rt, owner, 1);
+    assert_eq!(first, Observed::Selected(alloc(1)));
+    let id1 = id1.expect("a Selected receipt names an id");
+
+    // The same endpoint, unhealthy: an update of the generation's own backend.
+    owner.update(frontend(1), vec![backend(1, 1, false)]).expect("health update");
+    assert_eq!(read(owner, id1), Ok(alloc(1)), "a health update retires nothing");
+
+    // Another Service's programming and withdrawal.
+    owner.update(frontend(2), vec![backend(3, 3, true)]).expect("another Service");
+    assert_eq!(read(owner, id1), Ok(alloc(1)), "another Service's commit retires nothing");
+    owner.update(frontend(2), Vec::new()).expect("another Service withdrawn");
+    assert_eq!(read(owner, id1), Ok(alloc(1)), "another Service's withdraw retires nothing");
+
+    // A second frontend of the same Service names the endpoint too; the first
+    // frontend then drops it. Another frontend still names the id.
+    owner.update(frontend_one_on_second_port(), vec![backend(1, 1, true)]).expect("second port");
+    owner.update(frontend(1), vec![backend(2, 2, true)]).expect("first frontend moves on");
+    assert_eq!(
+        read(owner, id1),
+        Ok(alloc(1)),
+        "an id another frontend still names keeps its association",
+    );
+    assert_eq!(counts(owner), (0, 0), "no intent and no receipt remain");
+    vec!["nothing retired".to_owned()]
+}
+
+/// B7. Host and Sim agree that nothing retires while some committed generation
+/// still names the id.
+///
+/// CONTRACT_SHAPE: bounded-change (declared mutation set = none: no association
+/// and no memo changes).
+#[overdrive_test(guest = "mtls-relay")]
+#[test]
+fn host_and_sim_agree_that_updates_which_depart_no_id_retire_nothing() {
+    let host = Host::new_tagged("h421c");
+    let sim = Sim::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+
+    assert_eq!(over_retirement_script(&host, &rt), over_retirement_script(&sim, &rt));
+}
+
+/// The id shared by two frontends of the Service retires when the last frontend
+/// naming it drops it.
+fn shared_id_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<String> {
+    owner.update(frontend(1), vec![backend(1, 1, true)]).expect("programmed");
+    let (_, id1) = select_once(rt, owner, 1);
+    let id1 = id1.expect("a Selected receipt names an id");
+    owner.update(frontend_one_on_second_port(), vec![backend(1, 1, true)]).expect("second port");
+    owner.update(frontend(1), vec![backend(2, 2, true)]).expect("first frontend moves on");
+    assert_eq!(read(owner, id1), Ok(alloc(1)), "the second frontend still names the id");
+
+    owner.update(frontend_one_on_second_port(), Vec::new()).expect("second frontend withdrawn");
+    assert_eq!(
+        read(owner, id1),
+        missing(id1),
+        "an id no frontend names any longer reads BackendIdentityMissing",
+    );
+    assert_eq!(counts(owner), (0, 0), "no intent and no receipt remain");
+    vec!["shared id retired with its last frontend".to_owned()]
+}
+
+/// B7, B11. Host and Sim agree that an id shared by two frontends retires only
+/// when the last of them drops it.
+///
+/// CONTRACT_SHAPE: bounded-change.
+#[overdrive_test(guest = "mtls-relay")]
+#[test]
+#[should_panic(expected = "an id no frontend names any longer reads BackendIdentityMissing")]
+fn host_and_sim_agree_that_a_shared_id_retires_with_the_last_frontend_that_names_it() {
+    let host = Host::new_tagged("h421d");
+    let sim = Sim::new();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
+
+    assert_eq!(shared_id_script(&host, &rt), shared_id_script(&sim, &rt));
 }
