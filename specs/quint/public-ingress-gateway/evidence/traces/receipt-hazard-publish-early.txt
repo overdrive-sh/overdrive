@@ -1,4 +1,4 @@
-# receipt-hazard-publish-early: counterexample, 3 state(s) (from the TLC trace)
+# receipt-hazard-publish-early: counterexample, 2 state(s) (from the TLC trace)
 
 State 1
   intents = << >>
@@ -7,24 +7,22 @@ State 1
   ckey = << >>
   next_bid = 1
   taken = << >>
+  selw = << >>
   upd = 0
   conf_step = [init |-> [tag |-> "UNIT"]]
   infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
+  chg = << >>
+  epoch = 0
   memo = << >>
-  g = [committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE]
+  g = [ committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE, rdBad |-> FALSE ]
   conn = << >>
+  reg = << >>
   next_cookie = 1
   resv = << >>
   outer = << >>
   receipts = << >>
 
 State 2 [step]
-  intents = <<1>>
-  ckey = <<1>>
-  conn = <<"opened">>
-  next_cookie = 2
-
-State 3 [step]
   guard = TRUE
   ident = <<1>>
   next_bid = 2

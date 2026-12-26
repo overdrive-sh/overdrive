@@ -2,18 +2,22 @@
 
 State 1
   resv = << >>
+  epoch = 0
   ckey = << >>
+  selw = << >>
   upd = 0
   infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
   outer = << >>
+  chg = << >>
   memo = << >>
   guard = FALSE
   ident = << >>
-  g = [committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE]
+  g = [ committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE, rdBad |-> FALSE ]
   intents = << >>
   taken = << >>
   receipts = << >>
   conf_step = [init |-> [tag |-> "UNIT"]]
+  reg = << >>
   next_bid = 1
   conn = << >>
   next_cookie = 1
@@ -21,20 +25,24 @@ State 1
 State 2 [step]
   ckey = <<1>>
   intents = <<1>>
+  reg = <<0>>
   conn = <<"opened">>
   next_cookie = 2
 
 State 3 [step]
   ckey = <<1, 1>>
   intents = <<1, 1>>
+  reg = <<0, 0>>
   conn = <<"opened", "opened">>
   next_cookie = 3
 
 State 4 [step]
+  selw = <<0>>
   receipts = <<[key |-> 1, sel |-> 0]>>
   conn = <<"connected", "opened">>
 
 State 5 [step]
+  selw = <<0, 0>>
   receipts = <<[key |-> 1, sel |-> 0], [key |-> 1, sel |-> 0]>>
   conn = <<"connected", "connected">>
 

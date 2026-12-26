@@ -1,12 +1,12 @@
 # Checks the `cargo xtask quint` runner executes for specs/quint/public-ingress-gateway/.
 # `expect = "violation"` on a hazard instance means the decision's rule is load-bearing; every other check must hold.
 # Modules: gateway_identity (ADR-0225), gateway_application (ADR-0222), selection_receipt (ADR-0232, -0233,
-# -0344, -0346, -0347; supersede -0234, -0241; context -0228, -0242; the connector ledger order is ADR-0248, not modelled) and relay_exchange (ADR-0239; context ADR-0245,
+# -0344, -0346, -0347, -0421 (Proposed); supersede -0234, -0241; context -0228, -0242; the connector ledger order is ADR-0248, not modelled) and relay_exchange (ADR-0239; context ADR-0245,
 # -0246, -0247, -0253, -0254). The kTLS rekey exclusion (ADR-0244, -0249, -0250) is not modelled (ruling 19): the gateway
 # never originates a KeyUpdate (ADR-0250), chunk framing is covered by property tests.
-# VALIDATION BUDGET (single home): 36 checks = 4 TLC safety + 8 TLC hazards + 24 named runs. The relay module
-# contributes 9. Only receipt-safety-tlc is slow (about 225 s, non-CI); every other check is under two minutes and
-# `ci = true`. receipt-safety-tlc is the MANUAL pre-merge gate (not run in CI; run it by hand before merging a
+# VALIDATION BUDGET (single home): 39 checks = 4 TLC safety + 9 TLC hazards + 26 named runs. The relay module
+# contributes 9. Only receipt-safety-tlc (about 1400 s) and receipt-hazard-no-fence (about 250 s) are slow and non-CI; every
+# other check is under two minutes and `ci = true`. receipt-safety-tlc is the MANUAL pre-merge gate (not run in CI; run it by hand before merging a
 # change to selection_receipt.qnt). Growth beyond these counts needs user approval.
 
 # ==== gateway_identity.qnt
@@ -200,6 +200,24 @@ expect = "holds"
 ci = true
 
 [[check]]
+name = "receipt-run-takeover-during-connect-is-refused"
+spec = "selection_receipt.qnt"
+main = "receipt_conf"
+run = "takeover_during_connect_is_refused"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
+name = "receipt-run-departure-during-connect-is-refused"
+spec = "selection_receipt.qnt"
+main = "receipt_conf"
+run = "departure_during_connect_is_refused"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+[[check]]
 name = "receipt-run-reverse-nat-conflict-rejected"
 spec = "selection_receipt.qnt"
 main = "receipt_conf"
@@ -261,6 +279,16 @@ invariant = "ReceiptMatchesIntent"
 backend = "tlc"
 expect = "violation"
 ci = true
+
+# ADR-0421: the association-currency fence
+[[check]]
+name = "receipt-hazard-no-fence"
+spec = "hazard/selection_receipt_hazards.qnt"
+main = "receipt_bugNoFence"
+invariant = "IdentifiedSawStableWorkload"
+backend = "tlc"
+expect = "violation"
+ci = false
 
 # ==== relay_exchange.qnt (conformance target; ADR-0239, ADR-0245, ADR-0246, ADR-0253, ADR-0254)
 
