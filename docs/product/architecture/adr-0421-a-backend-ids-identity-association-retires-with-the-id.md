@@ -31,11 +31,16 @@ re-programming.
 ## Decision
 
 In the commit that removes a `BackendId` from every committed generation, the dataplane removes the
-id's association and releases the id's allocator memo, in the same write-guard section that
-publishes. A read of that id fails closed with the existing missing-identity error, which the
-connector already maps to a 502 with no handshake. The endpoint's next programming is given a
-fresh id. A re-association of a live id (ADR-0347) is unchanged. Userspace only: the port, the
-intent, the BPF hook, the receipt layout and the maps are unchanged.
+id's association and releases the id's allocator memo together, in the same write-guard section that
+publishes. This holds on both production paths: a departure within a non-empty update, and the
+empty update that withdraws a frontend. Neither step waits for the post-commit `BACKEND_MAP` sweep.
+The memo release is part of retirement because a retired id whose memo is still held would be handed
+to the endpoint's next programming and published `Applied` for whichever workload is programmed
+there, which makes a departed id readable again as a different workload. A read of a retired id
+fails closed with the existing missing-identity error, which the connector already maps to a 502
+with no handshake and no identity-refusal event; no error variant is added. The endpoint's next
+programming is given a fresh id. A re-association of a live id (ADR-0347) is unchanged. Userspace
+only: the port, the intent, the BPF hook, the receipt layout and the maps are unchanged.
 
 ## Alternatives considered
 
@@ -44,6 +49,7 @@ intent, the BPF hook, the receipt layout and the maps are unchanged.
 | Retire the association and also fence a live id's re-association with a registration-bound epoch (a cross-crate intent field, a new port parameter and error) | It closes a re-association that the production path does not produce (the analysis shows another VIP is refused and a recycled frontend passes through an empty generation); only the seeded sim produces it. It costs a port and intent change across eight implementers and seven literals, a larger exhaustively checked model and a conservative extra refusal. Not chosen (user ruling 2026-12-26) |
 | The hook writes a commit generation into the receipt, read from the inner map it selected from | Needs a wider receipt in two mirrored crates, two more inner-array slots, a verifier re-baseline for a hook with no Tier 2 backstop, a retention rule that needs the set of registered intents, and Tier 3-only proof; no measured gain |
 | A new `BackendId` per `(endpoint, workload)`, old ids keep their identity | Ruled out by ADR-0347 (two live ids per endpoint, a consumed id per takeover) |
+| Retire the association at the commit but release the memo only when the sweep removed the id | A deferred sweep keeps the memo, so the endpoint's next programming reuses the retired id and publishes it for the workload now programmed there; a receipt naming the id then reads that workload. Rollback already releases the memo without waiting on a map removal |
 | Resolve the identity inside `take_receipt` | The window from the hook to `take_receipt` still contains the TCP handshake; it narrows and does not close |
 | Pin the identity at selection only | Closes the case where selection saw the stranger; passes the case where selection saw the Route's Service and the stranger answers later |
 | Reword the ADR-0409 claim and keep the handshake as the only gate | Leaves the association table unbounded and the operator-visible claim weaker, at no mechanism cost |
@@ -55,12 +61,15 @@ intent, the BPF hook, the receipt layout and the maps are unchanged.
   decided afresh; nothing is cached.
 - The association table is bounded by the ids some generation names.
 - Retirement does not depend on the best-effort map sweep: a deferred sweep leaves an orphan map
-  entry under an id no generation names and cannot make an association readable.
+  entry under an id no generation names and cannot make an association readable or an id
+  reusable. The orphan entry is the existing cleanup-debt exposure of ADR-0233; no slot of any
+  published inner map names the id, so the hook cannot select it. The sweep removes the entry on a
+  later update.
 - The property proven is relative to the dataplane's programmed state. After a serve restart the
   dataplane can program an endpoint from a stale persisted row while another workload's guest holds
   it; the exact-peer handshake check refuses that peer and no HTTP octet is sent. That is outside
-  this decision and is the subject of [ADR-0422](adr-0422-service-backends-rows-are-re-derived-from-observed-allocations-at-boot.md)
-  (Proposed).
+  this decision and is the subject of [ADR-0422](adr-0422-a-guest-address-is-programmable-only-while-bound-to-its-holder.md)
+  (Proposed): a guest address is programmable only while bound to its holder's workload.
 - Statements this reverses (approved by the user on 2026-12-26), named in the feature delta: "historical Applied identities stay readable
   for old receipts" and "never removed" (the commit-section comments and the type documentation), the
   equivalence-test step that pins them, and the claim of the racing-update test that no read of a
