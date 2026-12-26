@@ -681,10 +681,11 @@ fn host_and_sim_agree_that_an_id_departing_a_non_empty_update_retires() {
     assert_eq!(departure_retirement_script(&host, &rt), departure_retirement_script(&sim, &rt));
 }
 
-/// B7. An update that departs no id retires nothing: a health or weight update, an
-/// added endpoint, another Service's commit and another Service's withdraw leave
-/// every association readable, and an id another frontend of the same Service
-/// still names keeps its association when this frontend drops it.
+/// B7, B11. An update that departs no id retires nothing: a health or weight
+/// update, an added endpoint, another Service's commit and another Service's
+/// withdraw leave every association readable. An id another frontend of the same
+/// Service still names keeps its association when this frontend drops it, and
+/// retires when the last frontend naming it drops it.
 fn over_retirement_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<String> {
     owner.update(frontend(1), vec![backend(1, 1, true)]).expect("programmed");
     let (first, id1) = select_once(rt, owner, 1);
@@ -710,34 +711,6 @@ fn over_retirement_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> 
         Ok(alloc(1)),
         "an id another frontend still names keeps its association",
     );
-    assert_eq!(counts(owner), (0, 0), "no intent and no receipt remain");
-    vec!["nothing retired".to_owned()]
-}
-
-/// B7. Host and Sim agree that nothing retires while some committed generation
-/// still names the id.
-///
-/// CONTRACT_SHAPE: bounded-change (declared mutation set = none: no association
-/// and no memo changes).
-#[overdrive_test(guest = "mtls-relay")]
-#[test]
-fn host_and_sim_agree_that_updates_which_depart_no_id_retire_nothing() {
-    let host = Host::new_tagged("h421c");
-    let sim = Sim::new();
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
-
-    assert_eq!(over_retirement_script(&host, &rt), over_retirement_script(&sim, &rt));
-}
-
-/// The id shared by two frontends of the Service retires when the last frontend
-/// naming it drops it.
-fn shared_id_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<String> {
-    owner.update(frontend(1), vec![backend(1, 1, true)]).expect("programmed");
-    let (_, id1) = select_once(rt, owner, 1);
-    let id1 = id1.expect("a Selected receipt names an id");
-    owner.update(frontend_one_on_second_port(), vec![backend(1, 1, true)]).expect("second port");
-    owner.update(frontend(1), vec![backend(2, 2, true)]).expect("first frontend moves on");
-    assert_eq!(read(owner, id1), Ok(alloc(1)), "the second frontend still names the id");
 
     owner.update(frontend_one_on_second_port(), Vec::new()).expect("second frontend withdrawn");
     assert_eq!(
@@ -746,19 +719,21 @@ fn shared_id_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<St
         "an id no frontend names any longer reads BackendIdentityMissing",
     );
     assert_eq!(counts(owner), (0, 0), "no intent and no receipt remain");
-    vec!["shared id retired with its last frontend".to_owned()]
+    vec!["nothing retired until the last frontend dropped the id".to_owned()]
 }
 
-/// B7, B11. Host and Sim agree that an id shared by two frontends retires only
-/// when the last of them drops it.
+/// B7, B11. Host and Sim agree that nothing retires while some committed
+/// generation of any frontend still names the id, and that the id retires with
+/// the last frontend that names it.
 ///
-/// CONTRACT_SHAPE: bounded-change.
+/// CONTRACT_SHAPE: bounded-change (declared mutation set = the association of the
+/// one id the last frontend drops; every other association and memo is unchanged).
 #[overdrive_test(guest = "mtls-relay")]
 #[test]
-fn host_and_sim_agree_that_a_shared_id_retires_with_the_last_frontend_that_names_it() {
-    let host = Host::new_tagged("h421d");
+fn host_and_sim_agree_that_an_id_retires_only_when_no_committed_generation_names_it() {
+    let host = Host::new_tagged("h421c");
     let sim = Sim::new();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt");
 
-    assert_eq!(shared_id_script(&host, &rt), shared_id_script(&sim, &rt));
+    assert_eq!(over_retirement_script(&host, &rt), over_retirement_script(&sim, &rt));
 }

@@ -1190,7 +1190,7 @@ fn empty_backend_deregistration_releases_allocator_memo_entries() {
         dataplane.allocator_memo_len(),
         0,
         "memo must be empty after empty-backend deregistration — \
-         release() must be called for swept BackendIds"
+         release() must be called for every retired BackendId"
     );
 
     // Step 3: re-register the same endpoint — must get a fresh id

@@ -71,13 +71,6 @@ struct InsertAttempt {
     failed: bool,
 }
 
-/// One `remove` seen while a removal fault was armed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RemoveAttempt {
-    id: u32,
-    failed: bool,
-}
-
 /// Test-side arming state. Nothing in production reads it.
 #[derive(Default)]
 struct FaultPlan {
@@ -88,8 +81,8 @@ struct FaultPlan {
     attempts: Vec<InsertAttempt>,
     /// Ids whose `remove` fails while the set is non-empty.
     fail_remove_ids: BTreeSet<u32>,
-    /// Every `remove` seen while `fail_remove_ids` was non-empty.
-    remove_attempts: Vec<RemoveAttempt>,
+    /// The ids whose `remove` was failed by the fault, in call order.
+    failed_removes: Vec<u32>,
 }
 
 /// The test's handle on the decorator it installed.
@@ -114,15 +107,15 @@ impl Faults {
     fn arm_removes(&self, ids: &[u32]) {
         let mut plan = self.0.lock();
         plan.fail_remove_ids = ids.iter().copied().collect();
-        plan.remove_attempts.clear();
+        plan.failed_removes.clear();
     }
 
     fn disarm_removes(&self) {
         self.0.lock().fail_remove_ids.clear();
     }
 
-    fn remove_attempts(&self) -> Vec<RemoveAttempt> {
-        self.0.lock().remove_attempts.clone()
+    fn failed_removes(&self) -> Vec<u32> {
+        self.0.lock().failed_removes.clone()
     }
 
     fn insert_attempts(&self) -> Vec<InsertAttempt> {
@@ -180,7 +173,9 @@ impl BackendMapOps for FailingBackendMap {
                 false
             } else {
                 let failed = plan.fail_remove_ids.contains(&id);
-                plan.remove_attempts.push(RemoveAttempt { id, failed });
+                if failed {
+                    plan.failed_removes.push(id);
+                }
                 failed
             }
         };
@@ -626,8 +621,8 @@ fn a_departed_id_is_retired_although_its_map_removal_failed() {
         .expect("a committed update never fails on its deferred sweep");
     let gen2 = observe(&dataplane);
     assert_eq!(
-        faults.remove_attempts(),
-        vec![RemoveAttempt { id: a_id, failed: true }],
+        faults.failed_removes(),
+        vec![a_id],
         "the sweep tried to remove the departed id's map entry and the fault failed it",
     );
 

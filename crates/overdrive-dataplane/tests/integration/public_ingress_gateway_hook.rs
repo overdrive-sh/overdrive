@@ -344,7 +344,11 @@ fn selected_id_now(rig: &HostRig) -> Option<overdrive_core::id::BackendId> {
 /// return the same variant): the main thread reads the id the Service selects
 /// before the round's update starts, and the update thread raises `started`
 /// before it calls `update_service`; a read that returned a miss after `started`
-/// was raised can only have run after the retirement commit. The test is bounded
+/// was raised can only have run after the retirement commit. Accepted bound:
+/// `started` is raised before `update_service`, not at the commit, and the commit
+/// cannot be observed from outside, so a miss on the departing id between
+/// `started` and the commit is tolerated although the id is still committed then.
+/// A miss on the new generation's id or any other id is never tolerated. The test is bounded
 /// by its rounds, not by wall-clock time: a round's cost depends on the host, and
 /// a time bound would turn a slower host into a failed correctness test. A hang
 /// is caught by the runner's slow-test termination. The seed of the
