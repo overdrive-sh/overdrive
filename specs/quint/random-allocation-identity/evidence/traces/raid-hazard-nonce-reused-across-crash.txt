@@ -1,0 +1,31 @@
+# raid-hazard-nonce-reused-across-crash: counterexample, 4 state(s) (from the TLC trace)
+
+State 1
+  issued = {}
+  view = {}
+  mintOk = TRUE
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  pool = 1..5
+  phase = "Declared"
+  kept = 0
+  dupIssue = FALSE
+  floor = 0
+  rows = << >>
+  down = FALSE
+  selOk = TRUE
+  dupRow = FALSE
+
+State 2 [Evaluate]
+  issued = {1}
+  view = {1}
+  pool = {2, 3, 4, 5}
+  kept = 1
+  down = TRUE
+
+State 3 [Boot]
+  down = FALSE
+
+State 4 [Evaluate]
+  kept = 0
+  dupIssue = TRUE
+  rows = <<[ord |-> 1, st |-> "Pending"]>>

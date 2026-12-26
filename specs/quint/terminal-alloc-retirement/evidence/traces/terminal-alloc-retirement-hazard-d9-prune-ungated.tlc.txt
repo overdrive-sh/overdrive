@@ -1,0 +1,175 @@
+State 1: <Initial predicate>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Absent" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 0,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+
+State 2: <retire_bugPruneUngated_terminal_alloc_EvalWL line 759, col 3 to line 844, col 59 of module retire_bugPruneUngated>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Live" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+
+State 3: <retire_bugPruneUngated_terminal_alloc_Terminate line 196, col 3 to line 219, col 59 of module retire_bugPruneUngated>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+
+State 4: <retire_bugPruneUngated_terminal_alloc_step line 1014, col 9 to line 1015, col 51 of module retire_bugPruneUngated>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> TRUE, ann |-> {0}, emitted |-> {0}]
+
+State 5: <retire_bugPruneUngated_terminal_alloc_step line 1018, col 9 to line 1019, col 58 of module retire_bugPruneUngated>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> FALSE, ann |-> {0}, emitted |-> {0}]
+
+State 6: <retire_bugPruneUngated_terminal_alloc_step line 1014, col 9 to line 1015, col 51 of module retire_bugPruneUngated>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> FALSE, ann |-> {}, emitted |-> {0}]
+
+State 7: <retire_bugPruneUngated_terminal_alloc_step line 1018, col 9 to line 1019, col 58 of module retire_bugPruneUngated>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {0}]
+
+State 8: <retire_bugPruneUngated_terminal_alloc_step line 1014, col 9 to line 1015, col 51 of module retire_bugPruneUngated>
+/\ retire_bugPruneUngated_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugPruneUngated_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugPruneUngated_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> TRUE,
+  vwhBad |-> FALSE ]
+/\ retire_bugPruneUngated_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugPruneUngated_terminal_alloc_sv = [complete |-> TRUE, ann |-> {0}, emitted |-> {0}]

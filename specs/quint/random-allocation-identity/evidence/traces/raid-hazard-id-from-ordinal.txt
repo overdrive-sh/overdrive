@@ -1,0 +1,28 @@
+# raid-hazard-id-from-ordinal: counterexample, 4 state(s) (from the TLC trace)
+
+State 1
+  mintOk = TRUE
+  issued = {}
+  dupIssue = FALSE
+  view = {}
+  pool = 1..5
+  kept = 0
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  phase = "Declared"
+  rows = << >>
+  dupRow = FALSE
+  down = FALSE
+  floor = 0
+  selOk = TRUE
+
+State 2 [Evaluate]
+  issued = {1}
+  view = {1}
+  down = TRUE
+
+State 3 [Boot]
+  down = FALSE
+
+State 4 [Evaluate]
+  dupIssue = TRUE
+  rows = <<[ord |-> 1, st |-> "Pending"]>>

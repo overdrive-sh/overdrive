@@ -1,0 +1,31 @@
+# raid-hazard-current-by-id-order: counterexample, 4 state(s) (from the TLC trace)
+
+State 1
+  phase = "Declared"
+  floor = 0
+  view = {}
+  selOk = TRUE
+  dupIssue = FALSE
+  pool = 1..5
+  kept = 0
+  dupRow = FALSE
+  rows = << >>
+  down = FALSE
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  mintOk = TRUE
+  issued = {}
+
+State 2 [Evaluate]
+  view = {2}
+  pool = {1, 3, 4, 5}
+  rows = (2 :> [ord |-> 1, st |-> "Pending"])
+  issued = {2}
+
+State 3 [Launch]
+  rows = (2 :> [ord |-> 1, st |-> "Failed"])
+
+State 4 [Evaluate]
+  view = {1, 2}
+  pool = {3, 4, 5}
+  rows = <<[ord |-> 2, st |-> "Pending"], [ord |-> 1, st |-> "Failed"]>>
+  issued = {1, 2}

@@ -1,0 +1,42 @@
+# raid-hazard-floor-ignored-by-mint: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  dupRow = FALSE
+  kept = 0
+  rows = << >>
+  down = FALSE
+  issued = {}
+  mintOk = TRUE
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  phase = "Declared"
+  floor = 0
+  view = {}
+  dupIssue = FALSE
+  selOk = TRUE
+  pool = 1..5
+
+State 2 [Evaluate]
+  rows = <<[ord |-> 1, st |-> "Pending"]>>
+  issued = {1}
+  view = {1}
+  pool = {2, 3, 4, 5}
+
+State 3 [Launch]
+  rows = <<[ord |-> 1, st |-> "Failed"]>>
+
+State 4 [DeleteBegin]
+  phase = "Deleting"
+
+State 5 [DeleteComplete]
+  phase = "Deleted"
+  floor = 2
+
+State 6 [Redeclare]
+  phase = "Declared"
+
+State 7 [Evaluate]
+  rows = <<[ord |-> 1, st |-> "Failed"], [ord |-> 1, st |-> "Pending"]>>
+  issued = {1, 2}
+  mintOk = FALSE
+  view = {1, 2}
+  pool = {3, 4, 5}

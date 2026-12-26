@@ -1,0 +1,241 @@
+# Checks the `cargo xtask quint` runner executes for specs/quint/terminal-alloc-retirement/.
+# PROPOSED design D6-D11 (ADR-0415..0420). Mains terminal_retire_store and terminal_retire_views (WIN = 2, the proposed
+# rules); hazard/ instances break one decision each; terminal_retire_conf is the conformance main (records conf_step),
+# the instance every named run executes on.
+
+# ---- main instances: every invariant holds
+
+[[check]]
+name = "terminal-alloc-retirement-retire-only-terminal"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_store"
+invariant = "RetireOnlyTerminal"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+[[check]]
+name = "terminal-alloc-retirement-lease-safety"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_store"
+invariant = "LeaseSafety"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+[[check]]
+name = "terminal-alloc-retirement-current-always-held"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_store"
+invariant = "CurrentAlwaysHeld"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+[[check]]
+name = "terminal-alloc-retirement-bounded"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_store"
+invariant = "Bounded"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+[[check]]
+name = "terminal-alloc-retirement-no-resurrection"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_store"
+invariant = "NoResurrection"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+[[check]]
+name = "terminal-alloc-retirement-deleted-holds-no-rows"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_store"
+invariant = "DeletedHoldsNoRows"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+[[check]]
+name = "terminal-alloc-retirement-no-re-emit"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_views"
+invariant = "NoReEmit"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+[[check]]
+name = "terminal-alloc-retirement-view-within-held"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_views"
+invariant = "ViewWithinHeld"
+backend = "tlc"
+expect = "holds"
+ci = true
+timeout_secs = 600
+
+# ---- progress: rows bounded once the resync pass runs (fair only on the resync Evaluate)
+
+[[check]]
+name = "terminal-alloc-retirement-rows-bounded-eventually"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_store"
+temporal = "rowsBoundedEventually"
+backend = "tlc"
+expect = "holds"
+ci = false
+timeout_secs = 900
+
+# ---- hazards: one per decision, each violates its invariant
+
+[[check]]
+name = "terminal-alloc-retirement-hazard-d6-late-probe-creates-row"
+spec = "hazard/terminal_alloc_hazards.qnt"
+main = "retire_bugLateProbeCreatesRow"
+invariant = "NoResurrection"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-hazard-d7-retire-ignores-lease"
+spec = "hazard/terminal_alloc_hazards.qnt"
+main = "retire_bugRetireIgnoresLease"
+invariant = "LeaseSafety"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-hazard-d8-window-too-large"
+spec = "hazard/terminal_alloc_hazards.qnt"
+main = "retire_bugWindowTooLarge"
+invariant = "Bounded"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-hazard-d9-prune-ungated"
+spec = "hazard/terminal_alloc_hazards.qnt"
+main = "retire_bugPruneUngated"
+invariant = "NoReEmit"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-hazard-d10-complete-before-retire"
+spec = "hazard/terminal_alloc_hazards.qnt"
+main = "retire_bugCompleteBeforeRetire"
+invariant = "DeletedHoldsNoRows"
+backend = "tlc"
+expect = "violation"
+ci = true
+
+
+# ---- named runs on the conformance main terminal_retire_conf
+
+[[check]]
+name = "terminal-alloc-retirement-run-retire-oldest-beyond-window"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "RetireOldestBeyondWindow"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-late-probe-write-dropped"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "LateProbeWriteDropped"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-lease-holder-stays-then-retires"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "LeaseHolderStaysThenRetires"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-crash-between-retire-and-prune"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "CrashBetweenRetireAndPrune"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-unread-listing-prunes-nothing"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "UnreadListingPrunesNothing"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-store-refuses-non-terminal"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "StoreRefusesNonTerminal"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-orphan-retired-at-resync"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "OrphanRetiredAtResync"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-delete-retires-before-deleted"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "DeleteRetiresBeforeDeleted"
+backend = "evaluator"
+expect = "holds"
+ci = true
+
+
+[[check]]
+name = "terminal-alloc-retirement-run-redeclare-starts-empty"
+spec = "terminal_alloc.qnt"
+main = "terminal_retire_conf"
+run = "RedeclareStartsEmpty"
+backend = "evaluator"
+expect = "holds"
+ci = true

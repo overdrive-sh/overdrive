@@ -1,0 +1,59 @@
+State 1: <Initial predicate>
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_phase = "Declared"
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_view = {}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_selOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = 1..5
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupRow = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = << >>
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_mintOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_issued = {}
+
+State 2: <raid_bugCurrentByIdOrder_random_allocation_identity_Evaluate line 678, col 3 to line 782, col 70 of module raid_bugCurrentByIdOrder>
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_phase = "Declared"
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_view = {2}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_selOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = {1, 3, 4, 5}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupRow = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = (2 :> [ord |-> 1, st |-> "Pending"])
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_mintOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_issued = {2}
+
+State 3: <raid_bugCurrentByIdOrder_random_allocation_identity_Launch line 279, col 3 to line 340, col 73 of module raid_bugCurrentByIdOrder>
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_phase = "Declared"
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_view = {2}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_selOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = {1, 3, 4, 5}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupRow = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = (2 :> [ord |-> 1, st |-> "Failed"])
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_mintOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_issued = {2}
+
+State 4: <raid_bugCurrentByIdOrder_random_allocation_identity_Evaluate line 678, col 3 to line 782, col 70 of module raid_bugCurrentByIdOrder>
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_phase = "Declared"
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_floor = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_view = {1, 2}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_selOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_pool = {3, 4, 5}
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_kept = 0
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_dupRow = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_rows = <<[ord |-> 2, st |-> "Pending"], [ord |-> 1, st |-> "Failed"]>>
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_down = FALSE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_mintOk = TRUE
+/\ raid_bugCurrentByIdOrder_random_allocation_identity_issued = {1, 2}

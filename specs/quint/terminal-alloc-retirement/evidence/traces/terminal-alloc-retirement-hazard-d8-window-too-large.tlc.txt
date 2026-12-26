@@ -1,0 +1,153 @@
+State 1: <Initial predicate>
+/\ retire_bugWindowTooLarge_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugWindowTooLarge_terminal_alloc_st = [ row |->
+      ( 0 :> "Absent" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 0,
+  retired |-> {} ]
+/\ retire_bugWindowTooLarge_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 2: <retire_bugWindowTooLarge_terminal_alloc_EvalWL line 759, col 3 to line 844, col 61 of module retire_bugWindowTooLarge>
+/\ retire_bugWindowTooLarge_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugWindowTooLarge_terminal_alloc_st = [ row |->
+      ( 0 :> "Live" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugWindowTooLarge_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugWindowTooLarge_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 3: <retire_bugWindowTooLarge_terminal_alloc_Terminate line 196, col 3 to line 219, col 61 of module retire_bugWindowTooLarge>
+/\ retire_bugWindowTooLarge_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugWindowTooLarge_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugWindowTooLarge_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugWindowTooLarge_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 4: <retire_bugWindowTooLarge_terminal_alloc_EvalWL line 759, col 3 to line 844, col 61 of module retire_bugWindowTooLarge>
+/\ retire_bugWindowTooLarge_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugWindowTooLarge_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Live" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 2,
+  retired |-> {} ]
+/\ retire_bugWindowTooLarge_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1}]
+/\ retire_bugWindowTooLarge_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 5: <retire_bugWindowTooLarge_terminal_alloc_EvalWL line 759, col 3 to line 844, col 61 of module retire_bugWindowTooLarge>
+/\ retire_bugWindowTooLarge_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugWindowTooLarge_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Live" @@
+        2 :> "Live" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 3,
+  retired |-> {} ]
+/\ retire_bugWindowTooLarge_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1, 2}]
+/\ retire_bugWindowTooLarge_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 6: <retire_bugWindowTooLarge_terminal_alloc_EvalWL line 759, col 3 to line 844, col 61 of module retire_bugWindowTooLarge>
+/\ retire_bugWindowTooLarge_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugWindowTooLarge_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Live" @@
+        2 :> "Live" @@
+        3 :> "Live" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 4,
+  retired |-> {} ]
+/\ retire_bugWindowTooLarge_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1, 2, 3}]
+/\ retire_bugWindowTooLarge_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 7: <retire_bugWindowTooLarge_terminal_alloc_EvalWL line 759, col 3 to line 844, col 61 of module retire_bugWindowTooLarge>
+/\ retire_bugWindowTooLarge_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> TRUE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugWindowTooLarge_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Live" @@
+        2 :> "Live" @@
+        3 :> "Live" @@
+        4 :> "Live" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 5,
+  retired |-> {} ]
+/\ retire_bugWindowTooLarge_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugWindowTooLarge_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1, 2, 3, 4}]
+/\ retire_bugWindowTooLarge_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]

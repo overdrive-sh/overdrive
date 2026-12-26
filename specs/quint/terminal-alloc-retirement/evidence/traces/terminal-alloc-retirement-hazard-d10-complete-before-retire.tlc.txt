@@ -1,0 +1,109 @@
+State 1: <Initial predicate>
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_st = [ row |->
+      ( 0 :> "Absent" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 0,
+  retired |-> {} ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {}]
+
+State 2: <retire_bugCompleteBeforeRetire_terminal_alloc_EvalWL line 770, col 3 to line 867, col 67 of module retire_bugCompleteBeforeRetire>
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_st = [ row |->
+      ( 0 :> "Live" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+
+State 3: <retire_bugCompleteBeforeRetire_terminal_alloc_Terminate line 201, col 3 to line 225, col 67 of module retire_bugCompleteBeforeRetire>
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+
+State 4: <retire_bugCompleteBeforeRetire_terminal_alloc_step line 1041, col 9 to line 1042, col 61 of module retire_bugCompleteBeforeRetire>
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_wl = [head |-> "Deleting", withdrawn |-> TRUE, keys |-> {0}]
+
+State 5: <retire_bugCompleteBeforeRetire_terminal_alloc_EvalWL line 770, col 3 to line 867, col 67 of module retire_bugCompleteBeforeRetire>
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugCompleteBeforeRetire_terminal_alloc_wl = [head |-> "Deleted", withdrawn |-> TRUE, keys |-> {0}]

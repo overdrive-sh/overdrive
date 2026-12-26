@@ -1,0 +1,21 @@
+# terminal-alloc-retirement-hazard-d10-complete-before-retire: counterexample, 5 state(s) (from the TLC trace)
+
+State 1
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  gh = [ removedLive |-> FALSE, curBad |-> FALSE, bndBad |-> FALSE, dup |-> FALSE, vwhBad |-> FALSE ]
+  st = [ row |-> ( 0 :> "Absent" @@ 1 :> "Absent" @@ 2 :> "Absent" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 0, retired |-> {} ]
+  sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {}]
+
+State 2 [EvalWL]
+  st = [ row |-> ( 0 :> "Live" @@ 1 :> "Absent" @@ 2 :> "Absent" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 1, retired |-> {} ]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+
+State 3 [Terminate]
+  st = [ row |-> ( 0 :> "Terminal" @@ 1 :> "Absent" @@ 2 :> "Absent" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 1, retired |-> {} ]
+
+State 4 [step]
+  wl = [head |-> "Deleting", withdrawn |-> TRUE, keys |-> {0}]
+
+State 5 [EvalWL]
+  wl = [head |-> "Deleted", withdrawn |-> TRUE, keys |-> {0}]

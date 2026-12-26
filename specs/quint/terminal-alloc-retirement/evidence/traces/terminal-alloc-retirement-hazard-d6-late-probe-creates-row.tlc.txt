@@ -1,0 +1,130 @@
+State 1: <Initial predicate>
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_st = [ row |->
+      ( 0 :> "Absent" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 0,
+  retired |-> {} ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 2: <retire_bugLateProbeCreatesRow_terminal_alloc_EvalWL line 776, col 3 to line 869, col 66 of module retire_bugLateProbeCreatesRow>
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_st = [ row |->
+      ( 0 :> "Live" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 3: <retire_bugLateProbeCreatesRow_terminal_alloc_Terminate line 201, col 3 to line 225, col 66 of module retire_bugLateProbeCreatesRow>
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 4: <retire_bugLateProbeCreatesRow_terminal_alloc_step line 1037, col 9 to line 1038, col 60 of module retire_bugLateProbeCreatesRow>
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_st = [ row |->
+      ( 0 :> "Terminal" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {} ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_wl = [head |-> "Deleting", withdrawn |-> TRUE, keys |-> {0}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 5: <retire_bugLateProbeCreatesRow_terminal_alloc_EvalWL line 776, col 3 to line 869, col 66 of module retire_bugLateProbeCreatesRow>
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_st = [ row |->
+      ( 0 :> "Absent" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {0} ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_wl = [head |-> "Deleting", withdrawn |-> TRUE, keys |-> {0}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 6: <retire_bugLateProbeCreatesRow_terminal_alloc_StepLateProbe line 875, col 3 to line 877, col 109 of module retire_bugLateProbeCreatesRow>
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_gh = [ removedLive |-> FALSE,
+  curBad |-> FALSE,
+  bndBad |-> FALSE,
+  dup |-> FALSE,
+  vwhBad |-> FALSE ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_st = [ row |->
+      ( 0 :> "Absent" @@
+        1 :> "Absent" @@
+        2 :> "Absent" @@
+        3 :> "Absent" @@
+        4 :> "Absent" ),
+  lease |->
+      (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  probe |-> (0 :> TRUE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE),
+  nm |-> 1,
+  retired |-> {0} ]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_wl = [head |-> "Deleting", withdrawn |-> TRUE, keys |-> {0}]
+/\ retire_bugLateProbeCreatesRow_terminal_alloc_conf_step = [init |-> [tag |-> "UNIT"]]

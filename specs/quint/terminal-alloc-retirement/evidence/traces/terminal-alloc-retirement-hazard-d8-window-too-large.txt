@@ -1,0 +1,32 @@
+# terminal-alloc-retirement-hazard-d8-window-too-large: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  gh = [ removedLive |-> FALSE, curBad |-> FALSE, bndBad |-> FALSE, dup |-> FALSE, vwhBad |-> FALSE ]
+  st = [ row |-> ( 0 :> "Absent" @@ 1 :> "Absent" @@ 2 :> "Absent" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 0, retired |-> {} ]
+  sv = [complete |-> TRUE, ann |-> {}, emitted |-> {}]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {}]
+  conf_step = [init |-> [tag |-> "UNIT"]]
+
+State 2 [EvalWL]
+  st = [ row |-> ( 0 :> "Live" @@ 1 :> "Absent" @@ 2 :> "Absent" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 1, retired |-> {} ]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0}]
+
+State 3 [Terminate]
+  st = [ row |-> ( 0 :> "Terminal" @@ 1 :> "Absent" @@ 2 :> "Absent" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 1, retired |-> {} ]
+
+State 4 [EvalWL]
+  st = [ row |-> ( 0 :> "Terminal" @@ 1 :> "Live" @@ 2 :> "Absent" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 2, retired |-> {} ]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1}]
+
+State 5 [EvalWL]
+  st = [ row |-> ( 0 :> "Terminal" @@ 1 :> "Live" @@ 2 :> "Live" @@ 3 :> "Absent" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 3, retired |-> {} ]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1, 2}]
+
+State 6 [EvalWL]
+  st = [ row |-> ( 0 :> "Terminal" @@ 1 :> "Live" @@ 2 :> "Live" @@ 3 :> "Live" @@ 4 :> "Absent" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 4, retired |-> {} ]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1, 2, 3}]
+
+State 7 [EvalWL]
+  gh = [ removedLive |-> FALSE, curBad |-> FALSE, bndBad |-> TRUE, dup |-> FALSE, vwhBad |-> FALSE ]
+  st = [ row |-> ( 0 :> "Terminal" @@ 1 :> "Live" @@ 2 :> "Live" @@ 3 :> "Live" @@ 4 :> "Live" ), lease |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), probe |-> (0 :> FALSE @@ 1 :> FALSE @@ 2 :> FALSE @@ 3 :> FALSE @@ 4 :> FALSE), nm |-> 5, retired |-> {} ]
+  wl = [head |-> "Declared", withdrawn |-> FALSE, keys |-> {0, 1, 2, 3, 4}]

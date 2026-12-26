@@ -1,0 +1,59 @@
+State 1: <Initial predicate>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_mintOk = TRUE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_issued = {}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_view = {}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_pool = 1..5
+/\ raid_bugIdFromOrdinal_random_allocation_identity_kept = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugIdFromOrdinal_random_allocation_identity_phase = "Declared"
+/\ raid_bugIdFromOrdinal_random_allocation_identity_rows = << >>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupRow = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_down = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_floor = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_selOk = TRUE
+
+State 2: <raid_bugIdFromOrdinal_random_allocation_identity_Evaluate line 677, col 3 to line 774, col 67 of module raid_bugIdFromOrdinal>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_mintOk = TRUE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_issued = {1}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_view = {1}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_pool = 1..5
+/\ raid_bugIdFromOrdinal_random_allocation_identity_kept = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugIdFromOrdinal_random_allocation_identity_phase = "Declared"
+/\ raid_bugIdFromOrdinal_random_allocation_identity_rows = << >>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupRow = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_down = TRUE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_floor = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_selOk = TRUE
+
+State 3: <raid_bugIdFromOrdinal_random_allocation_identity_Boot line 225, col 3 to line 271, col 70 of module raid_bugIdFromOrdinal>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_mintOk = TRUE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_issued = {1}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupIssue = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_view = {1}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_pool = 1..5
+/\ raid_bugIdFromOrdinal_random_allocation_identity_kept = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugIdFromOrdinal_random_allocation_identity_phase = "Declared"
+/\ raid_bugIdFromOrdinal_random_allocation_identity_rows = << >>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupRow = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_down = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_floor = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_selOk = TRUE
+
+State 4: <raid_bugIdFromOrdinal_random_allocation_identity_Evaluate line 677, col 3 to line 774, col 67 of module raid_bugIdFromOrdinal>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_mintOk = TRUE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_issued = {1}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupIssue = TRUE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_view = {1}
+/\ raid_bugIdFromOrdinal_random_allocation_identity_pool = 1..5
+/\ raid_bugIdFromOrdinal_random_allocation_identity_kept = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_conf_step = [init |-> [tag |-> "UNIT"]]
+/\ raid_bugIdFromOrdinal_random_allocation_identity_phase = "Declared"
+/\ raid_bugIdFromOrdinal_random_allocation_identity_rows = <<[ord |-> 1, st |-> "Pending"]>>
+/\ raid_bugIdFromOrdinal_random_allocation_identity_dupRow = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_down = FALSE
+/\ raid_bugIdFromOrdinal_random_allocation_identity_floor = 0
+/\ raid_bugIdFromOrdinal_random_allocation_identity_selOk = TRUE
