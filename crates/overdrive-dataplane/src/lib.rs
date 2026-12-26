@@ -833,7 +833,7 @@ impl EbpfDataplane {
     /// Number of entries in the `BackendIdAllocator`'s memo table.
     ///
     /// Diagnostic surface — used by integration tests to verify that
-    /// `release()` is called after orphan-GC sweeps on both the
+    /// an id's memo is released when the id retires on both the
     /// non-empty and empty-backend paths.
     #[must_use]
     pub fn allocator_memo_len(&self) -> usize {
@@ -1706,9 +1706,14 @@ impl EbpfDataplane {
                 );
             }
         }
-        self.service_backends
+        let departing: std::collections::BTreeSet<u32> = self
+            .service_backends
             .lock()
-            .insert(service_key, planned.iter().map(|backend| backend.id.get()).collect());
+            .insert(service_key, planned.iter().map(|backend| backend.id.get()).collect())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        self.retire_unnamed_ids(&departing);
         let stale_reverse: std::collections::BTreeSet<BackendKeyPod> = {
             let mut tracker = self.service_reverse_nat_keys.lock();
             let prior = tracker.get(&service_key).cloned().unwrap_or_default();
@@ -1719,8 +1724,30 @@ impl EbpfDataplane {
         Ok(())
     }
 
-    /// Empty update: the outer-slot delete is the commit; historical Applied
-    /// identities stay readable for old receipts; the idempotent cleanup follows.
+    /// Retire the identity association and allocator memo of every id in
+    /// `candidates` that no committed generation of any frontend names. One
+    /// commit-section step: the association and the memo go together, and this
+    /// is the only place a memo is released after a commit. The caller holds
+    /// `service_apply_commit` for write and has already updated the tracker.
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the guards are scoped to the section whose all-or-nothing outcome they protect"
+    )]
+    fn retire_unnamed_ids(&self, candidates: &std::collections::BTreeSet<u32>) {
+        let named: std::collections::BTreeSet<u32> =
+            self.service_backends.lock().values().flat_map(|ids| ids.iter().copied()).collect();
+        let mut allocator = self.backend_id_alloc.lock();
+        let mut identities = self.backend_identities.lock();
+        for id in candidates.difference(&named) {
+            identities.remove(id);
+            if let Ok(backend_id) = overdrive_core::id::BackendId::new(*id) {
+                allocator.release(backend_id);
+            }
+        }
+    }
+
+    /// Empty update: the outer-slot delete is the commit; an id no remaining
+    /// frontend names retires with it; the idempotent cleanup follows.
     fn withdraw_service(
         &self,
         frontend_key: crate::maps::wire::ServiceKey,
@@ -1737,12 +1764,14 @@ impl EbpfDataplane {
                 .delete(service_key)
                 .map_err(|e| hash_of_maps_error("SERVICE_MAP outer delete", e))?;
         }
-        {
+        let departing: std::collections::BTreeSet<u32> = {
             let mut tracker = self.service_backends.lock();
-            for service_key in &matching_keys {
-                tracker.remove(service_key);
-            }
-        }
+            matching_keys
+                .iter()
+                .flat_map(|service_key| tracker.remove(service_key).unwrap_or_default())
+                .collect()
+        };
+        self.retire_unnamed_ids(&departing);
         let stale_reverse = {
             let mut tracker = self.service_reverse_nat_keys.lock();
             matching_keys.iter().flat_map(|key| tracker.remove(key).unwrap_or_default()).collect()
@@ -1755,7 +1784,8 @@ impl EbpfDataplane {
     /// update into a failure: a `BACKEND_MAP` orphan that cannot be removed is
     /// swept again by the next update's full scan, and a reverse-NAT key that
     /// cannot be removed stays in `service_cleanup_debt` until a later update
-    /// removes it. Applied identities are never removed.
+    /// removes it. The sweep releases nothing: an id's memo and association
+    /// retire in the commit that removes the id from every generation.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the guards are scoped to the section whose all-or-nothing outcome they protect"
@@ -1768,21 +1798,15 @@ impl EbpfDataplane {
             self.service_backends.lock().values().flat_map(|ids| ids.iter().copied()).collect();
         {
             let mut backend_map = self.backend_map.lock();
-            let released = match crate::gc::sweep_orphan_backends_in(&mut **backend_map, &live_ids)
-            {
-                Ok(removed) => removed,
-                Err(crate::gc::GcError::Remove {
-                    offending_id,
-                    removed_before_failure,
-                    source,
-                }) => {
+            match crate::gc::sweep_orphan_backends_in(&mut **backend_map, &live_ids) {
+                Ok(_) => {}
+                Err(crate::gc::GcError::Remove { offending_id, source, .. }) => {
                     tracing::warn!(
                         name: "dataplane.service_cleanup.deferred",
                         backend_id = offending_id,
                         error = %source,
                         "BACKEND_MAP orphan removal deferred to the next update"
                     );
-                    removed_before_failure
                 }
                 Err(crate::gc::GcError::KeysIteration { source }) => {
                     tracing::warn!(
@@ -1790,13 +1814,6 @@ impl EbpfDataplane {
                         error = %source,
                         "BACKEND_MAP orphan sweep deferred to the next update"
                     );
-                    Vec::new()
-                }
-            };
-            let mut allocator = self.backend_id_alloc.lock();
-            for removed_id in released {
-                if let Ok(bid) = overdrive_core::id::BackendId::new(removed_id) {
-                    allocator.release(bid);
                 }
             }
         }
@@ -1992,6 +2009,10 @@ impl Dataplane for EbpfDataplane {
     ///    and new inner maps, so concurrent XDP readers see one or the other.
     /// 4. Publish every reserved identity as `Applied`, update the trackers and
     ///    release the guard.
+    ///    Every id the update removes from every committed generation of every
+    ///    frontend retires in this step: its identity association and its
+    ///    allocator memo are removed together, and a later read of it is
+    ///    `BackendIdentityMissing`.
     /// 5. Post-commit orphan cleanup: sweep `BACKEND_MAP` and the stale
     ///    reverse-NAT keys. A key that cannot be removed becomes cleanup debt
     ///    retried by the next update; it never turns the committed update into
@@ -2003,7 +2024,8 @@ impl Dataplane for EbpfDataplane {
     /// releases the fresh allocator memos. The original stage error is
     /// returned, or [`DataplaneError::ServiceApplyRollback`] when a restore (a
     /// delete or an in-place restore, R-60) also failed. An empty update
-    /// deletes the outer slot (the commit) and then cleans up.
+    /// deletes the outer slot (the commit), retires the ids no remaining
+    /// frontend names, and then cleans up.
     ///
     /// VIP port note: the VIP port for the SERVICE_MAP `ServiceKey`
     /// and the reverse-NAT `VipPod` value is sourced from

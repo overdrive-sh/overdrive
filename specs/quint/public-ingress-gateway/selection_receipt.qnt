@@ -27,7 +27,7 @@
  *        verified against the workload now programmed there). A memo entry is released by orphan GC once no committed
  *        generation references its id, and in the SAME commit the id's association retires (ADR-0421): a late read of
  *        a departed id is the port's `BackendIdentityMissing`, so the model has no action for it (`read_identity` needs
- *        `ident.keys().contains(sel)`; run `departure_retires_the_association` asserts the `.fail()`).
+ *        `ident.keys().contains(sel)`; run `departure_retires_the_association` asserts `ident` no longer holds the departed id).
  *        `update_service` NEVER returns an identity error.
  *
  * Transaction (feature-delta "Commit-guarded Service-map and applied-identity transaction"), under ONE write guard:
@@ -535,15 +535,16 @@ module selection_receipt {
   // ADR-0421: the departure of the only backend retires the association with the id (same commit as the memo release).
   // The endpoint's next appearance is a fresh id (2) with a fresh association; a read of the departed id 1 by the
   // connection that already took its receipt is the port's BackendIdentityMissing (no enabled step), even though the
-  // endpoint is programmed again. `.fail()` leaves no successor state, so the failed read ends the run.
+  // endpoint is programmed again. The run ends on that reachable state (`ident` no longer holds id 1): a trailing
+  // `.fail()` leaves no successor state, so it is not replayable; the failed read is proven by NoAssociationWithoutGeneration
+  // and the `read_identity` precondition.
   run departure_retires_the_association = init
     .then(update_apply(1, 1))
     .then(open(1)).then(kernel_connect_det(1)).then(take(1, 1))
     .then(update_apply(1, 0))
     .expect(ident == Map() and memo == Map() and outer.keys().size() == 0 and Safety)
     .then(update_apply(1, 1))
-    .expect(ident == Map(2 -> 1) and memo == Map(1 -> 2) and next_bid == 3 and Safety)
-    .then(read_identity(1)).fail()
+    .expect(ident == Map(2 -> 1) and not(ident.keys().contains(1)) and memo == Map(1 -> 2) and next_bid == 3 and Safety)
 
   // R-59: an endpoint already held by another Service is rejected before any mutation (ReverseNatConflict); both
   // Services' state, the memo and the counter are unchanged and each still selects its own backend

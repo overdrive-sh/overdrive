@@ -104,7 +104,9 @@ pub trait GatewayConnectDataplane: GatewayConnectCleanup + Send + Sync {
     /// programmed the id's endpoint. A pure read that waits for an in-flight
     /// commit and writes nothing. A receipt taken before a takeover and read
     /// after the re-association resolves the new workload; an id never
-    /// published is [`GatewayConnectDataplaneError::BackendIdentityMissing`].
+    /// published, or that retired in the commit that removed it from every
+    /// committed generation of every frontend, is
+    /// [`GatewayConnectDataplaneError::BackendIdentityMissing`].
     fn selected_backend_identity(
         &self,
         backend_id: BackendId,

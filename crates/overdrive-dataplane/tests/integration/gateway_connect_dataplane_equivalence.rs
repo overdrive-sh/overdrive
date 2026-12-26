@@ -615,7 +615,6 @@ fn withdraw_retirement_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime)
 /// memo of the ids the withdraw departs).
 #[overdrive_test(guest = "mtls-relay")]
 #[test]
-#[should_panic(expected = "a withdrawn Service's backend id reads BackendIdentityMissing")]
 fn host_and_sim_agree_that_a_withdrawn_services_ids_retire_and_the_endpoint_gets_a_fresh_id() {
     let host = Host::new_tagged("h421a");
     let sim = Sim::new();
@@ -674,7 +673,6 @@ fn departure_retirement_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "mtls-relay")]
 #[test]
-#[should_panic(expected = "an id that left a non-empty generation reads BackendIdentityMissing")]
 fn host_and_sim_agree_that_an_id_departing_a_non_empty_update_retires() {
     let host = Host::new_tagged("h421b");
     let sim = Sim::new();
@@ -757,7 +755,6 @@ fn shared_id_script<O: Owner>(owner: &O, rt: &tokio::runtime::Runtime) -> Vec<St
 /// CONTRACT_SHAPE: bounded-change.
 #[overdrive_test(guest = "mtls-relay")]
 #[test]
-#[should_panic(expected = "an id no frontend names any longer reads BackendIdentityMissing")]
 fn host_and_sim_agree_that_a_shared_id_retires_with_the_last_frontend_that_names_it() {
     let host = Host::new_tagged("h421d");
     let sim = Sim::new();

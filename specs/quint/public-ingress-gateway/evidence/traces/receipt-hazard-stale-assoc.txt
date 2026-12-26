@@ -1,4 +1,4 @@
-# receipt-hazard-stale-assoc: counterexample, 8 state(s) (from the TLC trace)
+# receipt-hazard-stale-assoc: counterexample, 7 state(s) (from the TLC trace)
 
 State 1
   memo = << >>
@@ -19,12 +19,6 @@ State 1
   infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
 
 State 2 [step]
-  intents = <<1>>
-  conn = <<"opened">>
-  next_cookie = 2
-  ckey = <<1>>
-
-State 3 [step]
   memo = <<1>>
   upd = 1
   next_bid = 2
@@ -32,18 +26,18 @@ State 3 [step]
   guard = TRUE
   infl = [on |-> TRUE, key |-> 1, ents |-> <<1>>, assoc |-> <<1>>, wls |-> <<1>>, fresh_addrs |-> {1}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
 
-State 4 [step]
+State 3 [step]
   g = [committed |-> {1}, prog |-> <<1>>, rbBad |-> FALSE, badSel |-> FALSE]
   outer = <<<<1>>>>
   infl = [on |-> TRUE, key |-> 1, ents |-> <<1>>, assoc |-> <<1>>, wls |-> <<1>>, fresh_addrs |-> {1}, prior |-> << >>, identBefore |-> << >>, committed |-> TRUE]
 
-State 5 [step]
+State 4 [step]
   resv = << >>
   guard = FALSE
   ident = <<1>>
   infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
 
-State 6 [step]
+State 5 [step]
   memo = <<1, 2>>
   upd = 2
   next_bid = 3
@@ -51,12 +45,12 @@ State 6 [step]
   guard = TRUE
   infl = [on |-> TRUE, key |-> 1, ents |-> <<1, 1>>, assoc |-> (2 :> 1), wls |-> <<2, 1>>, fresh_addrs |-> {2}, prior |-> <<1>>, identBefore |-> <<1>>, committed |-> FALSE]
 
-State 7 [step]
+State 6 [step]
   g = [committed |-> {1, 2}, prog |-> <<2, 1>>, rbBad |-> FALSE, badSel |-> FALSE]
   outer = <<<<1, 1>>>>
   infl = [on |-> TRUE, key |-> 1, ents |-> <<1, 1>>, assoc |-> (2 :> 1), wls |-> <<2, 1>>, fresh_addrs |-> {2}, prior |-> <<1>>, identBefore |-> <<1>>, committed |-> TRUE]
 
-State 8 [step]
+State 7 [step]
   resv = << >>
   guard = FALSE
   ident = <<1, 1>>

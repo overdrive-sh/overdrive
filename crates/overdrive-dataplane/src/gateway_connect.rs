@@ -39,8 +39,10 @@ use crate::EbpfDataplane;
 ///
 /// `Reserved` is inserted before any map work of an `update_service` and is not
 /// readable; `Applied` replaces it after the outer swap. An `Applied` association
-/// is never removed for the process lifetime; a later commit that programs a
-/// different workload at the id's endpoint re-associates it.
+/// lives until the commit that removes its id from every committed generation of
+/// every frontend, which retires it together with the id's allocator memo; a
+/// commit that programs a different workload at the id's endpoint while the id
+/// stays named re-associates it.
 pub(crate) enum BackendIdentityState {
     Reserved,
     Applied { spiffe_id: SpiffeId },

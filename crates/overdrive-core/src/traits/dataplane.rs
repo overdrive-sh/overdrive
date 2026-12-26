@@ -178,6 +178,13 @@ pub trait Dataplane: Send + Sync + 'static {
     ///   association changes only with the commit; a failure before the
     ///   commit leaves the prior association. The same workload at a
     ///   memoised endpoint changes no association and no fingerprint.
+    /// - An id that the commit removes from every committed generation of every
+    ///   frontend retires in that commit: its association and its endpoint's
+    ///   memo are removed together, `selected_backend_identity` of it is
+    ///   `BackendIdentityMissing`, and the endpoint programmed again is given a
+    ///   never-issued id. An id any frontend's committed generation still names
+    ///   keeps both. Retirement does not depend on the removal of the id's
+    ///   backend map entry.
     /// - One endpoint named twice in one call (the same workload twice or two
     ///   workloads) is refused with [`DataplaneError::LoadFailed`] before any
     ///   write; nothing changes.

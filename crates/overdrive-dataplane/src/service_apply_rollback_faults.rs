@@ -587,9 +587,6 @@ fn backend_of(octet: u8, name: &str) -> Backend {
 /// stays until generation 3).
 #[overdrive_test(guest = "mtls-relay")]
 #[test]
-#[should_panic(
-    expected = "a departed id reads BackendIdentityMissing although its map sweep was deferred"
-)]
 fn a_departed_id_is_retired_although_its_map_removal_failed() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

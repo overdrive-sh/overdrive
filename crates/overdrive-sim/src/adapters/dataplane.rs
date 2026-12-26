@@ -78,15 +78,15 @@ struct ServiceState {
     reverse_nat: BTreeMap<BackendKey, Ipv4Addr>,
     /// Allocator memo: `(backend address, proto) -> BackendId` for every
     /// endpoint a live service still names. Mirrors the host
-    /// `BackendIdAllocator` memo: released when no service names the endpoint
-    /// (orphan GC), and the counter never recycles an id.
+    /// `BackendIdAllocator` memo: released, with the id's association, when no
+    /// service names the endpoint, and the counter never recycles an id.
     backend_memo: BTreeMap<(SocketAddr, Proto), BackendId>,
     /// The next `BackendId` the monotonic counter hands out (starts at 1).
     next_backend_id: u32,
-    /// Applied identity of every `BackendId` ever minted: re-associated when a
-    /// different workload is programmed at the id's endpoint, and retained
-    /// after the id leaves its service, so an old receipt still resolves
-    /// (mirrors the host's process-lifetime `Applied` associations).
+    /// Applied identity of every `BackendId` a service still names:
+    /// re-associated when a different workload is programmed at the id's
+    /// endpoint, and removed with the id's memo when no service names the id
+    /// (mirrors the host's commit-section retirement).
     identities: BTreeMap<BackendId, SpiffeId>,
 }
 
@@ -278,8 +278,8 @@ impl SimDataplane {
             .min()
     }
 
-    /// The applied identity of `backend_id`, if it was ever minted by this
-    /// instance. Test-support surface for `SimGatewayConnectDataplane`.
+    /// The applied identity of `backend_id`, if a service still names the id on
+    /// this instance. Test-support surface for `SimGatewayConnectDataplane`.
     pub(crate) fn applied_identity(&self, backend_id: BackendId) -> Option<SpiffeId> {
         self.state.lock().identities.get(&backend_id).cloned()
     }
@@ -507,16 +507,25 @@ impl Dataplane for SimDataplane {
             state.reverse_nat.remove(key);
         }
 
-        // Orphan release (mirrors the host's post-commit sweep): an endpoint no
-        // service names any longer leaves the allocator memo, so a later update
-        // may bind it to another workload under a fresh id. Applied identities
-        // are retained.
+        // Retirement (mirrors the host's commit-section retirement): an endpoint
+        // no service names any longer leaves the allocator memo and its id loses
+        // its association in the same step, so a later update binds the endpoint
+        // to another workload under a fresh id and the old id reads missing.
         let live_endpoints: std::collections::BTreeSet<(SocketAddr, Proto)> = state
             .services
             .iter()
             .flat_map(|((_v, _port, p), bs)| bs.iter().map(move |b| (b.addr, *p)))
             .collect();
+        let retired: Vec<BackendId> = state
+            .backend_memo
+            .iter()
+            .filter(|(endpoint, _)| !live_endpoints.contains(endpoint))
+            .map(|(_, id)| *id)
+            .collect();
         state.backend_memo.retain(|endpoint, _| live_endpoints.contains(endpoint));
+        for id in &retired {
+            state.identities.remove(id);
+        }
 
         // Drop the guard before returning so the mutex is released
         // before any caller `.await` resumes — minimises contention

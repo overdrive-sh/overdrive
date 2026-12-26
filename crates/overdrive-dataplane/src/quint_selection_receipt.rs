@@ -659,7 +659,6 @@ fn selection_receipt_commit_then_select() -> impl Driver {
     max_samples = 1
 )]
 #[overdrive_test(guest = "cgroup-default", profile = "quint")]
-#[should_panic(expected = "State invariant failed")]
 fn selection_receipt_replacement_reuses_backend_id() -> impl Driver {
     ReceiptConfDriver::new()
 }
@@ -714,7 +713,6 @@ fn selection_receipt_different_workload_takeover() -> impl Driver {
     max_samples = 1
 )]
 #[overdrive_test(guest = "cgroup-default", profile = "quint")]
-#[should_panic(expected = "State invariant failed")]
 fn selection_receipt_departure_retires_the_association() -> impl Driver {
     ReceiptConfDriver::new()
 }
@@ -763,7 +761,6 @@ fn selection_receipt_restart_destroys_receipts() -> impl Driver {
     seed = "1"
 )]
 #[overdrive_test(guest = "cgroup-default", profile = "quint")]
-#[should_panic(expected = "State invariant failed")]
 fn selection_receipt_receipt_conf_randomized_traces() -> impl Driver {
     ReceiptConfDriver::new()
 }

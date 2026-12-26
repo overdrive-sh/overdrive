@@ -35,6 +35,11 @@
 //! completed handshake with it, after which the request octets flow), whichever order the
 //! Route generations, the address changes and the requests came in.
 //!
+//! The row `withdraw-then-program-endpoint` withdraws the Service and programs its endpoint
+//! again. The world learns the backend id the Service selects before the withdraw and reads it
+//! after each step: a read that resolves an identity while no committed generation names the id
+//! is a violation (an association retires with its id).
+//!
 //! # The oracle
 //!
 //! A ledger of the generations the world applied (named `g<n>` in apply order) turns each status
@@ -87,7 +92,7 @@ use overdrive_core::cpu_quantity::CpuQuantity;
 use overdrive_core::dataplane::{Proto, ServiceFrontend};
 use overdrive_core::eval_broker::{Evaluation, EvaluationBroker};
 use overdrive_core::gateway_identity::{GatewayIdentityDesired, GatewayIdentityEpoch};
-use overdrive_core::id::{ContentHash, NodeId, ServiceVip, WorkloadId};
+use overdrive_core::id::{BackendId, ContentHash, NodeId, ServiceVip, WorkloadId};
 use overdrive_core::public_ingress::{
     GatewayApplicationGenerationStatus, GatewayApplicationStatusRowV1, GatewayListenerStatus,
     PublicCertifiedKeyId, PublicHostname, PublicRouteInput, Route, RouteGeneration, RouteId,
@@ -232,6 +237,9 @@ row_enum! {
         HandAddressToOtherWorkload {} = "hand-address-to-other-workload",
         /// The Route's own Service holds its address again (a same-id redeploy).
         ReturnAddressToRouteService {} = "return-address-to-route-service",
+        /// The Service is withdrawn and its endpoint programmed again by the holder it has, the
+        /// way a redeploy at the same endpoint reaches the dataplane.
+        WithdrawThenProgramEndpoint {} = "withdraw-then-program-endpoint",
         /// Begin the final shutdown with `grace_ms` of grace.
         BeginShutdown { grace_ms: u64 } = "begin-shutdown",
         /// Hold the staged gates parked at the connect probe or the identity wait.
@@ -324,6 +332,7 @@ impl GatewayRows for GatewayLifecycleRow {
             Self::RestartOwner { .. } => world.restart_owner().await,
             Self::HandAddressToOtherWorkload { .. } => world.hand_address_to_other(trace).await,
             Self::ReturnAddressToRouteService { .. } => world.return_address(trace).await,
+            Self::WithdrawThenProgramEndpoint { .. } => world.reprogram_endpoint(trace).await,
             Self::BeginShutdown { grace_ms, .. } => world.final_shutdown(*grace_ms).await,
             Self::FaultGatewayConnectHold { .. } => world.hold_connect_probe(trace).await,
             Self::FaultGatewayConnectRelease { .. } => world.release_connect_probe(trace).await,
@@ -559,6 +568,7 @@ enum LifecycleOwn {
     Restart,
     HandAddress,
     ReturnAddress,
+    ReprogramEndpoint,
 }
 
 /// The rows only a shutdown plan holds.
@@ -674,6 +684,16 @@ fn insert_address_window(
     body.insert(back, Token::Own(LifecycleOwn::ReturnAddress));
 }
 
+/// Withdraw the Service and program its endpoint again: one row after the first apply, drawn for a
+/// share of the seeds.
+fn insert_reprogram_row(body: &mut Vec<Token<LifecycleOwn>>, faults: &mut rand_chacha::ChaCha8Rng) {
+    if !faults.gen_bool(0.5) {
+        return;
+    }
+    let at = faults.gen_range(1..=body.len());
+    body.insert(at, Token::Own(LifecycleOwn::ReprogramEndpoint));
+}
+
 /// Plan `gateway-application-generation-lifecycle-is-safe`: a pure function of the seed
 /// (ADR-0392). Offsets and the runtime seed come from `schedule`; counts, spans and graces from
 /// `workload`; the Route's id and paths from `ids`; where the hold windows fall from `faults`.
@@ -709,6 +729,7 @@ fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
         (&mut draft.schedule, &mut draft.faults),
     );
     insert_address_window(&mut body, &mut draft.faults);
+    insert_reprogram_row(&mut body, &mut draft.faults);
 
     let grace_ms = draft.workload.gen_range(SHUTDOWN_GRACE_MS);
     let (route_id, hostname) = (draft.route_id.clone(), draft.hostname.clone());
@@ -717,6 +738,10 @@ fn plan_lifecycle(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
     let mut retained_until_ms = 0_u64;
     for token in body {
         let quiet = match token {
+            Token::Own(LifecycleOwn::ReprogramEndpoint) => {
+                rows.push(GatewayLifecycleRow::WithdrawThenProgramEndpoint { at_ms });
+                0
+            }
             Token::Own(LifecycleOwn::HandAddress) => {
                 rows.push(GatewayLifecycleRow::HandAddressToOtherWorkload { at_ms });
                 0
@@ -2447,6 +2472,49 @@ impl<R: GatewayRows> GatewayWorld<R> {
         }
         trace.scenario("address", "held by another workload");
         self.observe("hand-address-to-other-workload", trace).await
+    }
+
+    /// The `withdraw-then-program-endpoint` row. The world learns the `BackendId` the Service
+    /// selects, as a receipt hands it to the gateway, withdraws the Service and programs the same
+    /// endpoint again for the workload that held it. The id it learned has left every committed
+    /// generation, so a read of it must not resolve an identity unless a committed generation
+    /// still names it. The read goes to the dataplane's association table beneath the connect
+    /// port, so no fault armed for a retained connection is consumed by the observation.
+    async fn reprogram_endpoint(&mut self, trace: &mut Trace) -> Result<(), Violation> {
+        let addresses = self.ports.addresses;
+        let frontend = frontend_for(addresses).map_err(violation)?;
+        let learned = self
+            .ports
+            .dataplane
+            .selected_backend_for(addresses.vip, SERVICE_PORT, Proto::Tcp)
+            .ok_or_else(|| {
+                violation("the Service names no backend to learn an id from".to_owned())
+            })?;
+        self.ports
+            .dataplane
+            .update_service(frontend, Vec::new())
+            .await
+            .map_err(|error| violation(format!("withdraw the Service: {error}")))?;
+        self.check_departed_read(learned, "after the withdraw")?;
+        let holder = if self.other_workload_since_legs.is_some() { "docs-site" } else { "api" };
+        self.program_service_holder(holder).await?;
+        self.check_departed_read(learned, "after the endpoint was programmed again")?;
+        trace.scenario("endpoint", "withdrawn and programmed again");
+        self.observe("withdraw-then-program-endpoint", trace).await
+    }
+
+    /// An `Ok(identity)` read of `learned` implies a committed generation names that id.
+    fn check_departed_read(&self, learned: BackendId, when: &str) -> Result<(), Violation> {
+        let addresses = self.ports.addresses;
+        let named =
+            self.ports.dataplane.selected_backend_for(addresses.vip, SERVICE_PORT, Proto::Tcp)
+                == Some(learned);
+        if self.ports.dataplane.applied_identity(learned).is_some() && !named {
+            return Err(violation(format!(
+                "a backend id no committed generation names resolved an identity {when}"
+            )));
+        }
+        Ok(())
     }
 
     /// The `return-address-to-route-service` row.
