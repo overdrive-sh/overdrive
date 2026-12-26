@@ -7,16 +7,12 @@ State 1
   ckey = << >>
   next_bid = 1
   taken = << >>
-  selw = << >>
   upd = 0
   conf_step = [init |-> [tag |-> "UNIT"]]
   infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
-  chg = << >>
-  epoch = 0
   memo = << >>
-  g = [ committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE, rdBad |-> FALSE ]
+  g = [committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE]
   conn = << >>
-  reg = << >>
   next_cookie = 1
   resv = << >>
   outer = << >>

@@ -10,5 +10,5 @@ module receipt_bugStaleAssoc { import selection_receipt(OFF = Set("staleAssoc"),
 module receipt_bugTakeAny { import selection_receipt(OFF = Set("takeAny"), REC = false, MAXUPD = 2).* from "../selection_receipt" }
 // R-59: update_service accepts an endpoint whose reverse-NAT key already maps to another Service
 module receipt_bugRnatShare { import selection_receipt(OFF = Set("rnatShare"), REC = false, MAXUPD = 2).* from "../selection_receipt" }
-// ADR-0421: the identity read ignores the association-change stamp recorded since the intent was registered
-module receipt_bugNoFence { import selection_receipt(OFF = Set("noFence"), REC = false, MAXUPD = 2).* from "../selection_receipt" }
+// ADR-0421: a departed BackendId keeps its association after its allocator memo is released
+module receipt_bugKeepDeparted { import selection_receipt(OFF = Set("keepDeparted"), REC = false, MAXUPD = 2).* from "../selection_receipt" }

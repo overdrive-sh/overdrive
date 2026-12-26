@@ -1,0 +1,52 @@
+# receipt-hazard-keep-departed: counterexample, 7 state(s) (from the TLC trace)
+
+State 1
+  ckey = << >>
+  next_bid = 1
+  intents = << >>
+  next_cookie = 1
+  infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
+  g = [committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE]
+  memo = << >>
+  conf_step = [init |-> [tag |-> "UNIT"]]
+  outer = << >>
+  guard = FALSE
+  ident = << >>
+  conn = << >>
+  taken = << >>
+  upd = 0
+  resv = << >>
+  receipts = << >>
+
+State 2 [step]
+  next_bid = 2
+  infl = [on |-> TRUE, key |-> 1, ents |-> <<1>>, assoc |-> <<1>>, wls |-> <<1>>, fresh_addrs |-> {1}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
+  memo = <<1>>
+  guard = TRUE
+  upd = 1
+  resv = <<1>>
+
+State 3 [step]
+  infl = [on |-> TRUE, key |-> 1, ents |-> <<1>>, assoc |-> <<1>>, wls |-> <<1>>, fresh_addrs |-> {1}, prior |-> << >>, identBefore |-> << >>, committed |-> TRUE]
+  g = [committed |-> {1}, prog |-> <<1>>, rbBad |-> FALSE, badSel |-> FALSE]
+  outer = <<<<1>>>>
+
+State 4 [step]
+  infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
+  guard = FALSE
+  ident = <<1>>
+  resv = << >>
+
+State 5 [step]
+  infl = [on |-> TRUE, key |-> 1, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> <<1>>, identBefore |-> <<1>>, committed |-> FALSE]
+  guard = TRUE
+  upd = 2
+
+State 6 [step]
+  infl = [on |-> TRUE, key |-> 1, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> <<1>>, identBefore |-> <<1>>, committed |-> TRUE]
+  memo = << >>
+  outer = << >>
+
+State 7 [step]
+  infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
+  guard = FALSE

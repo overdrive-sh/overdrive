@@ -2,14 +2,12 @@
 
 State 1
   resv = << >>
-  g = [ committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE, rdBad |-> FALSE ]
+  g = [committed |-> {}, prog |-> << >>, rbBad |-> FALSE, badSel |-> FALSE]
   conf_step = [init |-> [tag |-> "UNIT"]]
   upd = 0
   ckey = << >>
   next_cookie = 1
-  selw = << >>
   receipts = << >>
-  chg = << >>
   outer = << >>
   next_bid = 1
   infl = [on |-> FALSE, key |-> 0, ents |-> << >>, assoc |-> << >>, wls |-> << >>, fresh_addrs |-> {}, prior |-> << >>, identBefore |-> << >>, committed |-> FALSE]
@@ -17,9 +15,7 @@ State 1
   ident = << >>
   taken = << >>
   memo = << >>
-  reg = << >>
   intents = << >>
-  epoch = 0
   conn = << >>
 
 State 2 [step]
@@ -31,7 +27,7 @@ State 2 [step]
   memo = <<1>>
 
 State 3 [step]
-  g = [ committed |-> {1}, prog |-> <<1>>, rbBad |-> FALSE, badSel |-> FALSE, rdBad |-> FALSE ]
+  g = [committed |-> {1}, prog |-> <<1>>, rbBad |-> FALSE, badSel |-> FALSE]
   outer = <<<<1>>>>
   infl = [on |-> TRUE, key |-> 1, ents |-> <<1>>, assoc |-> <<1>>, wls |-> <<1>>, fresh_addrs |-> {1}, prior |-> << >>, identBefore |-> << >>, committed |-> TRUE]
 

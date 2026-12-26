@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed. Not approved by the user. If approved, it narrows the retention stated in the
+Proposed. The user chose this decision over the alternatives below on 2026-12-26; the ADR stays
+Proposed until the design review completes. It narrows the retention stated in the
 implementation of [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md) and
 [ADR-0347](adr-0347-dataplane-backend-identity-association-carries-the-workload-identity.md)
 (an association outlives its id) and supports the comparison in
@@ -40,7 +41,7 @@ intent, the BPF hook, the receipt layout and the maps are unchanged.
 
 | Alternative | Why it lost |
 |---|---|
-| Retire the association and also fence a live id's re-association with a registration-bound epoch (a cross-crate intent field, a new port parameter and error) | It closes a re-association that the production path does not produce (the analysis shows another VIP is refused and a recycled frontend passes through an empty generation); only the seeded sim produces it. It costs a port and intent change across eight implementers and seven literals, a larger exhaustively checked model and a conservative extra refusal. Kept as an option for the user, not the decision |
+| Retire the association and also fence a live id's re-association with a registration-bound epoch (a cross-crate intent field, a new port parameter and error) | It closes a re-association that the production path does not produce (the analysis shows another VIP is refused and a recycled frontend passes through an empty generation); only the seeded sim produces it. It costs a port and intent change across eight implementers and seven literals, a larger exhaustively checked model and a conservative extra refusal. Not chosen (user ruling 2026-12-26) |
 | The hook writes a commit generation into the receipt, read from the inner map it selected from | Needs a wider receipt in two mirrored crates, two more inner-array slots, a verifier re-baseline for a hook with no Tier 2 backstop, a retention rule that needs the set of registered intents, and Tier 3-only proof; no measured gain |
 | A new `BackendId` per `(endpoint, workload)`, old ids keep their identity | Ruled out by ADR-0347 (two live ids per endpoint, a consumed id per takeover) |
 | Resolve the identity inside `take_receipt` | The window from the hook to `take_receipt` still contains the TCP handshake; it narrows and does not close |
@@ -57,10 +58,10 @@ intent, the BPF hook, the receipt layout and the maps are unchanged.
   entry under an id no generation names and cannot make an association readable.
 - The property proven is relative to the dataplane's programmed state. After a serve restart the
   dataplane can program an endpoint from a stale persisted row while another workload's guest holds
-  it, until the owning reconciler rewrites the row; the exact-peer handshake check refuses that peer
-  and no HTTP octet is sent. This is outside the property and is recorded as a decision for the user
-  in the feature delta.
-- Statements this reverses, named in the feature delta: "historical Applied identities stay readable
+  it; the exact-peer handshake check refuses that peer and no HTTP octet is sent. That is outside
+  this decision and is the subject of [ADR-0422](adr-0422-service-backends-rows-are-re-derived-from-observed-allocations-at-boot.md)
+  (Proposed).
+- Statements this reverses (approved by the user on 2026-12-26), named in the feature delta: "historical Applied identities stay readable
   for old receipts" and "never removed" (the commit-section comments and the type documentation), the
   equivalence-test step that pins them, and the claim of the racing-update test that no read of a
   selected id is ever an error.
