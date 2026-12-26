@@ -1,0 +1,19 @@
+run_id=20261226T202321.255991251Z-3576962 phase=start timestamp=2026-12-26T20:23:21.267190779Z
+2026-12-26T20:23:34.619823124Z CHECK P.1 OBSERVED pay-api is Running
+2026-12-26T20:23:34.802823195Z CHECK P.2 OBSERVED gateway status reports listener_bound after the Route is declared
+2026-12-26T20:23:34.945044686Z CHECK C.1 OBSERVED control GET https://pay.example.test/exact with Authorization header while pay-api serves returns 200 (attempts: 1)
+2026-12-26T20:23:35.081143039Z CHECK C.2 OBSERVED control GET /customers/cus_8841337/exact with the same header reaches the guest and is answered by it (http_code=404; the guest 404s unknown paths)
+2026-12-26T20:23:38.127653062Z CHECK C.3 OBSERVED serve stdout+stderr carry 0 refusal-event lines (event name or its message text) after the control requests
+2026-12-26T20:23:38.398610097Z CHECK D.1 OBSERVED workload delete pay-api completed
+2026-12-26T20:23:40.796838216Z CHECK D.2 OBSERVED docs-site is Running
+2026-12-26T20:23:40.818052146Z CHECK D.3 OBSERVED docs-site's VIP (10.96.0.2) equals the VIP pay-api held (10.96.0.2)
+2026-12-26T20:23:40.946305350Z CHECK T.1 OBSERVED request to https://pay.example.test/customers/cus_8841337/exact with Authorization header answered 502 (attempts: 1, last http_code=502)
+2026-12-26T20:23:44.086709376Z CHECK V.1 OBSERVED 1 serve output line(s) carry the refusal message text with no log-level override (T3-event-lines.out)
+2026-12-26T20:23:44.097423036Z CHECK V.0 NOT_OBSERVED the literal event name gateway.upstream.identity_refused appears in serve output (T3-event-name-lines.out)
+2026-12-26T20:23:44.110226739Z CHECK V.2 OBSERVED the event line is at WARN level
+2026-12-26T20:23:44.127511671Z CHECK V.3 OBSERVED the event line names pay-route, pay-api and docs-site
+2026-12-26T20:23:44.139630332Z CHECK V.4 OBSERVED the event line contains neither the bearer value, the customer id, nor the path
+2026-12-26T20:23:44.155893413Z CHECK V.5 OBSERVED neither the bearer value nor the customer id appears anywhere in the serve stdout/stderr
+2026-12-26T20:23:44.162405125Z cleanup begins
+2026-12-26T20:24:00.292219463Z cleanup ends; failed_checks=1
+run_id=20261226T202321.255991251Z-3576962 phase=end failed_checks=1 timestamp=2026-12-26T20:24:00.298349058Z

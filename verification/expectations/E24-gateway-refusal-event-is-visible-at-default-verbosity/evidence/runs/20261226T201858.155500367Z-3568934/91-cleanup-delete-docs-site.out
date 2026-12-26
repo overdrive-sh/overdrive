@@ -1,0 +1,3 @@
+Accepted the deletion of workload 'docs-site'.
+Endpoint: https://127.0.0.1:34635/
+Next: overdrive workload describe docs-site

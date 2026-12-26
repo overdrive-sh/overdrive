@@ -1,0 +1,5 @@
+Deleting workload 'pay-api'.
+Routes still declared (not withdrawn): pay-route
+Remaining  ending_allocations, purging_service, releasing_addresses
+Remaining  purging_service, releasing_addresses
+Deleted workload 'pay-api'.

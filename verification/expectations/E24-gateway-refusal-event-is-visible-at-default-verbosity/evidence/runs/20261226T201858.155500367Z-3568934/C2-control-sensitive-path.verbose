@@ -1,0 +1,55 @@
+* Added pay.example.test:443:127.0.0.1 to DNS cache
+* Hostname pay.example.test was found in DNS cache
+*   Trying 127.0.0.1:443...
+* ALPN: curl offers http/1.1
+} [5 bytes data]
+* TLSv1.3 (OUT), TLS handshake, Client hello (1):
+} [1495 bytes data]
+* SSL Trust Anchors:
+*   CAfile: /srv/vm/overdrive-testing/e24-scratch/public-pki/test-ca.pem
+*   CApath: /etc/ssl/certs
+{ [5 bytes data]
+* TLSv1.3 (IN), TLS handshake, Server hello (2):
+{ [122 bytes data]
+* TLSv1.3 (IN), TLS change cipher, Change cipher spec (1):
+{ [1 bytes data]
+* TLSv1.3 (IN), TLS handshake, Encrypted Extensions (8):
+{ [25 bytes data]
+* TLSv1.3 (IN), TLS handshake, Certificate (11):
+{ [900 bytes data]
+* TLSv1.3 (IN), TLS handshake, CERT verify (15):
+{ [78 bytes data]
+* TLSv1.3 (IN), TLS handshake, Finished (20):
+{ [52 bytes data]
+* TLSv1.3 (OUT), TLS change cipher, Change cipher spec (1):
+} [1 bytes data]
+* TLSv1.3 (OUT), TLS handshake, Finished (20):
+} [52 bytes data]
+* SSL connection using TLSv1.3 / TLS_AES_256_GCM_SHA384 / x25519 / id-ecPublicKey
+* ALPN: server accepted http/1.1
+* Server certificate:
+*   subject: CN=pay.example.test
+*   start date: Dec 26 20:19:51 2026 GMT
+*   expire date: Dec 28 20:19:51 2026 GMT
+*   issuer: CN=Public Ingress Test CA
+*   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
+*   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
+*   subjectAltName: "pay.example.test" matches cert's "pay.example.test"
+* SSL certificate verified via OpenSSL.
+* Established connection to pay.example.test (127.0.0.1 port 443) from 127.0.0.1 port 52564 
+* using HTTP/1.x
+} [5 bytes data]
+> GET /customers/cus_8841337/exact HTTP/1.1
+> Host: pay.example.test
+> User-Agent: curl/8.18.0
+> Accept: */*
+> Authorization: Bearer e24-bearer-7f3a9c51d2
+> 
+* Request completely sent off
+{ [5 bytes data]
+< HTTP/1.1 404 Not Found
+< via: 1.1 overdrive
+< content-length: 10
+< 
+{ [5 bytes data]
+* Connection #0 to host pay.example.test:443 left intact

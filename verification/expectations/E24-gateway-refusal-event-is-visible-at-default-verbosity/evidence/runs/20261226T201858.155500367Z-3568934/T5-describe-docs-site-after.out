@@ -1,0 +1,22 @@
+Service 'docs-site' (kind: Service)
+Spec digest: 61cf01f53d8526e535b3e7a4085566da78dd2c61833015e60ae4b392d74ba1ae
+Replicas (desired/running): 1/1
+Alloc                    State        Restarts   Since               
+alloc-docs-site-0        Running      0          (c=40,w=local)      
+    terminal: Stable
+    reason: driver started
+Memory:        128MiB
+CPU:           500m
+Addresses:
+  alloc-docs-site-0: 100.95.0.3
+VIP:           10.96.0.2
+Listeners:
+  8080/tcp
+Issued certificates:
+  serial:        5a68158d73347ab5490dc100aea43868
+    spiffe_id:     spiffe://overdrive.local/workload/docs-site
+    issuer_serial: 4703ae5f2f8824d3816af366dc8ffa1b
+    not_after:     1798319939.520369318
+Probes:
+  startup probe[0] tcp 0.0.0.0:8080 last=pass last_observed_at=1798316401782
+  readiness probe[0] http GET http://0.0.0.0:8080/ready last=pass last_observed_at=1798316404804

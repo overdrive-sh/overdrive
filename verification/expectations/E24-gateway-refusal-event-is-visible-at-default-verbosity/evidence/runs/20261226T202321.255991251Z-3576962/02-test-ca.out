@@ -1,0 +1,5 @@
+Certificate request self-signature ok
+subject=CN=pay.example.test
+test_ca=/srv/vm/overdrive-testing/e24-scratch/public-pki/test-ca.pem
+certificate_chain=/srv/vm/overdrive-testing/e24-scratch/public-pki/api-origin-chain.pem
+private_key=/srv/vm/overdrive-testing/e24-scratch/public-pki/api-origin-key.pem

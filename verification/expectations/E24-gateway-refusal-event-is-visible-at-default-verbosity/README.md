@@ -1,6 +1,6 @@
 # E24 — when the gateway refuses a hostname because another workload answers at its address, `overdrive serve` says so at its default verbosity
 
-**Surface:** O (operator CLI output) · **KPI:** K3 · **Status:** `pending` (authored at DISTILL; not captured)
+**Surface:** O (operator CLI output) · **KPI:** K3 · **Status:** `captured` (awaiting audit by a reviewer who did not capture it; not `satisfied`)
 
 - Anchor: US-GUIP-2 and its UAT scenarios "The operator can see which workload answered a refused hostname" and "The event never carries request content" (`docs/feature/gateway-upstream-identity-pinning/feature-delta.md` § User stories)
 - Anchor: ruling Q2 = (a) and K3 (`docs/feature/gateway-upstream-identity-pinning/feature-delta.md` § User rulings, § Outcome KPIs)
@@ -42,4 +42,57 @@ workload" and "carries no request content" from the captured text and sets the s
 
 ## Evidence
 
-None yet: authored at DISTILL, to be captured when the feature is ready to verify. No claim in this file is evidence.
+Captured 2026-12-26 on the native-metal host (`substrate=native`, kernel `7.0.0-48-generic`, `systemd-detect-virt` = `none`) at
+commit `4c42ac928a8773aa16090a4ad4e6fe18db85914c` (working tree dirty only by this directory's `runner.sh`, `evidence/`, an unrelated
+`.serena/project.yml` and an unrelated `.develop-progress.json`; see `evidence/dirty-status.txt`). Built binary
+`target/debug/overdrive` (default features), sha256 `35a76981109c4d6c7b47d58940a4b4277c332b2b757203780dfb02bcceeb3f9f`.
+Invoked with `cargo xtask metal run --exclusive -- env OVERDRIVE_E24_CONFIRM=1 verification/harness/run-expectation.sh E24`.
+`serve` ran with the four `--gateway-*` flags and no log-level variable (`03-serve-env-log-vars.out`: none set); the CLI's built-in
+default filter is `info` (`crates/overdrive-cli/src/main.rs:29`). The runner drives only the built binary and `curl`.
+
+| Attempt | Metal run id | Evidence | Outcome |
+|---|---|---|---|
+| 1 | `7033bab6cfcd3c47f170d26e` | `evidence/runs/20261226T201858.155500367Z-3568934/`, `evidence/attempt-1-harness/` | The refusal happened (`502`) and the WARN line was printed, but the runner's checks V.1 to V.3 grepped the literal event name `gateway.upstream.identity_refused`, which the default formatter does not print, so they failed. Kept unedited as the first failure. |
+| (none) | `1ab73d66fa89658d9f79f44a` | none (refused before START) | The runner refused a pre-existing scratch directory left by attempt 1 (its cleanup did not remove it). No run directory was written. The runner now removes its scratch, and the leftover was removed by hand. |
+| 2 | `f58417573658a27a126a036f` | `evidence/runs/20261226T202321.255991251Z-3576962/` | The capture below. The runner now selects the refusal line by its message text and records the event-name check apart as V.0. Harness manifest: `evidence/verification.yaml` (`execution_status: failed` because V.0 is NOT_OBSERVED). |
+
+### What attempt 2 observed (raw files under its run directory)
+
+Setup: `pay-api` and `docs-site` are the checked-in public-ingress example's VM Service (`examples/public-ingress-gateway/service.toml`)
+with the id changed, port 8080; Route `pay-route`, host `pay.example.test`, `certified_key = "api-origin"`, `target.service = "pay-api"`
+(`02-specs.out`); a generated test CA; `curl --resolve pay.example.test:443:127.0.0.1`, TLS 1.3, `Authorization: Bearer
+e24-bearer-7f3a9c51d2`, customer id `cus_8841337`.
+
+- Control, while `pay-api` serves (the node holds one Route, so the control is the same Route before the delete, as the claim allows):
+  `C1-control-exact-attempt-01` `GET /exact` returned `http_code=200`; `C2-control-sensitive-path` `GET /customers/cus_8841337/exact`
+  with the same header returned `http_code=404` (the guest answers unknown paths 404, so the request reached the guest). After both,
+  `serve` stdout and stderr held no refusal line (check C.3, `C3-serve-streams-after-controls.out`).
+- `D1-delete-pay-api` completed; `D3`/`D4` `docs-site` Running; `docs-site`'s VIP `10.96.0.2` equals `pay-api`'s (`D.3`).
+- Refused request: `T1-refused-request-attempt-01` `GET https://pay.example.test/customers/cus_8841337/exact` with the header returned
+  `HTTP/1.1 502 Bad Gateway`, `Content-Length: 0`, `ssl_verify_result=0`, curl exit 0, first attempt.
+- The `serve` stdout (`03-serve.stdout`, `03-serve.stderr` holds only `Joined session keyring`) contains, at the default filter, exactly
+  one refusal line (`T3-event-lines.out`):
+
+```text
+2026-12-26T20:23:40.925301Z  WARN upstream identity is not the Route's Service; the request is a 502 route_id=pay-route expected_service=pay-api selected_identity=spiffe://overdrive.local/workload/docs-site
+```
+
+  The file carries ANSI colour codes around the level and field names; the line above is that text with them stripped. A second WARN
+  line follows 0.7 ms later: `shared mTLS enforcement refused the connection error=peer verification failed against the trust bundle: client
+  closed before presenting a verified certificate`. The only other WARN in the run is the startup Aya `SERVICE_MAP` notice.
+- The literal text `gateway.upstream.identity_refused` appears nowhere in `serve` output (V.0 NOT_OBSERVED, `T3-event-name-lines.out` is
+  empty). The bearer value and the customer id appear nowhere in `serve` output (V.4, V.5).
+
+### Claim by claim, as the raw evidence reads (verdicts are the auditor's)
+
+1. Visible without turning anything up, WARN, names Route, expected Service and selected workload: the line above is printed at the
+   default filter, at `WARN`, and names `route_id=pay-route`, `expected_service=pay-api` and a `selected_identity` ending
+   `/workload/docs-site`. One deviation from the claim's wording: the claim says the output contains "one event named
+   `gateway.upstream.identity_refused`", and that name is not printed by the default formatter (target and event name are omitted), so
+   an operator sees the message and fields, not the name.
+2. Carries nothing a client sent: neither `e24-bearer-7f3a9c51d2`, `cus_8841337` nor `customers` appears in the event line or in any
+   `serve` output.
+3. Told apart from a normal request: the two control requests produced no refusal line; the one refused request produced one.
+
+Host state after the run: `99-final-sweep.out` shows no VMM process, no `alloc-*` scope, no netns; the `ip overdrive-mtls` nft table is
+present in both the baseline (`00-baseline-sweep.out`) and the final sweep, so it predates the run.

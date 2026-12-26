@@ -1,0 +1,1 @@
+curl --silent --show-error --verbose --tlsv1.3 --tls-max 1.3 --http1.1 --cacert /srv/vm/overdrive-testing/e24-scratch/public-pki/test-ca.pem --resolve pay.example.test:443:127.0.0.1 -H "Authorization: Bearer e24-bearer-7f3a9c51d2" https://pay.example.test/exact

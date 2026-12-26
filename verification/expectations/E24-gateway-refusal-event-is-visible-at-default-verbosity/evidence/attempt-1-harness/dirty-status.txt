@@ -1,0 +1,4 @@
+ M .serena/project.yml
+?? docs/feature/gateway-upstream-identity-pinning/deliver/.develop-progress.json
+?? verification/expectations/E24-gateway-refusal-event-is-visible-at-default-verbosity/evidence/
+?? verification/expectations/E24-gateway-refusal-event-is-visible-at-default-verbosity/runner.sh

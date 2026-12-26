@@ -1,0 +1,15 @@
+P.1	OBSERVED	2026-12-26T20:23:34.611891561Z	pay-api is Running
+P.2	OBSERVED	2026-12-26T20:23:34.797289714Z	gateway status reports listener_bound after the Route is declared
+C.1	OBSERVED	2026-12-26T20:23:34.939347313Z	control GET https://pay.example.test/exact with Authorization header while pay-api serves returns 200 (attempts: 1)
+C.2	OBSERVED	2026-12-26T20:23:35.075282378Z	control GET /customers/cus_8841337/exact with the same header reaches the guest and is answered by it (http_code=404; the guest 404s unknown paths)
+C.3	OBSERVED	2026-12-26T20:23:38.121122361Z	serve stdout+stderr carry 0 refusal-event lines (event name or its message text) after the control requests
+D.1	OBSERVED	2026-12-26T20:23:38.392247287Z	workload delete pay-api completed
+D.2	OBSERVED	2026-12-26T20:23:40.791601918Z	docs-site is Running
+D.3	OBSERVED	2026-12-26T20:23:40.811216142Z	docs-site's VIP (10.96.0.2) equals the VIP pay-api held (10.96.0.2)
+T.1	OBSERVED	2026-12-26T20:23:40.939194739Z	request to https://pay.example.test/customers/cus_8841337/exact with Authorization header answered 502 (attempts: 1, last http_code=502)
+V.1	OBSERVED	2026-12-26T20:23:44.080931277Z	1 serve output line(s) carry the refusal message text with no log-level override (T3-event-lines.out)
+V.0	NOT_OBSERVED	2026-12-26T20:23:44.092164557Z	the literal event name gateway.upstream.identity_refused appears in serve output (T3-event-name-lines.out)
+V.2	OBSERVED	2026-12-26T20:23:44.104545229Z	the event line is at WARN level
+V.3	OBSERVED	2026-12-26T20:23:44.121654214Z	the event line names pay-route, pay-api and docs-site
+V.4	OBSERVED	2026-12-26T20:23:44.134555794Z	the event line contains neither the bearer value, the customer id, nor the path
+V.5	OBSERVED	2026-12-26T20:23:44.151006791Z	neither the bearer value nor the customer id appears anywhere in the serve stdout/stderr

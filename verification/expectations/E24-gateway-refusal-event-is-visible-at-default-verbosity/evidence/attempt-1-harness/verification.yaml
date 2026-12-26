@@ -1,0 +1,16 @@
+expectation_id: "E24"
+date_utc: "2026-12-26T20:18:57Z"
+overdrive_sha: "4c42ac928a8773aa16090a4ad4e6fe18db85914c"
+working_tree_dirty: true
+dst_seed: 1
+harness_sha: "f0e2c577967fd08cecca5d92d6512ac5c27365b8"
+harness_invocation: "verification/harness/run-expectation.sh E24"
+runner_invoked: true
+execution_status: "failed"
+execution_substrate: "native-metal"
+executed_in_lima: false
+runner_exit_code: "1"
+anchors: ["US-GUIP-2 and its UAT scenarios "The operator can see which workload answered a refused hostname" and "The event never carries request content" (`docs/feature/gateway-upstream-identity-pinning/feature-delta.md` § User stories)","ruling Q2 = (a) and K3 (`docs/feature/gateway-upstream-identity-pinning/feature-delta.md` § User rulings, § Outcome KPIs)","DDD-8 and contract C-4, ADR-0410 (`docs/feature/gateway-upstream-identity-pinning/feature-delta.md` § Decisions, § Interface contracts), and DESIGN ruling 4 narrowing this capture to the operator-visible event"]
+anchor_status: "present"
+# NOTE: 'satisfied' is a HUMAN/auditor verdict written into README.md after
+# adversarial review of the captured evidence below — never auto-stamped here.

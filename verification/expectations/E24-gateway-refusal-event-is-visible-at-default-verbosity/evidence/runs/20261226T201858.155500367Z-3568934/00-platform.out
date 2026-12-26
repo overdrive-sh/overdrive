@@ -1,0 +1,11 @@
+kernel=7.0.0-48-generic
+arch=x86_64
+virt=none
+boot_id=229cbb56-843e-4581-a4ea-0d8a61b14846
+sha=4c42ac928a8773aa16090a4ad4e6fe18db85914c
+ M .serena/project.yml
+?? docs/feature/gateway-upstream-identity-pinning/deliver/.develop-progress.json
+?? verification/expectations/E24-gateway-refusal-event-is-visible-at-default-verbosity/evidence/
+?? verification/expectations/E24-gateway-refusal-event-is-visible-at-default-verbosity/runner.sh
+uid=0
+RUST_LOG=<unset>

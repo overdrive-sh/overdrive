@@ -1,0 +1,7 @@
+Accepted.
+Workload ID:   docs-site
+Intent key:    workloads/docs-site
+Spec digest:   61cf01f53d8526e535b3e7a4085566da78dd2c61833015e60ae4b392d74ba1ae
+Outcome:       created
+Endpoint:      https://127.0.0.1:44049/
+Next: overdrive workload describe docs-site
