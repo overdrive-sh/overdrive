@@ -1,0 +1,74 @@
+# ADR-0421 — A backend id's identity association retires with the id
+
+## Status
+
+Proposed. Not approved by the user. If approved, it narrows the retention stated in the
+implementation of [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md) and
+[ADR-0347](adr-0347-dataplane-backend-identity-association-carries-the-workload-identity.md)
+(an association outlives its id) and supports the comparison in
+[ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md).
+
+## Context
+
+[ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md)
+compares the selected backend's identity with the Route's Service identity before the handshake,
+so that no handshake octet reaches another workload. The connector reads that identity after the
+connect from the dataplane's association of the receipt's `BackendId`. An association is never
+removed: an id that leaves every committed generation keeps its last workload for the process
+lifetime, and the allocator memo of its endpoint is released only when the post-commit map sweep
+removed the id. A read of the departed id therefore returns a workload that no longer holds the
+endpoint, and the gateway's ClientHello can reach whoever holds it next. The only recorded reason
+for the retention is that an old receipt can still resolve; the connector is the only reader and
+reads within the connect interval, and the endpoint's guest address is released only after its VMM
+is reaped. The table also grows by one entry per id ever minted.
+
+On the production path a live id is never re-associated to a different workload: another VIP at
+the endpoint is refused, and a recycled frontend passes through an empty generation first. The
+feature's analysis traces the order of guest-address release, VMM exit, row change and
+re-programming.
+
+## Decision
+
+In the commit that removes a `BackendId` from every committed generation, the dataplane removes the
+id's association and releases the id's allocator memo, in the same write-guard section that
+publishes. A read of that id fails closed with the existing missing-identity error, which the
+connector already maps to a 502 with no handshake. The endpoint's next programming is given a
+fresh id. A re-association of a live id (ADR-0347) is unchanged. Userspace only: the port, the
+intent, the BPF hook, the receipt layout and the maps are unchanged.
+
+## Alternatives considered
+
+| Alternative | Why it lost |
+|---|---|
+| Retire the association and also fence a live id's re-association with a registration-bound epoch (a cross-crate intent field, a new port parameter and error) | It closes a re-association that the production path does not produce (the analysis shows another VIP is refused and a recycled frontend passes through an empty generation); only the seeded sim produces it. It costs a port and intent change across eight implementers and seven literals, a larger exhaustively checked model and a conservative extra refusal. Kept as an option for the user, not the decision |
+| The hook writes a commit generation into the receipt, read from the inner map it selected from | Needs a wider receipt in two mirrored crates, two more inner-array slots, a verifier re-baseline for a hook with no Tier 2 backstop, a retention rule that needs the set of registered intents, and Tier 3-only proof; no measured gain |
+| A new `BackendId` per `(endpoint, workload)`, old ids keep their identity | Ruled out by ADR-0347 (two live ids per endpoint, a consumed id per takeover) |
+| Resolve the identity inside `take_receipt` | The window from the hook to `take_receipt` still contains the TCP handshake; it narrows and does not close |
+| Pin the identity at selection only | Closes the case where selection saw the stranger; passes the case where selection saw the Route's Service and the stranger answers later |
+| Reword the ADR-0409 claim and keep the handshake as the only gate | Leaves the association table unbounded and the operator-visible claim weaker, at no mechanism cost |
+
+## Consequences
+
+- A connect whose selected id leaves programming before the read is refused (502, no handshake)
+  instead of being compared against the departed workload. The next request is a new connect and is
+  decided afresh; nothing is cached.
+- The association table is bounded by the ids some generation names.
+- Retirement does not depend on the best-effort map sweep: a deferred sweep leaves an orphan map
+  entry under an id no generation names and cannot make an association readable.
+- The property proven is relative to the dataplane's programmed state. After a serve restart the
+  dataplane can program an endpoint from a stale persisted row while another workload's guest holds
+  it, until the owning reconciler rewrites the row; the exact-peer handshake check refuses that peer
+  and no HTTP octet is sent. This is outside the property and is recorded as a decision for the user
+  in the feature delta.
+- Statements this reverses, named in the feature delta: "historical Applied identities stay readable
+  for old receipts" and "never removed" (the commit-section comments and the type documentation), the
+  equivalence-test step that pins them, and the claim of the racing-update test that no read of a
+  selected id is ever an error.
+- The Quint selection-receipt model, its named runs and its hazards change; the conformance driver's
+  projection is unchanged.
+
+## Links
+
+- [feature-delta](../../feature/gateway-upstream-identity-pinning/feature-delta.md) § "Association retires with its id (proposed)" (production reachability, interface contract, Gate G-2, formal protocol model)
+- [Quint model](../../../specs/quint/public-ingress-gateway/README.md)
+- [ADR-0409](adr-0409-the-gateway-connector-refuses-a-selected-backend-that-is-not-the-routes-service-before-the-handshake.md), [ADR-0347](adr-0347-dataplane-backend-identity-association-carries-the-workload-identity.md), [ADR-0233](adr-0233-commit-gated-backend-identity-publication.md), [ADR-0232](adr-0232-gateway-connect-selected-backend-receipt.md)
