@@ -296,6 +296,8 @@ DESIGN surfaces any material choice below to the user; these are not decided her
 - **DQ6. Event bound mechanism** for US-GUIP-2 (per Route per interval, count-and-sample, or another).
 - **DQ7. Test shapes.** A seeded `overdrive-sim` invariant for the ordering independence (D3) and a real-kernel exercise of the reproduction; whether the conformance test under `tests/conformance` or a crate lane owns each. Quint is not obviously needed (no new concurrent protocol); DESIGN records `Not applicable` with evidence or models it.
 
+> **Correction (2026-12-27).** This record describes the new-VIP case as "a Service redeployed under the same id with a changed spec". A live Service cannot change its spec in place: a submit with different bytes for a `Declared` id is refused as a conflict (`handlers.rs` `decide_submit`), and a VIP is released only when the workload is deleted. A Service receives a new VIP only when it is deleted and deployed again after another workload took its freed VIP, whatever its spec; the conformance test `..._refuses_a_redeployed_services_old_address_held_by_another_workload` does exactly that (delete, another workload takes the address, redeploy). Every "changed spec" / "digest changed" new-VIP statement in this record (D3, US-GUIP-1 scenario 2 and its AC, Q3, L1, the G-1 counterexample) should be read that way. On 2026-12-27 the user ruled that deleting a Service a Route names will be refused, which removes this case at the operator level once implemented.
+
 ## Wave: DISCUSS / [REF] Scope limitations and tracking issues
 
 | # | Limitation | Where pinned | Tracking |

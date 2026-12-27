@@ -181,7 +181,7 @@ recycled-VIP test, `api` serves and is deleted, then `docs-site` is deployed and
 receives `api`'s VIP. The test asserts that the allocator handed over the same VIP,
 that the public client gets `502`, that the refusal event names both workloads, and
 that `docs-site`'s own request counter reads zero. In the second test, `api` is
-redeployed with a changed spec and gets a new VIP while `docs-site` holds the old
+deleted and deployed again while `docs-site` holds its old VIP, so it gets a new
 one. It gets the same `502` and the same zero. In the third, a restarted `api` and a
 same-id redeploy are both served with no refusal event.
 

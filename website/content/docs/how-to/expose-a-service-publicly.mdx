@@ -230,7 +230,7 @@ Route set.
 ## Limits
 
 - A node holds one Route. Issue [#352: several Routes and hostnames on one listener](https://github.com/overdrive-sh/overdrive/issues/352) tracks lifting this.
-- A Service redeployed with a changed spec can receive a new virtual IP. The gateway keeps the address it resolved until the Route set changes, so the hostname answers `502` or `503` until you change or withdraw the Route. Issue [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425) tracks this.
+- A Service you delete and deploy again receives a new virtual IP when another workload took its old one in between. The gateway keeps the address it resolved until the Route set changes, so the hostname answers `502` or `503` until you change or withdraw the Route. Issue [#425: re-resolve a Route's Service frontend when the Service's VIP changes](https://github.com/overdrive-sh/overdrive/issues/425) tracks this.
 - After `serve` restarts, a stored backend record can name a guest address that another workload now holds. The gateway's first TLS flight, which carries the server name and protocol for the hostname, can reach that workload. The workload's guest refuses the handshake, and the gateway sends no HTTP byte. Issue [#424: stale backend rows after a restart](https://github.com/overdrive-sh/overdrive/issues/424) tracks closing this.
 - Whoever deploys a workload under a deleted Service's id receives the Route's traffic. Issues [#81: operator certificates](https://github.com/overdrive-sh/overdrive/issues/81) and [#269: multi-tenancy primitives](https://github.com/overdrive-sh/overdrive/issues/269) track authorization and scoping.
 
