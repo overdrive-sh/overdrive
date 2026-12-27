@@ -307,7 +307,7 @@ fn describe(row: &AllocStatusRow) -> String {
     )
 }
 
-struct ExitWorld {
+pub(crate) struct ExitWorld {
     stack: OwnerStack,
     reconciler: ReconcilerName,
     pacer: TickPacer,
@@ -681,6 +681,7 @@ pub(crate) struct ExitEventScenario;
 
 impl TimelineScenario for ExitEventScenario {
     type Plan = ExitPlan;
+    type World = ExitWorld;
 
     fn plan(seed: RootSeed) -> ExitPlan {
         plan_exit(seed)

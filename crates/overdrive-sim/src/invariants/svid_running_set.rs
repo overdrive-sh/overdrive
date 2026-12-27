@@ -306,7 +306,7 @@ fn join(ids: impl Iterator<Item = String>) -> String {
     ids.collect::<Vec<_>>().join(",")
 }
 
-struct SvidWorld {
+pub(crate) struct SvidWorld {
     stack: OwnerStack,
     reconciler: ReconcilerName,
     pacer: TickPacer,
@@ -759,6 +759,7 @@ pub(crate) struct SvidRunningSetScenario;
 
 impl TimelineScenario for SvidRunningSetScenario {
     type Plan = SvidPlan;
+    type World = SvidWorld;
 
     fn plan(seed: RootSeed) -> SvidPlan {
         plan_svid(seed)

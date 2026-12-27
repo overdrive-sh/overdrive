@@ -1,0 +1,5 @@
+error: variant `Soloed`: wrapper `t_Solo` of module `wrapper_trace` in `crates/overdrive-sim/tests/compile_fail/qnt/wrapper_fixture.qnt` is not the call of `Solo` on its own parameters in order
+  --> tests/compile_fail/spec_wrapper_body.rs:29:21
+   |
+29 |     #[spec(action = "Solo", args(a))]
+   |                     ^^^^^^

@@ -1,0 +1,5 @@
+error: variant `Declared`: `action = "DeclareNothing"` names no action declared in module `node_volume` of `specs/quint/node-local-volume/node_volume.qnt`
+  --> tests/compile_fail/spec_action_unknown.rs:30:21
+   |
+30 |     #[spec(action = "DeclareNothing")]
+   |                     ^^^^^^^^^^^^^^^^

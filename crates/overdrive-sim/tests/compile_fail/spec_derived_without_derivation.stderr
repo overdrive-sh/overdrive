@@ -1,0 +1,5 @@
+error: variant `Published` is `derived` but the binding names no `derivation = <Type>`: the default `Stateless` derives no actions for it
+  --> tests/compile_fail/spec_derived_without_derivation.rs:31:5
+   |
+31 |     Published(u32),
+   |     ^^^^^^^^^

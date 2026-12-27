@@ -2570,6 +2570,7 @@ where
     WorkflowPlan<K::Draws, K::Row>: Into<Body>,
 {
     type Plan = WorkflowPlan<K::Draws, K::Row>;
+    type World = WorkflowWorld<K::Row>;
 
     fn plan(seed: RootSeed) -> WorkflowPlan<K::Draws, K::Row> {
         let mut schedule = seed.stream(K::INVARIANT, StreamKind::Schedule);

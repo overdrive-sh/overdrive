@@ -1,0 +1,36 @@
+# `overdrive-sim-macros` — the `SpecEffect`, `SpecSelect` and `SpecState` derives of
+# `overdrive_sim::spec` (ADR-0422).
+#
+# `adapter-sim` per ADR-0003, the class of its only consumer `overdrive-sim`. Compile-time
+# tooling: it reads a `.qnt` file's text while the derive expands and links nothing from
+# `overdrive-*`. A dependency of `overdrive-sim` only.
+
+[package]
+name         = "overdrive-sim-macros"
+version      = "0.0.0"
+description  = "The derives that bind a DST effect vocabulary to a Quint spec."
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+authors.workspace      = true
+repository.workspace   = true
+publish                = false
+
+[package.metadata.overdrive]
+crate_class = "adapter-sim"
+
+[features]
+# Workspace-wide convention; see `.claude/rules/testing.md` § "Workspace
+# convention". This crate has no integration tests of its own.
+integration-tests = []
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2.workspace = true
+quote.workspace       = true
+syn.workspace         = true
+
+[lints]
+workspace = true

@@ -2539,6 +2539,7 @@ pub(crate) struct GatewayLifecycleScenario;
 
 impl TimelineScenario for GatewayLifecycleScenario {
     type Plan = GatewayPlan<GatewayLifecycleRow>;
+    type World = GatewayWorld<GatewayLifecycleRow>;
 
     fn plan(seed: RootSeed) -> GatewayPlan<GatewayLifecycleRow> {
         plan_lifecycle(seed)
@@ -2555,6 +2556,7 @@ pub(crate) struct GatewayShutdownScenario;
 
 impl TimelineScenario for GatewayShutdownScenario {
     type Plan = GatewayPlan<GatewayShutdownRow>;
+    type World = GatewayWorld<GatewayShutdownRow>;
 
     fn plan(seed: RootSeed) -> GatewayPlan<GatewayShutdownRow> {
         plan_shutdown(seed)

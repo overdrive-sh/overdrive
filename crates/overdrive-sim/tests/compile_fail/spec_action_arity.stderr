@@ -1,0 +1,5 @@
+error: variant `LaunchBegun`: action `WlStart` declares 1 parameter(s) in module `node_volume` of `specs/quint/node-local-volume/node_volume.qnt` but is called with 0 argument(s)
+  --> tests/compile_fail/spec_action_arity.rs:30:21
+   |
+30 |     #[spec(action = "WlStart")]
+   |                     ^^^^^^^^^

@@ -661,7 +661,7 @@ enum Phase {
     Resolved,
 }
 
-struct TerminalWorld {
+pub(crate) struct TerminalWorld {
     stack: OwnerStack,
     contention: Arc<ContentionStore>,
     race: StopRace,
@@ -1091,6 +1091,7 @@ pub(crate) struct TerminalContentionScenario;
 
 impl TimelineScenario for TerminalContentionScenario {
     type Plan = TerminalPlan;
+    type World = TerminalWorld;
 
     fn plan(seed: RootSeed) -> TerminalPlan {
         plan_terminal(seed)

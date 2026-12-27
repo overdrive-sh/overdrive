@@ -298,7 +298,7 @@ fn render_backends(backends: &[Backend]) -> String {
 }
 
 /// The world: the production hydrator over a `SimDataplane`.
-struct HydratorWorld {
+pub(crate) struct HydratorWorld {
     clock: SimClock,
     dataplane: SimDataplane,
     reconciler: AnyReconciler,
@@ -580,6 +580,7 @@ pub(crate) struct HydratorScenario;
 
 impl TimelineScenario for HydratorScenario {
     type Plan = HydratorPlan;
+    type World = HydratorWorld;
 
     fn plan(seed: RootSeed) -> HydratorPlan {
         plan_hydrator(seed)

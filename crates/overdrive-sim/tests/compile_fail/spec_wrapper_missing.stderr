@@ -1,0 +1,5 @@
+error: variant `Stopped`: action `OpStop` has no wrapper `t_OpStop` in module `vol_trace` of `specs/quint/node-local-volume/node_volume.qnt`
+  --> tests/compile_fail/spec_wrapper_missing.rs:30:21
+   |
+30 |     #[spec(action = "OpStop")]
+   |                     ^^^^^^^^

@@ -1,0 +1,5 @@
+error: variant `Paired`: wrapper `t_Pair` of module `wrapper_trace` in `crates/overdrive-sim/tests/compile_fail/qnt/wrapper_fixture.qnt` declares 1 parameter(s) where `Pair` declares 2
+  --> tests/compile_fail/spec_wrapper_arity.rs:29:21
+   |
+29 |     #[spec(action = "Pair", args(a, b))]
+   |                     ^^^^^^

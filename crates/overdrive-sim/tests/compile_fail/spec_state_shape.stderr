@@ -1,0 +1,6 @@
+error: `SpecState` variants must carry the same number of arguments: `NotFound` has 2 but `Free` has 1
+  --> tests/compile_fail/spec_state_shape.rs:12:5
+   |
+12 | /     #[spec(args(true))]
+13 | |     Free,
+   | |________^

@@ -1,0 +1,11 @@
+error: `#[spec(...)]` requires the key `projection`
+  --> tests/compile_fail/spec_binding_keys.rs:19:1
+   |
+19 | / #[spec(
+20 | |     file = "specs/quint/node-local-volume/node_volume.qnt",
+21 | |     owner = "node_volume",
+22 | |     trace = "vol_trace",
+...  |
+26 | |     budget(bound = "TRACE_FB")
+27 | | )]
+   | |__^

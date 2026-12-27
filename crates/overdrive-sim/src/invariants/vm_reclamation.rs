@@ -237,7 +237,7 @@ fn result_text(result: &std::io::Result<()>) -> String {
 }
 
 /// The world: the production host-state port (`SimVmHostState`) under the pure planner.
-struct VmWorld {
+pub(crate) struct VmWorld {
     clock: SimClock,
     host: SimVmHostState,
     pacer: TickPacer,
@@ -527,6 +527,7 @@ pub(crate) struct VmReclamationScenario;
 
 impl TimelineScenario for VmReclamationScenario {
     type Plan = VmPlan;
+    type World = VmWorld;
 
     fn plan(seed: RootSeed) -> VmPlan {
         plan_vm(seed)

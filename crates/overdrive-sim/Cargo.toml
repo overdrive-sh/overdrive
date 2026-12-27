@@ -28,6 +28,8 @@ name = "dst"
 path = "src/bin/dst.rs"
 
 [dependencies]
+# The `SpecEffect`, `SpecSelect` and `SpecState` derives (ADR-0422), re-exported from `spec`.
+overdrive-sim-macros.workspace = true
 # `JournalRetryEnv.shutdown` (ADR-0404 pin U-23) is a `CancellationToken`; the raw-context
 # evaluators build one.
 tokio-util.workspace = true
@@ -171,6 +173,8 @@ overdrive-dataplane.path = "../overdrive-dataplane"
 
 # `#[overdrive_test]` places the guest-placed tests.
 overdrive-testing.workspace = true
+# `tests/compile_fail.rs` pins the diagnostics of the `spec` derives.
+trybuild.workspace = true
 
 [lints]
 workspace = true

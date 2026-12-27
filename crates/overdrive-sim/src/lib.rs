@@ -16,6 +16,10 @@
 
 #![allow(clippy::missing_errors_doc, clippy::missing_panics_doc)]
 
+// The derives in `overdrive-sim-macros` expand against `::overdrive_sim::spec`; inside this crate
+// that path resolves to the crate itself.
+extern crate self as overdrive_sim;
+
 pub mod adapters;
 mod fault_class;
 pub mod harness;
@@ -23,6 +27,7 @@ pub mod invariants;
 mod schedule;
 mod seed;
 pub mod shrink;
+pub mod spec;
 pub mod spec_trace;
 mod trace;
 
@@ -36,10 +41,12 @@ pub use adapters::{
 pub use fault_class::FaultClass;
 pub use harness::{
     Failure, Harness, InvariantResult, InvariantStatus, RunReport, TwinMismatch, TwinnedReport,
+    spec_coverage,
 };
 pub use invariants::Invariant;
 pub use schedule::{ScheduleFile, ScheduleFileError};
 pub use seed::RootSeed;
+pub use spec::{NotValidated, SpecBinding, SpecCoverage, SpecRun, SpecStep};
 pub use spec_trace::{
     ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, LaunchClaim, SpecTrace,
     StartOutcome, VolumeEffect, VolumeStep,

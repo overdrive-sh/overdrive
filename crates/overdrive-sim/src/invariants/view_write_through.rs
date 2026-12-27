@@ -168,7 +168,7 @@ fn check_windows_closed(armed: bool, unapplied: usize) -> Result<(), String> {
     }
 }
 
-struct ViewWorld {
+pub(crate) struct ViewWorld {
     store: SimViewStore,
     armed: bool,
     targets: BTreeMap<String, TargetResource>,
@@ -358,6 +358,7 @@ impl TimelineWorld for ViewWorld {
 
 impl TimelineScenario for WriteThroughOrdering {
     type Plan = ViewPlan;
+    type World = ViewWorld;
 
     fn plan(seed: RootSeed) -> ViewPlan {
         plan_view(seed)

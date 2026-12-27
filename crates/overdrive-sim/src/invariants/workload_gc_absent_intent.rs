@@ -1003,6 +1003,7 @@ pub(crate) struct WorkloadGcOrphanScenario;
 
 impl TimelineScenario for WorkloadGcOrphanScenario {
     type Plan = GcPlan<GcOrphanRow>;
+    type World = GcWorld<GcOrphanRow>;
 
     fn plan(seed: RootSeed) -> GcPlan<GcOrphanRow> {
         plan_gc_orphan(seed)
@@ -1019,6 +1020,7 @@ pub(crate) struct WorkloadGcResubmitScenario;
 
 impl TimelineScenario for WorkloadGcResubmitScenario {
     type Plan = GcPlan<GcResubmitRow>;
+    type World = GcWorld<GcResubmitRow>;
 
     fn plan(seed: RootSeed) -> GcPlan<GcResubmitRow> {
         plan_gc_resubmit(seed)

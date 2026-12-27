@@ -2693,6 +2693,7 @@ dependencies = [
  "overdrive-gateway",
  "overdrive-host",
  "overdrive-reconcilers",
+ "overdrive-sim-macros",
  "overdrive-store-local",
  "overdrive-testing",
  "overdrive-worker",
@@ -2715,7 +2716,17 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "trybuild",
  "x509-parser",
+]
+
+[[package]]
+name = "overdrive-sim-macros"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

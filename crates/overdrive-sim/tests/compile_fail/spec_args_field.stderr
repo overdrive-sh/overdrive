@@ -1,0 +1,5 @@
+error: variant `LaunchBegun`: `args(missing)` names no field of the variant
+  --> tests/compile_fail/spec_args_field.rs:30:37
+   |
+30 |     #[spec(action = "WlStart", args(missing))]
+   |                                     ^^^^^^^

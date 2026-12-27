@@ -32,7 +32,10 @@
 //! and `tests/conformance/`. A file that never mentions quint or `.qnt` is
 //! skipped unparsed; a driver is a file that uses quint-connect (a
 //! `quint_connect` path or a `#[quint_run]` / `#[quint_test]` attribute).
-//! Doc comments do not count as spec references. A `#[quint_test]` spec path
+//! Doc comments do not count as spec references, and neither does the value of
+//! the `file` key of a `#[spec(file = "…")]` attribute (the build-time binding
+//! of the `SpecEffect` derive; `quint-cli-oracle` has no such exemption). A
+//! `#[quint_test]` spec path
 //! is resolved against the owning crate's manifest directory, as quint-connect
 //! resolves it. The `integration-tests` gate is fine; only always-false `cfg`s
 //! are flagged. It is shaped like [`crate::cloexec_lint`]: pure functions over
@@ -570,7 +573,9 @@ fn is_dst_binary_file(file: &Path) -> bool {
 }
 
 /// The first string literal in `tokens` that names a Quint spec, skipping
-/// doc attributes (`///` and `//!` comments lex as `#[doc = "…"]`).
+/// doc attributes (`///` and `//!` comments lex as `#[doc = "…"]`) and the
+/// `file` literal of a `#[spec(file = "…")]` attribute (see
+/// [`spec_attribute_arguments`]).
 fn first_spec_literal(tokens: TokenStream) -> Option<(Span, String)> {
     let mut iter = tokens.into_iter().peekable();
     while let Some(tree) = iter.next() {
@@ -582,9 +587,16 @@ fn first_spec_literal(tokens: TokenStream) -> Option<(Span, String)> {
                 }
                 if let Some(TokenTree::Group(g)) = look.next()
                     && g.delimiter() == proc_macro2::Delimiter::Bracket
-                    && matches!(g.stream().into_iter().next(), Some(TokenTree::Ident(i)) if i == "doc")
                 {
-                    iter = look;
+                    if matches!(g.stream().into_iter().next(), Some(TokenTree::Ident(i)) if i == "doc")
+                    {
+                        iter = look;
+                    } else if let Some(arguments) = spec_attribute_arguments(&g) {
+                        iter = look;
+                        if let Some(hit) = first_unbound_spec_literal(arguments) {
+                            return Some(hit);
+                        }
+                    }
                 }
             }
             TokenTree::Group(g) => {
@@ -599,6 +611,48 @@ fn first_spec_literal(tokens: TokenStream) -> Option<(Span, String)> {
                 }
             }
             TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+        }
+    }
+    None
+}
+
+/// The arguments of `#[spec(...)]` when `attribute` (the bracket group of an
+/// outer or inner attribute) is exactly that: the derive helper attribute of
+/// `SpecEffect`, whose `file` key binds a `.qnt` file at build time.
+fn spec_attribute_arguments(attribute: &proc_macro2::Group) -> Option<TokenStream> {
+    let mut parts = attribute.stream().into_iter();
+    let (Some(TokenTree::Ident(name)), Some(TokenTree::Group(arguments)), None) =
+        (parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    (name == "spec" && arguments.delimiter() == proc_macro2::Delimiter::Parenthesis)
+        .then(|| arguments.stream())
+}
+
+/// The first literal in the arguments of a `#[spec(...)]` that names a Quint
+/// spec, except the value of its own top-level `file = "…"` key: that literal
+/// is the input of a build-time derive, not a way to evaluate the spec. The
+/// `file` binding is an exemption from `spec-without-quint-connect` only;
+/// `quint-cli-oracle` is unaffected.
+fn first_unbound_spec_literal(arguments: TokenStream) -> Option<(Span, String)> {
+    let trees: Vec<TokenTree> = arguments.into_iter().collect();
+    for (at, tree) in trees.iter().enumerate() {
+        let hit = match tree {
+            TokenTree::Group(group) => first_spec_literal(group.stream()),
+            TokenTree::Literal(literal) => {
+                let text = literal.to_string();
+                let is_file_value = at >= 2
+                    && matches!(&trees[at - 1], TokenTree::Punct(p) if p.as_char() == '=')
+                    && matches!(&trees[at - 2], TokenTree::Ident(key) if key == "file")
+                    && (at == 2
+                        || matches!(&trees[at - 3], TokenTree::Punct(p) if p.as_char() == ','));
+                (names_spec(&text) && !is_file_value).then(|| (literal.span(), text))
+            }
+            TokenTree::Ident(_) | TokenTree::Punct(_) => None,
+        };
+        if hit.is_some() {
+            return hit;
         }
     }
     None
@@ -2281,6 +2335,76 @@ fn d() -> &'static str { "quint" }
                 "{file}"
             );
         }
+    }
+
+    #[test]
+    fn a_spec_attribute_file_literal_is_not_a_spec_reference() {
+        // The derive's binding: the literal is a build input, not a way to
+        // evaluate the spec. Every shape below must pass.
+        for src in [
+            "#[spec(file = \"specs/quint/x/lease.qnt\", owner = \"lease\")]\nenum E {}\n",
+            "#[spec(owner = \"lease\", file = \"specs/quint/x/lease.qnt\")]\nenum E {}\n",
+            "#[derive(Clone, SpecEffect)]\n#[spec(\n    file = \"specs/quint/x/lease.qnt\",\n    owner = \"lease\"\n)]\npub enum E {}\n",
+            "#[spec(file = \"crates/overdrive-sim/tests/compile_fail/qnt/fixture.qnt\")]\nenum E {}\n",
+        ] {
+            let found = file_rules(src);
+            assert!(
+                found.is_empty(),
+                "a #[spec(file = ..)] literal fired spec-without-quint-connect: {found:?} in {src}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spec_path_literal_anywhere_else_still_fires() {
+        let fires = |src: &str| {
+            let found = file_rules(src);
+            assert_eq!(
+                found.iter().map(|(_, r)| *r).collect::<Vec<_>>(),
+                vec![ConformanceRule::SpecWithoutQuintConnect],
+                "{src}"
+            );
+        };
+        // A const, a function argument, a `spec` key other than `file`, the
+        // `file` key of another attribute, a nested literal.
+        fires("const SPEC: &str = \"specs/quint/x/lease.qnt\";\n");
+        fires("fn f() { load(\"specs/quint/x/lease.qnt\"); }\n");
+        fires("#[spec(owner = \"specs/quint/x/lease.qnt\")]\nenum E {}\n");
+        fires("#[spec(trace = \"lease.qnt\")]\nenum E {}\n");
+        fires("#[other(file = \"specs/quint/x/lease.qnt\")]\nenum E {}\n");
+        fires("#[spec_like(file = \"specs/quint/x/lease.qnt\")]\nenum E {}\n");
+        fires("#[spec(file(\"specs/quint/x/lease.qnt\"))]\nenum E {}\n");
+        fires("#[cfg_attr(test, other(path = \"specs/quint/x/lease.qnt\"))]\nenum E {}\n");
+    }
+
+    #[test]
+    fn the_exemption_covers_the_file_literal_only_not_the_rest_of_the_file() {
+        // The attribute's own literal is exempt; the const on line 2 is not.
+        let src = "#[spec(file = \"specs/quint/x/lease.qnt\")]\nconst OTHER: &str = \"specs/quint/x/other.qnt\";\n";
+        assert_eq!(
+            file_rules(src),
+            vec![(2, ConformanceRule::SpecWithoutQuintConnect)],
+            "the literal outside the attribute must still fire, at its own line"
+        );
+    }
+
+    #[test]
+    fn the_spec_attribute_has_no_exemption_from_the_quint_cli_oracle() {
+        let src = r#"
+use std::process::Command;
+#[spec(file = "specs/quint/x/lease.qnt", owner = "lease")]
+enum E {}
+const QUINT: &str = "quint";
+fn a() { Command::new("quint").arg("test"); }
+fn b() { Command::new(QUINT).arg("run"); }
+fn c() { Command::new("npx").arg("quint").arg("repl"); }
+"#;
+        let oracle: Vec<usize> = file_rules(src)
+            .into_iter()
+            .filter(|(_, r)| *r == ConformanceRule::QuintCliOracle)
+            .map(|(l, _)| l)
+            .collect();
+        assert_eq!(oracle, vec![6, 7, 8]);
     }
 
     #[test]

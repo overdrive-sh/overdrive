@@ -1,0 +1,33 @@
+//! Compile-fail fixture `wrapper_body`: `t_Solo` is not the call of `Solo` on its own parameters (M14).
+//!
+//! One cause only; every other part of the binding is valid against the real
+//! volume spec.
+#![allow(dead_code)]
+//!
+//! Bound to the fixture-only `qnt/wrapper_fixture.qnt`: the real specs'
+//! wrappers are all correct, so this cause has no real-spec producer.
+use overdrive_sim::spec::{SpecEffect, SpecState};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SpecState)]
+pub enum Reading {
+    #[spec(args(0))]
+    Zero,
+    #[spec(args(1))]
+    One,
+}
+
+#[derive(Clone, Debug, PartialEq, SpecEffect)]
+#[spec(
+    file = "crates/overdrive-sim/tests/compile_fail/qnt/wrapper_fixture.qnt",
+    owner = "wrapper_owner",
+    trace = "wrapper_trace",
+    start = "start_trace",
+    projection = "wrapper_projects",
+    state = Reading
+)]
+pub enum Effect {
+    #[spec(action = "Solo", args(a))]
+    Soloed { a: u32 },
+}
+
+fn main() {}

@@ -1,0 +1,5 @@
+error: `ordinal` names `AL`, a `val` of module `node_volume` of `specs/quint/node-local-volume/node_volume.qnt` whose body `1.to(NA)` is not an integer literal
+  --> tests/compile_fail/spec_bound_not_literal.rs:26:21
+   |
+26 |     ordinal(bound = "AL"),
+   |                     ^^^^

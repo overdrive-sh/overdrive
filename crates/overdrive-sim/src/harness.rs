@@ -41,6 +41,7 @@ use crate::invariants::workload_gc_absent_intent::{
 };
 use crate::invariants::{Invariant, evaluators};
 use crate::schedule::{Body, Seeded};
+use crate::spec::SpecCoverage;
 use crate::trace::{EventOrigin, TraceEvent, first_divergence, full_digest, semantic_digest};
 
 /// Outcome of a single invariant evaluation.
@@ -545,6 +546,9 @@ pub(crate) trait TimelineWorld: Send {
     const HEAL_TICK: Duration;
     /// Heal ticks the liveness check may consume with no fault row in the plan.
     const LIVENESS_BOUND_TICKS: u64;
+    /// The world's Quint trace-validation coverage: [`SpecCoverage::Uncovered`] unless the world's
+    /// effect vocabulary declares a spec binding (ADR-0422).
+    const SPEC: SpecCoverage = SpecCoverage::Uncovered;
 
     /// Heal ticks the liveness check may consume for a plan holding `rows`. A world whose
     /// recovery waits on a fault's own delay (a restart backoff, a wall-clock step back) adds that
@@ -604,11 +608,59 @@ pub(crate) trait TimelineScenario: 'static {
     /// Everything a run needs: the scenario's typed schedule file (the run-time draws and the
     /// rows).
     type Plan: Into<Body> + Seeded;
+    /// The world the scenario drives; its [`TimelineWorld::SPEC`] is the scenario's spec coverage.
+    type World: TimelineWorld;
 
     /// Plan the scenario. Pure function of the seed (ADR-0392).
     fn plan(seed: crate::RootSeed) -> Self::Plan;
     /// Build the world and drive the plan's rows.
     fn execute(plan: &Self::Plan) -> impl Future<Output = Execution>;
+}
+
+/// The spec coverage of the scenario `S`: its world's [`TimelineWorld::SPEC`].
+const fn coverage<S: TimelineScenario>() -> SpecCoverage {
+    <<S as TimelineScenario>::World as TimelineWorld>::SPEC
+}
+
+/// The spec coverage of `invariant`'s scenario (ADR-0422).
+///
+/// A scenario on the timeline driver yields its world's `SPEC`; any other invariant is
+/// [`SpecCoverage::Uncovered`]. The match is exhaustive, so a new invariant names its coverage.
+#[must_use]
+pub const fn spec_coverage(invariant: Invariant) -> SpecCoverage {
+    match invariant {
+        Invariant::SimObservationLwwConverges => SpecCoverage::Uncovered,
+        Invariant::HydratorEventuallyConverges => coverage::<HydratorScenario>(),
+        Invariant::ExitEventObservableOutcome => coverage::<ExitEventScenario>(),
+        Invariant::TerminalContentionConverges => coverage::<TerminalContentionScenario>(),
+        Invariant::WorkloadGcOrphanConverges => coverage::<WorkloadGcOrphanScenario>(),
+        Invariant::WorkloadGcResubmitCreatesFresh => coverage::<WorkloadGcResubmitScenario>(),
+        Invariant::SvidRunningSetHoldsValidSvid => coverage::<SvidRunningSetScenario>(),
+        Invariant::VmReclamationConverges => coverage::<VmReclamationScenario>(),
+        Invariant::ReplayEquivalenceProvisionRecord => {
+            coverage::<WorkflowScenario<ReplayEquivalence>>()
+        }
+        Invariant::WriteThroughOrdering => coverage::<WriteThroughOrdering>(),
+        Invariant::WorkflowJournalWriteOrdering => {
+            coverage::<WorkflowScenario<JournalWriteOrdering>>()
+        }
+        Invariant::WorkflowExactlyOnceEffectOnResume => {
+            coverage::<WorkflowScenario<ExactlyOnceOnResume>>()
+        }
+        Invariant::WorkflowBudgetExhaustionMintsTerminal => {
+            coverage::<WorkflowScenario<BudgetExhaustion>>()
+        }
+        Invariant::WorkflowPerStepRetryPolicyGovernsRedrive => {
+            coverage::<WorkflowScenario<PerStepPolicy>>()
+        }
+        Invariant::GatewayApplicationGenerationLifecycleIsSafe => {
+            coverage::<GatewayLifecycleScenario>()
+        }
+        Invariant::GatewayApplicationShutdownConverges => coverage::<GatewayShutdownScenario>(),
+        Invariant::VolumeSingleWriter => coverage::<VolumeSingleWriterScenario>(),
+        Invariant::VolumeDataSurvivesRestart => coverage::<VolumeDataSurvivesScenario>(),
+        Invariant::VolumeNoDrainFailureChargesBudget => coverage::<VolumeNoDrainScenario>(),
+    }
 }
 
 /// The schedule `S` plans for `seed`.

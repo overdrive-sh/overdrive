@@ -1,0 +1,5 @@
+error: variant `Unmapped` has no `#[spec(...)]` form: expected `then("<action>", ...)` or `none`
+  --> tests/compile_fail/spec_select_shape.rs:14:5
+   |
+14 |     Unmapped,
+   |     ^^^^^^^^

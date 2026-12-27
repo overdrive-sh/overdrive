@@ -15,6 +15,7 @@ members = [
     "crates/overdrive-netlink",
     "crates/overdrive-reconcilers",
     "crates/overdrive-sim",
+    "crates/overdrive-sim-macros",
     "crates/overdrive-store-local",
     "crates/overdrive-testing",
     "crates/overdrive-testing-macros",
@@ -43,6 +44,7 @@ default-members = [
     "crates/overdrive-netlink",
     "crates/overdrive-reconcilers",
     "crates/overdrive-sim",
+    "crates/overdrive-sim-macros",
     "crates/overdrive-store-local",
     "crates/overdrive-testing",
     "crates/overdrive-testing-macros",
@@ -283,6 +285,7 @@ overdrive-reconcilers = { path = "crates/overdrive-reconcilers" }
 overdrive-store-local = { path = "crates/overdrive-store-local" }
 overdrive-testing     = { path = "crates/overdrive-testing" }
 overdrive-testing-macros = { path = "crates/overdrive-testing-macros" }
+overdrive-sim-macros = { path = "crates/overdrive-sim-macros" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn  = "deny"

@@ -1,0 +1,5 @@
+error: variant `Unmapped` has no `#[spec(...)]` form: expected `action = "<action>"`, `select = <field>` or `derived`
+  --> tests/compile_fail/spec_variant_unmapped.rs:32:5
+   |
+32 |     Unmapped,
+   |     ^^^^^^^^

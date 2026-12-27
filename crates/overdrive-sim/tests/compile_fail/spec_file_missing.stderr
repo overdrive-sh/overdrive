@@ -1,0 +1,5 @@
+error: spec file `specs/quint/node-local-volume/node_volume_does_not_exist.qnt` named by `file` cannot be read: no such file under the repository root
+  --> tests/compile_fail/spec_file_missing.rs:20:12
+   |
+20 |     file = "specs/quint/node-local-volume/node_volume_does_not_exist.qnt",
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1869,6 +1869,7 @@ pub(crate) struct VolumeSingleWriterScenario;
 
 impl TimelineScenario for VolumeSingleWriterScenario {
     type Plan = VolumePlan<VolumeSingleWriterRow>;
+    type World = VolumeWorld<VolumeSingleWriterRow>;
 
     fn plan(seed: RootSeed) -> VolumePlan<VolumeSingleWriterRow> {
         plan_mixed(seed, Kind::SingleWriter)
@@ -1885,6 +1886,7 @@ pub(crate) struct VolumeDataSurvivesScenario;
 
 impl TimelineScenario for VolumeDataSurvivesScenario {
     type Plan = VolumePlan<VolumeDataSurvivesRow>;
+    type World = VolumeWorld<VolumeDataSurvivesRow>;
 
     fn plan(seed: RootSeed) -> VolumePlan<VolumeDataSurvivesRow> {
         plan_mixed(seed, Kind::DataSurvives)
@@ -1901,6 +1903,7 @@ pub(crate) struct VolumeNoDrainScenario;
 
 impl TimelineScenario for VolumeNoDrainScenario {
     type Plan = VolumePlan<VolumeNoDrainRow>;
+    type World = VolumeWorld<VolumeNoDrainRow>;
 
     fn plan(seed: RootSeed) -> VolumePlan<VolumeNoDrainRow> {
         plan_no_drain(seed)
