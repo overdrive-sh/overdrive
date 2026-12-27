@@ -388,8 +388,8 @@ impl RouteNode {
         let root = tempfile::tempdir().expect("conformance tempdir");
         let data_dir = root.path().join("data");
         let config_dir = root.path().join("conf");
-        std::fs::create_dir_all(&data_dir).expect("create the data dir");
-        std::fs::create_dir_all(&config_dir).expect("create the operator config dir");
+        tokio::fs::create_dir_all(&data_dir).await.expect("create the data dir");
+        tokio::fs::create_dir_all(&config_dir).await.expect("create the operator config dir");
         let clock = Arc::new(SimClock::new());
         let clock_port: Arc<dyn Clock> = clock.clone();
         let gateway = gateway_octet.map(|octet| {
