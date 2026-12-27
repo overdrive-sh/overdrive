@@ -174,7 +174,6 @@ async fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Route(RouteCommand::Withdraw { id }) => {
-            // SCAFFOLD: true — the handler and renderer are RED scaffolds.
             let config_path = default_config_path();
             let args = overdrive_cli::commands::route::WithdrawRouteArgs { id, config_path };
             match overdrive_cli::commands::route::withdraw(args).await {

@@ -48,7 +48,6 @@ fn route_withdraw_parses_the_id_as_typed_without_validating_it() {
 /// US-RDR-1 (AC1.1): a withdrawn Route renders `Route '<id>' withdrawn.` then
 /// `Endpoint: <endpoint>`, each newline-terminated, nothing else.
 #[test]
-#[should_panic(expected = "RED scaffold: render::route_withdrawn is not implemented")]
 fn a_withdrawn_route_renders_the_withdrawn_line_then_the_endpoint() {
     assert_eq!(
         route_withdrawn(&output(RouteWithdrawOutcome::Withdrawn)),
@@ -59,7 +58,6 @@ fn a_withdrawn_route_renders_the_withdrawn_line_then_the_endpoint() {
 /// US-RDR-1 (AC1.2): a withdrawal that found no Route renders
 /// `Route '<id>' was already withdrawn.` then the endpoint.
 #[test]
-#[should_panic(expected = "RED scaffold: render::route_withdrawn is not implemented")]
 fn an_already_withdrawn_route_renders_the_replay_line_then_the_endpoint() {
     assert_eq!(
         route_withdrawn(&output(RouteWithdrawOutcome::Unchanged)),

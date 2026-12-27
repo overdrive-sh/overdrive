@@ -91,7 +91,6 @@ fn args(id: &str, config_path: PathBuf) -> WithdrawRouteArgs {
 /// Then the typed output is `Withdrawn` for `public-api`, issued to the
 ///      endpoint the trust triple names, and the id on the wire is `public-api`.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: commands::route::withdraw is not implemented")]
 async fn a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id() {
     let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Withdrawn"}"#);
 
@@ -108,7 +107,6 @@ async fn a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id() {
 /// When Ana runs `overdrive route withdraw public-api`
 /// Then the call succeeds with the `Unchanged` output.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: commands::route::withdraw is not implemented")]
 async fn an_unchanged_answer_is_an_unchanged_output_not_an_error() {
     let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Unchanged"}"#);
 
@@ -123,7 +121,6 @@ async fn an_unchanged_answer_is_an_unchanged_output_not_an_error() {
 /// When Ana runs `overdrive route withdraw docs-site`
 /// Then the error is the typed HTTP-status error carrying the server's body.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: commands::route::withdraw is not implemented")]
 async fn a_conflict_answer_is_the_typed_status_error_with_the_servers_body() {
     let plane = control_plane(
         409,
@@ -148,7 +145,6 @@ async fn a_conflict_answer_is_the_typed_status_error_with_the_servers_body() {
 /// When Ana runs `overdrive route withdraw public-api`
 /// Then the error is the typed HTTP-status error with that code and message.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: commands::route::withdraw is not implemented")]
 async fn a_gateway_disabled_answer_is_the_typed_status_error() {
     let plane = control_plane(
         409,
@@ -171,7 +167,6 @@ async fn a_gateway_disabled_answer_is_the_typed_status_error() {
 ///      pre-validate it) and the error is the server's typed validation error,
 ///      never the client-side `InvalidSpec`.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: commands::route::withdraw is not implemented")]
 async fn a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_is_returned() {
     let plane =
         control_plane(400, r#"{"error":"validation","message":"invalid Route id","field":"id"}"#);
@@ -199,7 +194,6 @@ async fn a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_
 /// Then the error is `CliError::Transport` naming that endpoint, rendered by
 ///      the same `cli_error` path as `deploy`.
 #[tokio::test]
-#[should_panic(expected = "RED scaffold: commands::route::withdraw is not implemented")]
 async fn an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_renders_it() {
     let plane = control_plane(200, r#"{"route_id":"public-api","outcome":"Withdrawn"}"#);
     let original = std::fs::read_to_string(&plane.config).expect("read the trust triple");

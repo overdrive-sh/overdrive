@@ -1,24 +1,14 @@
 //! `overdrive route withdraw <id>` — the operator-facing public Route
 //! namespace.
 //!
-//! SCAFFOLD: true — the signatures are pinned by the accepted design
-//! (`docs/feature/refuse-delete-of-a-routed-service/feature-delta.md`,
-//! "CLI contract"); the body is a RED scaffold the DELIVER wave replaces with
-//! one `ApiClient::withdraw_route` call.
-
-#![allow(
-    clippy::unused_async,
-    clippy::panic,
-    unused_variables,
-    reason = "RED scaffold: the body is replaced by the DELIVER wave"
-)]
+//! The route id is sent as the operator typed it; the server owns validation.
 
 use std::path::PathBuf;
 
 use overdrive_core::public_ingress::RouteWithdrawOutcome;
 use url::Url;
 
-use crate::http_client::CliError;
+use crate::http_client::{ApiClient, CliError};
 
 /// Arguments to [`withdraw`].
 #[derive(Debug, Clone)]
@@ -48,6 +38,8 @@ pub struct WithdrawRouteOutput {
 /// `Transport`, `HttpStatus` (409 `gateway_disabled` or a different live
 /// Route, 400 for a malformed id) and `BodyDecode`.
 pub async fn withdraw(args: WithdrawRouteArgs) -> Result<WithdrawRouteOutput, CliError> {
-    // SCAFFOLD: true
-    panic!("RED scaffold: commands::route::withdraw is not implemented")
+    let client = ApiClient::from_config(&args.config_path)?;
+    let endpoint = client.base_url().clone();
+    let response = client.withdraw_route(&args.id).await?;
+    Ok(WithdrawRouteOutput { route_id: response.route_id, outcome: response.outcome, endpoint })
 }

@@ -42,6 +42,7 @@ use crate::commands::node::NodeListOutput;
 use crate::commands::workload::DeleteOutput;
 use crate::commands::workload::{RestartOutput, WorkloadDescribeOutput};
 use crate::http_client::CliError;
+use overdrive_core::public_ingress::RouteWithdrawOutcome;
 
 /// Render a `ClusterStatusOutput` as a multi-line operator-facing
 /// summary.
@@ -936,14 +937,15 @@ pub fn route_deploy_accepted(out: &RouteDeployOutput) -> String {
 }
 
 /// Render the result of `overdrive route withdraw`.
-///
-/// SCAFFOLD: true — RED scaffold, replaced by the DELIVER wave.
 #[must_use]
-#[allow(clippy::panic, reason = "RED scaffold")]
 pub fn route_withdrawn(out: &crate::commands::route::WithdrawRouteOutput) -> String {
-    // SCAFFOLD: true
-    let _ = out;
-    panic!("RED scaffold: render::route_withdrawn is not implemented")
+    let headline = match out.outcome {
+        RouteWithdrawOutcome::Withdrawn => format!("Route '{}' withdrawn.", out.route_id),
+        RouteWithdrawOutcome::Unchanged => {
+            format!("Route '{}' was already withdrawn.", out.route_id)
+        }
+    };
+    format!("{headline}\nEndpoint: {}\n", out.endpoint)
 }
 
 /// Render the operator-facing submit echo for a Job-kind workload.
