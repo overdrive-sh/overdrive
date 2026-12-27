@@ -2128,8 +2128,12 @@ records of every listed binary and reports, one line each, a test no record
 places (`unplaced <binary-id> <test>`), a binary with a default beside a
 non-host-pure record (`conflict <binary-id>`) and a lane test whose fixture is
 not a listed test of its package (`missing-fixture <binary-id> <test>
-<fixture>`). A listing that fails, or a binary it cannot read, is an error. It
-runs in pre-push and in CI, so an unplaced test is found before any Metal run.
+<fixture>`). It also reports a Rust file under `crates/overdrive-cli/tests/`
+that boots the server in-process (`cli-test-starts-server <path>`), and a file
+on its GH #428 allowlist that no longer does
+(`stale-cli-server-boot-allowlist <path>`). A listing that fails, or a binary
+it cannot read, is an error. It runs in pre-push and in CI, so an unplaced test
+is found before any Metal run.
 
 Placement applies only to ordinary Metal runs. `--exclusive` runs set
 `OVERDRIVE_METAL_EXECUTION_CLASS=exclusive` and the wrapper `exec`s the
