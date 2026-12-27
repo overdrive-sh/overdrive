@@ -28,8 +28,8 @@
 //!   oracle (`Command::new("quint")`, through a `const`, or via a package
 //!   runner such as `npx`).
 //!
-//! The scan covers every Rust file under `crates/*/src/`, `crates/*/tests/`
-//! and `tests/conformance/`. A file that never mentions quint or `.qnt` is
+//! The scan covers every Rust file under `crates/*/src/`, `crates/*/bin/`,
+//! `crates/*/tests/` and `tests/conformance/`. A file that never mentions quint or `.qnt` is
 //! skipped unparsed; a driver is a file that uses quint-connect (a
 //! `quint_connect` path or a `#[quint_run]` / `#[quint_test]` attribute).
 //! Doc comments do not count as spec references, and neither does the value of
@@ -428,7 +428,7 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 /// Candidate files under the workspace `root`: `crates/*/src/**/*.rs`,
-/// `crates/*/tests/**/*.rs` and `tests/conformance/**/*.rs`, sorted.
+/// `crates/*/bin/**/*.rs`, `crates/*/tests/**/*.rs` and `tests/conformance/**/*.rs`, sorted.
 ///
 /// Fails closed: a missing `crates` or `tests/conformance` directory is `Err`
 /// naming the path.
@@ -439,7 +439,7 @@ pub fn candidate_files(root: &Path) -> Result<Vec<PathBuf>> {
         .wrap_err_with(|| format!("read crates directory {}", crates.display()))?;
     for member in members {
         let member = member.wrap_err_with(|| format!("read entry in {}", crates.display()))?;
-        for sub in ["src", "tests"] {
+        for sub in ["src", "bin", "tests"] {
             let dir = member.path().join(sub);
             if dir.is_dir() {
                 collect_rs_files(&dir, &mut files)?;
@@ -558,7 +558,7 @@ pub fn scan_file(source: &str, file: impl AsRef<Path>) -> Result<FileScan> {
 }
 
 /// Whether `file` belongs to the `dst` binary target of `overdrive-sim`: its
-/// entry point and binary-only modules under `crates/overdrive-sim/src/bin/`.
+/// entry point and binary-only modules under `crates/overdrive-sim/bin/dst/`.
 ///
 /// That runtime tool validates DST traces by spawning `quint test` over runs it
 /// generates, which `.claude/rules/testing.md` § "Quint conformance" permits for
@@ -567,8 +567,8 @@ pub fn scan_file(source: &str, file: impl AsRef<Path>) -> Result<FileScan> {
 fn is_dst_binary_file(file: &Path) -> bool {
     let parts: Vec<_> = file.components().map(std::path::Component::as_os_str).collect();
     parts
-        .windows(4)
-        .any(|w| w[0] == "crates" && w[1] == "overdrive-sim" && w[2] == "src" && w[3] == "bin")
+        .windows(5)
+        .any(|w| w[0] == "crates" && w[1] == "overdrive-sim" && w[2] == "bin" && w[3] == "dst")
         && file.extension().is_some_and(|ext| ext == "rs")
 }
 
@@ -1159,8 +1159,9 @@ struct TypeScope {
 
 impl TypeScope {
     fn new(file: &Path, uses: &[&ItemUse], structs: &[&ItemStruct]) -> Self {
-        let in_crate_src = file.components().any(|c| c.as_os_str() == "src")
-            && !file.components().any(|c| c.as_os_str() == "tests");
+        let in_crate_src =
+            file.components().any(|c| c.as_os_str() == "src" || c.as_os_str() == "bin")
+                && !file.components().any(|c| c.as_os_str() == "tests");
         let mut scope = Self {
             imports: BTreeMap::new(),
             production_glob: false,
@@ -2289,52 +2290,118 @@ fn d() -> &'static str { "quint" }
         assert!(files.iter().all(|f| f.extension().is_some_and(|e| e == "rs")));
     }
 
+    /// One source line per rule that the `dst` binary target is exempt from.
+    const ORACLE_SPAWN: &str = "fn f() { std::process::Command::new(\"quint\").arg(\"test\"); }\n";
+    const SPEC_PATH_LITERAL: &str = "const SPEC: &str = \"specs/quint/x/landing.qnt\";\n";
+
+    fn oracle_rules_in(src: &str, file: &str) -> Vec<ConformanceRule> {
+        scan_file(src, file)
+            .expect("fixture parses")
+            .violations
+            .into_iter()
+            .map(|v| v.rule)
+            .collect()
+    }
+
     #[test]
-    fn the_dst_binary_target_alone_is_exempt_from_the_two_quint_oracle_rules() {
-        let spawn = "fn f() { std::process::Command::new(\"quint\").arg(\"test\"); }\n";
-        let spec = "const SPEC: &str = \"specs/quint/x/landing.qnt\";\n";
-        let rules_in = |src: &str, file: &str| -> Vec<ConformanceRule> {
-            scan_file(src, file)
-                .expect("fixture parses")
-                .violations
-                .into_iter()
-                .map(|v| v.rule)
-                .collect()
-        };
-        // Outside the dst binary target, both constructs fire.
-        assert_eq!(
-            rules_in(spawn, "crates/overdrive-sim/src/lib.rs"),
-            vec![ConformanceRule::QuintCliOracle]
-        );
-        assert_eq!(
-            rules_in(spec, "crates/overdrive-sim/src/lib.rs"),
-            vec![ConformanceRule::SpecWithoutQuintConnect]
-        );
-        // Inside it (the entry point and its binary-only modules), neither does.
+    fn the_dst_binary_target_directory_is_exempt_from_the_two_quint_oracle_rules() {
+        // The entry point and every module under `bin/dst/`, including the
+        // nested `quint/` modules, at a relative and an absolute root.
+        for file in [
+            "crates/overdrive-sim/bin/dst/main.rs",
+            "/w/crates/overdrive-sim/bin/dst/quint/render.rs",
+            "crates/overdrive-sim/bin/dst/quint/mod.rs",
+            "crates/overdrive-sim/bin/dst/quint/verdict.rs",
+        ] {
+            assert!(
+                oracle_rules_in(ORACLE_SPAWN, file).is_empty(),
+                "dst binary target file must be exempt from quint-cli-oracle: {file}"
+            );
+            assert!(
+                oracle_rules_in(SPEC_PATH_LITERAL, file).is_empty(),
+                "dst binary target file must be exempt from spec-without-quint-connect: {file}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_same_constructs_still_fire_outside_the_dst_binary_target() {
+        for file in [
+            "crates/overdrive-sim/src/lib.rs",
+            "crates/overdrive-sim/src/quint/render.rs",
+            "crates/overdrive-sim/tests/dst_trace.rs",
+            "crates/overdrive-sim/tests/bin/dst.rs",
+            // Another crate's `bin/`, even with the dst binary's own file names.
+            "crates/other/bin/dst/main.rs",
+            "crates/other/bin/tool.rs",
+            // Elsewhere in overdrive-sim's `bin/`: only `bin/dst/**` is exempt.
+            "crates/overdrive-sim/bin/other/main.rs",
+            "crates/overdrive-sim/bin/dst.rs",
+            "crates/overdrive-sim/bin/dstx/main.rs",
+            "tests/conformance/src/bin/dst.rs",
+        ] {
+            assert_eq!(
+                oracle_rules_in(ORACLE_SPAWN, file),
+                vec![ConformanceRule::QuintCliOracle],
+                "{file}"
+            );
+            assert_eq!(
+                oracle_rules_in(SPEC_PATH_LITERAL, file),
+                vec![ConformanceRule::SpecWithoutQuintConnect],
+                "{file}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_pre_move_src_bin_paths_are_no_longer_exempt() {
+        // The binary leaves `src/`; a file left at the old location is
+        // ordinary library-side code and fires both rules.
         for file in [
             "crates/overdrive-sim/src/bin/dst.rs",
             "/w/crates/overdrive-sim/src/bin/quint/render.rs",
             "crates/overdrive-sim/src/bin/quint/mod.rs",
         ] {
-            assert!(rules_in(spawn, file).is_empty(), "{file}");
-            assert!(rules_in(spec, file).is_empty(), "{file}");
-        }
-        // Library modules, tests and other crates' bin directories still fire.
-        for file in [
-            "crates/overdrive-sim/src/quint/render.rs",
-            "crates/overdrive-sim/tests/dst_trace.rs",
-            "crates/overdrive-sim/tests/bin/dst.rs",
-            "crates/other/src/bin/dst.rs",
-            "tests/conformance/src/bin/dst.rs",
-            "crates/overdrive-sim/src/binary/dst.rs",
-        ] {
-            assert_eq!(rules_in(spawn, file), vec![ConformanceRule::QuintCliOracle], "{file}");
             assert_eq!(
-                rules_in(spec, file),
+                oracle_rules_in(ORACLE_SPAWN, file),
+                vec![ConformanceRule::QuintCliOracle],
+                "pre-move src/bin path must no longer be exempt: {file}"
+            );
+            assert_eq!(
+                oracle_rules_in(SPEC_PATH_LITERAL, file),
                 vec![ConformanceRule::SpecWithoutQuintConnect],
-                "{file}"
+                "pre-move src/bin path must no longer be exempt: {file}"
             );
         }
+    }
+
+    #[test]
+    fn scan_scope_covers_crate_bin_directories_and_exempts_only_the_dst_binary() {
+        let root = fixture_workspace();
+        for dir in ["crates/owner/bin/tool", "crates/overdrive-sim/bin/dst/quint"] {
+            fs::create_dir_all(root.path().join(dir)).expect("mkdir");
+        }
+        let both = format!("{ORACLE_SPAWN}{SPEC_PATH_LITERAL}");
+        let scanned = "crates/owner/bin/tool/main.rs";
+        let exempt = "crates/overdrive-sim/bin/dst/quint/mod.rs";
+        fs::write(root.path().join(scanned), &both).expect("write");
+        fs::write(root.path().join(exempt), &both).expect("write");
+
+        let files = candidate_files(root.path()).expect("candidates");
+        assert!(
+            files.iter().any(|f| f.ends_with(scanned)),
+            "crate bin directory must be scanned: {files:#?}"
+        );
+        let found = scan_workspace(root.path()).expect("scan");
+        let rules_of = |file: &str| -> Vec<ConformanceRule> {
+            found.iter().filter(|v| v.file.ends_with(file)).map(|v| v.rule).collect()
+        };
+        assert_eq!(
+            rules_of(scanned),
+            vec![ConformanceRule::QuintCliOracle, ConformanceRule::SpecWithoutQuintConnect],
+            "{found:#?}"
+        );
+        assert!(rules_of(exempt).is_empty(), "{found:#?}");
     }
 
     #[test]

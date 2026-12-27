@@ -77,7 +77,7 @@
 #    invariant directories cleans this up.
 #
 #    Note: this excludes the DST-only paths, NOT the entire
-#    `overdrive-sim` crate — the `overdrive-sim/src/bin/dst.rs`
+#    `overdrive-sim` crate — the `overdrive-sim/bin/dst/`
 #    binary entry point and any future non-Tier-1 surface remain in
 #    scope. Slim glob targets `adapters/` and `invariants/` only.
 #

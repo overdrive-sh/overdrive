@@ -673,6 +673,48 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-27T03:21:45Z"
+    },
+    {
+      "sid": "05-07",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: crates/overdrive-sim/tests/acceptance/dst_replay.rs:20,285-286,300-301 reads SpecTrace; needs acceptance-designer update before the carrier can be deleted",
+      "t": "2026-12-27T03:31:55Z"
+    },
+    {
+      "sid": "05-07",
+      "p": "GREEN",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: crates/overdrive-sim/tests/acceptance/dst_replay.rs:20,285-286,300-301 reads SpecTrace; needs acceptance-designer update before the carrier can be deleted",
+      "t": "2026-12-27T03:31:55Z"
+    },
+    {
+      "sid": "05-07",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: crates/overdrive-sim/tests/acceptance/dst_replay.rs:20,285-286,300-301 reads SpecTrace; needs acceptance-designer update before the carrier can be deleted",
+      "t": "2026-12-27T03:31:55Z"
+    },
+    {
+      "sid": "05-07",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T03:36:45Z"
+    },
+    {
+      "sid": "05-07",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T03:54:48Z"
+    },
+    {
+      "sid": "05-07",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T03:54:48Z"
     }
   ]
 }

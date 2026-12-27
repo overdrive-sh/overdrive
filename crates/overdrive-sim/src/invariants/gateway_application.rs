@@ -145,7 +145,7 @@ use crate::spec::{
     ActionCall, ActionDerivation, Arg, DerivedStep, NotValidated, SpecCoverage, SpecEffect,
     SpecRun, SpecStep,
 };
-use crate::{FaultClass, RootSeed, SpecTrace};
+use crate::{FaultClass, RootSeed};
 
 const HOST: &str = "gateway-node";
 /// The domain a plan's drawn public hostname sits under.
@@ -2607,8 +2607,8 @@ impl<R: ScenarioRows> TimelineWorld for GatewayWorld<R> {
         self.close_step().await
     }
 
-    fn spec_trace(&self, _rows: &[R]) -> Option<SpecTrace> {
-        Some(SpecTrace::GatewayApplication(self.gateway_run()))
+    fn spec_trace(&self, _rows: &[R]) -> Option<Result<SpecRun, NotValidated>> {
+        Some(self.gateway_run())
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {

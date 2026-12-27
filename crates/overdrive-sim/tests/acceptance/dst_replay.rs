@@ -15,9 +15,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use overdrive_sim::spec::SpecEffect;
 use overdrive_sim::{
     ApplicationStatusRead, ClaimRead, GatewayEffect, Harness, Invariant, InvariantStatus,
-    LaunchClaim, NotValidated, RootSeed, ScheduleFile, SpecCoverage, SpecRun, SpecStep, SpecTrace,
+    LaunchClaim, NotValidated, RootSeed, ScheduleFile, SpecCoverage, SpecRun, SpecStep,
     StartOutcome, VolumeEffect, spec_coverage,
 };
 use overdrive_testing::placement;
@@ -282,12 +283,19 @@ fn volume_outcome(
     report: &overdrive_sim::RunReport,
     context: &str,
 ) -> Result<SpecRun, NotValidated> {
-    match &only_result(report).spec_trace {
-        Some(SpecTrace::NodeVolume(outcome)) => outcome.clone(),
-        other => {
-            panic!("{context}: a passing volume scenario carries a volume trace, got {other:?}")
-        }
-    }
+    only_result(report).spec_trace.as_ref().map_or_else(
+        || panic!("{context}: a passing volume scenario carries a volume trace, got None"),
+        |outcome| {
+            if let Ok(run) = outcome {
+                assert_eq!(
+                    run.binding(),
+                    VolumeEffect::BINDING,
+                    "{context}: a passing volume scenario carries a volume trace"
+                );
+            }
+            outcome.clone()
+        },
+    )
 }
 
 /// What a passing gateway scenario's replay concluded: the derived run, or why it was not
@@ -297,12 +305,19 @@ fn gateway_outcome(
     report: &overdrive_sim::RunReport,
     context: &str,
 ) -> Result<SpecRun, NotValidated> {
-    match &only_result(report).spec_trace {
-        Some(SpecTrace::GatewayApplication(outcome)) => outcome.clone(),
-        other => {
-            panic!("{context}: a passing gateway scenario carries a gateway trace, got {other:?}")
-        }
-    }
+    only_result(report).spec_trace.as_ref().map_or_else(
+        || panic!("{context}: a passing gateway scenario carries a gateway trace, got None"),
+        |outcome| {
+            if let Ok(run) = outcome {
+                assert_eq!(
+                    run.binding(),
+                    GatewayEffect::BINDING,
+                    "{context}: a passing gateway scenario carries a gateway trace"
+                );
+            }
+            outcome.clone()
+        },
+    )
 }
 
 /// The derived run of a fresh gateway plan. A fresh plan is validated (the scenario holds no

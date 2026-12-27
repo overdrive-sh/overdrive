@@ -84,7 +84,7 @@ pub struct InvariantResult {
     /// Semantic digest — scenario events plus the final-state event only (ADR-0396).
     pub semantic_digest: crate::TraceDigest,
     /// Raw effects for Quint trace validation; `Some` only for validated scenarios (ADR-0401).
-    pub spec_trace: Option<crate::SpecTrace>,
+    pub spec_trace: Option<Result<crate::spec::SpecRun, crate::spec::NotValidated>>,
 }
 
 /// A single reported failure, suitable for the JSON summary.
@@ -598,7 +598,10 @@ pub(crate) trait TimelineWorld: Send {
     /// The raw effects of a run that passed, for Quint trace validation (ADR-0401): `Some` only
     /// when every row of `rows` has a spec action and every guard held at apply. A pure function
     /// of the rows and what the world observed; a world with no spec records none.
-    fn spec_trace(&self, _rows: &[Self::Row]) -> Option<crate::SpecTrace> {
+    fn spec_trace(
+        &self,
+        _rows: &[Self::Row],
+    ) -> Option<Result<crate::spec::SpecRun, crate::spec::NotValidated>> {
         None
     }
 }

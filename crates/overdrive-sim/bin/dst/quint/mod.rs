@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use overdrive_sim::SpecTrace;
-use overdrive_sim::spec::{SpecBinding, SpecRun};
+use overdrive_sim::spec::{NotValidated, SpecBinding, SpecRun};
 
 pub mod render;
 pub mod verdict;
@@ -104,15 +103,17 @@ impl Quint {
     /// library did not validate is answered without rendering or spawning anything. A rejected
     /// chunk's module and output are kept under `failures/` when `retain` is set; every other
     /// chunk file is deleted.
-    pub fn validate(&self, traces: &[SpecTrace], retain: bool) -> Vec<Validation> {
+    pub fn validate(
+        &self,
+        traces: &[Result<SpecRun, NotValidated>],
+        retain: bool,
+    ) -> Vec<Validation> {
         let mut results: Vec<Option<Validation>> = vec![None; traces.len()];
         let mut runs: Vec<(usize, &SpecRun)> = Vec::with_capacity(traces.len());
         for (index, trace) in traces.iter().enumerate() {
             match trace {
-                SpecTrace::NodeVolume(Ok(run)) | SpecTrace::GatewayApplication(Ok(run)) => {
-                    runs.push((index, run));
-                }
-                SpecTrace::NodeVolume(Err(reason)) | SpecTrace::GatewayApplication(Err(reason)) => {
+                Ok(run) => runs.push((index, run)),
+                Err(reason) => {
                     results[index] = Some(Validation::NotValidated(reason.to_string()));
                 }
             }
@@ -265,7 +266,7 @@ fn spawn_test(file: &Path, module: &str) -> Result<QuintRun, String> {
 
 #[cfg(test)]
 mod tests {
-    use overdrive_sim::NotValidated;
+    use overdrive_sim::{NotValidated, SpecRun};
 
     use super::*;
 
@@ -293,8 +294,8 @@ mod tests {
             "the run draws on the fault budget beyond the spec's bound",
             "a row the spec has no action for",
         ];
-        let traces: Vec<SpecTrace> =
-            reasons.iter().map(|reason| SpecTrace::NodeVolume(Err(NotValidated(reason)))).collect();
+        let traces: Vec<Result<SpecRun, NotValidated>> =
+            reasons.iter().map(|reason| Err(NotValidated(reason))).collect();
 
         let results = unspawned().validate(&traces, true);
 

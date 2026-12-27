@@ -114,7 +114,7 @@ use crate::seed::StreamKind;
 use crate::spec::{
     NotValidated, SpecCoverage, SpecEffect, SpecRun, SpecSelect, SpecState, SpecStep,
 };
-use crate::{FaultClass, RootSeed, SpecTrace};
+use crate::{FaultClass, RootSeed};
 
 // ---------------------------------------------------------------------------
 // The effect vocabulary and its spec binding (ADR-0422)
@@ -2016,8 +2016,8 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         }
     }
 
-    fn spec_trace(&self, rows: &[R]) -> Option<SpecTrace> {
-        Some(SpecTrace::NodeVolume(self.volume_run(rows)))
+    fn spec_trace(&self, rows: &[R]) -> Option<Result<SpecRun, NotValidated>> {
+        Some(self.volume_run(rows))
     }
 
     async fn final_state(&mut self) -> String {

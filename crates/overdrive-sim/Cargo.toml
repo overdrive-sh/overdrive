@@ -22,10 +22,10 @@ crate_class = "adapter-sim"
 
 [[bin]]
 # `cargo dst` runtime entry point — DST harness binary. See
-# `src/bin/dst.rs` and § "xtask is build / test / dev orchestration,
+# `bin/dst/main.rs` and § "xtask is build / test / dev orchestration,
 # NOT a runtime entry point" in `.claude/rules/development.md`.
 name = "dst"
-path = "src/bin/dst.rs"
+path = "bin/dst/main.rs"
 
 [dependencies]
 # The `SpecEffect`, `SpecSelect` and `SpecState` derives (ADR-0422), re-exported from `spec`.

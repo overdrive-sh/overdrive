@@ -28,7 +28,6 @@ mod schedule;
 mod seed;
 pub mod shrink;
 pub mod spec;
-pub mod spec_trace;
 mod trace;
 
 pub use adapters::guest_network::{
@@ -49,7 +48,6 @@ pub use invariants::volume_launch::{ClaimRead, LaunchClaim, StartOutcome, Volume
 pub use schedule::{ScheduleFile, ScheduleFileError};
 pub use seed::RootSeed;
 pub use spec::{NotValidated, SpecBinding, SpecCoverage, SpecRun, SpecStep};
-pub use spec_trace::SpecTrace;
 pub use trace::{
     SENSITIVITY_MIN_SEEDS, Sensitivity, TraceDigest, TraceDigestParseError, sensitivity,
 };
