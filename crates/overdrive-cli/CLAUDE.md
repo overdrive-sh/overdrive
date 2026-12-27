@@ -24,15 +24,22 @@ not runtime-tunable per command.
 
 ### Tests
 
-Tests do NOT pass an endpoint to handlers. They start a server on an
-ephemeral port and invoke the handler with just `config_path`; the
-trust triple `overdrive serve` writes already names the live
-endpoint. See `tests/integration/endpoint_from_config.rs` for the
-canonical shape.
+Tests do NOT pass an endpoint to handlers. They invoke the handler with
+just `config_path`, whose trust triple names a scripted control plane
+(the `tests/integration/workload_delete_stream_end.rs` pattern). To
+exercise `CliError::Transport`, the config names an unreachable endpoint
+(`127.0.0.1:1`).
 
-The transport-error tests in `tests/integration/deploy.rs` are
-the only exception — they overwrite the config's endpoint with an
-unreachable one (`127.0.0.1:1`) to exercise `CliError::Transport`.
+## Test scope — the CLI's own surface only
+
+Tests in this crate cover argument parsing, output rendering, and how the
+CLI maps control-plane answers to its errors. They never start a server.
+Server and system behaviour is tested in the owning crate, or in
+`tests/conformance` through the server's public API
+(`.claude/rules/testing.md` § "Classify external execution before writing
+it"). Existing test files here that start the server are legacy being
+moved out under [#428](https://github.com/overdrive-sh/overdrive/issues/428);
+do not copy them.
 
 ### Operator flows that need a different endpoint
 

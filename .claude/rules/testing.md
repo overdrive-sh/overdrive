@@ -42,6 +42,17 @@ starts.** Starting `serve` in-process does not make a test part of
 where it is observed; place the test by that answer (§ "Root-level system
 conformance").
 
+**`overdrive-cli` tests cover the CLI's own surface only:** argument parsing,
+output rendering, and how the CLI maps control-plane answers to its errors.
+They run the CLI code against values or a scripted control plane (the
+`workload_delete_stream_end.rs` pattern), never against a started server. A
+test that starts `serve` in-process is proving server or system behaviour: it
+belongs in the owning crate's tests, or in `tests/conformance` when the
+contract spans several owners, and it drives the server's public API, not CLI
+command handlers. The CLI test files that still start the server are legacy
+being moved out under [#428](https://github.com/overdrive-sh/overdrive/issues/428);
+do not copy them.
+
 **A mixed test is split, never moved whole.** A test that asserts a
 cross-owner correctness contract and also measures a latency or throughput
 distribution is two artifacts. The contract goes to `tests/conformance` with
@@ -66,7 +77,10 @@ claim and has no place in a test assertion.
 - a proposal to add a lane or feature to hold a slow test that mixes
   correctness and measurement;
 - a test that lives in a crate only because it starts that crate's entry
-  point.
+  point;
+- a test under `crates/overdrive-cli/tests` that starts the server, or an
+  end-to-end behaviour test that calls CLI command handlers instead of the
+  server's public API.
 
 **Precedent:** `native_lifecycle_profiles_meet_stage_targets_without_dropping_trials`
 in `overdrive-cli` ran 1,200 real VM launches and asserted P95/P99 stage
