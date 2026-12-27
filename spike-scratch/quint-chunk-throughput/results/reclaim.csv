@@ -1,0 +1,7 @@
+binding,case,i,wall_s,exit,passing,failed,maxrss_mb
+vol_trace,reclaim-alone,0,37.007,0,1,0,273
+vol_trace,reclaim-alone,1,87.015,0,1,0,274
+vol_trace,reclaim-alone,2,46.345,0,1,0,273
+vol_trace,reclaim-in-10,0,40.438,0,10,0,290
+vol_trace,reclaim-in-10,1,89.968,0,10,0,288
+vol_trace,reclaim-in-10,2,48.290,0,10,0,286

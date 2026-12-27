@@ -1,0 +1,96 @@
+=== A. wall time of one `quint test` per chunk size (one process at a time, no other load)
+--- binding app_trace: 463 distinct runs without CpCrash-then-Reclaim, 0 with
+  runs= 1 chunk=0 wall=1.54s exit=0 passing=1 failed=0 maxrss=183MB cpu=3.88s
+  runs= 1 chunk=1 wall=1.56s exit=0 passing=1 failed=0 maxrss=183MB cpu=4.00s
+  runs= 1 chunk=2 wall=1.57s exit=0 passing=1 failed=0 maxrss=185MB cpu=3.92s
+  runs= 1 median=1.56s min=1.54 max=1.57  per-run=1.558s
+  runs=10 chunk=0 wall=2.53s exit=0 passing=10 failed=0 maxrss=188MB cpu=5.41s
+  runs=10 chunk=1 wall=2.38s exit=0 passing=10 failed=0 maxrss=189MB cpu=5.33s
+  runs=10 chunk=2 wall=2.60s exit=0 passing=10 failed=0 maxrss=185MB cpu=5.59s
+  runs=10 median=2.53s min=2.38 max=2.60  per-run=0.253s
+  runs=20 chunk=0 wall=3.98s exit=0 passing=20 failed=0 maxrss=195MB cpu=7.28s
+  runs=20 chunk=1 wall=3.92s exit=0 passing=20 failed=0 maxrss=196MB cpu=7.28s
+  runs=20 chunk=2 wall=4.15s exit=0 passing=20 failed=0 maxrss=197MB cpu=7.55s
+  runs=20 median=3.98s min=3.92 max=4.15  per-run=0.199s
+  runs=30 chunk=0 wall=5.66s exit=0 passing=30 failed=0 maxrss=246MB cpu=9.53s
+  runs=30 chunk=1 wall=5.30s exit=0 passing=30 failed=0 maxrss=251MB cpu=9.08s
+  runs=30 chunk=2 wall=5.52s exit=0 passing=30 failed=0 maxrss=243MB cpu=9.39s
+  runs=30 median=5.52s min=5.30 max=5.66  per-run=0.184s
+  runs=40 chunk=0 wall=7.56s exit=0 passing=40 failed=0 maxrss=271MB cpu=11.78s
+  runs=40 chunk=1 wall=7.97s exit=0 passing=40 failed=0 maxrss=263MB cpu=12.13s
+  runs=40 chunk=2 wall=7.36s exit=0 passing=40 failed=0 maxrss=277MB cpu=11.49s
+  runs=40 median=7.56s min=7.36 max=7.97  per-run=0.189s
+  FIT app_trace: wall = 1.11s fixed + 0.155s * runs  (n=15 chunks)
+--- binding vol_trace: 76 distinct runs without CpCrash-then-Reclaim, 8 with
+  runs= 1 chunk=0 wall=4.00s exit=0 passing=1 failed=0 maxrss=268MB cpu=8.18s
+  runs= 1 chunk=1 wall=3.93s exit=0 passing=1 failed=0 maxrss=272MB cpu=8.16s
+  runs= 1 chunk=2 wall=3.93s exit=0 passing=1 failed=0 maxrss=274MB cpu=8.16s
+  runs= 1 median=3.93s min=3.93 max=4.00  per-run=3.934s
+  runs=10 chunk=0 wall=5.73s exit=0 passing=10 failed=0 maxrss=290MB cpu=10.43s
+  runs=10 chunk=1 wall=5.71s exit=0 passing=10 failed=0 maxrss=286MB cpu=10.41s
+  runs=10 chunk=2 wall=5.68s exit=0 passing=10 failed=0 maxrss=289MB cpu=10.31s
+  runs=10 median=5.71s min=5.68 max=5.73  per-run=0.571s
+  runs=20 chunk=0 wall=8.05s exit=0 passing=20 failed=0 maxrss=308MB cpu=13.00s
+  runs=20 chunk=1 wall=7.44s exit=0 passing=20 failed=0 maxrss=307MB cpu=12.35s
+  runs=20 chunk=2 wall=7.68s exit=0 passing=20 failed=0 maxrss=304MB cpu=12.64s
+  runs=20 median=7.68s min=7.44 max=8.05  per-run=0.384s
+  runs=30 chunk=0 wall=10.46s exit=0 passing=30 failed=0 maxrss=332MB cpu=15.63s
+  runs=30 chunk=1 wall=11.73s exit=0 passing=30 failed=0 maxrss=329MB cpu=17.08s
+  runs=30 chunk=2 wall=12.61s exit=0 passing=30 failed=0 maxrss=267MB cpu=17.28s
+  runs=30 median=11.73s min=10.46 max=12.61  per-run=0.391s
+  runs=40 chunk=0 wall=14.15s exit=0 passing=40 failed=0 maxrss=291MB cpu=19.49s
+  runs=40 chunk=1 wall=12.92s exit=0 passing=40 failed=0 maxrss=294MB cpu=18.38s
+  runs=40 chunk=2 wall=13.12s exit=0 passing=40 failed=0 maxrss=298MB cpu=18.53s
+  runs=40 median=13.12s min=12.92 max=14.15  per-run=0.328s
+  FIT vol_trace: wall = 3.36s fixed + 0.253s * runs  (n=15 chunks)
+
+=== B. K concurrent chunks of 10 runs (every chunk its own `quint test` process, all started together)
+--- binding app_trace: each of the 32 chunks alone: 2.53 2.53 2.53 2.45 2.51 2.53 2.39 2.39 2.64 2.43 2.49 2.46 2.66 2.45 2.68 2.44 2.40 2.48 2.69 2.54 2.62 2.45 2.51 2.60 2.49 2.63 2.58 2.41 2.49 2.49 2.44 2.58  (median 2.50s)
+  K= 1 rep=0 batch_wall=2.60s serial_sum=2.53s speedup=0.97x slowest_proc=2.60s mean_proc=2.60s maxrss/proc=191MB sum_rss=191MB sys_peak_delta=156MB abnormal=0
+  K= 1 rep=1 batch_wall=2.48s serial_sum=2.53s speedup=1.02x slowest_proc=2.48s mean_proc=2.48s maxrss/proc=184MB sum_rss=184MB sys_peak_delta=569MB abnormal=0
+  K= 1 rep=2 batch_wall=2.55s serial_sum=2.53s speedup=0.99x slowest_proc=2.55s mean_proc=2.55s maxrss/proc=186MB sum_rss=186MB sys_peak_delta=632MB abnormal=0
+  K= 2 rep=0 batch_wall=2.81s serial_sum=5.05s speedup=1.80x slowest_proc=2.80s mean_proc=2.80s maxrss/proc=177MB sum_rss=345MB sys_peak_delta=734MB abnormal=0
+  K= 2 rep=1 batch_wall=2.62s serial_sum=5.05s speedup=1.93x slowest_proc=2.62s mean_proc=2.59s maxrss/proc=190MB sum_rss=377MB sys_peak_delta=227MB abnormal=0
+  K= 2 rep=2 batch_wall=2.66s serial_sum=5.05s speedup=1.90x slowest_proc=2.66s mean_proc=2.62s maxrss/proc=190MB sum_rss=370MB sys_peak_delta=161MB abnormal=0
+  K= 4 rep=0 batch_wall=2.74s serial_sum=10.04s speedup=3.66x slowest_proc=2.74s mean_proc=2.66s maxrss/proc=190MB sum_rss=755MB sys_peak_delta=489MB abnormal=0
+  K= 4 rep=1 batch_wall=2.74s serial_sum=10.04s speedup=3.67x slowest_proc=2.73s mean_proc=2.67s maxrss/proc=198MB sum_rss=763MB sys_peak_delta=542MB abnormal=0
+  K= 4 rep=2 batch_wall=2.69s serial_sum=10.04s speedup=3.73x slowest_proc=2.69s mean_proc=2.64s maxrss/proc=190MB sum_rss=753MB sys_peak_delta=553MB abnormal=0
+  K= 8 rep=0 batch_wall=2.84s serial_sum=19.85s speedup=7.00x slowest_proc=2.83s mean_proc=2.67s maxrss/proc=194MB sum_rss=1487MB sys_peak_delta=1113MB abnormal=0
+  K= 8 rep=1 batch_wall=2.77s serial_sum=19.85s speedup=7.16x slowest_proc=2.77s mean_proc=2.68s maxrss/proc=193MB sum_rss=1487MB sys_peak_delta=1084MB abnormal=0
+  K= 8 rep=2 batch_wall=2.79s serial_sum=19.85s speedup=7.11x slowest_proc=2.79s mean_proc=2.74s maxrss/proc=195MB sum_rss=1513MB sys_peak_delta=1091MB abnormal=0
+  K=16 rep=0 batch_wall=3.30s serial_sum=40.11s speedup=12.16x slowest_proc=3.29s mean_proc=3.04s maxrss/proc=182MB sum_rss=2757MB sys_peak_delta=1996MB abnormal=0
+  K=16 rep=1 batch_wall=3.34s serial_sum=40.11s speedup=12.02x slowest_proc=3.33s mean_proc=3.09s maxrss/proc=179MB sum_rss=2756MB sys_peak_delta=1963MB abnormal=0
+  K=16 rep=2 batch_wall=3.37s serial_sum=40.11s speedup=11.91x slowest_proc=3.36s mean_proc=3.05s maxrss/proc=182MB sum_rss=2790MB sys_peak_delta=2101MB abnormal=0
+  K=32 rep=0 batch_wall=4.22s serial_sum=80.50s speedup=19.08x slowest_proc=4.21s mean_proc=3.93s maxrss/proc=168MB sum_rss=5221MB sys_peak_delta=4013MB abnormal=0
+  K=32 rep=1 batch_wall=4.11s serial_sum=80.50s speedup=19.61x slowest_proc=4.09s mean_proc=3.88s maxrss/proc=167MB sum_rss=5177MB sys_peak_delta=3197MB abnormal=0
+  K=32 rep=2 batch_wall=4.13s serial_sum=80.50s speedup=19.48x slowest_proc=4.12s mean_proc=3.87s maxrss/proc=168MB sum_rss=5173MB sys_peak_delta=2899MB abnormal=0
+--- binding vol_trace: each of the 32 chunks alone: 5.54 5.59 5.94 5.70 5.74 5.73 5.76 5.78 5.64 5.61 5.78 5.57 5.66 5.79 6.25 5.55 5.77 5.72 5.83 5.60 5.86 6.05 5.59 5.71 5.79 8.90 6.14 5.96 5.92 6.07 5.89 5.49  (median 5.76s)
+  K= 1 rep=0 batch_wall=5.67s serial_sum=5.54s speedup=0.98x slowest_proc=5.67s mean_proc=5.67s maxrss/proc=290MB sum_rss=290MB sys_peak_delta=150MB abnormal=0
+  K= 1 rep=1 batch_wall=5.72s serial_sum=5.54s speedup=0.97x slowest_proc=5.72s mean_proc=5.72s maxrss/proc=287MB sum_rss=287MB sys_peak_delta=173MB abnormal=0
+  K= 1 rep=2 batch_wall=5.84s serial_sum=5.54s speedup=0.95x slowest_proc=5.84s mean_proc=5.84s maxrss/proc=280MB sum_rss=280MB sys_peak_delta=161MB abnormal=0
+  K= 2 rep=0 batch_wall=5.91s serial_sum=11.13s speedup=1.88x slowest_proc=5.91s mean_proc=5.90s maxrss/proc=288MB sum_rss=575MB sys_peak_delta=457MB abnormal=0
+  K= 2 rep=1 batch_wall=6.04s serial_sum=11.13s speedup=1.84x slowest_proc=6.04s mean_proc=5.98s maxrss/proc=288MB sum_rss=575MB sys_peak_delta=434MB abnormal=0
+  K= 2 rep=2 batch_wall=5.82s serial_sum=11.13s speedup=1.91x slowest_proc=5.82s mean_proc=5.79s maxrss/proc=288MB sum_rss=575MB sys_peak_delta=477MB abnormal=0
+  K= 4 rep=0 batch_wall=6.51s serial_sum=22.77s speedup=3.50x slowest_proc=6.51s mean_proc=6.25s maxrss/proc=289MB sum_rss=1136MB sys_peak_delta=880MB abnormal=0
+  K= 4 rep=1 batch_wall=6.28s serial_sum=22.77s speedup=3.63x slowest_proc=6.28s mean_proc=6.16s maxrss/proc=288MB sum_rss=1147MB sys_peak_delta=906MB abnormal=0
+  K= 4 rep=2 batch_wall=6.40s serial_sum=22.77s speedup=3.56x slowest_proc=6.40s mean_proc=6.14s maxrss/proc=288MB sum_rss=1143MB sys_peak_delta=889MB abnormal=0
+  K= 8 rep=0 batch_wall=6.89s serial_sum=45.77s speedup=6.65x slowest_proc=6.88s mean_proc=6.66s maxrss/proc=290MB sum_rss=2281MB sys_peak_delta=1934MB abnormal=0
+  K= 8 rep=1 batch_wall=6.44s serial_sum=45.77s speedup=7.11x slowest_proc=6.44s mean_proc=6.31s maxrss/proc=294MB sum_rss=2294MB sys_peak_delta=1872MB abnormal=0
+  K= 8 rep=2 batch_wall=6.45s serial_sum=45.77s speedup=7.10x slowest_proc=6.44s mean_proc=6.30s maxrss/proc=292MB sum_rss=2293MB sys_peak_delta=1841MB abnormal=0
+  K=16 rep=0 batch_wall=7.18s serial_sum=91.61s speedup=12.76x slowest_proc=7.17s mean_proc=6.82s maxrss/proc=281MB sum_rss=4409MB sys_peak_delta=3781MB abnormal=0
+  K=16 rep=1 batch_wall=7.28s serial_sum=91.61s speedup=12.58x slowest_proc=7.27s mean_proc=6.82s maxrss/proc=282MB sum_rss=4413MB sys_peak_delta=3648MB abnormal=0
+  K=16 rep=2 batch_wall=7.11s serial_sum=91.61s speedup=12.89x slowest_proc=7.10s mean_proc=6.82s maxrss/proc=282MB sum_rss=4381MB sys_peak_delta=3611MB abnormal=0
+  K=32 rep=0 batch_wall=9.24s serial_sum=187.90s speedup=20.33x slowest_proc=9.22s mean_proc=8.58s maxrss/proc=403MB sum_rss=8820MB sys_peak_delta=6498MB abnormal=0
+  K=32 rep=1 batch_wall=12.21s serial_sum=187.90s speedup=15.39x slowest_proc=12.20s mean_proc=11.53s maxrss/proc=401MB sum_rss=9685MB sys_peak_delta=9426MB abnormal=0
+  K=32 rep=2 batch_wall=10.04s serial_sum=187.90s speedup=18.71x slowest_proc=10.02s mean_proc=9.18s maxrss/proc=274MB sum_rss=8520MB sys_peak_delta=7290MB abnormal=0
+
+=== C. runs holding CpCrash then Reclaim
+--- binding app_trace: no run holds CpCrash then Reclaim
+  vol_trace one Reclaim run alone #0: wall=37.01s exit=0 passing=1 failed=0 maxrss=273MB steps=12
+  vol_trace one Reclaim run alone #1: wall=87.01s exit=0 passing=1 failed=0 maxrss=274MB steps=27
+  vol_trace one Reclaim run alone #2: wall=46.34s exit=0 passing=1 failed=0 maxrss=273MB steps=14
+  vol_trace chunk of 10 = 1 Reclaim run + 9 others #0: wall=40.44s exit=0 passing=10 failed=0 maxrss=290MB
+  vol_trace chunk of 10 = 1 Reclaim run + 9 others #1: wall=89.97s exit=0 passing=10 failed=0 maxrss=288MB
+  vol_trace chunk of 10 = 1 Reclaim run + 9 others #2: wall=48.29s exit=0 passing=10 failed=0 maxrss=286MB
+
+fits: {"app_trace": {"fixed_s": 1.1135653656833604, "per_run_s": 0.15477363258888802}, "vol_trace": {"fixed_s": 3.3617363260213864, "per_run_s": 0.2532033928813255}}

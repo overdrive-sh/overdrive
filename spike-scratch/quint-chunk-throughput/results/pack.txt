@@ -1,0 +1,3 @@
+chunk files read: 153 (canary chunks skipped: 0)
+app_trace: distinct runs 463; CpCrash-then-Reclaim 0; others 463; then-steps/run (others) mean 11.7 median 12 max 19
+vol_trace: distinct runs 84; CpCrash-then-Reclaim 8; others 76; then-steps/run (others) mean 12.6 median 12.0 max 25

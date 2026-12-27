@@ -1,0 +1,21 @@
+=== scenario volume-data-survives-restart seeds=600
+quint 0.32.0: 81 validated, 519 not validated
+dst: 600 seeds x 1 scenarios passed in 4778 ms (sweep root seed=10673367645709291764)
+wall_seconds=5.145669245
+=== scenario volume-no-drain-failure-charges-budget seeds=600
+quint 0.32.0: 163 validated, 437 not validated
+dst: 600 seeds x 1 scenarios passed in 4833 ms (sweep root seed=5365958218643150165)
+wall_seconds=5.164166628
+=== scenario volume-single-writer seeds=600
+quint 0.32.0: 64 validated, 536 not validated
+dst: 600 seeds x 1 scenarios passed in 4900 ms (sweep root seed=3073246630505613227)
+wall_seconds=5.237241809
+=== scenario gateway-application-generation-lifecycle-is-safe seeds=600
+quint 0.32.0: 600 validated, 0 not validated
+dst: 600 seeds x 1 scenarios passed in 4626 ms (sweep root seed=17918678327230813945)
+wall_seconds=4.977386801
+=== scenario gateway-application-shutdown-converges seeds=600
+quint 0.32.0: 600 validated, 0 not validated
+dst: 600 seeds x 1 scenarios passed in 4630 ms (sweep root seed=810357219776272227)
+wall_seconds=4.974262709
+chunks captured: 153
