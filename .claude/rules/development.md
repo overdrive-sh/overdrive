@@ -444,7 +444,7 @@ Runtime tools that import the platform's crates to *exercise* them.
 Today:
 
 - `dst` — the DST harness binary. Lives at
-  `crates/overdrive-sim/src/bin/dst.rs`; subprocess tests live at
+  `crates/overdrive-sim/bin/dst/` (`[[bin]] path = "bin/dst/main.rs"`); subprocess tests live at
   `crates/overdrive-sim/tests/integration/`.
 - `openapi` — the OpenAPI generator/gate. Library at
   `crates/overdrive-control-plane/src/openapi.rs` (typed

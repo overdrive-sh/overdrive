@@ -715,6 +715,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-27T03:54:48Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: rule-text step with no code and no test; verification is the two rg checks",
+      "t": "2026-12-27T03:57:25Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T03:57:25Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T03:57:25Z"
     }
   ]
 }

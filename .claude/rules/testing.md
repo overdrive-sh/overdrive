@@ -218,13 +218,17 @@ against the implementation and compares state after every step.
   transitions, and the driver drives the production owner through those
   transitions and reads the resulting kernel or owner state at each step.
 - **Trace validation by a runtime tool is not conformance.** A runtime tool
-  that is not test code (a binary target such as `dst`) may spawn `quint test`
+  that is not test code (a binary target such as `dst`, at
+  `crates/overdrive-sim/bin/dst/`) may spawn `quint test`
   over runs it generates from the recorded trace of a seeded simulation of a
   production owner, to accept or reject that trace against the owner's spec.
   The exception covers the binary target's own modules only. It never covers a
   `#[test]`, any code nextest runs, a conformance driver, `tests/conformance`,
   or a library module those link; those still may not spawn `quint` or its
-  REPL, and quint-connect remains the only conformance mechanism.
+  REPL, and quint-connect remains the only conformance mechanism. The runs it
+  validates are derived in the library from a spec binding declared on the
+  scenario's vocabulary (`#[spec(...)]`, ADR-0422); the library carries action
+  names and spec paths, and the spawn stays in the binary target.
 - **The driver drives production, not a copy.** Each Quint action maps to a
   call on the production owner through its driving ports, with `Sim*` adapters
   at the driven ports. A driver that re-implements the protocol in test code
@@ -349,9 +353,11 @@ item, and cites the line that establishes it:
    another mechanism: no `quint` CLI or REPL is spawned.
 
 `cargo xtask conformance-lint` checks items 1, 3, 5, 6 and 7 syntactically
-over every Rust file under `crates/*/src/**`, `crates/*/tests/**` and
-`tests/conformance/**` that mentions quint, and runs in CI and in pre-push. Its
-rules are:
+over every Rust file under `crates/*/src/**`, `crates/*/bin/**`,
+`crates/*/tests/**` and `tests/conformance/**` that mentions quint, and runs in
+CI and in pre-push. Only the `dst` binary target's own files,
+`crates/overdrive-sim/bin/dst/**`, are exempt, and only from
+`quint-cli-oracle` and `spec-without-quint-connect`. Its rules are:
 
 - `always-false-cfg`, `empty-action-handler`, `sim-in-projection` and
   `projection-without-owner-accessor` (items 1, 3 and 5) on every
@@ -364,7 +370,10 @@ rules are:
   spec does not exist;
 - `spec-without-quint-connect`: a file whose code (not its doc comments)
   holds a string literal naming a spec — a `specs/quint/` path or a `.qnt`
-  file — without using quint-connect;
+  file — without using quint-connect. The value of the `file` key of a
+  `#[spec(...)]` attribute (the build-time spec binding of the `SpecEffect`
+  derive) is not such a literal and does not fire it; any other literal in the
+  attribute still does, and `quint-cli-oracle` has no such exemption;
 - `quint-cli-oracle`: `Command::new` with the quint program (directly or
   through a `const`), or a package runner (`npx`, `deno`, …) given a `quint`
   argument.
