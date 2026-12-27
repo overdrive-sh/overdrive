@@ -681,6 +681,6 @@ Evidence tier is in-process conformance only: no kernel or wire effect, so no Ti
 
 Mandate checks: Mandate 8 universes are port-exposed (intent entries at the driven port, public lifecycle and replica counts, Route-set bytes, response bodies); no PBT is used (layer 3+, Mandate 9/11: sad paths are named examples); Contract Shape declared per test (`bounded-change` or `pure-function`).
 
-## Wave: DISTILL / [REF] EDD
+## Wave: DISTILL / [REF] EDD expectation
 
-The DISCUSS DoD does not call for an expectation, and none is authored. Proposal for the user: one expectation for the operator journey "refused delete, withdraw, delete" through the built `overdrive` binary on a native-metal capture (anchor US-RDR-2 AC2.1/AC2.2, claim: the refusal is actionable and the hostname never reaches another workload). It would be a point-in-time record, not a test; the in-process tests above already pin the contract. Authoring it needs a decision.
+One expectation, user-approved 2026-12-27: `verification/expectations/E25-refused-delete-of-a-routed-service-names-the-withdraw-command/` (E25, status `pending`; anchors US-RDR-2 AC2.1/AC2.2 and US-RDR-1 AC1.1/AC1.2). It is a point-in-time capture of the operator journey "refused delete, withdraw, delete, second withdraw" through the built `overdrive` binary on native metal, not a test; the in-process tests above pin the contract.
