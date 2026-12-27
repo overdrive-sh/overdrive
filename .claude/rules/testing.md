@@ -2401,7 +2401,10 @@ Tests and chaos share the fault definitions; a fault is specified once.
 Per-PR (critical path ≈ 15 minutes):
   A1 cargo nextest run --workspace       unit + proptest, no BPF       (s)
   A2 cargo test --doc --workspace        rustdoc examples              (s)
-  B  cargo dst                     Tier 1                        (min)
+  B  cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every N
+                                         Tier 1; corpus + 32 seeds; runs
+                                         when ci.yml is dispatched, never
+                                         as a push gate                (min)
   C  cargo xtask bpf-unit                Tier 2                        (min)
   D  cargo xtask integration-test vm     Tier 3, kernel matrix         (10 min)
   E  cargo verifier-regress              Tier 4 — aya ProgramInfo      (min)
@@ -2417,7 +2420,8 @@ Nightly:
   H  PREVAIL second-opinion analysis                                   soft-fail
   I  cargo xtask mutants --workspace     full corpus; trend tracking
   J  cargo run -p overdrive-sim --bin dst -- --budget 2h --twin-every 16 …
-                                         scheduled long sweep; uploads target/dst/
+                                         scheduled long sweep + full corpus
+                                         replay; uploads target/dst/
 
 Per-release:
   K  Full Tier 3 matrix on aarch64 (self-hosted Graviton runner)

@@ -1190,15 +1190,17 @@
     {
       "id": "06",
       "name": "Cadence and stale documentation",
-      "description": "Per-push, CI and nightly wiring after measuring the whole sweep; remaining stale wording.",
+      "description": "CI and nightly wiring after measuring the whole sweep; remaining stale wording. No DST run gates a push.",
       "steps": [
         {
           "id": "06-01",
-          "name": "Pre-push, CI and nightly dst cadence",
-          "description": "Measure the whole sweep on metal (V-3) and set --validate-every and --twin-every; wire the lefthook pre-push step, the CI dst job and the scheduled nightly job (ADR-0400); correct nightly.yml and the stale-wording inventory.",
+          "name": "Concurrent validation, CI dst job and nightly dst cadence",
+          "description": "Implement concurrent chunk validation (Decision 12: at most --jobs quint test processes, chunks of 20 runs); measure the whole sweep on metal (V-3) and set --validate-every; wire the scheduled nightly job in .github/workflows/nightly.yml (header corrected) and the CI dst job command (ADR-0400, Decision 13); correct the stale-wording inventory. No lefthook pre-push DST step: lefthook.yml is unchanged.",
           "criteria": [
-            "Pre-push runs 'cargo run -p overdrive-sim --bin dst -- --budget 45s --validate-every <N>' through infra/hooks/linux-run.sh and stays inside the budget with validation included.",
-            "CI runs the same command on Linux and parses summary.json; the scheduled nightly job runs --budget 2h with --twin-every 16 and uploads target/dst/.",
+            "The dst binary validates chunks concurrently, at most --jobs quint test processes at once, with at most 20 runs per chunk, and the budget reserve counts ceil(chunks / jobs) batches per binding (Decision 12).",
+            "No lefthook pre-push DST step exists; lefthook.yml is unchanged (Decision 13).",
+            "The CI dst job in ci.yml (dispatch only, GH #402) runs 'cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every <N>' on Linux and parses summary.json; 32 is the sensitivity threshold, so the sensitivity gate always runs.",
+            "The scheduled nightly job in .github/workflows/nightly.yml (header corrected to describe the schedule) runs 'cargo run -p overdrive-sim --bin dst -- --budget 2h --jobs <all cores> --twin-every 16 --validate-every <N>' with the corpus replayed in full, and uploads target/dst/; <N> is the measured value recorded with the commit.",
             "No stale DST-harness claim remains (Decision 14, 2026-12-27): the files named in design/wave-decisions.md's D12 inventory describe the seeded-timeline harness; the stale-wording search's remaining matches are legitimate (rules forbidding SystemTime::now(), seeded StdRng in tests and the benchmark crate)."
           ],
           "scenario": "S-cadence",
@@ -1208,13 +1210,13 @@
           "dependencies": ["05-08", "04-08"],
           "estimate_hours": 5,
           "verification": [
-            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --budget 45s --validate-every 4",
+            "cargo xtask metal run -- cargo run -p overdrive-sim --bin dst -- --seeds 32 --validate-every 4",
             "rg -n \"turmoil|StdRng|OVERDRIVE_DST_SEED|--nodes|SystemTime::now\" CLAUDE.md .claude docs/product crates .cargo",
             "cargo xtask metal run -- cargo xtask placement-lint"
           ],
-          "implementation_notes": "Infrastructure step. N values come from the measured sweep, recorded with the commit; the example 4 is a placeholder until measured. Precondition owned by the architect or the user, not this step: the testing.md job J wording and the testing.md:7 turmoil line are edited before this step's stale-wording search can be empty; surface them, do not edit them. The search covers crates/ in full, not only overdrive-sim. bpf-build stays a prerequisite. No xtask subcommand, no runner entry.",
+          "implementation_notes": "Infrastructure step. The --validate-every N comes from the measured sweep, recorded with the commit; the example 4 is a placeholder until measured. There is no push budget and no pre-push step (Decision 13). Precondition owned by the architect or the user, not this step: the testing.md job J wording and the testing.md:7 turmoil line are edited before this step's stale-wording search can be empty; surface them, do not edit them. The search covers crates/ in full, not only overdrive-sim. bpf-build stays a prerequisite. No xtask subcommand, no runner entry.",
           "files_to_modify": [
-            "lefthook.yml",
+            "crates/overdrive-sim/bin/dst/",
             ".github/workflows/ci.yml",
             ".github/workflows/nightly.yml"
           ]

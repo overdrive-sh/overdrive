@@ -2841,9 +2841,9 @@ See the C4 component diagram below; the short form:
   it reloads the journal and compares its length with the entries it has
   written
   ([ADR-0407](adr-0407-a-retried-journal-append-is-idempotent-by-the-length-of-the-reloaded-journal.md)).
-- Pre-push is the per-push gate; the CI `dst` job runs the same command on
-  dispatch; a scheduled nightly job runs a long sweep
-  ([ADR-0400](adr-0400-pre-push-is-the-per-push-dst-gate-the-ci-dst-job-runs-it-on-dispatch-and-a-scheduled-nightly-job-runs-a-long-sweep.md)).
+- No DST run gates a push; a scheduled nightly job explores seeds and replays
+  the corpus, and the CI `dst` job runs a bounded sweep on dispatch
+  ([ADR-0400](adr-0400-no-per-push-dst-run-a-scheduled-nightly-job-explores-and-replays-the-corpus-and-the-ci-dst-job-runs-a-bounded-sweep-on-dispatch.md)).
 - Seed is printed on every run; failure output prints invariant name, seed,
   tick, host, and a reproduction command (matching the US-06 AC). Interface
   contracts: `docs/feature/dst-seed-exploration/feature-delta.md`.
@@ -2923,7 +2923,7 @@ No proprietary dependencies. All maintained, active, above 1k stars.
 |---|---|---|
 | Performance efficiency — time behaviour | *Phase 2+ guardrail* — `commercial.md` "Control Plane Density" target (<50ms cold start) | Direct redb open; no Raft overhead. Not a Phase 1 CI gate — density claims become measurable only once tenant clusters run on the infrastructure layer (see `upstream-changes.md` for K4 reframe). |
 | Performance efficiency — resource util. | *Phase 2+ guardrail* — `commercial.md` "Control Plane Density" target (<30MB RSS empty) | Single redb file; no background tasks (single-mode). Not a Phase 1 CI gate — same reframe as above. |
-| Performance efficiency — DST wall-clock | < 60s default catalogue | Seeded timeline driver on a paused-clock runtime; CI gate (K1) |
+| Performance efficiency — DST wall-clock | No wall-clock target; every sweep is bounded by its own limit | Seeded timeline driver on a paused-clock runtime; the nightly sweep is bounded by `--budget 2h` and the dispatched CI sweep by `--seeds 32` (ADR-0400) |
 | Reliability — fault tolerance | DST catches partition, clock skew, reorder, node crash | Sim adapters inject the fault catalogue from testing.md |
 | Reliability — recoverability | Snapshot round-trip bit-identical | proptest with randomised contents; CI gate (K6) |
 | Maintainability — testability | Every source of nondeterminism injectable | Ports table above; `dst-lint` enforces; CI gate (K2) |
@@ -5579,7 +5579,6 @@ External integrations: **none**. No contract tests recommended.
     (US-04). Run on the Linux Tier 3 matrix per
     `.claude/rules/testing.md`.
 - Quality-attribute thresholds to alert on:
-  - DST wall-clock > 60s on main (K1)
   - Lint-gate false-positive rate > 0 (K2)
   - OpenAPI schema drift between regeneration and checked-in copy
   - CLI round-trip (submit → describe) > 100 ms on localhost

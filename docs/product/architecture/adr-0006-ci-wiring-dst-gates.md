@@ -215,7 +215,8 @@ This ADR was implemented, and the implementation diverged from it. The amendment
 6. **Harness is not turmoil.** "runs the turmoil DST harness" is superseded by ADR-0390.
 7. **Summary schema.** The JSON schema above is extended, not replaced; the additions are in feature-delta § "`summary.json` and artifacts". Existing top-level fields are unchanged.
 8. **Exit status.** "Exit with the harness's exit code" becomes: 0 on pass, 1 on any DST failure (the kind is recorded in `summary.json`), 2 on a usage error.
-9. **Unchanged:** the seed is the one place real entropy enters the stack; the failure block with a reproduction line; the `dst-lint` half of this ADR; artifact upload with `if: always()`; the K1 under-60-s per-push bound (ADR-0400).
+9. **Unchanged:** the seed is the one place real entropy enters the stack; the failure block with a reproduction line; the `dst-lint` half of this ADR; artifact upload with `if: always()`.
+10. **The K1 "dst < 60 s" guardrail is retired.** Superseded: "dst < 60s per K1 guardrail" (Consequences, Negative). No run of DST gates a push (ADR-0400): the dispatched CI job runs a bounded sweep (`--seeds 32`) and the scheduled nightly job runs a two-hour sweep (`--budget 2h`), so no wall-clock KPI applies.
 
 ## References
 
