@@ -70,7 +70,9 @@ fn raise_nofile_soft_to_hard() -> Result<u64> {
 // mutants::skip — thin binary dispatcher; tested via library-level acceptance tests per CLAUDE.md (no subprocess)
 #[allow(clippy::too_many_lines)]
 async fn run(cli: Cli) -> Result<()> {
-    use overdrive_cli::cli::{ClusterCommand, Command, JobCommand, NodeCommand, WorkloadCommand};
+    use overdrive_cli::cli::{
+        ClusterCommand, Command, JobCommand, NodeCommand, RouteCommand, WorkloadCommand,
+    };
 
     match cli.command {
         Command::Cluster(ClusterCommand::Status) => {
@@ -168,6 +170,22 @@ async fn run(cli: Cli) -> Result<()> {
                 Err(err) => {
                     eprint!("{}", overdrive_cli::render::cli_error(&err));
                     Err(color_eyre::eyre::eyre!("workload stop failed"))
+                }
+            }
+        }
+        Command::Route(RouteCommand::Withdraw { id }) => {
+            // SCAFFOLD: true — the handler and renderer are RED scaffolds.
+            let config_path = default_config_path();
+            let args = overdrive_cli::commands::route::WithdrawRouteArgs { id, config_path };
+            match overdrive_cli::commands::route::withdraw(args).await {
+                Ok(out) => {
+                    print!("{}", overdrive_cli::render::route_withdrawn(&out));
+                    Ok(())
+                }
+                Err(err) => {
+                    eprint!("{}", overdrive_cli::render::cli_error(&err));
+                    let code = overdrive_cli::render::cli_error_to_exit_code(&err);
+                    std::process::exit(code);
                 }
             }
         }

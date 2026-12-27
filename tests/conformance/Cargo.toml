@@ -15,7 +15,10 @@ crate_class = "adapter-host"
 integration-tests = ["overdrive-control-plane/integration-tests", "overdrive-sim/integration-tests"]
 
 [dependencies]
+async-trait.workspace = true
 base64.workspace = true
+bytes.workspace = true
+futures.workspace = true
 # `fs` (F_GETPIPE_SZ) and `resource` (RLIMIT_NOFILE) serve the gateway
 # descriptor/memory observations, `signal` delivers the host-side VMM kill;
 # `user` is the root check.

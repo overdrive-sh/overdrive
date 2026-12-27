@@ -10,6 +10,7 @@ pub mod cluster;
 pub mod deploy;
 mod ndjson;
 pub mod node;
+pub mod route;
 pub mod serve;
 pub mod serve_lifetime;
 pub mod tunnel;

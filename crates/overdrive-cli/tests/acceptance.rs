@@ -32,6 +32,8 @@ mod acceptance {
     mod render_workload_submit;
     mod workload_delete_cli_surface;
     mod workload_delete_render;
+    // refuse-delete-of-a-routed-service: argv and text of `overdrive route withdraw`.
+    mod route_withdraw_cli_surface;
 
     // Legacy `streaming_submit_cli_render` (Failed-block render
     // against deleted `TerminalReason`) and

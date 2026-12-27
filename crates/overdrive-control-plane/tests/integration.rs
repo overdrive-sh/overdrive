@@ -373,6 +373,9 @@ mod integration {
     mod vip_allocator_lifecycle;
     // workload-deletion: the delete route, the lifecycle head and id reuse through `run_server`.
     mod workload_deletion;
+
+    // refuse-delete-of-a-routed-service: the wire change of the delete surface (DDD-4).
+    mod openapi_delete_surface;
     mod backend_discovery_bridge {
         mod boot_composition;
     }

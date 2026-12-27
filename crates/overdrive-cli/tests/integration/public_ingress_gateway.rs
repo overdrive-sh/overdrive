@@ -129,6 +129,38 @@ fn write_spec(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
+/// The Service `VALID_ROUTE` names: id `api`, one TCP listener on 8080. A Route
+/// is admitted only for a Declared Service that exposes its listener, so every
+/// test that declares `VALID_ROUTE` (or `route_input`, which names the same
+/// Service) deploys it first.
+const API_SERVICE: &str = r#"
+[service]
+id = "api"
+replicas = 1
+
+[vm]
+command = "/opt/api/bin/api"
+args    = []
+kernel  = "/kernel"
+rootfs  = "/rootfs"
+
+[resources]
+cpu = '250m'
+memory = '64MiB'
+
+[[listener]]
+port = 8080
+protocol = "tcp"
+"#;
+
+/// Deploy [`API_SERVICE`] to the node whose operator config lives under `dir`.
+async fn deploy_api_service_at(dir: &Path) {
+    let spec = write_spec(dir, "api.toml", API_SERVICE);
+    deploy_resource(DeployArgs { spec, config_path: config_path(dir) }, false)
+        .await
+        .expect("the Service `api` deploys");
+}
+
 /// Every key of the intent store under `data_dir`, read after the server that
 /// owned it has shut down.
 async fn intent_keys(data_dir: &Path) -> Vec<String> {
@@ -399,6 +431,7 @@ async fn route_deploy_is_one_shot_with_the_same_outcome_in_both_stream_modes() {
     let mut first_outcomes = Vec::new();
     for (stream_workloads, octet) in [(false, 170_u8), (true, 171_u8)] {
         let node = spawn_gateway_enabled_server(octet).await;
+        deploy_api_service_at(node.tmp.path()).await;
         let config = config_path(node.tmp.path());
         let spec = write_spec(node.tmp.path(), "route.toml", VALID_ROUTE);
 
@@ -475,6 +508,7 @@ async fn route_deploy_operator_text_is_the_pinned_three_lines_in_both_stream_mod
     let mut declared_by_mode = Vec::new();
     for (stream_workloads, octet) in [(false, 176_u8), (true, 177_u8)] {
         let node = spawn_gateway_enabled_server(octet).await;
+        deploy_api_service_at(node.tmp.path()).await;
         let config = config_path(node.tmp.path());
         let endpoint = ApiClient::from_config(&config).expect("operator client").base_url().clone();
         let spec = write_spec(node.tmp.path(), "route.toml", VALID_ROUTE);
@@ -552,6 +586,7 @@ async fn a_route_document_that_is_not_exactly_one_route_table_is_rejected_and_de
     ];
 
     let node = spawn_gateway_enabled_server(178).await;
+    deploy_api_service_at(node.tmp.path()).await;
     let config = config_path(node.tmp.path());
     let data_dir = node.tmp.path().join("data");
 
@@ -609,6 +644,7 @@ async fn a_route_document_that_is_not_exactly_one_route_table_is_rejected_and_de
 #[tokio::test]
 async fn the_operator_client_declares_conflicts_and_rejects_withdraws_and_reads_status() {
     let node = spawn_gateway_enabled_server(172).await;
+    deploy_api_service_at(node.tmp.path()).await;
     let api = ApiClient::from_config(&config_path(node.tmp.path())).expect("operator client");
 
     let declared =
@@ -833,6 +869,7 @@ impl Node {
 async fn a_gateway_whose_issuance_keeps_failing_reports_the_count_and_cause_on_the_status_body() {
     let root = TempDir::new().expect("tempdir");
     let node = spawn_node(root.path(), Some(174), true).await;
+    deploy_api_service_at(root.path()).await;
     // R-58: the owner writes no status row until a Route exists, so the
     // operator declares one before the failure can be read back.
     ApiClient::from_config(&config_path(root.path()))
@@ -876,6 +913,7 @@ async fn a_disabled_node_answers_the_fixed_body_without_reading_a_stale_row() {
     let root = TempDir::new().expect("tempdir");
 
     let enabled = spawn_node(root.path(), Some(175), false).await;
+    deploy_api_service_at(root.path()).await;
     // R-58: no status row exists until a Route does, so the enabled boot
     // declares one to leave a row behind.
     ApiClient::from_config(&config_path(root.path()))

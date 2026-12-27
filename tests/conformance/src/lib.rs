@@ -31,6 +31,7 @@
 )]
 
 pub mod gateway;
+pub mod route_reference;
 pub mod vm_lifecycle;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -423,6 +424,16 @@ pub struct PublicApi {
 
 impl PublicApi {
     pub fn from_trust_config(path: &Path) -> Result<Self, String> {
+        Self::from_trust_config_with(path, Some(Duration::from_secs(10)))
+    }
+
+    /// As [`Self::from_trust_config`] with no total request timeout: a request a
+    /// scenario deliberately holds open at a driven port outlives the default.
+    pub fn from_trust_config_without_timeout(path: &Path) -> Result<Self, String> {
+        Self::from_trust_config_with(path, None)
+    }
+
+    fn from_trust_config_with(path: &Path, timeout: Option<Duration>) -> Result<Self, String> {
         let source = std::fs::read_to_string(path)
             .map_err(|error| format!("read trust config {}: {error}", path.display()))?;
         let parsed: toml::Value =
@@ -461,15 +472,18 @@ impl PublicApi {
         identity_pem.extend_from_slice(&key);
         let identity = reqwest::Identity::from_pem(&identity_pem)
             .map_err(|error| format!("parse client identity: {error}"))?;
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .add_root_certificate(root)
             .identity(identity)
             .https_only(true)
             .use_rustls_tls()
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|error| format!("build public API client: {error}"))?;
+            .connect_timeout(Duration::from_secs(3));
+        let builder = match timeout {
+            Some(timeout) => builder.timeout(timeout),
+            None => builder,
+        };
+        let client =
+            builder.build().map_err(|error| format!("build public API client: {error}"))?;
         Ok(Self { client, endpoint })
     }
 
@@ -483,6 +497,15 @@ impl PublicApi {
 
     pub async fn delete(&self, path: &str) -> reqwest::Result<reqwest::Response> {
         self.client.delete(self.url(path)).send().await
+    }
+
+    /// `DELETE path` negotiating the `accept` media type.
+    pub async fn delete_accepting(
+        &self,
+        path: &str,
+        accept: &str,
+    ) -> reqwest::Result<reqwest::Response> {
+        self.client.delete(self.url(path)).header(reqwest::header::ACCEPT, accept).send().await
     }
 
     pub async fn post_json(

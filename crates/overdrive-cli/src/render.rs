@@ -935,6 +935,17 @@ pub fn route_deploy_accepted(out: &RouteDeployOutput) -> String {
     )
 }
 
+/// Render the result of `overdrive route withdraw`.
+///
+/// SCAFFOLD: true — RED scaffold, replaced by the DELIVER wave.
+#[must_use]
+#[allow(clippy::panic, reason = "RED scaffold")]
+pub fn route_withdrawn(out: &crate::commands::route::WithdrawRouteOutput) -> String {
+    // SCAFFOLD: true
+    let _ = out;
+    panic!("RED scaffold: render::route_withdrawn is not implemented")
+}
+
 /// Render the operator-facing submit echo for a Job-kind workload.
 ///
 /// Per slice 02 spec / S-02-06: emitted BEFORE any streaming events

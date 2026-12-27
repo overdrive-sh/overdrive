@@ -84,6 +84,10 @@ pub enum Command {
     #[command(subcommand)]
     Workload(WorkloadCommand),
 
+    /// Public Route lifecycle — withdraw.
+    #[command(subcommand)]
+    Route(RouteCommand),
+
     /// Node inspection.
     #[command(subcommand)]
     Node(NodeCommand),
@@ -155,6 +159,14 @@ pub enum WorkloadCommand {
     /// + `GET /v1/allocs` composition — the CLI surface is a single
     ///   command even though it spans two handlers.
     Describe { id: String },
+}
+
+// SCAFFOLD: true — the clap shape is pinned by the accepted design (DDD-5);
+// the dispatch and handler behind it are RED scaffolds.
+#[derive(Debug, Subcommand)]
+pub enum RouteCommand {
+    /// Withdraw the public Route with this id.
+    Withdraw { id: String },
 }
 
 #[derive(Debug, Subcommand)]

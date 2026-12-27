@@ -106,6 +106,10 @@ mod integration {
     // handlers (S-PIG-36 on a gateway-disabled composition).
     mod public_ingress_gateway;
 
+    // refuse-delete-of-a-routed-service: the CLI's mapping of the Route withdrawal
+    // answers (US-RDR-1), against a scripted control plane.
+    mod route_withdraw_error_mapping;
+
     // service-health-check-probes step 01-03e3-fix — CLI submit-side
     // dispatch routing. Closes the gap 01-03e3 missed: a Service-kind
     // TOML through `deploy_streaming` must route to the new
