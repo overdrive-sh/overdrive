@@ -1484,10 +1484,6 @@ pub struct GatewayWorld {
 /// Resources of the Service every conformance world deploys.
 const SERVICE_MEMORY: &str = "128MiB";
 
-/// A second Service on [`SERVICE_PORT`]: the workload another Route's address
-/// is recycled to.
-pub const OTHER_SERVICE_ID: &str = "docs-site";
-
 /// The first string value named `name` anywhere in `value`.
 fn find_string_field(value: &serde_json::Value, name: &str) -> Option<String> {
     match value {

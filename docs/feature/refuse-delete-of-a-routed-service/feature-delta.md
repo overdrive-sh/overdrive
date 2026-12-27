@@ -654,6 +654,8 @@ DESIGN driving ports above; metal host with the guest kit prepared (`guest-kit-p
 
 Forward-compatible edits made now (they pass before and after): the CLI `public_ingress_gateway.rs` tests that declared `VALID_ROUTE` / `route_input` (`api`, 8080/tcp) now deploy the Service `api` first (`deploy_api_service_at`), because admission refuses an undeclared target.
 
+Also made now, before the feature lands (user ruling 2026-12-27), in `tests/conformance/tests/public_ingress_gateway_route_service_identity.rs`: the two end-to-end reproductions `native_metal_kvm_public_ingress_gateway_refuses_a_deleted_services_hostname_once_another_workload_holds_its_address` and `..._refuses_a_redeployed_services_old_address_held_by_another_workload` are deleted, because a delete of a routed Service is now refused and a Route to a non-Declared Service is not admitted, so their trigger is unreachable (the identity pin keeps its crate-level tests in `overdrive-gateway`, `overdrive-sim`). `native_metal_kvm_public_ingress_gateway_still_serves_a_restarted_and_a_same_id_redeployed_service` is rewritten so its same-id-redeploy half withdraws the Route, deletes, redeploys, declares the Route again and asserts the hostname serves; it passes before and after. The harness constant `OTHER_SERVICE_ID` is removed with its last user.
+
 Edits that cannot be made until the production change lands, owned by the DELIVER step that makes the change, in the same commit as it:
 
 | Test | Why it changes |
