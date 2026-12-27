@@ -269,3 +269,247 @@ Quoted verbatim from `docs/feature/workload-deletion/feature-delta.md` (Decision
 And the matching resource-table row (`:88`): "Public L7 Route naming the workload ... untouched; gateway answers `ServiceAbsent` ... **leaves** (R3): left declared, named in the delete output (S04)".
 
 **Reversed (user ruling 2026-12-27, D1).** A Route that names a workload now blocks its delete: the delete is refused (409) until the operator withdraws the Route; a delete never changes the Route set. The delete output no longer names Routes (OQ-3). Knock-on corrections: `gateway-upstream-identity-pinning` feature-delta "Correction (2026-12-27)" said refusal "will" remove the new-VIP case at the operator level; it does so only for deletes after this feature ships. The "Route admission is unchanged" sentence in workload-deletion DD-9 is superseded by D3: Route admission requires a Declared Service. Existing artifacts stay as history until finalize updates them.
+
+---
+
+# DESIGN (Morgan, 2026-12-27) — decisions PROPOSED, none accepted
+
+> Status: **Proposed.** Per `.claude/rules/design.md` no decision below is accepted until the user approves it in conversation. ADRs: [0424](../../product/architecture/adr-0424-a-workload-that-a-public-route-names-cannot-be-deleted.md), [0425](../../product/architecture/adr-0425-a-route-is-admitted-only-for-a-declared-service-that-exposes-its-listener.md), [0426](../../product/architecture/adr-0426-the-route-and-workload-guards-are-store-transactions-each-requiring-the-key-the-other-writes.md). Paradigm: object-oriented (CLAUDE.md). Style: the existing modular monolith, ports-and-adapters; this design adds no crate, no process, no store primitive.
+
+## Wave: DESIGN / [REF] Grounded premises
+
+| # | Premise | Evidence (production path) |
+|---|---|---|
+| P1 | The delete's Route read is outside its commit | `delete_workload` calls `routes_naming` (`handlers.rs:1532`) before `decide_and_commit_delete`, whose txn is `[Require(head), Put revision, Put head]` (`:1441-1454`) |
+| P2 | The Route-set owner writes with a plain `put`, after its own read | `PublicRouteSetOwner::write` calls `intent.put` (`route_set.rs:151-157`); `apply` reads then writes (`:159-175`) |
+| P3 | `Require` may name a key the batch does not write, is evaluated against state at write-transaction begin, redb writes are serial | `intent_store.rs:142-166`; `redb_backend.rs:357-375`; tests `txn_require.rs` |
+| P4 | A Declared head pins the spec: a differing resubmit is `Conflict`; head bytes change only on a delete transition (Declared to Deleting) or a new incarnation. Head bytes never recur for one id: `generation` is monotone for the life of the id (`lineage.rs:259-261`), the delete writes `generation + 1` (`handlers.rs:1357`), a redeploy over a `Deleted` head writes `prior.generation + 1` (`handlers.rs:1065-1068`), and the revision hash covers the generation. `Require(head bytes)` therefore has no ABA across Declared, Deleting, Deleted and redeploy. A revision row is addressed by its content hash (`IntentKey::for_workload_revision(id, hash)`, `handlers.rs:763-777`) and never rewritten, so the declared intent is a function of the head bytes | `decide_submit` (`handlers.rs:874-882`); stop writes only `/stop`, restart only `/generation` (`:1659-1676`, `:1773-1783`) |
+| P5 | The gateway already has the Declared-head, Service and listener resolution, collapsing head classes to `ServiceAbsent`. It reads the body row first and the head second (`frontend.rs:71-79`), the wrong order for a guard whose `Require` pins the head: a body read before the head can belong to an older incarnation than the head | `IntentServiceFrontendResolver` (`frontend.rs:33-98`) |
+| P6 | The Route set is a singleton (`PublicRouteSetV1 { route: Option<Route> }`), so at most one Route names a workload until #352 lifts it | `public_ingress.rs`, ADR-0221; `routes_naming` today returns a sorted `Vec` and returns `Option<RouteId>` under this design |
+| P7 (OQ-7) | A stored Route can exist while the gateway is disabled. The row is durable in the IntentStore (redb in the data dir). The owner's `open` runs only when the gateway is enabled (`lib.rs:4568-4608`, `application.rs:160`); with it absent `state.gateway.routes()` is `None`, so `withdraw_route` answers `gateway_disabled` before any read (`handlers.rs:2452`) while `delete_workload` reads the row regardless. A Route cannot be declared on a disabled node, so the state arises only when a node that had the gateway enabled restarts without it. **How the gateway is enabled:** only by the four `--gateway-*` flags of `serve` (`cli.rs:106-122`; brief D-APP-6); the node configuration file has `[node]`, `[dataplane]` and `[vsock]` sections and no gateway section (`cli.rs:123`). **On the appliance** the `serve` unit and the node file it names are image-defined, there is no operator shell, and `serve` reads its configuration once at boot (ADR-0068 § 8, ADR-0370: "the appliance image's unit passes the flag"). No document read says the `--gateway-*` flags are settable by an operator on the appliance. The how-to that shows them (`expose-a-service-publicly.mdx`) is a hand-run `overdrive serve` invocation. So on the appliance the state arises only through an image change that drops the flags, and "restart `serve` with the flags" is an image change, not an operator action. |
+| P10 | An undecodable Route-set row is not a new exposure. It fails closed today: `routes_naming` decodes the row on every delete and answers the typed `RouteDecode` 500 (`handlers.rs:1485`). The owner's `open` refuses to boot the gateway on it (`route_set.rs:111-113` reads and decodes), and the owner's `withdraw` reads first, so it fails with `Decode` too; withdraw never repaired it. The row is written only by the owner through `archive_for_store`, so an undecodable row needs storage corruption, which has no production producer other than the appliance's own failures. |
+| P8 | The delete refusal's atomic counterpart for `Deleting`/`Deleted` is already the gateway answering `ServiceAbsent` for a non-Declared head | DD-9 of workload-deletion; `frontend.rs:33-53` |
+
+Production path to every state the design defends: `overdrive deploy pay-api.toml`, `overdrive deploy route.toml`, `overdrive workload delete pay-api` (P1, P2); the restart-without-flags path (P7). No state here is test-only.
+
+## Wave: DESIGN / [REF] Proposed decisions
+
+Each is stated as a user decision request in the DESIGN return; summaries here.
+
+| ID | Decision | Rejected alternatives | ADR |
+|---|---|---|---|
+| DDD-1 | The `Declared` to `Deleting` commit is refused (409) while the Route set names the workload; repeat delete of `Deleting`/`Deleted` unchanged (OQ-6); Route refusal precedes the `--volumes` refusal (OQ-5) | allow + warn; cascade; refuse repeat deletes | 0424 |
+| DDD-2 | The Route-set owner admits a Route (declare, replace) only for a `Declared` Service exposing the listener, classified from a head-first read | check in `submit_route`; check only `Deleting` | 0425 |
+| DDD-3 | Atomicity: the delete commit also requires the Route-set row bytes it read; the owner's apply commit requires the head bytes it read and writes via `txn`; no new store primitive | owner-mediated query; shared mutex; merged aggregate; new primitive | 0426 |
+| DDD-4 | Wire: a typed 409 `workload_named_by_route` for the delete refusal, one 409 `route_target_refused` for every admission refusal; remove `routes` from the delete response and event (OQ-3) | structured Route-id field on `ErrorBody`; one error code per target class; keep an always-empty `routes` | none (interface contract) |
+| DDD-5 | OQ-7, **needs the user's ruling**: the delete counts the stored Route even with the gateway disabled, and one refusal message covers the disabled case; `withdraw_route` keeps `gateway_disabled`. Recommended (a); alternative (c) in the user decision request | (c) withdraw acts on the stored row with no live owner; (d) the delete ignores the row while the gateway is disabled | none (within 0424 scope) |
+| DDD-6 | CLI: `overdrive route withdraw <ID>` (OQ-1), rendering per OQ-2/OQ-4, server unchanged | `workload`-group verb; `deploy --withdraw`; `gateway route withdraw` | none (interface contract) |
+
+## Wave: DESIGN / [REF] Existing-system analysis and reuse (principle: extend over create)
+
+Contract shape per component (effect-isolation mandate): *bounded-change* = declared mutation set; *pure* = return-only.
+
+| Component | Action | Why no alternative | Contract shape and assertion mechanism |
+|---|---|---|---|
+| `IntentStore::txn` / `TxnOp::Require` (`intent_store.rs`) | REUSE, unchanged | P3 covers both guards | bounded-change; existing `txn_require` acceptance tests and the stop and restart tests, which already exercise a `Require` on a key the batch does not write |
+| `handlers::decide_and_commit_delete` / `routes_naming` | EXTEND | the delete decision already owns the head read and commit | bounded-change: the delete commit writes `{revision key, head key}` only, requires `{head, route-set key}`; a refusal writes nothing; a spy store asserts the exact op list and that the Route-set row is byte-identical after every delete |
+| `handlers::delete_workload`, `api::DeleteWorkloadResponse`, `api::DeleteEvent::Accepted`, CLI `DeleteOutput`, `render::delete_routes_line` | EXTEND (remove the `routes` field and line) | single cut, greenfield | wire/OpenAPI change; openapi `check` gate |
+| `gateway::route_set::PublicRouteSetOwner::apply`, `PublicRouteSetError` | EXTEND | already the single serialized writer of the row (ADR-0221, 0222) | bounded-change: apply writes the one key `public-ingress/route-set` only through a `txn` requiring the named workload's head bytes; a refusal and `Unchanged` write nothing; test through the owner with a spy store asserting the exact op list |
+| `gateway::frontend::IntentServiceFrontendResolver` read of head, body, listener | EXTEND: one classifier (head, then the declared intent the head names, then the listener) used by the resolver and by the owner's admission, returning the richer class; the resolver's read is reordered to head first, and it still reports `ServiceAbsent` / `TargetNotService` / `ListenerAbsent` unchanged. The classifier covers head, declaration and listener only. The resolver's `spec_digest` and `assigned_vip` step stays in the resolver: a freshly deployed Service with no VIP yet must still be admissible | two classifiers would let admission and serving drift (P5, `rust.md` SSOT) | pure over `(head bytes, declared-intent bytes, reference)` after the reads; the read order is pinned below; crafter decides module placement. The resolver's existing S-PIG-49 tests seed the revision row the head names |
+| `handlers::submit_route`, `route_set_error` | EXTEND (map the new error variants) | | pure mapping; table-driven test over variants |
+| `handlers::withdraw_route`, `ApiClient::withdraw_route` | REUSE, unchanged (D4) | | |
+| CLI: `Command::Route(RouteCommand)`, `commands::route::withdraw`, `render::route_withdrawn` | CREATE NEW | no existing verb touches a Route besides `deploy` (a file, not an id); OQ-1 rejected overloading `deploy` | `commands::route::withdraw` is one `ApiClient` call; no state |
+| New store primitive, new crate, new port | none | P3 | |
+
+## Wave: DESIGN / [REF] Component decomposition and C4
+
+Components touched: operator CLI (`overdrive-cli`), control-plane handlers (`overdrive-control-plane`), Route-set owner (`overdrive-gateway`), the IntentStore (`overdrive-store-local`). No new container.
+
+```mermaid
+C4Context
+  title System Context — Route withdrawal and reference integrity
+  Person(ana, "Platform engineer", "Retires Services and manages the public Route")
+  System(od, "Overdrive node", "Control plane, Route-set owner, public gateway")
+  System_Ext(client, "Public client", "Requests the Route's hostname")
+  Rel(ana, od, "Withdraws a Route and deletes a Service through the CLI")
+  Rel(client, od, "Requests the public hostname over HTTPS")
+```
+
+```mermaid
+C4Container
+  title Container — changed components only
+  Person(ana, "Platform engineer")
+  Container(cli, "overdrive CLI", "Rust, clap", "route withdraw, workload delete, deploy")
+  Container(cp, "Control-plane handlers", "axum", "delete_workload, submit_route, withdraw_route")
+  Container(owner, "Route-set owner", "tokio task in overdrive-gateway", "Serializes Route apply and withdraw; admits the target")
+  ContainerDb(store, "IntentStore", "redb", "Workload heads, public-ingress/route-set row")
+  Rel(ana, cli, "Runs verbs through")
+  Rel(cli, cp, "Calls over mTLS HTTPS")
+  Rel(cp, store, "Commits the delete as a guarded transaction in")
+  Rel(cp, owner, "Sends apply and withdraw commands to")
+  Rel(owner, store, "Reads heads and commits the Route set as a guarded transaction in")
+```
+
+## Wave: DESIGN / [REF] Interface contracts (pinned)
+
+### Store contract (DDD-3)
+
+No change to `IntentStore` or `TxnOp`. The contract the two sides rely on, in terms of the existing `Require`: a batch holding `Require(k, v)` for a key `k` it does not write commits only if `k` holds exactly `v` (`None` = absent) at write-transaction begin, before any write; otherwise `Ok(Conflict)`, nothing written. Both guards below depend on exactly this and on nothing else.
+
+**Delete commit** (the `Declared` branch of `decide_and_commit_delete`), per attempt: read the head (bytes and decode, as today); read the row `IntentKey::public_route_set()` (bytes or absent) and decode it (an undecodable row is the existing typed `RouteDecode` 500, fail closed, never "no Route"); if it names the workload, refuse (below) with nothing written; else apply the `--volumes` refusal as today; else `txn([Require(head key, head bytes read), Require(route-set key, route-set bytes read or None), Put(revision key), Put(head key)])`. `Conflict` re-reads and re-decides; the attempt budget is the existing `GUARDED_TRANSITION_ATTEMPTS` (2). Either `Require` can cause a `Conflict` (a head change or a Route-set row change), so an exhausted budget on the delete answers 409 `conflict` with the message `workload '<id>' or the public Route set changed while the delete was being committed; retry`, a delete-only constructor beside `conflicting_transition`, which keeps its head-only text for stop and restart (they `Require` only the head). The Route-set row is read only in the `Declared` branch (OQ-6: `Deleting` and `Deleted` answer as today without reading it).
+
+**Route apply commit** (`PublicRouteSetOwner`), one owner turn: read the Route-set slot; if it holds a Route with a different id, `OccupiedByDifferentRoute` as today (slot precedence unchanged); if the slot holds an equal Route, return `Unchanged` with nothing written and no head read; otherwise (empty slot, or the same id with a different Route) admit the target, then `txn([Require(head key of the named workload, head bytes read), Put(route-set key, new set bytes)])`. A `Conflict` re-reads the slot and the head and re-decides until decided. Each `Conflict` means the named workload's head bytes changed, and head bytes change only by an operator-paced delete or create commit (P4, never recurring), so the loop has no attempt budget, no `TargetContended` variant and no wire row for it. The owner's commit does not require the Route-set row: the owner's task is the row's only writer (withdraw runs in the same task; boot's `put_if_absent` precedes the first command).
+
+**Admission read order (pinned).** For the named workload `W`, the owner reads, in this order: (1) the head row `IntentKey::for_workload_head(W)`, bytes and decode, **first**; (2) for a `Declared` head only, the revision row the head names (`IntentKey::for_workload_revision(W, head.revision)`), which is the `Declared` revision holding the declared intent, as `declared_intent` in `handlers.rs` does; (3) the intent bytes decoded as the workload-intent envelope, then the kind and listener check. The `Require` carries the exact head bytes read in step (1), never a re-read. Because a revision row is immutable and addressed by its hash (P4), the classification in (2) and (3) is a function of the head bytes, and the `Require(head bytes)` pins the declaration that was classified. The body row `IntentKey::for_workload(W)` is not read. The resolver in `gateway::frontend` reads in the same order (its current body-then-head order is changed); both use the one classifier. A `Declared` head whose revision row is absent or undecodable is an `Intent` or `Decode` store fault, never a refusal.
+
+Withdraw: unchanged (`put` of the empty set), unguarded.
+
+### Owner errors (`overdrive_gateway::route_set`)
+
+`PublicRouteSetError` gains one variant and keeps the rest:
+
+- `TargetRefused { service: WorkloadId, refusal: RouteTargetRefusal }`
+
+`RouteTargetRefusal` is a closed sum, public in the same module, and is the typed result of the shared classifier: `NeverDeclared` (no head), `Deleting`, `Deleted`, `NotAService` (a Job, a Schedule or any non-Service kind), `ListenerNotExposed { port, protocol }` (the port and protocol of the Route's `ServiceListenerReference`, the same types `ServiceFrontendResolveError::ListenerAbsent` carries). Admission precedence for a `Declared` head: not a Service, then listener not exposed. It stays server-side: the wire carries one code.
+
+### Control-plane error and wire (DDD-4)
+
+`ControlPlaneError` gains `WorkloadNamedByRoute { workload_id: WorkloadId, route: RouteId }` and `RouteTargetRefused { service: WorkloadId, refusal: RouteTargetRefusal }`; `route_set_error` maps `TargetRefused` to the latter. `routes_naming` returns `Option<RouteId>` (the Route set holds at most one Route, P6). Never flatten to `Internal` or a bare string at this boundary (`rust.md`). All bodies are the existing `ErrorBody { error, message, field: None }`; no field is added to `ErrorBody` (the message carries the id; clients branch on `error`). Texts below are the operator-visible contract (OQ-2); an implementation changes them only with the user. The delete refusal is one message whether or not the gateway is enabled; the withdraw that follows answers `gateway_disabled` when it is not.
+
+| Endpoint, condition | Status | `error` | `message` |
+|---|---|---|---|
+| `DELETE /v1/workloads/{id}`, a Route names it | 409 | `workload_named_by_route` | `workload 'pay-api' is named by Route 'public-api'. Withdraw it first: overdrive route withdraw public-api (this needs the node's public gateway enabled)` |
+| `DELETE /v1/workloads/{id}`, `Require` conflicts on both attempts | 409 | `conflict` | `workload 'pay-api' or the public Route set changed while the delete was being committed; retry` |
+| `POST /v1/routes`, never declared | 409 | `route_target_refused` | `workload 'pay-apii' is not declared; deploy the Service before declaring a Route that names it` |
+| `POST /v1/routes`, `Deleting` | 409 | `route_target_refused` | `workload 'pay-api' is being deleted; a Route cannot name it` |
+| `POST /v1/routes`, `Deleted` | 409 | `route_target_refused` | `workload 'pay-api' was deleted; deploy the Service before declaring a Route that names it` |
+| `POST /v1/routes`, not a Service | 409 | `route_target_refused` | `workload 'nightly-report' is not a Service; a Route can name only a Service` |
+| `POST /v1/routes`, listener missing | 409 | `route_target_refused` | `Service 'pay-api' does not expose listener 9090/tcp` |
+
+Status choice: every refusal is 409 (the request is well-formed and conflicts with current state; 400 is reserved for shape, 404 for a missing path resource). `openapi` responses for both operations already list 409; the schema text is updated, no new status.
+
+`DeleteWorkloadResponse` loses `routes`; `DeleteEvent::Accepted` loses `routes` (OQ-3: single cut, greenfield). Regenerate the OpenAPI document (`cargo run -p overdrive-control-plane --bin openapi -- generate`, run on metal) and `check` it.
+
+### CLI contract (DDD-6; OQ-1, OQ-2, OQ-4)
+
+- `Command::Route(RouteCommand)` with `RouteCommand::Withdraw { id: String }`, help text "Withdraw the public Route with this id." Takes the id as a string and does not pre-validate (R-53, AC1.5). `WorkloadCommand::Delete`'s doc comment drops "Routes naming the workload stay declared".
+- `overdrive_cli::commands::route::withdraw(WithdrawRouteArgs { id: String, config_path: PathBuf }) -> Result<WithdrawRouteOutput, CliError>`; `WithdrawRouteOutput { route_id: String, outcome: RouteWithdrawOutcome, endpoint: String }`, following `DeployArgs` / `DeployOutput`. One `ApiClient::withdraw_route` call; the trust handling and `CliError::HttpStatus` rendering are `deploy`'s. `route_id` is the server's canonical id.
+- `render::route_withdrawn(&WithdrawRouteOutput) -> String`: `Route '<id>' withdrawn.` for `Withdrawn`, `Route '<id>' was already withdrawn.` for `Unchanged`, each followed by `Endpoint: <endpoint>`. 409 and 400 bodies render through the existing `CliError::HttpStatus` path (the server message, non-zero exit).
+- Removed: `DeleteOutput.routes`, `render::delete_routes_line`, the `Routes still declared` line in `workload_delete_accepted` and `workload_delete_event`.
+- Unknown or already-withdrawn id (OQ-4): server unchanged. An empty slot answers 200 `Unchanged`; a different live id answers 409 `conflict` naming both ids. No 404 is added.
+- `ApiClient::withdraw_route` (`overdrive-cli/src/http_client.rs:353-364`) already percent-encodes the id: it appends it with `Url::path_segments_mut().push(id)`, which encodes `/`, `?` and `#` inside the one segment. The crafter keeps that call and does not pre-encode the id (double encoding), and the verb passes the operator's string through unchanged. The ApiClient is not modified (D4).
+
+### Conformance projection
+
+Pending the user's ruling on the Formal protocol model (last section). If no Quint specification is added, none applies. If one is, the projected variables are the store reads `get(IntentKey::for_workload_head(id))` and `get(IntentKey::public_route_set())`, both existing, and the driving ports are `delete_workload` and `PublicRouteSetOwner`'s apply and withdraw commands.
+
+### Impact on the workload-deletion conformance driver
+
+`quint_workload_deletion.rs` drives the production `delete_workload` over `ScriptedStore` (a delegating `IntentStore`, lines 329-497). Read against this design: (1) `ScriptedStore::get` delegates to the inner store, so the new Route-set `get` is served; (2) the driver composes no Route-set or gateway configuration (the file's only gateway reference is the observation-port wrapper `gateway_application_status_row`), so the row is absent, the delete reads `None` and adds `Require(route-set key, None)`, which the inner store satisfies; (3) `ScriptedStore::txn` parks the next `txn` holding any `Require` (line 453), and the delete's extra `Require` rides the same single `txn`, so the park and release points are unchanged; (4) no Route-set owner runs, so no second guarded `txn` competes for the one-shot `arm_park`. No driver change is required. DISTILL confirms in `boot_process` that the server config's gateway is `None`; if a later driver enables the gateway, the owner's guarded apply `txn` becomes a second parkable `txn` and the park must name the head key to stay unambiguous. The `specs/quint/workload-deletion/` model is unchanged: the Route-set row is not a modelled variable and, with no Route-set row present, the added `Require` never fails.
+
+## Wave: DESIGN / [REF] Lifecycle Gate Ownership
+
+| Signal or state | Owning component | Promise it makes | Inputs that may gate it | States it must not gate |
+|---|---|---|---|---|
+| Workload head `Declared` to `Deleting` | `delete_workload` commit (ADR-0382) | the delete was accepted and teardown may start | head bytes read; (new) Route-set row bytes read | `Deleting` to `Deleted` completion, stop, restart, describe, the gateway's own serving |
+| Route-set row names a Route | `PublicRouteSetOwner` (ADR-0221/0222) | the one public Route is declared | (new) the named workload's head and declaration | withdrawal; the gateway's evaluate and 503/404 behaviour; the Route's generation admission, certified-key and frontend resolution |
+| Workload head `Deleting` to `Deleted` | `CompleteWorkloadDeletion` (ADR-0389) | teardown is finished | the staged teardown | any Route read: a `Deleting` workload cannot be named by a Route post-feature |
+
+### Gate G-1 — delete refused while a Route names the workload
+
+- **Existing evidence:** ADR-0381/0382/0389; `delete_workload` (`handlers.rs:1524`) to `decide_and_commit_delete` (`:1422`) to the guarded `txn` writing the revision and `Deleting` head (`:1441-1454`); today it reads Routes before the commit (`:1532`) and ignores them (R3).
+- **Owner:** the delete handler, in the one commit that writes the `Deleting` head.
+- **Promise:** at the instant the head moves to `Deleting`, the Route-set row holds exactly the bytes the handler read, and those bytes name no Route for the workload.
+- **Affected state:** the `Declared` to `Deleting` transition only.
+- **Failure projection:** Route names it: 409 `workload_named_by_route`, nothing written. Route-set row undecodable: existing typed `RouteDecode` 500 (fail closed, as today, P10). Store fault: existing `Intent`. Commit `Conflict` twice (head or Route-set row changed): 409 `conflict` with the delete-specific message. Gateway disabled with a stored Route: the same 409 `workload_named_by_route`. Duplicate, repeat: `already_deleting` / `already_deleted` (no gate). Disconnect: delete is not cancelled by disconnect (unchanged). Late success: a delete that read a Route-free set and loses the race to a Route apply gets `Conflict`, re-reads, and refuses; it never resurrects.
+- **Explicitly unaffected:** `Deleting` to `Deleted` completion; repeat delete; stop and restart (they `Require` only the head and do not touch the Route set); the gateway's serving of other Routes; `describe`.
+- **Ordering:** read head, then read Route-set row, then the `--volumes` refusal, then the one `txn`. No new timeout; no deadline is multiplied (the commit has none).
+- **Counterexample (why not earlier/broader, e.g. gate at `stop`):** a Stopped Service with a Route is a legitimate state (the Route answers 503 until restart); refusing `stop` would break routine operations. The gate sits at the one irreversible transition.
+- **Evidence lane:** unit (`decide_and_commit_delete` with a seeded Route set: refusal, ordering, nothing written); in-process `run_server` tests through the delete handler and CLI; the deterministic interleaving tests below.
+
+### Gate G-2 — Route admission requires a Declared Service exposing the listener
+
+- **Existing evidence:** ADR-0221/0222; `submit_route` (`handlers.rs:2387`) to `commands.routes().apply` to `PublicRouteSetOwner::apply` (`route_set.rs:159`) to `intent.put`; no workload read exists today.
+- **Owner:** the Route-set owner, inside the command turn that writes the row.
+- **Promise:** at the instant the Route set changes, the named workload's head holds exactly the bytes the owner read, they are `Declared`, the declaration they name is a Service, and it exposes the port and protocol.
+- **Affected state:** the Route-set row's write by `apply` (declare, replace). An equal Route already in the slot is answered `Unchanged` with no write and no head read: it was admitted when it committed, and since then its target cannot leave `Declared` (the delete is refused while the row names it). A row written before this feature can name a non-`Declared` target; replaying it answers `Unchanged` and withdraw clears it, so admitting a replay would change nothing the operator can act on.
+- **Failure projection:** per `RouteTargetRefusal` class (table above): 409 `route_target_refused`, Route set unchanged, the existing Route (if any) stays live. Gone owner: 503 `OwnerUnavailable`. Gateway disabled: 409 `gateway_disabled` before parse (unchanged). Store fault: `Intent`/`Decode`. `Conflict`: the owner re-reads and re-decides (no budget, no wire row; each conflict is an operator-paced head change). Cancelled caller: the owner finishes its turn; the command's effect is whatever committed. Disconnect of the Route-set owner mid-turn: `OwnerUnavailable`.
+- **Explicitly unaffected:** `withdraw`; the gateway's per-request evaluation (still 503 `ServiceAbsent` for a non-Declared head, ADR-0408 identity pin, `ServiceVipUnavailable`); Route generation, certified-key and frontend admission; a Declared Service that is Stopped (still admissible); a freshly deployed Service with no VIP yet (admission does not read the VIP).
+- **Ordering:** slot read and `OccupiedByDifferentRoute` first, then the head read, then the declared-intent read, then the one `txn` (read order pinned in the interface contract). One owner turn; no new deadline.
+- **Counterexample (why not at the HTTP handler):** handler reads head `Declared`, delete commits, the owner writes: dangling Route. The check must be inside the owner's commit guard.
+- **Evidence lane:** owner unit tests with a spy store asserting the exact op list; in-process `run_server` per-class tests; the deterministic interleaving tests below.
+
+### Boundary scenarios (executable obligations for DISTILL)
+
+1. Gate available: no Route names the workload, delete accepted, `Deleting`; Declared Service exposing the listener, Route accepted (201/200 as today).
+2. Gate refusing: Route names it, delete 409, `Declared` and allocations untouched; each of the five target classes refused, Route set byte-identical; replace with a bad target refused, live Route unchanged.
+3. Unrelated state: Route naming another workload does not affect the delete; delete of an unrouted workload output unchanged minus the Routes line; `Deleting` to `Deleted` completes when a Route naming another workload exists; stop/restart of a routed Service unaffected.
+4. Late success: delete and apply racing on one workload, either order, exactly one succeeds and the loser is refused with its own message; a refused delete never later turns the workload `Deleting`.
+5. Disconnect/reconnect: gateway disabled with a stored Route: delete refused with the one refusal message; after the gateway is enabled, withdraw succeeds and the delete proceeds (shape depends on the user's DDD-5 ruling). Gateway enabled-to-disabled-to-enabled leaves the Route-set row untouched by the delete path.
+6. Feature disabled: with the gateway disabled and no stored Route (the row absent), delete behaviour is as today (`Require(route-set, None)` holds); a `POST /v1/routes` still answers `gateway_disabled`.
+
+### Race evidence for AC2.5: deterministic interleaving tests
+
+The store's serial `Require` decides the race (P3), and the race has two keys and one `txn` per side, so its orders are enumerable and need no scheduler. The obligations:
+
+1. **Delete loses.** A delegating `IntentStore` wrapper over the production store (the shape of `ScriptedStore` in `quint_workload_deletion.rs:329-497`) holds the delete's first guarded `txn` at the driven port; the test commits the Route apply through the production owner; the wrapper releases the delete. Outcome: the delete's `txn` returns `Conflict`, the re-read sees the Route, the delete answers 409 `workload_named_by_route`, the head is still `Declared`.
+2. **Apply loses.** The same wrapper holds the owner's guarded `txn`; the test commits the delete through the production handler; the wrapper releases the owner. Outcome: `Conflict`, the owner re-reads, sees `Deleting`, answers `route_target_refused`, the Route-set row is unchanged.
+3. **Incarnation.** The wrapper holds the owner's guarded `txn`; the test deletes `W`, completes its deletion and redeploys it (a new `Declared` head, a higher generation); the wrapper releases the owner. Outcome: `Conflict` (the head bytes differ), the owner re-reads and admits against the new head. Pins that head bytes do not recur (P4).
+4. **Op-list spy.** The spy store records the exact op lists: the delete `txn` is `[Require(head, bytes read), Require(route-set, bytes read or None), Put(revision), Put(head)]`; the owner's apply `txn` is `[Require(head, bytes read), Put(route-set)]`.
+5. **`run_server` race.** A real-composition test issues the delete and the Route declaration concurrently through the HTTP handlers and asserts exactly one succeeds and the other is refused with its own error, and the Route-set row never names a workload whose head is not `Declared` after both return. The order is not controlled; obligations 1 to 3 pin both orders.
+
+The injection point is the `IntentStore` port the handlers and the owner persist through; nothing is written by hand and no production code is shaped for the test (`development.md` § "Production code is not shaped by simulation"). Evidence tier: unit and in-process integration; no Tier 3 (no kernel or wire effect). A seeded `overdrive-sim` scheduler and a liveness check are not used: a scheduler over two single-`txn` sides explores no interleaving that obligations 1 and 2 do not name, and the only retry has no clock (see Changed Assumptions).
+
+## Wave: DESIGN / [REF] Formal protocol model
+
+**Verdict: Not applicable (no Quint specification), with the argument below; no `quint-modeler` dispatch. The choice between this and a small module is the user's (decision request at the end of this section).**
+
+The invariant is "if the Route-set row names `W`, `W`'s head is `Declared`". Two writers (the delete handler, the Route-set owner task) each commit one `IntentStore::txn` that `Require`s the key the other writes (ADR-0426). The store evaluates every `Require` at write-transaction begin with serial write transactions (`redb_backend.rs:357-375`; assumption A6 already carried by `specs/quint/workload-deletion/`). Each side's outcome is decided by exactly one atomic step, its `txn`; its reads only propose the batch. A `Conflict` writes nothing and re-reads. By path:
+
+- **Delete first, apply first.** The delete rewrites the head (`generation + 1`), so the owner's `Require(head bytes)` fails; the apply rewrites the Route-set row, so the delete's `Require(row bytes or None)` fails. Either loser re-reads and refuses.
+- **Incarnation path** (Declared, Deleting, Deleted, redeploy, head rewritten). The cycle needs the delete to commit, which requires the row to name no Route for `W`. An apply that read an older head then fails its `Require`, because head bytes never recur for one id (P4: monotone `generation`, revision hash covers it). No ABA; the owner re-reads and admits against the new incarnation.
+- **Head and declaration read.** Under the head-first order the declaration classified is a function of the head bytes the `Require` pins (immutable, content-addressed revision row). This is the one place that was a multi-step decision; with the pinned order it is not.
+- **Owner's `Unchanged` replay.** It writes nothing and decides nothing about `W`: the row already holds the equal Route, and a row naming `W` makes every delete of `W` refuse. A replay therefore cannot race a successful delete.
+- **Withdraw as another writer of the row.** It runs in the owner's task, so it is serialized with apply. It only removes the name; if it commits between a delete's read and its `txn`, the delete's `Require` fails and the re-read finds no Route, so the delete proceeds. It cannot break the invariant.
+- **Boot `put_if_absent`** of the empty set runs before the first command and before the control plane serves requests; if a delete read the absent row first, its `Require(None)` fails and the re-read proceeds.
+- **Owner restart or crash.** A command is one read phase and one atomic `txn`; a crash before the `txn` writes nothing, and a crash during it is the store's atomicity. No state outlives a turn. Stop and restart `Require` the head but do not rewrite it, so they neither race nor conflict an apply.
+
+No interleaving remains in which more than one atomic step decides an outcome, no timer or fairness assumption exists, and the owner's loop terminates once the head stops changing (operator-paced). A model would restate the store's `Require` contract and the read-order rule. The gateway-application spec (`specs/quint/public-ingress-gateway/`) models the application's reaction to a Route command; a refused command is a no-op on the modelled state, so it is unchanged. The evidence is the deterministic interleaving tests above and the existing `txn_require` tests.
+
+**Decision request for the user (Formal model).** *Context:* this feature adds a second writer that conditions its write on the other's key, a concurrent protocol in the sense of `design.md`. *Problem:* the rule asks for a model-checked Quint specification unless the design changes no such protocol; I argue the protocol reduces to the store's serial `Require` plus the pinned read order. *Options:* (1) Not applicable, as argued, with the five interleaving tests. (2) A small Quint module in `specs/quint/route-workload-guard/`: two actors, the head with a generation, the Route-set row, the owner's retry, a withdraw action, the incarnation cycle; named runs for delete-wins, apply-wins, the incarnation cycle and withdraw; one hazard per decision (drop the delete's row `Require`, drop the owner's head `Require`, read the declaration separately from the head); a `quint-connect` conformance driver for DISTILL that drives the production delete handler and `PublicRouteSetOwner` over a delegating store and projects the head and Route-set row through the two existing `get` reads. Cost: roughly a day for the module and checks, a few minutes of model-check time per run (the earlier two-minute estimate was for one hazard; three hazards and the named runs make it a few minutes), plus the DISTILL driver, which is a second multi-owner driver to maintain. *Recommendation:* (1). The one genuinely multi-step decision found in review is now closed by a pinned read order that a test can falsify, and a model would check the store's own contract. If you want the model anyway, it is an addition you request, not one I add.
+
+## Wave: DESIGN / [REF] Quality attributes, risks, enforcement
+
+- Reliability/integrity: invariant "the Route set names only Declared workloads from the first commit on an empty store" by two guarded commits (ADR-0426). A Route row that predates the feature may name a non-Declared workload; it is withdrawable and not repaired automatically (migration is not designed: greenfield single cut).
+- Performance: delete adds one point read of the Route-set row and one `Require`; apply adds one head read and one revision-row read and replaces a `put` with a `txn`. Both are cold, operator-triggered paths; budget: no new fsync (the commit already fsyncs once), no hot-path (per-request) work. The gateway's request path is untouched.
+- Security: no new trust boundary, no new endpoint, no identity material. Authorization stays #81/#269. The refusal messages name workload and Route ids already visible to an operator who can call these endpoints.
+- Maintainability: one shared Declared-Service-and-listener read for admission and serving (P5).
+- Enforcement: the existing dst-lint covers `overdrive-gateway`/`overdrive-control-plane`; add to the owner tests a spy `IntentStore` asserting the exact `txn` op list (the structural check that the `Require`s exist). Compile-time: `RouteTargetRefusal` and the new error variants are closed enums matched exhaustively in `route_set_error`.
+- Earned Trust: no new adapter or external dependency; the guard is a store contract already probed and tested (`txn_require.rs`).
+- External integrations: none. No contract-test annotation needed.
+- Domain naming: no roadmap step IDs in names.
+
+## Wave: DESIGN / [REF] Validation items
+
+None. No validation item is contract-shaping or open. The store semantics of `Require` on a key the batch does not write (P3) are read in `redb_backend.rs:357-375` and exercised by `txn_require.rs` and the stop and restart tests; the stored-Route-with-gateway-disabled state (P7) is traced to its producer in the grounded premises.
+
+## Wave: DESIGN / [REF] Open questions
+
+| ID | Question | Recommendation |
+|---|---|---|
+| OQ-7 | gateway-disabled with a stored Route | DDD-5, needs the user's ruling |
+| FM-1 | Formal protocol model: not applicable, or a small Quint module | decision request at the end of the Formal protocol model section |
+| DOC-1 | Finalize-time doc and feature-delta edits listed in the DoD (`delete-a-workload.mdx`, `expose-a-service-publicly.mdx`, `cli.mdx`, workload-deletion `:602`, gateway-upstream-identity-pinning `:306`) | owned by the finalize wave; unchanged by DESIGN |
+
+No scope limitation is introduced; no issue is proposed.
+
+## Wave: DESIGN / [REF] Changed Assumptions
+
+Supersedes (quoted above under DISCUSS Changed Assumptions): workload-deletion R3 (ADR-0424) and "Route admission is unchanged" in DD-9 (ADR-0425). `docs/product/architecture/brief.md` gains a short Application Architecture entry. The two superseded feature-delta rows stay as history until finalize updates them.
+
+DISCUSS text this design changes (the DISCUSS text above is not edited):
+
+- AC2.5, quoted: "A delete and a Route declaration naming the same workload, issued concurrently, never both succeed: either the delete is refused or the Route is refused (D2). Seeded `overdrive-sim` invariant; seed printed." Changed: the behaviour is unchanged; the evidence is the deterministic interleaving tests of both orders, the incarnation test, the op-list spy and the `run_server` race test (section "Race evidence for AC2.5"), not a seeded `overdrive-sim` scheduler. Reason: each side's outcome is decided by one `txn` whose `Require` the store evaluates serially, so a scheduler explores nothing the two enumerated orders do not. The same change applies to DoD item 2 ("Seeded `overdrive-sim` invariant for D2 ... seed printed") and to the US-RDR-3 KPI measurement ("the seeded invariant of AC2.5"), which becomes the interleaving tests and the per-class acceptance tests. The real-composition test of DoD item 2 stays.
+- AC2.1, quoted: "names each Route id". Changed: the Route set is a singleton until #352 lifts the one-Route-per-node limit, so the refusal names the one Route id, and the delete error carries one `RouteId`. The several-ids text of OQ-2 ("ids joined by `, ` and one withdraw line per id") is not implemented.
+- OQ-2 admission refusals, quoted: "Error code names left to DESIGN". Pinned: one code `route_target_refused` for every admission refusal, the class carried in the message.
+- OQ-7 premise "restart `serve` with the flags is acceptable if stated in the error": on the appliance the `serve` unit is image-defined (P7), so the remedy is an image change, not an operator restart. See the DDD-5 decision request.
