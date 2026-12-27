@@ -50,8 +50,9 @@ steps:
       streams what is being reclaimed until the workload is deleted, or returns
       at once with `--detach`. `--volumes` erases the volumes herdr-box used,
       like `docker compose down -v`. A stopped workload, a running one and one
-      still launching are all deletable. Routes that name the workload are
-      listed in the output and left declared.
+      still launching are all deletable. A Service that a public Route names
+      is refused until the Route is withdrawn (step 6; reverses workload-deletion
+      R3, user ruling 2026-12-27, GH #427).
     emotional_state:
       entry: "Decided but tense: irreversible."
       exit: "Watchful: it is in progress and she can see what is left."
@@ -60,6 +61,7 @@ steps:
       - "already Deleting: a repeat delete is accepted and reports the same in-progress state"
       - "a workload with a volume and no `--volumes`: refused, the error says to pass `--volumes`, nothing changed (#396 lifts this)"
       - "`--volumes` on a workload without a volume: no-op"
+      - "a Route names the workload: refused (409), nothing changed; the error names each Route and says to withdraw it first (step 6)"
     shared_artifacts:
       - "deleting state (from the control plane; shown by describe and by the verb's own output)"
 
@@ -105,6 +107,9 @@ steps:
     job: J-OPS-009
     command: "curl https://pay.example.test/"
     summary: >
+      Note (2026-12-27): once step 6 ships, an operator delete can no longer leave
+      a Route dangling; this step then covers only a Route that was left declared
+      before the refusal existed. The gateway's fail-closed behaviour is unchanged.
       Ana deleted `pay-api`; its Route `pay.example.test` stays declared (step 2).
       Another Service, `docs-site`, was deployed and was handed `pay-api`'s freed
       VIP on the same port. The request for `pay.example.test` is refused, the
@@ -126,7 +131,35 @@ steps:
       - "Route and its Service id (from the Route spec; the Route names the Service by workload id; the identity the gateway expects derives from it)"
       - "Service VIP and port (from the allocator at deploy time; the gateway holds the address it resolved earlier)"
 
+  # Added by refuse-delete-of-a-routed-service DISCUSS (2026-12-27), GH #427 and
+  # the Route-withdrawal half of GH #355.
+  # Authoritative detail: docs/feature/refuse-delete-of-a-routed-service/feature-delta.md.
+  # Happens between step 1 and step 2 in time; numbered 6 to keep earlier ids stable.
+  - id: 6
+    name: "Withdraw the public Route, then delete"
+    job: J-OPS-009
+    command: "overdrive route withdraw pay-public"
+    summary: >
+      Ana runs `overdrive workload delete pay-api` and is refused: Route
+      `pay-public` names it. She withdraws the Route with the CLI (verb shape
+      is feature-delta OQ-1), then repeats the delete, which proceeds. Declaring a
+      Route to a workload that is Deleting is refused the same way, so the order
+      cannot be reversed by a late `overdrive deploy route.toml`.
+    emotional_state:
+      entry: "Stopped short, but told exactly what to run."
+      exit: "In control: public exposure ended on purpose, then the Service went."
+    error_paths:
+      - "withdraw a Route id that is not the live Route: refused by the server (409), nothing changed"
+      - "withdraw when no Route is declared: succeeds as unchanged"
+      - "gateway disabled on this node: refused `gateway_disabled`"
+      - "deploy a Route naming a Deleting workload: refused, Route set unchanged"
+    shared_artifacts:
+      - "Route id (from the Route spec; shown by the deploy output; named by the delete refusal; taken by the withdraw verb)"
+
 changelog:
+  - date: 2026-12-27
+    feature: refuse-delete-of-a-routed-service
+    change: "Added step 6 (withdraw the Route, then delete); step 2 now refuses a Route-named Service (reverses R3); step 5 annotated."
   - date: 2026-12-25
     feature: gateway-upstream-identity-pinning
     change: "Added step 5, the public-hostname check after a Service is deleted or changed, tracing to J-OPS-009 (GH #423). Steps 1 to 4 unchanged."

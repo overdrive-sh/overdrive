@@ -907,8 +907,9 @@ jobs:
       the teardown and the redeploys happened in,
     outcome: >
       so retiring or changing a Service never hands its public traffic to
-      someone else's application, and I do not have to withdraw a Route before
-      I delete the Service it names.
+      someone else's application, because the platform refuses to delete a
+      Service while a Route names it and tells me to withdraw the Route first
+      with `overdrive route withdraw`.
     source: GH #423 (raised by the workload-deletion review, GH #211 finding recorded in docs/feature/workload-deletion/feature-delta.md "Scope limitations"); gateway-upstream-identity-pinning DISCUSS (2026-12-25), authored from the issue, the code and the workload-deletion record, not external customer research
     served_by_phase: gateway-upstream-identity-pinning
     status: active
@@ -920,9 +921,17 @@ jobs:
       push: A deleted Service's Route stays declared, the gateway keeps the address it resolved, the allocator reuses a freed VIP at once, and gateway mTLS authenticates whichever workload now answers there
       pull: The hostname is bound to the Service it names, independent of teardown ordering, with no new teardown step
       anxiety: A new check that refuses a legitimate same-id redeploy, or that fails with an unexplained 502
-      habit: Routes stay declared when a Service is deleted; operators do not withdraw Routes first
+      habit: Routes stay declared when a Service is deleted; operators do not withdraw Routes first (reversed by refuse-delete-of-a-routed-service, 2026-12-27: a delete of a Route-named Service is refused)
 
 changelog:
+  - date: 2026-12-27
+    change: >
+      J-OPS-009 outcome amended by refuse-delete-of-a-routed-service (GH #427,
+      with the Route-withdrawal half of GH #355): user ruling 2026-12-27
+      reverses workload-deletion R3, so deleting a Service a Route names is
+      refused and the operator withdraws the Route first. The original outcome
+      clause "I do not have to withdraw a Route before I delete the Service it
+      names" no longer holds. Job statement otherwise unchanged; no new job.
   - date: 2026-12-25
     change: >
       Added J-OPS-009 for gateway-upstream-identity-pinning (GH #423),
