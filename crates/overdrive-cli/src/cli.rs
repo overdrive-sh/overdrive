@@ -161,8 +161,6 @@ pub enum WorkloadCommand {
     Describe { id: String },
 }
 
-// SCAFFOLD: true — the clap shape is pinned by the accepted design (DDD-5);
-// the dispatch and handler behind it are RED scaffolds.
 #[derive(Debug, Subcommand)]
 pub enum RouteCommand {
     /// Withdraw the public Route with this id.
