@@ -511,8 +511,13 @@ fn a_failed_replay_reproduces_by_replaying_its_file() {
     let file = dir.path().join("ghost.toml");
     write_ghost_writer_entry(&file, 21);
 
-    let outcome =
-        run_replay(&file, Instant::now(), &mut Console::stdout_only(), &mut Validation::off());
+    let outcome = run_replay(
+        &file,
+        ScheduleFile::read(&file),
+        Instant::now(),
+        &mut Console::stdout_only(),
+        &mut Validation::off(),
+    );
 
     assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
     let failure = &outcome.failures[0];
@@ -532,8 +537,13 @@ fn a_replayed_file_that_never_parsed_has_no_seed_anywhere() {
     let file = tmp.path().join("garbage.toml");
     std::fs::write(&file, "invariant = [unterminated").expect("write the file");
 
-    let outcome =
-        run_replay(&file, Instant::now(), &mut Console::stdout_only(), &mut Validation::off());
+    let outcome = run_replay(
+        &file,
+        ScheduleFile::read(&file),
+        Instant::now(),
+        &mut Console::stdout_only(),
+        &mut Validation::off(),
+    );
     write_artifacts(&outcome).expect("write_artifacts");
     drop(guard);
 

@@ -6,7 +6,9 @@ use crate::seed::{SeedRun, run_sweep};
 use crate::summary::{Console, Outcome, seed_lines};
 use crate::validation::Validation;
 use color_eyre::eyre::Result;
-use overdrive_sim::{Harness, Invariant, InvariantStatus, RootSeed, RunReport, ScheduleFile};
+use overdrive_sim::{
+    Harness, Invariant, InvariantStatus, RootSeed, RunReport, ScheduleFile, ScheduleFileError,
+};
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -144,9 +146,11 @@ pub fn replay_corpus_entry(
     })
 }
 
-/// Replay one schedule file with no twin check and print its result lines.
+/// Replay one schedule file with no twin check and print its result lines. `read` is the one
+/// read of `path`; a failed read is the replay's `schedule-file` failure.
 pub fn run_replay(
     path: &Path,
+    read: Result<ScheduleFile, ScheduleFileError>,
     started: Instant,
     console: &mut Console,
     validation: &mut Validation<'_>,
@@ -160,7 +164,7 @@ pub fn run_replay(
         quint: None,
         wall_clock: started.elapsed(),
     };
-    let schedule = match ScheduleFile::read(path) {
+    let schedule = match read {
         Ok(schedule) => schedule,
         Err(error) => {
             let cause = error.to_string();

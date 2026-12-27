@@ -211,6 +211,12 @@ macro_rules! bodies {
                 }
             }
 
+            const fn invariant(&self) -> Invariant {
+                match self {
+                    $(Self::$variant(file) => file.invariant,)*
+                }
+            }
+
             fn to_toml(&self) -> Result<String, toml::ser::Error> {
                 match self {
                     $(Self::$variant(file) => toml::to_string(file),)*
@@ -265,6 +271,11 @@ impl ScheduleFile {
 
     pub(crate) const fn seed(&self) -> RootSeed {
         self.body.seed()
+    }
+
+    /// The scenario the schedule names, read from the parsed body.
+    pub const fn invariant(&self) -> Invariant {
+        self.body.invariant()
     }
 
     /// Read and parse a schedule file. A parse failure and an I/O failure are distinct errors;

@@ -61,6 +61,7 @@ use crate::validation::{Validation, probe_quint, refused};
 use clap::Parser as _;
 use color_eyre::eyre::Result;
 use color_eyre::eyre::WrapErr as _;
+use overdrive_sim::ScheduleFile;
 use std::process::ExitCode;
 use std::time::Instant;
 
@@ -87,7 +88,8 @@ pub fn exit_status(outcome: &Outcome) -> u8 {
 
 pub fn run(args: &Args) -> Result<Outcome> {
     let started = Instant::now();
-    let quint = match probe_quint(args) {
+    let replay = args.replay.as_deref().map(ScheduleFile::read);
+    let quint = match probe_quint(args, replay.as_ref()) {
         Ok(quint) => quint,
         Err(reason) => {
             let mut outcome = refused(&reason, started);
@@ -96,9 +98,9 @@ pub fn run(args: &Args) -> Result<Outcome> {
         }
     };
     let mut validation = Validation::new(quint.as_ref(), args.validate_every);
-    if let Some(path) = &args.replay {
+    if let (Some(path), Some(read)) = (&args.replay, replay) {
         let mut console = Console::stdout_only();
-        let mut outcome = run_replay(path, started, &mut console, &mut validation);
+        let mut outcome = run_replay(path, read, started, &mut console, &mut validation);
         validation.conclude(&mut outcome, &mut console);
         finish(&mut outcome, started, console, quint.as_ref())?;
         return Ok(outcome);

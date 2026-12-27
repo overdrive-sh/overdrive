@@ -778,6 +778,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-27T15:43:40Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: structural correction of an already-green path; the dst_cli schedule-file test and the replay tests are the guard",
+      "t": "2026-12-27T17:28:31Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T17:35:51Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T17:35:51Z"
     }
   ]
 }

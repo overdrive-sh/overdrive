@@ -405,6 +405,8 @@ pub struct ScheduleFile { /* invariant, seed, git_sha, draws, rows */ }
 impl ScheduleFile {
     pub fn read(path: &Path) -> Result<Self, ScheduleFileError>;
     pub fn write(&self, path: &Path) -> Result<(), ScheduleFileError>;
+    /// The scenario the schedule names, read from the parsed body.
+    pub const fn invariant(&self) -> Invariant;
 }
 /// Distinguishes an I/O failure from a parse failure; each carries the path, and `Display` names it.
 pub enum ScheduleFileError {
@@ -412,6 +414,8 @@ pub enum ScheduleFileError {
     Parse { path: PathBuf, detail: String },
 }
 ```
+
+`invariant` exists so the `dst` binary reads a `--replay` file exactly once, with `ScheduleFile::read`. A read or parse error is the replay's `schedule-file` failure (exit 1, no quint probe, because no validated scenario is involved). For a parsed schedule, the quint probe (§ "`quint` missing or unfit") takes the replay's bindings from `spec_coverage(schedule.invariant())`. The file is not read a second time anywhere (Decision 10, approved 2026-12-27).
 
 ### Public paths at the `overdrive_sim` crate root
 
@@ -872,7 +876,7 @@ A pure function from (exit status, output, expected run names) to one verdict pe
 
 ### `quint` missing or unfit (ADR-0402)
 
-When the invocation includes a validated scenario and `--validate-every` is not `0`, before any seed runs the binary probes each binding involved (by `spec_coverage`): `quint --version` is at least the pinned minimum **0.32.0** (the version V-6 measured; raised deliberately), and one generated chunk holding an accept canary and a reject canary yields exactly those verdicts. The canary is spec-agnostic: it names no action and no projection, only the binding's `trace` and `start`. The accept canary is the run `<start>.expect(true)`; the reject canary is `<start>.expect(false)`, which must be rejected as an assertion failure, not as a typecheck error. Any other outcome prints `dst: REFUSED quint: <reason>`, records kind `refused`, and exits 1. No validated scenario in the invocation, or `--validate-every 0`: no probe, no requirement.
+When the invocation includes a validated scenario and `--validate-every` is not `0`, before any seed runs the binary probes each binding involved (by `spec_coverage`; for `--replay FILE`, the file is read once by `ScheduleFile::read` and its binding is `spec_coverage(schedule.invariant())`, and a read or parse error is the replay's `schedule-file` failure with no probe, § "Schedule file"): `quint --version` is at least the pinned minimum **0.32.0** (the version V-6 measured; raised deliberately), and one generated chunk holding an accept canary and a reject canary yields exactly those verdicts. The canary is spec-agnostic: it names no action and no projection, only the binding's `trace` and `start`. The accept canary is the run `<start>.expect(true)`; the reject canary is `<start>.expect(false)`, which must be rejected as an assertion failure, not as a typecheck error. Any other outcome prints `dst: REFUSED quint: <reason>`, records kind `refused`, and exits 1. No validated scenario in the invocation, or `--validate-every 0`: no probe, no requirement.
 
 ### Where it lives
 

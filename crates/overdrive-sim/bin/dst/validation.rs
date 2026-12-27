@@ -9,8 +9,8 @@ use crate::seed::{SeedRun, reproduce_seed};
 use crate::summary::{Console, Outcome, QuintReport, dst_artifact_dir};
 use color_eyre::eyre::Result;
 use overdrive_sim::{
-    Invariant, InvariantStatus, NotValidated, RootSeed, RunReport, SpecCoverage, SpecRun,
-    spec::SpecBinding, spec_coverage,
+    Invariant, InvariantStatus, NotValidated, RootSeed, RunReport, ScheduleFile, ScheduleFileError,
+    SpecCoverage, SpecRun, spec::SpecBinding, spec_coverage,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -207,24 +207,20 @@ impl PendingTrace {
     }
 }
 
-/// The scenario a replay file holds, when it holds one. A file that cannot be read, is not
-/// TOML, or names no catalogue scenario yields `None`: `ScheduleFile::read` rejects every such
-/// file, so the replay path owns the one `schedule-file` failure report for it. The probe plans
-/// no validation for a file it cannot read a scenario from.
-fn scenario_of_file(path: &Path) -> Option<Invariant> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let table: toml::Table = text.parse().ok()?;
-    table.get("invariant").and_then(toml::Value::as_str)?.parse().ok()
-}
-
 /// The spec bindings the invocation validates against; empty when validation is off or no
 /// scenario of the invocation has a spec.
-pub fn bindings_involved(args: &Args) -> Vec<&'static SpecBinding> {
+///
+/// `replay` is the parsed `--replay` file, read once by the caller: a file that did not parse
+/// involves no scenario, and the replay path reports its `schedule-file` failure.
+pub fn bindings_involved(
+    args: &Args,
+    replay: Option<&Result<ScheduleFile, ScheduleFileError>>,
+) -> Vec<&'static SpecBinding> {
     if args.validate_every == 0 {
         return Vec::new();
     }
-    let scenarios: Vec<Invariant> = match (&args.replay, args.only) {
-        (Some(path), _) => scenario_of_file(path).into_iter().collect(),
+    let scenarios: Vec<Invariant> = match (replay, args.only) {
+        (Some(read), _) => read.iter().map(ScheduleFile::invariant).collect(),
         (None, Some(only)) => vec![only],
         (None, None) => Invariant::ALL.to_vec(),
     };
@@ -238,8 +234,11 @@ pub fn bindings_involved(args: &Args) -> Vec<&'static SpecBinding> {
 }
 
 /// Probe `quint` for the bindings the invocation involves. `Ok(None)` when it involves none.
-pub fn probe_quint(args: &Args) -> Result<Option<Quint>, String> {
-    let bindings = bindings_involved(args);
+pub fn probe_quint(
+    args: &Args,
+    replay: Option<&Result<ScheduleFile, ScheduleFileError>>,
+) -> Result<Option<Quint>, String> {
+    let bindings = bindings_involved(args, replay);
     if bindings.is_empty() {
         return Ok(None);
     }
