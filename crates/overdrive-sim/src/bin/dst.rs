@@ -51,8 +51,9 @@ use quint::{Quint, Validation as TraceValidation};
 
 use overdrive_sim::{
     Harness, Invariant, InvariantResult, InvariantStatus, RootSeed, RunReport,
-    SENSITIVITY_MIN_SEEDS, ScheduleFile, Sensitivity, SpecTrace, TraceDigest, TwinMismatch,
-    TwinnedReport, sensitivity, shrink::shrink_schedule,
+    SENSITIVITY_MIN_SEEDS, ScheduleFile, Sensitivity, SpecCoverage, SpecTrace, TraceDigest,
+    TwinMismatch, TwinnedReport, sensitivity, shrink::shrink_schedule, spec::SpecBinding,
+    spec_coverage,
 };
 
 /// Quint trace validation: the mapping, the renderer, the verdicts and the `quint` spawn. The
@@ -420,12 +421,10 @@ fn validation_reserve(traces: usize) -> Duration {
     VALIDATION_ESTIMATE_PER_CHUNK.saturating_mul(chunks)
 }
 
-/// The spec a scenario is validated against, when it has one.
+/// The mapped spec a scenario is validated against, when it has one: the gateway, until it is
+/// bound to its spec. A scenario bound by the library is found through `spec_coverage`.
 const fn spec_of_scenario(scenario: Invariant) -> Option<Spec> {
     match scenario {
-        Invariant::VolumeSingleWriter
-        | Invariant::VolumeDataSurvivesRestart
-        | Invariant::VolumeNoDrainFailureChargesBudget => Some(Spec::NodeVolume),
         Invariant::GatewayApplicationGenerationLifecycleIsSafe
         | Invariant::GatewayApplicationShutdownConverges => Some(Spec::GatewayApplication),
         _ => None,
@@ -446,6 +445,14 @@ struct PendingTrace {
     origin: Origin,
     scenario: String,
     trace: SpecTrace,
+}
+
+/// The spec binding of a scenario the library binds.
+const fn binding_of_scenario(scenario: Invariant) -> Option<&'static SpecBinding> {
+    match spec_coverage(scenario) {
+        SpecCoverage::Covered(binding) => Some(binding),
+        SpecCoverage::Uncovered => None,
+    }
 }
 
 /// Quint validation across one invocation: which traces are offered, and what Quint said.
@@ -481,7 +488,9 @@ impl<'quint> Validation<'quint> {
                     scenario: result.name.clone(),
                     trace: trace.clone(),
                 });
-            } else if result.name.parse().ok().and_then(spec_of_scenario).is_some() {
+            } else if result.name.parse().ok().is_some_and(|scenario: Invariant| {
+                spec_of_scenario(scenario).is_some() || binding_of_scenario(scenario).is_some()
+            }) {
                 self.untraced.push((origin.clone(), result.name.clone()));
             }
         }
@@ -562,14 +571,14 @@ impl PendingTrace {
     /// The failure of a trace Quint rejected.
     fn rejected(
         &self,
-        spec: Spec,
+        spec: &str,
         run: &str,
         detail: &str,
         kept: Option<&(PathBuf, PathBuf)>,
     ) -> FailureRecord {
         use std::fmt::Write as _;
 
-        let mut cause = format!("quint rejected {spec:?} run {run}: {}", detail.trim());
+        let mut cause = format!("quint rejected {spec} run {run}: {}", detail.trim());
         if let Some((module, output)) = kept {
             write!(cause, " (module {}, output {})", module.display(), output.display()).ok();
         }
@@ -599,11 +608,11 @@ impl PendingTrace {
     }
 }
 
-/// The specs the invocation validates against; empty when validation is off or no scenario of the
-/// invocation has a spec.
-fn specs_involved(args: &Args) -> Vec<Spec> {
+/// The specs the invocation validates against, mapped ones and library bindings; both empty when
+/// validation is off or no scenario of the invocation has a spec.
+fn specs_involved(args: &Args) -> (Vec<Spec>, Vec<&'static SpecBinding>) {
     if args.validate_every == 0 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let scenario_of_file = |path: &Path| {
         let text = std::fs::read_to_string(path).ok()?;
@@ -614,18 +623,24 @@ fn specs_involved(args: &Args) -> Vec<Spec> {
         || args.only.map_or_else(|| Invariant::ALL.to_vec(), |only| vec![only]),
         |path| scenario_of_file(path).into_iter().collect(),
     );
-    let mut specs: Vec<Spec> = scenarios.into_iter().filter_map(spec_of_scenario).collect();
+    let mut specs: Vec<Spec> = scenarios.iter().copied().filter_map(spec_of_scenario).collect();
     specs.dedup();
-    specs
+    let mut bindings: Vec<&'static SpecBinding> = Vec::new();
+    for binding in scenarios.into_iter().filter_map(binding_of_scenario) {
+        if !bindings.contains(&binding) {
+            bindings.push(binding);
+        }
+    }
+    (specs, bindings)
 }
 
 /// Probe `quint` for the specs the invocation involves. `Ok(None)` when it involves none.
 fn probe_quint(args: &Args) -> Result<Option<Quint>, String> {
-    let specs = specs_involved(args);
-    if specs.is_empty() {
+    let (specs, bindings) = specs_involved(args);
+    if specs.is_empty() && bindings.is_empty() {
         return Ok(None);
     }
-    Quint::probe(&specs, &dst_artifact_dir()).map(Some)
+    Quint::probe(&specs, &bindings, &dst_artifact_dir()).map(Some)
 }
 
 /// The outcome of an invocation `quint` refused before any seed ran.
@@ -2410,7 +2425,8 @@ mod tests {
     fn a_quint_rejection_shrink_candidate_stands_only_with_a_spec_trace_that_quint_still_rejects() {
         use quint::verdict::Verdict;
 
-        let trace = SpecTrace::NodeVolume(Vec::new());
+        let trace =
+            SpecTrace::NodeVolume(Err(overdrive_sim::NotValidated("a trace for the oracle")));
         let rejected =
             || Verdict::Rejected { detail: "Expect condition does not hold true".into() };
 

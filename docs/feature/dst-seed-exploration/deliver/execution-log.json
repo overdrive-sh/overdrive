@@ -603,6 +603,41 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-27T01:47:44Z"
+    },
+    {
+      "sid": "05-05",
+      "p": "RED",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T02:07:27Z"
+    },
+    {
+      "sid": "05-05",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "FAIL",
+      "t": "2026-12-27T02:27:01Z"
+    },
+    {
+      "sid": "05-05",
+      "p": "COMMIT",
+      "s": "SKIPPED",
+      "d": "BLOCKED_BY_DEPENDENCY: acceptance-designer must fix the unsatisfiable t_ canary assertion (render.rs), the spec-path literals flagged by conformance-lint (volume_launch.rs:2322, dst_replay.rs:305) and the clippy findings in pre-authored test code",
+      "t": "2026-12-27T02:27:22Z"
+    },
+    {
+      "sid": "05-05",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T02:38:30Z"
+    },
+    {
+      "sid": "05-05",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T02:38:57Z"
     }
   ]
 }

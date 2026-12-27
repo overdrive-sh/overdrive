@@ -21,10 +21,15 @@ pub enum Verdict {
     },
 }
 
-/// The text Quint prints for an assertion that failed: an `expect` that does not hold, or an
-/// action that is not enabled where the run needs it (in a `then`, or ahead of an `expect`).
-const REJECTION_MARKERS: [&str; 3] =
-    ["Expect condition does not hold true", "Cannot continue to", "Cannot continue in `then`"];
+/// The text Quint prints for an assertion that failed: an `expect` that does not hold, an action
+/// that is not enabled where the run needs it (in a `then`, or ahead of an `expect`), or a run that
+/// ends in a disabled action with no `expect` after it (Quint's `QNT511`, "returned false").
+const REJECTION_MARKERS: [&str; 4] = [
+    "Expect condition does not hold true",
+    "Cannot continue to",
+    "Cannot continue in `then`",
+    "Error [QNT511]",
+];
 
 /// How much of Quint's text a verdict keeps.
 const DETAIL_LIMIT: usize = 2000;
@@ -162,6 +167,8 @@ mod tests {
         include_str!("../../../tests/fixtures/quint/quint-test-rejections.txt");
     const TYPECHECK_ERROR: &str =
         include_str!("../../../tests/fixtures/quint/quint-test-typecheck-error.txt");
+    const DISABLED_FINAL_ACTION: &str =
+        include_str!("../../../tests/fixtures/quint/quint-test-disabled-final-action.txt");
 
     fn verdict_of(verdicts: &[(String, Verdict)], run: &str) -> Verdict {
         verdicts
@@ -206,6 +213,30 @@ mod tests {
                 "the rejection must carry Quint's text; got {detail:?}"
             ),
             other => panic!("trace_3 must be rejected, got {other:?}"),
+        }
+    }
+
+    /// Contract: an action the spec's guards refuse is a rejected trace (feature-delta "The
+    /// result of a covered scenario": "an effect whose action the spec's guards refuse is a
+    /// rejected trace"), also when it is the last thing in the run so no `expect` follows it:
+    /// Quint then reports `QNT511` ("Test `trace_N` returned false") instead of `QNT508`, and the
+    /// verdict is still `Rejected`, never a tool error. Oracle: the verdict per run over a
+    /// recorded real output (`quint-test-disabled-final-action.txt`: `trace_2` ends in a
+    /// disabled action, its siblings pass). Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_disabled_final_action_with_no_expect_after_it_is_a_rejection() {
+        let verdicts = map_verdicts(1, DISABLED_FINAL_ACTION, &["trace_1", "trace_2", "trace_3"]);
+
+        assert_eq!(verdict_of(&verdicts, "trace_1"), Verdict::Pass);
+        assert_eq!(verdict_of(&verdicts, "trace_3"), Verdict::Pass);
+        match verdict_of(&verdicts, "trace_2") {
+            Verdict::Rejected { detail } => assert!(
+                detail.contains("returned false"),
+                "the rejection must carry Quint's text; got {detail:?}"
+            ),
+            other => {
+                panic!("trace_2 (QNT511, a disabled final action) must be rejected, got {other:?}")
+            }
         }
     }
 

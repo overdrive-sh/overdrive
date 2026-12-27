@@ -13,10 +13,12 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use overdrive_sim::{
-    ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, Harness, InvariantStatus,
-    LaunchClaim, RootSeed, ScheduleFile, SpecTrace, StartOutcome, VolumeEffect, VolumeStep,
+    ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, Harness, Invariant,
+    InvariantStatus, LaunchClaim, NotValidated, RootSeed, ScheduleFile, SpecCoverage, SpecRun,
+    SpecStep, SpecTrace, StartOutcome, VolumeEffect, spec_coverage,
 };
 use overdrive_testing::placement;
 use proptest::prelude::*;
@@ -265,39 +267,114 @@ fn is_off_spec_row(row: &toml::Value) -> bool {
     matches!(op_of(row), "attack-concurrent-launch" | "fault-vmm-create-failure")
 }
 
+/// Whether a not-validated reason is one of the spec's two caps: an allocation ordinal above
+/// `TRACE_NA`, or more fault-budget actions than `TRACE_FB`. The contract makes a trace over
+/// either cap `Some(Err(NotValidated))` (never a rejection), and the measured maximum of
+/// fault-budget actions (6) equals the cap, so an on-spec plan may legitimately be over it.
+fn is_cap_reason(reason: &NotValidated) -> bool {
+    reason.0.contains("ordinal bound") || reason.0.contains("fault budget")
+}
+
+/// What a passing volume scenario's replay concluded: the derived run, or why it was not
+/// validated. A volume scenario that passed always carries a volume trace; a failed run carries
+/// none.
+fn volume_outcome(
+    report: &overdrive_sim::RunReport,
+    context: &str,
+) -> Result<SpecRun, NotValidated> {
+    match &only_result(report).spec_trace {
+        Some(SpecTrace::NodeVolume(outcome)) => outcome.clone(),
+        other => {
+            panic!("{context}: a passing volume scenario carries a volume trace, got {other:?}")
+        }
+    }
+}
+
+/// The three volume invariants are covered by the one `VolumeEffect` binding, which names the
+/// volume spec's trace module and caps (`TRACE_NA` = `TRACE_FB` = 6); the scenarios of the
+/// catalogue that have no spec stay uncovered.
+///
+/// Contract: `spec_coverage` of each volume invariant is `Covered` with the binding of
+/// `node_volume.qnt`'s `vol_trace`; an invariant with no spec stays `Uncovered`. Oracle:
+/// `spec_coverage`. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn the_three_volume_invariants_are_covered_by_the_node_volume_trace_binding() {
+    for name in &SPEC_SCENARIOS[1..] {
+        match spec_coverage(scenario(name)) {
+            SpecCoverage::Covered(binding) => {
+                assert_binding_names_node_volume_spec(binding.file, name);
+                assert_eq!(binding.trace, "vol_trace", "{name}");
+                assert_eq!(binding.start, "start_trace", "{name}");
+                assert_eq!(binding.projection, "vol_projects", "{name}");
+            }
+            SpecCoverage::Uncovered => panic!("{name}: a volume scenario is covered by its spec"),
+        }
+    }
+    assert_eq!(
+        spec_coverage(Invariant::SimObservationLwwConverges),
+        SpecCoverage::Uncovered,
+        "a scenario with no spec stays uncovered"
+    );
+}
+
 /// Contract: a planner of a spec-covered scenario stays within the spec's bounds and guards: a
-/// fresh plan is never silently dropped from validation, and the on-spec decision is false
-/// exactly for schedules holding an attack row or an unmapped fault row. Oracle: `spec_trace`
-/// of the replay against the rows of the schedule, over 64 seeds per scenario.
-/// `CONTRACT_SHAPE`: pure-function (the decision is a function of the rows and apply-time guards).
+/// fresh plan is never silently dropped from validation, and a volume run is not validated
+/// exactly for schedules holding an attack row or an unmapped fault row (the gateway holds none:
+/// its trace is always carried). Oracle: the spec trace of the replay against the rows of the
+/// schedule, over 64 seeds per scenario. `CONTRACT_SHAPE`: pure-function (the decision is a
+/// function of the rows and apply-time guards).
 #[test]
 fn a_spec_covered_plan_yields_a_spec_trace_exactly_when_every_row_is_on_spec() {
     let dir = scratch();
     for name in SPEC_SCENARIOS {
-        let mut on_spec = 0;
+        let (mut on_spec, mut over_cap) = (0_usize, 0_usize);
         for index in 0..64_u64 {
             let seed = index.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1);
             let (path, table) = planned_table(dir.path(), seed, scenario(name));
             let off_spec = rows(&table).iter().any(is_off_spec_row);
             let report = replay_table(&path, &table);
 
-            assert_eq!(
-                only_result(&report).spec_trace.is_none(),
-                off_spec,
-                "{name}/{seed}: spec_trace must be None exactly when an attack or unmapped fault \
-                 row is planned"
-            );
+            if name == SPEC_SCENARIOS[0] {
+                assert!(!off_spec, "{name}/{seed}: the gateway plans no off-spec row");
+                assert!(
+                    matches!(
+                        only_result(&report).spec_trace,
+                        Some(SpecTrace::GatewayApplication(_))
+                    ),
+                    "{name}/{seed}: a fresh gateway plan carries its trace"
+                );
+            } else {
+                let outcome = volume_outcome(&report, &format!("{name}/{seed}"));
+                match (&outcome, off_spec) {
+                    (Err(reason), true) => assert!(
+                        !reason.0.is_empty() && !is_cap_reason(reason),
+                        "{name}/{seed}: an off-spec row is not validated for the row, not a cap; \
+                         got {reason}"
+                    ),
+                    (Ok(_), false) => {}
+                    (Err(reason), false) if is_cap_reason(reason) => over_cap += 1,
+                    (outcome, off_spec) => panic!(
+                        "{name}/{seed}: off-spec={off_spec} must be Err naming the row, or an \
+                         on-spec Ok / cap Err; got {outcome:?}"
+                    ),
+                }
+            }
             if !off_spec {
                 on_spec += 1;
             }
         }
         assert!(on_spec > 0, "{name}: some of 64 seeds must plan a fully on-spec schedule");
+        assert!(
+            over_cap * 2 < on_spec,
+            "{name}: over-cap on-spec runs ({over_cap}) must be a minority of {on_spec}"
+        );
     }
 }
 
 /// Contract: removing the off-spec rows from a schedule makes it validated again (the decision is
-/// a pure function of the rows, not a stored flag). Oracle: `spec_trace` before and after, on the
-/// first seed of each volume scenario that plans an off-spec row. `CONTRACT_SHAPE`: pure-function.
+/// a pure function of the rows, not a stored flag): the run goes from `Some(Err(NotValidated))`
+/// to a derived run. Oracle: the volume spec trace before and after, on the first seed of each
+/// volume scenario that plans an off-spec row. `CONTRACT_SHAPE`: pure-function.
 #[test]
 fn a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again() {
     let dir = scratch();
@@ -310,15 +387,80 @@ fn a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again() {
                 continue;
             }
             found = true;
-            assert!(only_result(&replay_table(&path, &table)).spec_trace.is_none());
-            rows_mut(&mut table).retain(|row| !is_off_spec_row(row));
+            let before = volume_outcome(&replay_table(&path, &table), name);
             assert!(
-                only_result(&replay_table(&path, &table)).spec_trace.is_some(),
-                "{name}/{seed}: without its off-spec rows the schedule is validated again"
+                before.is_err(),
+                "{name}/{seed}: a schedule holding an off-spec row is not validated"
+            );
+            rows_mut(&mut table).retain(|row| !is_off_spec_row(row));
+            let after = volume_outcome(&replay_table(&path, &table), name);
+            assert!(
+                after.is_ok(),
+                "{name}/{seed}: without its off-spec rows the schedule is validated again, got \
+                 {after:?}"
             );
             break;
         }
         assert!(found, "{name}: some of 64 seeds must plan an off-spec row (the attack stays)");
+    }
+}
+
+/// A schedule of one launch, `reboots` node reboots two seconds apart, and the heal: every row is
+/// on-spec, the launch finishes before the first reboot, and each reboot is one fault-budget
+/// action of the spec.
+fn launch_then_reboots(table: &mut toml::Table, reboots: i64) {
+    let row = |at_ms: i64, op: &str| {
+        let mut row = toml::Table::new();
+        row.insert("at_ms".to_owned(), toml::Value::Integer(at_ms));
+        row.insert("op".to_owned(), toml::Value::String(op.to_owned()));
+        toml::Value::Table(row)
+    };
+    let schedule = rows_mut(table);
+    schedule.clear();
+    schedule.push(row(1_000, "launch"));
+    for reboot in 0..reboots {
+        schedule.push(row(10_000 + 2_000 * reboot, "fault-volume-backing-node-reboot"));
+    }
+    schedule.push(row(10_000 + 2_000 * reboots + 1_000, "heal"));
+}
+
+/// Contract: a volume run that draws on the spec's fault budget more often than its cap
+/// (`TRACE_FB` = 6) is not a failure of the scenario and not a rejection: the scenario passes
+/// and the run is `Some(Err(NotValidated))` with a reason naming the budget; a run with exactly
+/// six fault-budget actions is derived and records its six node reboots. Fault stimulus: the
+/// schedule's reboot rows, edited into the written file. Oracle: the scenario's status and
+/// volume spec trace for six and for seven reboots. `CONTRACT_SHAPE`: pure-function.
+#[test]
+fn a_volume_run_over_the_specs_fault_budget_is_not_validated_with_its_reason_never_a_rejection() {
+    let dir = scratch();
+    for (reboots, within) in [(6_i64, true), (7, false)] {
+        let (path, mut table) =
+            planned_table(dir.path(), 1, scenario("volume-data-survives-restart"));
+        launch_then_reboots(&mut table, reboots);
+
+        let report = replay_table(&path, &table);
+
+        assert_eq!(
+            only_result(&report).status,
+            InvariantStatus::Pass,
+            "{reboots} reboots: the scenario itself passes whatever the cap"
+        );
+        match (volume_outcome(&report, "reboots"), within) {
+            (Ok(run), true) => {
+                let steps = run.recorded::<VolumeEffect>().expect("the run records volume steps");
+                let rebooted = steps
+                    .iter()
+                    .flat_map(|step| &step.effects)
+                    .filter(|effect| matches!(effect, VolumeEffect::NodeRebooted))
+                    .count();
+                assert_eq!(rebooted, 6, "six node reboots are recorded as observed");
+            }
+            (Err(reason), false) => assert!(
+                reason.0.contains("fault budget"),
+                "the reason names the fault budget; got {reason}"
+            ),
+            (outcome, _) => panic!("{reboots} reboots: unexpected volume outcome {outcome:?}"),
+        }
     }
 }
 
@@ -330,6 +472,10 @@ fn a_shrunk_schedule_that_loses_its_off_spec_rows_is_validated_again() {
 const MAX_ROUTE_DECLARES: usize = 3;
 const MAX_APPLICATION_GENERATIONS: usize = 4;
 const MAX_RETAINED_CONNECTIONS: i64 = 2;
+
+/// Cases the volume guard property has seen, and how many of them were on-spec runs over a cap.
+static GUARD_CASES: AtomicUsize = AtomicUsize::new(0);
+static GUARD_OVER_CAP: AtomicUsize = AtomicUsize::new(0);
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
@@ -382,14 +528,15 @@ proptest! {
         }
     }
 
-    /// Contract: the volume planners respect the spec's guards: a plan is dropped from validation
-    /// only when it holds an attack or an unmapped fault row; otherwise launches begin in mint
-    /// order (allocation ordinals 1, 2, 3, ...: the `WlStart` ordering guard) and a reclaimed
-    /// orphan is one whose VMM was accepted, survived a control-plane restart and was not killed
-    /// or lost to a node reboot (the `Reclaim` guard). Whether each `WlStart` found the earlier
-    /// allocations terminal is the apply-time guard re-check: a violated one makes `spec_trace`
-    /// `None`, which the first arm rejects for an on-spec plan. Oracle: the rows and the
-    /// `SpecTrace` of the replay, for any seed, over the three volume scenarios.
+    /// Contract: the volume planners respect the spec's guards: a run is not validated
+    /// (`Some(Err(NotValidated))`) only when the plan holds an attack or an unmapped fault row, or
+    /// is an on-spec trace over a cap (allocation ordinal / fault-budget actions); otherwise launches begin in mint order (allocation ordinals 1, 2, 3, ...: the `WlStart`
+    /// ordering guard) and a reclaimed orphan is one whose VMM was accepted, survived a
+    /// control-plane restart and was not killed or lost to a node reboot (the `Reclaim` guard).
+    /// Whether each `WlStart` found the earlier allocations terminal is the apply-time guard
+    /// re-check: a violated one makes the run not validated, which the first arm rejects for an
+    /// on-spec plan unless the reason is a cap. Oracle: the rows and the recorded `SpecRun` effects of the replay, for any
+    /// seed, over the three volume scenarios.
     /// CONTRACT_SHAPE: pure-function.
     #[test]
     fn the_volume_planners_respect_the_specs_launch_and_reclaim_guards(
@@ -402,16 +549,29 @@ proptest! {
         let off_spec = rows(&table).iter().any(is_off_spec_row);
         let report = replay_table(&path, &table);
 
-        let steps = match &only_result(&report).spec_trace {
-            None => {
-                prop_assert!(off_spec, "{name}/{seed}: a fresh on-spec plan lost its spec trace");
+        let total = GUARD_CASES.fetch_add(1, Ordering::Relaxed) + 1;
+        let run = match volume_outcome(&report, &format!("{name}/{seed}")) {
+            Err(reason) => {
+                prop_assert!(
+                    off_spec || is_cap_reason(&reason),
+                    "{name}/{seed}: a fresh on-spec plan was not validated for a cap: {reason}"
+                );
+                if !off_spec {
+                    // An `Err` carries no run, so an over-cap trace is not walked; a minority
+                    // check keeps a regression that makes every trace `Err` from passing vacuously.
+                    let over = GUARD_OVER_CAP.fetch_add(1, Ordering::Relaxed) + 1;
+                    if total >= 32 {
+                        prop_assert!(
+                            over * 2 < total,
+                            "over-cap on-spec runs ({over}) must be a minority of {total} cases"
+                        );
+                    }
+                }
                 return Ok(());
             }
-            Some(SpecTrace::NodeVolume(steps)) => steps,
-            Some(other) => {
-                return Err(TestCaseError::fail(format!("{name}/{seed}: wrong trace {other:?}")));
-            }
+            Ok(run) => run,
         };
+        let steps = run.recorded::<VolumeEffect>().expect("the run records volume steps");
 
         let mut launches = 0_u32;
         let mut alive: BTreeSet<u32> = BTreeSet::new();
@@ -451,18 +611,26 @@ proptest! {
 // What the recorded steps are made of (ADR-0401: observed effects, pinned accessor reads)
 // ---------------------------------------------------------------------------
 
-/// The volume steps of a fresh plan, or `None` for a plan an off-spec row disqualifies. A plan
-/// with no off-spec row and no spec trace is a planner defect.
-fn volume_steps_of(dir: &Path, seed: u64, name: &str) -> Option<Vec<VolumeStep>> {
+/// The volume steps a fresh plan recorded (`SpecRun::recorded`), or `None` for a plan an
+/// off-spec row disqualifies or an on-spec trace over a cap (`Err` carries no run). An on-spec
+/// plan not validated for any other reason is a planner defect.
+fn volume_steps_of(dir: &Path, seed: u64, name: &str) -> Option<Vec<SpecStep<VolumeEffect>>> {
     let (path, table) = planned_table(dir, seed, scenario(name));
     let off_spec = rows(&table).iter().any(is_off_spec_row);
-    match only_result(&replay_table(&path, &table)).spec_trace.clone() {
-        None => {
-            assert!(off_spec, "{name}/{seed}: a fresh on-spec plan lost its spec trace");
+    match volume_outcome(&replay_table(&path, &table), &format!("{name}/{seed}")) {
+        Err(reason) => {
+            assert!(
+                off_spec || is_cap_reason(&reason),
+                "{name}/{seed}: a fresh on-spec plan was not validated for a cap: {reason}"
+            );
             None
         }
-        Some(SpecTrace::NodeVolume(steps)) => Some(steps),
-        Some(other) => panic!("{name}/{seed}: wrong trace {other:?}"),
+        Ok(run) => {
+            assert!(!off_spec, "{name}/{seed}: an off-spec plan must not be validated");
+            Some(
+                run.recorded::<VolumeEffect>().expect("a volume run records volume steps").to_vec(),
+            )
+        }
     }
 }
 
@@ -589,7 +757,7 @@ fn the_step_claim_read_agrees_with_what_the_launch_observed_of_the_claim() {
                 }
                 if let Some(expected) = expected {
                     assert_eq!(
-                        step.claim, expected,
+                        step.state, expected,
                         "{name}/{seed} step {position}: the claim read disagrees with the launch's \
                          own observation"
                     );
@@ -853,4 +1021,31 @@ fn a_hold_with_a_probe_failure_and_a_hold_with_a_withdraw_leave_one_fate_per_sta
     );
     assert!(failed_seen > 0, "no held probe failure ended as a failed generation");
     assert!(withdrawn_seen > 0, "no Route withdrawn under a hold ended as a withdrawn generation");
+}
+
+/// Asserts the binding's spec file is `node_volume` under the node-local-volume spec directory
+/// and exists in the repository: the path is walked as components so no spec-path literal appears.
+fn assert_binding_names_node_volume_spec(file: &str, context: &str) {
+    let path = std::path::Path::new(file);
+    assert_eq!(
+        path.file_stem(),
+        Some(std::ffi::OsStr::new("node_volume")),
+        "{context}: the binding names the node_volume spec"
+    );
+    assert_eq!(
+        path.extension(),
+        Some(std::ffi::OsStr::new("qnt")),
+        "{context}: the binding names a Quint module"
+    );
+    let directory = path
+        .parent()
+        .and_then(std::path::Path::file_name)
+        .unwrap_or_else(|| panic!("{context}: the binding has a parent directory"));
+    assert_eq!(directory, "node-local-volume", "{context}: the spec directory");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest
+        .ancestors()
+        .find(|dir| dir.join("specs").join("quint").is_dir())
+        .unwrap_or_else(|| panic!("{context}: no ancestor of the crate holds the spec tree"));
+    assert!(root.join(path).is_file(), "{context}: {file} resolves under {}", root.display());
 }

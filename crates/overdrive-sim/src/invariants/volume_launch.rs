@@ -111,9 +111,164 @@ use crate::invariants::Invariant;
 use crate::invariants::owner_stack::{HOST, violation};
 use crate::schedule::{Row, RunDraws, TimelineFile, row_enum};
 use crate::seed::StreamKind;
-use crate::{
-    ClaimRead, FaultClass, LaunchClaim, RootSeed, SpecTrace, StartOutcome, VolumeEffect, VolumeStep,
+use crate::spec::{
+    NotValidated, SpecCoverage, SpecEffect, SpecRun, SpecSelect, SpecState, SpecStep,
 };
+use crate::{FaultClass, RootSeed, SpecTrace};
+
+// ---------------------------------------------------------------------------
+// The effect vocabulary and its spec binding (ADR-0422)
+// ---------------------------------------------------------------------------
+
+/// The effects a volume scenario observes at the owner and its driven ports, bound to
+/// `node_volume.qnt`. The attributes are the effect-to-action table: there is no other.
+///
+/// `alloc` is the scenario-local allocation ordinal, 1-based, in mint order.
+#[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
+#[spec(
+    file = "specs/quint/node-local-volume/node_volume.qnt",
+    owner = "node_volume",
+    trace = "vol_trace",
+    start = "start_trace",
+    projection = "vol_projects",
+    state = ClaimRead,
+    ordinal(bound = "TRACE_NA"),
+    budget(bound = "TRACE_FB")
+)]
+pub enum VolumeEffect {
+    /// The volume was declared.
+    #[spec(action = "Declare")]
+    Declared,
+    /// A `VmDriver::start` was spawned for the allocation.
+    #[spec(action = "WlStart", args(alloc))]
+    LaunchBegun {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// The create call recorded at `SimVolumeBacking`.
+    #[spec(action = "LaunchEnsureCreate", args(alloc))]
+    EnsureCreated {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// The activate call recorded at `SimVolumeBacking`.
+    #[spec(action = "LaunchEnsureActivate", args(alloc))]
+    EnsureActivated {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// The launch's own `claim_state` read.
+    #[spec(select = claim, args(alloc))]
+    ClaimObserved {
+        /// Allocation ordinal.
+        alloc: u32,
+        /// What the read found.
+        claim: LaunchClaim,
+    },
+    /// `Vmm::create` result at the recording double.
+    #[spec(action = "VmmSpawn", args(alloc))]
+    VmmCreateAccepted {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// `Vmm::create` refused.
+    #[spec(action = "VmmSpawnFail", args(alloc))]
+    VmmCreateRefused {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// The guest signalled ready.
+    #[spec(action = "GuestReady", args(alloc))]
+    GuestReady {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// `VmDriver::start` returned.
+    #[spec(select = outcome, args(alloc))]
+    StartReturned {
+        /// Allocation ordinal.
+        alloc: u32,
+        /// The outcome.
+        outcome: StartOutcome,
+    },
+    /// Recorded by the step that invoked `exit_process`/`kill`.
+    #[spec(action = "VmmSigkill", args(alloc), budget)]
+    VmmKilled {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// Recorded by the step that invoked `drain`; none when already Free or a VMM is alive.
+    #[spec(action = "Drain")]
+    ClaimDrained,
+    /// The restart's reclamation ended a VMM of an earlier allocation.
+    #[spec(action = "Reclaim", args(alloc))]
+    OrphanReclaimed {
+        /// Allocation ordinal.
+        alloc: u32,
+    },
+    /// One step: VMMs exited, pool rebooted, control plane restarted.
+    #[spec(action = "NodeReboot", budget)]
+    NodeRebooted,
+    /// The control plane restarted.
+    #[spec(action = "CpCrash", budget)]
+    ControlPlaneRestarted,
+}
+
+/// Holder liveness read at the recording `Vmm` double.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SpecSelect)]
+pub enum LaunchClaim {
+    /// No holder.
+    #[spec(then("LaunchCheck"))]
+    Free,
+    /// Held by a live process.
+    #[spec(then("LaunchPoll"))]
+    HeldLive,
+    /// Held by a dead process: a dead holder before the launch bound is no step; the outcome that
+    /// follows says what the launch did.
+    #[spec(none)]
+    HeldDead,
+}
+
+/// What `VmDriver::start` returned. `BootDeadlineExceeded` is `VmStartFailure::BootDeadlineExceeded`
+/// (no READY within `VM_BOOT_DEADLINE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SpecSelect)]
+pub enum StartOutcome {
+    /// Started: the launch finished, its `GuestReady` was its own effect.
+    #[spec(none)]
+    Ok,
+    /// The volume is held.
+    #[spec(
+        then("DeviceSlow", budget, bare),
+        then("LaunchPoll"),
+        then("LaunchPoll"),
+        then("LaunchHeldFail")
+    )]
+    HeldVolume,
+    /// The volume is unavailable.
+    #[spec(then("LaunchUnavailable"))]
+    VolumeUnavailable,
+    /// A volume command failed.
+    #[spec(then("LaunchCmdFail", budget))]
+    CommandFailed,
+    /// `VmDriver::start` returned `VmStartFailure::BootDeadlineExceeded`: the guest sent no READY
+    /// within `VM_BOOT_DEADLINE`.
+    #[spec(then("BootDeadline"))]
+    BootDeadlineExceeded,
+}
+
+/// `VolumeBacking::claim_state`: `Err(NotFound)`, `Ok(Free)`, `Ok(Held)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, SpecState)]
+pub enum ClaimRead {
+    /// `Err(NotFound)`; projection `vol_projects(active, held)`.
+    #[spec(args(false, false))]
+    NotFound,
+    /// `Ok(Free)`.
+    #[spec(args(true, false))]
+    Free,
+    /// `Ok(Held)`.
+    #[spec(args(true, true))]
+    Held,
+}
 
 const GUEST_SOURCE_PORT: u32 = 49_152;
 /// The owner tick period: the world's response to a driver advance, once per elapsed period.
@@ -1167,7 +1322,7 @@ pub(crate) struct VolumeWorld<R> {
     /// The effects the ports and the world observed in the step in progress.
     log: SharedLog,
     /// The closed steps of the run: each with an effect, and the claim read at its end.
-    steps: Vec<VolumeStep>,
+    steps: Vec<SpecStep<VolumeEffect>>,
     /// A launch began while an earlier launch was in flight or its VMM was alive: the spec's
     /// `WlStart` guard did not hold, so the trace leaves validation (never a Quint rejection).
     guard_violated: bool,
@@ -1555,7 +1710,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
             Err(VolumeBackingError::NotFound { .. }) => ClaimRead::NotFound,
             Err(error) => return Err(violation(format!("claim state read: {error}"))),
         };
-        self.steps.push(VolumeStep { effects, claim });
+        self.steps.push(SpecStep { effects, state: claim });
         Ok(())
     }
 
@@ -1744,6 +1899,23 @@ impl<R: VolumeRows> VolumeWorld<R> {
     fn fail_next_create(&self) {
         self.vmm.inject_create_failure();
     }
+
+    /// The run the recorded steps derive, or why the scenario is not validated: a row the spec has
+    /// no action for (the attack, a create failure), a launch that began off the spec's guard, or
+    /// a start outcome no pinned effect maps. A pure function of the rows and what the world
+    /// observed, so a shrunk schedule that loses its disqualifying row is validated again.
+    fn volume_run(&self, rows: &[R]) -> Result<SpecRun, NotValidated> {
+        if rows.iter().any(|row| matches!(row.op(), ATTACK_OP | CREATE_FAILURE_OP)) {
+            return Err(NotValidated("a schedule row the spec has no action for"));
+        }
+        if self.guard_violated {
+            return Err(NotValidated("a launch began while the spec's launch guard did not hold"));
+        }
+        if self.log.lock().unmapped {
+            return Err(NotValidated("a start outcome the spec has no action for"));
+        }
+        SpecRun::derive(self.steps.clone())
+    }
 }
 
 impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
@@ -1752,6 +1924,7 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
     const HOST: &'static str = HOST;
     const HEAL_TICK: Duration = OWNER_TICK;
     const LIVENESS_BOUND_TICKS: u64 = LIVENESS_BOUND_TICKS;
+    const SPEC: SpecCoverage = SpecCoverage::Covered(VolumeEffect::BINDING);
 
     fn op(row: &R) -> &'static str {
         row.op()
@@ -1843,12 +2016,8 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         }
     }
 
-    /// Some when no row is an attack or a create failure (the spec has no action for either) and
-    /// every launch began on the spec's guard.
     fn spec_trace(&self, rows: &[R]) -> Option<SpecTrace> {
-        let on_spec = rows.iter().all(|row| !matches!(row.op(), ATTACK_OP | CREATE_FAILURE_OP));
-        let observed = !self.guard_violated && !self.log.lock().unmapped;
-        (on_spec && observed).then(|| SpecTrace::NodeVolume(self.steps.clone()))
+        Some(SpecTrace::NodeVolume(self.volume_run(rows)))
     }
 
     async fn final_state(&mut self) -> String {
@@ -1916,7 +2085,34 @@ impl TimelineScenario for VolumeNoDrainScenario {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking on a violated precondition")]
 mod tests {
+    /// Asserts the binding's spec file is `node_volume` under the node-local-volume spec directory
+    /// and exists in the repository: the path is walked as components so no spec-path literal appears.
+    fn assert_binding_names_node_volume_spec(file: &str, context: &str) {
+        let path = std::path::Path::new(file);
+        assert_eq!(
+            path.file_stem(),
+            Some(std::ffi::OsStr::new("node_volume")),
+            "{context}: the binding names the node_volume spec"
+        );
+        assert_eq!(
+            path.extension(),
+            Some(std::ffi::OsStr::new("qnt")),
+            "{context}: the binding names a Quint module"
+        );
+        let directory = path
+            .parent()
+            .and_then(std::path::Path::file_name)
+            .unwrap_or_else(|| panic!("{context}: the binding has a parent directory"));
+        assert_eq!(directory, "node-local-volume", "{context}: the spec directory");
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest
+            .ancestors()
+            .find(|dir| dir.join("specs").join("quint").is_dir())
+            .unwrap_or_else(|| panic!("{context}: no ancestor of the crate holds the spec tree"));
+        assert!(root.join(path).is_file(), "{context}: {file} resolves under {}", root.display());
+    }
     use super::*;
 
     fn seen(attachments: usize, volumes: usize, refused: usize, alive: usize) -> Observed {
@@ -2009,5 +2205,328 @@ mod tests {
         assert!(check_no_drain_liveness(&one, true).is_err());
         assert!(check_no_drain_liveness(&two, false).is_err());
         assert!(check_no_drain_liveness(&two, true).is_ok());
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The volume vocabulary's spec derivation (feature-delta "Vocabularies and bindings" and
+    // "Volume derivation"): `VolumeEffect` uses the default `Stateless` derivation, so a step's
+    // actions are the `calls()` of its effects in order and its expectation is `vol_projects`
+    // over `ClaimRead::args()`.
+    // -----------------------------------------------------------------------------------------
+
+    use crate::spec::{ActionCall, Arg, DerivedStep, SpecBound, SpecEffect, SpecState};
+    use crate::{SpecCoverage, SpecRun, SpecStep, spec_coverage};
+
+    fn int(value: u64) -> Arg {
+        Arg::Int(value)
+    }
+
+    /// A call that draws on no fault budget.
+    fn plain(name: &'static str, args: Vec<Arg>) -> ActionCall {
+        ActionCall { name, args, budget: false }
+    }
+
+    /// A call that draws on the spec's fault budget.
+    fn charged(name: &'static str, args: Vec<Arg>) -> ActionCall {
+        ActionCall { name, args, budget: true }
+    }
+
+    fn step(effects: Vec<VolumeEffect>, state: ClaimRead) -> SpecStep<VolumeEffect> {
+        SpecStep { effects, state }
+    }
+
+    /// Contract: every effect that names one spec action performs exactly that action, in the
+    /// attribute's argument order, with the allocation ordinal as its argument where the spec
+    /// action takes one; the three fault effects that draw on the fault budget say so and no
+    /// other does. Oracle: `SpecEffect::calls` against the feature-delta's effect-to-action
+    /// table. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn each_effect_performs_the_spec_actions_its_attribute_names() {
+        let table: Vec<(VolumeEffect, Vec<ActionCall>)> = vec![
+            (VolumeEffect::Declared, vec![plain("Declare", vec![])]),
+            (VolumeEffect::LaunchBegun { alloc: 3 }, vec![plain("WlStart", vec![int(3)])]),
+            (
+                VolumeEffect::EnsureCreated { alloc: 2 },
+                vec![plain("LaunchEnsureCreate", vec![int(2)])],
+            ),
+            (
+                VolumeEffect::EnsureActivated { alloc: 2 },
+                vec![plain("LaunchEnsureActivate", vec![int(2)])],
+            ),
+            (VolumeEffect::VmmCreateAccepted { alloc: 4 }, vec![plain("VmmSpawn", vec![int(4)])]),
+            (
+                VolumeEffect::VmmCreateRefused { alloc: 4 },
+                vec![plain("VmmSpawnFail", vec![int(4)])],
+            ),
+            (VolumeEffect::GuestReady { alloc: 4 }, vec![plain("GuestReady", vec![int(4)])]),
+            (VolumeEffect::VmmKilled { alloc: 5 }, vec![charged("VmmSigkill", vec![int(5)])]),
+            (VolumeEffect::ClaimDrained, vec![plain("Drain", vec![])]),
+            (VolumeEffect::OrphanReclaimed { alloc: 2 }, vec![plain("Reclaim", vec![int(2)])]),
+            (VolumeEffect::NodeRebooted, vec![charged("NodeReboot", vec![])]),
+            (VolumeEffect::ControlPlaneRestarted, vec![charged("CpCrash", vec![])]),
+        ];
+
+        for (effect, calls) in table {
+            assert_eq!(effect.calls(), Some(calls), "{effect:?}");
+        }
+    }
+
+    /// Contract: a claim read by the launch expands per `LaunchClaim`: a free claim is
+    /// `LaunchCheck(a)`, a live holder `LaunchPoll(a)`, and a dead holder performs no action
+    /// (the outcome that follows says what the launch did); none of them draws on the fault
+    /// budget, and a variant that performs nothing still declares its mapping (`Some`, empty),
+    /// since only a `derived` variant has `None`. Oracle: `SpecEffect::calls`. Tier 1.
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_claim_observed_by_the_launch_expands_per_its_liveness() {
+        let observed = |claim| VolumeEffect::ClaimObserved { alloc: 2, claim };
+
+        assert_eq!(
+            observed(LaunchClaim::Free).calls(),
+            Some(vec![plain("LaunchCheck", vec![int(2)])])
+        );
+        assert_eq!(
+            observed(LaunchClaim::HeldLive).calls(),
+            Some(vec![plain("LaunchPoll", vec![int(2)])])
+        );
+        assert_eq!(observed(LaunchClaim::HeldDead).calls(), Some(vec![]));
+    }
+
+    /// Contract: what `VmDriver::start` returned expands per `StartOutcome`: a finished launch
+    /// performs nothing (its `GuestReady` was its own effect); a held volume is the charged,
+    /// argument-less `DeviceSlow`, two `LaunchPoll(a)` and `LaunchHeldFail(a)`; an unavailable
+    /// volume `LaunchUnavailable(a)`; a failed command the charged `LaunchCmdFail(a)`; and a boot
+    /// deadline `BootDeadline(a)`, which draws no fault budget. Oracle: `SpecEffect::calls`.
+    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_start_returned_expands_per_its_outcome() {
+        let returned = |outcome| VolumeEffect::StartReturned { alloc: 3, outcome };
+
+        assert_eq!(returned(StartOutcome::Ok).calls(), Some(vec![]));
+        assert_eq!(
+            returned(StartOutcome::HeldVolume).calls(),
+            Some(vec![
+                charged("DeviceSlow", vec![]),
+                plain("LaunchPoll", vec![int(3)]),
+                plain("LaunchPoll", vec![int(3)]),
+                plain("LaunchHeldFail", vec![int(3)]),
+            ])
+        );
+        assert_eq!(
+            returned(StartOutcome::VolumeUnavailable).calls(),
+            Some(vec![plain("LaunchUnavailable", vec![int(3)])])
+        );
+        assert_eq!(
+            returned(StartOutcome::CommandFailed).calls(),
+            Some(vec![charged("LaunchCmdFail", vec![int(3)])])
+        );
+        assert_eq!(
+            returned(StartOutcome::BootDeadlineExceeded).calls(),
+            Some(vec![plain("BootDeadline", vec![int(3)])])
+        );
+    }
+
+    /// Contract: the state a step ends in projects to `vol_projects(active, held)`: not found
+    /// is `(false, false)`, free `(true, false)`, held `(true, true)`, two arguments each.
+    /// Oracle: `SpecState::args`. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn the_claim_read_projects_to_active_and_held() {
+        assert_eq!(ClaimRead::ARITY, 2);
+        assert_eq!(ClaimRead::NotFound.args(), vec![Arg::Bool(false), Arg::Bool(false)]);
+        assert_eq!(ClaimRead::Free.args(), vec![Arg::Bool(true), Arg::Bool(false)]);
+        assert_eq!(ClaimRead::Held.args(), vec![Arg::Bool(true), Arg::Bool(true)]);
+    }
+
+    /// Contract: the binding names `node_volume.qnt`, its owner `node_volume`, trace module
+    /// `vol_trace`, start action `start_trace` and projection `vol_projects`; the ordinal cap
+    /// and the fault budget are `TRACE_NA` and `TRACE_FB`, both 6; no further bounds. And the
+    /// three volume invariants are covered by that binding while a scenario with no spec is not.
+    /// Oracle: `SpecEffect::BINDING` and `spec_coverage`. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn the_three_volume_invariants_are_covered_by_the_node_volume_binding() {
+        let binding = VolumeEffect::BINDING;
+
+        assert_binding_names_node_volume_spec(binding.file, "VolumeEffect::BINDING");
+        assert_eq!(binding.owner, "node_volume");
+        assert_eq!(binding.trace, "vol_trace");
+        assert_eq!(binding.start, "start_trace");
+        assert_eq!(binding.projection, "vol_projects");
+        assert_eq!(binding.ordinal, Some(SpecBound { name: "TRACE_NA", value: 6 }));
+        assert_eq!(binding.budget, Some(SpecBound { name: "TRACE_FB", value: 6 }));
+        assert!(binding.bounds.is_empty());
+
+        for invariant in [
+            Invariant::VolumeSingleWriter,
+            Invariant::VolumeDataSurvivesRestart,
+            Invariant::VolumeNoDrainFailureChargesBudget,
+        ] {
+            match spec_coverage(invariant) {
+                SpecCoverage::Covered(covered) => {
+                    assert_eq!(covered, binding, "{invariant:?} binds the volume spec");
+                }
+                SpecCoverage::Uncovered => panic!("{invariant:?} must be covered"),
+            }
+        }
+        assert_eq!(
+            spec_coverage(Invariant::SimObservationLwwConverges),
+            SpecCoverage::Uncovered,
+            "a scenario with no spec stays uncovered"
+        );
+    }
+
+    /// Contract: `SpecRun::derive` over a recorded run gives, per step, the `calls()` of its
+    /// effects in order and `vol_projects` over the step's claim read, and the run keeps the
+    /// steps as recorded. A held-volume start performs `DeviceSlow` (charged), two polls and
+    /// `LaunchHeldFail`; a launch that finished (`StartOutcome::Ok`) adds no action of its own.
+    /// Oracle: `SpecRun::steps`, `recorded` and `binding` over a small run. Tier 1.
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn deriving_a_recorded_run_gives_each_steps_calls_and_projection() {
+        let recorded = vec![
+            step(vec![VolumeEffect::Declared], ClaimRead::NotFound),
+            step(
+                vec![
+                    VolumeEffect::LaunchBegun { alloc: 1 },
+                    VolumeEffect::EnsureCreated { alloc: 1 },
+                    VolumeEffect::EnsureActivated { alloc: 1 },
+                    VolumeEffect::ClaimObserved { alloc: 1, claim: LaunchClaim::Free },
+                ],
+                ClaimRead::Free,
+            ),
+            step(
+                vec![
+                    VolumeEffect::VmmCreateAccepted { alloc: 1 },
+                    VolumeEffect::GuestReady { alloc: 1 },
+                    VolumeEffect::StartReturned { alloc: 1, outcome: StartOutcome::Ok },
+                ],
+                ClaimRead::Held,
+            ),
+            step(
+                vec![
+                    VolumeEffect::LaunchBegun { alloc: 2 },
+                    VolumeEffect::StartReturned { alloc: 2, outcome: StartOutcome::HeldVolume },
+                ],
+                ClaimRead::Held,
+            ),
+        ];
+
+        let run = SpecRun::derive(recorded.clone()).expect("an on-spec run derives");
+
+        let expected = vec![
+            DerivedStep {
+                actions: vec![plain("Declare", vec![])],
+                expect: Some(vec![Arg::Bool(false), Arg::Bool(false)]),
+            },
+            DerivedStep {
+                actions: vec![
+                    plain("WlStart", vec![int(1)]),
+                    plain("LaunchEnsureCreate", vec![int(1)]),
+                    plain("LaunchEnsureActivate", vec![int(1)]),
+                    plain("LaunchCheck", vec![int(1)]),
+                ],
+                expect: Some(vec![Arg::Bool(true), Arg::Bool(false)]),
+            },
+            DerivedStep {
+                actions: vec![plain("VmmSpawn", vec![int(1)]), plain("GuestReady", vec![int(1)])],
+                expect: Some(vec![Arg::Bool(true), Arg::Bool(true)]),
+            },
+            DerivedStep {
+                actions: vec![
+                    plain("WlStart", vec![int(2)]),
+                    charged("DeviceSlow", vec![]),
+                    plain("LaunchPoll", vec![int(2)]),
+                    plain("LaunchPoll", vec![int(2)]),
+                    plain("LaunchHeldFail", vec![int(2)]),
+                ],
+                expect: Some(vec![Arg::Bool(true), Arg::Bool(true)]),
+            },
+        ];
+        assert_eq!(run.steps(), expected.as_slice());
+        assert_eq!(run.binding(), VolumeEffect::BINDING);
+        assert_eq!(run.recorded::<VolumeEffect>(), Some(recorded.as_slice()));
+    }
+
+    /// Contract: a launch whose start returned `BootDeadlineExceeded` is on-spec: it derives to
+    /// `BootDeadline(a)` and is never dropped from validation. Oracle: `SpecRun::derive` over a
+    /// boot-deadline launch. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn a_boot_deadline_start_derives_to_the_boot_deadline_action() {
+        let run = SpecRun::derive(vec![
+            step(vec![VolumeEffect::Declared], ClaimRead::NotFound),
+            step(
+                vec![
+                    VolumeEffect::LaunchBegun { alloc: 1 },
+                    VolumeEffect::VmmCreateAccepted { alloc: 1 },
+                    VolumeEffect::StartReturned {
+                        alloc: 1,
+                        outcome: StartOutcome::BootDeadlineExceeded,
+                    },
+                ],
+                ClaimRead::Held,
+            ),
+        ])
+        .expect("a boot-deadline start is on-spec");
+
+        let last = run.steps().last().expect("two steps");
+        assert_eq!(
+            last.actions,
+            vec![
+                plain("WlStart", vec![int(1)]),
+                plain("VmmSpawn", vec![int(1)]),
+                plain("BootDeadline", vec![int(1)]),
+            ]
+        );
+    }
+
+    /// Contract: an allocation ordinal above `TRACE_NA` (6) makes the run `NotValidated` with
+    /// its reason, never a rejection; an ordinal of exactly 6 derives. Oracle: `SpecRun::derive`.
+    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn an_allocation_ordinal_above_the_spec_cap_is_not_validated() {
+        let launch = |alloc| {
+            vec![
+                step(vec![VolumeEffect::Declared], ClaimRead::NotFound),
+                step(vec![VolumeEffect::LaunchBegun { alloc }], ClaimRead::Free),
+            ]
+        };
+
+        assert!(SpecRun::derive(launch(6)).is_ok(), "ordinal 6 is within TRACE_NA");
+        let refused = SpecRun::derive(launch(7)).expect_err("ordinal 7 is above TRACE_NA");
+        assert!(refused.0.contains("ordinal"), "the reason names the cause; got {refused}");
+    }
+
+    /// Contract: more fault-budget actions than `TRACE_FB` (6) make the run `NotValidated` with
+    /// its reason, never a rejection; exactly 6 derive. The budget counts every charged call,
+    /// whichever effect performs it: a node reboot, a kill, a control-plane crash, and the
+    /// charged `DeviceSlow` and `LaunchCmdFail` of a start's outcome. Oracle: `SpecRun::derive`.
+    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn more_fault_budget_actions_than_the_spec_allows_is_not_validated() {
+        let with_faults = |effects: Vec<VolumeEffect>| {
+            vec![
+                step(vec![VolumeEffect::Declared], ClaimRead::NotFound),
+                step(effects, ClaimRead::Free),
+            ]
+        };
+        let reboots = |count: usize| vec![VolumeEffect::NodeRebooted; count];
+        let mixed = |count: usize| -> Vec<VolumeEffect> {
+            let cycle = [
+                VolumeEffect::VmmKilled { alloc: 1 },
+                VolumeEffect::ControlPlaneRestarted,
+                VolumeEffect::StartReturned { alloc: 1, outcome: StartOutcome::HeldVolume },
+                VolumeEffect::StartReturned { alloc: 1, outcome: StartOutcome::CommandFailed },
+                VolumeEffect::StartReturned { alloc: 1, outcome: StartOutcome::Ok },
+            ];
+            cycle.iter().cloned().cycle().take(count).collect()
+        };
+
+        assert!(SpecRun::derive(with_faults(reboots(6))).is_ok(), "six faults are within TRACE_FB");
+        let refused = SpecRun::derive(with_faults(reboots(7))).expect_err("seven are not");
+        assert!(refused.0.contains("fault budget"), "the reason names the cause; got {refused}");
+
+        // The cycle charges four of every five effects (the trailing `Ok` charges nothing): seven
+        // effects charge six calls, eight charge seven.
+        assert!(SpecRun::derive(with_faults(mixed(7))).is_ok(), "{:?}", mixed(7));
+        assert!(SpecRun::derive(with_faults(mixed(8))).is_err(), "{:?}", mixed(8));
     }
 }

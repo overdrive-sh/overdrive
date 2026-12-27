@@ -1,16 +1,13 @@
-//! Effect-to-action mapping: raw effects recorded in a `SpecTrace` become the Quint actions of
-//! the owner's spec (feature-delta § "Effect to action"; reference table: `docs/feature/
-//! dst-seed-exploration/spike/findings-quint-composed.md` § "Reference: effect to action
-//! mapping"). The library names no Quint action: the numbering and the action names are the
-//! binary's (ADR-0401).
+//! Effect-to-action mapping of the gateway: raw effects recorded in a `SpecTrace` become the Quint
+//! actions of the owner's spec (reference table: `docs/feature/dst-seed-exploration/spike/
+//! findings-quint-composed.md` § "Reference: effect to action mapping"). The gateway stays on this
+//! path until it is bound to its spec; the volume vocabulary derives its own runs in the library
+//! (ADR-0422).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use overdrive_sim::{
-    ApplicationStatusRead, ClaimRead, GatewayEffect, GatewayStep, LaunchClaim, StartOutcome,
-    VolumeEffect, VolumeStep,
-};
+use overdrive_sim::{ApplicationStatusRead, GatewayEffect, GatewayStep};
 
 /// The spec's bound on application generation ids (`MAXG`, `gateway_application.qnt`).
 const MAX_GENERATIONS: usize = 4;
@@ -28,22 +25,15 @@ pub struct MappedStep {
 /// A whole mapped trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MappedTrace {
-    /// The chain before the first step: `init.then(Declare)` (volume) or `init` (gateway).
+    /// The chain before the first step: `init`.
     pub(crate) prelude: &'static str,
     /// The steps, in order.
     pub(crate) steps: Vec<MappedStep>,
-    /// Allocations launched in this trace (volume): `NA = max(6, launches)`.
-    pub(crate) launches: usize,
-    /// Fault-budget actions in this trace (volume): `VmmSigkill`, `DeviceSlow`, `LaunchCmdFail`,
-    /// `CpCrash`, `NodeReboot`. Zero for the gateway.
-    pub(crate) faults: usize,
 }
 
 /// Why a trace did not map, and what that means for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MappingErrorKind {
-    /// An effect with no enabled spec action: the trace is rejected, never mapped to a stutter.
-    Unmapped,
     /// The derivation cannot classify the rows, or the trace is outside the spec instance: the
     /// trace is not validated, and is never reported as a Quint rejection.
     NotValidated(&'static str),
@@ -61,10 +51,6 @@ pub struct MappingError {
 }
 
 impl MappingError {
-    fn unmapped(step: usize, effect: &impl fmt::Debug) -> Self {
-        Self { step, effect: format!("{effect:?}"), kind: MappingErrorKind::Unmapped }
-    }
-
     fn not_validated(step: usize, effect: &impl fmt::Debug, reason: &'static str) -> Self {
         Self { step, effect: format!("{effect:?}"), kind: MappingErrorKind::NotValidated(reason) }
     }
@@ -73,160 +59,11 @@ impl MappingError {
 impl fmt::Display for MappingError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
-            MappingErrorKind::Unmapped => {
-                write!(formatter, "step {}: no spec action for {}", self.step, self.effect)
-            }
             MappingErrorKind::NotValidated(reason) => {
                 write!(formatter, "step {}: {reason}: {}", self.step, self.effect)
             }
         }
     }
-}
-
-/// What the volume mapping has seen so far.
-#[derive(Default)]
-struct VolumeMapper {
-    /// Allocations whose create was recorded and whose activate was not: the parked ensure.
-    created: BTreeSet<u32>,
-    launches: usize,
-    faults: usize,
-}
-
-impl VolumeMapper {
-    /// The spec actions of one effect, appended to `actions`.
-    fn map_effect(
-        &mut self,
-        step: usize,
-        effect: &VolumeEffect,
-        actions: &mut Vec<String>,
-    ) -> Result<(), MappingError> {
-        use VolumeEffect::{
-            ClaimDrained, ClaimObserved, ControlPlaneRestarted, Declared, EnsureActivated,
-            EnsureCreated, GuestReady, LaunchBegun, NodeRebooted, OrphanReclaimed, StartReturned,
-            VmmCreateAccepted, VmmCreateRefused, VmmKilled,
-        };
-        if let Some(alloc) = alloc_of(effect) {
-            self.launches = self.launches.max(usize::try_from(alloc).unwrap_or(usize::MAX));
-        }
-        match effect {
-            // `Declare` is in the trace's prelude; a second one has no enabled spec action.
-            Declared if step == 0 => {}
-            Declared => return Err(MappingError::unmapped(step, effect)),
-            LaunchBegun { alloc } => actions.push(format!("WlStart({alloc})")),
-            EnsureCreated { alloc } => {
-                self.created.insert(*alloc);
-                actions.push(format!("LaunchEnsureCreate({alloc})"));
-            }
-            EnsureActivated { alloc } => {
-                if !self.created.remove(alloc) {
-                    return Err(MappingError::unmapped(step, effect));
-                }
-                actions.push(format!("LaunchEnsureActivate({alloc})"));
-            }
-            ClaimObserved { alloc, claim: LaunchClaim::Free } => {
-                actions.push(format!("LaunchCheck({alloc})"));
-            }
-            ClaimObserved { alloc, claim: LaunchClaim::HeldLive } => {
-                actions.push(format!("LaunchPoll({alloc})"));
-            }
-            // A dead holder before the launch bound is no step; the outcome that follows it
-            // says what the launch did.
-            ClaimObserved { claim: LaunchClaim::HeldDead, .. } => {}
-            VmmCreateAccepted { alloc } => actions.push(format!("VmmSpawn({alloc})")),
-            VmmCreateRefused { alloc } => actions.push(format!("VmmSpawnFail({alloc})")),
-            GuestReady { alloc } => actions.push(format!("GuestReady({alloc})")),
-            StartReturned { alloc, outcome } => self.map_start(*alloc, *outcome, actions),
-            VmmKilled { alloc } => {
-                self.faults += 1;
-                actions.push(format!("VmmSigkill({alloc})"));
-            }
-            ClaimDrained => actions.push("Drain".to_owned()),
-            OrphanReclaimed { alloc } => actions.push(format!("Reclaim({alloc})")),
-            NodeRebooted => {
-                self.faults += 1;
-                actions.push("NodeReboot".to_owned());
-            }
-            ControlPlaneRestarted => {
-                self.faults += 1;
-                actions.push("CpCrash".to_owned());
-            }
-        }
-        Ok(())
-    }
-
-    fn map_start(&mut self, alloc: u32, outcome: StartOutcome, actions: &mut Vec<String>) {
-        match outcome {
-            // The launch finished: its `GuestReady` was its own effect.
-            StartOutcome::Ok => {}
-            StartOutcome::HeldVolume => {
-                self.faults += 1;
-                actions.push("DeviceSlow".to_owned());
-                actions.push(format!("LaunchPoll({alloc})"));
-                actions.push(format!("LaunchPoll({alloc})"));
-                actions.push(format!("LaunchHeldFail({alloc})"));
-            }
-            StartOutcome::VolumeUnavailable => actions.push(format!("LaunchUnavailable({alloc})")),
-            StartOutcome::CommandFailed => {
-                self.faults += 1;
-                actions.push(format!("LaunchCmdFail({alloc})"));
-            }
-            // The driver's own VMM termination at the deadline belongs to the action.
-            StartOutcome::BootDeadlineExceeded => actions.push(format!("BootDeadline({alloc})")),
-        }
-    }
-}
-
-/// The allocation ordinal an effect names.
-const fn alloc_of(effect: &VolumeEffect) -> Option<u32> {
-    use VolumeEffect::{
-        ClaimObserved, EnsureActivated, EnsureCreated, GuestReady, LaunchBegun, OrphanReclaimed,
-        StartReturned, VmmCreateAccepted, VmmCreateRefused, VmmKilled,
-    };
-    match effect {
-        LaunchBegun { alloc }
-        | EnsureCreated { alloc }
-        | EnsureActivated { alloc }
-        | ClaimObserved { alloc, .. }
-        | VmmCreateAccepted { alloc }
-        | VmmCreateRefused { alloc }
-        | GuestReady { alloc }
-        | StartReturned { alloc, .. }
-        | VmmKilled { alloc }
-        | OrphanReclaimed { alloc } => Some(*alloc),
-        VolumeEffect::Declared
-        | VolumeEffect::ClaimDrained
-        | VolumeEffect::NodeRebooted
-        | VolumeEffect::ControlPlaneRestarted => None,
-    }
-}
-
-/// The projected state: the volume's active flag and whether the claim is held.
-fn volume_expect(claim: ClaimRead) -> String {
-    let (active, held) = match claim {
-        ClaimRead::NotFound => (false, false),
-        ClaimRead::Free => (true, false),
-        ClaimRead::Held => (true, true),
-    };
-    format!("st.active == {active} and (st.claim != 0) == {held} and Safety")
-}
-
-/// Map a `node_volume` trace.
-pub fn map_volume(steps: &[VolumeStep]) -> Result<MappedTrace, MappingError> {
-    let mut volume = VolumeMapper::default();
-    let mut trace_steps = Vec::with_capacity(steps.len());
-    for (index, step) in steps.iter().enumerate() {
-        let mut actions = Vec::with_capacity(step.effects.len());
-        for effect in &step.effects {
-            volume.map_effect(index, effect, &mut actions)?;
-        }
-        trace_steps.push(MappedStep { actions, expect: volume_expect(step.claim) });
-    }
-    Ok(MappedTrace {
-        prelude: "init.then(Declare)",
-        steps: trace_steps,
-        launches: volume.launches,
-        faults: volume.faults,
-    })
 }
 
 /// What the gateway derivation has seen so far: the previous published row, the token counter
@@ -423,173 +260,15 @@ pub fn map_gateway(steps: &[GatewayStep]) -> Result<MappedTrace, MappingError> {
         }
         trace_steps.push(MappedStep { actions, expect: gateway.expect(index, &step.status)? });
     }
-    Ok(MappedTrace { prelude: "init", steps: trace_steps, launches: 0, faults: 0 })
+    Ok(MappedTrace { prelude: "init", steps: trace_steps })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use overdrive_sim::{
-        ApplicationStatusRead, ClaimRead, GatewayEffect, LaunchClaim, StartOutcome, VolumeEffect,
-    };
+    use overdrive_sim::{ApplicationStatusRead, GatewayEffect};
 
     use super::*;
-
-    fn declared() -> VolumeStep {
-        VolumeStep { effects: vec![VolumeEffect::Declared], claim: ClaimRead::Free }
-    }
-
-    fn step(effects: Vec<VolumeEffect>, claim: ClaimRead) -> VolumeStep {
-        VolumeStep { effects, claim }
-    }
-
-    /// The actions the mapper gives the one step that follows `Declared`.
-    fn volume_actions(effects: Vec<VolumeEffect>) -> Vec<String> {
-        let mapped = map_volume(&[declared(), step(effects, ClaimRead::Free)])
-            .expect("the effects map to spec actions");
-        mapped.steps.last().expect("a second step").actions.clone()
-    }
-
-    fn actions(expected: &[&str]) -> Vec<String> {
-        expected.iter().map(|action| (*action).to_owned()).collect()
-    }
-
-    /// Contract: a volume trace starts `init.then(Declare)`, and the projected state is the
-    /// volume's active flag and whether the claim is held. Owner path: `VolumeBacking::
-    /// claim_state` read at the end of each step. Oracle: the prelude and the `expect` text
-    /// for each claim read. Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn a_volume_trace_starts_declared_and_projects_active_and_claim() {
-        let mapped = map_volume(&[
-            declared(),
-            step(vec![], ClaimRead::NotFound),
-            step(vec![], ClaimRead::Held),
-        ])
-        .expect("a declare-only trace maps");
-
-        assert_eq!(mapped.prelude, "init.then(Declare)");
-        assert_eq!(mapped.steps[0].actions, Vec::<String>::new(), "Declared is in the prelude");
-        assert_eq!(
-            mapped.steps[0].expect,
-            "st.active == true and (st.claim != 0) == false and Safety"
-        );
-        assert_eq!(
-            mapped.steps[1].expect,
-            "st.active == false and (st.claim != 0) == false and Safety"
-        );
-        assert_eq!(
-            mapped.steps[2].expect,
-            "st.active == true and (st.claim != 0) == true and Safety"
-        );
-    }
-
-    /// Contract: each launch effect maps to the spec action the reference table names. Oracle:
-    /// the action list per effect list. Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn volume_launch_effects_map_to_the_reference_table_actions() {
-        use VolumeEffect::{
-            ClaimDrained, ClaimObserved, ControlPlaneRestarted, EnsureActivated, EnsureCreated,
-            GuestReady, LaunchBegun, NodeRebooted, OrphanReclaimed, StartReturned,
-            VmmCreateAccepted, VmmCreateRefused, VmmKilled,
-        };
-        let held_dead = ClaimObserved { alloc: 1, claim: LaunchClaim::HeldDead };
-        let cases: Vec<(Vec<VolumeEffect>, Vec<String>)> = vec![
-            (vec![LaunchBegun { alloc: 1 }], actions(&["WlStart(1)"])),
-            (
-                vec![EnsureCreated { alloc: 1 }, EnsureActivated { alloc: 1 }],
-                actions(&["LaunchEnsureCreate(1)", "LaunchEnsureActivate(1)"]),
-            ),
-            (vec![EnsureCreated { alloc: 1 }], actions(&["LaunchEnsureCreate(1)"])),
-            (
-                vec![ClaimObserved { alloc: 1, claim: LaunchClaim::Free }],
-                actions(&["LaunchCheck(1)"]),
-            ),
-            (
-                vec![ClaimObserved { alloc: 1, claim: LaunchClaim::HeldLive }],
-                actions(&["LaunchPoll(1)"]),
-            ),
-            (vec![held_dead.clone()], actions(&[])),
-            (vec![VmmCreateAccepted { alloc: 1 }], actions(&["VmmSpawn(1)"])),
-            (vec![VmmCreateRefused { alloc: 1 }], actions(&["VmmSpawnFail(1)"])),
-            (vec![GuestReady { alloc: 1 }], actions(&["GuestReady(1)"])),
-            (
-                vec![held_dead, StartReturned { alloc: 1, outcome: StartOutcome::HeldVolume }],
-                actions(&["DeviceSlow", "LaunchPoll(1)", "LaunchPoll(1)", "LaunchHeldFail(1)"]),
-            ),
-            (
-                vec![StartReturned { alloc: 1, outcome: StartOutcome::VolumeUnavailable }],
-                actions(&["LaunchUnavailable(1)"]),
-            ),
-            (
-                vec![StartReturned { alloc: 1, outcome: StartOutcome::CommandFailed }],
-                actions(&["LaunchCmdFail(1)"]),
-            ),
-            (
-                vec![StartReturned { alloc: 1, outcome: StartOutcome::BootDeadlineExceeded }],
-                actions(&["BootDeadline(1)"]),
-            ),
-            (vec![VmmKilled { alloc: 1 }], actions(&["VmmSigkill(1)"])),
-            (
-                vec![ClaimDrained, ClaimObserved { alloc: 2, claim: LaunchClaim::Free }],
-                actions(&["Drain", "LaunchCheck(2)"]),
-            ),
-            (vec![ControlPlaneRestarted], actions(&["CpCrash"])),
-            (vec![OrphanReclaimed { alloc: 1 }], actions(&["Reclaim(1)"])),
-            (vec![NodeRebooted], actions(&["NodeReboot"])),
-        ];
-
-        for (effects, expected) in cases {
-            let described = format!("{effects:?}");
-            assert_eq!(volume_actions(effects), expected, "effects {described}");
-        }
-    }
-
-    /// Contract: an effect with no enabled spec action is an error, never a stutter. Oracle:
-    /// the error names the step and the effect. Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn an_activate_without_its_create_is_an_unmapped_effect() {
-        let outcome = map_volume(&[
-            declared(),
-            step(vec![VolumeEffect::EnsureActivated { alloc: 1 }], ClaimRead::Free),
-        ]);
-
-        let error = outcome.expect_err("a lone activate has no spec action");
-        assert_eq!(error.step, 1, "the error names the step holding the effect");
-        assert!(
-            error.effect.contains("EnsureActivated"),
-            "the error names the effect; got {:?}",
-            error.effect
-        );
-    }
-
-    /// Contract: the instance parameters of a trace follow its launches and its fault-budget
-    /// actions (`NA = max(6, launches)`, `FB` = the five fault-budget actions). Oracle: the
-    /// counts. Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn a_volume_trace_counts_its_launches_and_fault_budget_actions() {
-        use VolumeEffect::{
-            ControlPlaneRestarted, LaunchBegun, NodeRebooted, StartReturned, VmmKilled,
-        };
-        let mapped = map_volume(&[
-            declared(),
-            step(vec![LaunchBegun { alloc: 1 }], ClaimRead::Held),
-            step(vec![VmmKilled { alloc: 1 }], ClaimRead::Held),
-            step(vec![LaunchBegun { alloc: 2 }], ClaimRead::Held),
-            step(vec![ControlPlaneRestarted], ClaimRead::Held),
-            step(vec![NodeRebooted], ClaimRead::Free),
-            step(
-                vec![StartReturned { alloc: 2, outcome: StartOutcome::CommandFailed }],
-                ClaimRead::Free,
-            ),
-        ])
-        .expect("the trace maps");
-
-        assert_eq!(mapped.launches, 2, "two allocations were launched");
-        assert_eq!(
-            mapped.faults, 4,
-            "VmmSigkill, CpCrash, NodeReboot and LaunchCmdFail each draw on the fault budget"
-        );
-    }
 
     fn status(
         staged: Option<u64>,
@@ -798,28 +477,5 @@ mod tests {
 
         assert_eq!(error.step, 5, "the fifth stage is the step that exceeds the bound");
         assert!(error.effect.contains("StatusPublished"), "got {:?}", error.effect);
-    }
-
-    /// Contract: a start that returned a boot-deadline failure is one `BootDeadline` action and
-    /// draws on no fault budget: it takes the VMM down itself, so no `VmmKilled` accompanies it.
-    /// Oracle: the action text and the fault count. Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn a_boot_deadline_start_is_one_action_and_draws_no_fault_budget() {
-        let mapped = map_volume(&[
-            declared(),
-            step(vec![VolumeEffect::LaunchBegun { alloc: 1 }], ClaimRead::Held),
-            step(vec![VolumeEffect::VmmCreateAccepted { alloc: 1 }], ClaimRead::Held),
-            step(
-                vec![VolumeEffect::StartReturned {
-                    alloc: 1,
-                    outcome: StartOutcome::BootDeadlineExceeded,
-                }],
-                ClaimRead::Held,
-            ),
-        ])
-        .expect("a boot-deadline start is on-spec");
-
-        assert_eq!(mapped.steps[3].actions, vec!["BootDeadline(1)"]);
-        assert_eq!(mapped.faults, 0, "BootDeadline is not one of the five fault-budget actions");
     }
 }
