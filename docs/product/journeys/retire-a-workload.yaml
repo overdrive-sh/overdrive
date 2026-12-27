@@ -142,9 +142,12 @@ steps:
     summary: >
       Ana runs `overdrive workload delete pay-api` and is refused: Route
       `pay-public` names it. She withdraws the Route with the CLI (verb shape
-      is feature-delta OQ-1), then repeats the delete, which proceeds. Declaring a
-      Route to a workload that is Deleting is refused the same way, so the order
-      cannot be reversed by a late `overdrive deploy route.toml`.
+      is feature-delta OQ-1), then repeats the delete, which proceeds. There is no
+      flag that skips the refusal (feature-delta D6). Declaring a Route is refused
+      unless it names a Declared Service that exposes the listener, so the order
+      cannot be reversed by a late `overdrive deploy route.toml` and a Route
+      cannot be declared for a Deleting, Deleted, undeclared or non-Service id
+      (feature-delta D3).
     emotional_state:
       entry: "Stopped short, but told exactly what to run."
       exit: "In control: public exposure ended on purpose, then the Service went."
@@ -152,7 +155,7 @@ steps:
       - "withdraw a Route id that is not the live Route: refused by the server (409), nothing changed"
       - "withdraw when no Route is declared: succeeds as unchanged"
       - "gateway disabled on this node: refused `gateway_disabled`"
-      - "deploy a Route naming a Deleting workload: refused, Route set unchanged"
+      - "deploy a Route naming a Deleting, Deleted, never-declared or non-Service workload, or a listener the Service does not expose: refused, Route set unchanged"
     shared_artifacts:
       - "Route id (from the Route spec; shown by the deploy output; named by the delete refusal; taken by the withdraw verb)"
 
