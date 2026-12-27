@@ -549,6 +549,7 @@ The behavioural contract spans two production owners (the control-plane delete h
 | `a_freshly_deployed_service_and_a_stopped_service_are_admissible` | G-2 unaffected states (no VIP read, Stopped admissible) | G |
 | `replacing_the_live_route_with_a_bad_target_is_refused_and_the_live_route_stays` | AC3.7 (three bad targets, Route set byte-identical) | P |
 | `after_the_delete_completes_and_the_id_is_deployed_again_a_route_naming_it_is_accepted` | AC3.8 | P |
+| `a_different_route_with_a_bad_target_is_refused_as_a_slot_conflict_not_as_a_bad_target` | apply-commit order: slot read (409 `conflict`) before admission | G |
 
 **`tests/conformance/tests/route_reference_races.rs`** (AC2.5, ADR-0426)
 
@@ -582,6 +583,7 @@ The behavioural contract spans two production owners (the control-plane delete h
 | `acceptance::route_withdraw_cli_surface::route_withdraw_parses_the_id_as_typed_without_validating_it` | AC1.1 argv, AC1.5 | G (green on the declarative clap scaffold) |
 | `acceptance::route_withdraw_cli_surface::a_withdrawn_route_renders_the_withdrawn_line_then_the_endpoint` | AC1.1 text | P |
 | `acceptance::route_withdraw_cli_surface::an_already_withdrawn_route_renders_the_replay_line_then_the_endpoint` | AC1.2 text | P |
+| `acceptance::workload_delete_render::an_accepted_delete_renders_no_routes_still_declared_line` | AC2.6 (render side; the streaming `accepted` event read from its wire form) | P |
 | `integration::route_withdraw_error_mapping::a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id` | AC1.1 (handler against a scripted control plane) | P |
 | `integration::route_withdraw_error_mapping::an_unchanged_answer_is_an_unchanged_output_not_an_error` | AC1.2 | P |
 | `integration::route_withdraw_error_mapping::a_conflict_answer_is_the_typed_status_error_with_the_servers_body` | AC1.3 | P |
@@ -589,7 +591,7 @@ The behavioural contract spans two production owners (the control-plane delete h
 | `integration::route_withdraw_error_mapping::a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_is_returned` | AC1.5 (no client pre-validation) | P |
 | `integration::route_withdraw_error_mapping::an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_renders_it` | AC1.6 | P |
 
-37 tests: 25 pending RED, 12 guards. Nearly every pending test is an error, refusal or interleaving path, well above 40%. Every AC (1.1-1.6, 2.1-2.7, 3.1-3.8) and boundary scenario (1-6) is covered, with the rulings below for the three not testable through production. One test per behaviour: the CLI-handler versions of the delete refusal, the streaming refusal, the undeclared-target Route and the withdraw-then-delete journey are the conformance tests above, not repeated through CLI handlers.
+39 tests: 26 pending RED, 13 guards. Nearly every pending test is an error, refusal or interleaving path, well above 40%. Every AC (1.1-1.6, 2.1-2.7, 3.1-3.8) and boundary scenario (1-6) is covered, with the rulings below for the three not testable through production. One test per behaviour: the CLI-handler versions of the delete refusal, the streaming refusal, the undeclared-target Route and the withdraw-then-delete journey are the conformance tests above, not repeated through CLI handlers.
 
 ## Wave: DISTILL / [REF] Rulings on obligations not covered by a test
 

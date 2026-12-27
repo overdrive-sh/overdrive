@@ -58,6 +58,25 @@ fn a_streaming_delete_names_the_routes_that_stay_declared_on_the_next_line() {
     );
 }
 
+/// An accepted delete says nothing about Routes: a delete naming a Route is
+/// refused by the control plane, so the accepted event never lists any. The
+/// event is read from its wire form, carrying a `routes` member as the
+/// pre-change control plane sent it, so the body holds whatever shape the
+/// event type has afterwards.
+#[test]
+#[should_panic(expected = "an accepted delete must not render a Routes still declared line")]
+fn an_accepted_delete_renders_no_routes_still_declared_line() {
+    let event: DeleteEvent = serde_json::from_str(
+        r#"{"event":"accepted","workload_id":"nightly-report","volumes":false,"routes":["route-a"]}"#,
+    )
+    .expect("the accepted event parses");
+    let rendered = workload_delete_event(&event);
+    assert!(
+        !rendered.contains("Routes still declared"),
+        "an accepted delete must not render a Routes still declared line, got:\n{rendered}"
+    );
+}
+
 #[test]
 fn progress_lists_the_remaining_stages_and_none_when_only_completion_is_left() {
     let some = DeleteEvent::Progress {

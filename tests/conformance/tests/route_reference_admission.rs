@@ -21,6 +21,7 @@
 //! | 246 | `a_freshly_deployed_service_and_a_stopped_service_are_admissible` |
 //! | 247 | `replacing_the_live_route_with_a_bad_target_is_refused_and_the_live_route_stays` |
 //! | 248 | `after_the_delete_completes_and_the_id_is_deployed_again_a_route_naming_it_is_accepted` |
+//! | 249 | `a_different_route_with_a_bad_target_is_refused_as_a_slot_conflict_not_as_a_bad_target` |
 
 #![cfg(feature = "integration-tests")]
 #![allow(
@@ -343,5 +344,40 @@ async fn after_the_delete_completes_and_the_id_is_deployed_again_a_route_naming_
     node.deploy_running_service("api", &[(8080, "tcp")]).await;
     let declared = node.submit_route(ROUTE_ID, "api", 8080).await;
     assert_eq!(declared.text("outcome"), Some("Declared"), "{}", declared.raw);
+    node.shutdown().await;
+}
+
+/// Slot-conflict precedence (DESIGN apply-commit order: the slot read, then
+/// the head read). Guard: passes today, because the slot conflict exists today
+/// and admission is not yet added; it keeps passing once admission lands only
+/// if admission runs after the slot check.
+///
+/// Given the live Route `public-api` naming Service `api`
+/// When a Route with a different id names a never-declared workload
+/// Then the answer is the existing 409 `conflict` (a different Route is live),
+///   not `route_target_refused`, and the Route set is unchanged.
+///
+/// CONTRACT_SHAPE: bounded-change. Universe: the Route set row; expected change: none.
+#[overdrive_test(guest = "cgroup-default")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_different_route_with_a_bad_target_is_refused_as_a_slot_conflict_not_as_a_bad_target() {
+    let node = RouteNode::boot_with_gateway(249).await;
+    node.deploy_running_service("api", &[(8080, "tcp")]).await;
+    assert!(node.submit_route(ROUTE_ID, "api", 8080).await.ok(), "harness precondition");
+    let live = node.route_set_bytes().await;
+
+    let reply = node.submit_route_with("docs-site", "/", "pay-apii", 8080, "tcp").await;
+    assert!(
+        reply.is_refusal(409, "conflict"),
+        "a different Route while one is live is a slot conflict, not a bad target: {} {}",
+        reply.status,
+        reply.raw
+    );
+    assert!(
+        reply.message().contains("docs-site") && reply.message().contains(ROUTE_ID),
+        "the conflict names both Route ids: {}",
+        reply.message()
+    );
+    assert_eq!(node.route_set_bytes().await, live, "the live Route is untouched");
     node.shutdown().await;
 }

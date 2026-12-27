@@ -28,6 +28,7 @@ Run on metal, native substrate, 2026-12-27 (`cargo xtask metal run -- cargo next
 | route_reference_admission::a_route_naming_a_listener_the_service_does_not_expose_is_refused | RED | the Route is accepted |
 | route_reference_admission::a_route_naming_a_declared_service_and_its_listener_is_accepted | GUARD | n/a |
 | route_reference_admission::a_freshly_deployed_service_and_a_stopped_service_are_admissible | GUARD | n/a |
+| route_reference_admission::a_different_route_with_a_bad_target_is_refused_as_a_slot_conflict_not_as_a_bad_target | GUARD | n/a (slot conflict exists today; guards admission ordering once admission lands) |
 | route_reference_admission::replacing_the_live_route_with_a_bad_target_is_refused_and_the_live_route_stays | RED | the replacement is accepted (`Replaced`) |
 | route_reference_admission::after_the_delete_completes_and_the_id_is_deployed_again_a_route_naming_it_is_accepted | RED | the Route naming the Deleted id is accepted |
 | route_reference_races::a_delete_that_loses_to_a_route_declared_in_the_same_moment_is_refused | RED | the held delete commits after the Route apply (its commit does not require the Route set): assertion `the delete that lost the race to a Route declaration must be refused` |
@@ -53,6 +54,7 @@ Run on metal, native substrate, 2026-12-27 (`cargo xtask metal run -- cargo next
 | acceptance::route_withdraw_cli_surface::route_withdraw_parses_the_id_as_typed_without_validating_it | GUARD (green on the declarative clap scaffold) | n/a |
 | acceptance::route_withdraw_cli_surface::a_withdrawn_route_renders_the_withdrawn_line_then_the_endpoint | RED | `render::route_withdrawn` is a RED scaffold |
 | acceptance::route_withdraw_cli_surface::an_already_withdrawn_route_renders_the_replay_line_then_the_endpoint | RED | same |
+| acceptance::workload_delete_render::an_accepted_delete_renders_no_routes_still_declared_line | RED | the accepted event renders `Routes still declared (not withdrawn): route-a` (message `an accepted delete must not render a Routes still declared line`) |
 | integration::route_withdraw_error_mapping::a_withdrawn_answer_is_a_withdrawn_output_for_the_typed_id | RED | `commands::route::withdraw` is a RED scaffold |
 | integration::route_withdraw_error_mapping::an_unchanged_answer_is_an_unchanged_output_not_an_error | RED | same |
 | integration::route_withdraw_error_mapping::a_conflict_answer_is_the_typed_status_error_with_the_servers_body | RED | same |
@@ -64,8 +66,12 @@ Run on metal, native substrate, 2026-12-27 (`cargo xtask metal run -- cargo next
 
 The three race tests marked "precondition timeout" cannot reach a later assertion today: their interleaving needs a guarded commit that production does not yet issue (the owner's apply is a plain `put`; the delete does not `Require` the Route-set row), so the only RED reachable is the bounded wait for the held commit. Each carries its own `expected` string naming the missing production fact, so one cannot pass for another's reason. The incarnation test's body also asserts the pinned refusal ("Service 'api' does not expose listener 8080/tcp") once the commit exists, which a stale admission would fail.
 
+### Added 2026-12-27
+
+Two tests added on the user's approval; both ran on metal (native): `2 tests run: 2 passed, 428 skipped` (the guard passes plainly, the render test passes under `#[should_panic]`); clippy `-D warnings` on `overdrive-system-conformance` and `overdrive-cli` (`--all-targets --features integration-tests,kvm-tests`) and `placement-lint` clean. The render test reads `DeleteEvent` from its JSON wire form with a `routes` member, so its body compiles unchanged after DELIVER removes the field (serde ignores the unknown member) and passes once the line is gone. The detached `DeleteOutput` render has no such form (a plain struct built with `routes`), so it is not covered by a pending test; DELIVER edits the existing `detached` helper and the old line-asserting test (`a_streaming_delete_names_the_routes_that_stay_declared_on_the_next_line`), which asserts the superseded behaviour and is removed with the field.
+
 ### CLI pending tests
 
 The CLI handler and render pending tests are RED on the scaffold marker (`RED scaffold: ... is not implemented`), the repo convention. Their bodies after the scaffold call (the typed output, the id received by the scripted server, the rendered lines with the trailing-slash `Endpoint:`) are therefore unproven until DELIVER activates them: a body bug behind the scaffold call would surface only then.
 
-Totals: 37 tests. 25 RED-pending (conformance 16, control plane 1, CLI 8), 12 guards that pass today (conformance 11, CLI 1). 0 BROKEN.
+Totals: 39 tests. 26 RED-pending (conformance 16, control plane 1, CLI 9), 13 guards that pass today (conformance 12, CLI 1). 0 BROKEN.
