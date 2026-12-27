@@ -207,44 +207,24 @@ impl PendingTrace {
     }
 }
 
-/// Why the scenario of a replay file cannot be read, so validation cannot be planned for it.
-#[derive(Debug, thiserror::Error)]
-pub enum ReplayFileError {
-    #[error("replay file {} cannot be read: {source}", path.display())]
-    Unreadable { path: PathBuf, source: std::io::Error },
-    #[error("replay file {} is not TOML: {source}", path.display())]
-    NotToml { path: PathBuf, source: toml::de::Error },
-    #[error("replay file {} has no `invariant` text", path.display())]
-    NoInvariant { path: PathBuf },
-    #[error("replay file {} names the unknown invariant `{name}`", path.display())]
-    UnknownInvariant { path: PathBuf, name: String },
-}
-
-/// The scenario a replay file holds.
-fn scenario_of_file(path: &Path) -> Result<Invariant, ReplayFileError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|source| ReplayFileError::Unreadable { path: path.to_path_buf(), source })?;
-    let table: toml::Table = text
-        .parse()
-        .map_err(|source| ReplayFileError::NotToml { path: path.to_path_buf(), source })?;
-    let name = table
-        .get("invariant")
-        .and_then(toml::Value::as_str)
-        .ok_or_else(|| ReplayFileError::NoInvariant { path: path.to_path_buf() })?;
-    name.parse().map_err(|_| ReplayFileError::UnknownInvariant {
-        path: path.to_path_buf(),
-        name: name.to_owned(),
-    })
+/// The scenario a replay file holds, when it holds one. A file that cannot be read, is not
+/// TOML, or names no catalogue scenario yields `None`: `ScheduleFile::read` rejects every such
+/// file, so the replay path owns the one `schedule-file` failure report for it. The probe plans
+/// no validation for a file it cannot read a scenario from.
+fn scenario_of_file(path: &Path) -> Option<Invariant> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let table: toml::Table = text.parse().ok()?;
+    table.get("invariant").and_then(toml::Value::as_str)?.parse().ok()
 }
 
 /// The spec bindings the invocation validates against; empty when validation is off or no
 /// scenario of the invocation has a spec.
-pub fn bindings_involved(args: &Args) -> Result<Vec<&'static SpecBinding>, ReplayFileError> {
+pub fn bindings_involved(args: &Args) -> Vec<&'static SpecBinding> {
     if args.validate_every == 0 {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let scenarios: Vec<Invariant> = match (&args.replay, args.only) {
-        (Some(path), _) => vec![scenario_of_file(path)?],
+        (Some(path), _) => scenario_of_file(path).into_iter().collect(),
         (None, Some(only)) => vec![only],
         (None, None) => Invariant::ALL.to_vec(),
     };
@@ -254,12 +234,12 @@ pub fn bindings_involved(args: &Args) -> Result<Vec<&'static SpecBinding>, Repla
             bindings.push(binding);
         }
     }
-    Ok(bindings)
+    bindings
 }
 
 /// Probe `quint` for the bindings the invocation involves. `Ok(None)` when it involves none.
 pub fn probe_quint(args: &Args) -> Result<Option<Quint>, String> {
-    let bindings = bindings_involved(args).map_err(|error| error.to_string())?;
+    let bindings = bindings_involved(args);
     if bindings.is_empty() {
         return Ok(None);
     }
