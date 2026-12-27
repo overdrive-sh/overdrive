@@ -2464,7 +2464,7 @@ workspace/
 │   │                            # (class: adapter-host — ADR-0085)
 │   ├── overdrive-control-plane/ # axum + rustls + reconciler runtime
 │   │                            # (class: adapter-host)
-│   ├── overdrive-sim/           # Sim* adapters + invariants + turmoil harness
+│   ├── overdrive-sim/           # Sim* adapters + invariants + seeded DST harness
 │   │                            # (class: adapter-sim, dev-profile only)
 │   ├── overdrive-cli/           # bin: `overdrive` (binary boundary, eyre)
 │   └── overdrive-node/          # bin: `overdrive-node` (future wiring crate)
@@ -2624,7 +2624,7 @@ New crate-class assignments:
 |---|---|---|---|
 | `core` | ports + pure logic | **yes** — lint scans for `Instant::now`, `rand::*`, `tokio::net::*`, `std::thread::sleep` | `overdrive-core` |
 | `adapter-host` | host adapter | no — allowed to use banned APIs to *implement* ports against the host OS / kernel / network | `overdrive-host`, `overdrive-store-local`, `overdrive-control-plane`, `overdrive-worker` (ADR-0029), `overdrive-netlink` (ADR-0085) |
-| `adapter-sim` | sim adapter + harness | no — legitimately uses `turmoil`, `StdRng`, etc. | `overdrive-sim` |
+| `adapter-sim` | sim adapter + harness | no — legitimately uses seeded `rand_chacha` streams, the paused-clock tokio runtime, etc. | `overdrive-sim` |
 | `binary` | binary boundary | no | `overdrive-cli`, `xtask` |
 | *(unset)* | legacy / not classified | no | — |
 
@@ -2904,7 +2904,7 @@ OSS-only, already in workspace `Cargo.toml`:
 |---|---|---|---|---|
 | `redb` | 2.x | MIT-or-Apache-2 | IntentStore backend | Pure Rust embedded ACID KV; ~30MB RAM matches commercial density claim; whitepaper §4 explicit choice |
 | `rkyv` | 0.8 | MIT | Snapshot framing; zero-copy deserialization; persistence boundary | Archived bytes are canonical → deterministic hashing (§development.md rule); whitepaper §17/18 explicit choice. Every rkyv-persisted type at a redb boundary goes through a per-type versioned envelope enum (ADR-0048); writer-side discipline enforced by inner-payload visibility + `xtask::dst_lint` clause. |
-| `turmoil` | 0.6 | MIT-or-Apache-2 | DST harness | Rust-native controllable async simulation; whitepaper §21 + testing.md Tier 1 explicit choice |
+| `rand_chacha` | 0.3 | MIT-or-Apache-2 | DST seed streams | Seeded ChaCha8 streams derived from the root seed; the seeded timeline driver (ADR-0390) replaces an external simulation framework |
 | `bumpalo` | 3.x | MIT-or-Apache-2 | Per-reconciler scratch (Phase 2+) | Already in workspace; declared for reconciler hot path per development.md |
 | `thiserror` | 2.x | MIT-or-Apache-2 | Typed errors | Rust community standard; `#[from]` preserves error chain |
 | `proptest` | 1.x | MIT-or-Apache-2 | Property-based tests | Newtype round-trip, snapshot round-trip, LWW convergence |
@@ -2923,7 +2923,7 @@ No proprietary dependencies. All maintained, active, above 1k stars.
 |---|---|---|
 | Performance efficiency — time behaviour | *Phase 2+ guardrail* — `commercial.md` "Control Plane Density" target (<50ms cold start) | Direct redb open; no Raft overhead. Not a Phase 1 CI gate — density claims become measurable only once tenant clusters run on the infrastructure layer (see `upstream-changes.md` for K4 reframe). |
 | Performance efficiency — resource util. | *Phase 2+ guardrail* — `commercial.md` "Control Plane Density" target (<30MB RSS empty) | Single redb file; no background tasks (single-mode). Not a Phase 1 CI gate — same reframe as above. |
-| Performance efficiency — DST wall-clock | < 60s default catalogue | Turmoil tick-duration 1ms; 3-node default topology; CI gate (K1) |
+| Performance efficiency — DST wall-clock | < 60s default catalogue | Seeded timeline driver on a paused-clock runtime; CI gate (K1) |
 | Reliability — fault tolerance | DST catches partition, clock skew, reorder, node crash | Sim adapters inject the fault catalogue from testing.md |
 | Reliability — recoverability | Snapshot round-trip bit-identical | proptest with randomised contents; CI gate (K6) |
 | Maintainability — testability | Every source of nondeterminism injectable | Ports table above; `dst-lint` enforces; CI gate (K2) |
@@ -2947,14 +2947,16 @@ fill up starting Phase 2 (gRPC control-plane API, future Phase 3 ACME, etc.).
 
 ### 13. Residuality / stressor posture
 
-Phase 1 carries **one** named residual stressor: *turmoil upstream version
-drift*. Bit-identical reproduction depends on deterministic scheduler output
-from turmoil's `Sim::run`. A minor-version turmoil update that changes tick
-ordering would invalidate historical seeds.
+Phase 1 carries **one** named residual stressor: *tokio runtime scheduling
+drift*. Bit-identical reproduction depends on the paused-clock
+`current_thread` runtime the seeded timeline driver runs on, seeded by the
+plan's `runtime_rng_seed` (ADR-0390, ADR-0391). A tokio update that changes
+poll order would invalidate historical seeds and corpus entries.
 
-Mitigation: pin turmoil to a precise workspace version (`turmoil = "=0.6.X"`
-once first seed is captured in a test). The twin-run identity self-test
-(US-06 AC) catches drift continuously in CI.
+Mitigation: tokio is a workspace dependency, so its version moves only with the
+lockfile, and the twin check (`--twin-every N`, default every fresh seed)
+executes a seed twice and fails when the two traces differ, so scheduling
+drift is caught on the next sweep rather than silently.
 
 No other stressors rise to the level requiring a hidden residuality pass at
 this scope. The DST fault catalogue from `.claude/rules/testing.md` IS the
@@ -3911,11 +3913,11 @@ C4Component
   title Component Diagram — overdrive-sim (DST harness)
 
   Container_Boundary(sim, "overdrive-sim") {
-    Component(harness, "Harness", "Rust module", "Boots turmoil::Sim, seeds RNG, wires adapters, runs invariants, prints summary")
+    Component(harness, "Harness", "Rust module", "Plans each scenario from a root seed, runs it on the seeded timeline driver over a paused-clock current_thread runtime (ADR-0390), checks the scenario's invariants and returns a structured RunReport")
     Component(invariants, "Invariants", "Rust enum + impls", "Enum Invariant{SingleLeader, IntentNeverCrossesIntoObservation, SnapshotRoundtripBitIdentical, SimObservationLwwConverges, ReplayEquivalentEmptyWorkflow, EntropyDeterminismUnderReseed}")
-    Component(sim_clock, "SimClock", "Rust struct", "Wraps turmoil::Sim tick; implements Clock port")
-    Component(sim_transport, "SimTransport", "Rust struct", "Wraps turmoil network; implements Transport port with injectable partition/loss/delay")
-    Component(sim_entropy, "SimEntropy", "Rust struct", "StdRng seeded from harness seed; implements Entropy port")
+    Component(sim_clock, "SimClock", "Rust struct", "Logical clock ticked by the timeline driver; implements Clock port")
+    Component(sim_transport, "SimTransport", "Rust struct", "In-process router; implements Transport port with injectable partition/loss/delay")
+    Component(sim_entropy, "SimEntropy", "Rust struct", "Seeded ChaCha8 stream derived from the root seed; implements Entropy port")
     Component(sim_dataplane, "SimDataplane", "Rust struct", "In-memory HashMap-backed Dataplane port; no kernel")
     Component(sim_driver, "SimDriver", "Rust struct", "In-memory allocation table; configurable failure modes; Driver port")
     Component(sim_llm, "SimLlm", "Rust struct", "Transcript-replay; Llm port")
@@ -3924,9 +3926,7 @@ C4Component
 
   Container(core, "overdrive-core", "port traits")
   Container(store_local, "overdrive-store-local", "real LocalStore")
-  Container_Ext(turmoil_ext, "turmoil", "External crate")
 
-  Rel(harness, turmoil_ext, "Uses Sim / Builder / host registration APIs of")
   Rel(harness, sim_clock, "Instantiates + passes Arc of")
   Rel(harness, sim_transport, "Instantiates + passes Arc of")
   Rel(harness, sim_entropy, "Instantiates + passes Arc of")

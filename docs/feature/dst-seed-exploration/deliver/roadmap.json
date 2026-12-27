@@ -1199,7 +1199,7 @@
           "criteria": [
             "Pre-push runs 'cargo run -p overdrive-sim --bin dst -- --budget 45s --validate-every <N>' through infra/hooks/linux-run.sh and stays inside the budget with validation included.",
             "CI runs the same command on Linux and parses summary.json; the scheduled nightly job runs --budget 2h with --twin-every 16 and uploads target/dst/.",
-            "The D12 stale-wording search is empty outside docs/research, this feature's docs and ADR history."
+            "No stale DST-harness claim remains (Decision 14, 2026-12-27): the files named in design/wave-decisions.md's D12 inventory describe the seeded-timeline harness; the stale-wording search's remaining matches are legitimate (rules forbidding SystemTime::now(), seeded StdRng in tests and the benchmark crate)."
           ],
           "scenario": "S-cadence",
           "test_file": "",

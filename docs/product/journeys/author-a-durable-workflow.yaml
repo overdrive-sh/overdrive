@@ -118,7 +118,7 @@ steps:
       single-node scope — see note); the run drives to terminal.
     tui_mockup: |
       $ cargo dst --only replay_equivalence_provision_record
-          Running DST harness (turmoil, single-node control plane)
+          Running DST harness (seeded timeline, single-node control plane)
 
           seed: 9418273640552189043
           scenario: workflow crash-resume (kill after step 0 records)

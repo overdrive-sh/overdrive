@@ -55,7 +55,7 @@ Phase 1 is the **walking skeleton** of the platform. It proves the foundation is
 - Every source of nondeterminism is injectable behind a trait.
 - The intent/observation consistency boundary is load-bearing and structurally enforced (separate traits, separate types, invariant-testable).
 - `LocalStore` works and supports non-destructive HA migration via `export_snapshot` / `bootstrap_from`.
-- The turmoil DST harness runs green with core invariants (`single leader`, `intent never crosses into observation`, ESR convergence, replay determinism).
+- The seeded-timeline DST harness (`cargo dst`) runs green with core invariants (`single leader`, `intent never crosses into observation`, ESR convergence, replay determinism).
 - A CI lint gate blocks `Instant::now()` / `rand::random()` / raw `tokio::net::*` in core crates.
 
 If Phase 1 passes, the §21 DST claim is real, not performative. If it doesn't, every later phase is building on sand.

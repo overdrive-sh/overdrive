@@ -2416,7 +2416,8 @@ Nightly:
   G  Tier 3 + Tier 4 against bpf-next                                  soft-fail
   H  PREVAIL second-opinion analysis                                   soft-fail
   I  cargo xtask mutants --workspace     full corpus; trend tracking
-  J  Long-run fault-injection soak with random netem profiles
+  J  cargo run -p overdrive-sim --bin dst -- --budget 2h --twin-every 16 …
+                                         scheduled long sweep; uploads target/dst/
 
 Per-release:
   K  Full Tier 3 matrix on aarch64 (self-hosted Graviton runner)
