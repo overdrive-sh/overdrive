@@ -172,7 +172,7 @@ module gateway_application {
     go({ ...st, leases: st.leases.set(gid, st.leases.get(gid) - 1) }, variant("close_connection", { gid: gid })),
   }
 
-  // owner restart (ADR-0422): one environment event, the old owner's GatewayHandle::shutdown and the successor's composition.
+  // owner restart: one environment event, the old owner's GatewayHandle::shutdown and the successor's composition.
   // The shutdown ends every admitted connection and retires every generation; the Route stays in intent (`route_on`,
   // `route_gen` unchanged), the successor stages afresh and the gid numbering continues (`next_gid` unchanged). The
   // successor's first evaluate clears any failed-candidate record. No crash restart is modelled.
@@ -262,7 +262,7 @@ module gateway_application {
     .then(probe_result(2, true))
     .expect(st.current.forall(o => o.gid == 2 and o.rg == 2) and st.staged.size() == 0 and Safety)
 
-  // owner restart (ADR-0422): a leased Current is withdrawn to a leased Draining, a second candidate fails the gate; the
+  // owner restart: a leased Current is withdrawn to a leased Draining, a second candidate fails the gate; the
   // restart ends every connection, empties every generation and clears the failed record, keeps the Route (route_on,
   // route_gen) and the gid numbering (next_gid); the successor stages the live Route afresh as gid 3
   run restart_owner_ends_connections_and_restages = init

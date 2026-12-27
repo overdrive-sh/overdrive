@@ -1,4 +1,4 @@
-//! Compile-fail fixture `module_missing`: `owner` is not a module declared in the owner file the trace file imports it from (M2).
+//! Compile-fail fixture `module_missing`: `owner` names no module of the imported owner file (M2).
 //!
 //! One cause only; every other part of the binding is valid.
 #![allow(dead_code)]

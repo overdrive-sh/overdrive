@@ -1,4 +1,4 @@
-// Trace validation (dst-seed-exploration, ADR-0422): the instance the generated chunks import. It adds no invariant and
+// Trace validation: the instance the generated chunks import. It adds no invariant and
 // no check beyond typecheck. A Quint import is not transitive, so the instance is imported here (not exported) and every spec
 // action a recorded effect maps to is wrapped as `t_<Name>`; the generated run calls only the wrappers, `start_trace` and
 // `app_projects`. The bounds MAXR, MAXG and MAXC stay in gateway_application.

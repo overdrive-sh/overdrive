@@ -147,18 +147,31 @@ struct Source {
     trace: Module,
 }
 
-/// The repository root: the nearest ancestor of this macro crate's own manifest directory that
-/// holds `specs/quint`. The compiling crate's manifest directory is not used: under trybuild with
-/// `CARGO_TARGET_DIR` outside the checkout it has no such ancestor.
+/// The repository root: the nearest ancestor of the invoking source file that holds
+/// `specs/quint`. The compiling crate's manifest directory is not used: under trybuild with
+/// `CARGO_TARGET_DIR` outside the checkout it has no such ancestor, while the source file is
+/// always inside the checkout it was written in.
 fn repository_root() -> Result<PathBuf, String> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let local = proc_macro::Span::call_site().local_file().ok_or_else(|| {
+        "the derive's invoking source file has no path on disk, so `file` cannot be resolved"
+            .to_owned()
+    })?;
+    // rustc reports the path relative to its working directory; the generated `include_bytes!`
+    // paths and the walk up from the file need it absolute.
+    let source = std::path::absolute(&local).map_err(|error| {
+        format!("the invoking source file `{}` has no absolute path: {error}", local.display())
+    })?;
+    source
         .ancestors()
+        .skip(1)
         .find(|dir| dir.join("specs/quint").is_dir())
         .map(Path::to_path_buf)
         .ok_or_else(|| {
-            "no `specs/quint` directory above the derive's own manifest directory, so `file` \
-             cannot be resolved"
-                .to_owned()
+            format!(
+                "no `specs/quint` directory above the invoking source file `{}`, so `file` \
+                 cannot be resolved",
+                source.display()
+            )
         })
 }
 

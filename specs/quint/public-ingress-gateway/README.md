@@ -136,7 +136,7 @@ The `idle` stutter exists only in the exhaustive mains (`identity_ok`, `app_ok`,
 `gateway_application.qnt`, `stage` and `retire` remain explicit steps; they are owner-autonomous (the owner performs
 them itself and the driver yields until idle and asserts the postcondition via `application_status()`).
 
-## Owner restart and the trace modules (dst-seed-exploration)
+## Owner restart and the trace modules
 
 `restart_owner` is one environment event of the gateway: the old owner's `GatewayHandle::shutdown` plus the
 successor's composition. Guard `noPendingRetire`; effect: `staged`, `current`, `draining` and `inflight` empty, every lease

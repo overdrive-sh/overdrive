@@ -49,7 +49,7 @@ All on `vol_conf` (the `#[quint_test]` pins). The single scenario-to-run table i
 
 ## Trace module `vol_trace`
 
-`vol_trace` (in `vol_trace.qnt`, beside the spec; one module, one `import node_volume(...).* from "./node_volume"`, no `step`) is the instance the generated trace chunks import (dst-seed-exploration, ADR-0422): `vol_conf`'s
+`vol_trace` (in `vol_trace.qnt`, beside the spec; one module, one `import node_volume(...).* from "./node_volume"`, no `step`) is the instance the generated trace chunks import: `vol_conf`'s
 parameters with `BOOTBOUND = true`, `NA = TRACE_NA = 6`, `FB = TRACE_FB = 6`, a `t_<Name>` wrapper per mapped action,
 `start_trace` and `vol_projects(active, held)`. It adds no check: `cargo xtask quint typecheck` covers it, and no model check imports it, so editing it re-keys no check.
 

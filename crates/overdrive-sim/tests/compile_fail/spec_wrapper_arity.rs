@@ -1,7 +1,7 @@
 //! Compile-fail fixture `wrapper_arity`: `t_Pair` declares one parameter where `Pair` declares two (M14).
 //!
-//! One cause only; every other part of the binding is valid against the real
-//! volume spec.
+//! One cause only; every other part of the binding is valid against the
+//! fixture-only spec files.
 #![allow(dead_code)]
 //!
 //! Bound to the fixture-only `qnt/wrapper_fixture.qnt` (a trace file importing `qnt/wrapper_owner.qnt`): the real specs'

@@ -122,15 +122,39 @@ impl ActionDerivation<Scripted> for Counting {
     }
 }
 
+/// An effect type with a `derived` variant whose derivation delegates to `Stateless`.
+#[derive(Default)]
+struct ViaStateless;
+
+#[derive(Clone, Debug, PartialEq, SpecEffect)]
+#[spec(
+    file = "specs/quint/node-local-volume/vol_trace.qnt",
+    owner = "node_volume",
+    trace = "vol_trace",
+    start = "start_trace",
+    projection = "vol_projects",
+    state = Claim,
+    derivation = ViaStateless
+)]
+enum Mixed {
+    #[spec(action = "Declare")]
+    Declared,
+    #[spec(derived)]
+    Owned,
+}
+
+impl ActionDerivation<Mixed> for ViaStateless {
+    const PROJECTION_ARITY: usize = <Stateless as ActionDerivation<Mixed>>::PROJECTION_ARITY;
+
+    fn step(&mut self, effects: &[Mixed], state: &Claim) -> Result<DerivedStep, NotValidated> {
+        Stateless.step(effects, state)
+    }
+}
+
 /// Asserts a binding's `file` is the trace file `<stem>.qnt` under the spec directory `directory`
 /// and exists in the repository: the path is walked as components so no spec-path literal
 /// appears. Shared by the vocabularies' binding tests, which cannot each carry a copy.
-pub fn assert_binding_names_trace_file(
-    file: &str,
-    directory: &str,
-    stem: &str,
-    context: &str,
-) {
+pub fn assert_binding_names_trace_file(file: &str, directory: &str, stem: &str, context: &str) {
     let path = std::path::Path::new(file);
     assert_eq!(
         path.file_stem(),
@@ -328,6 +352,19 @@ fn stateless_maps_the_effects_calls_in_order_and_expects_the_state_args() {
         DerivedStep { actions: vec![], expect: Some(vec![Arg::Bool(false), Arg::Bool(false)]) },
         "a step with no effect still expects its state"
     );
+}
+
+#[test]
+fn stateless_is_not_validated_for_an_effect_whose_calls_is_none() {
+    let positive =
+        SpecRun::derive(vec![SpecStep { effects: vec![Mixed::Declared], state: Claim::Free }]);
+    assert!(positive.is_ok(), "{positive:?}");
+
+    let derived = SpecRun::derive(vec![SpecStep {
+        effects: vec![Mixed::Declared, Mixed::Owned],
+        state: Claim::Free,
+    }]);
+    assert!(matches!(derived, Err(NotValidated(_))), "{derived:?}");
 }
 
 #[test]

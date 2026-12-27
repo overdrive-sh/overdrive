@@ -1,7 +1,7 @@
 //! Compile-fail fixture `wrapper_body_multiline`: `t_Solo` is the call of `Solo` but its body spans lines (M14).
 //!
-//! One cause only; every other part of the binding is valid against the real
-//! volume spec.
+//! One cause only; every other part of the binding is valid against the
+//! fixture-only spec files.
 #![allow(dead_code)]
 //!
 //! Bound to the fixture-only `qnt/wrapper_multiline_fixture.qnt`: the real specs'

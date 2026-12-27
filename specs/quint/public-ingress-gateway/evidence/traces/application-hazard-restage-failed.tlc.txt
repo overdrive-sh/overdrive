@@ -6,18 +6,14 @@ State 2: <app_bugRestageFailed_gateway_application_route_declare line 155, col 3
 /\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 0, staged |-> {}, current |-> {}, draining |-> {}, inflight |-> {}, next_gid |-> 1, leases |-> <<0, 0, 0, 0>>]
 /\ app_bugRestageFailed_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 3: <app_bugRestageFailed_gateway_application_route_declare line 155, col 3 to line 168, col 50 of module app_bugRestageFailed>
-/\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 2, failed_rg |-> 0, staged |-> {}, current |-> {}, draining |-> {}, inflight |-> {}, next_gid |-> 1, leases |-> <<0, 0, 0, 0>>]
+State 3: <app_bugRestageFailed_gateway_application_stage line 438, col 3 to line 453, col 42 of module app_bugRestageFailed>
+/\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 0, staged |-> {[gid |-> 1, rg |-> 1]}, current |-> {}, draining |-> {}, inflight |-> {1}, next_gid |-> 2, leases |-> <<0, 0, 0, 0>>]
 /\ app_bugRestageFailed_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 4: <app_bugRestageFailed_gateway_application_stage line 438, col 3 to line 453, col 42 of module app_bugRestageFailed>
-/\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 2, failed_rg |-> 0, staged |-> {[gid |-> 1, rg |-> 2]}, current |-> {}, draining |-> {}, inflight |-> {1}, next_gid |-> 2, leases |-> <<0, 0, 0, 0>>]
+State 4: <app_bugRestageFailed_gateway_application_probe_result line 252, col 3 to line 299, col 63 of module app_bugRestageFailed>
+/\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 1, staged |-> {}, current |-> {}, draining |-> {}, inflight |-> {}, next_gid |-> 2, leases |-> <<0, 0, 0, 0>>]
 /\ app_bugRestageFailed_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
 
-State 5: <app_bugRestageFailed_gateway_application_probe_result line 252, col 3 to line 299, col 63 of module app_bugRestageFailed>
-/\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 2, failed_rg |-> 2, staged |-> {}, current |-> {}, draining |-> {}, inflight |-> {}, next_gid |-> 2, leases |-> <<0, 0, 0, 0>>]
-/\ app_bugRestageFailed_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]
-
-State 6: <app_bugRestageFailed_gateway_application_stage line 438, col 3 to line 453, col 42 of module app_bugRestageFailed>
-/\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 2, failed_rg |-> 2, staged |-> {[gid |-> 2, rg |-> 2]}, current |-> {}, draining |-> {}, inflight |-> {2}, next_gid |-> 3, leases |-> <<0, 0, 0, 0>>]
+State 5: <app_bugRestageFailed_gateway_application_stage line 438, col 3 to line 453, col 42 of module app_bugRestageFailed>
+/\ app_bugRestageFailed_gateway_application_st = [route_on |-> TRUE, route_gen |-> 1, failed_rg |-> 1, staged |-> {[gid |-> 2, rg |-> 1]}, current |-> {}, draining |-> {}, inflight |-> {2}, next_gid |-> 3, leases |-> <<0, 0, 0, 0>>]
 /\ app_bugRestageFailed_gateway_application_conf_step = [init |-> [tag |-> "UNIT"]]

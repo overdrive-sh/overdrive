@@ -229,9 +229,8 @@ pub trait ActionDerivation<E: SpecEffect>: Default {
 /// The derivation of an effect vocabulary whose every variant declares its calls.
 ///
 /// The step's actions are the [`SpecEffect::calls`] of its effects in order, and `expect` is the
-/// state's [`SpecState::args`]. An effect whose `calls()` is `None` (a `derived` variant) cannot
-/// reach it: the derive refuses a `derived` variant under this derivation, so that state is
-/// unreachable by construction.
+/// state's [`SpecState::args`]. An effect whose `calls()` is `None` (a `derived` variant) is not
+/// validated: the vocabulary needs a derivation that owns that variant.
 #[derive(Default)]
 pub struct Stateless;
 
@@ -244,9 +243,9 @@ where
     fn step(&mut self, effects: &[E], state: &E::State) -> Result<DerivedStep, NotValidated> {
         let mut actions = Vec::new();
         for effect in effects {
-            let calls = effect.calls().unwrap_or_else(|| {
-                unreachable!("the derive refuses a `derived` variant under `Stateless`: {effect:?}")
-            });
+            let calls = effect.calls().ok_or(NotValidated(
+                "an effect with no declared calls reached `Stateless`, which derives only declared calls",
+            ))?;
             actions.extend(calls);
         }
         Ok(DerivedStep { actions, expect: Some(state.args()) })

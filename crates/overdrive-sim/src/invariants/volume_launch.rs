@@ -68,8 +68,8 @@ use overdrive_core::guest_transport::{
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::testing::volume::volume_size_gib;
 use overdrive_core::traits::driver::{
-    AllocationSpec, Driver as _, DriverError, DriverPayload, DriverStartClass, DriverType,
-    Resources, VmPayload, VmStartFailure, VolumePayload,
+    AllocationSpec, Driver as _, DriverError, DriverPayload, DriverStartClass, Resources,
+    VmPayload, VmStartFailure, VolumePayload,
 };
 use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_core::traits::vmm::{
@@ -1023,7 +1023,7 @@ impl EffectLog {
             Outcome::VolumeUnavailable => StartOutcome::VolumeUnavailable,
             Outcome::CommandFailed => StartOutcome::CommandFailed,
             Outcome::BootDeadlineExceeded => StartOutcome::BootDeadlineExceeded,
-            // The refusal is already recorded as `VmmCreateRefused` at the `Vmm` double, which is
+            // The failure is already recorded as `VmmCreateRefused` at the `Vmm` double, which is
             // the spec's `VmmSpawnFail` and ends the launch: the return carries no outcome of its
             // own.
             Outcome::CreateFailed => return,
@@ -1134,6 +1134,13 @@ struct RecordingVmm {
     log: SharedLog,
 }
 
+impl RecordingVmm {
+    /// Whether the double failed the create of launch `alloc` by injection.
+    fn create_failed(&self, alloc: u32) -> bool {
+        self.events.lock().contains(&Seen::Failed { alloc })
+    }
+}
+
 const fn alloc_ordinal(cid: GuestCid) -> u32 {
     cid.get().saturating_sub(GUEST_CID_BASE + 2)
 }
@@ -1219,7 +1226,7 @@ enum Outcome {
     CommandFailed,
     /// The guest sent no READY within the boot deadline.
     BootDeadlineExceeded,
-    /// The VMM refused the create (a failure of its own, not a held claim).
+    /// The `Vmm` double failed the create by injection (a failure of its own, not a held claim).
     CreateFailed,
     Other,
 }
@@ -1237,6 +1244,8 @@ impl Outcome {
         }
     }
 
+    /// The outcome of a start that was not an injected create failure; that one is observed at the
+    /// `Vmm` double ([`RecordingVmm::create_failed`]), not read from the error's class.
     const fn of(result: &Result<(), DriverError>) -> Self {
         match result {
             Ok(()) => Self::Ok,
@@ -1249,9 +1258,6 @@ impl Outcome {
                 DriverStartClass::Vm(VmStartFailure::BootDeadlineExceeded { .. }) => {
                     Self::BootDeadlineExceeded
                 }
-                // `VmmError::Create` (the VMM refused the create) reaches the caller as the
-                // driver's unclassified start failure.
-                DriverStartClass::Unclassified { driver: DriverType::Vm } => Self::CreateFailed,
                 _ => Self::Other,
             },
             Err(_) => Self::Other,
@@ -1263,7 +1269,7 @@ impl Outcome {
 struct Launch {
     index: u32,
     token: LaunchToken,
-    start: Option<tokio::task::JoinHandle<Result<(), DriverError>>>,
+    start: Option<tokio::task::JoinHandle<Outcome>>,
     outcome: Option<Outcome>,
     /// Restarts that led to this launch: 0 for a row's launch.
     attempt: u32,
@@ -1302,15 +1308,14 @@ pub(crate) struct VolumeWorld<R> {
     /// How many of the recorder's events and of the pool's created volumes the trace holds.
     reported_events: usize,
     reported_volumes: usize,
-    /// The launches whose VMM refused the create for a reason of its own, from the events the
-    /// trace holds.
     /// What the world observed at the last read; the creates it holds grow with the recorder's.
     seen: Observed,
     /// A killed VMM's claim lingers undrained.
     dead_claim: bool,
     /// The successor of the no-drain plan began while a dead holder's claim was undrained.
     successor_met_dead_claim: bool,
-    /// Starts that returned a failure other than a create the VMM refused.
+    /// Starts that returned a failure other than a create the VMM double failed by injection: a
+    /// held-claim refusal is charged here.
     failures: usize,
     /// The launch ordinals of the successor in the no-drain plan: the successor and the restarts
     /// the owner made of it, in order.
@@ -1554,6 +1559,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
         let driver = self.driver.clone();
         let lane = Arc::clone(&self.lane);
         let log = Arc::clone(&self.log);
+        let recorder = Arc::clone(&self.recorder);
         let start = tokio::spawn(async move {
             let _lane = lane.lock_owned().await;
             log.lock().current = alloc;
@@ -1561,8 +1567,13 @@ impl<R: VolumeRows> VolumeWorld<R> {
                 .start(&spec, &crate::adapters::SimLaunchSupersession::new())
                 .await
                 .map(|_| ());
-            log.lock().returned(alloc, Outcome::of(&result));
-            result
+            let outcome = if recorder.create_failed(index) {
+                Outcome::CreateFailed
+            } else {
+                Outcome::of(&result)
+            };
+            log.lock().returned(alloc, outcome);
+            outcome
         });
         self.pending.push(Launch { index, token, start: Some(start), outcome: None, attempt });
         if self.kind == Kind::NoDrain {
@@ -1754,7 +1765,7 @@ impl<R: VolumeRows> VolumeWorld<R> {
                 continue;
             }
             let Some(start) = launch.start.take() else { continue };
-            let outcome = start.await.map_or(Outcome::Other, |result| Outcome::of(&result));
+            let outcome = start.await.unwrap_or(Outcome::Other);
             launch.outcome = Some(outcome);
             self.ran += 1;
             if outcome == Outcome::CreateFailed && launch.attempt < RESTART_BACKOFF_CEILING {
@@ -1764,8 +1775,8 @@ impl<R: VolumeRows> VolumeWorld<R> {
                     attempt: launch.attempt + 1,
                 });
             }
-            // A create failure is a start failure of its own cause; the oracle counts the ones
-            // charged to the claim or to the pool.
+            // An injected create failure is a start failure of its own cause; the oracle counts
+            // every other failure, a held-claim refusal included.
             if !matches!(outcome, Outcome::Ok | Outcome::CreateFailed) {
                 self.failures += 1;
             }

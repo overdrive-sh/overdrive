@@ -5,10 +5,10 @@ Written by `cargo xtask quint check --subsystem public-ingress-gateway --record`
 | | |
 |---|---|
 | Result | 40 of 40 check(s) matched `expect` |
-| Run | `4075097-1798381223.536`, 2026-12-27T14:20:23.536272896Z → 2026-12-27T14:20:33.375965952Z |
+| Run | `258038-1798395804.881`, 2026-12-27T18:23:24.881352704Z → 2026-12-27T18:23:34.836317184Z |
 | Jobs | 64 |
 | Carried over | 31 check(s) were not re-run by this run: their inputs are unchanged since the run named in their `run_id` in summary.json |
-| Git | `8618a58d569787fd27bed0889b72840bda280ad4` (dirty worktree) |
+| Git | `763f37cf30ff8fc892c35cdeef9483abb2a20ecc` (dirty worktree) |
 | Quint | 0.32.0 |
 | Apalache | 0.56.1 \| build: 70cdaf4 |
 | Java | openjdk version "21.0.12.1" 2026-08-18 LTS |
@@ -23,14 +23,14 @@ Written by `cargo xtask quint check --subsystem public-ingress-gateway --record`
 | identity-run-audit-failure-no-hold | gateway_identity.qnt | identity_conf | run `audit_failure_no_hold` | evaluator | run | holds | holds | PASS | 1 | 1.3 | 0.0 | 1.3 |  |
 | identity-run-restart-reissue | gateway_identity.qnt | identity_conf | run `restart_reissue` | evaluator | run | holds | holds | PASS | 1 | 1.5 | 0.0 | 1.5 |  |
 | identity-hazard-no-epoch-check | hazard/gateway_identity_hazards.qnt | identity_bugNoEpochCheck | invariant `StaleEpochNeverHolds` | tlc | exhaustive | violation | violation | PASS | 1 | 6.6 | 0.0 | 6.6 | [traces/identity-hazard-no-epoch-check.txt](traces/identity-hazard-no-epoch-check.txt) [traces/identity-hazard-no-epoch-check.tlc.txt](traces/identity-hazard-no-epoch-check.tlc.txt) |
-| application-safety-tlc | gateway_application.qnt | app_ok | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 8.6 | 0.0 | 8.6 |  |
-| application-run-replace-valid | gateway_application.qnt | app_conf | run `replace_valid` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
-| application-run-route-withdraw-drain | gateway_application.qnt | app_conf | run `route_withdraw_drain` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
-| application-run-late-probe-after-supersession | gateway_application.qnt | app_conf | run `late_probe_after_supersession` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
-| application-run-failed-candidate-not-restaged | gateway_application.qnt | app_conf | run `failed_candidate_not_restaged` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
-| application-run-restart-owner-ends-connections-and-restages | gateway_application.qnt | app_conf | run `restart_owner_ends_connections_and_restages` | evaluator | run | holds | holds | PASS | 1 | 1.8 | 0.0 | 1.8 |  |
-| application-hazard-retire-while-leased | hazard/gateway_application_hazards.qnt | app_bugRetireWhileLeased | invariant `DrainRetainsUntilLeasesZero` | tlc | exhaustive | violation | violation | PASS | 1 | 8.8 | 0.0 | 8.8 | [traces/application-hazard-retire-while-leased.txt](traces/application-hazard-retire-while-leased.txt) [traces/application-hazard-retire-while-leased.tlc.txt](traces/application-hazard-retire-while-leased.tlc.txt) |
-| application-hazard-restage-failed | hazard/gateway_application_hazards.qnt | app_bugRestageFailed | invariant `FailedCandidateNotRestaged` | tlc | exhaustive | violation | violation | PASS | 1 | 9.1 | 0.0 | 9.1 | [traces/application-hazard-restage-failed.txt](traces/application-hazard-restage-failed.txt) [traces/application-hazard-restage-failed.tlc.txt](traces/application-hazard-restage-failed.tlc.txt) |
+| application-safety-tlc | gateway_application.qnt | app_ok | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 9.1 | 0.0 | 9.1 |  |
+| application-run-replace-valid | gateway_application.qnt | app_conf | run `replace_valid` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
+| application-run-route-withdraw-drain | gateway_application.qnt | app_conf | run `route_withdraw_drain` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
+| application-run-late-probe-after-supersession | gateway_application.qnt | app_conf | run `late_probe_after_supersession` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
+| application-run-failed-candidate-not-restaged | gateway_application.qnt | app_conf | run `failed_candidate_not_restaged` | evaluator | run | holds | holds | PASS | 1 | 2.3 | 0.0 | 2.3 |  |
+| application-run-restart-owner-ends-connections-and-restages | gateway_application.qnt | app_conf | run `restart_owner_ends_connections_and_restages` | evaluator | run | holds | holds | PASS | 1 | 2.1 | 0.0 | 2.1 |  |
+| application-hazard-retire-while-leased | hazard/gateway_application_hazards.qnt | app_bugRetireWhileLeased | invariant `DrainRetainsUntilLeasesZero` | tlc | exhaustive | violation | violation | PASS | 1 | 9.4 | 0.0 | 9.4 | [traces/application-hazard-retire-while-leased.txt](traces/application-hazard-retire-while-leased.txt) [traces/application-hazard-retire-while-leased.tlc.txt](traces/application-hazard-retire-while-leased.tlc.txt) |
+| application-hazard-restage-failed | hazard/gateway_application_hazards.qnt | app_bugRestageFailed | invariant `FailedCandidateNotRestaged` | tlc | exhaustive | violation | violation | PASS | 1 | 9.4 | 0.0 | 9.4 | [traces/application-hazard-restage-failed.txt](traces/application-hazard-restage-failed.txt) [traces/application-hazard-restage-failed.tlc.txt](traces/application-hazard-restage-failed.tlc.txt) |
 | application-hazard-restart-keeps-leases | hazard/gateway_application_hazards.qnt | app_bugRestartKeepsLeases | invariant `DrainRetainsUntilLeasesZero` | tlc | exhaustive | violation | violation | PASS | 1 | 9.4 | 0.0 | 9.4 | [traces/application-hazard-restart-keeps-leases.txt](traces/application-hazard-restart-keeps-leases.txt) [traces/application-hazard-restart-keeps-leases.tlc.txt](traces/application-hazard-restart-keeps-leases.tlc.txt) |
 | receipt-safety-tlc | selection_receipt.qnt | receipt_ok | invariant `Safety` | tlc | exhaustive | holds | holds | PASS | 1 | 328.1 | 0.0 | 328.1 |  |
 | receipt-run-commit-then-select | selection_receipt.qnt | receipt_conf | run `commit_then_select` | evaluator | run | holds | holds | PASS | 1 | 4.2 | 0.0 | 4.2 |  |
@@ -59,9 +59,9 @@ Written by `cargo xtask quint check --subsystem public-ingress-gateway --record`
 
 ## Inputs (sha256)
 
-- `app_trace.qnt` `c622932841478cebb7faeeb5556a89433c17396b7a8305d042ad9e0610143d4b`
-- `checks.toml` `00dc832199163b37bc24e5345bc2e4d34e6d10b2af9bd6b5a906ea2d136a2621`
-- `gateway_application.qnt` `69848c6e2ad446f36ef7f405a001396d211b5cfcbb29e1a2d10dba14ddea02fd`
+- `app_trace.qnt` `cae1a7c649aa8faaf89ce7dad1edcf00eab1d69f24c890883800d7b5b0b9ebff`
+- `checks.toml` `f96ae400414dc0e5ef77ddee11ad794769fddd58bb373af74bbf40bdd78c3c3a`
+- `gateway_application.qnt` `57bc6549557db1b07d04ab41f89bb44428904f8eab4d1302f2be2ee2107d7637`
 - `gateway_identity.qnt` `72d5628c65cfe3ed0cd9a15f40e63e99fbf31b2fa842962aa10a80986e1138d7`
 - `hazard/gateway_application_hazards.qnt` `d238234ca95ba66021bbad7382388436fef27250486fee98321a7dcabfced8a2`
 - `hazard/gateway_identity_hazards.qnt` `8f20fea9bd951d560500a55396dbebbaa261511c7a1381866d3876510200a253`
