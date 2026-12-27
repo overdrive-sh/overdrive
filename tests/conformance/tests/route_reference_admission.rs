@@ -333,9 +333,10 @@ async fn after_the_delete_completes_and_the_id_is_deployed_again_a_route_naming_
     node.tick_until_deleted("api").await;
 
     let refused = node.submit_route(ROUTE_ID, "api", 8080).await;
-    assert_eq!(
-        refused.status, 409,
-        "a Route naming a Deleted id must be refused until the id is deployed again: {}",
+    assert!(
+        refused.is_refusal(409, "route_target_refused"),
+        "a Route naming a Deleted id must be refused until the id is deployed again, with 409 route_target_refused: {} {}",
+        refused.status,
         refused.raw
     );
 

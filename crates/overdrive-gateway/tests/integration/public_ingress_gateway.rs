@@ -978,9 +978,8 @@ fn route_id(raw: &str) -> RouteId {
     RouteId::new(raw).expect("Route ID")
 }
 
-/// Persist the `api` Service through the real IntentStore and return the VIP
-/// view that assigns it `vip`.
-async fn persist_api_service(intent: &LocalIntentStore, vip: Ipv4Addr) -> Arc<SimServiceVipView> {
+/// The `api` Service every Route in these worlds names (8080/tcp).
+fn api_service_intent() -> WorkloadIntent {
     let service = Service::from_submit(ServiceSpecInput {
         id: "api".to_owned(),
         replicas: 1,
@@ -1002,7 +1001,13 @@ async fn persist_api_service(intent: &LocalIntentStore, vip: Ipv4Addr) -> Arc<Si
         liveness_probes: Vec::new(),
     })
     .expect("valid api Service input");
-    let service_intent = WorkloadIntent::Service(service);
+    WorkloadIntent::Service(service)
+}
+
+/// Persist the `api` Service through the real IntentStore and return the VIP
+/// view that assigns it `vip`.
+async fn persist_api_service(intent: &LocalIntentStore, vip: Ipv4Addr) -> Arc<SimServiceVipView> {
+    let service_intent = api_service_intent();
     let digest = service_intent.spec_digest().expect("api Service digest");
     declare_workload(intent, &service_intent).await;
     Arc::new(SimServiceVipView::new(BTreeMap::<ContentHash, ServiceVip>::from([(
@@ -1052,6 +1057,9 @@ async fn unbound(
     let vip_view = if plan.with_service {
         persist_api_service(intent, plan.slot.vip(plan.ordinal)).await
     } else {
+        // A Route names the Declared Service `api`; the empty VIP view still
+        // assigns it no VIP.
+        declare_workload(intent.as_ref(), &api_service_intent()).await;
         Arc::new(SimServiceVipView::new(BTreeMap::new()))
     };
     let intent_port: Arc<dyn IntentStore> = intent.clone();

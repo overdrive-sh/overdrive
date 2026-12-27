@@ -31,7 +31,7 @@ Confirms: the existing server contract (`Withdrawn`, `Unchanged`, 409 mismatch) 
 None (R-53 exists). Pre-req: gateway-enabled node.
 
 ## Estimate
-About 1 day: one CLI command, rendering, tests through the CLI handlers (no subprocess), three docs pages.
+About 1 day: one CLI command, rendering, tests of the verb against a scripted control plane in `overdrive-cli` (no subprocess, CLI's own surface only), the end-to-end journey through the public API in `tests/conformance`, three docs pages.
 
 ## Demonstrable in one session
 `serve` with gateway flags, `deploy route.toml`, `curl` the hostname (answers), `overdrive route withdraw public-api`, `curl` again (404).

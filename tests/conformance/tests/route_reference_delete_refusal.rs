@@ -113,9 +113,10 @@ async fn after_the_route_is_withdrawn_the_same_delete_is_accepted() {
     assert!(node.submit_route(ROUTE_ID, "api", 8080).await.ok(), "harness precondition");
 
     let refused = node.delete("api", false).await;
-    assert_eq!(
-        refused.status, 409,
-        "the delete must be refused while the Route is declared: {}",
+    assert!(
+        refused.is_refusal(409, "workload_named_by_route"),
+        "the delete must be refused while the Route is declared, with 409 workload_named_by_route: {} {}",
+        refused.status,
         refused.raw
     );
 
@@ -301,6 +302,11 @@ async fn stop_and_restart_of_a_routed_service_are_unaffected() {
         restarted.status,
         restarted.raw
     );
+    node.tick_until("the restarted routed Service runs again", || async {
+        node.running_count("api").await == 1
+    })
+    .await;
+    assert_eq!(node.running_count("api").await, 1, "the restarted allocation runs again");
     assert_eq!(
         node.route_set_bytes().await,
         route_set_before,

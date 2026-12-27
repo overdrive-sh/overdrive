@@ -16,6 +16,7 @@
 use std::path::PathBuf;
 
 use overdrive_core::public_ingress::RouteWithdrawOutcome;
+use url::Url;
 
 use crate::http_client::CliError;
 
@@ -36,7 +37,7 @@ pub struct WithdrawRouteOutput {
     /// `Withdrawn`, or `Unchanged` when no Route was declared.
     pub outcome: RouteWithdrawOutcome,
     /// The endpoint the request was issued to.
-    pub endpoint: String,
+    pub endpoint: Url,
 }
 
 /// Withdraw the public Route `args.id` via `DELETE /v1/routes/{id}`.

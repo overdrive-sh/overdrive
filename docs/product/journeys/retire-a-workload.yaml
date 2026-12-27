@@ -61,7 +61,7 @@ steps:
       - "already Deleting: a repeat delete is accepted and reports the same in-progress state"
       - "a workload with a volume and no `--volumes`: refused, the error says to pass `--volumes`, nothing changed (#396 lifts this)"
       - "`--volumes` on a workload without a volume: no-op"
-      - "a Route names the workload: refused (409), nothing changed; the error names each Route and says to withdraw it first (step 6)"
+      - "a Route names the workload: refused (409), nothing changed; the error names the Route and says to withdraw it first (step 6)"
     shared_artifacts:
       - "deleting state (from the control plane; shown by describe and by the verb's own output)"
 
@@ -107,10 +107,11 @@ steps:
     job: J-OPS-009
     command: "curl https://pay.example.test/"
     summary: >
-      Note (2026-12-27): once step 6 ships, an operator delete can no longer leave
-      a Route dangling; this step then covers only a Route that was left declared
-      before the refusal existed. The gateway's fail-closed behaviour is unchanged.
-      Ana deleted `pay-api`; its Route `pay.example.test` stays declared (step 2).
+      Note (2026-12-27): an operator delete no longer leaves a Route dangling
+      (step 6); this step covers only a Route that was left declared before the
+      refusal existed. The gateway's fail-closed behaviour is unchanged.
+      Ana deleted `pay-api` (before the refusal existed); its Route
+      `pay.example.test` stayed declared.
       Another Service, `docs-site`, was deployed and was handed `pay-api`'s freed
       VIP on the same port. The request for `pay.example.test` is refused, the
       gateway never serves `docs-site`'s content under that hostname, and
@@ -134,14 +135,16 @@ steps:
   # Added by refuse-delete-of-a-routed-service DISCUSS (2026-12-27), GH #427 and
   # the Route-withdrawal half of GH #355.
   # Authoritative detail: docs/feature/refuse-delete-of-a-routed-service/feature-delta.md.
-  # Happens between step 1 and step 2 in time; numbered 6 to keep earlier ids stable.
+  # Ordering in time: step 1 (describe), then the refused delete of step 2, then
+  # this step 6 (withdraw the Route), then the accepted delete of step 2 again,
+  # then steps 3 and 4. Numbered 6 to keep earlier ids stable.
   - id: 6
     name: "Withdraw the public Route, then delete"
     job: J-OPS-009
-    command: "overdrive route withdraw pay-public"
+    command: "overdrive route withdraw public-api"
     summary: >
       Ana runs `overdrive workload delete pay-api` and is refused: Route
-      `pay-public` names it. She withdraws the Route with the CLI (verb shape
+      `public-api` names it. She withdraws the Route with the CLI (verb shape
       is feature-delta OQ-1), then repeats the delete, which proceeds. There is no
       flag that skips the refusal (feature-delta D6). Declaring a Route is refused
       unless it names a Declared Service that exposes the listener, so the order

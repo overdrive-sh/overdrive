@@ -13,16 +13,20 @@ use overdrive_cli::commands::route::WithdrawRouteOutput;
 use overdrive_cli::render::route_withdrawn;
 use overdrive_core::public_ingress::RouteWithdrawOutcome;
 use overdrive_testing::placement;
+use url::Url;
 
 placement!(host_pure);
 
+/// The endpoint as the trust triple names it; `Url` renders it with the
+/// trailing slash, as every sibling output does.
 const ENDPOINT: &str = "https://127.0.0.1:7001";
+const RENDERED_ENDPOINT: &str = "https://127.0.0.1:7001/";
 
 fn output(outcome: RouteWithdrawOutcome) -> WithdrawRouteOutput {
     WithdrawRouteOutput {
         route_id: "public-api".to_owned(),
         outcome,
-        endpoint: ENDPOINT.to_owned(),
+        endpoint: Url::parse(ENDPOINT).expect("a valid endpoint"),
     }
 }
 
@@ -48,7 +52,7 @@ fn route_withdraw_parses_the_id_as_typed_without_validating_it() {
 fn a_withdrawn_route_renders_the_withdrawn_line_then_the_endpoint() {
     assert_eq!(
         route_withdrawn(&output(RouteWithdrawOutcome::Withdrawn)),
-        format!("Route 'public-api' withdrawn.\nEndpoint: {ENDPOINT}\n"),
+        format!("Route 'public-api' withdrawn.\nEndpoint: {RENDERED_ENDPOINT}\n"),
     );
 }
 
@@ -59,6 +63,6 @@ fn a_withdrawn_route_renders_the_withdrawn_line_then_the_endpoint() {
 fn an_already_withdrawn_route_renders_the_replay_line_then_the_endpoint() {
     assert_eq!(
         route_withdrawn(&output(RouteWithdrawOutcome::Unchanged)),
-        format!("Route 'public-api' was already withdrawn.\nEndpoint: {ENDPOINT}\n"),
+        format!("Route 'public-api' was already withdrawn.\nEndpoint: {RENDERED_ENDPOINT}\n"),
     );
 }

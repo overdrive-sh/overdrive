@@ -101,11 +101,11 @@ Who: platform engineers withdrawing a Route. Does what: do it with one `overdriv
 4. Concurrent: `overdrive deploy route.toml` (naming `pay-api`) races `overdrive workload delete pay-api`; exactly one wins, and the loser is refused with its own message (D2).
 
 #### Acceptance criteria (UAT)
-- [ ] AC2.1 A delete of a workload named by a Route is refused (409), names each Route id, nothing is written, and the workload stays `Declared` with its allocations running.
+- [ ] AC2.1 A delete of a workload named by a Route is refused (409), names the Route id (one Route until #352; see DESIGN Changed Assumptions), nothing is written, and the workload stays `Declared` with its allocations running.
 - [ ] AC2.2 After the Route is withdrawn, the same delete is accepted and runs as before.
 - [ ] AC2.3 A Route naming another workload does not affect the delete.
 - [ ] AC2.4 The refusal applies with and without `--detach` and with or without `--volumes` (ordering against the `volume_requires_flag` refusal per OQ-5). There is no flag or setting that lets the delete proceed while a Route names the workload (D6).
-- [ ] AC2.5 A delete and a Route declaration naming the same workload, issued concurrently, never both succeed: either the delete is refused or the Route is refused (D2). Seeded `overdrive-sim` invariant; seed printed.
+- [ ] AC2.5 A delete and a Route declaration naming the same workload, issued concurrently, never both succeed: either the delete is refused or the Route is refused (D2). Evidence: deterministic interleaving tests of both orders (superseded: see DESIGN Changed Assumptions).
 - [ ] AC2.6 The accepted delete output and response no longer carry `Routes still declared (not withdrawn)` or a `routes` list (OQ-3).
 - [ ] AC2.7 `describe`, a repeat delete of an already-`Deleting` workload and the delete of a workload with no Route are unchanged (OQ-6 for the repeat case).
 
@@ -122,7 +122,7 @@ Who: operators deleting Services. Does what: never leave a dangling Route throug
 
 #### Elevator Pitch
 - **Before:** `overdrive deploy route.toml` for a Deleting, Deleted, undeclared or non-Service target prints `Route 'public-api' declared.`
-- **After:** run `overdrive deploy route.toml` -> sees a refusal that names the workload and says why it cannot be named (text per OQ-2), exit non-zero; `GET /v1/gateway/status` shows no new Route.
+- **After:** run `overdrive deploy route.toml` -> sees a refusal that names the workload and says why it cannot be named (text per OQ-2), exit non-zero; the Route set is unchanged.
 - **Decision enabled:** Ana knows the hostname was not published and fixes the cause: deploys the Service first, waits for the delete to finish and redeploys it, or corrects the id.
 
 #### Domain examples
@@ -148,12 +148,12 @@ Who: operators deleting Services. Does what: never leave a dangling Route throug
 Eight ACs share one admission check and one refusal path, so they are parametrized over the target class at DISTILL; the scenario count is still within one guard.
 
 #### Outcome KPIs
-Who: operators declaring Routes. Does what: cannot publish a hostname for a target that is not a Declared Service. By how much: 0 Routes naming a non-Declared, non-Service target at any observation. Measured by: the seeded invariant of AC2.5 and the per-class acceptance tests. Baseline: unguarded (any id is accepted).
+Who: operators declaring Routes. Does what: cannot publish a hostname for a target that is not a Declared Service. By how much: 0 Routes naming a non-Declared, non-Service target at any observation. Measured by: the deterministic interleaving tests of AC2.5 and the per-class acceptance tests (superseded: see DESIGN Changed Assumptions). Baseline: unguarded (any id is accepted).
 
 ## Wave: DISCUSS / [REF] Definition of Done
 
-1. Every AC passes in tests that drive the production composition in-process (`run_server`, public API and CLI handlers, never the binary); the journey `delete -> refused -> route withdraw -> delete` runs through the CLI handlers.
-2. Seeded `overdrive-sim` invariant for D2 (delete versus Route declare); seed printed; real-composition conformance test for the two-owner contract (Route set owner and workload head owner) under `tests/conformance` or the owning crate (DESIGN decides).
+1. Every AC passes in tests that drive the production composition in-process (`run_server`, never the binary); the journey `delete -> refused -> route withdraw -> delete` runs through the server's public API in `tests/conformance`, and the `route withdraw` verb is tested against a scripted control plane in `overdrive-cli` (`testing.md` § "Classify external execution before writing it"; see DESIGN Changed Assumptions).
+2. Deterministic interleaving tests for D2 (delete versus Route declare, both orders and the incarnation case; superseded: see DESIGN Changed Assumptions); real-composition conformance test for the two-owner contract (Route set owner and workload head owner) under `tests/conformance` or the owning crate (DESIGN decides).
 3. Placement declaration on every new integration test; no `.feature` files.
 4. Docs updated at finalize: `how-to/delete-a-workload.mdx` (line 76 Routes line, Limits bullet at 172), `how-to/expose-a-service-publicly.mdx` (curl withdrawal, the recycled-VIP limitation text, and that the Service must be deployed before a Route names it), `reference/cli.mdx` (new verb, delete section line 253), plus a blog post, per `finalize.md`. Current-state prose only.
 5. `docs/feature/workload-deletion/feature-delta.md` and `gateway-upstream-identity-pinning/feature-delta.md` known-gap rows (`:602`, `:306`) updated at finalize; #427 closed, #355 commented (verb half delivered, status verb remains).
@@ -225,7 +225,7 @@ Recommendation: (a). Withdraw takes the id because the server takes the id and t
 **OQ-2 Exact error and output text.**
 Context: the CLI renders the server's `ErrorBody.message`.
 Problem: the operator needs to learn which Route and which command.
-Recommendation (DESIGN pins the wire shape; this is the operator-facing text): delete refusal `workload 'pay-api' is named by Route 'public-api'. Withdraw it first: overdrive route withdraw public-api` (several Routes: ids joined by `, ` and one withdraw line per id); Route-admission refusals, one per target class: `workload 'pay-api' is being deleted; a Route cannot name it`, `workload 'pay-apii' is not declared; deploy the Service before declaring a Route that names it`, `workload 'pay-api' was deleted; ...`, `workload 'nightly-report' is not a Service; a Route can name only a Service`, `Service 'pay-api' does not expose listener 9090`. Withdraw success `Route 'public-api' withdrawn.`, replay `Route 'public-api' was already withdrawn.`, each followed by `Endpoint: <endpoint>` as in `deploy`. Error code names left to DESIGN; clients branch on `error`, not the message.
+Recommendation (DESIGN pins the wire shape; this is the operator-facing text): delete refusal `workload 'pay-api' is named by Route 'public-api'. Withdraw it first: overdrive route withdraw public-api` (one Route id until #352; the several-ids form is not implemented, see DESIGN Changed Assumptions); Route-admission refusals, one per target class: `workload 'pay-api' is being deleted; a Route cannot name it`, `workload 'pay-apii' is not declared; deploy the Service before declaring a Route that names it`, `workload 'pay-api' was deleted; ...`, `workload 'nightly-report' is not a Service; a Route can name only a Service`, `Service 'pay-api' does not expose listener 9090`. Withdraw success `Route 'public-api' withdrawn.`, replay `Route 'public-api' was already withdrawn.`, each followed by `Endpoint: <endpoint>` as in `deploy`. Error code names left to DESIGN; clients branch on `error`, not the message.
 
 **OQ-3 Remove the `Routes still declared (not withdrawn)` output and `routes` response field.**
 Context: after D1 a delete can be accepted only with no naming Route, except Routes declared in the race the guard refuses, so the list is always empty.
@@ -253,8 +253,9 @@ Context: `withdraw_route` answers `gateway_disabled` on a node started without t
 Problem: premise not confirmed reachable (depends on whether the row persists across such a restart and whether the delete check should count it). Per `development.md` "Ground the premise", DESIGN must trace this and propose.
 Options: delete counts only Routes when the gateway is enabled; withdraw works on the stored row regardless; the remedy is restarting with the flags.
 Recommendation: DESIGN traces and proposes; if reachable, the remedy must be drivable through the CLI (restart `serve` with the flags is acceptable if stated in the error).
+Resolved by: user ruling 2026-12-27, recorded in DESIGN Open questions (the state is not production-reachable; no mechanism, no test obligation).
 
-All seven are OPEN for DESIGN to present to the user; none is ruled.
+All seven were OPEN for DESIGN to present to the user. Resolution map: OQ-1 DDD-5; OQ-2 DDD-4 and the pinned wire table (DESIGN Interface contracts); OQ-3 DDD-4; OQ-4 DDD-5 (server unchanged); OQ-5 DDD-1; OQ-6 DDD-1; OQ-7 the 2026-12-27 user ruling (DESIGN Open questions).
 
 ## Wave: DISCUSS / [REF] Wave decisions summary
 
@@ -389,7 +390,7 @@ Status choice: every refusal is 409 (the request is well-formed and conflicts wi
 ### CLI contract (DDD-5; OQ-1, OQ-2, OQ-4)
 
 - `Command::Route(RouteCommand)` with `RouteCommand::Withdraw { id: String }`, help text "Withdraw the public Route with this id." Takes the id as a string and does not pre-validate (R-53, AC1.5). `WorkloadCommand::Delete`'s doc comment drops "Routes naming the workload stay declared".
-- `overdrive_cli::commands::route::withdraw(WithdrawRouteArgs { id: String, config_path: PathBuf }) -> Result<WithdrawRouteOutput, CliError>`; `WithdrawRouteOutput { route_id: String, outcome: RouteWithdrawOutcome, endpoint: String }`, following `DeployArgs` / `DeployOutput`. One `ApiClient::withdraw_route` call; the trust handling and `CliError::HttpStatus` rendering are `deploy`'s. `route_id` is the server's canonical id.
+- `overdrive_cli::commands::route::withdraw(WithdrawRouteArgs { id: String, config_path: PathBuf }) -> Result<WithdrawRouteOutput, CliError>`; `WithdrawRouteOutput { route_id: String, outcome: RouteWithdrawOutcome, endpoint: Url }`, following `DeployArgs` / `DeployOutput`. `endpoint` is read from `ApiClient::base_url()`, like `DeployOutput`, `RouteDeployOutput` and `DeleteOutput`, so the rendered `Endpoint:` line matches theirs (including the trailing slash). One `ApiClient::withdraw_route` call; the trust handling and `CliError::HttpStatus` rendering are `deploy`'s. `route_id` is the server's canonical id.
 - `render::route_withdrawn(&WithdrawRouteOutput) -> String`: `Route '<id>' withdrawn.` for `Withdrawn`, `Route '<id>' was already withdrawn.` for `Unchanged`, each followed by `Endpoint: <endpoint>`. 409 and 400 bodies render through the existing `CliError::HttpStatus` path (the server message, non-zero exit).
 - Removed: `DeleteOutput.routes`, `render::delete_routes_line`, the `Routes still declared` line in `workload_delete_accepted` and `workload_delete_event`.
 - Unknown or already-withdrawn id (OQ-4): server unchanged. An empty slot answers 200 `Unchanged`; a different live id answers 409 `conflict` naming both ids. No 404 is added.
@@ -498,11 +499,15 @@ No design question is open. One item is owned by a later wave:
 
 No scope limitation is introduced; no issue is proposed.
 
+**OQ-7 closed (user ruling 2026-12-27).** A Route row stored while `serve` restarts without the `--gateway-*` flags is not production-reachable: the gateway flags are image-defined on the appliance and never withdrawn (CLAUDE.md § "Overdrive runs on its own appliance OS"; `development.md` § "Ground the premise"). The state carries no mechanism and no test obligation; the delete check reads the Route-set row regardless of gateway configuration (scenario 6).
+
 ## Wave: DESIGN / [REF] Changed Assumptions
 
 Supersedes (quoted above under DISCUSS Changed Assumptions): workload-deletion R3 (ADR-0424) and "Route admission is unchanged" in DD-9 (ADR-0425). `docs/product/architecture/brief.md` gains a short Application Architecture entry. The two superseded feature-delta rows stay as history until finalize updates them.
 
-DISCUSS text this design changes (the DISCUSS text above is not edited):
+DISCUSS text this design changes (the DISCUSS text above carries a pointer to each change):
+
+- DoD item 1, quoted: "the journey `delete -> refused -> route withdraw -> delete` runs through the CLI handlers". Changed: the journey runs through the server's public API in `tests/conformance`, and the `route withdraw` verb is tested against a scripted control plane in `overdrive-cli`, because `overdrive-cli` tests cover the CLI's own surface only (`testing.md` § "Classify external execution before writing it"). Slice 01's estimate follows.
 
 - AC2.5, quoted: "A delete and a Route declaration naming the same workload, issued concurrently, never both succeed: either the delete is refused or the Route is refused (D2). Seeded `overdrive-sim` invariant; seed printed." Changed: the behaviour is unchanged; the evidence is the deterministic interleaving tests of both orders, and the incarnation test, driven through the production composition (section "Race evidence for AC2.5"), not a seeded `overdrive-sim` scheduler. Reason: each side's outcome is decided by one `txn` whose `Require` the store evaluates serially, so a scheduler explores nothing the two enumerated orders do not. The same change applies to DoD item 2 ("Seeded `overdrive-sim` invariant for D2 ... seed printed") and to the US-RDR-3 KPI measurement ("the seeded invariant of AC2.5"), which becomes the interleaving tests and the per-class acceptance tests. The real-composition test of DoD item 2 stays.
 - AC2.1, quoted: "names each Route id". Changed: the Route set is a singleton until #352 lifts the one-Route-per-node limit, so the refusal names the one Route id, and the delete error carries one `RouteId`. The several-ids text of OQ-2 ("ids joined by `, ` and one withdraw line per id") is not implemented.
@@ -511,7 +516,7 @@ DISCUSS text this design changes (the DISCUSS text above is not edited):
 
 # DISTILL (Quinn, 2026-12-27)
 
-> Reconciliation passed: 0 contradictions across DISCUSS and DESIGN (no DEVOPS artifact; the default environment matrix does not apply, every test boots the in-process production composition). Rust project: no `.feature` files, no BDD step layer; Mandate-12 step-reuse is not applicable. Pending tests are `#[should_panic(expected = ...)]` bodies that run on every run (`testing.md` § "RED acceptance scaffolds and activation"). Per-test classification: `distill/red-classification.md`.
+> Reconciliation passed: no contradiction between DISCUSS and DESIGN stands unresolved. DESIGN changes three DISCUSS items (AC2.1 one Route id, AC2.5 and DoD item 2 interleaving tests instead of a seeded scheduler, DoD item 1 journey through the public API plus a scripted control plane for the CLI); each is recorded under DESIGN Changed Assumptions and the DISCUSS text above carries a pointer to it, so this wave tests the DESIGN reading. (No DEVOPS artifact; the default environment matrix does not apply, every test boots the in-process production composition). Rust project: no `.feature` files, no BDD step layer; Mandate-12 step-reuse is not applicable. Pending tests are `#[should_panic(expected = ...)]` bodies that run on every run (`testing.md` § "RED acceptance scaffolds and activation"). Per-test classification: `distill/red-classification.md`.
 
 ## Wave: DISTILL / [REF] Test list and AC trace
 
@@ -551,7 +556,7 @@ The behavioural contract spans two production owners (the control-plane delete h
 |---|---|---|
 | `a_delete_that_loses_to_a_route_declared_in_the_same_moment_is_refused` | AC2.5, race obligation 1, boundary 4 | P |
 | `a_route_that_loses_to_a_delete_committed_in_the_same_moment_is_refused` | AC2.5, obligation 2, boundary 4 | P |
-| `a_route_held_across_a_delete_and_a_redeploy_is_admitted_against_the_new_incarnation` | obligation 3 (P4: head bytes never recur) | P |
+| `a_route_held_across_a_delete_and_a_redeploy_is_judged_against_the_new_incarnation` | obligation 3 (P4: head bytes never recur): the redeploy exposes only 9090/tcp, so the held Route naming 8080/tcp is refused; a stale admission would accept it | P |
 | `a_delete_whose_commits_conflict_twice_on_the_route_set_answers_the_delete_specific_conflict` | G-1 failure projection, 409 `conflict` delete-only text | P |
 
 **`tests/conformance/tests/route_withdrawal.rs`** (US-RDR-1, what `DELETE /v1/routes/{id}` answers; the endpoint exists today)
@@ -588,9 +593,10 @@ The behavioural contract spans two production owners (the control-plane delete h
 
 ## Wave: DISTILL / [REF] Rulings on obligations not covered by a test
 
-1. **AC2.7, repeat delete of a `Deleting` workload (OQ-6).** After this feature no production path leaves a Route naming a `Deleting` workload (the delete is refused while one does, and admission refuses a `Deleting` target), so the case the OQ describes cannot be produced without writing the head by hand. The repeat-delete answer (`already_deleting`, nothing written) is unchanged code and stays covered by the existing `workload_deletion` tests. No new test.
-2. **G-1, undecodable Route-set row (`RouteDecode` 500, fail closed).** No production path writes a row that fails to decode. A test would have to hand-write the row, which `testing.md` forbids ("drive causes, not fabricated consequences"). No-obligation ruling at this tier; the crafter covers the decode-failure arm in the unit lane of the handler it edits.
+1. **AC2.7, repeat delete of a `Deleting` workload (OQ-6).** After this feature no production path leaves a Route naming a `Deleting` workload (the delete is refused while one does, and admission refuses a `Deleting` target), so the case the OQ describes cannot be produced without writing the head by hand. The repeat-delete answer (`already_deleting`, nothing written) is unchanged code and stays covered by the existing `workload_deletion` tests. No new test. The `describe` half of AC2.7 is recorded no-obligation: `describe` is untouched by this feature (no handler, wire or render path of it changes), so no new test defends it; the existing `describe` tests stay.
+2. **G-1, undecodable Route-set row (`RouteDecode` 500, fail closed).** No production path writes a row that fails to decode. A test would have to hand-write the row, which `testing.md` forbids ("drive causes, not fabricated consequences"). No-obligation ruling at this tier: there is no production producer of the state, and the existing fail-closed arm (`RouteDecode` 500) is unchanged by this feature, so no crafter unit test is assigned.
 3. **Owner-only evidence** (`Unchanged` writes nothing and reads no head; `Intent`/`Decode` faults). The `Unchanged` replay is covered through the owner at the HTTP surface (`Unchanged` outcome, row byte-identical). "No head read" is internal and has no port-exposed observable; not asserted.
+4. **Head-first read order (DESIGN "Admission read (pinned)").** There is no port-exposed observable between the two reads of one owner turn, so the order itself is a recorded no-obligation. Its observable consequence is tested: the incarnation test (`a_route_held_across_a_delete_and_a_redeploy_is_judged_against_the_new_incarnation`) holds the owner's commit across a delete and a redeploy to a different listener set, and a stale classification would admit the Route.
 
 ## Wave: DISTILL / [REF] Test placement and precedent
 
@@ -627,14 +633,14 @@ Only API the accepted design pins (DDD-5, "CLI contract"). Each carries `// SCAF
 
 | File | Item |
 |---|---|
-| `crates/overdrive-cli/src/commands/route.rs` (new; `pub mod route;` in `commands/mod.rs`) | `WithdrawRouteArgs { id, config_path }`, `WithdrawRouteOutput { route_id, outcome: RouteWithdrawOutcome, endpoint: String }`, `withdraw` (scaffold body) |
+| `crates/overdrive-cli/src/commands/route.rs` (new; `pub mod route;` in `commands/mod.rs`) | `WithdrawRouteArgs { id, config_path }`, `WithdrawRouteOutput { route_id, outcome: RouteWithdrawOutcome, endpoint: Url }`, `withdraw` (scaffold body) |
 | `crates/overdrive-cli/src/render.rs` | `route_withdrawn` (scaffold body) |
 | `crates/overdrive-cli/src/cli.rs` | `Command::Route(RouteCommand)`, `RouteCommand::Withdraw { id }` (declarative clap, real: not a panic body) |
 | `crates/overdrive-cli/src/main.rs` | the `Command::Route` dispatch arm calling the two scaffolds |
 
 No server-side scaffold: the conformance tests need no new production API. The new `ControlPlaneError` variants, `RouteTargetRefusal`, `PublicRouteSetError::TargetRefused` and the admission read function are not scaffolded because no test names them.
 
-Spec note for the crafter: the design pins `WithdrawRouteOutput.endpoint: String` while `DeployOutput` and `RouteDeployOutput` carry `Url`. The tests compare `endpoint` through `Display` only, so either type passes; the scaffold follows the pinned `String`.
+The scaffold follows the pinned `endpoint: Url` (read from `ApiClient::base_url()`), so the rendered `Endpoint:` line carries the trailing slash like the sibling outputs; the render tests expect `https://127.0.0.1:7001/`.
 
 Test-support (DISTILL-owned): `tests/conformance/src/route_reference.rs` (`RouteNode`, `GatedIntentStore`, `Reply`, `Universe`, `named_by_route`, `assert_delete_accepted`). The harness mints the Route's manual certified key valid across the injected clock's fixed wall-clock epoch (2023-11-14); the real-clock `PublicPki` of the gateway conformance tests is valid from 2025 and is refused by the boot under `SimClock`. "Nothing was written" is asserted over every intent-store entry read at the driven port (the store the handlers persist through) plus the lifecycle state and running replicas the public API reports; heads are compared as bytes, never decoded.
 
@@ -657,7 +663,7 @@ Edits that cannot be made until the production change lands, owned by the DELIVE
 | `overdrive-cli/tests/integration/workload_delete_stream_end.rs` | scripted NDJSON `accepted` line and `DeleteEvent::Accepted` carry `routes` |
 | `api/openapi.yaml` | regenerated; `openapi_gate` check passes only after |
 
-**Owner-level callers (open decision, surfaced to the user).** Admission puts a head and body read inside `PublicRouteSetOwner::apply`. Every owner-level world that applies a Route already declares the `api` Service (id `api`, 8080/tcp, Declared head and body) through the existing test-support `overdrive_core::testing::workload::declare_workload` at the `IntentStore` port: `public_ingress_gateway_relay.rs`, `held_probe_doubles.rs` (shared by `admission_acceptance`, `probe_completion_acceptance`, `quint_gateway_application`), `overdrive-sim`'s `gateway_application.rs` invariant and `gateway_relay_exchange.rs`. They keep working unchanged. The exception is the eight `Plan::route_only(..)` worlds of `crates/overdrive-gateway/tests/integration/public_ingress_gateway.rs`, which apply a Route naming `api` over a store with no workload. The proposal is to declare `api` in `unbound` for `route_only` plans through the same `declare_workload` call (keeping the empty VIP view), so the one call site changes and no new helper exists. The edit lands in the DELIVER step that adds admission. It needs the user's decision before DELIVER of slice 02.
+**Owner-level callers (user-approved).** Admission puts a head and body read inside `PublicRouteSetOwner::apply`. Every owner-level world that applies a Route already declares the `api` Service (id `api`, 8080/tcp, Declared head and body) through the existing test-support `overdrive_core::testing::workload::declare_workload` at the `IntentStore` port: `public_ingress_gateway_relay.rs`, `held_probe_doubles.rs` (shared by `admission_acceptance`, `probe_completion_acceptance`, `quint_gateway_application`), `overdrive-sim`'s `gateway_application.rs` invariant and `gateway_relay_exchange.rs`. They keep working unchanged. The exception is the eight `Plan::route_only(..)` worlds of `crates/overdrive-gateway/tests/integration/public_ingress_gateway.rs`, which apply a Route naming `api` over a store with no workload. User-approved and made now (it passes before and after the feature lands): `unbound` declares `api` for every `route_only` plan through the same `declare_workload` call, keeping the empty VIP view (a helper `api_service_intent` shares the Service spec with `persist_api_service`). Five of the eleven `route_only` call sites apply a Route (`ROUTE_LIFECYCLE`, `COMPETING_ROUTE`, `WRONG_ID_WITHDRAW`, `CONCURRENT_CLAIMS`, `CARDINALITY`); the other six (key and withdraw-from-empty worlds) get the same Service because `Plan` carries no per-test flag and a flag would add surface.
 
 ## Wave: DISTILL / [REF] DISTILL completeness (composed behaviour under deliberate failure)
 
@@ -665,7 +671,7 @@ Edits that cannot be made until the production change lands, owned by the DELIVE
 |---|---|---|---|---|---|
 | AC2.5 delete loses | the Route-set row names `W` only if `W` is `Declared` | `DELETE /v1/workloads` handler, store `txn` | delete's `txn` held; owner commits the Route; release | 409 `workload_named_by_route`; lifecycle `declared`; Route stays; still `declared` after 30 ticks | in-process conformance, deterministic (both keys, one `txn` per side) |
 | AC2.5 apply loses | same | Route-set owner `txn` | owner's `txn` held; delete commits; release | 409 `route_target_refused` (is being deleted); Route-set row byte-identical | same |
-| incarnation | head bytes never recur (P4) | owner `txn`, delete, completion, redeploy | owner's `txn` held across delete, completion, redeploy | `Declared` against the new head (head bytes differ); the next delete is refused | same |
+| incarnation | head bytes never recur (P4); a held apply is judged against the new head | owner `txn`, delete, completion, redeploy | owner's `txn` held across delete, completion, redeploy to a Service exposing only 9090/tcp | 409 `route_target_refused` "does not expose listener 8080/tcp"; head bytes differ; Route-set bytes unchanged | same |
 | delete conflict budget | exhausted guarded delete is a delete-specific 409 | handler, store `txn` | Route-set row changed on both attempts | 409 `conflict`, exact text; lifecycle `declared` | same |
 | AC2.1, AC2.4, OQ-5 | a routed delete never moves the head | handler, both lanes, volume Service | `volumes=true`, NDJSON, volume Service | refusal code and text; universe unchanged | in-process conformance |
 | AC3.1-3.5, 3.7, 3.8 | Route admission target classes | owner via `POST /v1/routes` | one per class; replacement; redeploy | 409 `route_target_refused`, exact text; Route-set bytes byte-identical | in-process conformance |

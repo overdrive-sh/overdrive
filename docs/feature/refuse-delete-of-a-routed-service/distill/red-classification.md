@@ -30,10 +30,10 @@ Run on metal, native substrate, 2026-12-27 (`cargo xtask metal run -- cargo next
 | route_reference_admission::a_freshly_deployed_service_and_a_stopped_service_are_admissible | GUARD | n/a |
 | route_reference_admission::replacing_the_live_route_with_a_bad_target_is_refused_and_the_live_route_stays | RED | the replacement is accepted (`Replaced`) |
 | route_reference_admission::after_the_delete_completes_and_the_id_is_deployed_again_a_route_naming_it_is_accepted | RED | the Route naming the Deleted id is accepted |
-| route_reference_races::a_delete_that_loses_to_a_route_declared_in_the_same_moment_is_refused | RED | the held delete commits after the Route apply (its commit does not require the Route set) |
-| route_reference_races::a_route_that_loses_to_a_delete_committed_in_the_same_moment_is_refused | RED | the owner's apply is a plain `put`, never a guarded `txn`, so it never reaches the gate |
-| route_reference_races::a_route_held_across_a_delete_and_a_redeploy_is_admitted_against_the_new_incarnation | RED | same: the owner's apply is not a guarded commit |
-| route_reference_races::a_delete_whose_commits_conflict_twice_on_the_route_set_answers_the_delete_specific_conflict | RED | the delete commits on the first release (it does not `Require` the Route-set row), so no second guarded commit occurs |
+| route_reference_races::a_delete_that_loses_to_a_route_declared_in_the_same_moment_is_refused | RED | the held delete commits after the Route apply (its commit does not require the Route set): assertion `the delete that lost the race to a Route declaration must be refused` |
+| route_reference_races::a_route_that_loses_to_a_delete_committed_in_the_same_moment_is_refused | RED (precondition timeout) | the owner's apply is a plain `put`, never a guarded `txn`: `the owner's Route apply must be a guarded commit, but no guarded commit was held before the delete` |
+| route_reference_races::a_route_held_across_a_delete_and_a_redeploy_is_judged_against_the_new_incarnation | RED (precondition timeout) | same fact, own string: `... but none was held across the delete and the redeploy` |
+| route_reference_races::a_delete_whose_commits_conflict_twice_on_the_route_set_answers_the_delete_specific_conflict | RED (precondition timeout) | the delete does not `Require` the Route-set row, so no second guarded delete commit follows the Route-set change: `the delete must require the Route-set row, but no second guarded delete commit followed the Route-set change` |
 | route_withdrawal::withdrawing_the_live_route_ends_its_public_exposure | GUARD | n/a (endpoint exists today) |
 | route_withdrawal::withdrawing_when_no_route_is_declared_reports_unchanged | GUARD | n/a |
 | route_withdrawal::withdrawing_a_different_route_id_is_refused_and_the_live_route_stays | GUARD | n/a |
@@ -59,5 +59,13 @@ Run on metal, native substrate, 2026-12-27 (`cargo xtask metal run -- cargo next
 | integration::route_withdraw_error_mapping::a_gateway_disabled_answer_is_the_typed_status_error | RED | same |
 | integration::route_withdraw_error_mapping::a_malformed_route_id_is_sent_as_typed_and_the_servers_validation_error_is_returned | RED | same |
 | integration::route_withdraw_error_mapping::an_unreachable_endpoint_is_a_transport_error_naming_it_as_deploy_renders_it | RED | same |
+
+### Race tests and precondition timeouts
+
+The three race tests marked "precondition timeout" cannot reach a later assertion today: their interleaving needs a guarded commit that production does not yet issue (the owner's apply is a plain `put`; the delete does not `Require` the Route-set row), so the only RED reachable is the bounded wait for the held commit. Each carries its own `expected` string naming the missing production fact, so one cannot pass for another's reason. The incarnation test's body also asserts the pinned refusal ("Service 'api' does not expose listener 8080/tcp") once the commit exists, which a stale admission would fail.
+
+### CLI pending tests
+
+The CLI handler and render pending tests are RED on the scaffold marker (`RED scaffold: ... is not implemented`), the repo convention. Their bodies after the scaffold call (the typed output, the id received by the scripted server, the rendered lines with the trailing-slash `Endpoint:`) are therefore unproven until DELIVER activates them: a body bug behind the scaffold call would surface only then.
 
 Totals: 37 tests. 25 RED-pending (conformance 16, control plane 1, CLI 8), 12 guards that pass today (conformance 11, CLI 1). 0 BROKEN.
