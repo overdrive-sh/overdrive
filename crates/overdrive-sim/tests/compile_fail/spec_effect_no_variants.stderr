@@ -1,0 +1,5 @@
+error: `#[derive(SpecEffect)]` needs at least one variant, each with a `#[spec(...)]` form
+  --> tests/compile_fail/spec_effect_no_variants.rs:29:10
+   |
+29 | pub enum Effect {}
+   |          ^^^^^^

@@ -820,6 +820,27 @@
       "s": "EXECUTED",
       "d": "PASS",
       "t": "2026-12-27T18:39:11Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "RED",
+      "s": "SKIPPED",
+      "d": "NOT_APPLICABLE: the held-claim refusal's trace is NotValidated, so no test observes the stray effect; alignment with the pinned contract",
+      "t": "2026-12-27T19:21:17Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "GREEN",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T19:23:41Z"
+    },
+    {
+      "sid": "05-08",
+      "p": "COMMIT",
+      "s": "EXECUTED",
+      "d": "PASS",
+      "t": "2026-12-27T19:23:41Z"
     }
   ]
 }

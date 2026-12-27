@@ -1171,10 +1171,6 @@ impl Vmm for RecordingVmm {
                         if self.inner.live_pids().is_empty() { "held-dead" } else { "held-live" };
                     self.events.lock().push(Seen::Claim { alloc, claim });
                     self.events.lock().push(Seen::Refused { alloc });
-                    self.log
-                        .lock()
-                        .effects
-                        .push(VolumeEffect::VmmCreateRefused { alloc: spec_ordinal(alloc) });
                     self.refused_while_held.fetch_add(1, Ordering::SeqCst);
                     return Err(VmmError::Create {
                         detail: "the volume's exclusive claim is held (EBUSY)".to_owned(),
@@ -1182,10 +1178,6 @@ impl Vmm for RecordingVmm {
                 }
                 Err(error) => {
                     self.events.lock().push(Seen::Refused { alloc });
-                    self.log
-                        .lock()
-                        .effects
-                        .push(VolumeEffect::VmmCreateRefused { alloc: spec_ordinal(alloc) });
                     return Err(VmmError::Create { detail: format!("no device node: {error}") });
                 }
             }
@@ -2500,6 +2492,71 @@ mod tests {
         assert_eq!(
             world.volume_run(&rows).expect_err("the second launch began off the guard"),
             NotValidated("a launch began while the spec's launch guard did not hold")
+        );
+    }
+
+    /// Contract: a create the recording `Vmm` double fails by injection (the failure the
+    /// `fault-vmm-create-failure` row arms, here armed on the built world so the run stays
+    /// on-spec) records `VmmCreateRefused` for that allocation and derives `VmmSpawnFail`; the
+    /// launch ends there, so no `StartReturned` is recorded for it and no start-outcome action
+    /// is derived for it. Oracle: `volume_run` over the world the rows drove, the recorded
+    /// effects and the derived actions. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn an_injected_create_failure_derives_a_spawn_failure_and_no_start_outcome() {
+        const OUTCOME_ACTIONS: [&str; 5] =
+            ["LaunchHeldFail", "LaunchUnavailable", "LaunchCmdFail", "BootDeadline", "DeviceSlow"];
+        let rows =
+            vec![VolumeSingleWriterRow::launch(1_000, false), VolumeSingleWriterRow::heal(60_000)];
+
+        let (world, rows) =
+            driven_world(Kind::SingleWriter, rows, VolumeWorld::fail_next_create).await;
+
+        let run = world.volume_run(&rows).expect("an injected create failure stays on-spec");
+        let recorded = run.recorded::<VolumeEffect>().expect("recorded for the volume vocabulary");
+        let effects: Vec<&VolumeEffect> = recorded.iter().flat_map(|s| &s.effects).collect();
+        assert!(
+            effects.contains(&&VolumeEffect::VmmCreateRefused { alloc: 1 }),
+            "the refused create of allocation 1 is recorded; got {effects:?}"
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| matches!(effect, VolumeEffect::StartReturned { alloc: 1, .. })),
+            "the failed create ends the launch with no start outcome; got {effects:?}"
+        );
+        let actions: Vec<&ActionCall> = run.steps().iter().flat_map(|s| &s.actions).collect();
+        assert!(
+            actions.contains(&&plain("VmmSpawnFail", vec![int(1)])),
+            "the refused create derives VmmSpawnFail(1); got {actions:?}"
+        );
+        assert!(
+            !actions.iter().any(|call| OUTCOME_ACTIONS.contains(&call.name)),
+            "no start-outcome action is derived for the failed create; got {actions:?}"
+        );
+        assert_eq!(world.failures, 0, "an injected create failure is not a charged start failure");
+    }
+
+    /// Contract: a start refused by a held claim stays a charged failure: the no-drain safety
+    /// check reports it. A second launch placed while the first allocation's VMM is alive meets
+    /// a live holder and returns `VolumeUnavailable { Held }` (the world's own path, no new seam).
+    /// Oracle: `TimelineWorld::safety` over the world the rows drove. Tier 1.
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_start_refused_by_a_held_claim_is_charged_to_the_no_drain_safety_check() {
+        let rows = vec![
+            VolumeSingleWriterRow::launch(1_000, false),
+            VolumeSingleWriterRow::launch(20_000, false),
+            VolumeSingleWriterRow::heal(60_000),
+        ];
+
+        let (mut world, _rows) = driven_world(Kind::NoDrain, rows, |_| {}).await;
+
+        assert!(world.failures >= 1, "the held-claim refusal is charged; got {}", world.failures);
+        let refusal = world.safety().await.expect_err("a charged start failure is a violation");
+        assert!(
+            refusal.cause.contains("a drain failure is charged"),
+            "the safety check names the charged failure; got {}",
+            refusal.cause
         );
     }
 

@@ -1,0 +1,5 @@
+error: variant `Both` mixes the forms `action`, `derived`: a variant has one `action`, one `select`, or `derived`
+  --> tests/compile_fail/spec_variant_mixed_attribute.rs:35:5
+   |
+35 |     #[spec(action = "Declare", derived)]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

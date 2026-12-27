@@ -1,0 +1,5 @@
+error: `#[derive(SpecState)]` needs at least one variant, each with `#[spec(args(<literal>, ...))]`
+ --> tests/compile_fail/spec_state_no_variants.rs:8:10
+  |
+8 | pub enum Claim {}
+  |          ^^^^^

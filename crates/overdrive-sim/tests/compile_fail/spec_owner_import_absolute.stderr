@@ -1,0 +1,5 @@
+error: module `owner_import_absolute_trace` of `crates/overdrive-sim/tests/compile_fail/qnt/owner_import_absolute_fixture.qnt` imports `wrapper_owner` from `wrapper_owner`, which is not a relative path (`./` or `../`)
+  --> tests/compile_fail/spec_owner_import_absolute.rs:22:13
+   |
+22 |     owner = "wrapper_owner",
+   |             ^^^^^^^^^^^^^^^

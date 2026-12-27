@@ -3436,6 +3436,25 @@ mod tests {
         assert_eq!(actions(&steps)[6], vec![call("close_connection", vec![Arg::Int(2)])]);
     }
 
+    /// Unclassifiable: the owner stages a generation id it already staged within one owner
+    /// lifetime (no restart between). The acceptance of the same id after a restart is
+    /// `the_same_owner_id_staged_after_a_restart_gets_a_new_gid`.
+    ///
+    /// `CONTRACT_SHAPE`: pure-function.
+    #[test]
+    fn an_owner_generation_id_staged_twice_within_one_owner_lifetime_is_not_validated() {
+        let trace = vec![
+            at_end(vec![published(Some(id(1)), None, &[])], read(Some(id(1)), None, &[])),
+            at_end(vec![published(None, Some(id(1)), &[])], read(None, Some(id(1)), &[])),
+            at_end(
+                vec![published(Some(id(1)), Some(id(1)), &[])],
+                read(Some(id(1)), Some(id(1)), &[]),
+            ),
+        ];
+
+        assert_not_validated(&derive(trace), "the owner staged a generation id it already staged");
+    }
+
     /// Row: a row with the same `staged`, `current` and `draining` as the previous status (the
     /// successor's first row after a withdraw, a change of `unavailable` only) maps to nothing.
     ///

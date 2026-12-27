@@ -1,0 +1,5 @@
+error: `#[derive(SpecSelect)]` needs at least one variant, each with a `#[spec(...)]` form
+ --> tests/compile_fail/spec_select_no_variants.rs:8:10
+  |
+8 | pub enum LaunchClaim {}
+  |          ^^^^^^^^^^^

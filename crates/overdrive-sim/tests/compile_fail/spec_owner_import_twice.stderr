@@ -1,0 +1,5 @@
+error: module `owner_import_twice_trace` of `crates/overdrive-sim/tests/compile_fail/qnt/owner_import_twice_fixture.qnt` imports module `wrapper_owner` more than once: the trace file imports `owner` with exactly one `import wrapper_owner(...).* from "<relative path>"`
+  --> tests/compile_fail/spec_owner_import_twice.rs:22:13
+   |
+22 |     owner = "wrapper_owner",
+   |             ^^^^^^^^^^^^^^^
