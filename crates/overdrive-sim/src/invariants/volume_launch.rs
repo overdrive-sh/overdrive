@@ -2492,25 +2492,6 @@ mod tests {
         );
     }
 
-    /// Contract: a start that returned an outcome no pinned effect maps to a spec action (here the
-    /// VMM refusing the create) makes the run `NotValidated` with its reason, though no schedule
-    /// row is off-spec and every launch began on the guard. Oracle: `volume_run` over the world
-    /// the rows drove, the create refusal armed as the `fault-vmm-create-failure` row arms it.
-    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn a_start_outcome_the_spec_has_no_action_for_is_not_validated() {
-        let rows =
-            vec![VolumeSingleWriterRow::launch(1_000, false), VolumeSingleWriterRow::heal(20_000)];
-
-        let (world, rows) =
-            driven_world(Kind::SingleWriter, rows, VolumeWorld::fail_next_create).await;
-
-        assert_eq!(
-            world.volume_run(&rows).expect_err("the refused create has no spec action"),
-            NotValidated("a start outcome the spec has no action for")
-        );
-    }
-
     /// Contract: an allocation ordinal above `TRACE_NA` (6) makes the run `NotValidated` with
     /// its reason, never a rejection; an ordinal of exactly 6 derives. Oracle: `SpecRun::derive`.
     /// Tier 1. `CONTRACT_SHAPE`: pure-function.

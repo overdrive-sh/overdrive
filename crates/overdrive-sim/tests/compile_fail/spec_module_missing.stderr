@@ -1,5 +1,5 @@
-error: module `vol_trace` of `specs/quint/node-local-volume/vol_trace.qnt` does not import module `node_volume_missing`: the trace file imports `owner` with exactly one `import node_volume_missing(...).* from "<relative path>"`
-  --> tests/compile_fail/spec_module_missing.rs:21:13
+error: `owner` names module `absent_owner`, which is not declared in `crates/overdrive-sim/tests/compile_fail/qnt/wrapper_owner.qnt`
+  --> tests/compile_fail/spec_module_missing.rs:22:13
    |
-21 |     owner = "node_volume_missing",
-   |             ^^^^^^^^^^^^^^^^^^^^^
+22 |     owner = "absent_owner",
+   |             ^^^^^^^^^^^^^^
