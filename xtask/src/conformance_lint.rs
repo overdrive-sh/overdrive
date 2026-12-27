@@ -2354,28 +2354,6 @@ fn d() -> &'static str { "quint" }
     }
 
     #[test]
-    fn the_pre_move_src_bin_paths_are_no_longer_exempt() {
-        // The binary leaves `src/`; a file left at the old location is
-        // ordinary library-side code and fires both rules.
-        for file in [
-            "crates/overdrive-sim/src/bin/dst.rs",
-            "/w/crates/overdrive-sim/src/bin/quint/render.rs",
-            "crates/overdrive-sim/src/bin/quint/mod.rs",
-        ] {
-            assert_eq!(
-                oracle_rules_in(ORACLE_SPAWN, file),
-                vec![ConformanceRule::QuintCliOracle],
-                "pre-move src/bin path must no longer be exempt: {file}"
-            );
-            assert_eq!(
-                oracle_rules_in(SPEC_PATH_LITERAL, file),
-                vec![ConformanceRule::SpecWithoutQuintConnect],
-                "pre-move src/bin path must no longer be exempt: {file}"
-            );
-        }
-    }
-
-    #[test]
     fn scan_scope_covers_crate_bin_directories_and_exempts_only_the_dst_binary() {
         let root = fixture_workspace();
         for dir in ["crates/owner/bin/tool", "crates/overdrive-sim/bin/dst/quint"] {

@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: variant `Observed`: `select = picked` names an action that is not declared in module `node_volume` of `specs/quint/node-local-volume/node_volume.qnt`
+  --> tests/compile_fail/spec_select_action_unknown.rs:24:35
+   |
+24 | #[derive(Clone, Debug, PartialEq, SpecEffect)]
+   |                                   ^^^^^^^^^^ evaluation of `_` failed here

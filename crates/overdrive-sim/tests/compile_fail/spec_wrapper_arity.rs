@@ -4,7 +4,7 @@
 //! volume spec.
 #![allow(dead_code)]
 //!
-//! Bound to the fixture-only `qnt/wrapper_fixture.qnt`: the real specs'
+//! Bound to the fixture-only `qnt/wrapper_fixture.qnt` (a trace file importing `qnt/wrapper_owner.qnt`): the real specs'
 //! wrappers are all correct, so this cause has no real-spec producer.
 use overdrive_sim::spec::{SpecEffect, SpecState};
 

@@ -268,7 +268,7 @@ impl AppConfDriver {
         self.failed_route = None;
     }
 
-    /// A clean restart of the production composition (ruling Q8). The kept
+    /// A clean restart of the production composition. The kept
     /// leases are the admitted connections the shutdown must end: they stay
     /// held while `GatewayHandle::shutdown` runs, which forces them at the
     /// drain deadline (`Composition::restart`), and are dropped once it has
@@ -726,7 +726,7 @@ fn gateway_application_late_probe_after_supersession() -> impl Driver {
     AppConfDriver::new(LATE_PROBE_OCTET)
 }
 
-/// Owner restart (ruling Q8): the shutdown ends the admitted connection and
+/// Owner restart: the shutdown ends the admitted connection and
 /// empties every generation, the Route stays in intent, the failed record is
 /// cleared, and the successor stages the live Route afresh as generation 3.
 /// CONTRACT_SHAPE: bounded-change.

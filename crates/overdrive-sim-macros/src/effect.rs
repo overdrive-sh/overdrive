@@ -5,7 +5,7 @@
 //! failed check is a compile error, never a guess.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -136,25 +136,28 @@ fn read_binding(input: &DeriveInput) -> syn::Result<Binding> {
     keys.finish(attr)
 }
 
-/// The spec file as the derive reads it.
+/// The spec files as the derive reads them: the trace file `file` names, and the owner file the
+/// trace file imports `owner` from.
 struct Source {
     file: String,
     absolute: PathBuf,
+    owner_file: String,
+    owner_absolute: PathBuf,
     owner: Module,
     trace: Module,
 }
 
+/// The repository root: the nearest ancestor of this macro crate's own manifest directory that
+/// holds `specs/quint`. The compiling crate's manifest directory is not used: under trybuild with
+/// `CARGO_TARGET_DIR` outside the checkout it has no such ancestor.
 fn repository_root() -> Result<PathBuf, String> {
-    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").ok_or_else(|| {
-        "`CARGO_MANIFEST_DIR` is not set, so `file` cannot be resolved".to_owned()
-    })?;
-    PathBuf::from(manifest)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .find(|dir| dir.join("specs/quint").is_dir())
         .map(Path::to_path_buf)
         .ok_or_else(|| {
-            "no `specs/quint` directory above the compiling crate's manifest directory, so \
-             `file` cannot be resolved"
+            "no `specs/quint` directory above the derive's own manifest directory, so `file` \
+             cannot be resolved"
                 .to_owned()
         })
 }
@@ -168,32 +171,93 @@ fn module_named(spec: &Spec, name: &LitStr, key: &str, file: &str) -> syn::Resul
     })
 }
 
-fn load(binding: &Binding) -> syn::Result<Source> {
-    let file = binding.file.value();
-    let root = repository_root().map_err(|reason| Error::new_spanned(&binding.file, reason))?;
-    let absolute = root.join(&file);
-    let text = std::fs::read_to_string(&absolute).map_err(|error| {
+fn read_spec(absolute: &Path, what: &str, at: &LitStr) -> syn::Result<Spec> {
+    let text = std::fs::read_to_string(absolute).map_err(|error| {
         let reason = if error.kind() == std::io::ErrorKind::NotFound {
             "no such file under the repository root".to_owned()
         } else {
             error.kind().to_string()
         };
-        Error::new_spanned(
-            &binding.file,
-            format!("spec file `{file}` named by `file` cannot be read: {reason}"),
-        )
+        Error::new_spanned(at, format!("{what} cannot be read: {reason}"))
     })?;
-    let spec = Spec::read(&text).map_err(|reason| {
-        Error::new_spanned(
-            &binding.file,
-            format!("spec file `{file}` cannot be read by the derive: {reason}"),
-        )
-    })?;
+    Spec::read(&text).map_err(|reason| {
+        Error::new_spanned(at, format!("{what} cannot be read by the derive: {reason}"))
+    })
+}
+
+/// `path` with `.` and `..` components resolved lexically.
+fn normalised(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The repository-relative path of the owner file: the path of the one import of `owner` in the
+/// trace module, resolved against the trace file's directory, with `.qnt` appended.
+fn owner_file_of(binding: &Binding, trace: &Module, file: &str) -> syn::Result<String> {
+    let owner = binding.owner.value();
+    let mut imports = trace.imports_of(&owner);
+    let (Some(import), None) = (imports.next(), imports.next()) else {
+        let reason = if trace.imports_of(&owner).next().is_none() {
+            format!("does not import module `{owner}`")
+        } else {
+            format!("imports module `{owner}` more than once")
+        };
+        return Err(Error::new_spanned(
+            &binding.owner,
+            format!(
+                "module `{}` of `{file}` {reason}: the trace file imports `owner` with exactly one `import {owner}(...).* from \"<relative path>\"`",
+                trace.name
+            ),
+        ));
+    };
+    if !(import.path.starts_with("./") || import.path.starts_with("../")) {
+        return Err(Error::new_spanned(
+            &binding.owner,
+            format!(
+                "module `{}` of `{file}` imports `{owner}` from `{}`, which is not a relative path (`./` or `../`)",
+                trace.name, import.path
+            ),
+        ));
+    }
+    let directory = Path::new(file).parent().unwrap_or_else(|| Path::new(""));
+    let mut file_name = directory.join(&import.path).into_os_string();
+    file_name.push(".");
+    file_name.push("qnt");
+    let resolved = normalised(Path::new(&file_name));
+    resolved.to_str().map(str::to_owned).ok_or_else(|| {
+        Error::new_spanned(&binding.owner, "the owner file's path is not valid UTF-8")
+    })
+}
+
+fn load(binding: &Binding) -> syn::Result<Source> {
+    let file = binding.file.value();
+    let root = repository_root().map_err(|reason| Error::new_spanned(&binding.file, reason))?;
+    let absolute = root.join(&file);
+    let spec = read_spec(&absolute, &format!("spec file `{file}` named by `file`"), &binding.file)?;
+    let trace = module_named(&spec, &binding.trace, "trace", &file)?;
+    let owner_file = owner_file_of(binding, &trace, &file)?;
+    let owner_absolute = root.join(&owner_file);
+    let owner_spec = read_spec(
+        &owner_absolute,
+        &format!("owner file `{owner_file}` imported by `{file}`"),
+        &binding.owner,
+    )?;
     Ok(Source {
-        owner: module_named(&spec, &binding.owner, "owner", &file)?,
-        trace: module_named(&spec, &binding.trace, "trace", &file)?,
+        owner: module_named(&owner_spec, &binding.owner, "owner", &owner_file)?,
+        trace,
         file,
         absolute,
+        owner_file,
+        owner_absolute,
     })
 }
 
@@ -212,8 +276,8 @@ impl Source {
             return Err(Error::new_spanned(
                 name,
                 format!(
-                    "`{key}` names `{wanted}`, which is not a `val` declared in module `{}` or `{}` of `{}`",
-                    self.trace.name, self.owner.name, self.file
+                    "`{key}` names `{wanted}`, which is not a `val` declared in module `{}` of `{}` or module `{}` of `{}`",
+                    self.trace.name, self.file, self.owner.name, self.owner_file
                 ),
             ));
         };
@@ -223,7 +287,7 @@ impl Source {
                 format!(
                     "`{key}` names `{wanted}`, a `val` of module `{}` of `{}` whose body `{}` is not an integer literal",
                     module.name,
-                    self.file,
+                    if module.name == self.trace.name { &self.file } else { &self.owner_file },
                     one_line(&decl.body)
                 ),
             )
@@ -238,7 +302,7 @@ impl Source {
                 name,
                 format!(
                     "variant `{variant}`: `action = \"{wanted}\"` names no action declared in module `{}` of `{}`",
-                    self.owner.name, self.file
+                    self.owner.name, self.owner_file
                 ),
             ));
         };
@@ -249,7 +313,7 @@ impl Source {
                     "variant `{variant}`: action `{wanted}` declares {} parameter(s) in module `{}` of `{}` but is called with {arguments} argument(s)",
                     action.params.len(),
                     self.owner.name,
-                    self.file
+                    self.owner_file
                 ),
             ));
         }
@@ -295,7 +359,7 @@ struct Select {
 }
 
 enum Form {
-    Actions(Vec<ActionRef>),
+    Action(ActionRef),
     Select(Select),
     Derived,
 }
@@ -338,7 +402,7 @@ impl Part {
         let args = self.args.unwrap_or_default();
         match (self.action, self.select, self.derived) {
             (Some(name), None, false) => {
-                Ok(Form::Actions(vec![ActionRef { name, args, budget: self.budget }]))
+                Ok(Form::Action(ActionRef { name, args, budget: self.budget }))
             }
             (None, Some(field), false) if !self.budget => Ok(Form::Select(Select { field, args })),
             (None, None, true) if args.is_empty() && !self.budget => Ok(Form::Derived),
@@ -367,66 +431,38 @@ fn read_idents(meta: &ParseNestedMeta<'_>) -> syn::Result<Vec<Ident>> {
 
 fn read_form(variant: &Variant) -> syn::Result<Form> {
     let name = &variant.ident;
-    let unmapped = || {
-        format!(
-            "variant `{name}` has no `#[spec(...)]` form: expected `action = \"<action>\"`, `select = <field>` or `derived`"
-        )
+    let mut specs = variant.attrs.iter().filter(|attr| attr.path().is_ident("spec"));
+    let Some(attr) = specs.next() else {
+        return Err(Error::new_spanned(
+            name,
+            format!(
+                "variant `{name}` has no `#[spec(...)]` form: expected `action = \"<action>\"`, `select = <field>` or `derived`"
+            ),
+        ));
     };
-    let mut forms = Vec::new();
-    for attr in variant.attrs.iter().filter(|attr| attr.path().is_ident("spec")) {
-        let mut part = Part::default();
-        attr.parse_nested_meta(|meta| part.read(&meta, name))?;
-        match part.classify() {
-            Ok(form) => forms.push(form),
-            Err(present) if present.is_empty() => {
-                return Err(Error::new_spanned(attr, unmapped()));
-            }
-            Err(present) => return Err(Error::new_spanned(attr, mixed(name, &present))),
-        }
+    if let Some(extra) = specs.next() {
+        return Err(Error::new_spanned(
+            extra,
+            format!(
+                "variant `{name}` has more than one `#[spec(...)]`: a variant has exactly one of `action`, `select` or `derived`"
+            ),
+        ));
     }
-    combine(name, forms, &unmapped())
-}
-
-fn mixed(name: &Ident, present: &[&str]) -> String {
-    format!(
-        "variant `{name}` mixes the forms `{}`: a variant has `action` forms, one `select`, or `derived`",
-        present.join("`, `")
-    )
-}
-
-const fn label(form: &Form) -> &'static str {
-    match form {
-        Form::Actions(_) => "action",
-        Form::Select(_) => "select",
-        Form::Derived => "derived",
-    }
-}
-
-/// The forms of all of a variant's attributes as one.
-fn combine(name: &Ident, forms: Vec<Form>, unmapped: &str) -> syn::Result<Form> {
-    let mut actions = Vec::new();
-    let mut single = None;
-    let mut present = Vec::new();
-    for form in forms {
-        match form {
-            Form::Actions(mut refs) => {
-                if actions.is_empty() {
-                    present.push("action");
-                }
-                actions.append(&mut refs);
-            }
-            other => {
-                present.push(label(&other));
-                single = Some(other);
-            }
-        }
-    }
-    match (actions.is_empty(), single) {
-        (true, None) => Err(Error::new_spanned(name, unmapped)),
-        (false, None) => Ok(Form::Actions(actions)),
-        (true, Some(form)) if present.len() == 1 => Ok(form),
-        _ => Err(Error::new_spanned(name, mixed(name, &present))),
-    }
+    let mut part = Part::default();
+    attr.parse_nested_meta(|meta| part.read(&meta, name))?;
+    part.classify().map_err(|present| {
+        let reason = if present.is_empty() {
+            format!(
+                "variant `{name}` has no form in its `#[spec(...)]`: expected `action = \"<action>\"`, `select = <field>` or `derived`"
+            )
+        } else {
+            format!(
+                "variant `{name}` mixes the forms `{}`: a variant has one `action`, one `select`, or `derived`",
+                present.join("`, `")
+            )
+        };
+        Error::new_spanned(attr, reason)
+    })
 }
 
 /// The integer values of the binding's bounds.
@@ -605,41 +641,37 @@ impl Context<'_> {
                     "variant `{name}` is `derived` but the binding names no `derivation = <Type>`: the default `Stateless` derives no actions for it"
                 ),
             )),
-            Form::Actions(refs) => self.plan_actions(variant, &refs),
+            Form::Action(call) => self.plan_action(variant, &call),
             Form::Select(select) => Self::plan_select(variant, &select),
         }
     }
 
-    fn plan_actions(&self, variant: &Variant, refs: &[ActionRef]) -> syn::Result<Plan> {
+    fn plan_action(&self, variant: &Variant, call: &ActionRef) -> syn::Result<Plan> {
         let name = &variant.ident;
         let fields = named_fields(variant);
-        let mut calls = Vec::new();
-        for call in refs {
-            let action_name = call.name.value();
-            if call.budget && self.bounds.budget.is_none() {
-                return Err(Error::new_spanned(
-                    &call.name,
-                    format!(
-                        "variant `{name}`: `budget` on action `{action_name}` needs `budget(bound = \"<val>\")` in the binding of `{}`",
-                        self.source.file
-                    ),
-                ));
-            }
-            let action = self.source.owner_action(name, &call.name, call.args.len())?;
-            self.source.check_wrapper(name, &call.name, action)?;
-            let args = arguments(variant, &fields, &call.args)?;
-            let (action_literal, budget) = (&call.name, call.budget);
-            calls.push(quote! {
+        let action_name = call.name.value();
+        if call.budget && self.bounds.budget.is_none() {
+            return Err(Error::new_spanned(
+                &call.name,
+                format!(
+                    "variant `{name}`: `budget` on action `{action_name}` needs `budget(bound = \"<val>\")` in the binding of `{}`",
+                    self.source.file
+                ),
+            ));
+        }
+        let action = self.source.owner_action(name, &call.name, call.args.len())?;
+        self.source.check_wrapper(name, &call.name, action)?;
+        let args = arguments(variant, &fields, &call.args)?;
+        let (action_literal, budget) = (&call.name, call.budget);
+        let bound = bindings(&call.args);
+        let arm = quote! {
+            Self::#name { #(#bound,)* .. } => ::core::option::Option::Some(::std::vec![
                 ::overdrive_sim::spec::ActionCall {
                     name: #action_literal,
                     args: ::std::vec![#(#args),*],
                     budget: #budget,
                 }
-            });
-        }
-        let bound = bindings(refs.iter().flat_map(|call| &call.args));
-        let arm = quote! {
-            Self::#name { #(#bound,)* .. } => ::core::option::Option::Some(::std::vec![#(#calls),*])
+            ])
         };
         Ok(Plan { arm, select: None })
     }
@@ -684,10 +716,10 @@ impl Context<'_> {
         Ok(Plan { arm, select: Some(select_use) })
     }
 
-    /// Constant assertions that every action a selected type names is declared by `owner` with
+    /// Constant assertions that every action a selected type names is declared by `owner`, takes
     /// the arguments it is called with, has a valid wrapper in `trace`, and, when it draws on the
     /// budget, that the binding has a budget bound. A `SpecSelect` type carries no spec, so the
-    /// check runs where the type is selected.
+    /// check runs where the type is selected, one assertion per cause.
     fn select_assertions(&self, uses: &[SelectUse]) -> TokenStream {
         if uses.is_empty() {
             return TokenStream::new();
@@ -696,86 +728,111 @@ impl Context<'_> {
         let table: Vec<TokenStream> = source
             .owner
             .actions()
-            .filter(|action| source.trace.wrapper_fault(action).is_none())
             .map(|action| {
                 let (name, count) = (&action.name, action.params.len());
-                quote! { (#name, #count) }
+                let wrapped = source.trace.wrapper_fault(action).is_none();
+                quote! { (#name, #count, #wrapped) }
             })
             .collect();
         let budgeted = self.bounds.budget.is_some();
         let assertions = uses.iter().map(|used| {
             let (ty, arguments) = (&used.ty, used.arguments);
             let (variant, field) = (&used.variant, &used.field);
-            let declared = format!(
-                "variant `{variant}`: `select = {field}` names an action that is not declared in module `{}` of `{}` with the arguments it is called with, or that has no valid wrapper `t_<Name>` in module `{}`",
-                source.owner.name, source.file, source.trace.name
+            let actions = quote! { <#ty as ::overdrive_sim::spec::SpecSelect>::ACTIONS };
+            let undeclared = format!(
+                "variant `{variant}`: `select = {field}` names an action that is not declared in module `{}` of `{}`",
+                source.owner.name, source.owner_file
+            );
+            let arity = format!(
+                "variant `{variant}`: `select = {field}` names an action whose declared parameters differ in number from the arguments it is called with (module `{}` of `{}`)",
+                source.owner.name, source.owner_file
+            );
+            let unwrapped = format!(
+                "variant `{variant}`: `select = {field}` names an action with no valid wrapper `t_<Name>` in module `{}` of `{}`",
+                source.trace.name, source.file
             );
             let unbound = format!(
                 "variant `{variant}`: `select = {field}` names a `budget` action but the binding of `{}` has no `budget(bound = \"<val>\")`",
                 source.file
             );
             quote! {
-                ::core::assert!(
-                    declared_all(<#ty as ::overdrive_sim::spec::SpecSelect>::ACTIONS, #arguments),
-                    #declared
-                );
-                ::core::assert!(
-                    #budgeted || unbudgeted(<#ty as ::overdrive_sim::spec::SpecSelect>::ACTIONS),
-                    #unbound
-                );
+                ::core::assert!(every(#actions, #arguments, Check::Declared), #undeclared);
+                ::core::assert!(every(#actions, #arguments, Check::Arity), #arity);
+                ::core::assert!(every(#actions, #arguments, Check::Wrapped), #unwrapped);
+                ::core::assert!(#budgeted || unbudgeted(#actions), #unbound);
             }
         });
+        let helpers = select_helpers();
         quote! {
-            const OWNER: &[(&str, usize)] = &[#(#table),*];
-            const fn same(left: &str, right: &str) -> bool {
-                let (left, right) = (left.as_bytes(), right.as_bytes());
-                if left.len() != right.len() {
+            const OWNER: &[(&str, usize, bool)] = &[#(#table),*];
+            #helpers
+            #(#assertions)*
+        }
+    }
+}
+
+/// The constant functions the select assertions call; the owner's `OWNER` table is declared
+/// beside them.
+fn select_helpers() -> TokenStream {
+    quote! {
+        #[derive(Clone, Copy)]
+        enum Check {
+            Declared,
+            Arity,
+            Wrapped,
+        }
+        const fn same(left: &str, right: &str) -> bool {
+            let (left, right) = (left.as_bytes(), right.as_bytes());
+            if left.len() != right.len() {
+                return false;
+            }
+            let mut at = 0;
+            while at < left.len() {
+                if left[at] != right[at] {
                     return false;
                 }
-                let mut at = 0;
-                while at < left.len() {
-                    if left[at] != right[at] {
-                        return false;
-                    }
-                    at += 1;
-                }
-                true
+                at += 1;
             }
-            const fn declared(name: &str, arguments: usize) -> bool {
-                let mut at = 0;
-                while at < OWNER.len() {
-                    if same(OWNER[at].0, name) && OWNER[at].1 == arguments {
-                        return true;
-                    }
-                    at += 1;
+            true
+        }
+        const fn holds(name: &str, arguments: usize, check: Check) -> bool {
+            let mut at = 0;
+            while at < OWNER.len() {
+                if same(OWNER[at].0, name) {
+                    return match check {
+                        Check::Declared => true,
+                        Check::Arity => OWNER[at].1 == arguments,
+                        Check::Wrapped => OWNER[at].2,
+                    };
                 }
-                false
+                at += 1;
             }
-            const fn declared_all(
-                actions: &[::overdrive_sim::spec::SelectedAction],
-                parent: usize,
-            ) -> bool {
-                let mut at = 0;
-                while at < actions.len() {
-                    let arguments = if actions[at].bare { 0 } else { parent };
-                    if !declared(actions[at].name, arguments) {
-                        return false;
-                    }
-                    at += 1;
+            false
+        }
+        const fn every(
+            actions: &[::overdrive_sim::spec::SelectedAction],
+            parent: usize,
+            check: Check,
+        ) -> bool {
+            let mut at = 0;
+            while at < actions.len() {
+                let arguments = if actions[at].bare { 0 } else { parent };
+                if !holds(actions[at].name, arguments, check) {
+                    return false;
                 }
-                true
+                at += 1;
             }
-            const fn unbudgeted(actions: &[::overdrive_sim::spec::SelectedAction]) -> bool {
-                let mut at = 0;
-                while at < actions.len() {
-                    if actions[at].budget {
-                        return false;
-                    }
-                    at += 1;
+            true
+        }
+        const fn unbudgeted(actions: &[::overdrive_sim::spec::SelectedAction]) -> bool {
+            let mut at = 0;
+            while at < actions.len() {
+                if actions[at].budget {
+                    return false;
                 }
-                true
+                at += 1;
             }
-            #(#assertions)*
+            true
         }
     }
 }
@@ -793,6 +850,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             "`#[derive(SpecEffect)]` does not support generic enums",
         ));
     }
+    if data.variants.is_empty() {
+        return Err(Error::new_spanned(
+            &input.ident,
+            "`#[derive(SpecEffect)]` needs at least one variant, each with a `#[spec(...)]` form",
+        ));
+    }
     let binding = read_binding(input)?;
     let source = load(&binding)?;
     let bounds = Bounds::resolve(&binding, &source)?;
@@ -807,11 +870,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         plans.iter().filter_map(|plan| plan.select.as_ref()).cloned().collect();
     let select_assertions = context.select_assertions(&uses);
     let arms: Vec<&TokenStream> = plans.iter().map(|plan| &plan.arm).collect();
-    let calls = if arms.is_empty() {
-        quote! { match *self {} }
-    } else {
-        quote! { match self { #(#arms),* } }
-    };
+    let calls = quote! { match self { #(#arms),* } };
 
     let ident = &input.ident;
     let derivation = binding
@@ -819,9 +878,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         .as_ref()
         .map_or_else(|| quote! { ::overdrive_sim::spec::Stateless }, |ty| quote! { #ty });
     let state = &binding.state;
-    let absolute = source.absolute.to_str().ok_or_else(|| {
-        Error::new_spanned(&binding.file, "the spec file's path is not valid UTF-8")
-    })?;
+    let utf8 = |path: &Path| {
+        path.to_str().map(str::to_owned).ok_or_else(|| {
+            Error::new_spanned(&binding.file, "a spec file's path is not valid UTF-8")
+        })
+    };
+    let (absolute, owner_absolute) = (utf8(&source.absolute)?, utf8(&source.owner_absolute)?);
     let (file, owner, trace) = (&binding.file, &binding.owner, &binding.trace);
     let (start, projection) = (&binding.start, &binding.projection);
     let ordinal = optional_bound(bounds.ordinal.as_ref());
@@ -835,9 +897,10 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     );
     Ok(quote! {
         const _: () = {
-            // The spec's bytes are part of the expansion: editing the file recompiles the crate
-            // and re-runs every check above.
+            // The bytes of the trace file and of the owner file are part of the expansion: editing
+            // either recompiles the crate and re-runs every check above.
             const _: &[u8] = ::core::include_bytes!(#absolute);
+            const _: &[u8] = ::core::include_bytes!(#owner_absolute);
             ::core::assert!(
                 <#derivation as ::overdrive_sim::spec::ActionDerivation<#ident>>::PROJECTION_ARITY == #arity,
                 #mismatch

@@ -114,10 +114,10 @@ pub fn shell_word(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
-/// The shrink oracle of a Quint rejection: a candidate stands only when its replay yielded a
-/// replay is `Some(Ok(run))` and Quint still rejects that run. A candidate that is `None` (a world
-/// with no spec) or `Some(Err(NotValidated))` (an off-spec row, a guard that did not hold) is not
-/// a failure and is never sent to Quint.
+/// The shrink oracle of a Quint rejection: a candidate stands only when its replay's trace is
+/// `Some(Ok(run))` and Quint still rejects that run. A candidate that is `None` (a scenario with
+/// no spec) or `Some(Err(NotValidated))` (an off-spec row, a guard that did not hold) is not a
+/// failure and is never sent to Quint.
 pub fn quint_still_rejects(
     spec_trace: Option<&Result<SpecRun, NotValidated>>,
     verdict_of: impl FnOnce(&SpecRun) -> Verdict,

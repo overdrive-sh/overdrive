@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "public-ingress-gateway",
-  "run_id": "3365071-1798310893.856",
-  "started": "2026-12-26T18:48:13.855592448Z",
-  "finished": "2026-12-26T18:53:42.475842048Z",
+  "run_id": "4075097-1798381223.536",
+  "started": "2026-12-27T14:20:23.536272896Z",
+  "finished": "2026-12-27T14:20:33.375965952Z",
   "jobs": 64,
   "tools": {
     "quint": "0.32.0",
@@ -12,14 +12,15 @@
     "kernel": "7.0.0-48-generic"
   },
   "git": {
-    "head": "e7888f7f5c09b89435a88ab772e6b639121804f4",
+    "head": "8618a58d569787fd27bed0889b72840bda280ad4",
     "dirty": true
   },
   "inputs": {
-    "checks.toml": "7b580d129034e5871517ddf956f614fbc6d460e30fab79500cd6b55223f9c0cc",
-    "gateway_application.qnt": "8d8901dde3b7d57098d677d0ca736f1df6c20fefac1b85a5f2d339d4841d002e",
+    "app_trace.qnt": "c622932841478cebb7faeeb5556a89433c17396b7a8305d042ad9e0610143d4b",
+    "checks.toml": "00dc832199163b37bc24e5345bc2e4d34e6d10b2af9bd6b5a906ea2d136a2621",
+    "gateway_application.qnt": "69848c6e2ad446f36ef7f405a001396d211b5cfcbb29e1a2d10dba14ddea02fd",
     "gateway_identity.qnt": "72d5628c65cfe3ed0cd9a15f40e63e99fbf31b2fa842962aa10a80986e1138d7",
-    "hazard/gateway_application_hazards.qnt": "07859274ca2584c0b6330945472d347860b67043de7f040150fbc7ea0cb2c708",
+    "hazard/gateway_application_hazards.qnt": "d238234ca95ba66021bbad7382388436fef27250486fee98321a7dcabfced8a2",
     "hazard/gateway_identity_hazards.qnt": "8f20fea9bd951d560500a55396dbebbaa261511c7a1381866d3876510200a253",
     "hazard/relay_exchange_hazards.qnt": "b4459b6534cb0f15548b0eb8f3e0fd80f7822e1845e2abb764219e123273f3b6",
     "hazard/selection_receipt_hazards.qnt": "04181999a649658bda33fdbbf8eaefadd2b5692e32df1f5a1604031a58d5a53f",
@@ -200,16 +201,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 8.796,
+      "seconds": 8.561,
       "retry_seconds": 0.0,
-      "wall_seconds": 8.796,
+      "wall_seconds": 8.561,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "f75189921b008b61e3f35ce5a90f47bbfca3584481e86f64122e121775bdcd2f",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "fc96d4c480d4efa63a611999294aca20a77858fa37c2559b290404fe6cb6643e",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-run-replace-valid",
@@ -223,16 +224,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 1.798,
+      "seconds": 1.797,
       "retry_seconds": 0.0,
-      "wall_seconds": 1.798,
+      "wall_seconds": 1.797,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "e4761540c3c96d90dc945359917b316eecd9d302a32b6deda23949e2c34cf872",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "6ac47876b21a376292f5f0fade67ac0f28a4fe43cc859d83995c48f1291bd71e",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-run-route-withdraw-drain",
@@ -246,16 +247,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 1.798,
+      "seconds": 2.088,
       "retry_seconds": 0.0,
-      "wall_seconds": 1.798,
+      "wall_seconds": 2.088,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "21550d238f3608c0a133ee58eaa499195ac3443bbc568cd2baf6068650e8de78",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "96279ebad96a00b3c30a65e2aeb5499b1a858cc51d71afdb4b7b30871bcca733",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-run-late-probe-after-supersession",
@@ -269,16 +270,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 1.798,
+      "seconds": 1.796,
       "retry_seconds": 0.0,
-      "wall_seconds": 1.798,
+      "wall_seconds": 1.796,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "b136d3a69d21cab34a1c2401d76270c3b72c8cbd97e1019759ad5450bab7d18a",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "65bac94f2cf09018122f686e6f034d4a66d8157ed009289c96652a23bee4d408",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-run-failed-candidate-not-restaged",
@@ -294,14 +295,14 @@
       "attempts": 1,
       "seconds": 1.797,
       "retry_seconds": 0.0,
-      "wall_seconds": 1.798,
+      "wall_seconds": 1.797,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "0effdd27b2815aecf683fbead68cf61baad9c0c85bd106def0fc935fa9e58823",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "402dc995c3b322cf2a7524c9c6570d3c4893cfd099e3184b0b269cd554a78344",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-run-restart-owner-ends-connections-and-restages",
@@ -315,16 +316,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 1.795,
+      "seconds": 1.796,
       "retry_seconds": 0.0,
-      "wall_seconds": 1.795,
+      "wall_seconds": 1.796,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "77733496bb55d89db32322b8416adeb7be3d3dd5d88da9573b38658fa388ca6f",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "2e29c9dc9575627898202a3f01ef54f9ad25bfb25b058e2a89f91a2938519af3",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-hazard-retire-while-leased",
@@ -338,16 +339,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.333,
+      "seconds": 8.812,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.333,
+      "wall_seconds": 8.812,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/application-hazard-retire-while-leased.tlc.txt",
       "condensed": "traces/application-hazard-retire-while-leased.txt",
       "failure_log": null,
-      "input_key": "6f998b786b02619cd4f9351c1f712d68641686dfdbe5669e0f55f0122ed2fca9",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "f7b44fb3e0899f51e64a45e49c505d7e3b01707bad2b6964d84f94fa68692e06",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-hazard-restage-failed",
@@ -361,16 +362,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.333,
+      "seconds": 9.064,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.333,
+      "wall_seconds": 9.064,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/application-hazard-restage-failed.tlc.txt",
       "condensed": "traces/application-hazard-restage-failed.txt",
       "failure_log": null,
-      "input_key": "e70cbaa7f429c4b6f6c3c06fed08bd072326ff004ea34952e54c3bc56616cfe2",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "13df3150c46d93d15dd150a071b3621965caf094cd3fc0880318090a546acd82",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "application-hazard-restart-keeps-leases",
@@ -384,16 +385,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 9.583,
+      "seconds": 9.355,
       "retry_seconds": 0.0,
-      "wall_seconds": 9.583,
+      "wall_seconds": 9.355,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/application-hazard-restart-keeps-leases.tlc.txt",
       "condensed": "traces/application-hazard-restart-keeps-leases.txt",
       "failure_log": null,
-      "input_key": "d60f10533a674316c1c94e548d9d7958dd74a530ea817b37d9338be824bfd405",
-      "run_id": "3105776-1798305341.244"
+      "input_key": "597efe7fb2184a2553120aea77fe3503edc11b7637cf833d69e3d7406c186ea5",
+      "run_id": "4075097-1798381223.536"
     },
     {
       "name": "receipt-safety-tlc",

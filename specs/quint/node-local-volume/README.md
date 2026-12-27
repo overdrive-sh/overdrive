@@ -26,7 +26,7 @@ Not modelled: volume size and `SizeMismatch`, `NameOccupied` and foreign logical
 |---|---|
 | `vol_ok` | exhaustive safety (TLC): 4 allocation ids, fault budget 2, `LIMIT = 3`, every operator and boot-time action including `shutdown` |
 | `vol_conf` | the named runs (REC = true: `conf_step` records the action for the conformance driver); 6 allocation ids and `LIMIT = 6`, production's `RESTART_BACKOFF_CEILING` + 1 (a chain fails ceiling + 1 times before `BackoffExhausted`), so the replay's `exhausted` matches production |
-| `vol_live_start` | liveness: never stopped or restarted, fault budget 2 < `LIMIT` |
+| `vol_live_start` | liveness (outside CI: `ci = false`): never stopped or restarted, fault budget 2 < `LIMIT` |
 | `hazard/volume_hazards.qnt` | one weakened rule per decision |
 
 ## Decision, invariant, hazard
@@ -49,9 +49,9 @@ All on `vol_conf` (the `#[quint_test]` pins). The single scenario-to-run table i
 
 ## Trace module `vol_trace`
 
-`vol_trace` (in `node_volume.qnt`) is the instance the generated trace chunks import (dst-seed-exploration): `vol_conf`'s
+`vol_trace` (in `vol_trace.qnt`, beside the spec; one module, one `import node_volume(...).* from "./node_volume"`, no `step`) is the instance the generated trace chunks import (dst-seed-exploration, ADR-0422): `vol_conf`'s
 parameters with `BOOTBOUND = true`, `NA = TRACE_NA = 6`, `FB = TRACE_FB = 6`, a `t_<Name>` wrapper per mapped action,
-`start_trace` and `vol_projects(active, held)`. It adds no check; `cargo xtask quint typecheck` covers it.
+`start_trace` and `vol_projects(active, held)`. It adds no check: `cargo xtask quint typecheck` covers it, and no model check imports it, so editing it re-keys no check.
 
 ## Projection for the conformance driver
 

@@ -9,11 +9,13 @@
 //! the environment of this test binary after an intentional diagnostic
 //! change, then review each one.
 //!
-//! The fixtures bind the real `node_volume.qnt` wherever it can produce the
-//! cause. `tests/compile_fail/qnt/wrapper_fixture.qnt` serves only the two
-//! wrapper causes the correct real specs cannot produce (a wrapper of the
-//! wrong arity or body); it is an input to the derive's scanner, not a
-//! conformance oracle.
+//! The fixtures bind the real trace file `vol_trace.qnt` wherever it can
+//! produce the cause. The trace files under `tests/compile_fail/qnt/` serve
+//! only the causes the correct real specs cannot produce (a wrapper of the
+//! wrong arity, body or line count, and a trace file that does not import its
+//! owner); each has the shape of a real trace file, and the wrapper ones import
+//! `qnt/wrapper_owner.qnt` by relative path. They are inputs to the derive's
+//! scanner, not conformance oracles.
 
 use overdrive_testing::overdrive_test_default;
 

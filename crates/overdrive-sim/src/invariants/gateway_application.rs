@@ -199,12 +199,12 @@ Y/HssrNGGTFXShz2cfBBiyl2kb5A5yG44hi3VVnW6Ifbwd7BoBDPtE55\n\
 // The effect vocabulary, its spec binding and its derivation (ADR-0422)
 // ---------------------------------------------------------------------------
 
-/// The effects a gateway scenario observes, bound to `gateway_application.qnt`.
+/// The effects a gateway scenario observes, bound to the trace file `app_trace.qnt`.
 ///
 /// The world records rows and no numbering: [`GatewayRows`] assigns the tokens and generation ids.
 #[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
 #[spec(
-    file = "specs/quint/public-ingress-gateway/gateway_application.qnt",
+    file = "specs/quint/public-ingress-gateway/app_trace.qnt",
     owner = "gateway_application",
     trace = "app_trace",
     start = "start_trace",
@@ -321,9 +321,10 @@ impl GatewayRows {
         if self.window.is_some() { Err(NotValidated(reason)) } else { Ok(()) }
     }
 
-    /// The calls of a variant that declares them.
-    fn declared(effect: &GatewayEffect) -> Result<Vec<ActionCall>, NotValidated> {
-        effect.calls().ok_or(NotValidated("an effect that declares its calls declared none"))
+    /// The calls of a variant that declares them: only the variants with an `action` form reach
+    /// here.
+    fn declared(effect: &GatewayEffect) -> Vec<ActionCall> {
+        effect.calls().unwrap_or_else(|| unreachable!("{effect:?} declares its calls"))
     }
 
     fn effect(
@@ -334,16 +335,16 @@ impl GatewayRows {
         match effect {
             GatewayEffect::RouteDeclared => {
                 self.refuse_inside_window("a Route was declared inside an owner-restart window")?;
-                actions.extend(Self::declared(effect)?);
+                actions.extend(Self::declared(effect));
             }
             GatewayEffect::RouteWithdrawn => {
                 self.refuse_inside_window("a Route was withdrawn inside an owner-restart window")?;
                 self.withdrawn_since_stage = true;
-                actions.extend(Self::declared(effect)?);
+                actions.extend(Self::declared(effect));
             }
             GatewayEffect::ConnectionOpened => {
                 self.refuse_inside_window("a connection opened inside an owner-restart window")?;
-                actions.extend(Self::declared(effect)?);
+                actions.extend(Self::declared(effect));
             }
             GatewayEffect::StatusPublished(row) => match &mut self.window {
                 Some(last) => *last = row.clone(),
@@ -422,7 +423,9 @@ impl GatewayRows {
         if self.stages > generation_bound() {
             return Err(NotValidated("more stages than the spec's generation bound (MAXG)"));
         }
-        self.gids.insert(generation, self.stages);
+        if self.gids.insert(generation, self.stages).is_some() {
+            return Err(NotValidated("the owner staged a generation id it already staged"));
+        }
         self.withdrawn_since_stage = false;
         actions.push(action("stage", Vec::new()));
         Ok(())
@@ -2607,8 +2610,8 @@ impl<R: ScenarioRows> TimelineWorld for GatewayWorld<R> {
         self.close_step().await
     }
 
-    fn spec_trace(&self, _rows: &[R]) -> Option<Result<SpecRun, NotValidated>> {
-        Some(self.gateway_run())
+    fn spec_trace(&self, _rows: &[R]) -> Result<SpecRun, NotValidated> {
+        self.gateway_run()
     }
 
     async fn safety(&mut self) -> Result<(), Violation> {
@@ -3039,45 +3042,13 @@ mod tests {
         ]
     }
 
-    /// Asserts the reason names the shape by one of the given words (case-insensitive). The words
-    /// are the distinctive ones of the shape; the reason's exact text is not the contract.
-    fn assert_names_the_shape(outcome: &Result<SpecRun, NotValidated>, words: &[&str]) {
-        let Err(reason) = outcome else {
-            panic!("an unclassifiable shape must be not validated, got {outcome:?}");
-        };
-        let text = reason.0.to_lowercase();
-        assert!(
-            words.iter().any(|word| text.contains(&word.to_lowercase())),
-            "the reason must name the shape (one of {words:?}); got {reason}"
-        );
-    }
-
-    /// Asserts the binding's spec file is `gateway_application` under the public-ingress-gateway
-    /// spec directory and exists in the repository: the path is walked as components so no
-    /// spec-path literal appears.
-    fn assert_binding_names_gateway_application_spec(file: &str) {
-        let path = std::path::Path::new(file);
-        assert_eq!(
-            path.file_stem(),
-            Some(std::ffi::OsStr::new("gateway_application")),
-            "the binding names the gateway_application spec"
-        );
-        assert_eq!(
-            path.extension(),
-            Some(std::ffi::OsStr::new("qnt")),
-            "the binding names a Quint module"
-        );
-        let directory = path
-            .parent()
-            .and_then(std::path::Path::file_name)
-            .expect("the binding has a parent directory");
-        assert_eq!(directory, "public-ingress-gateway", "the spec directory");
-        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let root = manifest
-            .ancestors()
-            .find(|dir| dir.join("specs").join("quint").is_dir())
-            .expect("an ancestor of the crate holds the spec tree");
-        assert!(root.join(path).is_file(), "{file} resolves under {}", root.display());
+    /// Asserts the outcome is `NotValidated` with exactly this reason: each unclassifiable shape
+    /// has its own pinned reason, so two arms with their reasons swapped fail.
+    fn assert_not_validated(outcome: &Result<SpecRun, NotValidated>, reason: &'static str) {
+        match outcome {
+            Err(got) => assert_eq!(got, &NotValidated(reason)),
+            Ok(_) => panic!("an unclassifiable shape must be not validated, got {outcome:?}"),
+        }
     }
 
     /// Contract: the gateway binds `gateway_application`'s `app_trace`: owner module, trace
@@ -3089,7 +3060,12 @@ mod tests {
     fn the_gateway_vocabulary_binds_the_application_spec_trace_and_reads_its_generation_bound() {
         let binding = GatewayEffect::BINDING;
 
-        assert_binding_names_gateway_application_spec(binding.file);
+        crate::spec::tests::assert_binding_names_trace_file(
+            binding.file,
+            "public-ingress-gateway",
+            "app_trace",
+            "GatewayEffect::BINDING",
+        );
         assert_eq!(binding.owner, "gateway_application");
         assert_eq!(binding.trace, "app_trace");
         assert_eq!(binding.start, "start_trace");
@@ -3494,7 +3470,7 @@ mod tests {
     fn a_connection_opened_inside_the_restart_window_is_not_validated() {
         let outcome = derive(window_holding(vec![GatewayEffect::ConnectionOpened]));
 
-        assert_names_the_shape(&outcome, &["connection", "restart", "window"]);
+        assert_not_validated(&outcome, "a connection opened inside an owner-restart window");
     }
 
     /// Unclassifiable: a `RouteDeclared` inside the restart window.
@@ -3504,7 +3480,7 @@ mod tests {
     fn a_route_declared_inside_the_restart_window_is_not_validated() {
         let outcome = derive(window_holding(vec![GatewayEffect::RouteDeclared]));
 
-        assert_names_the_shape(&outcome, &["declare", "restart", "window"]);
+        assert_not_validated(&outcome, "a Route was declared inside an owner-restart window");
     }
 
     /// Unclassifiable: a `RouteWithdrawn` inside the restart window.
@@ -3514,7 +3490,7 @@ mod tests {
     fn a_route_withdrawn_inside_the_restart_window_is_not_validated() {
         let outcome = derive(window_holding(vec![GatewayEffect::RouteWithdrawn]));
 
-        assert_names_the_shape(&outcome, &["withdraw", "restart", "window"]);
+        assert_not_validated(&outcome, "a Route was withdrawn inside an owner-restart window");
     }
 
     /// Unclassifiable: a second `GatewayShutdownBegan` inside an open window.
@@ -3524,7 +3500,7 @@ mod tests {
     fn a_second_shutdown_beginning_inside_the_restart_window_is_not_validated() {
         let outcome = derive(window_holding(vec![GatewayEffect::GatewayShutdownBegan]));
 
-        assert_names_the_shape(&outcome, &["shutdown", "restart", "window"]);
+        assert_not_validated(&outcome, "a second shutdown began inside an owner-restart window");
     }
 
     /// Unclassifiable: a `GatewayRestarted` with no open window.
@@ -3537,7 +3513,7 @@ mod tests {
 
         let outcome = derive(trace);
 
-        assert_names_the_shape(&outcome, &["restart", "window"]);
+        assert_not_validated(&outcome, "the owner restarted with no owner-restart window open");
     }
 
     /// Unclassifiable: the status last seen in the window is not empty when it closes (the
@@ -3558,7 +3534,10 @@ mod tests {
 
         let outcome = derive(trace);
 
-        assert_names_the_shape(&outcome, &["empty", "status", "restart"]);
+        assert_not_validated(
+            &outcome,
+            "the status at the end of an owner-restart window is not empty",
+        );
     }
 
     /// Unclassifiable: a window that holds no row closes against the previous status, which is
@@ -3575,7 +3554,10 @@ mod tests {
 
         let outcome = derive(trace);
 
-        assert_names_the_shape(&outcome, &["empty", "status", "restart"]);
+        assert_not_validated(
+            &outcome,
+            "the status at the end of an owner-restart window is not empty",
+        );
     }
 
     /// Unclassifiable: a Current generation id that was never staged.
@@ -3588,7 +3570,10 @@ mod tests {
             read(None, Some(id(1)), &[]),
         )]);
 
-        assert_names_the_shape(&outcome, &["stage", "current", "generation"]);
+        assert_not_validated(
+            &outcome,
+            "a generation the owner reports as current, draining or closed was never staged",
+        );
     }
 
     /// Unclassifiable: more stages than `MAXG`, read from the binding. `MAXG` stages derive; one
@@ -3600,7 +3585,10 @@ mod tests {
         let max = GatewayEffect::BINDING.bound("MAXG").expect("the binding reads MAXG");
 
         assert!(derive(stages(max)).is_ok(), "{max} stages are within the bound");
-        assert_names_the_shape(&derive(stages(max + 1)), &["stage", "generation", "bound", "maxg"]);
+        assert_not_validated(
+            &derive(stages(max + 1)),
+            "more stages than the spec's generation bound (MAXG)",
+        );
     }
 
     /// The token counter and `next_gid` continue across a restart, so the bound counts stages
@@ -3627,6 +3615,9 @@ mod tests {
         };
 
         assert!(derive(split(max)).is_ok(), "{max} stages across a restart are within the bound");
-        assert_names_the_shape(&derive(split(max + 1)), &["stage", "generation", "bound", "maxg"]);
+        assert_not_validated(
+            &derive(split(max + 1)),
+            "more stages than the spec's generation bound (MAXG)",
+        );
     }
 }

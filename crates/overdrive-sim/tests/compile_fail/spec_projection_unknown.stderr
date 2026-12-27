@@ -1,4 +1,4 @@
-error: `projection` names `vol_projection_missing`, which is not a `def` declared in module `vol_trace` of `specs/quint/node-local-volume/node_volume.qnt`
+error: `projection` names `vol_projection_missing`, which is not a `def` declared in module `vol_trace` of `specs/quint/node-local-volume/vol_trace.qnt`
   --> tests/compile_fail/spec_projection_unknown.rs:24:18
    |
 24 |     projection = "vol_projection_missing",

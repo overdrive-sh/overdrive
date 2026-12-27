@@ -1,0 +1,5 @@
+error: variant `Soloed`: wrapper `t_Solo` of module `wrapper_multiline_trace` in `crates/overdrive-sim/tests/compile_fail/qnt/wrapper_multiline_fixture.qnt` spans lines: the derive reads one-line wrappers only
+  --> tests/compile_fail/spec_wrapper_body_multiline.rs:29:21
+   |
+29 |     #[spec(action = "Solo", args(a))]
+   |                     ^^^^^^

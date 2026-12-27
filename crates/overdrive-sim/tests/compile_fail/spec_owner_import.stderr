@@ -1,0 +1,5 @@
+error: module `owner_import_trace` of `crates/overdrive-sim/tests/compile_fail/qnt/owner_import_fixture.qnt` does not import module `wrapper_owner`: the trace file imports `owner` with exactly one `import wrapper_owner(...).* from "<relative path>"`
+  --> tests/compile_fail/spec_owner_import.rs:21:13
+   |
+21 |     owner = "wrapper_owner",
+   |             ^^^^^^^^^^^^^^^

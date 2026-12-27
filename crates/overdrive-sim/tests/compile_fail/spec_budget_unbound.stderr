@@ -1,4 +1,4 @@
-error: variant `ControlPlaneRestarted`: `budget` on action `CpCrash` needs `budget(bound = "<val>")` in the binding of `specs/quint/node-local-volume/node_volume.qnt`
+error: variant `ControlPlaneRestarted`: `budget` on action `CpCrash` needs `budget(bound = "<val>")` in the binding of `specs/quint/node-local-volume/vol_trace.qnt`
   --> tests/compile_fail/spec_budget_unbound.rs:29:21
    |
 29 |     #[spec(action = "CpCrash", budget)]

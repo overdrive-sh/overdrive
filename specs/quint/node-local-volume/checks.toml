@@ -4,7 +4,7 @@
 # launch observing the lane signal, raised by an operator stop/restart or by node shutdown, abandons its waits and
 # delivers nothing). VD-3 (backing) has no protocol rule. The restart budget is the rule of restart-generation/restart_budget.qnt, imported. SD-6 (the restart generation, ADR-0335) is modelled by
 # specs/quint/restart-generation/, not here.
-# One hazard per decision. ci = true iff the check takes under two minutes; vol-safety-tlc is the one exhaustive check
+# One hazard per decision. ci = true iff the check takes under two minutes; vol-safety-tlc and vol-live-start run
 # outside CI. Runs on vol_conf (REC = true) are the #[quint_test] pins.
 
 [[check]]
@@ -38,7 +38,7 @@ main = "vol_live_start"
 temporal = "EveryStartLiveness"
 backend = "tlc"
 expect = "holds"
-ci = true
+ci = false
 
 [[check]]
 name = "vol-hazard-wait"

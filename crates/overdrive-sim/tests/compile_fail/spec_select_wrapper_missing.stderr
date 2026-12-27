@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: variant `Observed`: `select = picked` names an action with no valid wrapper `t_<Name>` in module `vol_trace` of `specs/quint/node-local-volume/vol_trace.qnt`
+  --> tests/compile_fail/spec_select_wrapper_missing.rs:24:35
+   |
+24 | #[derive(Clone, Debug, PartialEq, SpecEffect)]
+   |                                   ^^^^^^^^^^ evaluation of `_` failed here

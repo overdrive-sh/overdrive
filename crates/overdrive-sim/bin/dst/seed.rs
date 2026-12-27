@@ -255,7 +255,7 @@ pub fn run_sweep(
         |jobs| usize::try_from(jobs).unwrap_or(usize::MAX),
     );
     let next = AtomicU64::new(0);
-    // The traces collected so far: a budgeted sweep keeps back the time to validate them.
+    // The derived traces collected so far: a budgeted sweep keeps back the time to validate them.
     let collected = AtomicUsize::new(0);
     let (sender, receiver) = mpsc::channel::<SeedAnswer>();
     let mut ledger = SweepLedger::default();
@@ -290,7 +290,7 @@ pub fn run_sweep(
             let (run, failures) = absorb(answer, console);
             if let Some(run) = &run {
                 validation.offer_seed(index, run);
-                collected.store(validation.pending.len(), Ordering::SeqCst);
+                collected.store(validation.derived(), Ordering::SeqCst);
             }
             ledger.record(index, run, failures);
         }

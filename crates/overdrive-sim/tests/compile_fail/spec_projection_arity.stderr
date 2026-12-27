@@ -1,4 +1,4 @@
-error[E0080]: evaluation panicked: the projection `vol_projects` of module `vol_trace` in `specs/quint/node-local-volume/node_volume.qnt` takes 2 parameter(s), which differs from `PROJECTION_ARITY` of the binding's derivation
+error[E0080]: evaluation panicked: the projection `vol_projects` of module `vol_trace` in `specs/quint/node-local-volume/vol_trace.qnt` takes 2 parameter(s), which differs from `PROJECTION_ARITY` of the binding's derivation
   --> tests/compile_fail/spec_projection_arity.rs:16:35
    |
 16 | #[derive(Clone, Debug, PartialEq, SpecEffect)]

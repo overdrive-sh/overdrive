@@ -68,8 +68,8 @@ use overdrive_core::guest_transport::{
 use overdrive_core::id::{AllocationId, NodeId, WorkloadId};
 use overdrive_core::testing::volume::volume_size_gib;
 use overdrive_core::traits::driver::{
-    AllocationSpec, Driver as _, DriverError, DriverPayload, DriverStartClass, Resources,
-    VmPayload, VmStartFailure, VolumePayload,
+    AllocationSpec, Driver as _, DriverError, DriverPayload, DriverStartClass, DriverType,
+    Resources, VmPayload, VmStartFailure, VolumePayload,
 };
 use overdrive_core::traits::observation_store::ObservationStore;
 use overdrive_core::traits::vmm::{
@@ -121,12 +121,12 @@ use crate::{FaultClass, RootSeed};
 // ---------------------------------------------------------------------------
 
 /// The effects a volume scenario observes at the owner and its driven ports, bound to
-/// `node_volume.qnt`. The attributes are the effect-to-action table: there is no other.
+/// the trace file `vol_trace.qnt`. The attributes are the effect-to-action table: there is no other.
 ///
 /// `alloc` is the scenario-local allocation ordinal, 1-based, in mint order.
 #[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
 #[spec(
-    file = "specs/quint/node-local-volume/node_volume.qnt",
+    file = "specs/quint/node-local-volume/vol_trace.qnt",
     owner = "node_volume",
     trace = "vol_trace",
     start = "start_trace",
@@ -1014,8 +1014,8 @@ struct EffectLog {
 type SharedLog = Arc<Mutex<EffectLog>>;
 
 impl EffectLog {
-    /// A `VmDriver::start` returned. An outcome with no spec action (the VMM refused the create,
-    /// or any other failure) takes the trace out of validation.
+    /// A `VmDriver::start` returned. An outcome with no spec action (a failure the driver
+    /// classifies no further) takes the trace out of validation.
     fn returned(&mut self, alloc: u32, outcome: Outcome) {
         let outcome = match outcome {
             Outcome::Ok => StartOutcome::Ok,
@@ -1024,7 +1024,8 @@ impl EffectLog {
             Outcome::CommandFailed => StartOutcome::CommandFailed,
             Outcome::BootDeadlineExceeded => StartOutcome::BootDeadlineExceeded,
             // The refusal is already recorded as `VmmCreateRefused` at the `Vmm` double, which is
-            // the spec's `VmmSpawnFail` and ends the launch: the return carries no outcome of its own.
+            // the spec's `VmmSpawnFail` and ends the launch: the return carries no outcome of its
+            // own.
             Outcome::CreateFailed => return,
             // No pinned effect maps this outcome to a spec action (any other failure): the trace
             // leaves validation.
@@ -1248,6 +1249,9 @@ impl Outcome {
                 DriverStartClass::Vm(VmStartFailure::BootDeadlineExceeded { .. }) => {
                     Self::BootDeadlineExceeded
                 }
+                // `VmmError::Create` (the VMM refused the create) reaches the caller as the
+                // driver's unclassified start failure.
+                DriverStartClass::Unclassified { driver: DriverType::Vm } => Self::CreateFailed,
                 _ => Self::Other,
             },
             Err(_) => Self::Other,
@@ -1300,7 +1304,6 @@ pub(crate) struct VolumeWorld<R> {
     reported_volumes: usize,
     /// The launches whose VMM refused the create for a reason of its own, from the events the
     /// trace holds.
-    failed_creates: BTreeSet<u32>,
     /// What the world observed at the last read; the creates it holds grow with the recorder's.
     seen: Observed,
     /// A killed VMM's claim lingers undrained.
@@ -1383,7 +1386,6 @@ impl<R: VolumeRows> VolumeWorld<R> {
             pacer: TickPacer::new(OWNER_TICK),
             reported_events: 0,
             reported_volumes: 0,
-            failed_creates: BTreeSet::new(),
             seen: Observed {
                 attachments: Vec::new(),
                 volumes_created: 0,
@@ -1731,7 +1733,6 @@ impl<R: VolumeRows> VolumeWorld<R> {
                     trace.scenario("vmm-create-refused", format!("alloc={alloc}"));
                 }
                 Seen::Failed { alloc } => {
-                    self.failed_creates.insert(alloc);
                     trace.scenario("vmm-create-failed", format!("alloc={alloc}"));
                 }
             }
@@ -1754,12 +1755,6 @@ impl<R: VolumeRows> VolumeWorld<R> {
             }
             let Some(start) = launch.start.take() else { continue };
             let outcome = start.await.map_or(Outcome::Other, |result| Outcome::of(&result));
-            let create_failed = self.failed_creates.contains(&launch.index);
-            let outcome = if outcome == Outcome::Other && create_failed {
-                Outcome::CreateFailed
-            } else {
-                outcome
-            };
             launch.outcome = Some(outcome);
             self.ran += 1;
             if outcome == Outcome::CreateFailed && launch.attempt < RESTART_BACKOFF_CEILING {
@@ -2016,8 +2011,8 @@ impl<R: VolumeRows> TimelineWorld for VolumeWorld<R> {
         }
     }
 
-    fn spec_trace(&self, rows: &[R]) -> Option<Result<SpecRun, NotValidated>> {
-        Some(self.volume_run(rows))
+    fn spec_trace(&self, rows: &[R]) -> Result<SpecRun, NotValidated> {
+        self.volume_run(rows)
     }
 
     async fn final_state(&mut self) -> String {
@@ -2087,32 +2082,6 @@ impl TimelineScenario for VolumeNoDrainScenario {
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "tests fail by panicking on a violated precondition")]
 mod tests {
-    /// Asserts the binding's spec file is `node_volume` under the node-local-volume spec directory
-    /// and exists in the repository: the path is walked as components so no spec-path literal appears.
-    fn assert_binding_names_node_volume_spec(file: &str, context: &str) {
-        let path = std::path::Path::new(file);
-        assert_eq!(
-            path.file_stem(),
-            Some(std::ffi::OsStr::new("node_volume")),
-            "{context}: the binding names the node_volume spec"
-        );
-        assert_eq!(
-            path.extension(),
-            Some(std::ffi::OsStr::new("qnt")),
-            "{context}: the binding names a Quint module"
-        );
-        let directory = path
-            .parent()
-            .and_then(std::path::Path::file_name)
-            .unwrap_or_else(|| panic!("{context}: the binding has a parent directory"));
-        assert_eq!(directory, "node-local-volume", "{context}: the spec directory");
-        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let root = manifest
-            .ancestors()
-            .find(|dir| dir.join("specs").join("quint").is_dir())
-            .unwrap_or_else(|| panic!("{context}: no ancestor of the crate holds the spec tree"));
-        assert!(root.join(path).is_file(), "{context}: {file} resolves under {}", root.display());
-    }
     use super::*;
 
     fn seen(attachments: usize, volumes: usize, refused: usize, alive: usize) -> Observed {
@@ -2214,6 +2183,7 @@ mod tests {
     // over `ClaimRead::args()`.
     // -----------------------------------------------------------------------------------------
 
+    use crate::harness::drive;
     use crate::spec::{ActionCall, Arg, DerivedStep, SpecBound, SpecEffect, SpecState};
     use crate::{SpecCoverage, SpecRun, SpecStep, spec_coverage};
 
@@ -2337,7 +2307,7 @@ mod tests {
         assert_eq!(ClaimRead::Held.args(), vec![Arg::Bool(true), Arg::Bool(true)]);
     }
 
-    /// Contract: the binding names `node_volume.qnt`, its owner `node_volume`, trace module
+    /// Contract: the binding names the trace file `vol_trace.qnt`, its owner `node_volume`, trace module
     /// `vol_trace`, start action `start_trace` and projection `vol_projects`; the ordinal cap
     /// and the fault budget are `TRACE_NA` and `TRACE_FB`, both 6; no further bounds. And the
     /// three volume invariants are covered by that binding while a scenario with no spec is not.
@@ -2346,7 +2316,12 @@ mod tests {
     fn the_three_volume_invariants_are_covered_by_the_node_volume_binding() {
         let binding = VolumeEffect::BINDING;
 
-        assert_binding_names_node_volume_spec(binding.file, "VolumeEffect::BINDING");
+        crate::spec::tests::assert_binding_names_trace_file(
+            binding.file,
+            "node-local-volume",
+            "vol_trace",
+            "VolumeEffect::BINDING",
+        );
         assert_eq!(binding.owner, "node_volume");
         assert_eq!(binding.trace, "vol_trace");
         assert_eq!(binding.start, "start_trace");
@@ -2475,6 +2450,64 @@ mod tests {
                 plain("VmmSpawn", vec![int(1)]),
                 plain("BootDeadline", vec![int(1)]),
             ]
+        );
+    }
+
+    /// Drive `rows` against a world built for `kind` through the timeline driver's own path, then
+    /// hand back the world; `before` runs on the built world first (an armed fault hook).
+    async fn driven_world(
+        kind: Kind,
+        rows: Vec<VolumeSingleWriterRow>,
+        before: impl FnOnce(&VolumeWorld<VolumeSingleWriterRow>),
+    ) -> (VolumeWorld<VolumeSingleWriterRow>, Vec<VolumeSingleWriterRow>) {
+        let mut plan = VolumeSingleWriterScenario::plan(RootSeed::new(1));
+        plan.row = rows;
+        let mut world = match VolumeWorld::build(&plan, kind).await {
+            Ok(world) => world,
+            Err(violation) => panic!("the volume world did not build: {}", violation.cause),
+        };
+        before(&world);
+        let name = kind.invariant().as_canonical();
+        let _ = drive(name, &mut world, &plan.row).await;
+        (world, plan.row)
+    }
+
+    /// Contract: a launch spawned while the spec's launch guard does not hold (a second plain
+    /// `launch` row while the first allocation's VMM is alive; no row is off-spec) makes the run
+    /// `NotValidated` with the guard's reason. Oracle: `volume_run` over the world the rows
+    /// drove. Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_launch_spawned_while_the_specs_launch_guard_does_not_hold_is_not_validated() {
+        let rows = vec![
+            VolumeSingleWriterRow::launch(1_000, false),
+            VolumeSingleWriterRow::launch(20_000, false),
+            VolumeSingleWriterRow::heal(40_000),
+        ];
+
+        let (world, rows) = driven_world(Kind::SingleWriter, rows, |_| {}).await;
+
+        assert_eq!(
+            world.volume_run(&rows).expect_err("the second launch began off the guard"),
+            NotValidated("a launch began while the spec's launch guard did not hold")
+        );
+    }
+
+    /// Contract: a start that returned an outcome no pinned effect maps to a spec action (here the
+    /// VMM refusing the create) makes the run `NotValidated` with its reason, though no schedule
+    /// row is off-spec and every launch began on the guard. Oracle: `volume_run` over the world
+    /// the rows drove, the create refusal armed as the `fault-vmm-create-failure` row arms it.
+    /// Tier 1. `CONTRACT_SHAPE`: pure-function.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_start_outcome_the_spec_has_no_action_for_is_not_validated() {
+        let rows =
+            vec![VolumeSingleWriterRow::launch(1_000, false), VolumeSingleWriterRow::heal(20_000)];
+
+        let (world, rows) =
+            driven_world(Kind::SingleWriter, rows, VolumeWorld::fail_next_create).await;
+
+        assert_eq!(
+            world.volume_run(&rows).expect_err("the refused create has no spec action"),
+            NotValidated("a start outcome the spec has no action for")
         );
     }
 

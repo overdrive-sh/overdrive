@@ -1,6 +1,6 @@
 //! `SpecRun::derive`, `Stateless` and `SpecRun::recorded`, exercised through
 //! test-local effect types that use the derives against the real volume spec
-//! (`node_volume.qnt`, trace module `vol_trace`). A bound is read from the
+//! (`node_volume.qnt`, trace module `vol_trace` in `vol_trace.qnt`). A bound is read from the
 //! binding, never restated, so a deliberate cap change in the spec does not
 //! break these tests.
 
@@ -49,7 +49,7 @@ enum Ended {
 /// Default derivation (`Stateless`): every variant declares its calls.
 #[derive(Clone, Debug, PartialEq, SpecEffect)]
 #[spec(
-    file = "specs/quint/node-local-volume/node_volume.qnt",
+    file = "specs/quint/node-local-volume/vol_trace.qnt",
     owner = "node_volume",
     trace = "vol_trace",
     start = "start_trace",
@@ -86,7 +86,7 @@ struct Counting {
 
 #[derive(Clone, Debug, PartialEq, SpecEffect)]
 #[spec(
-    file = "specs/quint/node-local-volume/node_volume.qnt",
+    file = "specs/quint/node-local-volume/vol_trace.qnt",
     owner = "node_volume",
     trace = "vol_trace",
     start = "start_trace",
@@ -122,33 +122,37 @@ impl ActionDerivation<Scripted> for Counting {
     }
 }
 
-/// An effect type with a `derived` variant whose derivation delegates to `Stateless`.
-#[derive(Default)]
-struct ViaStateless;
-
-#[derive(Clone, Debug, PartialEq, SpecEffect)]
-#[spec(
-    file = "specs/quint/node-local-volume/node_volume.qnt",
-    owner = "node_volume",
-    trace = "vol_trace",
-    start = "start_trace",
-    projection = "vol_projects",
-    state = Claim,
-    derivation = ViaStateless
-)]
-enum Mixed {
-    #[spec(action = "Declare")]
-    Declared,
-    #[spec(derived)]
-    Owned,
-}
-
-impl ActionDerivation<Mixed> for ViaStateless {
-    const PROJECTION_ARITY: usize = <Stateless as ActionDerivation<Mixed>>::PROJECTION_ARITY;
-
-    fn step(&mut self, effects: &[Mixed], state: &Claim) -> Result<DerivedStep, NotValidated> {
-        Stateless.step(effects, state)
-    }
+/// Asserts a binding's `file` is the trace file `<stem>.qnt` under the spec directory `directory`
+/// and exists in the repository: the path is walked as components so no spec-path literal
+/// appears. Shared by the vocabularies' binding tests, which cannot each carry a copy.
+pub fn assert_binding_names_trace_file(
+    file: &str,
+    directory: &str,
+    stem: &str,
+    context: &str,
+) {
+    let path = std::path::Path::new(file);
+    assert_eq!(
+        path.file_stem(),
+        Some(std::ffi::OsStr::new(stem)),
+        "{context}: the binding names the {stem} trace file"
+    );
+    assert_eq!(
+        path.extension(),
+        Some(std::ffi::OsStr::new("qnt")),
+        "{context}: the binding names a Quint module"
+    );
+    let parent = path
+        .parent()
+        .and_then(std::path::Path::file_name)
+        .unwrap_or_else(|| panic!("{context}: the binding has a parent directory"));
+    assert_eq!(parent, directory, "{context}: the spec directory");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest
+        .ancestors()
+        .find(|dir| dir.join("specs").join("quint").is_dir())
+        .unwrap_or_else(|| panic!("{context}: no ancestor of the crate holds the spec tree"));
+    assert!(root.join(path).is_file(), "{context}: {file} resolves under {}", root.display());
 }
 
 fn call(name: &'static str, args: Vec<Arg>, budget: bool) -> ActionCall {
@@ -294,8 +298,7 @@ fn recorded_returns_the_steps_for_the_effect_type_and_none_for_another() {
         assert_eq!(got.effects, want.effects);
         assert_eq!(got.state, want.state);
     }
-    assert!(run.recorded::<Mixed>().is_none(), "another effect type has no recorded steps here");
-    assert!(run.recorded::<Scripted>().is_none());
+    assert!(run.recorded::<Scripted>().is_none(), "another effect type has no recorded steps here");
 }
 
 #[test]
@@ -328,19 +331,6 @@ fn stateless_maps_the_effects_calls_in_order_and_expects_the_state_args() {
 }
 
 #[test]
-fn stateless_is_not_validated_for_an_effect_whose_calls_is_none() {
-    let positive =
-        SpecRun::derive(vec![SpecStep { effects: vec![Mixed::Declared], state: Claim::Free }]);
-    assert!(positive.is_ok(), "{positive:?}");
-
-    let derived = SpecRun::derive(vec![SpecStep {
-        effects: vec![Mixed::Declared, Mixed::Owned],
-        state: Claim::Free,
-    }]);
-    assert!(matches!(derived, Err(NotValidated(_))), "{derived:?}");
-}
-
-#[test]
 fn calls_of_a_select_variant_are_the_selected_actions_with_the_parents_args() {
     let check = Vol::ClaimObserved { alloc: 3, claim: Seen::Free };
     assert_eq!(check.calls(), Some(vec![call("LaunchCheck", vec![Arg::Int(3)], false)]));
@@ -365,5 +355,5 @@ fn calls_of_a_select_variant_are_the_selected_actions_with_the_parents_args() {
     let failed = Vol::StartReturned { alloc: 3, outcome: Ended::CommandFailed };
     assert_eq!(failed.calls(), Some(vec![call("LaunchCmdFail", vec![Arg::Int(3)], true)]));
 
-    assert_eq!(Mixed::Owned.calls(), None, "a `derived` variant declares no calls");
+    assert_eq!(Scripted::Refuse.calls(), None, "a `derived` variant declares no calls");
 }

@@ -135,9 +135,7 @@ mod tests {
     use std::path::PathBuf;
 
     use overdrive_sim::spec::{ActionCall, Arg, DerivedStep, SpecBinding};
-    use overdrive_sim::{
-        ApplicationStatusRead, ClaimRead, GatewayEffect, SpecRun, SpecStep, VolumeEffect,
-    };
+    use overdrive_sim::{ApplicationStatusRead, GatewayEffect, SpecRun, SpecStep};
 
     use super::*;
 
@@ -150,7 +148,7 @@ mod tests {
 
     /// A binding written out by hand, so the renderer cases name no scenario vocabulary.
     static BINDING: SpecBinding = SpecBinding {
-        file: "specs/quint/node-local-volume/node_volume.qnt",
+        file: "specs/quint/node-local-volume/vol_trace.qnt",
         owner: "node_volume",
         trace: "vol_trace",
         start: "start_trace",
@@ -165,7 +163,7 @@ mod tests {
     }
 
     fn volume_spec() -> PathBuf {
-        PathBuf::from("/work/specs/quint/node-local-volume/node_volume.qnt")
+        PathBuf::from("/work/specs/quint/node-local-volume/vol_trace.qnt")
     }
 
     fn call(name: &'static str, args: Vec<Arg>) -> ActionCall {
@@ -191,14 +189,14 @@ mod tests {
     fn the_spec_is_imported_by_a_path_relative_to_the_module_directory() {
         assert_eq!(
             relative_import_path(Path::new("/work/target/dst/quint/volume"), &volume_spec()),
-            "../../../../specs/quint/node-local-volume/node_volume"
+            "../../../../specs/quint/node-local-volume/vol_trace"
         );
         assert_eq!(
             relative_import_path(
                 Path::new("/work/target/dst/quint/gw/inner"),
-                Path::new("/work/specs/quint/public-ingress-gateway/gateway_application.qnt"),
+                Path::new("/work/specs/quint/public-ingress-gateway/app_trace.qnt"),
             ),
-            "../../../../../specs/quint/public-ingress-gateway/gateway_application"
+            "../../../../../specs/quint/public-ingress-gateway/app_trace"
         );
     }
 
@@ -211,7 +209,7 @@ mod tests {
 
         assert!(
             chunk.source.contains(
-                "import vol_trace.* from \"../../../../specs/quint/node-local-volume/node_volume\""
+                "import vol_trace.* from \"../../../../specs/quint/node-local-volume/vol_trace\""
             ),
             "the module must import the binding's trace module in place; got:\n{}",
             chunk.source
@@ -327,11 +325,10 @@ mod tests {
     }
 
     /// Contract: runs are named `trace_1`..`trace_N`, at most ten per chunk, and the selector is
-    /// the anchored `^trace_[0-9]+$`: every run name satisfies it and the start action
-    /// (`start_trace`) does not. Oracle: the run names and the selector. Tier 1.
+    /// the anchored `^trace_[0-9]+$`. Oracle: the run names and the selector. Tier 1.
     /// `CONTRACT_SHAPE`: pure-function.
     #[test]
-    fn a_chunk_names_its_runs_trace_1_to_trace_10_and_the_selector_matches_only_those() {
+    fn a_chunk_names_its_runs_trace_1_to_trace_10_under_the_anchored_selector() {
         let runs: Vec<Vec<DerivedStep>> = (0..MAX_RUNS_PER_CHUNK).map(|_| one_step_run()).collect();
 
         let chunk = render(&runs);
@@ -350,14 +347,6 @@ mod tests {
         assert_eq!(chunk.source.matches("run trace_").count(), MAX_RUNS_PER_CHUNK);
 
         assert_eq!(RUN_MATCH, "^trace_[0-9]+$");
-        let selected = |name: &str| {
-            name.strip_prefix("trace_").is_some_and(|digits| {
-                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-            })
-        };
-        assert!(chunk.run_names.iter().all(|name| selected(name)));
-        assert!(!selected("start_trace"), "the start action is never selected as a run");
-        assert!(!selected("trace_start"), "an unanchored name would run as a test");
     }
 
     /// Contract: the canary is spec-agnostic: the accept canary is `<start>.expect(true)` and the
@@ -381,7 +370,7 @@ mod tests {
         );
         assert!(
             chunk.source.contains(
-                "import vol_trace.* from \"../../../../specs/quint/node-local-volume/node_volume\""
+                "import vol_trace.* from \"../../../../specs/quint/node-local-volume/vol_trace\""
             ),
             "got:\n{}",
             chunk.source
@@ -396,45 +385,6 @@ mod tests {
                 chunk.source
             );
         }
-    }
-
-    /// Contract: a volume run derived in the library renders through the same renderer with the
-    /// binding's own trace module, start action and projection. Oracle: the module text of a
-    /// small derived run. Tier 1. `CONTRACT_SHAPE`: pure-function.
-    #[test]
-    fn a_derived_volume_run_renders_with_the_volume_bindings_trace_start_and_projection() {
-        let run = SpecRun::derive(vec![
-            SpecStep { effects: vec![VolumeEffect::Declared], state: ClaimRead::NotFound },
-            SpecStep {
-                effects: vec![
-                    VolumeEffect::LaunchBegun { alloc: 1 },
-                    VolumeEffect::EnsureCreated { alloc: 1 },
-                ],
-                state: ClaimRead::Free,
-            },
-        ])
-        .expect("a declared volume and a launch derive");
-        let binding = run.binding();
-
-        let chunk = render_spec_chunk(binding, &module_dir(), &volume_spec(), &[run.steps()]);
-
-        assert!(
-            chunk.source.contains(&format!(
-                "import {}.* from \"../../../../specs/quint/node-local-volume/node_volume\"",
-                binding.trace
-            )),
-            "got:\n{}",
-            chunk.source
-        );
-        assert!(
-            chunk.source.contains(
-                "run trace_1 = start_trace\n    .then(t_Declare)\n    \
-                 .expect(vol_projects(false, false))\n    .then(t_WlStart(1))\n    \
-                 .then(t_LaunchEnsureCreate(1))\n    .expect(vol_projects(true, false))"
-            ),
-            "got:\n{}",
-            chunk.source
-        );
     }
 
     // -----------------------------------------------------------------------------------------

@@ -36,11 +36,25 @@ The spawn, the chunk renderer, the verdict parser and the startup probe stay in 
 - A spec edit that removes or re-arities an action the library binds fails the build of `overdrive-sim`, naming the action and the file. A spec edit that adds an action requires no Rust change.
 - Reading the spec at compile time needs a proc-macro crate, `overdrive-sim-macros` (class `adapter-sim`), and recompiles `overdrive-sim` when a bound spec file changes. The spec scanner is lexical: it recognises declarations, not Quint's grammar, so a construct it cannot read is refused and never guessed.
 - The library carries spec-path literals (the `file` of each binding). `cargo xtask conformance-lint` exempts exactly that literal for `spec-without-quint-connect`, and still scans `crates/*/bin/**`; the exemption of the `dst` binary target is unchanged in kind (user ruling, Q9 decision 4).
-- The instance parameters of the generated run move into the spec: each bound spec carries a trace module (`vol_trace`, `app_trace`) that fixes its instance, wraps the actions the library maps to, and defines the start action and the projection the run compares. The volume instance fixes the allocation and fault-budget bounds at 6 and 6, measured by a spike (159 volume traces: largest allocation ordinal 4, most fault-budget actions 6); a trace over a cap is not validated (Q9 decision 3, Q10). Raising the allocation cap lengthens only the one run that holds a control-plane crash followed by a reclaim (40.5 s at 6, 125.5 s at 12). The spec-side contract is in the feature-delta.
+- The instance parameters of the generated run move into the spec's directory: each bound spec has a trace module in its own file (`vol_trace`, `app_trace`; Amendment 2026-12-27) that fixes its instance, wraps the actions the library maps to, and defines the start action and the projection the run compares. The volume instance fixes the allocation and fault-budget bounds at 6 and 6, measured by a spike (159 volume traces: largest allocation ordinal 4, most fault-budget actions 6); a trace over a cap is not validated (Q9 decision 3, Q10). Raising the allocation cap lengthens only the one run that holds a control-plane crash followed by a reclaim (40.5 s at 6, 125.5 s at 12). The spec-side contract is in the feature-delta.
 - A spec edit that renames an action or changes its arity needs its wrapper edited in the same change; the build of `overdrive-sim` fails otherwise (the wrapper check). A wrapper per mapped action is a second declaration of each name in the spec; the compile-time check is what keeps the two in step.
 - Every compile-time rejection has a compile-fail fixture (Q9 decision 5); the probe canary no longer names an action or a projection (Q9 decision 4).
 - The library derives a run for every passing covered scenario whether or not validation is on; the cost is one pass over the recorded steps with no I/O.
 - Scenarios without a spec are unchanged (GH #413).
+
+## Amendment 2026-12-27 (user approval, phase-05 review Decision 5)
+
+The decision was implemented (roadmap steps 05-03 to 05-08) with each trace module written inside its owner spec file (`vol_trace` in `node_volume.qnt`, `app_trace` in `gateway_application.qnt`). That placement is changed; the rest of the decision stands.
+
+**Changed.** Each trace module lives in a file of its own in the spec's subsystem directory (`specs/quint/node-local-volume/vol_trace.qnt`, `specs/quint/public-ingress-gateway/app_trace.qnt`), which imports the owner spec by one relative `import <owner>(…).* from "./<owner>"`. `#[spec(file = …)]` names the trace file; the derive reads the owner file from that import, so the binding names no second path. The Decision and Consequences above that say a spec "carries" or "has" a trace module read as "has a trace module beside it".
+
+**Why.** A model check's input key covers its spec and the specs that spec imports. With the trace module inside the owner file, every wrapper, cap or projection edit re-keyed every model check of the subsystem (about one hour of metal to re-record node-local-volume). In its own file the trace module is typechecked (`cargo xtask quint typecheck` covers every `.qnt`) and belongs to no check, so editing it re-keys nothing. The spike showed a separate-file trace module imports and runs (`spike/findings-trace-module-import.md`).
+
+**Alternative rejected: a second binding key (`owner_file`) beside `file`.** It states twice what the trace file's import already states, and lets the two disagree; reading the import makes that disagreement unrepresentable and leaves `SpecBinding` and the renderer unchanged.
+
+**Alternative rejected: keep the trace module in the owner file.** The cost above is paid on every edit, and the owner file is the model's artifact, which the trace (a test-harness adapter) should not re-key.
+
+Exact contract: feature-delta § "Spec-side contract" and § "What the derives read from the spec".
 
 ## Supersedes
 

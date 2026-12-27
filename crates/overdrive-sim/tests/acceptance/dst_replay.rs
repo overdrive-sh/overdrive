@@ -17,9 +17,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use overdrive_sim::spec::SpecEffect;
 use overdrive_sim::{
-    ApplicationStatusRead, ClaimRead, GatewayEffect, Harness, Invariant, InvariantStatus,
-    LaunchClaim, NotValidated, RootSeed, ScheduleFile, SpecCoverage, SpecRun, SpecStep,
-    StartOutcome, VolumeEffect, spec_coverage,
+    ApplicationStatusRead, ClaimRead, GatewayEffect, Harness, InvariantStatus, LaunchClaim,
+    NotValidated, RootSeed, ScheduleFile, SpecCoverage, SpecRun, SpecStep, StartOutcome,
+    VolumeEffect, spec_coverage,
 };
 use overdrive_testing::placement;
 use proptest::prelude::*;
@@ -330,51 +330,16 @@ fn gateway_run(report: &overdrive_sim::RunReport, seed: u64) -> SpecRun {
     }
 }
 
-/// The three volume invariants are covered by the one `VolumeEffect` binding, which names the
-/// volume spec's trace module and caps (`TRACE_NA` = `TRACE_FB` = 6); the scenarios of the
-/// catalogue that have no spec stay uncovered.
-///
-/// Contract: `spec_coverage` of each volume invariant is `Covered` with the binding of
-/// `node_volume.qnt`'s `vol_trace`; an invariant with no spec stays `Uncovered`. Oracle:
-/// `spec_coverage`. `CONTRACT_SHAPE`: pure-function.
-#[test]
-fn the_three_volume_invariants_are_covered_by_the_node_volume_trace_binding() {
-    for name in &SPEC_SCENARIOS[1..] {
-        match spec_coverage(scenario(name)) {
-            SpecCoverage::Covered(binding) => {
-                assert_binding_names_node_volume_spec(binding.file, name);
-                assert_eq!(binding.trace, "vol_trace", "{name}");
-                assert_eq!(binding.start, "start_trace", "{name}");
-                assert_eq!(binding.projection, "vol_projects", "{name}");
-            }
-            SpecCoverage::Uncovered => panic!("{name}: a volume scenario is covered by its spec"),
-        }
-    }
-    assert_eq!(
-        spec_coverage(Invariant::SimObservationLwwConverges),
-        SpecCoverage::Uncovered,
-        "a scenario with no spec stays uncovered"
-    );
-}
-
 /// Contract: `spec_coverage` of `gateway-application-generation-lifecycle-is-safe` is `Covered`
-/// with the binding of `gateway_application.qnt`'s `app_trace`: the owner module, the trace
-/// module, the start action and the projection the feature-delta names, and the generation bound
-/// `MAXG` = 4 read from the spec; the gateway binds no allocation ordinal and no fault budget.
+/// by the `GatewayEffect` binding. The binding's own fields are asserted by the vocabulary's unit
+/// test beside `GatewayEffect`, and the volume invariants' coverage beside `VolumeEffect`.
 /// Oracle: `spec_coverage`. `CONTRACT_SHAPE`: pure-function.
 #[test]
-fn the_gateway_lifecycle_invariant_is_covered_by_the_gateway_application_trace_binding() {
+fn the_gateway_lifecycle_invariant_is_covered_by_the_gateway_effect_binding() {
     let name = SPEC_SCENARIOS[0];
     match spec_coverage(scenario(name)) {
         SpecCoverage::Covered(binding) => {
-            assert_binding_names_gateway_application_spec(binding.file, name);
-            assert_eq!(binding.owner, "gateway_application", "{name}");
-            assert_eq!(binding.trace, "app_trace", "{name}");
-            assert_eq!(binding.start, "start_trace", "{name}");
-            assert_eq!(binding.projection, "app_projects", "{name}");
-            assert_eq!(binding.bound("MAXG"), Some(4), "{name}: the generation bound");
-            assert_eq!(binding.ordinal, None, "{name}: the gateway binds no ordinal bound");
-            assert_eq!(binding.budget, None, "{name}: the gateway binds no fault budget");
+            assert_eq!(binding, GatewayEffect::BINDING, "{name}");
         }
         SpecCoverage::Uncovered => panic!("{name}: the gateway scenario is covered by its spec"),
     }
@@ -846,7 +811,7 @@ fn the_step_claim_read_agrees_with_what_the_launch_observed_of_the_claim() {
 }
 
 // ---------------------------------------------------------------------------
-// The gateway trace is the owner's published status rows (ruling Q6)
+// The gateway trace is the owner's published status rows
 // ---------------------------------------------------------------------------
 
 /// The gateway steps of a replayed plan, as the world recorded them (`SpecRun::recorded`).
@@ -1168,59 +1133,4 @@ fn a_gateway_plan_with_an_owner_restart_records_the_shutdown_beginning_then_the_
         "too few plans in {SEEDS_SCANNED} seeds: {restart_plans} with a restart-owner row, \
          {plain_plans} without"
     );
-}
-
-/// Asserts the binding's spec file is `gateway_application` under the public-ingress-gateway spec
-/// directory and exists in the repository: the path is walked as components so no spec-path
-/// literal appears.
-fn assert_binding_names_gateway_application_spec(file: &str, context: &str) {
-    let path = std::path::Path::new(file);
-    assert_eq!(
-        path.file_stem(),
-        Some(std::ffi::OsStr::new("gateway_application")),
-        "{context}: the binding names the gateway_application spec"
-    );
-    assert_eq!(
-        path.extension(),
-        Some(std::ffi::OsStr::new("qnt")),
-        "{context}: the binding names a Quint module"
-    );
-    let directory = path
-        .parent()
-        .and_then(std::path::Path::file_name)
-        .unwrap_or_else(|| panic!("{context}: the binding has a parent directory"));
-    assert_eq!(directory, "public-ingress-gateway", "{context}: the spec directory");
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest
-        .ancestors()
-        .find(|dir| dir.join("specs").join("quint").is_dir())
-        .unwrap_or_else(|| panic!("{context}: no ancestor of the crate holds the spec tree"));
-    assert!(root.join(path).is_file(), "{context}: {file} resolves under {}", root.display());
-}
-
-/// Asserts the binding's spec file is `node_volume` under the node-local-volume spec directory
-/// and exists in the repository: the path is walked as components so no spec-path literal appears.
-fn assert_binding_names_node_volume_spec(file: &str, context: &str) {
-    let path = std::path::Path::new(file);
-    assert_eq!(
-        path.file_stem(),
-        Some(std::ffi::OsStr::new("node_volume")),
-        "{context}: the binding names the node_volume spec"
-    );
-    assert_eq!(
-        path.extension(),
-        Some(std::ffi::OsStr::new("qnt")),
-        "{context}: the binding names a Quint module"
-    );
-    let directory = path
-        .parent()
-        .and_then(std::path::Path::file_name)
-        .unwrap_or_else(|| panic!("{context}: the binding has a parent directory"));
-    assert_eq!(directory, "node-local-volume", "{context}: the spec directory");
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest
-        .ancestors()
-        .find(|dir| dir.join("specs").join("quint").is_dir())
-        .unwrap_or_else(|| panic!("{context}: no ancestor of the crate holds the spec tree"));
-    assert!(root.join(path).is_file(), "{context}: {file} resolves under {}", root.display());
 }

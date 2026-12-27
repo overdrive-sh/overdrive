@@ -1,18 +1,9 @@
-// Fixture-only input to the derives' lexical scanner (compile_fail
-// spec_wrapper_arity.rs and spec_wrapper_body.rs). It is not a conformance
-// oracle, belongs to no model-check run, and is not under specs/quint: it
-// exists because the real specs' wrappers are all correct, so a wrapper with
-// the wrong arity or body has no real-spec producer.
-module wrapper_owner {
-  var n: int
-
-  action init = n' = 0
-  action Solo(a: int): bool = n' = a
-  action Pair(a: int, b: int): bool = n' = a + b
-}
-
+// Fixture-only trace file for the derives' lexical scanner (compile_fail
+// spec_wrapper_arity.rs and spec_wrapper_body.rs): the shape of a real trace
+// file, importing its owner (`wrapper_owner.qnt`) by relative path. Not a
+// conformance oracle, not under specs/quint, in no model-check run.
 module wrapper_trace {
-  import wrapper_owner.*
+  import wrapper_owner.* from "./wrapper_owner"
 
   action start_trace = init
   // wrong body: not the call of `Solo` on its own parameter

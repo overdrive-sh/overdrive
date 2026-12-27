@@ -1,5 +1,5 @@
-error: variant `Both` mixes the forms `action`, `derived`: a variant has `action` forms, one `select`, or `derived`
-  --> tests/compile_fail/spec_variant_mixed.rs:37:5
+error: variant `Both` has more than one `#[spec(...)]`: a variant has exactly one of `action`, `select` or `derived`
+  --> tests/compile_fail/spec_variant_mixed.rs:36:5
    |
-37 |     Both,
-   |     ^^^^
+36 |     #[spec(derived)]
+   |     ^^^^^^^^^^^^^^^^

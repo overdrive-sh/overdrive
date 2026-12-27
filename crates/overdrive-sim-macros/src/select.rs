@@ -26,6 +26,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             "`#[derive(SpecSelect)]` applies to fieldless enums only",
         ));
     };
+    if data.variants.is_empty() {
+        return Err(Error::new_spanned(
+            &input.ident,
+            "`#[derive(SpecSelect)]` needs at least one variant, each with a `#[spec(...)]` form",
+        ));
+    }
     let mut arms = Vec::new();
     let mut every = Vec::new();
     for variant in &data.variants {
@@ -44,11 +50,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         every.extend(entries);
     }
     let ident = &input.ident;
-    let selected = if arms.is_empty() {
-        quote! { match *self {} }
-    } else {
-        quote! { match self { #(#arms),* } }
-    };
+    let selected = quote! { match self { #(#arms),* } };
     Ok(quote! {
         impl ::overdrive_sim::spec::SpecSelect for #ident {
             const ACTIONS: &'static [::overdrive_sim::spec::SelectedAction] = &[#(#every),*];

@@ -12,6 +12,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
             "`#[derive(SpecState)]` applies to fieldless enums only",
         ));
     };
+    if data.variants.is_empty() {
+        return Err(Error::new_spanned(
+            &input.ident,
+            "`#[derive(SpecState)]` needs at least one variant, each with `#[spec(args(<literal>, ...))]`",
+        ));
+    }
     let mut arms = Vec::new();
     let mut arity: Option<(usize, &Variant)> = None;
     for variant in &data.variants {
@@ -46,11 +52,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let ident = &input.ident;
     let count = arity.map_or(0, |(count, _)| count);
-    let args = if arms.is_empty() {
-        quote! { match *self {} }
-    } else {
-        quote! { match self { #(#arms),* } }
-    };
+    let args = quote! { match self { #(#arms),* } };
     Ok(quote! {
         impl ::overdrive_sim::spec::SpecState for #ident {
             const ARITY: usize = #count;

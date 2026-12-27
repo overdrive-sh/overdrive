@@ -21,7 +21,7 @@ pub struct Scripted;
 
 #[derive(Clone, Debug, PartialEq, SpecEffect)]
 #[spec(
-    file = "specs/quint/node-local-volume/node_volume.qnt",
+    file = "specs/quint/node-local-volume/vol_trace.qnt",
     owner = "node_volume",
     trace = "vol_trace",
     start = "start_trace",

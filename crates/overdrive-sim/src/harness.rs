@@ -83,7 +83,8 @@ pub struct InvariantResult {
     pub trace_digest: crate::TraceDigest,
     /// Semantic digest — scenario events plus the final-state event only (ADR-0396).
     pub semantic_digest: crate::TraceDigest,
-    /// Raw effects for Quint trace validation; `Some` only for validated scenarios (ADR-0401).
+    /// The Quint trace of a passing run of a spec-covered scenario (ADR-0401); `None` for an
+    /// uncovered scenario and for a run that failed.
     pub spec_trace: Option<Result<crate::spec::SpecRun, crate::spec::NotValidated>>,
 }
 
@@ -595,14 +596,20 @@ pub(crate) trait TimelineWorld: Send {
     fn liveness(&mut self) -> impl Future<Output = Result<(), Violation>> + Send;
     /// The world's final state, rendered with ordered collections from owner-observed values.
     fn final_state(&mut self) -> impl Future<Output = String> + Send;
-    /// The raw effects of a run that passed, for Quint trace validation (ADR-0401): `Some` only
-    /// when every row of `rows` has a spec action and every guard held at apply. A pure function
-    /// of the rows and what the world observed; a world with no spec records none.
+    /// The Quint trace of a run that passed (ADR-0401), derived from the steps the world recorded:
+    /// `Err` names why the run cannot be validated (a row the spec has no action for, a guard that
+    /// did not hold at apply, a bound exceeded). The driver calls it only when [`Self::SPEC`] is
+    /// `Covered` and the scenario passed, and builds [`InvariantResult::spec_trace`] as
+    /// `Some(world.spec_trace(rows))` then and `None` otherwise. A world that declares `Covered`
+    /// without overriding this reports `Err`: an unimplemented coverage is visible, never a silent
+    /// `None`. The default is never reached by an `Uncovered` world.
     fn spec_trace(
         &self,
         _rows: &[Self::Row],
-    ) -> Option<Result<crate::spec::SpecRun, crate::spec::NotValidated>> {
-        None
+    ) -> Result<crate::spec::SpecRun, crate::spec::NotValidated> {
+        Err(crate::spec::NotValidated(
+            "the world declares a spec binding but records no spec steps",
+        ))
     }
 }
 
@@ -707,7 +714,8 @@ pub(crate) async fn drive<W: TimelineWorld>(
     let state = world.final_state().await;
     trace.scenario("final-state", state);
 
-    let spec_trace = if outcome.is_ok() { world.spec_trace(rows) } else { None };
+    let covered = matches!(W::SPEC, SpecCoverage::Covered(_));
+    let spec_trace = (outcome.is_ok() && covered).then(|| world.spec_trace(rows));
     let (status, tick, host, cause) = match outcome {
         Ok(ticks) => (InvariantStatus::Pass, ticks, W::HOST.to_owned(), None),
         Err(Stopped { tick, violation }) => {

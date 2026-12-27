@@ -151,7 +151,7 @@ backend = "tlc"
 expect = "violation"
 ci = true
 
-# Q8 (owner restart, dst-seed-exploration): the one hazard of the decision
+# Owner restart (dst-seed-exploration): the one hazard of the decision
 [[check]]
 name = "application-hazard-restart-keeps-leases"
 spec = "hazard/gateway_application_hazards.qnt"

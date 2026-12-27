@@ -68,19 +68,17 @@ pub struct Validation<'quint> {
     pub quint: Option<&'quint Quint>,
     pub every: u64,
     pub pending: Vec<PendingTrace>,
-    /// Passing runs of a spec-covered scenario that recorded no spec run at all.
-    pub untraced: Vec<(Origin, String)>,
 }
 
 impl<'quint> Validation<'quint> {
     /// No validation: nothing is offered and nothing is reported.
     #[cfg(test)]
     pub const fn off() -> Self {
-        Self { quint: None, every: 0, pending: Vec::new(), untraced: Vec::new() }
+        Self { quint: None, every: 0, pending: Vec::new() }
     }
 
     pub const fn new(quint: Option<&'quint Quint>, every: u64) -> Self {
-        Self { quint, every, pending: Vec::new(), untraced: Vec::new() }
+        Self { quint, every, pending: Vec::new() }
     }
 
     /// Offer the traces of the passing, spec-covered scenarios of `report` under `origin`.
@@ -95,15 +93,13 @@ impl<'quint> Validation<'quint> {
                     scenario: result.name.clone(),
                     trace: trace.clone(),
                 });
-            } else if result
-                .name
-                .parse()
-                .ok()
-                .is_some_and(|scenario: Invariant| binding_of_scenario(scenario).is_some())
-            {
-                self.untraced.push((origin.clone(), result.name.clone()));
             }
         }
+    }
+
+    /// The offered traces that derived a run: only those spawn a `quint` run.
+    pub fn derived(&self) -> usize {
+        self.pending.iter().filter(|pending| pending.trace.is_ok()).count()
     }
 
     /// Offer a fresh seed's report when its index is scheduled.
@@ -150,15 +146,7 @@ impl<'quint> Validation<'quint> {
                 }
             }
         }
-        for (origin, scenario) in &self.untraced {
-            console.line(&format!(
-                "quint: {scenario} {} not validated: no spec trace (a schedule row the spec has \
-                 no action for, or a guard that did not hold)",
-                origin.describe()
-            ));
-        }
-        not_validated += self.untraced.len();
-        if !self.pending.is_empty() || !self.untraced.is_empty() {
+        if !self.pending.is_empty() {
             console.line(&format!(
                 "quint {}: {validated} validated, {not_validated} not validated",
                 quint.version()
@@ -219,33 +207,59 @@ impl PendingTrace {
     }
 }
 
+/// Why the scenario of a replay file cannot be read, so validation cannot be planned for it.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplayFileError {
+    #[error("replay file {} cannot be read: {source}", path.display())]
+    Unreadable { path: PathBuf, source: std::io::Error },
+    #[error("replay file {} is not TOML: {source}", path.display())]
+    NotToml { path: PathBuf, source: toml::de::Error },
+    #[error("replay file {} has no `invariant` text", path.display())]
+    NoInvariant { path: PathBuf },
+    #[error("replay file {} names the unknown invariant `{name}`", path.display())]
+    UnknownInvariant { path: PathBuf, name: String },
+}
+
+/// The scenario a replay file holds.
+fn scenario_of_file(path: &Path) -> Result<Invariant, ReplayFileError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|source| ReplayFileError::Unreadable { path: path.to_path_buf(), source })?;
+    let table: toml::Table = text
+        .parse()
+        .map_err(|source| ReplayFileError::NotToml { path: path.to_path_buf(), source })?;
+    let name = table
+        .get("invariant")
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| ReplayFileError::NoInvariant { path: path.to_path_buf() })?;
+    name.parse().map_err(|_| ReplayFileError::UnknownInvariant {
+        path: path.to_path_buf(),
+        name: name.to_owned(),
+    })
+}
+
 /// The spec bindings the invocation validates against; empty when validation is off or no
 /// scenario of the invocation has a spec.
-pub fn bindings_involved(args: &Args) -> Vec<&'static SpecBinding> {
+pub fn bindings_involved(args: &Args) -> Result<Vec<&'static SpecBinding>, ReplayFileError> {
     if args.validate_every == 0 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let scenario_of_file = |path: &Path| {
-        let text = std::fs::read_to_string(path).ok()?;
-        let table: toml::Table = text.parse().ok()?;
-        table.get("invariant")?.as_str()?.parse::<Invariant>().ok()
+    let scenarios: Vec<Invariant> = match (&args.replay, args.only) {
+        (Some(path), _) => vec![scenario_of_file(path)?],
+        (None, Some(only)) => vec![only],
+        (None, None) => Invariant::ALL.to_vec(),
     };
-    let scenarios: Vec<Invariant> = args.replay.as_ref().map_or_else(
-        || args.only.map_or_else(|| Invariant::ALL.to_vec(), |only| vec![only]),
-        |path| scenario_of_file(path).into_iter().collect(),
-    );
     let mut bindings: Vec<&'static SpecBinding> = Vec::new();
     for binding in scenarios.into_iter().filter_map(binding_of_scenario) {
         if !bindings.contains(&binding) {
             bindings.push(binding);
         }
     }
-    bindings
+    Ok(bindings)
 }
 
 /// Probe `quint` for the bindings the invocation involves. `Ok(None)` when it involves none.
 pub fn probe_quint(args: &Args) -> Result<Option<Quint>, String> {
-    let bindings = bindings_involved(args);
+    let bindings = bindings_involved(args).map_err(|error| error.to_string())?;
     if bindings.is_empty() {
         return Ok(None);
     }

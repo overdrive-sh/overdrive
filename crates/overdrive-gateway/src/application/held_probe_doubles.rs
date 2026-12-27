@@ -830,7 +830,9 @@ impl Composition {
     /// Current, every leased generation Draining, read through its own status)
     /// the sibling advances the `SimClock` by the drain window, so the
     /// shutdown's own `wait_zero` times out. `join!` polls the shutdown first,
-    /// so its `started` is read before the clock moves.
+    /// so its `started` is read before the clock moves. A wait for the closed
+    /// application that times out moves the clock too, so the shutdown ends and
+    /// the timeout is returned instead of the join waiting on it forever.
     pub(super) async fn restart(
         self,
         leases: Vec<GatewayConnectionLease>,
@@ -846,20 +848,24 @@ impl Composition {
             if held.is_empty() {
                 return Ok(());
             }
-            wait_until(&status, &probes, "the owner to close the application", |row, _| {
-                row.is_some_and(|row| {
-                    row.listener == GatewayListenerStatus::Unbound
-                        && row.current.is_none()
-                        && held.iter().all(|generation| {
-                            row.draining
-                                .iter()
-                                .any(|draining| draining.application_generation == *generation)
-                        })
+            let closed =
+                wait_until(&status, &probes, "the owner to close the application", |row, _| {
+                    row.is_some_and(|row| {
+                        row.listener == GatewayListenerStatus::Unbound
+                            && row.current.is_none()
+                            && held.iter().all(|generation| {
+                                row.draining
+                                    .iter()
+                                    .any(|draining| draining.application_generation == *generation)
+                            })
+                    })
                 })
-            })
-            .await?;
+                .await;
+            // The clock moves whether or not the wait succeeded: a timed-out wait that returned
+            // without it would leave the shutdown waiting forever on a clock nothing advances,
+            // and `join!` would not return the error.
             clock.tick(GRACE.saturating_sub(GATEWAY_SHUTDOWN_JOIN_RESERVE));
-            Ok::<(), String>(())
+            closed.map(|_| ())
         });
         forced?;
         drop(leases);

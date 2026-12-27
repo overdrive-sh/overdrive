@@ -527,7 +527,7 @@ A spec-covered scenario declares its spec binding and the mapping from each reco
 | Derives `SpecEffect`, `SpecSelect`, `SpecState` | new proc-macro crate `crates/overdrive-sim-macros` (`crate_class = "adapter-sim"`, `integration-tests = []`; a dependency of `overdrive-sim` only), re-exported from `overdrive_sim::spec`; the expansion names `::overdrive_sim::spec`, so `overdrive-sim` declares `extern crate self as overdrive_sim;` |
 | Volume vocabulary (`VolumeEffect`, `StartOutcome`, `LaunchClaim`, `ClaimRead`) and its binding | `crates/overdrive-sim/src/invariants/volume_launch.rs`, beside `VolumeWorld` |
 | Gateway vocabulary (`GatewayEffect`, `ApplicationStatusRead`) and `GatewayRows` | `crates/overdrive-sim/src/invariants/gateway_application.rs`, beside the gateway world |
-| Spec side: trace modules `vol_trace`, `app_trace` (the instance, the `t_<Name>` wrappers, `start_trace`, the projection) | `specs/quint/node-local-volume/node_volume.qnt`, `specs/quint/public-ingress-gateway/gateway_application.qnt` (§ "Spec-side contract") |
+| Spec side: trace modules `vol_trace`, `app_trace` (the instance, the `t_<Name>` wrappers, `start_trace`, the projection), each in a file of its own beside the spec it wraps | `specs/quint/node-local-volume/vol_trace.qnt`, `specs/quint/public-ingress-gateway/app_trace.qnt` (§ "Spec-side contract"; Decision 5, 2026-12-27) |
 | Chunk renderer, verdict parser, `quint` spawn, startup probe and canary, validation driver | the `dst` binary target only, `crates/overdrive-sim/bin/dst/` (§ "Where it lives") |
 
 Deleted: `crates/overdrive-sim/src/spec_trace.rs` with `SpecTrace`, `VolumeStep` and `GatewayStep`; the binary's effect-to-action mapping module, its `Spec` enum and `spec_of_scenario`.
@@ -538,8 +538,8 @@ Deleted: `crates/overdrive-sim/src/spec_trace.rs` with `SpecTrace`, `VolumeStep`
 // overdrive_sim::spec: generic runtime types the derives expand against.
 
 pub struct SpecBinding {                       // built by `#[derive(SpecEffect)]`; Debug, PartialEq, Eq
-    pub file: &'static str,                    // repository-relative path of the `.qnt` file
-    pub owner: &'static str,                   // the spec module that declares the actions
+    pub file: &'static str,                    // repository-relative path of the `.qnt` file that declares `trace` (the trace file); the renderer imports `trace` from it
+    pub owner: &'static str,                   // the spec module that declares the actions; the trace file imports it (§ "Spec-side contract")
     pub trace: &'static str,                   // the module a generated run imports (§ "Spec-side contract")
     pub start: &'static str,                   // the action every run begins with (`start_trace`); declared in `trace`, 0 arguments
     pub projection: &'static str,              // the `def` every `expect` calls; declared in `trace`
@@ -583,7 +583,9 @@ pub trait ActionDerivation<E: SpecEffect>: Default {
     fn step(&mut self, effects: &[E], state: &E::State) -> Result<DerivedStep, NotValidated>;
 }
 /// `ActionDerivation<E>` for every `E` whose `State: SpecState`: the step's actions are the `calls()` of its
-/// effects in order (an effect whose `calls()` is `None` is `NotValidated`); `expect` is `Some(state.args())`.
+/// effects in order; `expect` is `Some(state.args())`. An effect whose `calls()` is `None` (a `derived` variant) cannot
+/// reach `Stateless`: the derive refuses a `derived` variant under the default derivation (M8), so that state is
+/// unreachable by construction (`unreachable!`), not a `NotValidated` path.
 pub struct Stateless;
 pub trait SpecState { const ARITY: usize; fn args(&self) -> Vec<Arg>; }
 pub struct SelectedAction { pub name: &'static str, pub budget: bool, pub bare: bool }
@@ -597,7 +599,10 @@ The harness side:
 ```rust
 // TimelineWorld (crate-private trait, crates/overdrive-sim/src/harness.rs)
 const SPEC: SpecCoverage = SpecCoverage::Uncovered;
-/// Called by the driver only when `SPEC` is `Covered` and the scenario passed. The default is `Err(NotValidated(..))`.
+/// Called by the driver only when `SPEC` is `Covered` and the scenario passed; the driver builds
+/// `InvariantResult::spec_trace` as `Some(world.spec_trace(rows))` then and `None` otherwise. A world that declares
+/// `Covered` without overriding this reports `Err(NotValidated(..))` (an unimplemented coverage is visible, never a
+/// silent `None`); the default is never reached by an `Uncovered` world.
 fn spec_trace(&self, rows: &[Self::Row]) -> Result<SpecRun, NotValidated>;
 // TimelineScenario
 type World: TimelineWorld;
@@ -612,32 +617,34 @@ Every `#[spec(...)]` below is a helper attribute of the named derive. Keys other
 **`#[derive(SpecEffect)]` on an enum.** One enum-level attribute:
 
 ```
-#[spec(file = "<repository-relative .qnt path>", owner = "<module>", trace = "<module>",
+#[spec(file = "<repository-relative path of the trace file>", owner = "<module>", trace = "<module>",
        start = "<action>", projection = "<def>", state = <Type>
        [, derivation = <Type>]                    // default `::overdrive_sim::spec::Stateless`
        [, ordinal(bound = "<val>")] [, budget(bound = "<val>")] [, bounds("<val>", ...)])]
 ```
 
-and on every variant exactly one of these forms:
+The enum has at least one variant, and every variant carries exactly one of these forms (each form once; a variant with two `#[spec]` attributes is rejected). A variant that performs several spec actions uses `select`, whose type lists them in a `then(...)` list:
 
 ```
-#[spec(action = "<action>" [, args(<field>, ...)] [, budget])]   // repeatable: the calls are emitted in attribute order
+#[spec(action = "<action>" [, args(<field>, ...)] [, budget])]   // one action; the call takes the args
 #[spec(select = <field> [, args(<field>, ...)])]                 // the field's type derives `SpecSelect`; its calls take these args
 #[spec(derived)]                                                 // the binding's derivation owns this variant's actions
 ```
 
 `args` lists fields of the variant, in the action's parameter order; each field is a `u8`, `u16`, `u32`, `u64` (an `Arg::Int`) or a `bool` (an `Arg::Bool`). `budget` marks a call that draws on the spec's fault budget. The derive implements `SpecEffect` (`Derivation` is the `derivation` type, `BINDING` is built from the attribute with every bound read from the spec).
 
-**`#[derive(SpecSelect)]` on a fieldless enum.** On every variant exactly one of:
+**`#[derive(SpecSelect)]` on a fieldless enum with at least one variant.** On every variant exactly one of:
 
 ```
 #[spec(then("<action>" [, budget] [, bare]), ...)]   // actions in order; each is called with the parent's args unless `bare` (no arguments)
 #[spec(none)]                                         // the variant performs no action
 ```
 
-**`#[derive(SpecState)]` on a fieldless enum.** On every variant `#[spec(args(<literal>, ...))]` with `true`, `false` or integer literals, the same count on every variant: the arguments of the projection for that variant (`ARITY` is the count).
+**`#[derive(SpecState)]` on a fieldless enum with at least one variant.** On every variant `#[spec(args(<literal>, ...))]` with `true`, `false` or integer literals, the same count on every variant: the arguments of the projection for that variant (`ARITY` is the count).
 
-**What the derives read from the spec.** `file` is resolved against the repository root: the nearest ancestor of the compiling crate's manifest directory that holds the directory `specs/quint`. The scanner is lexical: it strips comments and recognises, inside `module <name> { ... }` blocks, `action <name>[(<params>)]`, `def <name>(<params>)`, and `val <name>` or `pure val <name>` whose body is an integer literal (an `: int` annotation is allowed); a declaration's arity is its number of top-level comma-separated parameters. A construct it cannot read is refused, never guessed. An action is looked up in `owner`, its wrapper `t_<Name>` and `start` in `trace`, the projection in `trace`, a bound in `trace` then `owner`. A wrapper whose body spans lines is refused, not guessed. The expansion includes the spec file's bytes, so editing the spec recompiles the crate and re-runs every check.
+**What the derives read from the spec.** `file` is resolved against the repository root: the nearest ancestor of the **macro crate's own manifest directory** (`env!("CARGO_MANIFEST_DIR")` evaluated when `overdrive-sim-macros` is built; `crates/overdrive-sim-macros`, so the checkout the derive was built from) that holds the directory `specs/quint`. It is not derived from the compiling crate's manifest directory, which `CARGO_MANIFEST_DIR` names at expansion time: under trybuild with `CARGO_TARGET_DIR` outside the checkout that directory has no `specs/quint` ancestor, and every fixture would fail for the wrong reason (`crates/overdrive-sim-macros/src/effect.rs`, `repository_root`, reads the compiling crate's directory today and is to be changed). The scanner is lexical: it strips comments and recognises, inside `module <name> { ... }` blocks, `action <name>[(<params>)]`, `def <name>(<params>)`, `val <name>` or `pure val <name>` whose body is an integer literal (an `: int` annotation is allowed), and `import <module>[(<args>)].* from "<path>"`; a declaration's arity is its number of top-level comma-separated parameters. A construct it cannot read is refused, never guessed.
+
+**The trace file and the owner file.** `file` names the *trace file*, which declares `trace`. The trace file imports `owner` with exactly one statement `import <owner>(<args>).* from "<relative path>"`; the derive resolves that path against the trace file's directory, appends `.qnt`, and that file is the *owner file* (one source of truth: the binding names no second path, so the trace file and the owner file cannot disagree). An action is looked up in `owner` (in the owner file), its wrapper `t_<Name>` and `start` in `trace` (in the trace file), the projection in `trace`, a bound in `trace` then `owner`. The path must be relative (`./` or `../`); a trace file that does not import `owner`, imports it more than once, or imports it from a non-relative path is refused (M15). A wrapper whose body spans lines is refused, not guessed. The expansion includes the bytes of both files, so editing either recompiles `overdrive-sim`; it re-runs no model check (§ "Spec-side contract").
 
 ### What the derives reject
 
@@ -646,21 +653,22 @@ Each row is a compile error naming the offending variant or key, the action, and
 | # | Rejected | Fixture cause |
 |---|---|---|
 | M1 | `file` names no readable file under the repository root | `file_missing` |
-| M2 | `owner` or `trace` is not a module declared in the file | `module_missing` |
+| M2 | `trace` is not a module declared in `file`; or `owner` is not a module declared in the owner file the trace file imports it from; or the owner file the import names is unreadable | `module_missing` |
 | M3 | an `action` or `then` names an action not declared in `owner`; or `start` names an action not declared in `trace` | `action_unknown` |
 | M4 | an action is called with a number of arguments other than its declared parameters (`start`: 0; a `then` action: the parent's `args` count, or 0 when `bare`) | `action_arity` |
 | M5 | `projection` is not a `def` declared in `trace`; or its parameter count differs from `ActionDerivation::PROJECTION_ARITY` of the binding's derivation | `projection_unknown`, `projection_arity` |
 | M6 | `ordinal`, `budget` or `bounds` names something that is not a `val` or `pure val` with an integer-literal body in `trace` or `owner` | `bound_not_literal` |
-| M7 | a variant has no `#[spec]` form, or a combination the grammar does not allow (a `derived` with an `action`, two `select`s) | `variant_unmapped`, `variant_mixed` |
+| M7 | a variant has no `#[spec]` form, or more than one (two `action`s, a `derived` with an `action`, two `select`s); an enum with no variants | `variant_unmapped`, `variant_mixed` |
 | M8 | a `derived` variant while the derivation is the default `Stateless` | `derived_without_derivation` |
 | M9 | `args(f)` or `select = f` names no field of the variant, or `args` names a field of any other type | `args_field` |
 | M10 | `budget` on an `action` or `then` of a binding with no `budget(bound = ...)` | `budget_unbound` |
 | M11 | a required key missing, an unknown or duplicate key in `#[spec(...)]`, or `derive(SpecEffect)` on anything but an enum | `binding_keys` |
-| M12 | `SpecSelect`: a variant with no form, or an enum with fields | `select_shape` |
-| M13 | `SpecState`: variants with differing argument counts, or an argument that is not `true`, `false` or an integer literal | `state_shape` |
+| M12 | `SpecSelect`: a variant with no form, an enum with fields, or an enum with no variants | `select_shape` |
+| M13 | `SpecState`: variants with differing argument counts, an argument that is not `true`, `false` or an integer literal, or an enum with no variants | `state_shape` |
 | M14 | for an `action` or a `then` that names `<Name>`: `trace` declares no action `t_<Name>`; or `t_<Name>` has a parameter count other than `<Name>`'s in `owner`; or its body is not exactly the call of `<Name>` on its own parameters in order (`<Name>` when it has none, `<Name>(p1, ..., pn)` otherwise) | `wrapper_missing`, `wrapper_arity`, `wrapper_body` |
+| M15 | the trace file does not import `owner`, imports it more than once, or imports it from a path that is not relative | `owner_import` |
 
-M3, M4 and M14 also cover the actions a `SpecSelect` type names: the check runs where the select is used, because a `SpecSelect` type carries no spec. M14 is the only check the wrappers have at compile time: the wrapper is what a generated run calls (§ "Spec-side contract"), so the derive refuses a binding whose wrapper is absent or does not perform the action it is named for. The action names a derivation returns (`GatewayRows`) are strings in code, not attributes; their wrappers are required by § "Spec-side contract" and a missing one is found as a `quint-error` on the first real run. The checks of M5's arity and the select actions may be expressed as constant assertions; the observable contract is the compile error.
+M3, M4 and M14 also cover the actions a `SpecSelect` type names: the check runs where the select is used, because a `SpecSelect` type carries no spec. Each of M3, M4, M10 and M14 has a fixture for the `select` path as well as for the `action` path (`select_action_unknown`, `select_action_arity`, `select_budget_unbound`, `select_wrapper_missing`), and a wrapper whose body spans lines has its own fixture (`wrapper_body_multiline`; Decision 6, 2026-12-27). Each of M3, M4, M10 and M14 has a fixture for the `select` path as well as for the `action` path (`select_action_unknown`, `select_action_arity`, `select_budget_unbound`, `select_wrapper_missing`), and a wrapper whose body spans lines has its own fixture (`wrapper_body_multiline`; Decision 6, 2026-12-27). M14 is the only check the wrappers have at compile time: the wrapper is what a generated run calls (§ "Spec-side contract"), so the derive refuses a binding whose wrapper is absent or does not perform the action it is named for. The action names a derivation returns (`GatewayRows`) are strings in code, not attributes; their wrappers are required by § "Spec-side contract" and a missing one is found as a `quint-error` on the first real run. The checks of M5's arity and the select actions may be expressed as constant assertions; the observable contract is the compile error.
 
 ### Vocabularies and bindings
 
@@ -670,7 +678,7 @@ The attributes are the effect-to-action table; there is no other. Observation se
 
 ```rust
 #[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
-#[spec(file = "specs/quint/node-local-volume/node_volume.qnt", owner = "node_volume", trace = "vol_trace",
+#[spec(file = "specs/quint/node-local-volume/vol_trace.qnt", owner = "node_volume", trace = "vol_trace",
        start = "start_trace", projection = "vol_projects", state = ClaimRead,
        ordinal(bound = "TRACE_NA"), budget(bound = "TRACE_FB"))]
 /// `alloc` is the scenario-local allocation ordinal, 1-based, in mint order.
@@ -722,7 +730,7 @@ pub enum ClaimRead {
 
 ```rust
 #[derive(Clone, Debug, PartialEq, Eq, SpecEffect)]
-#[spec(file = "specs/quint/public-ingress-gateway/gateway_application.qnt", owner = "gateway_application", trace = "app_trace",
+#[spec(file = "specs/quint/public-ingress-gateway/app_trace.qnt", owner = "gateway_application", trace = "app_trace",
        start = "start_trace", projection = "app_projects", state = ApplicationStatusRead, derivation = GatewayRows, bounds("MAXG"))]
 pub enum GatewayEffect {
     #[spec(action = "route_declare")]   RouteDeclared,
@@ -750,7 +758,7 @@ The crate root re-exports `VolumeEffect`, `StartOutcome`, `LaunchClaim`, `ClaimR
 
 ### The result of a covered scenario
 
-`InvariantResult::spec_trace` is `Option<Result<SpecRun, NotValidated>>`. It is `None` for a scenario whose `SPEC` is `Uncovered` and for a run that failed; for a passing covered scenario it is `Some(Ok(run))` or `Some(Err(NotValidated))`, the reason naming the cause: a row the spec has no action for, a guard that did not hold at apply, a lagged subscription, a derivation shape that cannot be classified, or a bound exceeded. The world's `spec_trace` builds the run with `SpecRun::derive` from the steps it recorded, never from its own bookkeeping.
+`InvariantResult::spec_trace` is `Option<Result<SpecRun, NotValidated>>`. The driver sets it: `None` for a scenario whose `SPEC` is `Uncovered` and for a run that failed; for a passing covered scenario `Some(world.spec_trace(rows))`, which is `Some(Ok(run))` or `Some(Err(NotValidated))` (the `Option` lives on the result, not on the world's method: a covered world cannot answer "no trace", so `Validation` carries no untraced branch), the reason naming the cause: a row the spec has no action for, a guard that did not hold at apply, a lagged subscription, a derivation shape that cannot be classified, or a bound exceeded. The world's `spec_trace` builds the run with `SpecRun::derive` from the steps it recorded, never from its own bookkeeping.
 
 Rules:
 
@@ -771,7 +779,7 @@ Rules:
 
 ### Gateway derivation: `GatewayRows`
 
-`GatewayRows` is the derivation `GatewayEffect` names. It is the numbering authority: the world records rows and no numbering; `GatewayRows` assigns tokens and generation ids. It implements `ActionDerivation<GatewayEffect>` with `PROJECTION_ARITY = 2`; `expect` is `Some([Arg::Set(current gids), Arg::Set(draining gids)])`, the end-of-step state mapped through the id-to-gid map, and `None` for a step that ends inside an owner-restart window. It matches `GatewayEffect` without a wildcard arm, takes the calls of the variants that declare them from `calls()`, and reads the generation bound as `binding.bound("MAXG")`. Each unclassifiable shape below is a `NotValidated` whose reason names the shape.
+`GatewayRows` is the derivation `GatewayEffect` names. It is the numbering authority: the world records rows and no numbering; `GatewayRows` assigns tokens and generation ids. It implements `ActionDerivation<GatewayEffect>` with `PROJECTION_ARITY = 2`; `expect` is `Some([Arg::Set(current gids), Arg::Set(draining gids)])`, the end-of-step state mapped through the id-to-gid map, and `None` for a step that ends inside an owner-restart window. It matches `GatewayEffect` without a wildcard arm, takes the calls of the variants that declare them from `calls()` (a `declared` variant whose `calls()` is `None` is unreachable by construction, as the attributes fix which variants are `derived`: `unreachable!`, not a `NotValidated`), and reads the generation bound as `binding.bound("MAXG")`. Each unclassifiable shape below is a `NotValidated` whose reason names the shape.
 
 One pass over the step effects in order, keeping the previous status row, the token counter `k` (starting at 0), and the map from owner generation id to token (the spec's `next_gid`). Tokens and gids are one numbering: the k-th stage creates token `k`, and generation id `x` staged by it is gid `k` until the next owner restart (below), which clears the map: generation ids are content-derived (`public_ingress.rs:740-741`), so the successor stages the same id for the same Route, and that stage is a new token and a new gid.
 
@@ -815,21 +823,34 @@ Not compared for `node_volume`: `alloc`, `exhausted`, `booting`. `VmDriver::live
 
 ### Spec-side contract
 
-Owned by the `quint-modeler` (roadmap 05-03). Each bound spec file carries a trace module beside its conformance main. A trace module fixes the spec's instance, wraps the spec actions a recorded effect maps to, and defines the start action and the projection; it adds no invariant and no model-check run (`cargo xtask quint typecheck` covers it). Every name below is read by the derives (§ "What the derives reject"); a rename breaks the build of `overdrive-sim`.
+Owned by the `quint-modeler`. Each bound spec has a trace module in **a file of its own** in the spec's subsystem directory (Decision 5, 2026-12-27; the trace module was first written inside the spec file, roadmap 05-03, and moves out). A trace module fixes the spec's instance, wraps the spec actions a recorded effect maps to, and defines the start action and the projection; it adds no invariant and no model-check run. Every name below is read by the derives (§ "What the derives reject"); a rename breaks the build of `overdrive-sim`.
+
+**Trace files (pinned).**
+
+| Binding | Trace file (`#[spec(file = …)]`) | Module | Owner file and module |
+|---|---|---|---|
+| volume | `specs/quint/node-local-volume/vol_trace.qnt` | `vol_trace` | `./node_volume` (`node_volume.qnt`), `node_volume` |
+| gateway | `specs/quint/public-ingress-gateway/app_trace.qnt` | `app_trace` | `./gateway_application` (`gateway_application.qnt`), `gateway_application` |
+
+- The file name is the module name plus `.qnt`, in the same directory as the owner file; a trace file holds exactly one module, the trace module, and no `step` relation.
+- The trace file reaches the owner by the one statement `import <owner>(<instance args>).* from "./<owner file stem>"` (the form the spike proved, `spike/findings-trace-module-import.md`); the derive reads the owner file from that statement (§ "What the derives read from the spec"). No other file imports a trace file except the generated chunks.
+- The owner file no longer declares `vol_trace` or `app_trace`, `TRACE_NA`, `TRACE_FB`, the wrappers, `start_trace` or the projection: they leave `node_volume.qnt` and `gateway_application.qnt` in the same change that adds the trace files, so the owner files' bytes and every check keyed on them change once, here, and never again for a trace edit. The owner files keep `MAXR`, `MAXG`, `MAXC`, the conformance mains and, for the gateway, the `restart_owner` action, run and hazard (§ "Owner restart"), which belong to the model.
+- **Typecheck and model checks.** `cargo xtask quint typecheck` typechecks every `specs/quint/**/*.qnt` (`xtask/src/quint.rs`, `collect_qnt`), so both trace files are typechecked. They are listed in no `checks.toml` and are imported by no checked spec, so they belong to no model check: a check's input key is the sha256 of its own spec and the transitive closure of the specs it imports (`xtask/src/quint/evidence.rs`, `check_input_key`), and a trace file is in no check's closure. Editing a trace file (a wrapper, a cap, the projection) therefore re-keys no check and re-runs none; only a change to an owner file does. `cargo xtask quint verify-evidence` stays green after such an edit; the modeler confirms this on the change that moves the files.
+- **Why a file per trace module (not a second `file`-like key, not the spec file).** Inside the spec file, any wrapper, cap or projection edit re-keyed every model check of the subsystem (a node-local-volume re-record took about one hour of metal). A separate file removes that coupling with no new key on the binding: `file` names the trace file, the owner file is read from the import the trace file already contains, so the binding cannot name an owner file the trace does not import, and the renderer's `import <trace>.* from "<path>"` keeps using `binding.file` unchanged.
 
 **Why wrappers (ADR-0422, Q10; evidence `spike/findings-trace-module-import.md`).** A Quint import is not transitive: a module that does `import <trace>.*` sees the trace module's own definitions and none of the spec's actions, `st` or `Safety`, and no re-export of the instantiated spec compiles. So the trace module declares, for each spec action a recorded effect maps to, one action `t_<Name>(<params>): bool = <Name>(<args>)` with the parameters of `<Name>`, passed through in order; the generated run calls only these wrappers, `start_trace` and the projection. A spec action that no effect maps to (for volumes, for example, `OpStop`, `OpResume`, `Boot`, `GuestWrite`, `WorkloadRestart` and `StopAlloc`) has no wrapper. The trace module does not export the instance.
 
-`vol_trace`, in `node_volume.qnt`:
+`vol_trace`, in `vol_trace.qnt`:
 
-- Instantiates `node_volume` with `import node_volume(...).*` and no export, with the parameters of `vol_conf` (`OFF = Set()`, `REC = true`, `OPS` the full set, `LIMIT = 6`, `DVMAX = 2`, `TIMEFREE = false`), `BOOTBOUND = true`, `NA = TRACE_NA` and `FB = TRACE_FB`.
+- Instantiates `node_volume` with `import node_volume(...).* from "./node_volume"` and no export, with the parameters of `vol_conf` (`OFF = Set()`, `REC = true`, `OPS` the full set, `LIMIT = 6`, `DVMAX = 2`, `TIMEFREE = false`), `BOOTBOUND = true`, `NA = TRACE_NA` and `FB = TRACE_FB`.
 - `pure val TRACE_NA: int = 6` and `pure val TRACE_FB: int = 6`: the instance's allocation and fault-budget bounds, the caps of the binding's `ordinal` and `budget`. The fault-budget actions are the five that draw on the spec's `faults`: `VmmSigkill`, `DeviceSlow`, `LaunchCmdFail`, `CpCrash`, `NodeReboot` (`node_volume.qnt:44-46, 74`). Measurement (`spike/findings-trace-module-import.md`): over 159 volume traces from 300 seeds of each volume scenario, the largest allocation ordinal is 4 and the most fault-budget actions in one trace is 6, so `6` and `6` cover every observed trace; a fault budget of 2 or 4 rejects traces the planners produce, and an allocation bound above 6 only lengthens the one run that holds `CpCrash` then `Reclaim` (per run: 24.0 s at `NA = 4`, 40.5 s at 6, 91.9 s at 10, 125.5 s at 12; every other run 4.2 to 4.5 s). A trace over a cap is `Some(Err(NotValidated))`, never a rejection. The spike bound the instance with literals; whether the instance arguments may name the module's own `pure val`s is confirmed by 05-03's typecheck, and a refusal returns to DESIGN (the caps are then written once, as the literals the macro reads).
 - `action start_trace = init`.
 - One wrapper per mapped action, from the vocabulary in § "Vocabularies and bindings": `t_Declare`, `t_WlStart(a)`, `t_LaunchEnsureCreate(a)`, `t_LaunchEnsureActivate(a)`, `t_LaunchCheck(a)`, `t_LaunchPoll(a)`, `t_LaunchUnavailable(a)`, `t_LaunchCmdFail(a)`, `t_LaunchHeldFail(a)`, `t_DeviceSlow`, `t_VmmSpawn(a)`, `t_VmmSpawnFail(a)`, `t_GuestReady(a)`, `t_BootDeadline(a)`, `t_VmmSigkill(a)`, `t_Drain`, `t_Reclaim(a)`, `t_NodeReboot`, `t_CpCrash`; each `(a)` is the parameter `a: int`.
 - `def vol_projects(active: bool, held: bool): bool`: `st.active == active and (st.claim != 0) == held and Safety`.
 
-`app_trace`, in `gateway_application.qnt`:
+`app_trace`, in `app_trace.qnt`:
 
-- Instantiates `gateway_application(OFF = Set(), REC = true)` with `.*` and no export.
+- Instantiates `gateway_application(OFF = Set(), REC = true)` with `import gateway_application(OFF = Set(), REC = true).* from "./gateway_application"` and no export.
 - `action start_trace = init`.
 - Wrappers `t_route_declare`, `t_route_withdraw`, `t_stage`, `t_probe_result(tok: int, ok: bool)`, `t_retire(gid: int)`, `t_open_connection`, `t_close_connection(gid: int)`, `t_restart_owner`: the actions the vocabulary and `GatewayRows` emit.
 - `def app_projects(current: Set[int], draining: Set[int]): bool`: `st.current.map(o => o.gid) == current and st.draining.map(o => o.gid) == draining and Safety`.
@@ -839,7 +860,7 @@ The `restart_owner` action and its run and hazard (§ "Owner restart") are part 
 
 ### Generated module
 
-- Written under `$CARGO_TARGET_DIR/dst/quint/<trace>/chunk-<k>.qnt`, `<trace>` being `SpecBinding::trace`; the spec is imported in place by a relative path computed from the module's directory (a pure function).
+- Written under `$CARGO_TARGET_DIR/dst/quint/<trace>/chunk-<k>.qnt`, `<trace>` being `SpecBinding::trace`; the trace file (`SpecBinding::file`) is imported in place by a relative path computed from the module's directory (a pure function). The renderer imports `trace` from `binding.file` exactly as before; only the file the value names changes, and the renderer never names the owner file.
 - One module per chunk, holding runs of one binding only, at most **10** runs per chunk and per `quint test` invocation (evaluation is superlinear in runs per module). Runs are named `trace_1`…`trace_10` and selected with the anchored match `^trace_[0-9]+$`, so the spec's own runs never execute. The start action is named `start_trace`, not `trace_start`, because `quint test --match '^trace_'` would select `trace_start` and run it as a test; the match is also anchored to digits for the same reason.
 - The module imports the binding's `trace` module (`import <trace>.* from "<path without extension>"`) and restates no instance parameter: the trace module owns them. A run is `<start>` followed, per step, by `.then(t_<Name>(<args>))` for each derived action (the wrapper of the spec action `<Name>`; `ActionCall::name` stays the spec action's name) and `.expect(<projection>(<args>))`; a step with no action is a bare `expect`, and a step whose `expect` is `None` renders its actions only. Arguments render as decimal integers, `true`/`false`, and `Set(a, b)` ascending (`Set()` when empty). Only the projection appears in an `expect`.
 - A drift between the library's bindings and the spec fails the build; a drift the scanner cannot see (a typecheck error in the generated module) is reported as `quint-error`, never skipped.
@@ -859,7 +880,7 @@ The spawn, the module renderer, the verdict parser, the startup probe and the va
 
 **The `dst` binary moves** from `crates/overdrive-sim/src/bin/dst.rs` to `crates/overdrive-sim/bin/dst/` (`.claude/rules/development.md` § "`src/` is production code"); `Cargo.toml` declares `[[bin]] name = "dst"`, `path = "bin/dst/main.rs"`, and `cargo dst` is unchanged. The Quint modules are `bin/dst/quint/mod.rs` (spawn, probe, canary, `validate`), `quint/render.rs` (the generic chunk renderer over `SpecRun`) and `quint/verdict.rs`. Beside them, by responsibility and with file names the crafter chooses: entry and exit status (`main.rs`), command line (clap `Args`, value parsers, `Mode`, `Limit`), seed execution and the sweep with its digest ledgers, corpus walk and replay, failure records and shrink drivers, summary and artifact writers, and the validation offering (which traces are offered, by cadence). `quint/` is the only place that spawns `quint`; the other modules reach it through `quint::Quint`.
 
-**`cargo xtask conformance-lint`.** (a) The scan set gains `crates/*/bin/**`, so moving the binary out of `src/` does not take its files out of the lint. (b) `quint-cli-oracle` and `spec-without-quint-connect` do not fire on files of the `dst` binary target (`crates/overdrive-sim/bin/dst/**`); the same constructs elsewhere still fire. (c) `spec-without-quint-connect` does not fire on a string literal that is the value of the `file` key of a `#[spec(...)]` attribute; any other spec-path literal still fires, and `quint-cli-oracle` has no such exemption. The macro crate holds no spec-path literal.
+**`cargo xtask conformance-lint`.** (a) The scan set gains `crates/*/bin/**`, so moving the binary out of `src/` does not take its files out of the lint. (b) `quint-cli-oracle` and `spec-without-quint-connect` do not fire on files of the `dst` binary target (`crates/overdrive-sim/bin/dst/**`); the same constructs elsewhere still fire. (c) `spec-without-quint-connect` does not fire on a string literal that is the value of the `file` key of a `#[spec(...)]` attribute; any other spec-path literal still fires, and `quint-cli-oracle` has no such exemption. The macro crate holds no spec-path literal; it reads the owner file's path from the trace file's import statement, so no second path literal exists anywhere in Rust. The exemption is unchanged by the move of the trace modules: the `file` literal now names a trace file, and the conformance drivers' `#[quint_test]`/`#[quint_run]` specs still name the owner files.
 
 **`.claude/rules/testing.md` § "Quint conformance"**, bullet "Trace validation by a runtime tool is not conformance": add after its last sentence: "The runs it validates are derived in the library from a spec binding declared on the scenario's vocabulary (`#[spec(...)]`, ADR-0422); the library carries action names and spec paths, and the spawn stays in the binary target."
 
@@ -867,12 +888,20 @@ The spawn, the module renderer, the verdict parser, the startup probe and the va
 
 Every corpus entry whose scenario has a spec is validated on every sweep and replay (the corpus runs in full whatever the budget). Fresh traces: every `--validate-every N`th seed. The values of N per push and nightly, and validation's share of the 45 s budget, are set after measuring the whole sweep (V-3); measured inputs are in `spike/findings-quint-composed.md`.
 
+**Validation throughput is decided by the cadence step, after V-3 (Decision 8, 2026-12-27).** Two throughput questions are open and are decided by the step that measures the whole sweep (roadmap 06-01), never before it; that step measures first and proposes after:
+
+- *Parallel chunk validation.* Chunks run serially after the sweep today, with every sweep worker idle; the startup probe adds about 6.6 s of the 45 s push budget before the first seed. Whether chunks (and the probe) run in parallel with each other or with the sweep is decided from V-3's whole-sweep measurement. Nothing in this design pins parallelism.
+- *Chunk size.* The 10-runs-per-chunk cap rests on a superlinearity claim no retained measurement shows; the retained fit is about 4.2 s fixed plus about 0.2 s per run. The cadence step runs a spike at 10, 20, 30 and 40 runs per chunk on the same host and records the per-chunk time; the cap (and the anchored `trace_<n>` naming's range) follow that measurement.
+- *The budget reserve counts what will spawn.* The reserve a sweep keeps back for validating collected traces counts only derived (`Ok`) runs: a `NotValidated` trace spawns nothing and holds no reserve. Per-binding cost estimates replace the flat per-chunk estimate only once V-3 measures them (the volume chunk that holds `CpCrash` then `Reclaim` costs 36 to 62 s, a gateway chunk about 2 s; § "Cost budgets").
+
 ### Cost budgets (ADR-0422)
 
 - **Derivation.** `SpecRun::derive` runs for every passing covered scenario, whatever `--validate-every` is: one pass over the recorded steps, no I/O, allocation proportional to the number of actions. It must stay within noise of a scenario run; the whole-sweep measurement (V-3) records it, and a derivation that shows up there is a defect to fix, not a flag to add.
 - **Quint run.** Measured with the wrapper shape and the pinned caps (`spike/findings-trace-module-import.md`, metal, quint 0.32.0): a volume chunk of up to 10 runs takes 4.4 to 6.0 s, and 36.0 to 61.6 s when it holds a run in which `CpCrash` is followed by `Reclaim`; a gateway chunk takes 1.8 to 2.2 s. Raising `TRACE_NA` raises only the Reclaim run (per run: 40.5 s at 6, 63.6 s at 8, 125.5 s at 12), so a cap change needs a new measurement and user approval (§ "Spec-side contract").
-- **Build.** The derives read two spec files at compile time and recompile `overdrive-sim` when either changes.
-- **Validation.** One default-lane trybuild test binary with the fixtures of § "What the derives reject"; no new model-check run (the trace modules are typechecked only; the Q8 action, run and hazard are the approved 40-check ledger of § "Owner restart"); no new lane, feature or xtask subcommand.
+- **Build.** The derives read four files at compile time (each binding's trace file and its owner file) and recompile `overdrive-sim` when any changes.
+- **Model-check re-keying.** A trace edit (a wrapper, a cap, the projection) re-keys no model check: trace modules live in their own files, which no check's spec imports (§ "Spec-side contract", Decision 5, 2026-12-27). Before the move, any such edit re-keyed every check of the subsystem (about one hour of metal for node-local-volume). The move itself re-keys the checks once, because the trace modules leave the owner files.
+- **Every-change CI.** `vol-live-start` (node-local-volume, 156.6 s measured) is `ci = false`, as the earlier two slow checks are; it is over the two-minute rule for `ci = true` (Decision 9, 2026-12-27).
+- **Validation.** One default-lane trybuild test binary with the fixtures of § "What the derives reject" (including the `select`-path, multi-line-wrapper and `owner_import` fixtures); no new model-check run (the trace modules are typechecked only; the Q8 action, run and hazard are the approved 40-check ledger of § "Owner restart"); no new lane, feature or xtask subcommand. Validation throughput (parallel chunks, chunk size) and the reserve's per-binding estimates are decided after V-3 (§ "Cadence", Decision 8).
 
 ## `[REF]` Catalogue disposition (ADR-0393)
 
@@ -1101,7 +1130,7 @@ Record, per scenario: contract, owner path, fault stimulus, oracle, tier. Test-l
 10. **Exit status.** Exit status is a pure function of a synthetic sweep outcome (pass gives 0, each failure kind gives 1), asserted in the `dst` binary's own test module.
 11. **Moved checks.** Per ADR-0393: each deletion cites the named existing coverage; each added test fails when its property is violated (litmus); vacuous checks without coverage are returned as proposals.
 12. **Summary and artifacts.** The summary writer over a synthetic outcome keeps the consumer-parsed fields on green and red runs and carries the added fields; artifacts land under `target/dst/`.
-13. **Quint.** (a) The module renderer is a pure function over a synthetic `SpecRun`: at most 10 runs per chunk, the relative import path, the import of the binding's `trace` module with no restated instance, anchored run names, state-only steps as bare `expect`, the argument rendering. (b) The verdict mapper is a pure function over recorded real `quint test` outputs (pass; assertion rejection; typecheck error; a missing run name). (c) The derivation: `SpecRun::derive` over synthetic `SpecStep`s is a pure function per `#[spec]` form (an action with args, a `select`, `budget`, the `ordinal` and `budget` bounds); `GatewayRows` has a case per row of its table and each unclassifiable shape of § "Gateway derivation: `GatewayRows`", the restart window with its own cases (rows and closes absorbed, the numbering continuing with the same owner id staged again under a new gid). (d) The planners of the four scenarios with a spec stay within the spec's bounds and guards over many seeds (proptest), no fresh plan is `Some(Err(NotValidated))`, and the pure on-spec decision is false exactly for schedules holding an attack row or an unmapped fault row. (e) The compile-fail fixtures of § "What the derives reject". (f) The canary and probe (spec-agnostic) are exercised by the startup probe on every run, not by a test. No test spawns `quint`: the real tool's accept-and-reject behaviour is shown by the startup probe on every run and by validation V-6.
+13. **Quint.** (a) The module renderer is a pure function over a synthetic `SpecRun`: at most 10 runs per chunk, the relative import path, the import of the binding's `trace` module with no restated instance, anchored run names, state-only steps as bare `expect`, the argument rendering. (b) The verdict mapper is a pure function over recorded real `quint test` outputs (pass; assertion rejection; typecheck error; a missing run name). (c) The derivation: `SpecRun::derive` over synthetic `SpecStep`s is a pure function per `#[spec]` form (an action with args, a `select`, `budget`, the `ordinal` and `budget` bounds); `GatewayRows` has a case per row of its table and each unclassifiable shape of § "Gateway derivation: `GatewayRows`", the restart window with its own cases (rows and closes absorbed, the numbering continuing with the same owner id staged again under a new gid). (d) The planners of the four scenarios with a spec stay within the spec's bounds and guards over many seeds (proptest), no fresh plan is `Some(Err(NotValidated))`, and the pure on-spec decision is false exactly for schedules holding an attack row or an unmapped fault row. (e) The compile-fail fixtures of § "What the derives reject", including the `select`-path fixtures and the multi-line-wrapper fixture, and the `owner_import` fixture (M15). (f) The canary and probe (spec-agnostic) are exercised by the startup probe on every run, not by a test. No test spawns `quint`: the real tool's accept-and-reject behaviour is shown by the startup probe on every run and by validation V-6.
 
 14. **Workflow terminal publication** (ADR-0403, ADR-0404, ADR-0407): the oracle, driver and checks of § "Workflow terminal publication" (items DST-1 to DST-6 and the conformance driver, eight named runs), the `SimJournalStore` both-outcome and load-fails-while-armed hook contract test, and obligation R-1 (real redb over a failing storage backend, ADR-0406, ADR-0407), with a DISTILL note: re-verify the #5, #30 and #31 oracles against landed appends (landing is off for them) and against `load_journal` failing while the fault is armed; the engine change is DELIVER's, its RED proof is #33 and #35 failing before it.
 

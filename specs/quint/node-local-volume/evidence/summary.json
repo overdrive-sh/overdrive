@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "subsystem": "node-local-volume",
-  "run_id": "3107764-1798305443.584",
-  "started": "2026-12-26T17:17:23.584304896Z",
-  "finished": "2026-12-26T18:16:47.616544512Z",
+  "run_id": "4006095-1798377589.759",
+  "started": "2026-12-27T13:19:49.758748416Z",
+  "finished": "2026-12-27T14:18:11.247643904Z",
   "jobs": 64,
   "tools": {
     "quint": "0.32.0",
@@ -12,14 +12,15 @@
     "kernel": "7.0.0-48-generic"
   },
   "git": {
-    "head": "44ec76098a961705a4122a2434911571c43bebc3",
+    "head": "8618a58d569787fd27bed0889b72840bda280ad4",
     "dirty": true
   },
   "inputs": {
     "../restart-generation/restart_budget.qnt": "1dd686c4e07b3c3509848f98be20023aca4d66eb684fe53a654cf58199302f07",
-    "checks.toml": "68e97b5127e6b7d3a7e5934e2e84fbd85068619569cfc3ecd82450e35188448a",
+    "checks.toml": "a96efbf91c63da29902d14c46cb7a2759bc8a20ce4fe956e96f5c85270fc4eb1",
     "hazard/volume_hazards.qnt": "e58fdbf0252b93c201f477ce5e1fb142828c4b1bf221e71b6dbd824e764471cb",
-    "node_volume.qnt": "0cd11bdf0746233c13e4d03042783eaf3737c9f01418d297be2c102cd58f1761"
+    "node_volume.qnt": "4c91cc6fb88c07b1de3bd7bd9745a5fd906e97c5f0f0cd338fcbe9a4fbac0d01",
+    "vol_trace.qnt": "088359c6205140e4f478ac043652caa7e4b4a4907c101cf4137b4729ac3a3165"
   },
   "checks": [
     {
@@ -34,16 +35,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 1698.897,
+      "seconds": 1646.078,
       "retry_seconds": 0.0,
-      "wall_seconds": 1698.897,
+      "wall_seconds": 1646.078,
       "timeout_secs": 2400,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "2c386a83513b44e68018ae1a6349f595a09838129a5155174215e1a52d12f3d6",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "9c34299182af651087f026135521dd116ce4ab68120d95e99f0c09fa3479b781",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-safety-boot-tlc",
@@ -57,16 +58,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 3563.548,
+      "seconds": 3501.003,
       "retry_seconds": 0.0,
-      "wall_seconds": 3563.548,
+      "wall_seconds": 3501.004,
       "timeout_secs": 6600,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "523ae68cd06ece815a0bf9f02bf7884ded07e67bd7f69e5656db3d28e6f9ac79",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "4908e47422d8cc80677d3951523fed4177858ed8a5651fd0c204b40d9df478fe",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-live-start",
@@ -80,16 +81,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 156.62,
+      "seconds": 160.224,
       "retry_seconds": 0.0,
-      "wall_seconds": 156.621,
+      "wall_seconds": 160.224,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "fdbf1d7871f8fdcae8487f1743a5c832587e9e0d9e4d78f19849e6c9e09835ac",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "97b7c244899323b07310e54cffc4385836738f08aca1ac1caf2356ccf4cdf129",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-hazard-wait",
@@ -103,16 +104,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 32.932,
+      "seconds": 30.384,
       "retry_seconds": 0.0,
-      "wall_seconds": 32.932,
+      "wall_seconds": 30.384,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/vol-hazard-wait.tlc.txt",
       "condensed": "traces/vol-hazard-wait.txt",
       "failure_log": null,
-      "input_key": "92e2159f840b596b3dc8cb1b92bc2aee2678da2ddecda3817123da01ad2f3603",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "02c16cbfefb0a55a6009fd9bbc38047f8889433efda5c339ab9a44eaf27ec63f",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-hazard-boot-deadline",
@@ -126,16 +127,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 36.02,
+      "seconds": 36.578,
       "retry_seconds": 0.0,
-      "wall_seconds": 36.02,
+      "wall_seconds": 36.578,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/vol-hazard-boot-deadline.tlc.txt",
       "condensed": "traces/vol-hazard-boot-deadline.txt",
       "failure_log": null,
-      "input_key": "16af571b98ffe42469b52b91ac00161df0e3bbb16274513727a6b6e80515475c",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "732e4e9ca783d0a0eb5888b566978af25fca51164218e134362d5c07be240655",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-hazard-claim-bound",
@@ -149,16 +150,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 96.336,
+      "seconds": 96.132,
       "retry_seconds": 0.0,
-      "wall_seconds": 96.336,
+      "wall_seconds": 96.132,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/vol-hazard-claim-bound.tlc.txt",
       "condensed": "traces/vol-hazard-claim-bound.txt",
       "failure_log": null,
-      "input_key": "4ea7a84f6a1a6b8586d3976812c04d8731f801b453579fe86a39312dd1721cb0",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "ea3f33754dd89210ea82e1c920bb9cbb9619b24dd3073de6c540cc5fc8bc5a10",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-hazard-ensure",
@@ -172,16 +173,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 33.456,
+      "seconds": 31.67,
       "retry_seconds": 0.0,
-      "wall_seconds": 33.457,
+      "wall_seconds": 31.67,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/vol-hazard-ensure.tlc.txt",
       "condensed": "traces/vol-hazard-ensure.txt",
       "failure_log": null,
-      "input_key": "d2b274a0c6d5282e8c9e0b47b5cfd751a59cc8ab70a0efd363d0db2ae51d094a",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "abc18c25b9a0959d98fddde00097367f773d19b93471a425a5afa6be448111d6",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-hazard-stop",
@@ -195,16 +196,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 32.18,
+      "seconds": 31.167,
       "retry_seconds": 0.0,
-      "wall_seconds": 32.18,
+      "wall_seconds": 31.167,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/vol-hazard-stop.tlc.txt",
       "condensed": "traces/vol-hazard-stop.txt",
       "failure_log": null,
-      "input_key": "245278d82a195a68572d6d2cb29a64894e2ab5a6da0dd53d68dee41d8ef00d1f",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "8ad935e8e3aae2c73cf0961916f3a51fa18802a31844b9357c21d0dfcc41bbd6",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-hazard-interrupt",
@@ -218,16 +219,16 @@
       "outcome": "violation",
       "pass": true,
       "attempts": 1,
-      "seconds": 34.485,
+      "seconds": 31.67,
       "retry_seconds": 0.0,
-      "wall_seconds": 34.485,
+      "wall_seconds": 31.67,
       "timeout_secs": 900,
       "cause": null,
       "trace": "traces/vol-hazard-interrupt.tlc.txt",
       "condensed": "traces/vol-hazard-interrupt.txt",
       "failure_log": null,
-      "input_key": "5bf0dfe2668cd90801592eae4de01fdc95d7130a8bb605379c87dc078b3ed6f6",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "64bd9f0187d355860c0d7f709fbef17433c4b8a7e901cb433b0dacf5d21a6bd3",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-happy-path-deploy-to-running",
@@ -241,16 +242,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.408,
+      "seconds": 7.249,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.408,
+      "wall_seconds": 7.249,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "3747f1996861741f550f249c8f8d434fe0d9e375029a4bfbfa743bc562945c9a",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "23d6369a08dddea00b2be88ab88aaa3899a8116b6ec451faf66226c99125865a",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-restart-waits-for-drain-then-attaches",
@@ -264,16 +265,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 7.769,
+      "seconds": 4.418,
       "retry_seconds": 0.0,
-      "wall_seconds": 7.769,
+      "wall_seconds": 4.418,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "4c05a3ec15a6c6ae25cab4b78aa1a053a3f8ff24b08eeab5bfc5ea37759e48c0",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "4348a1ec84085056cc920b96cfb3519252d1136b16f91e3da6819dcdcfdba4b2",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-stop-keeps-volume-and-restart-reattaches",
@@ -287,16 +288,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.416,
+      "seconds": 6.202,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.416,
+      "wall_seconds": 6.202,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "c1b1822caba781a596d295da9b895d98ea40a67aa22fea860de1741a94f079a2",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "38d6ae906f31c6c8f03ef3a25d6907fe072dd6d533d4e33a558ee423644f956b",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-crash-after-create-before-attach-reuses-volume",
@@ -310,16 +311,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.641,
+      "seconds": 4.716,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.642,
+      "wall_seconds": 4.716,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "de620e1bbae273fa6841458b25d8e16a1b6731725c91cf7f3bc34e169b6e0c4f",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "d10618afcded3d1886f7eddaa22b571bd34e2bc94025b31293f30a1d65890722",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-node-reboot-reactivates-and-data-survives",
@@ -333,16 +334,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 5.967,
+      "seconds": 4.413,
       "retry_seconds": 0.0,
-      "wall_seconds": 5.968,
+      "wall_seconds": 4.413,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "71b81f6135773b8c41d0ac68df6a9aaf354e924618caed20bde6368d3a2d8d46",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "4abe30d875249fbb41bece4e6809c7fac749b060662626b6bc7270a72ec923ce",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-launch-bound-exceeded-fails-typed-and-charges-budget",
@@ -356,16 +357,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 5.185,
+      "seconds": 4.413,
       "retry_seconds": 0.0,
-      "wall_seconds": 5.185,
+      "wall_seconds": 4.413,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "00ead8a96ab99c292d55e69880e2b0169b358fa04e2b315b3b421ce6706d0e41",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "fd0c892aea45c9d9d3dc213c701c96e2e4c3eb359fcee890e382a1a9bfe25217",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-restart-of-failed-row-forgives-the-failure",
@@ -379,16 +380,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 96.083,
+      "seconds": 95.1,
       "retry_seconds": 0.0,
-      "wall_seconds": 96.084,
+      "wall_seconds": 95.1,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "f5ead81db8a7b05cd3ad694d6b6c99d1df373cf8f5053e7652c1366901796a13",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "d5cf978502ba6ccf04d3e569cbcd28ddc8e0292c8b089cb001e37e13d172ffe6",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-no-space-fails-typed-and-never-attaches",
@@ -402,16 +403,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.425,
+      "seconds": 6.752,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.425,
+      "wall_seconds": 6.752,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "a7340056d66f9dd82ec6a77b931d9b8984f9f46cd68b148187ec8b7f48d3bb50",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "8aefb0156568767c572ea1270d8291d7cd24f1ac74e7545a539358ad9ab0f62b",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-store-absent-fails-typed-and-never-attaches",
@@ -425,16 +426,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.948,
+      "seconds": 4.692,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.948,
+      "wall_seconds": 4.692,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "5a813ea0063c94b4a77a8c7676e2b46f7c32be17e0bca38ce70e06caf0d1095d",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "426a26c981f6bb65da0a189c52f70ffe945390976518e5aa4392e5f0d7299cfa",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-superseded-launch-result-discarded",
@@ -448,16 +449,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 83.712,
+      "seconds": 76.791,
       "retry_seconds": 0.0,
-      "wall_seconds": 83.712,
+      "wall_seconds": 76.791,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "c8623f558983aea7e32a33f8636e93c4e2e46d6f07da3125a7a1e44614c3a4cb",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "aa7c2371e4999dafb8833f11579a95a0bd05f4c1f73c40e02f05378702e57b6a",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-stop-during-boot-wait-terminates-vmm-and-keeps-volume",
@@ -471,16 +472,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 7.007,
+      "seconds": 4.669,
       "retry_seconds": 0.0,
-      "wall_seconds": 7.008,
+      "wall_seconds": 4.669,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "d53d2632c950c22d26be905a01e8ee132cb65cff6a034b885a28c165259a4f90",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "11541f6af36af4e632772367e6a070c7273cd628b578e7efee09c079990618bb",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-stop-during-ensure-lets-ensure-finish-then-abandons",
@@ -494,16 +495,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.699,
+      "seconds": 4.943,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.699,
+      "wall_seconds": 4.943,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "1a2aba4158a27b6ae6bb380b89a04bd5b11b275a97c62123c76323facae927f1",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "f3ed63442e6be1005bce8dd1a82768edd5ed6fbaa8e366ad2d0161af12790cf1",
+      "run_id": "4006095-1798377589.759"
     },
     {
       "name": "vol-run-shutdown-abandons-every-launch-including-one-admitted-late",
@@ -517,16 +518,16 @@
       "outcome": "holds",
       "pass": true,
       "attempts": 1,
-      "seconds": 4.676,
+      "seconds": 4.668,
       "retry_seconds": 0.0,
-      "wall_seconds": 4.677,
+      "wall_seconds": 4.668,
       "timeout_secs": 900,
       "cause": null,
       "trace": null,
       "condensed": null,
       "failure_log": null,
-      "input_key": "9afa57de682d73d116b16c1e17a44fc0ee6548cae4d972110bd8e2d2d48ee334",
-      "run_id": "3107764-1798305443.584"
+      "input_key": "752832807aa2c60fe88df7398b61dc449db5833a5616a9fe7da76834ac76b418",
+      "run_id": "4006095-1798377589.759"
     }
   ]
 }

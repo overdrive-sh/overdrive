@@ -2,7 +2,8 @@
 //!
 //! It strips comments, then reads, inside `module <name> { ... }` blocks, the declarations
 //! `action <name>[(<params>)]`, `def <name>(<params>)` and `val <name>` / `pure val <name>`
-//! together with their bodies. It is not a Quint parser: a construct it cannot read is refused
+//! together with their bodies, and the imports `import <module>[(<args>)].* from "<path>"`. It
+//! is not a Quint parser: a construct it cannot read is refused
 //! with a message, never guessed.
 
 /// Words that start a declaration at module level; the body of the declaration before one ends
@@ -41,6 +42,9 @@ pub struct Decl {
     pub annotation: Option<String>,
     /// The text after `=`, comments stripped, trimmed.
     pub body: String,
+    /// Whether the text after `=` spans lines (a newline before the body's first or between its
+    /// last characters), which the wrapper check refuses rather than guesses.
+    pub multiline: bool,
 }
 
 impl Decl {
@@ -57,6 +61,14 @@ impl Decl {
     }
 }
 
+/// One `import <module>[(<args>)].* from "<path>"` of a module; `path` is the text between the
+/// quotes. Imports of any other shape are not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Import {
+    pub module: String,
+    pub path: String,
+}
+
 /// What is wrong with the `t_<Name>` wrapper of an owner action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WrapperFault {
@@ -71,12 +83,18 @@ pub enum WrapperFault {
 pub struct Module {
     pub name: String,
     decls: Vec<Decl>,
+    imports: Vec<Import>,
 }
 
 impl Module {
     /// The declaration of `name` of the given kind.
     pub fn find(&self, kind: Kind, name: &str) -> Option<&Decl> {
         self.decls.iter().find(|decl| decl.kind == kind && decl.name == name)
+    }
+
+    /// The imports of module `module` this module declares, in order.
+    pub fn imports_of<'a>(&'a self, module: &'a str) -> impl Iterator<Item = &'a Import> {
+        self.imports.iter().filter(move |import| import.module == module)
     }
 
     /// The actions this module declares.
@@ -97,7 +115,7 @@ impl Module {
                 owner: action.params.len(),
             });
         }
-        if wrapper.body.contains('\n') {
+        if wrapper.multiline {
             return Some(WrapperFault::MultiLine);
         }
         let call = if wrapper.params.is_empty() {
@@ -299,14 +317,19 @@ fn read_module(text: &str, tokens: &[Token<'_>], at: usize) -> Result<(Module, u
         return Err(format!("module `{}` is not closed", name.text));
     };
     let body = &text[open.end..close.start];
-    Ok((Module { name: name.text.to_owned(), decls: read_declarations(body)? }, close_at + 1))
+    let (decls, imports) = read_members(body)?;
+    Ok((Module { name: name.text.to_owned(), decls, imports }, close_at + 1))
 }
 
-fn read_declarations(body: &str) -> Result<Vec<Decl>, String> {
+fn read_members(body: &str) -> Result<(Vec<Decl>, Vec<Import>), String> {
     let tokens = tokenize(body)?;
     let mut decls = Vec::new();
+    let mut imports = Vec::new();
     let mut at = 0;
     while at < tokens.len() {
+        if let Some(import) = read_import(&tokens, at) {
+            imports.push(import);
+        }
         let Some((kind, name_at)) = declaration_head(&tokens, at) else {
             at += 1;
             continue;
@@ -315,7 +338,32 @@ fn read_declarations(body: &str) -> Result<Vec<Decl>, String> {
         decls.push(decl);
         at = resume;
     }
-    Ok(decls)
+    Ok((decls, imports))
+}
+
+/// The import whose `import` keyword is token `at`, when it has the shape
+/// `import <module>[(<args>)].* from "<path>"`.
+fn read_import(tokens: &[Token<'_>], at: usize) -> Option<Import> {
+    if !tokens.get(at).is_some_and(|token| token.depth == 0 && token.is_word("import")) {
+        return None;
+    }
+    let module = tokens.get(at + 1).filter(|token| token.kind == TokenKind::Word)?;
+    let mut next = at + 2;
+    if tokens.get(next).is_some_and(|token| token.depth == 0 && token.is_symbol("(")) {
+        let close = tokens
+            .iter()
+            .enumerate()
+            .skip(next + 1)
+            .find(|(_, token)| token.depth == 0 && token.is_symbol(")"))?;
+        next = close.0 + 1;
+    }
+    let shape = tokens.get(next..next + 4)?;
+    let path = shape[3].text.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
+    let reads = shape[0].is_symbol(".") && shape[1].is_symbol("*") && shape[2].is_word("from");
+    (reads && shape[3].kind == TokenKind::Text)
+        .then_some(path)
+        .flatten()
+        .map(|path| Import { module: module.text.to_owned(), path: path.to_owned() })
 }
 
 /// The kind of the declaration starting at token `at` and the index of its name token.
@@ -366,6 +414,7 @@ fn read_declaration(
         params,
         annotation,
         body: body[body_start..body_end].trim().to_owned(),
+        multiline: body[body_start..body_end].trim_end().contains('\n'),
     };
     Ok((decl, ends.unwrap_or(tokens.len())))
 }

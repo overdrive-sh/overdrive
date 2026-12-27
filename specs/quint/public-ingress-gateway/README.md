@@ -39,7 +39,7 @@ table is context for the receipt module, not a separate decision with a hazard.
 | ADR-0225 | `noEpochCheck` -> `identity_bugNoEpochCheck` | `StaleEpochNeverHolds` |
 | ADR-0222 | `retireWhileLeased` -> `app_bugRetireWhileLeased` | `DrainRetainsUntilLeasesZero` |
 | R-65 (G-1) | `restageFailed` -> `app_bugRestageFailed` | `FailedCandidateNotRestaged` |
-| Q8 (owner restart) | `restartKeepsLeases` -> `app_bugRestartKeepsLeases` | `DrainRetainsUntilLeasesZero` |
+| Owner restart | `restartKeepsLeases` -> `app_bugRestartKeepsLeases` | `DrainRetainsUntilLeasesZero` |
 | ADR-0233 | `publishEarly` -> `receipt_bugPublishEarly` | `IdentityReadableOnlyAfterCommit` |
 | ADR-0347 (R-C, re-association of the live id) | `staleAssoc` -> `receipt_bugStaleAssoc` | `AssociationFollowsProgrammedWorkload` |
 | ADR-0232 | `takeAny` -> `receipt_bugTakeAny` | `ReceiptMatchesIntent` |
@@ -138,15 +138,15 @@ them itself and the driver yields until idle and asserts the postcondition via `
 
 ## Owner restart and the trace modules (dst-seed-exploration)
 
-`restart_owner` (ruling Q8) is one environment event of the gateway: the old owner's `GatewayHandle::shutdown` plus the
+`restart_owner` is one environment event of the gateway: the old owner's `GatewayHandle::shutdown` plus the
 successor's composition. Guard `noPendingRetire`; effect: `staged`, `current`, `draining` and `inflight` empty, every lease
 zero, `failed_rg = 0`; `route_on`, `route_gen` and `next_gid` unchanged (the Route stays in intent and the gid numbering
 continues). It is the `ConfStep` variant `restart_owner`. No crash restart is modelled. Execution model: one atomic step is
 the whole shutdown, whose internal order the world cannot observe, so it is not split into `route_withdraw` plus `retire`.
 
-`app_trace` (in `gateway_application.qnt`) and `vol_trace` (in `../node-local-volume/node_volume.qnt`) are the trace modules:
+`app_trace` (in `app_trace.qnt`) and `vol_trace` (in `../node-local-volume/vol_trace.qnt`) are the trace modules, each a file of one module beside the spec it wraps, importing it with a single `import ... .* from "./<spec>"` and declaring no `step`:
 the instance the generated trace chunks import, one `t_<Name>` wrapper per mapped action (Quint imports are not
 transitive), `start_trace` and the projection def. They add no invariant and no check; `cargo xtask quint typecheck`
-covers them.
+covers them. No model check imports them, so editing one re-keys no check.
 
 Assumptions A-K4, A-K5 and A-K6 and their discharging items: feature-delta "Assumptions and their discharging items".

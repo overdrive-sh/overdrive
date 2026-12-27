@@ -30,7 +30,7 @@
  * OFF names the rules switched off (hazards in hazard/):
  *   restageFailed      `stage` ignores `failed_rg` (R-65)
  *   retireWhileLeased  a Draining generation is retired while its lease count is non-zero (ADR-0222)
- *   restartKeepsLeases `restart_owner` leaves the admission leases in place (Q8)
+ *   restartKeepsLeases `restart_owner` leaves the admission leases in place (owner restart)
  *
  * Model-only (the driver does not project them): `staged`, `inflight`, `leases`, `next_gid`, `route_on`, `route_gen`,
  * `failed_rg`, `conf_step`. Conformance projection:
@@ -172,7 +172,7 @@ module gateway_application {
     go({ ...st, leases: st.leases.set(gid, st.leases.get(gid) - 1) }, variant("close_connection", { gid: gid })),
   }
 
-  // owner restart (ruling Q8): one environment event, the old owner's GatewayHandle::shutdown and the successor's composition.
+  // owner restart (ADR-0422): one environment event, the old owner's GatewayHandle::shutdown and the successor's composition.
   // The shutdown ends every admitted connection and retires every generation; the Route stays in intent (`route_on`,
   // `route_gen` unchanged), the successor stages afresh and the gid numbering continues (`next_gid` unchanged). The
   // successor's first evaluate clears any failed-candidate record. No crash restart is modelled.
@@ -262,7 +262,7 @@ module gateway_application {
     .then(probe_result(2, true))
     .expect(st.current.forall(o => o.gid == 2 and o.rg == 2) and st.staged.size() == 0 and Safety)
 
-  // owner restart (ruling Q8): a leased Current is withdrawn to a leased Draining, a second candidate fails the gate; the
+  // owner restart (ADR-0422): a leased Current is withdrawn to a leased Draining, a second candidate fails the gate; the
   // restart ends every connection, empties every generation and clears the failed record, keeps the Route (route_on,
   // route_gen) and the gid numbering (next_gid); the successor stages the live Route afresh as gid 3
   run restart_owner_ends_connections_and_restages = init
@@ -284,24 +284,3 @@ module gateway_application {
 module app_ok { import gateway_application(OFF = Set(), REC = false).* from "./gateway_application" }
 // Conformance main: records `conf_step`; only the named runs are checked on it.
 module app_conf { import gateway_application(OFF = Set(), REC = true).* from "./gateway_application" }
-
-// Trace validation (dst-seed-exploration, ADR-0422, Q10): the instance the generated chunks import. It adds no invariant and
-// no check beyond typecheck. A Quint import is not transitive, so the instance is imported here (not exported) and every spec
-// action a recorded effect maps to is wrapped as `t_<Name>`; the generated run calls only the wrappers, `start_trace` and
-// `app_projects` (spike/findings-trace-module-import.md). The bounds MAXR, MAXG and MAXC stay in gateway_application.
-module app_trace {
-  import gateway_application(OFF = Set(), REC = true).* from "./gateway_application"
-
-  action start_trace = init
-  action t_route_declare: bool = route_declare
-  action t_route_withdraw: bool = route_withdraw
-  action t_stage: bool = stage
-  action t_probe_result(tok: int, ok: bool): bool = probe_result(tok, ok)
-  action t_retire(gid: int): bool = retire(gid)
-  action t_open_connection: bool = open_connection
-  action t_close_connection(gid: int): bool = close_connection(gid)
-  action t_restart_owner: bool = restart_owner
-
-  def app_projects(current: Set[int], draining: Set[int]): bool =
-    st.current.map(o => o.gid) == current and st.draining.map(o => o.gid) == draining and Safety
-}

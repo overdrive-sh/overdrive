@@ -4,15 +4,15 @@
     1) trace_2 failed after 1 test(s)
     ok trace_3 passed 1 test(s)
 
-  2 passing (33ms)
+  2 passing (27ms)
   1 failed
 
   1) trace_2:
        Error [QNT511]: Test trace_2 returned false
-        at /private/tmp/qt511/m.qnt:6:7
+        at /tmp/qt511/m.qnt:6:7
         6:   run trace_2 = init.then(Inc).then(Inc).then(Inc)
                  ^^^^^^^
-    Use --seed=0x2a60537901d5b927 --match=trace_2 to repeat.
+    Use --seed=0x8194e94ffc25b26 --match=trace_2 to repeat.
 
 
   Use --verbosity=3 to show executions.
